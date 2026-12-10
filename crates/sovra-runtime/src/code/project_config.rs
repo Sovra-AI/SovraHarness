@@ -138,7 +138,13 @@ fn read_all(
             text = fill(&text, &placeholder, value.as_deref());
         }
         match parse_config(&text) {
-            Ok(config) => {
+            Ok(mut config) => {
+                // Skill folders are relative to the file that names them.
+                config.skills = config
+                    .skills
+                    .iter()
+                    .filter_map(|path| skill_folder(dir, path, home))
+                    .collect();
                 merge(&mut loaded.config, config);
                 loaded.files.push(path);
             }
@@ -171,6 +177,41 @@ fn merge(into: &mut ProjectConfig, next: ProjectConfig) {
     if next.worktree_directory.is_some() {
         into.worktree_directory = next.worktree_directory;
     }
+    into.agents.extend(next.agents);
+    for command in next.commands {
+        into.commands.retain(|known| known.name != command.name);
+        into.commands.push(command);
+    }
+    let (compaction, more) = (&mut into.compaction, next.compaction);
+    compaction.auto = more.auto.or(compaction.auto);
+    compaction.buffer = more.buffer.or(compaction.buffer);
+    compaction.keep_tokens = more.keep_tokens.or(compaction.keep_tokens);
+    let (output, more) = (&mut into.tool_output, next.tool_output);
+    output.max_lines = more.max_lines.or(output.max_lines);
+    output.max_bytes = more.max_bytes.or(output.max_bytes);
+    for skill in next.skills {
+        if !into.skills.contains(&skill) {
+            into.skills.push(skill);
+        }
+    }
+}
+
+/// One `skills` entry as an absolute folder: `~/` is the home folder, a relative
+/// path is beside the config file. Web addresses are not fetched.
+fn skill_folder(dir: &Path, path: &str, home: Option<&Path>) -> Option<String> {
+    let lower = path.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        tracing::warn!(%path, "skill source on the web skipped");
+        return None;
+    }
+    let folder = if let Some(relative) = path.strip_prefix("~/") {
+        home?.join(relative)
+    } else if Path::new(path).is_absolute() {
+        PathBuf::from(path)
+    } else {
+        dir.join(path)
+    };
+    folder.to_str().map(str::to_owned)
 }
 
 /// The trimmed content of a small file next to the config; `None` when it can't be

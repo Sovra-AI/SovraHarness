@@ -5,9 +5,9 @@
       "visible": true,
       "bounds": {
         "x": 889.0,
-        "y": -2899.0,
+        "y": -2813.0,
         "width": 367.0,
-        "height": 3753.0
+        "height": 3577.0
       }
     },
     {
@@ -17,7 +17,7 @@
       "visible": true,
       "bounds": {
         "x": 889.0,
-        "y": -764.0,
+        "y": -810.0,
         "width": 367.0,
         "height": 1107.0
       }
@@ -145,6 +145,19 @@
         "x": 592.0,
         "y": 42.0,
         "width": 125.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "8348c60b9e4275ef",
+      "label": "Review changes: every file that differs from the last commit",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 977.0,
+        "y": 42.0,
+        "width": 107.0,
         "height": 36.0
       }
     },
@@ -527,6 +540,18 @@
       }
     },
     {
+      "target": "bc25ee8ef9ac953c",
+      "label": "Save this answer to Saved work",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 889.0,
+        "y": 305.0,
+        "width": 367.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "79a3a6c1cf305a95",
       "visible": true,
       "bounds": {
@@ -580,18 +605,6 @@
       }
     },
     {
-      "target": "bc25ee8ef9ac953c",
-      "label": "Save this answer to Saved work",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 889.0,
-        "y": 351.0,
-        "width": 367.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "b4b5a48f71d73f13",
       "visible": true,
       "bounds": {
@@ -599,6 +612,19 @@
         "y": 362.0,
         "width": 239.0,
         "height": 26.0
+      }
+    },
+    {
+      "target": "a9193dd9bbd06c83",
+      "label": "Edit src/app.js · Done",
+      "role": "ListItem",
+      "visible": true,
+      "expanded": true,
+      "bounds": {
+        "x": 906.0,
+        "y": 366.0,
+        "width": 333.0,
+        "height": 18.0
       }
     },
     {
@@ -612,6 +638,18 @@
         "y": 390.0,
         "width": 239.0,
         "height": 28.0
+      }
+    },
+    {
+      "target": "878215ce80f6ef5d",
+      "label": "Changes to src/app.js\n− const title = 'Hello';\n+ const title = 'Garden club';\n  export function greet() {\n−   return title;\n+   return `Welcome to ${title}`;\n  }",
+      "role": "Figure",
+      "visible": true,
+      "bounds": {
+        "x": 906.0,
+        "y": 392.0,
+        "width": 333.0,
+        "height": 125.0
       }
     },
     {
@@ -715,19 +753,6 @@
       }
     },
     {
-      "target": "a9193dd9bbd06c83",
-      "label": "Edit src/app.js · Done",
-      "role": "ListItem",
-      "visible": true,
-      "expanded": true,
-      "bounds": {
-        "x": 906.0,
-        "y": 456.0,
-        "width": 333.0,
-        "height": 18.0
-      }
-    },
-    {
       "target": "7c9fd9dc7244dd0d",
       "visible": true,
       "bounds": {
@@ -735,18 +760,6 @@
         "y": 457.0,
         "width": 14.0,
         "height": 14.0
-      }
-    },
-    {
-      "target": "878215ce80f6ef5d",
-      "label": "Changes to src/app.js\n− const title = 'Hello';\n+ const title = 'Garden club';\n  export function greet() {\n−   return title;\n+   return `Welcome to ${title}`;\n  }",
-      "role": "Figure",
-      "visible": true,
-      "bounds": {
-        "x": 906.0,
-        "y": 482.0,
-        "width": 333.0,
-        "height": 125.0
       }
     },
     {
@@ -922,7 +935,7 @@
       }
     },
     {
-      "target": "f479e670bb9f0c80",
+      "target": "5ad1ddfb23815058",
       "label": "Describe your next code change",
       "role": "MultilineTextInput",
       "visible": true,
@@ -934,7 +947,7 @@
       }
     },
     {
-      "target": "2949cefa4b49e341",
+      "target": "aedb37829cbb118f",
       "visible": true,
       "bounds": {
         "x": 898.0,
@@ -966,12 +979,24 @@
       }
     },
     {
+      "target": "be345616cae4683e",
+      "label": "Attach pictures or files",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 898.0,
+        "y": 733.0,
+        "width": 24.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "5e9a8337be502126",
       "label": "Ask first. Choose how much the helper asks before it acts",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 898.0,
+        "x": 926.0,
         "y": 733.0,
         "width": 126.0,
         "height": 36.0
@@ -983,9 +1008,9 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 1028.0,
+        "x": 1056.0,
         "y": 733.0,
-        "width": 95.0,
+        "width": 67.0,
         "height": 36.0
       }
     },
@@ -1054,9 +1079,9 @@
       "role": "Comment",
       "visible": false,
       "bounds": {
-        "x": 941.0,
-        "y": -2899.0,
-        "width": 315.0,
+        "x": 945.0,
+        "y": -2813.0,
+        "width": 311.0,
         "height": 60.0
       }
     },
@@ -1073,13 +1098,25 @@
       }
     },
     {
+      "target": "09722dc61be9a791",
+      "label": "Start a new session from before this request",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 889.0,
+        "y": -2801.0,
+        "width": 24.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "bacaae7640059a86",
       "label": "Go back to before this request",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 913.0,
-        "y": -2887.0,
+        "x": 917.0,
+        "y": -2801.0,
         "width": 24.0,
         "height": 36.0
       }
@@ -1103,7 +1140,7 @@
       "visible": false,
       "bounds": {
         "x": 889.0,
-        "y": -2779.0,
+        "y": -2737.0,
         "width": 367.0,
         "height": 1763.0
       }
@@ -1115,7 +1152,7 @@
       "visible": false,
       "bounds": {
         "x": 889.0,
-        "y": -1008.0,
+        "y": -966.0,
         "width": 367.0,
         "height": 36.0
       }
@@ -1140,7 +1177,7 @@
       "expanded": false,
       "bounds": {
         "x": 906.0,
-        "y": -903.0,
+        "y": -905.0,
         "width": 333.0,
         "height": 18.0
       }
@@ -1151,7 +1188,7 @@
       "visible": false,
       "bounds": {
         "x": 1166.0,
-        "y": -903.0,
+        "y": -905.0,
         "width": 51.0,
         "height": 18.0
       }
@@ -1164,7 +1201,7 @@
       "expanded": false,
       "bounds": {
         "x": 906.0,
-        "y": -851.0,
+        "y": -853.0,
         "width": 333.0,
         "height": 18.0
       }
@@ -1175,7 +1212,7 @@
       "visible": false,
       "bounds": {
         "x": 1173.0,
-        "y": -851.0,
+        "y": -853.0,
         "width": 44.0,
         "height": 18.0
       }
@@ -1308,7 +1345,7 @@
       "visible": false,
       "bounds": {
         "x": 906.0,
-        "y": 641.0,
+        "y": 551.0,
         "width": 333.0,
         "height": 18.0
       }
@@ -1320,7 +1357,7 @@
       "visible": false,
       "bounds": {
         "x": 889.0,
-        "y": 684.0,
+        "y": 594.0,
         "width": 367.0,
         "height": 18.0
       }
@@ -1332,7 +1369,7 @@
       "visible": false,
       "bounds": {
         "x": 889.0,
-        "y": 718.0,
+        "y": 628.0,
         "width": 367.0,
         "height": 102.0
       }
@@ -1344,8 +1381,44 @@
       "visible": false,
       "bounds": {
         "x": 906.0,
-        "y": 749.0,
+        "y": 659.0,
         "width": 333.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "dee8d5bdc8be5754",
+      "label": "Write the home page · Doing now",
+      "role": "ListItem",
+      "visible": false,
+      "bounds": {
+        "x": 906.0,
+        "y": 681.0,
+        "width": 333.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "a51f241adaa40d65",
+      "label": "Add the sign-up form · To do",
+      "role": "ListItem",
+      "visible": false,
+      "bounds": {
+        "x": 906.0,
+        "y": 703.0,
+        "width": 333.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "f198f409878dabd5",
+      "label": "Changed 1 file · +2 −2",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 889.0,
+        "y": 746.0,
+        "width": 367.0,
         "height": 18.0
       }
     },
@@ -1360,49 +1433,13 @@
         "width": 0.0,
         "height": 0.0
       }
-    },
-    {
-      "target": "dee8d5bdc8be5754",
-      "label": "Write the home page · Doing now",
-      "role": "ListItem",
-      "visible": false,
-      "bounds": {
-        "x": 906.0,
-        "y": 771.0,
-        "width": 333.0,
-        "height": 18.0
-      }
-    },
-    {
-      "target": "a51f241adaa40d65",
-      "label": "Add the sign-up form · To do",
-      "role": "ListItem",
-      "visible": false,
-      "bounds": {
-        "x": 906.0,
-        "y": 793.0,
-        "width": 333.0,
-        "height": 18.0
-      }
-    },
-    {
-      "target": "f198f409878dabd5",
-      "label": "Changed 1 file · +2 −2",
-      "role": "Note",
-      "visible": false,
-      "bounds": {
-        "x": 889.0,
-        "y": 836.0,
-        "width": 367.0,
-        "height": 18.0
-      }
     }
   ],
-  "total": 122,
+  "total": 125,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
-  "revision": "13fb8cbd705bbf41",
-  "view": "6e2ac2836f6e19e2"
+  "revision": "f8463bcb0e906c6d",
+  "view": "f28fed1e66949def"
 }

@@ -1,6 +1,6 @@
 //! The Code tab's built-in slash commands, after `OpenCode`'s own (`/init`, `/review`,
-//! `/undo`, `/compact`, `/new`, `/rename`, `/models`, `/agents`, `/copy`, `/export`,
-//! `/help`). A project command file with the same name wins, as it does upstream.
+//! `/undo`, `/redo`, `/compact`, `/new`, `/rename`, `/models`, `/agents`, `/fork`,
+//! `/copy`, `/export`, `/import`, `/help`). A project command file with the same name wins, as it does upstream.
 //! `/init` and `/review` send `OpenCode`'s prompt templates
 //! (`packages/core/src/plugin/command/*.txt`); the rest are workspace actions.
 
@@ -19,14 +19,23 @@ pub enum Builtin {
     /// Review changes: nothing (uncommitted), a commit, a branch or a pull request.
     Review(String),
     Undo,
+    /// Brings back what the last "Go back" took away.
+    Redo,
     Compact,
     New,
     /// A new name, or `None` to open the name field.
     Rename(Option<String>),
     Models,
     Agents,
+    /// Copies the conversation into a new session of the same project.
+    Fork,
     Copy,
-    Export,
+    /// Markdown, or a JSON file `/import` can open again (`/export json`).
+    Export {
+        json: bool,
+    },
+    /// Opens a conversation file saved with `/export json`, as a new session.
+    Import(String),
     Help,
     /// `/usage`: the session's tokens, cost and context use.
     Usage,
@@ -43,18 +52,21 @@ pub const BUILTINS: &[(&str, &str)] = &[
         "Review your changes · a commit, a branch or a PR number",
     ),
     ("undo", "Put back the files the last request changed"),
+    ("redo", "Bring back what the last Go back took away"),
     ("compact", "Summarise the conversation to make room"),
     ("new", "Start a new project"),
     ("rename", "Rename this session"),
     ("models", "Choose the model"),
-    (
-        "agents",
-        "Choose how the helper works: ask first, plan or auto",
-    ),
+    ("agents", "Choose the agent the helper works as"),
+    ("fork", "Copy this conversation into a new session"),
     ("copy", "Copy the conversation"),
     (
         "export",
-        "Save the conversation as a Markdown file in the project",
+        "Save the conversation in the project · add json for a file /import opens",
+    ),
+    (
+        "import",
+        "Open a conversation saved with /export json · type its file name",
     ),
     (
         "usage",
@@ -74,13 +86,18 @@ pub fn parse(prompt: &str) -> Option<Builtin> {
         "init" => Builtin::Init(arguments),
         "review" => Builtin::Review(arguments),
         "undo" => Builtin::Undo,
+        "redo" => Builtin::Redo,
         "compact" | "summarize" => Builtin::Compact,
         "new" | "clear" => Builtin::New,
         "rename" => Builtin::Rename((!arguments.is_empty()).then_some(arguments)),
         "models" => Builtin::Models,
         "agents" => Builtin::Agents,
+        "fork" => Builtin::Fork,
         "copy" => Builtin::Copy,
-        "export" => Builtin::Export,
+        "export" => Builtin::Export {
+            json: arguments.eq_ignore_ascii_case("json"),
+        },
+        "import" => Builtin::Import(arguments),
         "usage" => Builtin::Usage,
         "help" => Builtin::Help,
         _ => return None,
@@ -166,6 +183,16 @@ fn state_word(state: CallState) -> &'static str {
     }
 }
 
+/// What `/export json` writes and `/import` reads: the conversation as shown and,
+/// opaque to this crate, the model's own history so the helper can carry on.
+pub const SESSION_FILE_FORMAT: &str = "sovra-code-session";
+
+/// `garden-site-conversation.json` for "Garden site".
+pub fn export_json_file_name(title: &str) -> String {
+    let markdown = export_file_name(title);
+    format!("{}.json", markdown.trim_end_matches(".md"))
+}
+
 /// `garden-site-conversation.md` for "Garden site"; letters and digits only, so the
 /// name is safe in any project folder.
 pub fn export_file_name(title: &str) -> String {
@@ -206,6 +233,14 @@ mod tests {
             Some(Builtin::Rename(Some("Garden site".into())))
         );
         assert_eq!(parse("/clear"), Some(Builtin::New));
+        assert_eq!(parse("/redo"), Some(Builtin::Redo));
+        assert_eq!(parse("/fork"), Some(Builtin::Fork));
+        assert_eq!(parse("/export"), Some(Builtin::Export { json: false }));
+        assert_eq!(parse("/export JSON"), Some(Builtin::Export { json: true }));
+        assert_eq!(
+            parse("/import notes/old.json"),
+            Some(Builtin::Import("notes/old.json".into()))
+        );
         assert_eq!(parse("/summarize"), Some(Builtin::Compact));
         assert_eq!(parse("/goal ship it"), None, "goals have their own parser");
         assert_eq!(parse("/deploy"), None);
@@ -283,6 +318,10 @@ mod tests {
             "etc-passwd-conversation.md"
         );
         assert_eq!(export_file_name("   "), "conversation.md");
+        assert_eq!(
+            export_json_file_name("Garden site"),
+            "garden-site-conversation.json"
+        );
         assert!(export_file_name(&"a".repeat(500)).len() < 80);
     }
 }

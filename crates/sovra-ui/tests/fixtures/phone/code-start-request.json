@@ -714,12 +714,22 @@
       }
     },
     {
+      "target": "eda6eb50c362a0f5",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 798.5,
+        "width": 103.0,
+        "height": 18.0
+      }
+    },
+    {
       "target": "c55368a9ecec299c",
       "label": "Sovra",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 8.0,
+        "x": 1220.0,
         "y": 798.5,
         "width": 52.0,
         "height": 18.0
@@ -835,11 +845,11 @@
       }
     }
   ],
-  "total": 75,
+  "total": 76,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
-  "revision": "d66d43a4122ed931",
-  "view": "7b7e5c8b1a49100c"
+  "revision": "523bd1e5b555fd89",
+  "view": "5a5ae1b9fd13d71f"
 }

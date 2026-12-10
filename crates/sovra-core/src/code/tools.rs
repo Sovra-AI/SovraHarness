@@ -225,7 +225,7 @@ impl CodeToolRequest {
             // The child's own calls are checked against its agent's rules.
             Self::Subagent(task) => Some(ToolAction::Tool {
                 action: "subagent".to_owned(),
-                resource: task.agent.id().to_owned(),
+                resource: task.agent.clone(),
                 read_only: true,
             }),
         }
@@ -327,8 +327,16 @@ impl CodeToolRequest {
             Self::Connected {
                 service_name, tool, ..
             } => format!("Use {service_name}: {tool}"),
-            Self::Subagent(task) => format!("{}: {}", task.agent.name(), task.description),
+            Self::Subagent(task) => format!("{}: {}", agent_label(&task.agent), task.description),
         }
+    }
+}
+
+/// A built-in helper by its name, a project's own by its id.
+fn agent_label(id: &str) -> &str {
+    match super::CodeAgent::from_id(id) {
+        Some(agent) => agent.name(),
+        None => id,
     }
 }
 

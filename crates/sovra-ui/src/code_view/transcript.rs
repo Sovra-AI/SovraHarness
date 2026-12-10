@@ -114,6 +114,24 @@ impl CodeView {
                     // Every request can be gone back to, as OpenCode reverts a message.
                     .children((!running && starts.contains(&(removed + index))).then(|| {
                         let (session_id, entry) = (session_id.to_owned(), removed + index);
+                        design::button(("code-fork", entry), "", cx)
+                            .ghost()
+                            .small()
+                            .icon(IconName::Copy)
+                            .accessibility_label("Start a new session from before this request")
+                            .tooltip("Copies the conversation before this request into a new session, with this request ready to change. Your files stay as they are.")
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.dispatch(
+                                    CodeCommand::Fork {
+                                        session_id: session_id.clone(),
+                                        entry: Some(entry),
+                                    },
+                                    cx,
+                                );
+                            }))
+                    }))
+                    .children((!running && starts.contains(&(removed + index))).then(|| {
+                        let (session_id, entry) = (session_id.to_owned(), removed + index);
                         design::button(("code-go-back", entry), "", cx)
                             .ghost()
                             .small()

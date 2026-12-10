@@ -5,7 +5,9 @@
 
 pub mod acp;
 pub mod agent_files;
+pub mod agent_registry;
 mod agents;
+pub mod attach;
 pub mod board_access;
 pub mod builtin;
 mod checkpoints;
@@ -49,7 +51,8 @@ pub use commands::{
 };
 pub use config::{
     ConfigVariables, InstructionSource, MAX_CONFIG_BYTES, MAX_INSTRUCTION_SOURCE_FILES, MAX_RULES,
-    Placeholder, ProjectConfig, classify_instruction_source, fill, parse_config, placeholders,
+    Placeholder, ProjectConfig, ToolOutputLimits, classify_instruction_source, fill, parse_config,
+    placeholders,
 };
 pub use devices::{
     DEVICE_MODELS, DeviceKind, DeviceModel, DeviceTarget, MAX_ADDRESS_CHARS, device_model,
@@ -62,8 +65,9 @@ pub use formatter::{
 };
 pub use git::{
     FileState, GitFile, GitStatus, GitWorktree, MAX_BRANCH_CHARS, MAX_COMMIT_MESSAGE_BYTES,
-    MAX_STATUS_FILES, WORKTREES_DIR, alternative_worktree_folder, configured_worktree_folder,
-    sovra_worktree, valid_branch_name, valid_commit_message, valid_worktree_root, worktree_folder,
+    MAX_REVIEW_FILES, MAX_STATUS_FILES, WORKTREES_DIR, alternative_worktree_folder,
+    configured_worktree_folder, parse_name_status, sovra_worktree, valid_branch_name,
+    valid_commit_message, valid_review_base, valid_worktree_root, worktree_folder,
 };
 pub use glob::PathPattern;
 pub use headless::{
@@ -71,7 +75,9 @@ pub use headless::{
     attach_files, continue_session, event_session, headless_line, headless_step,
 };
 pub use mode::PermissionMode;
-pub use models::{CodeModelChoice, code_model_choices, configured_model_key, valid_model_key};
+pub use models::{
+    CodeModelChoice, code_model_choices, configured_model_key, valid_model_key, variant_thinking,
+};
 pub use output::{
     DEFAULT_SEARCH_LIMIT, TAIL_LINES, alternate_name, clamp_line, did_you_mean, format_glob,
     format_grep, format_listing, not_found_message, number_lines,
@@ -140,6 +146,10 @@ pub struct CodeSessionSummary {
     /// [`engine::CodeEngine`] installed on this computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
+    /// The agent the developer picked for this project (`OpenCode`'s agent picker);
+    /// `None` follows `default_agent`, then `build`. Plan mode always runs as `plan`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 /// The thinking levels a Code project offers, deepest last. The model's own default
@@ -296,6 +306,17 @@ pub enum CodeCommand {
         session_id: String,
         model: Option<crate::models::ModelKey>,
     },
+    /// Picks the agent the helper runs as in this project (`None` for the
+    /// project's default). Answers with [`CodeEvent::AgentChanged`].
+    SetAgent {
+        session_id: String,
+        agent: Option<String>,
+    },
+    /// Reads the project's agents for the picker. Answers with
+    /// [`CodeEvent::AgentsListed`].
+    ListAgents {
+        session_id: String,
+    },
     /// Chooses who does the coding in this project (`None` for Sovra's own helper).
     /// The conversation shown stays; the newly chosen helper starts without it.
     SetEngine {
@@ -338,6 +359,31 @@ pub enum CodeCommand {
         session_id: String,
         command: String,
     },
+    /// Compares the project folder with its last commit (`base` `None`) or with a
+    /// branch or commit, as `OpenCode`'s review view does. Answers with
+    /// [`CodeEvent::Reviewed`].
+    Review {
+        session_id: String,
+        base: Option<String>,
+    },
+    /// Chooses the agent and model for this session's next request only, as a
+    /// command file or `sovra --code-headless --agent/-m` does.
+    ChooseNext {
+        session_id: String,
+        agent: Option<String>,
+        model: Option<String>,
+    },
+    /// Adds a picture or file to the next request. Answers with
+    /// [`CodeEvent::Attached`].
+    Attach {
+        session_id: String,
+        attachment: attach::CodeAttachment,
+    },
+    /// Takes an attached item back off. Answers with [`CodeEvent::Attached`].
+    Unattach {
+        session_id: String,
+        id: u64,
+    },
     /// Takes a waiting message back out. Answers with [`CodeEvent::Inbox`].
     Unqueue {
         session_id: String,
@@ -367,6 +413,29 @@ pub enum CodeCommand {
     /// Restores the files the latest turn changed.
     Undo {
         session_id: String,
+    },
+    /// Brings back the files and conversation the last "Go back" replaced, while
+    /// no new request was sent since. Answers with [`CodeEvent::Redone`].
+    Redo {
+        session_id: String,
+    },
+    /// Copies the conversation into a new session of the same project: all of it,
+    /// or (with `entry`, a request's absolute position) what came before that
+    /// request, whose text waits in the new session's box. Files are not touched.
+    Fork {
+        session_id: String,
+        entry: Option<usize>,
+    },
+    /// Saves the conversation as a JSON file in the project that
+    /// [`CodeCommand::Import`] can open. Answers like `ExportConversation`.
+    ExportJson {
+        session_id: String,
+    },
+    /// Opens a conversation file from the project (`path`, project-relative) as a
+    /// new session of the same project.
+    Import {
+        session_id: String,
+        path: String,
     },
     /// Chooses the board this session builds for (`None` for this computer only).
     SetDevice {
@@ -562,6 +631,38 @@ pub enum CodeEvent {
     ModelChanged {
         session_id: String,
         model: Option<crate::models::ModelKey>,
+    },
+    AgentChanged {
+        session_id: String,
+        agent: Option<String>,
+    },
+    /// Every changed file against `base` (the last commit when `None`), each with
+    /// its changes; `more` files did not fit.
+    Reviewed {
+        session_id: String,
+        base: Option<String>,
+        files: Vec<FileChange>,
+        more: usize,
+    },
+    /// What the next request carries, in the order attached.
+    Attached {
+        session_id: String,
+        items: Vec<attach::AttachedItem>,
+    },
+    /// What the last "Go back" replaced is back: `files` were restored.
+    Redone {
+        session_id: String,
+        files: usize,
+    },
+    /// Whether `/redo` has something to bring back in this session.
+    RedoAvailable {
+        session_id: String,
+        available: bool,
+    },
+    /// The agents the developer can pick in this project, the default first.
+    AgentsListed {
+        session_id: String,
+        agents: Vec<agent_registry::AgentSummary>,
     },
     EngineChanged {
         session_id: String,
@@ -784,6 +885,15 @@ pub struct CodeState {
     pub engine_options: BTreeMap<String, Vec<engine::EngineOption>>,
     /// Messages typed while the helper works, by session.
     pub inbox: BTreeMap<String, Vec<inbox::QueuedMessage>>,
+    /// The agents each session's picker offers, from its last listing.
+    pub agents: BTreeMap<String, Vec<agent_registry::AgentSummary>>,
+    /// Sessions where `/redo` can bring back what "Go back" replaced.
+    pub redo: std::collections::BTreeSet<String>,
+    /// What each session's next request carries.
+    pub attached: BTreeMap<String, Vec<attach::AttachedItem>>,
+    /// Each session's last review: what it was compared with, the files, and how
+    /// many more did not fit.
+    pub reviews: BTreeMap<String, (Option<String>, Vec<FileChange>, usize)>,
 }
 
 /// At most this many file tabs stay open; the oldest closes first.
@@ -953,6 +1063,45 @@ impl CodeState {
                     session.model.clone_from(model);
                     self.error = None;
                 }
+            }
+            CodeEvent::AgentChanged { session_id, agent } => {
+                if let Some(session) = self.sessions.iter_mut().find(|s| s.id == *session_id) {
+                    session.agent.clone_from(agent);
+                    self.error = None;
+                }
+            }
+            CodeEvent::AgentsListed { session_id, agents } => {
+                self.agents.insert(session_id.clone(), agents.clone());
+            }
+            CodeEvent::RedoAvailable {
+                session_id,
+                available,
+            } => {
+                if *available {
+                    self.redo.insert(session_id.clone());
+                } else {
+                    self.redo.remove(session_id);
+                }
+            }
+            CodeEvent::Reviewed {
+                session_id,
+                base,
+                files,
+                more,
+            } => {
+                self.reviews
+                    .insert(session_id.clone(), (base.clone(), files.clone(), *more));
+            }
+            CodeEvent::Attached { session_id, items } => {
+                if items.is_empty() {
+                    self.attached.remove(session_id);
+                } else {
+                    self.attached.insert(session_id.clone(), items.clone());
+                }
+            }
+            CodeEvent::Redone { session_id, .. } => {
+                self.redo.remove(session_id);
+                self.error = None;
             }
             CodeEvent::EngineChanged { session_id, engine } => {
                 if let Some(session) = self.sessions.iter_mut().find(|s| s.id == *session_id) {

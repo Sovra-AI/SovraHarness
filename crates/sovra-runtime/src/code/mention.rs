@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use sovra_core::code::mention::{
-    MAX_ATTACHED_BYTES, directory_block, file_block, mentions, slice_lines,
+    MAX_ATTACHED_BYTES, agent_block, directory_block, file_block, mentions, slice_lines,
 };
 use sovra_core::code::{ProjectFileError, ProjectPath, readable, resolve};
 
@@ -18,7 +18,16 @@ impl Access {
         let mut blocks = Vec::new();
         let mut budget = MAX_ATTACHED_BYTES;
         let (rules, context) = (self.rules(), self.context());
+        let agents = self.shared.registry();
         for mention in mentions(prompt) {
+            // `@docs` naming a subagent hands it the work, before any file of that name.
+            if mention.lines.is_none()
+                && self.agent.is_none()
+                && agents.subagent(&mention.path).is_ok()
+            {
+                blocks.push(agent_block(mention.path.trim()));
+                continue;
+            }
             let ProjectPath::Inside(relative) = resolve(&self.shared.root, &mention.path) else {
                 continue;
             };

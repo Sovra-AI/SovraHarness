@@ -137,15 +137,15 @@
       }
     },
     {
-      "target": "809e3a370bfcdf86",
-      "label": "More: name, model, thinking, language, instructions and git",
+      "target": "8348c60b9e4275ef",
+      "label": "Review changes: every file that differs from the last commit",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
-        "x": 602.0,
+        "x": 585.0,
         "y": 42.0,
-        "width": 90.0,
+        "width": 107.0,
         "height": 36.0
       }
     },
@@ -162,12 +162,25 @@
       }
     },
     {
+      "target": "809e3a370bfcdf86",
+      "label": "More: name, model, thinking, language, instructions and git",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 64.0,
+        "y": 86.0,
+        "width": 90.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "01b384f7ba706d32",
       "label": "Run this project",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 64.0,
+        "x": 162.0,
         "y": 86.0,
         "width": 82.0,
         "height": 36.0
@@ -238,7 +251,7 @@
         "x": 80.0,
         "y": 155.0,
         "width": 596.0,
-        "height": 256.0
+        "height": 212.0
       }
     },
     {
@@ -262,6 +275,18 @@
         "x": 438.0,
         "y": 156.5,
         "width": 20.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "09722dc61be9a791",
+      "label": "Start a new session from before this request",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 434.0,
+        "y": 156.5,
+        "width": 24.0,
         "height": 36.0
       }
     },
@@ -336,6 +361,18 @@
       }
     },
     {
+      "target": "5327849f98b22ef2",
+      "label": "The contact page is in `contact.html`.",
+      "role": "Article",
+      "visible": true,
+      "bounds": {
+        "x": 80.0,
+        "y": 210.0,
+        "width": 596.0,
+        "height": 27.0
+      }
+    },
+    {
       "target": "0aedf32b0afcf1fa",
       "label": "Groups",
       "role": "Button",
@@ -359,6 +396,18 @@
       }
     },
     {
+      "target": "0ca2a736bb231603",
+      "label": "Save this answer to Saved work",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 80.0,
+        "y": 245.0,
+        "width": 596.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "49839a8ecbce977e",
       "label": "Training",
       "role": "Button",
@@ -369,18 +418,6 @@
         "y": 248.0,
         "width": 22.0,
         "height": 28.0
-      }
-    },
-    {
-      "target": "5327849f98b22ef2",
-      "label": "The contact page is in `contact.html`.",
-      "role": "Article",
-      "visible": true,
-      "bounds": {
-        "x": 80.0,
-        "y": 254.0,
-        "width": 596.0,
-        "height": 27.0
       }
     },
     {
@@ -417,15 +454,16 @@
       }
     },
     {
-      "target": "0ca2a736bb231603",
-      "label": "Save this answer to Saved work",
-      "role": "Button",
+      "target": "8263bf4ec91b8b70",
+      "label": "Write contact.html · Done",
+      "role": "ListItem",
       "visible": true,
+      "expanded": false,
       "bounds": {
-        "x": 80.0,
-        "y": 289.0,
-        "width": 596.0,
-        "height": 36.0
+        "x": 97.0,
+        "y": 306.0,
+        "width": 562.0,
+        "height": 18.0
       }
     },
     {
@@ -475,15 +513,14 @@
       }
     },
     {
-      "target": "8263bf4ec91b8b70",
-      "label": "Write contact.html · Done",
-      "role": "ListItem",
+      "target": "f198f409878dabd5",
+      "label": "Changed 1 file · +1 −0",
+      "role": "Note",
       "visible": true,
-      "expanded": false,
       "bounds": {
-        "x": 97.0,
-        "y": 350.0,
-        "width": 562.0,
+        "x": 80.0,
+        "y": 349.0,
+        "width": 596.0,
         "height": 18.0
       }
     },
@@ -508,18 +545,6 @@
         "y": 375.0,
         "width": 14.0,
         "height": 14.0
-      }
-    },
-    {
-      "target": "f198f409878dabd5",
-      "label": "Changed 1 file · +1 −0",
-      "role": "Note",
-      "visible": true,
-      "bounds": {
-        "x": 80.0,
-        "y": 393.0,
-        "width": 596.0,
-        "height": 18.0
       }
     },
     {
@@ -589,7 +614,7 @@
       }
     },
     {
-      "target": "dcac4ae8bc1cd7eb",
+      "target": "46019dd6dac4de79",
       "label": "Describe your next code change",
       "role": "MultilineTextInput",
       "visible": true,
@@ -601,7 +626,7 @@
       }
     },
     {
-      "target": "b24a9365bf7f28ef",
+      "target": "4f63cc5298f3ee75",
       "visible": true,
       "bounds": {
         "x": 89.0,
@@ -667,12 +692,24 @@
       }
     },
     {
+      "target": "be345616cae4683e",
+      "label": "Attach pictures or files",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 89.0,
+        "y": 513.0,
+        "width": 24.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "5e9a8337be502126",
       "label": "Ask first. Choose how much the helper asks before it acts",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 89.0,
+        "x": 117.0,
         "y": 513.0,
         "width": 126.0,
         "height": 36.0
@@ -684,9 +721,9 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 219.0,
+        "x": 247.0,
         "y": 513.0,
-        "width": 324.0,
+        "width": 296.0,
         "height": 36.0
       }
     },
@@ -772,11 +809,11 @@
       }
     }
   ],
-  "total": 67,
+  "total": 70,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
-  "revision": "8c6fed6ca96ae9bd",
-  "view": "4d380ae01ca120d8"
+  "revision": "008636280041befb",
+  "view": "9a05e2390fec0a72"
 }
