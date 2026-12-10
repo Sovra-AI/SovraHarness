@@ -26,6 +26,12 @@ const OVERDUE_AFTER_DAYS: i64 = 14;
 const REPOSITORY: &str = "https://github.com/Sovra-AI/SovraHarness";
 const UNRELEASED: &str = "## [Unreleased]";
 const UNRELEASED_LINK: &str = "[Unreleased]: ";
+/// Entries can also wait here, one file per change, so pull requests never edit
+/// the same lines of `CHANGELOG.md` and never conflict over it. `release` folds
+/// them under the new version and removes the files in the same commit.
+const FRAGMENTS: &str = "changelog.d";
+/// The folder's own explanation, which is never an entry.
+const FRAGMENTS_README: &str = "README.md";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Version {
@@ -252,6 +258,96 @@ impl Changelog {
     }
 }
 
+/// One waiting entry file in `changelog.d/`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Fragment {
+    name: String,
+    text: String,
+}
+
+impl Fragment {
+    /// Top-level entries, counted the way `Changelog::parse` counts them.
+    fn entries(&self) -> usize {
+        self.text
+            .lines()
+            .filter(|line| line.starts_with("- "))
+            .count()
+    }
+
+    /// Each file holds one or more `- **Title.** words` entries and nothing that
+    /// would break the changelog once folded in (a heading, a link definition).
+    fn validate(&self) -> anyhow::Result<()> {
+        let at = format!("{FRAGMENTS}/{}", self.name);
+        ensure!(
+            Path::new(&self.name)
+                .extension()
+                .is_some_and(|ext| ext == "md"),
+            "{at}: name entry files `<topic>.md`"
+        );
+        let first = self.text.lines().find(|line| !line.trim().is_empty());
+        ensure!(
+            first.is_some_and(|line| line.starts_with("- ")),
+            "{at}: start with a list entry like `- **What changed.** Why it matters.`"
+        );
+        ensure!(
+            !self
+                .text
+                .lines()
+                .any(|line| line.starts_with('#') || line.starts_with('[')),
+            "{at}: entries are list items only, without headings or link definitions"
+        );
+        Ok(())
+    }
+}
+
+/// Every entry file, sorted by name, so the folded order is stable.
+fn fragments(root: &Path) -> anyhow::Result<Vec<Fragment>> {
+    let folder = root.join(FRAGMENTS);
+    if !folder.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut found = Vec::new();
+    for entry in fs::read_dir(&folder).with_context(|| format!("read {FRAGMENTS}"))? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == FRAGMENTS_README || name.starts_with('.') || !entry.file_type()?.is_file() {
+            continue;
+        }
+        let text =
+            fs::read_to_string(entry.path()).with_context(|| format!("read {FRAGMENTS}/{name}"))?;
+        found.push(Fragment { name, text });
+    }
+    found.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(found)
+}
+
+/// Appends the entry files to the end of **Unreleased**, after what is already
+/// written there, separated by blank lines as the file's own entries are.
+fn fold_fragments(text: &str, fragments: &[Fragment]) -> anyhow::Result<String> {
+    if fragments.is_empty() {
+        return Ok(text.to_string());
+    }
+    let marker = format!("\n{UNRELEASED}\n");
+    let start = text
+        .find(&marker)
+        .map(|at| at + marker.len())
+        .with_context(|| format!("CHANGELOG.md has no `{UNRELEASED}` section"))?;
+    let end = text[start..]
+        .find("\n## ")
+        .map_or(text.len(), |at| start + at + 1);
+    let existing = text[start..end].trim();
+    let entries: Vec<&str> = std::iter::once(existing)
+        .filter(|written| !written.is_empty())
+        .chain(fragments.iter().map(|fragment| fragment.text.trim()))
+        .collect();
+    Ok(format!(
+        "{}\n{}\n\n{}",
+        &text[..start],
+        entries.join("\n\n"),
+        &text[end..]
+    ))
+}
+
 /// `[1.2.3] — 2026-01-31`. The file uses an em dash; a hyphen is accepted too.
 fn parse_release_heading(heading: &str) -> Option<Released> {
     let (version, rest) = heading.strip_prefix('[')?.split_once(']')?;
@@ -422,7 +518,11 @@ impl Status {
     }
 
     fn read(root: &Path) -> anyhow::Result<Self> {
-        let changelog = Changelog::parse(&read(root, "CHANGELOG.md")?)?;
+        let mut changelog = Changelog::parse(&read(root, "CHANGELOG.md")?)?;
+        changelog.waiting += fragments(root)?
+            .iter()
+            .map(Fragment::entries)
+            .sum::<usize>();
         let tag = format!("v{}", changelog.latest().version);
         Ok(Self::of(
             &changelog,
@@ -449,7 +549,7 @@ impl Status {
             )
         });
         lines.push(format!(
-            "  Waiting    {} under Unreleased{committed}",
+            "  Waiting    {} under Unreleased or in {FRAGMENTS}/{committed}",
             plural(self.waiting, "changelog entry")
         ));
         if self.verdict == Verdict::NothingWaiting {
@@ -550,7 +650,15 @@ pub(crate) fn remind(root: &Path) {
 /// changelog describe the same release.
 pub(crate) fn check(root: &Path) -> anyhow::Result<()> {
     let version = consistent(root)?;
-    println!("checked version {version}: Cargo.toml, Cargo.lock and CHANGELOG.md agree");
+    let waiting = fragments(root)?;
+    for fragment in &waiting {
+        fragment.validate()?;
+    }
+    println!(
+        "checked version {version}: Cargo.toml, Cargo.lock and CHANGELOG.md agree; {} in \
+         {FRAGMENTS}/ well formed",
+        plural(waiting.len(), "entry file")
+    );
     Ok(())
 }
 
@@ -596,7 +704,8 @@ pub(crate) fn prepare(root: &Path, args: &[String]) -> anyhow::Result<()> {
     let status = Status::read(root)?;
     ensure!(
         status.waiting > 0,
-        "nothing is waiting under `{UNRELEASED}` in CHANGELOG.md, so there is nothing to release"
+        "nothing is waiting under `{UNRELEASED}` in CHANGELOG.md or in {FRAGMENTS}/, so there \
+         is nothing to release"
     );
     let current = status.published.version;
     ensure!(
@@ -626,15 +735,24 @@ pub(crate) fn prepare(root: &Path, args: &[String]) -> anyhow::Result<()> {
         moved > 0,
         "Cargo.lock lists no workspace package at {current}"
     );
-    let changelog = cut_changelog(&read(root, "CHANGELOG.md")?, current, next, today)?;
+    let waiting = fragments(root)?;
+    for fragment in &waiting {
+        fragment.validate()?;
+    }
+    let folded = fold_fragments(&read(root, "CHANGELOG.md")?, &waiting)?;
+    let changelog = cut_changelog(&folded, current, next, today)?;
     write(root, "Cargo.toml", &manifest)?;
     write(root, "Cargo.lock", &lock)?;
     write(root, "CHANGELOG.md", &changelog)?;
+    for fragment in &waiting {
+        let path = format!("{FRAGMENTS}/{}", fragment.name);
+        fs::remove_file(root.join(&path)).with_context(|| format!("remove {path}"))?;
+    }
     consistent(root).context("the release edit left the files inconsistent")?;
 
     println!(
         "\nNext, from a `main` whose CI is green:\n  \
-         git add Cargo.toml Cargo.lock CHANGELOG.md\n  \
+         git add Cargo.toml Cargo.lock CHANGELOG.md {FRAGMENTS}\n  \
          git commit -m \"🔖 release: SovraHarness {next}\"\n  \
          git push origin HEAD:main\n\
          That push builds and publishes {next} for macOS, Windows and Linux \
@@ -1077,6 +1195,85 @@ Intro text.
     }
 
     /// A release of the shipped files is consistent too, so the first real run of
+    fn fragment(name: &str, text: &str) -> Fragment {
+        Fragment {
+            name: name.to_string(),
+            text: text.to_string(),
+        }
+    }
+
+    #[test]
+    fn entry_files_fold_in_after_the_written_entries() {
+        let text = "# Changelog\n\n## [Unreleased]\n\n- **Written.** Here.\n\n\
+                    ## [0.1.0] — 2026-01-01\n\n- **Old.**\n";
+        let folded = fold_fragments(
+            text,
+            &[
+                fragment("a.md", "- **First.** One\n  wrapped.\n"),
+                fragment("b.md", "\n- **Second.** Two.\n- **Third.**\n"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            folded,
+            "# Changelog\n\n## [Unreleased]\n\n- **Written.** Here.\n\n\
+             - **First.** One\n  wrapped.\n\n- **Second.** Two.\n- **Third.**\n\n\
+             ## [0.1.0] — 2026-01-01\n\n- **Old.**\n"
+        );
+        assert_eq!(Changelog::parse(&folded).unwrap().waiting, 4);
+    }
+
+    #[test]
+    fn entry_files_fill_an_empty_unreleased_section() {
+        let text = "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] — 2026-01-01\n";
+        let folded = fold_fragments(text, &[fragment("a.md", "- **New.**\n")]).unwrap();
+        assert_eq!(
+            folded,
+            "# Changelog\n\n## [Unreleased]\n\n- **New.**\n\n## [0.1.0] — 2026-01-01\n"
+        );
+        assert_eq!(fold_fragments(text, &[]).unwrap(), text);
+    }
+
+    #[test]
+    fn entry_files_count_and_must_be_plain_entries() {
+        assert_eq!(
+            fragment("a.md", "- **One.**\n  more\n- **Two.**\n").entries(),
+            2
+        );
+        assert!(fragment("a.md", "- **Fine.**\n").validate().is_ok());
+        for (name, text) in [
+            ("a.txt", "- **Wrong name.**\n"),
+            ("a.md", ""),
+            ("a.md", "Words without a list item.\n"),
+            ("a.md", "- **Entry.**\n## [9.9.9] — 2030-01-01\n"),
+            ("a.md", "- **Entry.**\n[link]: https://example.com\n"),
+        ] {
+            assert!(
+                fragment(name, text).validate().is_err(),
+                "{name}: {text:?} must be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn the_entry_folder_is_read_without_its_readme() {
+        let root = std::env::temp_dir().join(format!("xtask-fragments-{}", std::process::id()));
+        let folder = root.join(FRAGMENTS);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(FRAGMENTS_README), "# Explains\n").unwrap();
+        fs::write(folder.join("b.md"), "- **B.**\n").unwrap();
+        fs::write(folder.join("a.md"), "- **A.**\n").unwrap();
+        fs::write(folder.join(".gitkeep"), "").unwrap();
+        let names: Vec<String> = fragments(&root)
+            .unwrap()
+            .into_iter()
+            .map(|fragment| fragment.name)
+            .collect();
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(names, ["a.md", "b.md"]);
+        assert_eq!(fragments(&root).unwrap(), []);
+    }
+
     /// `cargo xtask release` is not the first time its edits meet these files.
     #[test]
     fn releasing_the_shipped_files_keeps_them_consistent() {
