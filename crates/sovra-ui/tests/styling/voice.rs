@@ -149,6 +149,7 @@ fn code_reply_play_survives_shell_refresh_and_reads_the_reply(cx: &mut TestAppCo
         worktree_root: None,
         thinking: ThinkingLevel::default(),
         engine: None,
+        agent: None,
     };
     for event in [
         CodeEvent::Loaded {
@@ -221,6 +222,7 @@ fn earlier_code_replies_keep_their_play_button_while_a_new_reply_streams(cx: &mu
         worktree_root: None,
         thinking: ThinkingLevel::default(),
         engine: None,
+        agent: None,
     };
     for event in [
         CodeEvent::Loaded {
