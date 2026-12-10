@@ -1,4 +1,4 @@
-//! The main window's root view: title bar (when the app draws one), Login / 3-column Main Chat workspace, and status bar.
+//! The main window's root view: title bar (when the app draws one), Login, the workspace, and status bar.
 
 use gpui_kit::component::{
     ActiveTheme as _, Selectable as _, TitleBar, WindowExt as _, h_flex,
@@ -19,7 +19,6 @@ use sovra_core::{
 use crate::RuntimeClient;
 use crate::chat_view::{ChatPresentation, render_chat_column};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
-use crate::inspector::render_inspector;
 use crate::knowledge_view::render_knowledge_view;
 use crate::login::render_login_screen;
 use crate::my_ais_view::render_my_ais_view;
@@ -143,7 +142,6 @@ pub struct Shell {
     pub(crate) explorer: crate::knowledge_explorer::ExplorerView,
     pub(crate) file_index: crate::file_index_view::FileIndexView,
     pub(crate) memory_view: Entity<crate::memory_view::MemoryView>,
-    search_input: Entity<InputState>,
     history_search_input: Entity<InputState>,
     rename_thread_input: Entity<InputState>,
     schedule_name_input: Entity<InputState>,
@@ -276,8 +274,6 @@ impl Shell {
                 InputEvent::PressEnter { .. } => {}
             },
         );
-        let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search anything..."));
         let skill_library = crate::skill_library::SkillLibrary::new(window, cx);
         let plugins = crate::plugin_browser::PluginBrowser::new(window, cx);
         let explorer = crate::knowledge_explorer::ExplorerView::new(window, cx);
@@ -1257,7 +1253,6 @@ impl Shell {
             explorer,
             file_index,
             memory_view,
-            search_input,
             history_search_input,
             rename_thread_input,
             schedule_name_input,
@@ -2500,22 +2495,6 @@ impl Shell {
         self.refresh(cx);
     }
 
-    pub fn preview_personal_ai(&mut self, cx: &mut Context<Self>) {
-        self.state.activate_preview_ai();
-        self.refresh(cx);
-    }
-
-    pub fn handle_config_card_click(&mut self, key: &str, cx: &mut Context<Self>) {
-        match key {
-            "model" => self.select_tab(NavTab::MyAis, cx),
-            "deployment" => self.state.activate_preview_ai(),
-            "knowledge" => self.select_tab(NavTab::Knowledge, cx),
-            "memory" | "behaviour" | "guardrails" => self.select_tab(NavTab::Settings, cx),
-            _ => {}
-        }
-        self.refresh(cx);
-    }
-
     pub fn handle_llm_setup_action(
         &mut self,
         target: &str,
@@ -2793,26 +2772,17 @@ impl Render for Shell {
                     .border_color(border)
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(muted_foreground)
-                    // The model sits bottom left, where people look to change it.
-                    .child({
-                        let model = self.status_model(cx);
-                        let foreground = cx.theme().foreground;
+                    // The installed version, quietly bottom left, for "which version do I have?".
+                    // Plain drawn text with no accessible label: labelled elements are what a
+                    // phone reads, and its saved readouts must not change with every release.
+                    .child(
                         div()
-                            .id("status-model")
+                            .id("status-version")
                             .test_support()
-                            .role(Role::Button)
-                            .aria_label(model.clone())
-                            .tooltip(|window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new("Change the model")
-                                    .build(window, cx)
-                            })
-                            .cursor_pointer()
-                            .rounded(t.radius.small)
+                            .flex_shrink_0()
                             .px(t.space.small)
-                            .hover(move |style| style.text_color(foreground))
-                            .on_click(cx.listener(|shell, _, _, cx| shell.choose_status_model(cx)))
-                            .child(model)
-                    })
+                            .child(concat!("Sovra ", env!("CARGO_PKG_VERSION"))),
+                    )
                     // What the open Code project has used, as OpenCode's status shows.
                     .children(self.code_usage(cx).map(|usage| {
                         div()
@@ -2824,10 +2794,42 @@ impl Render for Shell {
                             .truncate()
                             .child(usage)
                     }))
-                    .child(match &self.state.runtime_status {
-                        RuntimeStatus::Starting => "Connecting…",
-                        RuntimeStatus::Ready { .. } => "Ready",
-                        RuntimeStatus::Stopped => "Disconnected",
+                    // The model sits bottom right; a working connection needs no word, but
+                    // a missing one still says so beside it.
+                    .child({
+                        let model = self.status_model(cx);
+                        let foreground = cx.theme().foreground;
+                        let connection = match &self.state.runtime_status {
+                            RuntimeStatus::Starting => Some("Connecting…"),
+                            RuntimeStatus::Ready { .. } => None,
+                            RuntimeStatus::Stopped => Some("Disconnected"),
+                        };
+                        h_flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(t.space.small)
+                            .children(connection)
+                            .child(
+                                div()
+                                    .id("status-model")
+                                    .test_support()
+                                    .role(Role::Button)
+                                    .aria_label(model.clone())
+                                    .tooltip(|window, cx| {
+                                        gpui_kit::component::tooltip::Tooltip::new(
+                                            "Change the model",
+                                        )
+                                        .build(window, cx)
+                                    })
+                                    .cursor_pointer()
+                                    .rounded(t.radius.small)
+                                    .px(t.space.small)
+                                    .hover(move |style| style.text_color(foreground))
+                                    .on_click(cx.listener(|shell, _, _, cx| {
+                                        shell.choose_status_model(cx);
+                                    }))
+                                    .child(model),
+                            )
                     }),
             )
     }
@@ -3190,9 +3192,6 @@ impl Shell {
                     } else {
                         body.child(div().absolute().inset_0().occlude().child(panel))
                     };
-                }
-                if self.state.active_tab == NavTab::Knowledge && self.inspector_docked {
-                    body = body.child(render_inspector(&self.state, &self.search_input, cx));
                 }
                 v_flex()
                     .flex_1()

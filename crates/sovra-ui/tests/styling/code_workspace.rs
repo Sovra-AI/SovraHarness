@@ -66,6 +66,7 @@ fn session(id: &str) -> CodeSessionSummary {
     CodeSessionSummary {
         thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
         engine: None,
+        agent: None,
         id: id.into(),
         title: format!(
             "Improve the website for our community garden · {}",
@@ -3366,9 +3367,13 @@ fn clicking_the_status_bar_model_opens_where_it_is_chosen(cx: &mut TestAppContex
         window.render_frame(cx);
         let model = window.find("status-model");
         assert_eq!(model.role(), Some(gpui_kit::Role::Button));
-        // Bottom left of the window, where people look for it.
-        assert!(model.bounds().left() < px(1280.) / 4.);
+        // Bottom right of the window; the installed version takes the bottom left.
+        assert!(model.bounds().right() > px(1280.) * 0.75);
         assert!(model.bounds().bottom() > px(800.) * 0.9);
+        let version = window.find("status-version");
+        assert!(version.visible());
+        assert!(version.bounds().left() < px(1280.) / 4.);
+        assert!(version.bounds().bottom() > px(800.) * 0.9);
         window.click("status-model", cx);
         window.render_frame(cx);
     })

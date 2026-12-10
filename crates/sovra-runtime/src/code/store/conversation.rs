@@ -153,6 +153,7 @@ mod tests {
             worktree_root: None,
             thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
             engine: None,
+            agent: None,
         }
     }
 

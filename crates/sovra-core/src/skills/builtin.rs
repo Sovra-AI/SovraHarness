@@ -27,6 +27,9 @@ impl Skill {
             "goal" => "Keep working toward a coding goal",
             "code-init" => "Explain my project to the coding helper",
             "code-review" => "Check my code changes for mistakes",
+            "code-agent" => "Choose how the coding helper works",
+            "code-fork" => "Try another idea in a copy",
+            "code-save" => "Save or open a coding conversation",
             "coding-helper" => "Choose who does the coding",
             "training" => "Teach your own AI model with your group",
             "train-on-marked" => "Teach an AI only from what you marked",
@@ -87,7 +90,7 @@ impl Skill {
             "progress" => "Show a step-by-step progress bar",
             "pool-card" => "See your computer pool at a glance",
             "coding" => "Build a website or get help with code",
-            "deep-research" => "Deep research with a living board",
+            "deep-research" => "Research a question and save a sourced report",
             "stock-market" => "Stock market & company helper",
             "housing-market" => "Home buying & rental explorer",
             "housing-advisor" => "Mortgage & home budget advisor",
@@ -112,25 +115,33 @@ impl Skill {
         }
         .to_owned();
 
-        let summary = self
-            .description
-            .strip_prefix("Consult this specialist when you need help with: ")
-            .or_else(|| self.description.strip_prefix("Use when "))
-            .map_or_else(
-                || self.description.clone(),
-                |rest| {
-                    let mut chars = rest.chars();
-                    match chars.next() {
-                        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-                        None => self.description.clone(),
-                    }
-                },
-            );
+        let summary = if self.name == "deep-research" {
+            "Looks into your question, shows the work on a board, and saves a report with the sources it found. You can choose a short overview, a detailed report, or a very detailed one.".to_owned()
+        } else {
+            self.description
+                .strip_prefix("Consult this specialist when you need help with: ")
+                .or_else(|| self.description.strip_prefix("Use when "))
+                .map_or_else(
+                    || self.description.clone(),
+                    |rest| {
+                        let mut chars = rest.chars();
+                        match chars.next() {
+                            Some(first) => {
+                                first.to_uppercase().collect::<String>() + chars.as_str()
+                            }
+                            None => self.description.clone(),
+                        }
+                    },
+                )
+        };
 
         let (example_display, sample_draft) = match self.name.as_str() {
             "goal" => ("Make the opening times on my garden club website easy to read on a phone, and check that the tests pass.".into(), "/goal Make the opening times easy to read on a phone, and check that the tests pass.".into()),
             "code-init" => ("Read my garden club website project and write down how it is built and tested, so the helper gets it right next time.".into(), "/code-init".into()),
             "code-review" => ("Look over the changes I made to my garden club website today and tell me if anything is broken.".into(), "/code-review".into()),
+            "code-agent" => ("Let the careful reviewer my project describes do the work on my garden club website.".into(), "/code-agent".into()),
+            "code-fork" => ("Copy this conversation so I can try a bolder design for my garden club website without losing the first one.".into(), "/code-fork".into()),
+            "code-save" => ("Save the conversation about my garden club website so I can carry on with it on my other computer.".into(), "/code-save".into()),
             "coding-helper" => ("Let Claude do the coding in the project I have open.".into(), "/coding-helper Claude".into()),
             "code" => ("Open the folder for my garden club website and make the opening times easier to read.".into(), "/code Make the opening times on my garden club website easier to read.".into()),
             "training" => ("Open Training and press Start training to try the garden sample, or paste your family's recipes or choose a text file first. Watch the chart as it learns, then press Try it to see what it writes. Leave Train with my group on and everyone in your group gets the finished model. Turn on Add finished models to Ollama to run it with ollama run.".to_owned(), "/training".to_owned()),
@@ -336,7 +347,7 @@ impl Skill {
             ),
             "deep-research" => sample_pair(
                 "deep-research",
-                "Compare heat pumps vs gas boilers for a small family home and save a clear report",
+                "Compare heat pumps vs gas boilers for a small family home and save a detailed report",
             ),
             "stock-market" => sample_pair(
                 "stock-market",
@@ -478,7 +489,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "code",
             "Work on a software project",
-            "Ask in chat to build or change a website, app or program; Sovra opens Code with your request. Type /code to start empty and choose a folder. Open a folder or connect a Raspberry Pi by its address. The helper reads code, edits files and runs tests. You can keep typing while it works; it reads your message at its next step. Multi-file changes use one approval and apply together or not at all. Start a line with ! to run a command and show the output. Ask for wiring drawings, web research, or a search of Sovra's saved knowledge. Follow project skills. Choose Sovra, Claude, Codex, Grok or OpenCode under More; /coding-helper switches, and Sovra can set one up. Choose a board on Plugins, then Deploy to send and start the project.",
+            "Ask in chat to build or change a website, app or program; Sovra opens Code with your request. Type /code to start empty and choose a folder. Open a folder or connect a Raspberry Pi by its address. The helper reads code, edits files and runs tests. You can keep typing while it works; it reads your message at its next step. Multi-file changes use one approval and apply together or not at all. Start a line with ! to run a command and show the output. Paste a picture into the box or press + to attach pictures and files. Undo puts files back; Redo brings back what Go back took away. Ask for wiring drawings, web research, or a search of Sovra's saved knowledge. Follow project skills. Choose Sovra, Claude, Codex, Grok or OpenCode under More; /coding-helper switches, and Sovra can set one up. Choose a board on Plugins, then Deploy to send and start the project.",
             SkillAction::Code,
             &[],
         ),
@@ -509,6 +520,27 @@ pub fn builtin_skills() -> Vec<Skill> {
             "In Code, the helper reads the changes you have not committed yet (or a commit, a branch or a pull request you name) and points out real mistakes, plainly and without nitpicking.",
             SkillAction::CodeReview,
             &[],
+        ),
+        action(
+            "code-agent",
+            "Choose how the coding helper works",
+            "In Code, pick the agent the helper works as: Build to make changes, Plan to only plan, or one your project adds, such as a careful reviewer. Type @ and a helper's name in a request to hand that part of the work to it.",
+            SkillAction::CodeAgent,
+            &["code-agents"],
+        ),
+        action(
+            "code-fork",
+            "Try another idea in a copy",
+            "In Code, copy the conversation into a new session to try a different idea without losing this one. The copy button beside any of your requests starts again from just before it, with that request ready to change. Your files stay as they are.",
+            SkillAction::CodeFork,
+            &["code-copy"],
+        ),
+        action(
+            "code-save",
+            "Save or open a coding conversation",
+            "In Code, save the conversation as a file in your project and open it again later or on another computer: /export json saves it and /import with the file name opens it as a new session. /export on its own saves a page you can read.",
+            SkillAction::CodeSave,
+            &["code-export"],
         ),
         action(
             "index-folder",

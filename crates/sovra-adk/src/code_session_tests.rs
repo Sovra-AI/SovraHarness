@@ -273,6 +273,10 @@ fn turn(prompt: &str, mode: PermissionMode) -> CodeTurn {
     CodeTurn {
         goal: None,
         remote_tools: Vec::new(),
+        agents: None,
+        max_steps: None,
+        tools_off: false,
+        images: Vec::new(),
         prompt: prompt.to_owned(),
         mode,
         instructions: vec![ProjectInstruction {
@@ -958,9 +962,7 @@ fn subagent_arguments_parse_and_only_the_top_helper_gets_the_tool() {
         &json!({ "agent": "explore", "description": "Find the router", "prompt": "Find where routes are defined." }),
     )
     .expect("task");
-    assert!(
-        matches!(task, CodeToolRequest::Subagent(request) if request.agent == sovra_core::code::CodeAgent::Explore)
-    );
+    assert!(matches!(task, CodeToolRequest::Subagent(request) if request.agent == "explore"));
     assert!(
         parse(
             Kind::Subagent,
