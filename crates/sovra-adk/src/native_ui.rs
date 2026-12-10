@@ -7,7 +7,7 @@ use adk_ui::{ACTIVE_SURFACE_STATE_KEY, UiToolset, schema::Component};
 use serde_json::Value;
 use sovra_core::{AgUiWidget, UiComponent};
 
-pub(crate) const INSTRUCTION: &str = "Native UI tools are optional. Answer normal conversational questions directly in Markdown, including ordinary lists and tables. Use a native UI tool when they ask for a card, AG-UI, or an interactive interface, or when a concrete choice or confirmation benefits from buttons. Do not turn greetings, explanations or simple answers into cards, menus or task workflows. Never invent progress, actions or tool results. When a connected service already showed a native card, do not wrap it again. If run_terminal_command is available, never ask in chat whether you may run a command or change files, and never paste a command in chat for the person to copy or run themselves: call that tool so they see Allow once, Always allow, and Don't allow on a card. Permission is that card, not a chat question. When they click a button, their next message is the button's visible label — treat that as their choice and continue. Use only tools actually available in this session.";
+pub(crate) const INSTRUCTION: &str = "Native UI tools are optional. Answer normal conversational questions directly in Markdown, including ordinary lists and tables. Use a native UI tool when they ask for a card, AG-UI, or an interactive interface, or when a concrete choice or confirmation benefits from buttons. Do not turn greetings, explanations or simple answers into cards, menus or task workflows. Never invent progress, actions or tool results. When a connected service already showed a native card, do not wrap it again. If run_terminal_command is available, never ask in chat whether you may run a command or change files, and never paste a command in chat for the person to copy or run themselves: call that tool so they see Allow once, Always allow, and Don't allow on a card. Permission is that card, not a chat question. When they click a button, their next message is the button's visible label — treat that as their choice and continue. When they ask where something is, or which places are nearby — for example which shopping malls are in the area — call render_places with each place's name, area, short description (include hours when you know them) and coordinates when you know them. Different places need different coordinates. A place you cannot locate still needs its name, area and description. Call render_image for a picture and always give its accessible name; pass only an inline data URL, base64 bytes, or a local file, never a web address. Call render_chart when comparing two or more numbers: give a title and each label with its number, using bar or line. Ordinary greetings and explanations stay Markdown. Use only tools actually available in this session.";
 
 // Advertise only tools whose entire output can be rendered by this native client,
 // plus Sovra's own computer-pool card, which travels with them.
@@ -25,6 +25,7 @@ pub(crate) fn tools() -> Vec<Arc<dyn Tool>> {
             )
         })
         .map(|tool| Arc::new(NativeTool(tool)) as Arc<dyn Tool>)
+        .chain(crate::native_components::tools())
         .chain(std::iter::once(crate::pool_cards::tool()))
         .chain(std::iter::once(crate::code_offer::tool()))
         .collect()
@@ -72,6 +73,7 @@ pub(crate) fn extract_surfaces(event: &adk_core::Event) -> Vec<AgUiWidget> {
             };
             let revision = event.actions.state_delta.get(ACTIVE_SURFACE_STATE_KEY);
             decode_surface(&function_response.response, revision)
+                .or_else(|| crate::native_components::widget_from_tool(&function_response.response))
         })
         .collect()
 }
@@ -266,5 +268,289 @@ mod tests {
             INSTRUCTION.contains("paste a command in chat for the person to copy or run"),
             "{INSTRUCTION}"
         );
+    }
+
+    #[test]
+    fn places_image_and_chart_come_from_the_native_tools() {
+        let offered = tools();
+        let names: Vec<String> = offered.iter().map(|tool| tool.name().to_owned()).collect();
+        println!("native tools: {}", names.join(", "));
+        for name in [
+            "render_card",
+            "render_alert",
+            "render_confirm",
+            "render_table",
+            "render_progress",
+            "render_places",
+            "render_image",
+            "render_chart",
+        ] {
+            assert!(
+                names.iter().any(|offered| offered == name),
+                "missing {name} in {names:?}"
+            );
+        }
+        assert!(INSTRUCTION.contains("shopping malls"), "{INSTRUCTION}");
+        assert!(INSTRUCTION.contains("render_places"), "{INSTRUCTION}");
+        assert!(INSTRUCTION.contains("render_image"), "{INSTRUCTION}");
+        assert!(INSTRUCTION.contains("render_chart"), "{INSTRUCTION}");
+        assert!(
+            INSTRUCTION.contains("Ordinary greetings and explanations stay Markdown"),
+            "{INSTRUCTION}"
+        );
+        println!("model instruction: {INSTRUCTION}");
+
+        let places = run_tool(
+            "render_places",
+            json!({
+                "places": [
+                    {
+                        "name": "Central Phuket",
+                        "area": "Phuket Town",
+                        "description": "Floresta and Festival, joined by a skywalk. Open 11:00–22:00.",
+                        "latitude": 7.875,
+                        "longitude": 98.375
+                    },
+                    {
+                        "name": "Jungceylon",
+                        "area": "Patong",
+                        "description": "In Patong, with a food court and an evening square. Open 11:00–22:00.",
+                        "latitude": 7.75,
+                        "longitude": 98.25
+                    }
+                ]
+            }),
+        );
+        let component = first_component("render_places", &places);
+        let UiComponent::Places { places: malls } = &component else {
+            panic!("places tool must return a map, got {component:?}");
+        };
+        assert_eq!(malls.len(), 2);
+        assert_eq!(malls[0].name, "Central Phuket");
+        assert_eq!(malls[0].area, "Phuket Town");
+        assert!(malls[0].description.contains("11:00"));
+        assert_eq!(malls[0].latitude_micro, Some(7_875_000));
+        assert_eq!(malls[0].longitude_micro, Some(98_375_000));
+        assert_eq!(malls[1].name, "Jungceylon");
+        assert_eq!(malls[1].area, "Patong");
+        assert!(malls[1].description.contains("evening square"));
+        assert_eq!(malls[1].latitude_micro, Some(7_750_000));
+        assert_eq!(malls[1].longitude_micro, Some(98_250_000));
+        assert_ne!(malls[0].latitude_micro, malls[1].latitude_micro);
+        assert_ne!(malls[0].longitude_micro, malls[1].longitude_micro);
+        let saved = serde_json::to_string(&component).expect("map saves");
+        assert_eq!(
+            serde_json::from_str::<UiComponent>(&saved).expect("map loads"),
+            component
+        );
+        println!("places tool returned both malls with distinct coordinates");
+
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        let image = run_tool(
+            "render_image",
+            json!({
+                "name": "Central Phuket mall",
+                "source": format!("data:image/png;base64,{png}")
+            }),
+        );
+        let picture = first_component("render_image", &image);
+        let UiComponent::Image { name, bytes } = &picture else {
+            panic!("image tool must return a picture, got {picture:?}");
+        };
+        assert_eq!(name, "Central Phuket mall");
+        assert!(
+            bytes
+                .as_ref()
+                .is_some_and(|bytes| bytes.starts_with(b"\x89PNG"))
+        );
+        let png_bytes = bytes.as_ref().map_or(0, Vec::len);
+        println!("image name={name:?} png_bytes={png_bytes}");
+        let remote = run_tool(
+            "render_image",
+            json!({"name": "Central Phuket mall", "source": "https://example.com/mall.png"}),
+        );
+        let named = first_component("render_image", &remote);
+        assert!(matches!(
+            named,
+            UiComponent::Image { name, bytes: None } if name == "Central Phuket mall"
+        ));
+        println!("image tool kept the accessible name for a web address");
+
+        let chart = run_tool(
+            "render_chart",
+            json!({
+                "title": "Shops compared",
+                "kind": "bar",
+                "values": [
+                    {"label": "Floresta", "value": 120},
+                    {"label": "Festival", "value": 80}
+                ]
+            }),
+        );
+        let compared = first_component("render_chart", &chart);
+        let UiComponent::Chart {
+            title,
+            kind,
+            values,
+        } = &compared
+        else {
+            panic!("chart tool must return a chart, got {compared:?}");
+        };
+        assert_eq!(title, "Shops compared");
+        assert_eq!(*kind, sovra_core::ChartKind::Bar);
+        assert_eq!(values[0].label, "Floresta");
+        assert_eq!(values[0].value_milli, 120_000);
+        assert_eq!(values[1].label, "Festival");
+        assert_eq!(values[1].value_milli, 80_000);
+        println!(
+            "chart title={title:?} kind={kind:?} {}={} {}={}",
+            values[0].label, values[0].value_milli, values[1].label, values[1].value_milli
+        );
+        let line = run_tool(
+            "render_chart",
+            json!({
+                "title": "Hours",
+                "kind": "line",
+                "values": [
+                    {"label": "Opens", "value": 11},
+                    {"label": "Closes", "value": 22}
+                ]
+            }),
+        );
+        assert!(matches!(
+            first_component("render_chart", &line),
+            UiComponent::Chart {
+                kind: sovra_core::ChartKind::Line,
+                ..
+            }
+        ));
+        let rejected = run_tool(
+            "render_chart",
+            json!({
+                "title": "Shares",
+                "kind": "pie",
+                "values": [
+                    {"label": "A", "value": 1},
+                    {"label": "B", "value": 2}
+                ]
+            }),
+        );
+        assert_eq!(rejected["shown"], false);
+        assert_eq!(extract_from_response("render_chart", &rejected).len(), 0);
+        println!("chart tool returned the labeled comparison");
+
+        let upstream_chart: Component = serde_json::from_str(
+            r#"{"type":"chart","kind":"bar","x_key":"name","y_keys":["value"],"data":[{"name":"A","value":1}]}"#,
+        )
+        .expect("upstream chart json");
+        let upstream_image: Component = serde_json::from_str(
+            r#"{"type":"image","src":"https://example.com/a.png","alt":"Mall"}"#,
+        )
+        .expect("upstream image json");
+        for component in [upstream_chart, upstream_image] {
+            let alert = convert(component);
+            assert!(
+                matches!(alert, UiComponent::Alert { ref title, .. } if title == "Unsupported component"),
+                "upstream chart and image stay unsupported, got {alert:?}"
+            );
+        }
+        println!("native tools test passed");
+    }
+
+    fn run_tool(name: &str, args: Value) -> Value {
+        let tool = tools()
+            .into_iter()
+            .find(|tool| tool.name() == name)
+            .unwrap_or_else(|| panic!("shipped tool {name}"));
+        futures::executor::block_on(tool.execute(Arc::new(FakeToolContext::new()), args))
+            .unwrap_or_else(|error| panic!("{name} failed: {error}"))
+    }
+
+    fn first_component(name: &str, response: &Value) -> UiComponent {
+        let widgets = extract_from_response(name, response);
+        let Some(AgUiWidget::Components { components, .. }) = widgets.into_iter().next() else {
+            panic!("{name} did not become a native surface: {response}");
+        };
+        components
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| panic!("{name} was empty"))
+    }
+
+    fn extract_from_response(name: &str, response: &Value) -> Vec<AgUiWidget> {
+        let mut event = adk_core::Event::new("invocation");
+        let mut content = adk_core::Content::new("tool");
+        content.parts.push(Part::FunctionResponse {
+            function_response: adk_core::FunctionResponseData::new(name, response.clone()),
+            id: None,
+            annotations: None,
+        });
+        event.llm_response.content = Some(content);
+        extract_surfaces(&event)
+    }
+
+    struct FakeToolContext {
+        content: adk_core::Content,
+        actions: std::sync::Mutex<adk_core::EventActions>,
+    }
+
+    impl FakeToolContext {
+        fn new() -> Self {
+            Self {
+                content: adk_core::Content::new("user"),
+                actions: std::sync::Mutex::new(adk_core::EventActions::default()),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl adk_core::ReadonlyContext for FakeToolContext {
+        fn invocation_id(&self) -> &'static str {
+            "invocation"
+        }
+        fn agent_name(&self) -> &'static str {
+            "sovra"
+        }
+        fn user_id(&self) -> &'static str {
+            "user"
+        }
+        fn app_name(&self) -> &'static str {
+            "sovra"
+        }
+        fn session_id(&self) -> &'static str {
+            "session"
+        }
+        fn branch(&self) -> &'static str {
+            ""
+        }
+        fn user_content(&self) -> &adk_core::Content {
+            &self.content
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl adk_core::CallbackContext for FakeToolContext {
+        fn artifacts(&self) -> Option<Arc<dyn adk_core::Artifacts>> {
+            None
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ToolContext for FakeToolContext {
+        fn function_call_id(&self) -> &'static str {
+            "call"
+        }
+        fn actions(&self) -> adk_core::EventActions {
+            self.actions.lock().expect("test lock").clone()
+        }
+        fn set_actions(&self, actions: adk_core::EventActions) {
+            *self.actions.lock().expect("test lock") = actions;
+        }
+        async fn search_memory(
+            &self,
+            _query: &str,
+        ) -> adk_core::Result<Vec<adk_core::MemoryEntry>> {
+            Ok(Vec::new())
+        }
     }
 }

@@ -80,7 +80,8 @@ Sovra follows [Semantic Versioning](https://semver.org/). There is one version:
 installers and the update feeds take it from there.
 
 - **It names the prepared or released version.** It changes only in a release
-  commit. Work in between is recorded under **Unreleased** in the [changelog](../CHANGELOG.md),
+  commit. Work in between is recorded as entry files in [`changelog.d/`](../changelog.d/README.md)
+  or under **Unreleased** in the [changelog](../CHANGELOG.md),
   which follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Before 1.0.0** (now): a release with a new feature, a removal or changed
   behaviour is a minor version (`0.9.0 → 0.10.0`). A release with only fixes is a
@@ -175,18 +176,19 @@ tag can publish.
    last release (`feat`, `remove` or a breaking marker makes it minor before
    1.0; fixes alone make it patch); pass `patch`,
    `minor` or `major` to choose, and `--dry-run` to look first. It sets the
-   version in `Cargo.toml` and `Cargo.lock`, moves everything under
-   **Unreleased** to `## [X.Y.Z] — date` (today in UTC) and moves the compare
+   version in `Cargo.toml` and `Cargo.lock`, folds the entry files waiting in
+   [`changelog.d/`](../changelog.d/README.md) into **Unreleased** (deleting them),
+   moves everything under **Unreleased** to `## [X.Y.Z] — date` (today in UTC) and moves the compare
    links at the end of the changelog. It refuses when nothing is waiting or the
    working tree has other changes: a release is its own commit.
 3. Read the new changelog section once. It becomes the release page on GitHub,
    so it should make sense to someone deciding whether to download.
-4. Commit exactly those three files and push to `main` as a fast-forward. The
+4. Commit exactly those files and push to `main` as a fast-forward. The
    push is the decision to publish: an agent makes it when asked to release or
    to land its work on `main`, and otherwise hands the commit over ready to push.
 
    ```sh
-   git add Cargo.toml Cargo.lock CHANGELOG.md
+   git add Cargo.toml Cargo.lock CHANGELOG.md changelog.d
    git commit -m "🔖 release: SovraHarness X.Y.Z"
    git push origin HEAD:main
    ```

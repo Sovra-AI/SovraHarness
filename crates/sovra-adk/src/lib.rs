@@ -25,6 +25,7 @@ mod code_offer;
 mod group_work;
 mod local_time;
 mod memory;
+mod native_components;
 mod native_ui;
 mod opencode;
 mod orchestrator;
