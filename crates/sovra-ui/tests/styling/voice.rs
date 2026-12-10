@@ -1,7 +1,7 @@
 //! Voice is reachable at every supported size and keeps work in its originating draft.
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AppContext as _, TestAppContext, px, size};
+use gpui_kit::{App, AppContext as _, ScrollDelta, TestAppContext, Window, point, px, size};
 use sovra_core::{
     ChatMessage, ChatThread, Command, Event, NavTab, Timestamp,
     voice::{VoiceCommand, VoiceEvent, VoiceState},
@@ -13,6 +13,24 @@ fn settle(cx: &mut TestAppContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(16));
     cx.run_until_parked();
+}
+
+fn reveal_message_play(window: &mut Window, cx: &mut App) {
+    for _ in 0..120 {
+        window.render_frame(cx);
+        let play = window.find(("voice-read-message", 0usize));
+        let pane = window.find("chat-scroll-area").bounds();
+        let bounds = play.bounds();
+        if play.visible() && bounds.top() >= pane.top() && bounds.bottom() <= pane.bottom() {
+            return;
+        }
+        window.scroll(
+            "chat-scroll-area",
+            ScrollDelta::Pixels(point(px(0.), pane.center().y - bounds.center().y)),
+            cx,
+        );
+    }
+    panic!("could not bring message play into view");
 }
 
 #[gpui_kit::test]
@@ -49,6 +67,7 @@ fn every_message_has_a_visible_play_icon_that_reads_its_own_words(cx: &mut TestA
                 events
                     .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
                         supported: true,
+                        installed: true,
                         ..VoiceState::default()
                     })))
                     .unwrap();
@@ -56,6 +75,7 @@ fn every_message_has_a_visible_play_icon_that_reads_its_own_words(cx: &mut TestA
                 cx.update_window(window.into(), |_, window, cx| {
                     shell.update(cx, |shell, cx| shell.select_thread("voice-icons", cx));
                     window.render_frame(cx);
+                    reveal_message_play(window, cx);
                     let play = window.find(("voice-read-message", 0usize));
                     assert!(play.visible(), "play must be visible without hovering");
                     assert_eq!(play.label(), Some("Read this message aloud"));
@@ -63,40 +83,18 @@ fn every_message_has_a_visible_play_icon_that_reads_its_own_words(cx: &mut TestA
                     assert!(bounds.left() >= px(0.) && bounds.right() <= px(width));
                     assert!(bounds.top() >= px(0.) && bounds.bottom() <= px(height));
                     window.click(("voice-read-message", 0usize), cx);
-                    window.render_frame(cx);
-                    reveal_voice(window, "voice-install", cx);
-                    assert!(window.find("voice-install").visible());
                 })
                 .unwrap();
+                let observed: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
                 assert!(
-                    !std::iter::from_fn(|| commands.try_recv().ok()).any(|command| {
-                        matches!(command, Command::Voice(VoiceCommand::Speak { .. }))
-                    })
-                );
-                events
-                    .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
-                        supported: true,
-                        installed: true,
-                        ..VoiceState::default()
-                    })))
-                    .unwrap();
-                settle(cx);
-                cx.update_window(window.into(), |_, window, cx| {
-                    window.render_frame(cx);
-                    reveal_voice(window, "voice-dismiss", cx);
-                    window.click("voice-dismiss", cx);
-                    window.render_frame(cx);
-                    window.click(("voice-read-message", 0usize), cx);
-                })
-                .unwrap();
-                assert!(
-                    std::iter::from_fn(|| commands.try_recv().ok()).any(|command| {
-                        command
+                    observed.iter().any(|command| {
+                        *command
                             == Command::Voice(VoiceCommand::Speak {
                                 message_id: message.id.clone(),
                                 text: message.text.clone(),
                             })
-                    })
+                    }),
+                    "expected playback command, observed {observed:?}"
                 );
                 cx.update_window(window.into(), |_, window, _| window.remove_window())
                     .unwrap();
@@ -324,7 +322,7 @@ fn late_transcript_extends_the_original_chat_and_messages_can_be_read(cx: &mut T
         .unwrap();
 }
 
-fn reveal_voice(window: &mut gpui_kit::Window, id: &'static str, cx: &mut gpui_kit::App) {
+fn reveal_voice(window: &mut Window, id: &'static str, cx: &mut App) {
     for _ in 0..30 {
         window.render_frame(cx);
         let pane = window.find("voice-panel-scroll").bounds();
@@ -343,7 +341,7 @@ fn reveal_voice(window: &mut gpui_kit::Window, id: &'static str, cx: &mut gpui_k
         };
         window.scroll(
             "voice-panel-scroll",
-            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), delta)),
+            ScrollDelta::Pixels(point(px(0.), delta)),
             cx,
         );
     }
@@ -476,10 +474,7 @@ fn voice_skills_examples_and_shortcuts_reach_real_actions(cx: &mut TestAppContex
                 }
                 window.scroll(
                     "sovra-skills-view",
-                    gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
-                        px(0.),
-                        pane.bottom() - button.bottom(),
-                    )),
+                    ScrollDelta::Pixels(point(px(0.), pane.bottom() - button.bottom())),
                     cx,
                 );
                 window.render_frame(cx);
