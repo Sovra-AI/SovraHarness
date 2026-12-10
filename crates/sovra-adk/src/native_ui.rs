@@ -337,22 +337,6 @@ mod tests {
         assert_eq!(malls[1].longitude_micro, Some(98_250_000));
         assert_ne!(malls[0].latitude_micro, malls[1].latitude_micro);
         assert_ne!(malls[0].longitude_micro, malls[1].longitude_micro);
-        println!(
-            "places name={} area={} description={} latitude_micro={:?} longitude_micro={:?}",
-            malls[0].name,
-            malls[0].area,
-            malls[0].description,
-            malls[0].latitude_micro,
-            malls[0].longitude_micro
-        );
-        println!(
-            "places name={} area={} description={} latitude_micro={:?} longitude_micro={:?}",
-            malls[1].name,
-            malls[1].area,
-            malls[1].description,
-            malls[1].latitude_micro,
-            malls[1].longitude_micro
-        );
         let saved = serde_json::to_string(&component).expect("map saves");
         assert_eq!(
             serde_json::from_str::<UiComponent>(&saved).expect("map loads"),
