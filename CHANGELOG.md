@@ -16,6 +16,13 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Read every conversation message aloud.** Code prompts and replies now show a
+  small play icon beside the message; long replies show one at each end so it
+  stays easy to find. Choosing it opens Voice setup on first use
+  or reads that message locally when Voice is ready. Code replies get the play
+  icon when they finish writing; older replies keep their icon while the next
+  reply is being written. Playback controls stay compact.
+
 - **Map tests no longer print place coordinates.** They still check both positions
   and that the returned places have different locations.
 

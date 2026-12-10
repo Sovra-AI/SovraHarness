@@ -1,9 +1,11 @@
 //! Voice is reachable at every supported size and keeps work in its originating draft.
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AppContext as _, TestAppContext, px, size};
+use gpui_kit::{App, AppContext as _, ScrollDelta, TestAppContext, Window, point, px, size};
 use sovra_core::{
     ChatMessage, ChatThread, Command, Event, NavTab, Timestamp,
+    ai_tiers::ThinkingLevel,
+    code::{CodeEntry, CodeEvent, CodeSessionSummary, CodeTranscript, PermissionMode},
     voice::{VoiceCommand, VoiceEvent, VoiceState},
 };
 use sovra_runtime::Client;
@@ -13,6 +15,265 @@ fn settle(cx: &mut TestAppContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(16));
     cx.run_until_parked();
+}
+
+fn reveal_message_play(window: &mut Window, cx: &mut App) {
+    for _ in 0..120 {
+        window.render_frame(cx);
+        let play = window.find(("voice-read-message", 0usize));
+        let pane = window.find("chat-scroll-area").bounds();
+        let bounds = play.bounds();
+        if play.visible() && bounds.top() >= pane.top() && bounds.bottom() <= pane.bottom() {
+            return;
+        }
+        window.scroll(
+            "chat-scroll-area",
+            ScrollDelta::Pixels(point(px(0.), pane.center().y - bounds.center().y)),
+            cx,
+        );
+    }
+    panic!("could not bring message play into view");
+}
+
+#[gpui_kit::test]
+fn every_message_has_a_visible_play_icon_that_reads_its_own_words(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            for message in [
+                ChatMessage::user("question", "When is dinner?", "Earlier"),
+                ChatMessage::assistant(
+                    "answer",
+                    "Dinner is at seven. ".repeat(50),
+                    "Earlier",
+                    vec![],
+                ),
+            ] {
+                let (client, commands, events) = Client::loopback();
+                cx.update(|cx| {
+                    sovra_ui::init(client, cx);
+                    Theme::change(mode, None, cx);
+                    design::set_interface_scale(
+                        sovra_core::models::InterfaceScale::from_percent(scale),
+                        cx,
+                    );
+                });
+                let mut entity = None;
+                let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                    let shell = cx.new(|cx| Shell::new(0, window, cx));
+                    entity = Some(shell.clone());
+                    Root::new(shell, window, cx)
+                });
+                let shell = entity.unwrap();
+                let mut thread = ChatThread::new("voice-icons", Timestamp(1));
+                thread.messages.push(message.clone());
+                events
+                    .send_blocking(Event::ChatHistoryLoaded {
+                        threads: vec![thread],
+                    })
+                    .unwrap();
+                events
+                    .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+                        supported: true,
+                        installed: true,
+                        ..VoiceState::default()
+                    })))
+                    .unwrap();
+                settle(cx);
+                cx.update_window(window.into(), |_, window, cx| {
+                    shell.update(cx, |shell, cx| shell.select_thread("voice-icons", cx));
+                    window.render_frame(cx);
+                    reveal_message_play(window, cx);
+                    let play = window.find(("voice-read-message", 0usize));
+                    assert!(play.visible(), "play must be visible without hovering");
+                    assert_eq!(play.label(), Some("Read this message aloud"));
+                    let bounds = play.bounds();
+                    assert!(bounds.left() >= px(0.) && bounds.right() <= px(width));
+                    assert!(bounds.top() >= px(0.) && bounds.bottom() <= px(height));
+                    if message.id == "answer" {
+                        let answer = window.find(("assistant-answer", 0usize));
+                        let top = window.find(("voice-read-message-top", 0usize));
+                        assert_eq!(top.label(), Some("Read this message aloud"));
+                        assert!(
+                            top.bounds().bottom() <= answer.bounds().top(),
+                            "long replies must show play before their text"
+                        );
+                        assert!(
+                            bounds.top() >= answer.bounds().bottom(),
+                            "long replies must also show play after their text"
+                        );
+                    }
+                    window.click(("voice-read-message", 0usize), cx);
+                })
+                .unwrap();
+                let observed: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+                assert!(
+                    observed.iter().any(|command| {
+                        *command
+                            == Command::Voice(VoiceCommand::Speak {
+                                message_id: message.id.clone(),
+                                text: message.text.clone(),
+                            })
+                    }),
+                    "expected playback command, observed {observed:?}"
+                );
+                cx.update_window(window.into(), |_, window, _| window.remove_window())
+                    .unwrap();
+            }
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn code_reply_play_survives_shell_refresh_and_reads_the_reply(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(0, window, cx);
+            shell.select_tab(NavTab::Code, cx);
+            shell
+        });
+        Root::new(shell, window, cx)
+    });
+    let session_id = "voice-code";
+    let session = CodeSessionSummary {
+        id: session_id.into(),
+        title: "Voice example".into(),
+        folder: "/projects/voice-example".into(),
+        mode: PermissionMode::Manual,
+        model: None,
+        draft: String::new(),
+        archived: false,
+        device: None,
+        language: None,
+        worktree_root: None,
+        thinking: ThinkingLevel::default(),
+        engine: None,
+        agent: None,
+    };
+    for event in [
+        CodeEvent::Loaded {
+            sessions: vec![session.clone()],
+            sandboxed: false,
+        },
+        CodeEvent::Opened(session),
+        CodeEvent::ConversationRestored {
+            session_id: session_id.into(),
+            transcript: CodeTranscript {
+                entries: vec![CodeEntry::Reply {
+                    text: "The answer is ready.".into(),
+                    thinking: String::new(),
+                }],
+                ..CodeTranscript::default()
+            },
+        },
+    ] {
+        events.send_blocking(Event::Code(event)).unwrap();
+    }
+    events
+        .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+            supported: true,
+            installed: true,
+            ..VoiceState::default()
+        })))
+        .unwrap();
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let play = window.find(("code-play-message", 0usize));
+        assert!(play.visible());
+        assert_eq!(play.label(), Some("Read this message aloud"));
+        window.click(("code-play-message", 0usize), cx);
+    })
+    .unwrap();
+    settle(cx);
+    let observed: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+    assert!(observed.contains(&Command::Voice(VoiceCommand::Speak {
+        message_id: "code-message-0".into(),
+        text: "The answer is ready.".into(),
+    })));
+    cx.update_window(window.into(), |_, window, _| window.remove_window())
+        .unwrap();
+}
+
+#[gpui_kit::test]
+fn earlier_code_replies_keep_their_play_button_while_a_new_reply_streams(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(0, window, cx);
+            shell.select_tab(NavTab::Code, cx);
+            shell
+        });
+        Root::new(shell, window, cx)
+    });
+    let session_id = "voice-code-stream";
+    let session = CodeSessionSummary {
+        id: session_id.into(),
+        title: "Voice example".into(),
+        folder: "/projects/voice-example".into(),
+        mode: PermissionMode::Manual,
+        model: None,
+        draft: String::new(),
+        archived: false,
+        device: None,
+        language: None,
+        worktree_root: None,
+        thinking: ThinkingLevel::default(),
+        engine: None,
+        agent: None,
+    };
+    for event in [
+        CodeEvent::Loaded {
+            sessions: vec![session.clone()],
+            sandboxed: false,
+        },
+        CodeEvent::Opened(session),
+        CodeEvent::ConversationRestored {
+            session_id: session_id.into(),
+            transcript: CodeTranscript {
+                entries: vec![
+                    CodeEntry::Reply {
+                        text: "The first answer is ready.".into(),
+                        thinking: String::new(),
+                    },
+                    CodeEntry::Prompt("One more change".into()),
+                    CodeEntry::Reply {
+                        text: "I am writing the next answer".into(),
+                        thinking: String::new(),
+                    },
+                ],
+                running: true,
+                ..CodeTranscript::default()
+            },
+        },
+    ] {
+        events.send_blocking(Event::Code(event)).unwrap();
+    }
+    events
+        .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+            supported: true,
+            installed: true,
+            ..VoiceState::default()
+        })))
+        .unwrap();
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find(("code-play-message", 0usize)).visible());
+        assert!(window.try_find(("code-play-message", 2usize)).is_none());
+        window.click(("code-play-message", 0usize), cx);
+    })
+    .unwrap();
+    settle(cx);
+    let observed: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+    assert!(observed.contains(&Command::Voice(VoiceCommand::Speak {
+        message_id: "code-message-0".into(),
+        text: "The first answer is ready.".into(),
+    })));
+    cx.update_window(window.into(), |_, window, _| window.remove_window())
+        .unwrap();
 }
 
 #[gpui_kit::test]
@@ -234,7 +495,7 @@ fn late_transcript_extends_the_original_chat_and_messages_can_be_read(cx: &mut T
         .unwrap();
 }
 
-fn reveal_voice(window: &mut gpui_kit::Window, id: &'static str, cx: &mut gpui_kit::App) {
+fn reveal_voice(window: &mut Window, id: &'static str, cx: &mut App) {
     for _ in 0..30 {
         window.render_frame(cx);
         let pane = window.find("voice-panel-scroll").bounds();
@@ -253,7 +514,7 @@ fn reveal_voice(window: &mut gpui_kit::Window, id: &'static str, cx: &mut gpui_k
         };
         window.scroll(
             "voice-panel-scroll",
-            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), delta)),
+            ScrollDelta::Pixels(point(px(0.), delta)),
             cx,
         );
     }
@@ -386,10 +647,7 @@ fn voice_skills_examples_and_shortcuts_reach_real_actions(cx: &mut TestAppContex
                 }
                 window.scroll(
                     "sovra-skills-view",
-                    gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
-                        px(0.),
-                        pane.bottom() - button.bottom(),
-                    )),
+                    ScrollDelta::Pixels(point(px(0.), pane.bottom() - button.bottom())),
                     cx,
                 );
                 window.render_frame(cx);
