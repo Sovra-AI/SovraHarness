@@ -57,12 +57,12 @@ impl Buffer {
     /// `"20%"` (1 % up to, not including, 100 %) or a whole token count.
     pub fn parse(value: &serde_json::Value) -> Result<Self, String> {
         match value {
-            serde_json::Value::Number(number) => number.as_u64().map(Self::Tokens).ok_or_else(
-                || {
+            serde_json::Value::Number(number) => {
+                number.as_u64().map(Self::Tokens).ok_or_else(|| {
                     "compaction.buffer must be a whole number of tokens or a share like \"20%\"."
                         .to_owned()
-                },
-            ),
+                })
+            }
             serde_json::Value::String(text) => {
                 let invalid = || {
                     format!("compaction.buffer {text:?} must be a share from \"1%\" to \"99%\".")
