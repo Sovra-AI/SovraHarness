@@ -21,6 +21,7 @@ mod license;
 mod macos_dev;
 mod plugin;
 mod plugin_compiler;
+mod pr;
 mod release;
 mod styles;
 
@@ -52,8 +53,12 @@ cargo xtask <command>
   release-status  Say whether a release is due, and what the next version is
   release-watch   Verify online readiness for an automatic release pull request
   release      Prepare the release commit: bump the version in Cargo.toml and Cargo.lock and
-               move Unreleased under it in CHANGELOG.md ([patch|minor|major] [--dry-run])
-  check-release   Check that Cargo.toml, Cargo.lock and CHANGELOG.md name the same version
+               move Unreleased and changelog.d/ under it in CHANGELOG.md
+               ([patch|minor|major] [--dry-run])
+  check-release   Check that Cargo.toml, Cargo.lock and CHANGELOG.md name the same version,
+               and that every changelog.d/ entry file is well formed
+  pr           Push this branch, open its pull request and let it merge itself (squash) when
+               CI passes ([--draft] [--skip-changelog] [--no-auto-merge])
 ";
 
 /// Development tools; versions match `.github/workflows/ci.yml`.
@@ -109,6 +114,7 @@ fn dispatch(args: &[String]) -> anyhow::Result<ExitCode> {
         Some("release-watch") => release::watch(&root()?, &args[1..])?,
         Some("release") => release::prepare(&root()?, &args[1..])?,
         Some("check-release") => release::check(&root()?)?,
+        Some("pr") => pr::run(&root()?, &args[1..])?,
         Some("help" | "-h" | "--help") | None => print!("{HELP}"),
         Some(other) => bail!("unknown command `{other}`\n\n{HELP}"),
     }
