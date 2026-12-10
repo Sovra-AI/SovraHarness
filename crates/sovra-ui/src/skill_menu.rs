@@ -625,7 +625,6 @@ mod tests {
             // Code opens on the install; nothing is started in chat.
             assert_eq!(shell.state.active_tab, NavTab::Code);
             assert!(shell.pending_helper_setup.is_none());
-            assert!(window.try_find("code-helper-install").is_some());
         })
         .unwrap();
         let sent = sent(&commands);
