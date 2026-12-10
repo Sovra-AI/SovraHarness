@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::ai_tiers::ThinkingLevel;
 use crate::models::{ModelConnection, ModelKey, ModelsState, ProviderKind};
 
 /// A project selects a configured connection by its exact id, or an unambiguous
@@ -14,9 +15,14 @@ pub fn configured_model_key(
         .trim()
         .split_once('/')
         .ok_or("The configured Code model must be provider/model or connection-id/model.")?;
-    if model.contains('#') {
-        return Err("Configured model variants are not available yet. Choose a base model explicitly; the requested variant was not ignored.".into());
-    }
+    // The variant sets how much the model thinks (see `variant_thinking`).
+    let model = match model.split_once('#') {
+        Some((model, variant)) => {
+            variant_level(variant)?;
+            model
+        }
+        None => model,
+    };
     let connection = if let Some(exact) = connections
         .iter()
         .find(|connection| connection.id == provider)
@@ -49,6 +55,31 @@ pub fn configured_model_key(
         return Err("The configured Code model identity is invalid.".into());
     }
     Ok(key)
+}
+
+/// The thinking level a `provider/model#variant` reference asks for; `None`
+/// without a variant. `OpenCode`'s variants are the provider's reasoning efforts,
+/// which Sovra offers per project as its thinking levels.
+pub fn variant_thinking(reference: &str) -> Result<Option<ThinkingLevel>, String> {
+    match reference.trim().split_once('#') {
+        Some((_, variant)) => variant_level(variant).map(Some),
+        None => Ok(None),
+    }
+}
+
+fn variant_level(variant: &str) -> Result<ThinkingLevel, String> {
+    Ok(match variant.trim().to_ascii_lowercase().as_str() {
+        "none" | "off" | "disabled" => ThinkingLevel::Off,
+        "minimal" | "low" => ThinkingLevel::Low,
+        "medium" | "default" => ThinkingLevel::Medium,
+        "high" => ThinkingLevel::High,
+        "max" | "xhigh" | "maximum" => ThinkingLevel::Max,
+        _ => {
+            return Err(format!(
+                "The model variant {variant:?} isn't one Sovra knows. Use none, low, medium, high or max."
+            ));
+        }
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,7 +189,7 @@ mod tests {
             "/model",
             "ollama/",
             "unknown/model",
-            "ollama/model#high",
+            "ollama/model#turbo",
             "ollama/bad\0model",
         ] {
             assert!(
@@ -170,6 +201,23 @@ mod tests {
                 "{reference}"
             );
         }
+    }
+
+    #[test]
+    fn a_variant_picks_the_thinking_level_and_keeps_the_model() {
+        use crate::ai_tiers::ThinkingLevel;
+        let connections = [ModelConnection::new("ollama", ProviderKind::Ollama)];
+        assert_eq!(
+            configured_model_key("ollama/model#high", &connections)
+                .unwrap()
+                .model_id,
+            "model"
+        );
+        assert_eq!(variant_thinking("a/b#high"), Ok(Some(ThinkingLevel::High)));
+        assert_eq!(variant_thinking("a/b#none"), Ok(Some(ThinkingLevel::Off)));
+        assert_eq!(variant_thinking("a/b#xhigh"), Ok(Some(ThinkingLevel::Max)));
+        assert_eq!(variant_thinking("a/b"), Ok(None));
+        assert!(variant_thinking("a/b#turbo").is_err());
     }
 
     #[test]

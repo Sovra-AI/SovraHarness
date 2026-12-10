@@ -122,6 +122,13 @@ async fn drive(
         );
         continue_session(&sessions, &canonical).map(|session| session.id.clone())
     });
+    let resume = match &request.session {
+        Some(wanted) => match sessions.iter().find(|session| session.id == *wanted) {
+            Some(session) => Some(Some(session.id.clone())),
+            None => return fail(out, &format!("There is no Code session {wanted}.")),
+        },
+        None => resume,
+    };
     let open = match resume.flatten() {
         Some(session_id) => CodeCommand::Resume { session_id },
         None => CodeCommand::Open {
@@ -140,10 +147,47 @@ async fn drive(
         Some(Err(message)) => return fail(out, &message),
         _ => return fail(out, "The project folder did not open in time."),
     };
+    // `--fork` runs in a copy, which opens as a new session.
+    let session = if request.fork {
+        if let Err(message) = code(CodeCommand::Fork {
+            session_id: session.id.clone(),
+            entry: None,
+        }) {
+            return fail(out, &message);
+        }
+        match wait(&events, SETUP_DEADLINE, |event| {
+            setup(event, |event| matches!(event, CodeEvent::Opened(_)))
+        })
+        .await
+        {
+            Some(Ok(CodeEvent::Opened(copy))) => copy,
+            Some(Err(message)) => return fail(out, &message),
+            _ => return fail(out, "The copy of the session did not open in time."),
+        }
+    } else {
+        session
+    };
     if let Some(line) = headless_line(&CodeEvent::Opened(session.clone()), now_ms()) {
         writeln!(out, "{line}")?;
     }
     let id = session.id;
+    if let Some(title) = &request.title
+        && let Err(message) = code(CodeCommand::Rename {
+            session_id: id.clone(),
+            title: title.clone(),
+        })
+    {
+        return fail(out, &message);
+    }
+    if (request.agent.is_some() || request.model.is_some())
+        && let Err(message) = code(CodeCommand::ChooseNext {
+            session_id: id.clone(),
+            agent: request.agent.clone(),
+            model: request.model.clone(),
+        })
+    {
+        return fail(out, &message);
+    }
     if request.mode != PermissionMode::Manual {
         if let Err(message) = code(CodeCommand::SetMode {
             session_id: id.clone(),

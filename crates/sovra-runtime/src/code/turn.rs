@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use super::Events;
 use sovra_core::Event;
-use sovra_core::code::agent_files::{self, AgentOverride};
+use sovra_core::code::agent_files::AgentOverride;
+use sovra_core::code::agent_registry::{AgentRegistry, ResolvedAgent};
 use sovra_core::code::question::{self, QuestionPrompt, QuestionReply};
 use sovra_core::code::skills::{self, CodeSkill, SkillFiles};
 use sovra_core::code::subagent::{self, SubagentRequest};
@@ -64,8 +65,12 @@ pub(super) struct Shared {
     /// The project's configured rules and `default_agent`, kept so the preset can be
     /// rebuilt when the mode changes (Plan runs as `OpenCode`'s plan agent).
     configured: Mutex<(Vec<PermissionRule>, Option<String>)>,
-    /// What the project's agent files say about each agent id, re-read every turn.
-    agent_files: Mutex<Vec<AgentOverride>>,
+    /// The built-in agents with the project's agent files applied, re-read every turn.
+    agents: Mutex<AgentRegistry>,
+    /// The agent the developer picked for this project, if any.
+    chosen: Mutex<Option<String>>,
+    /// The project instructions of the current turn, handed to subagents too.
+    instructions: Mutex<Vec<sovra_core::code::ProjectInstruction>>,
     /// Question cards waiting for an answer, by call id, with their questions.
     questions: Mutex<HashMap<String, WaitingQuestion>>,
     /// Approval cards waiting for an answer, by call id, with the rule "Always allow
@@ -148,7 +153,9 @@ impl Shared {
                 approvals: Vec::new(),
             }),
             configured: Mutex::new((Vec::new(), None)),
-            agent_files: Mutex::new(Vec::new()),
+            agents: Mutex::new(AgentRegistry::default()),
+            chosen: Mutex::new(None),
+            instructions: Mutex::new(Vec::new()),
             questions: Mutex::new(HashMap::new()),
             waiting: Mutex::new(HashMap::new()),
             checkpoints: Mutex::new(CheckpointLog::default()),
@@ -271,53 +278,67 @@ impl Shared {
         self.rebuild_rules();
     }
 
-    /// The agent this session runs as, given its mode and the project's `default_agent`.
-    pub(super) fn agent(&self) -> CodeAgent {
-        let configured = lock(&self.configured);
-        CodeAgent::for_session(*lock(&self.mode), configured.1.as_deref())
+    /// The agent this session runs as: Plan mode's `plan`, else the developer's
+    /// pick, else the project's `default_agent`, else `build`. `None` only when the
+    /// project's files disabled every primary agent.
+    pub(super) fn agent(&self) -> Option<ResolvedAgent> {
+        let default_agent = lock(&self.configured).1.clone();
+        let chosen = lock(&self.chosen).clone();
+        let mode = *lock(&self.mode);
+        lock(&self.agents)
+            .session_agent(mode, chosen.as_deref(), default_agent.as_deref())
+            .cloned()
     }
 
     fn rebuild_rules(&self) {
-        let rules = self.preset(self.agent());
+        let rules = match self.agent() {
+            Some(agent) => self.preset(&agent),
+            None => session_rules(CodeAgent::Build, &lock(&self.configured).0),
+        };
         lock(&self.rules).rules = rules;
     }
 
-    /// `agent`'s preset, the project's rules, then the agent file's rules, as
-    /// `OpenCode` orders them.
-    fn preset(&self, agent: CodeAgent) -> Vec<PermissionRule> {
-        let mut rules = session_rules(agent, &lock(&self.configured).0);
-        if let Some(file) = lock(&self.agent_files)
-            .iter()
-            .find(|file| file.id == agent.id())
-        {
-            rules.extend(agent_files::file_rules(file));
-        }
-        rules
+    /// `agent`'s preset (or `OpenCode`'s default ruleset for a project's own agent),
+    /// the project's rules, then the agent's own rules, as `OpenCode` orders them.
+    fn preset(&self, agent: &ResolvedAgent) -> Vec<PermissionRule> {
+        agent.rules(&lock(&self.configured).0)
     }
 
     /// What a subagent running as `agent` checks against: that agent's preset with
     /// this session's saved approvals.
-    pub(super) fn rules_for(&self, agent: CodeAgent) -> PermissionSet {
+    pub(super) fn rules_for(&self, agent: &ResolvedAgent) -> PermissionSet {
         PermissionSet {
             rules: self.preset(agent),
             approvals: lock(&self.rules).approvals.clone(),
         }
     }
 
-    /// Takes the layered agent files and re-applies the session's rules.
+    /// Takes the project's agent files, in load order, and re-applies the rules.
     pub(super) fn set_agent_files(&self, files: Vec<AgentOverride>) {
-        *lock(&self.agent_files) = files;
+        *lock(&self.agents) = AgentRegistry::resolve(files);
         self.rebuild_rules();
     }
 
+    /// The project's agents as last read.
+    pub(super) fn registry(&self) -> AgentRegistry {
+        lock(&self.agents).clone()
+    }
+
+    /// Follows the developer's pick of agent (`None` for the project's default).
+    pub(super) fn set_chosen(&self, agent: Option<String>) {
+        *lock(&self.chosen) = agent;
+        self.rebuild_rules();
+    }
+
+    /// Keeps this turn's project instructions for the subagents it starts.
+    pub(super) fn set_instructions(&self, files: Vec<sovra_core::code::ProjectInstruction>) {
+        *lock(&self.instructions) = files;
+    }
+
     /// The system prompt an agent file gives the session's agent, with its id.
-    pub(super) fn agent_prompt(&self) -> Option<(&'static str, String)> {
-        let agent = self.agent();
-        lock(&self.agent_files)
-            .iter()
-            .find(|file| file.id == agent.id())
-            .and_then(|file| file.system.clone())
-            .map(|system| (agent.id(), system))
+    pub(super) fn agent_prompt(&self) -> Option<(String, String)> {
+        let agent = self.agent()?;
+        agent.system.map(|system| (agent.id, system))
     }
 
     /// Delivers `answer` to its card. Returns `None` when no card waits under that id.
@@ -547,7 +568,9 @@ pub(super) struct Access {
     /// Call ids whose command moved to the background, so the row stays running.
     pub(super) in_background: Mutex<std::collections::HashSet<String>>,
     /// The agent a subagent runs as; `None` for the session's own helper.
-    pub(super) agent: Option<CodeAgent>,
+    pub(super) agent: Option<ResolvedAgent>,
+    /// Hands out a harness for an agent that names its own model; `None` in tests.
+    pub(super) models: Option<crate::models::HarnessSource>,
     /// Runs subagents for this session's helper; never set on a subagent.
     pub(super) harness: Mutex<Option<sovra_adk::AdkHarness>>,
 }
@@ -792,10 +815,28 @@ async fn read_missing(
 impl Access {
     /// The rules this helper's calls are checked against.
     pub(super) fn rules(&self) -> PermissionSet {
-        match self.agent {
+        match &self.agent {
             Some(agent) => self.shared.rules_for(agent),
             None => lock(&self.shared.rules).clone(),
         }
+    }
+
+    /// The project's own subagents this helper may hand work to, for its
+    /// instructions; `None` when there are none or its rules deny each of them.
+    pub(super) fn subagent_guidance(&self) -> Option<String> {
+        let rules = self.rules();
+        let context = self.context();
+        self.shared.registry().extra_subagents(|id| {
+            let action = ToolAction::Tool {
+                action: "subagent".to_owned(),
+                resource: id.to_owned(),
+                read_only: true,
+            };
+            !matches!(
+                sovra_core::code::decide(&rules, &action, context),
+                Decision::Deny(_)
+            )
+        })
     }
 
     /// Lets this session's helper start subagents on `harness`'s model.
@@ -810,9 +851,30 @@ impl Access {
         if self.agent.is_some() {
             return Err("A subagent can't start another subagent.".to_owned());
         }
-        let harness = lock(&self.harness)
+        let agent = lock(&self.shared.agents).subagent(&task.agent)?.clone();
+        let parent = lock(&self.harness)
             .clone()
             .ok_or("No AI model is ready to run a subagent yet.")?;
+        let harness = match (&agent.model, &self.models) {
+            (Some(model), Some(models)) => {
+                let reference = sovra_core::code::agent_registry::model_text(model);
+                let resolved = match models.configured_code_model(reference.clone()).await {
+                    Ok(key) => {
+                        models
+                            .harness(Some(key), sovra_core::ai_tiers::ThinkingLevel::default())
+                            .await
+                    }
+                    Err(error) => Err(error),
+                };
+                // The helper's own model still does the work; the conversation says why.
+                resolved.unwrap_or_else(|error| {
+                    tracing::warn!(agent = %agent.id, %reference, %error, "subagent model unavailable");
+                    parent.clone()
+                })
+            }
+            _ => parent,
+        };
+        let parent_skills = lock(&self.skills).clone();
         let child = Arc::new(Self {
             shared: Arc::clone(&self.shared),
             files: Arc::clone(&self.files),
@@ -820,7 +882,7 @@ impl Access {
             events: self.events.clone(),
             serial: Arc::clone(&self.serial),
             skills: Mutex::new(Vec::new()),
-            skill_files: None,
+            skill_files: self.skill_files.clone(),
             web: self.web.clone(),
             search: self.search.clone(),
             web_enabled: Arc::clone(&self.web_enabled),
@@ -831,13 +893,28 @@ impl Access {
             remote: None,
             // A child may read memory too; it is read-only.
             knowledge: self.knowledge.clone(),
-            agent: Some(task.agent),
+            agent: Some(agent.clone()),
+            models: None,
             harness: Mutex::new(None),
             spawner: self.spawner.clone(),
             in_background: Mutex::new(std::collections::HashSet::new()),
         });
+        // The child follows the project's instructions and may load the same skills,
+        // each as its own rules allow, as `OpenCode`'s child sessions do.
+        let skills = child.set_skills(parent_skills);
+        let mut instructions = lock(&self.shared.instructions).clone();
+        if let Some(system) = &agent.system {
+            instructions.push(sovra_core::code::ProjectInstruction {
+                path: format!("Agent file for {}", agent.id),
+                text: system.clone(),
+            });
+        }
         let number = self.serial.fetch_add(1, Ordering::Relaxed);
-        let child_session = format!("{}-{}-{number}", self.shared.session_id, task.agent.id());
+        let child_session = format!(
+            "{}-{}-{number}",
+            self.shared.session_id,
+            agent.id.replace(['/', '.'], "-")
+        );
         let helper = harness.code_helper(&child_session, child as Arc<dyn ProjectAccess>);
         // The child's own words aren't streamed; the parent reads its final report.
         // They are read and dropped as they come, so a long child holds none of them.
@@ -846,11 +923,15 @@ impl Access {
             goal: None,
             prompt: task.prompt.clone(),
             mode: *lock(&self.shared.mode),
-            instructions: Vec::new(),
+            instructions,
             search: None,
             device: None,
             language: None,
-            skills: None,
+            skills,
+            agents: None,
+            max_steps: agent.steps,
+            tools_off: false,
+            images: Vec::new(),
             remote_tools: Vec::new(),
         };
         let run = helper.run_turn(&turn, &sink);
@@ -1672,8 +1753,8 @@ impl ProjectAccess for Access {
                 if call_id.is_empty() { "call" } else { call_id }
             ),
             kind: kind(&request),
-            summary: match self.agent {
-                Some(agent) => format!("{} · {}", agent.name(), request.summary()),
+            summary: match &self.agent {
+                Some(agent) => format!("{} · {}", agent.name, request.summary()),
                 None => request.summary(),
             },
             state: CallState::Running,

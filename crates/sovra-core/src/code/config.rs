@@ -7,7 +7,12 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{FormatterConfig, FormatterOverride, PermissionRule, RuleEffect, RuleTarget};
+use super::agent_files::{self, AgentOverride, Front};
+use super::compaction::{Buffer, CompactionSettings};
+use super::{
+    FormatterConfig, FormatterOverride, PermissionRule, RuleEffect, RuleTarget, SlashCommand,
+    SlashCommandSource,
+};
 use crate::terminal::AllowRule;
 
 /// A project config is settings, not data.
@@ -55,8 +60,23 @@ pub struct ProjectConfig {
     pub formatter: Option<FormatterConfig>,
     /// Where new worktrees go, relative to the project root.
     pub worktree_directory: Option<String>,
+    /// `agents.<id>` (and the older `agent.<id>`) entries, applied after agent files.
+    pub agents: Vec<AgentOverride>,
+    /// `commands.<name>` entries, offered under `/` beside command files.
+    pub commands: Vec<SlashCommand>,
+    pub compaction: CompactionSettings,
+    pub tool_output: ToolOutputLimits,
+    /// Extra folders searched for skills, relative to the config file's folder.
+    pub skills: Vec<String>,
     /// Unsupported non-policy settings, kept so the person can see them.
     pub unsupported: Vec<String>,
+}
+
+/// `OpenCode`'s `tool_output`: where long tool results are cut.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ToolOutputLimits {
+    pub max_lines: Option<usize>,
+    pub max_bytes: Option<usize>,
 }
 
 impl ProjectConfig {
@@ -73,6 +93,18 @@ impl ProjectConfig {
     pub fn restricted(mut self) -> Self {
         self.permissions
             .retain(|rule| rule.effect != RuleEffect::Allow);
+        for agent in &mut self.agents {
+            agent
+                .permissions
+                .retain(|rule| rule.effect != RuleEffect::Allow);
+        }
+        // Skills from outside the folder are the person's own to point at.
+        self.skills.retain(|path| {
+            matches!(
+                classify_instruction_source(path),
+                Some(InstructionSource::Relative(_))
+            )
+        });
         if let Some(formatter) = &mut self.formatter {
             formatter.enabled = false;
             formatter.overrides.retain(|_, entry| entry.disabled);
@@ -144,8 +176,65 @@ struct Raw {
     formatter: Option<Value>,
     #[serde(default)]
     worktree: Option<RawWorktree>,
+    #[serde(default)]
+    agents: Option<Front>,
+    /// `OpenCode` 1's name for `agents`.
+    #[serde(default)]
+    agent: Option<Front>,
+    #[serde(default)]
+    commands: Option<serde_json::Map<String, Value>>,
+    /// `OpenCode` 1's name for `commands`.
+    #[serde(default)]
+    command: Option<serde_json::Map<String, Value>>,
+    #[serde(default)]
+    compaction: Option<RawCompaction>,
+    #[serde(default)]
+    tool_output: Option<RawToolOutput>,
+    #[serde(default)]
+    skills: Vec<String>,
+    /// `OpenCode` 1's permission map and tool switches, turned into rules in the
+    /// order written.
+    #[serde(default)]
+    permission: Option<Front>,
+    #[serde(default)]
+    tools: Option<Front>,
     #[serde(flatten)]
     other: BTreeMap<String, Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCompaction {
+    #[serde(default)]
+    auto: Option<bool>,
+    /// Sovra always waits for the summary; accepted so a config written for
+    /// `OpenCode` reads the same.
+    #[serde(default)]
+    #[expect(
+        dead_code,
+        reason = "accepted for OpenCode compatibility; Sovra always summarises in the turn"
+    )]
+    background: Option<bool>,
+    #[serde(default)]
+    keep: Option<RawKeep>,
+    #[serde(default)]
+    buffer: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawKeep {
+    #[serde(default)]
+    tokens: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawToolOutput {
+    #[serde(default)]
+    max_lines: Option<usize>,
+    #[serde(default)]
+    max_bytes: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -183,14 +272,7 @@ pub fn parse_config(text: &str) -> Result<ProjectConfig, String> {
             "opencode.json has more than {MAX_RULES} permission rules."
         ));
     }
-    for key in [
-        "permission",
-        "policies",
-        "policy",
-        "tools",
-        "agent",
-        "agents",
-    ] {
+    for key in ["policies", "policy"] {
         if raw.other.contains_key(key) {
             return Err(format!(
                 "The security setting {key:?} is not supported by Code. Remove it only after translating its restrictions into supported permissions."
@@ -204,6 +286,26 @@ pub fn parse_config(text: &str) -> Result<ProjectConfig, String> {
         snapshots: raw.snapshots,
         formatter: raw.formatter.map(parse_formatter),
         worktree_directory: raw.worktree.and_then(|w| w.directory),
+        agents: agents(raw.agent, raw.agents)?,
+        commands: commands(raw.command, raw.commands)?,
+        compaction: compaction(raw.compaction)?,
+        tool_output: raw
+            .tool_output
+            .map_or(Ok(ToolOutputLimits::default()), |raw| {
+                if raw.max_lines == Some(0) || raw.max_bytes == Some(0) {
+                    return Err("tool_output limits must be positive numbers.".to_owned());
+                }
+                Ok(ToolOutputLimits {
+                    max_lines: raw.max_lines,
+                    max_bytes: raw.max_bytes,
+                })
+            })?,
+        skills: raw
+            .skills
+            .into_iter()
+            .map(|path| path.trim().to_owned())
+            .filter(|path| !path.is_empty())
+            .collect(),
         unsupported: raw
             .other
             .into_keys()
@@ -211,6 +313,34 @@ pub fn parse_config(text: &str) -> Result<ProjectConfig, String> {
             .collect(),
         ..ProjectConfig::default()
     };
+    // The older map comes first, so the current `permissions` list wins.
+    let legacy = Front::Map(
+        [("tools", raw.tools), ("permission", raw.permission)]
+            .into_iter()
+            .filter_map(|(key, value)| value.map(|value| (key.to_owned(), value)))
+            .collect(),
+    );
+    for rule in
+        agent_files::legacy_rules(&legacy).map_err(|error| format!("opencode.json: {error}."))?
+    {
+        match target(&rule.action, &rule.resource) {
+            Some(target) => config.permissions.push(PermissionRule {
+                effect: rule.effect,
+                target,
+            }),
+            None => {
+                return Err(format!(
+                    "Unsupported permission action or resource for {:?}.",
+                    rule.action
+                ));
+            }
+        }
+    }
+    if config.permissions.len() > MAX_RULES {
+        return Err(format!(
+            "opencode.json has more than {MAX_RULES} permission rules."
+        ));
+    }
     for rule in raw.permissions {
         let effect = match rule.effect.as_str() {
             "allow" => RuleEffect::Allow,
@@ -229,6 +359,111 @@ pub fn parse_config(text: &str) -> Result<ProjectConfig, String> {
         }
     }
     Ok(config)
+}
+
+/// `agent` (v1) entries first, then `agents`.
+fn agents(legacy: Option<Front>, current: Option<Front>) -> Result<Vec<AgentOverride>, String> {
+    let mut found = Vec::new();
+    for (entries, is_legacy) in [(legacy, true), (current, false)] {
+        let Some(entries) = entries else {
+            continue;
+        };
+        let entries = entries
+            .map()
+            .ok_or("agents must be a map of agent names to settings.")?;
+        for (id, value) in entries {
+            if !super::agent_registry::valid_agent_id(id) {
+                return Err(format!("The agent name {id:?} can't be used."));
+            }
+            let agent = agent_files::parse_agent_entry(id, value, is_legacy)
+                .map_err(|error| format!("Agent {id}: {error}."))?;
+            found.push(agent);
+        }
+    }
+    Ok(found)
+}
+
+/// `command` (v1) entries first, then `commands`; a later one of the same name wins.
+fn commands(
+    legacy: Option<serde_json::Map<String, Value>>,
+    current: Option<serde_json::Map<String, Value>>,
+) -> Result<Vec<SlashCommand>, String> {
+    let mut found: Vec<SlashCommand> = Vec::new();
+    for (name, value) in legacy
+        .into_iter()
+        .flatten()
+        .chain(current.into_iter().flatten())
+    {
+        let command = config_command(&name, &value)?;
+        found.retain(|known| known.name != command.name);
+        found.push(command);
+    }
+    Ok(found)
+}
+
+fn config_command(name: &str, value: &Value) -> Result<SlashCommand, String> {
+    let name = super::command_name(&format!("{name}.md"))
+        .ok_or_else(|| format!("The command name {name:?} can't be used."))?;
+    let invalid = |what: &str| format!("Command /{name}: {what}.");
+    let entry = value
+        .as_object()
+        .ok_or_else(|| invalid("must be a map with a template"))?;
+    let text = |key: &str| -> Result<Option<String>, String> {
+        match entry.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(text)) => Ok(Some(text.clone())),
+            Some(_) => Err(invalid(&format!("{key} must be text"))),
+        }
+    };
+    let template = text("template")?.ok_or_else(|| invalid("template is required"))?;
+    let model = match entry.get("model") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(model)) => Some(model.clone()),
+        Some(Value::Object(model)) => {
+            let part = |key: &str| model.get(key).and_then(Value::as_str);
+            let (Some(provider), Some(id)) = (part("providerID"), part("model")) else {
+                return Err(invalid("model needs providerID and model"));
+            };
+            Some(match part("variant") {
+                Some(variant) => format!("{provider}/{id}#{variant}"),
+                None => format!("{provider}/{id}"),
+            })
+        }
+        Some(_) => return Err(invalid("model must be provider/model or a map")),
+    };
+    // `variant` beside a plain model joins it, as in a command file.
+    let model = match (model, text("variant")?) {
+        (Some(model), Some(variant)) if !model.contains('#') => Some(format!("{model}#{variant}")),
+        (model, _) => model,
+    };
+    let flag = |key: &str| -> Result<bool, String> {
+        match entry.get(key) {
+            None | Some(Value::Null) => Ok(false),
+            Some(Value::Bool(flag)) => Ok(*flag),
+            Some(_) => Err(invalid(&format!("{key} must be true or false"))),
+        }
+    };
+    let markdown = format!(
+        "---\ndescription: {}\n---\n{template}",
+        text("description")?.unwrap_or_default().replace('\n', " ")
+    );
+    let mut command = super::parse_command(&name, &markdown, SlashCommandSource::Project)?;
+    command.agent = text("agent")?.filter(|agent| !agent.trim().is_empty());
+    command.model = model;
+    command.subagent = flag("subagent")? || flag("subtask")?;
+    Ok(command)
+}
+
+/// `compaction: { auto, background, keep: { tokens }, buffer }`.
+fn compaction(raw: Option<RawCompaction>) -> Result<CompactionSettings, String> {
+    let Some(raw) = raw else {
+        return Ok(CompactionSettings::default());
+    };
+    Ok(CompactionSettings {
+        auto: raw.auto,
+        buffer: raw.buffer.as_ref().map(Buffer::parse).transpose()?,
+        keep_tokens: raw.keep.and_then(|keep| keep.tokens),
+    })
 }
 
 /// Where one `instructions` entry points. `OpenCode` fetches URLs; Sovra reads only
@@ -460,7 +695,11 @@ mod tests {
     fn unsupported_security_settings_cannot_be_silently_dropped() {
         for text in [
             r#"{"policies":[{"effect":"deny"}]}"#,
-            r#"{"permission":{"bash":"deny"}}"#,
+            r#"{"permission":{"question":{"*":"deny"}}}"#,
+            r#"{"agents":{"two words":{}}}"#,
+            r#"{"commands":{"x":{"description":"no template"}}}"#,
+            r#"{"compaction":{"buffer":"100%"}}"#,
+            r#"{"tool_output":{"max_lines":0}}"#,
             r#"{"permissions":[{"action":"unknown","effect":"deny"}]}"#,
             r#"{"permissions":[{"action":"read","effect":"deny","resoruce":"*.env"}]}"#,
         ] {
@@ -518,6 +757,100 @@ mod tests {
         assert_eq!(restricted.model, trusted.model);
         // Restricting twice changes nothing more.
         assert_eq!(restricted.clone().restricted(), restricted);
+    }
+
+    #[test]
+    fn older_permission_maps_become_rules_before_the_current_list() {
+        let config = parse_config(
+            r#"{
+              "tools": {"write": false},
+              "permission": {"bash": {"git push *": "deny", "*": "allow"}, "webfetch": "ask"},
+              "permissions": [{"action": "edit", "resource": "docs/**", "effect": "allow"}]
+            }"#,
+        )
+        .unwrap();
+        // `git push *` is written first, so it stays first: "*" after it wins.
+        let effects: Vec<RuleEffect> = config.permissions.iter().map(|rule| rule.effect).collect();
+        assert_eq!(
+            effects,
+            [
+                RuleEffect::Deny,
+                RuleEffect::Deny,
+                RuleEffect::Allow,
+                RuleEffect::Ask,
+                RuleEffect::Allow
+            ]
+        );
+        assert!(matches!(
+            &config.permissions[1].target,
+            RuleTarget::Command(_)
+        ));
+        assert_eq!(config.permissions[2].target, RuleTarget::AnyCommand);
+        assert_eq!(config.unsupported, Vec::<String>::new());
+    }
+
+    #[test]
+    fn agents_commands_compaction_output_and_skills_are_read() {
+        let config = parse_config(
+            r#"{
+              "agent": {"old": {"prompt": "Old style.", "tools": {"bash": false}}},
+              "agents": {
+                "reviewer": {"description": "Reviews", "mode": "subagent", "steps": 4,
+                             "model": "anthropic/claude#high",
+                             "permissions": [{"action": "edit", "resource": "*", "effect": "allow"}]},
+                "explore": {"disabled": true}
+              },
+              "commands": {
+                "test": {"template": "Run the tests for $1", "description": "Runs tests",
+                         "agent": "reviewer", "model": {"providerID": "openai", "model": "gpt", "variant": "low"},
+                         "subtask": true}
+              },
+              "compaction": {"auto": true, "background": false, "keep": {"tokens": 2000}, "buffer": "12.5%"},
+              "tool_output": {"max_lines": 500, "max_bytes": 20000},
+              "skills": ["skills", " ", "~/my-skills"]
+            }"#,
+        )
+        .unwrap();
+        let ids: Vec<&str> = config
+            .agents
+            .iter()
+            .map(|agent| agent.id.as_str())
+            .collect();
+        assert_eq!(ids, ["old", "reviewer", "explore"], "as written");
+        assert_eq!(config.agents[0].system.as_deref(), Some("Old style."));
+        assert_eq!(config.agents[0].permissions.len(), 1);
+        assert_eq!(config.agents[1].steps, Some(4));
+        assert!(config.agents[2].disabled);
+        let command = &config.commands[0];
+        assert_eq!(command.name, "test");
+        assert_eq!(command.description, "Runs tests");
+        assert_eq!(command.template, "Run the tests for $1");
+        assert_eq!(command.agent.as_deref(), Some("reviewer"));
+        assert_eq!(command.model.as_deref(), Some("openai/gpt#low"));
+        assert!(command.subagent);
+        assert_eq!(
+            config.compaction,
+            CompactionSettings {
+                auto: Some(true),
+                buffer: Some(Buffer::Share(1250)),
+                keep_tokens: Some(2000),
+            }
+        );
+        assert_eq!(
+            config.tool_output,
+            ToolOutputLimits {
+                max_lines: Some(500),
+                max_bytes: Some(20_000)
+            }
+        );
+        assert_eq!(config.skills, ["skills", "~/my-skills"]);
+        assert_eq!(config.unsupported, Vec::<String>::new());
+
+        // A folder not yet trusted keeps its agents but none of their allow rules,
+        // and only skills inside it.
+        let restricted = config.restricted();
+        assert_eq!(restricted.agents[1].permissions, []);
+        assert_eq!(restricted.skills, ["skills"]);
     }
 
     #[test]
