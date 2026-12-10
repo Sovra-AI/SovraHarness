@@ -197,7 +197,7 @@ fn code_reply_play_survives_shell_refresh_and_reads_the_reply(cx: &mut TestAppCo
 
 #[gpui_kit::test]
 fn earlier_code_replies_keep_their_play_button_while_a_new_reply_streams(cx: &mut TestAppContext) {
-    let (client, _commands, events) = Client::loopback();
+    let (client, commands, events) = Client::loopback();
     cx.update(|cx| sovra_ui::init(client, cx));
     let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
         let shell = cx.new(|cx| {
@@ -249,13 +249,27 @@ fn earlier_code_replies_keep_their_play_button_while_a_new_reply_streams(cx: &mu
     ] {
         events.send_blocking(Event::Code(event)).unwrap();
     }
+    events
+        .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+            supported: true,
+            installed: true,
+            ..VoiceState::default()
+        })))
+        .unwrap();
     settle(cx);
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find(("code-play-message", 0usize)).visible());
         assert!(window.try_find(("code-play-message", 2usize)).is_none());
+        window.click(("code-play-message", 0usize), cx);
     })
     .unwrap();
+    settle(cx);
+    let observed: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+    assert!(observed.contains(&Command::Voice(VoiceCommand::Speak {
+        message_id: "code-message-0".into(),
+        text: "The first answer is ready.".into(),
+    })));
     cx.update_window(window.into(), |_, window, _| window.remove_window())
         .unwrap();
 }
