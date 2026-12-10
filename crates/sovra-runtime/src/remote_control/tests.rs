@@ -834,7 +834,7 @@ impl RemoteClock for ManualClock {
             .unwrap_or(self.wall_base);
         if extra >= 0 {
             forward
-                .checked_add(Duration::from_millis(extra as u64))
+                .checked_add(Duration::from_millis(extra.cast_unsigned()))
                 .unwrap_or(forward)
         } else {
             forward
@@ -858,7 +858,7 @@ impl Fixture {
     ) {
         let (output, endpoints) = async_channel::bounded(8);
         let next_port = Arc::new(AtomicU16::new(40_000));
-        let relay_for_bind = relay.clone();
+        let relay_for_bind = relay;
         let clock = ManualClock::new();
         let transport: RemoteEndpointFactory = Arc::new(move |preserve| {
             let output = output.clone();
@@ -909,7 +909,7 @@ impl Fixture {
 #[test]
 fn only_a_gap_in_time_counts_as_sleep() {
     let second = Duration::from_secs(1);
-    let night = Duration::from_secs(8 * 60 * 60);
+    let night = Duration::from_hours(8);
     assert!(!slept(second, second), "an ordinary tick");
     assert!(!slept(second, Duration::ZERO), "a clock set backwards");
     assert!(
@@ -998,7 +998,7 @@ async fn a_paired_phone_reconnects_after_sleep(relay: Option<String>) {
         "a clock set backwards is not sleep"
     );
 
-    let night = Duration::from_secs(8 * 60 * 60);
+    let night = Duration::from_hours(8);
     // macOS and Linux: monotonic time barely moves, the wall clock jumps.
     clock.add_wall(night);
     let after_wall = restored_listener(&endpoints, &endpoint).await;
