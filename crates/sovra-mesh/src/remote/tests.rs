@@ -18,7 +18,7 @@ async fn remote_protocol_crosses_a_public_relay_with_direct_networking_disabled(
             .unwrap();
         desktop.any_online().await;
         phone.online().await;
-        assert_eq!(phone.bound_sockets(), [] as [std::net::SocketAddr; 0]);
+        assert_eq!(phone.bound_sockets(), [] as [SocketAddr; 0]);
         // What an older phone build does: dial only the relay named in the pairing code,
         // which is the first one this computer is connected to.
         let (server, raw) = tokio::join!(
