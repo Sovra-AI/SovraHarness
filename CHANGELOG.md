@@ -8,9 +8,10 @@ Velopack feed (see the [release guide](docs/releasing.md)). A matching
 `vX.Y.Z` tag publishes the same version. The version is never the branch
 name `main`. Installed apps do not yet check that feed.
 
-Add entries under **Unreleased** as part of the change that introduces them.
-`cargo xtask release` moves them under the new version heading in the same
-commit that bumps the package version; a release is due once they have waited
+Add entries as part of the change that introduces them, preferably as a new file
+in [changelog.d](changelog.d/README.md) (so pull requests never conflict here), or
+under **Unreleased**. `cargo xtask release` moves both under the new version heading
+in the same commit that bumps the package version; a release is due once they have waited
 seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
