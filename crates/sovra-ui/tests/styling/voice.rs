@@ -4,6 +4,7 @@ use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{App, AppContext as _, ScrollDelta, TestAppContext, Window, point, px, size};
 use sovra_core::{
     ChatMessage, ChatThread, Command, Event, NavTab, Timestamp,
+    code::{CodeEntry, CodeEvent, CodeSessionSummary, CodeTranscript, PermissionMode},
     voice::{VoiceCommand, VoiceEvent, VoiceState},
 };
 use sovra_runtime::Client;
@@ -82,6 +83,13 @@ fn every_message_has_a_visible_play_icon_that_reads_its_own_words(cx: &mut TestA
                     let bounds = play.bounds();
                     assert!(bounds.left() >= px(0.) && bounds.right() <= px(width));
                     assert!(bounds.top() >= px(0.) && bounds.bottom() <= px(height));
+                    if message.id == "answer" {
+                        let answer = window.find(("assistant-answer", 0usize));
+                        assert!(
+                            bounds.bottom() <= answer.bounds().top(),
+                            "long replies must show play before their text"
+                        );
+                    }
                     window.click(("voice-read-message", 0usize), cx);
                 })
                 .unwrap();
@@ -101,6 +109,78 @@ fn every_message_has_a_visible_play_icon_that_reads_its_own_words(cx: &mut TestA
             }
         }
     }
+}
+
+#[gpui_kit::test]
+fn code_reply_play_survives_shell_refresh_and_reads_the_reply(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(0, window, cx);
+            shell.select_tab(NavTab::Code, cx);
+            shell
+        });
+        Root::new(shell, window, cx)
+    });
+    let session_id = "voice-code";
+    let session = CodeSessionSummary {
+        id: session_id.into(),
+        title: "Voice example".into(),
+        folder: "/projects/voice-example".into(),
+        mode: PermissionMode::Manual,
+        model: None,
+        draft: String::new(),
+        archived: false,
+        device: None,
+        language: None,
+        worktree_root: None,
+        thinking: Default::default(),
+        engine: None,
+    };
+    for event in [
+        CodeEvent::Loaded {
+            sessions: vec![session.clone()],
+            sandboxed: false,
+        },
+        CodeEvent::Opened(session),
+        CodeEvent::ConversationRestored {
+            session_id: session_id.into(),
+            transcript: CodeTranscript {
+                entries: vec![CodeEntry::Reply {
+                    text: "The answer is ready.".into(),
+                    thinking: String::new(),
+                }],
+                ..CodeTranscript::default()
+            },
+        },
+    ] {
+        events.send_blocking(Event::Code(event)).unwrap();
+    }
+    events
+        .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+            supported: true,
+            installed: true,
+            ..VoiceState::default()
+        })))
+        .unwrap();
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let play = window.find(("code-play-message", 0usize));
+        assert!(play.visible());
+        assert_eq!(play.label(), Some("Read this message aloud"));
+        window.click(("code-play-message", 0usize), cx);
+    })
+    .unwrap();
+    settle(cx);
+    let observed: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+    assert!(observed.contains(&Command::Voice(VoiceCommand::Speak {
+        message_id: "code-message-0".into(),
+        text: "The answer is ready.".into(),
+    })));
+    cx.update_window(window.into(), |_, window, _| window.remove_window())
+        .unwrap();
 }
 
 #[gpui_kit::test]

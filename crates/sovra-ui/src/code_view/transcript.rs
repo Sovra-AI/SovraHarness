@@ -56,12 +56,18 @@ impl CodeView {
             .icon(IconName::Play)
             .tooltip("Read aloud")
             .accessibility_label("Read this message aloud")
-            .on_click(cx.listener(move |_, _, _, cx| {
-                if let Some(shell) = shell.upgrade() {
-                    shell.update(cx, |shell, cx| {
-                        shell.read_aloud(format!("code-message-{index}"), words.clone(), cx);
-                    });
-                }
+            .on_click(cx.listener(move |_, _, window, cx| {
+                let shell = shell.clone();
+                let words = words.clone();
+                // Shell refreshes the active Code view. Wait until this click has
+                // released that view before asking Shell to start playback.
+                window.defer(cx, move |_, cx| {
+                    if let Some(shell) = shell.upgrade() {
+                        shell.update(cx, |shell, cx| {
+                            shell.read_aloud(format!("code-message-{index}"), words, cx);
+                        });
+                    }
+                });
             }))
     }
 

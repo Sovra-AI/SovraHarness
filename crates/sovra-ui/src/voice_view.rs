@@ -5,7 +5,7 @@ use crate::{
     shell::Shell,
 };
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Selectable as _,
+    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     popover::Popover,
@@ -358,9 +358,94 @@ pub(crate) fn read_button(id: &str, index: usize, cx: &Context<Shell>) -> Button
         }))
 }
 
-pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> impl IntoElement + use<> {
+pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
     let state = &shell.voice.state;
+    if !plugin
+        && matches!(
+            state.activity,
+            VoiceActivity::PreparingSpeech | VoiceActivity::Speaking | VoiceActivity::Paused
+        )
+    {
+        let paused = state.activity == VoiceActivity::Paused;
+        let status = if paused {
+            "Paused"
+        } else if state.activity == VoiceActivity::PreparingSpeech {
+            "Preparing audio…"
+        } else {
+            "Reading aloud"
+        };
+        return h_flex()
+            .id("voice-panel")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .gap(t.space.compact)
+            .px(t.space.small)
+            .py(t.space.compact)
+            .sovra_surface(Surface::Subtle, cx)
+            .child(
+                gpui_kit::div()
+                    .id("voice-status")
+                    .test_support()
+                    .aria_label(status)
+                    .flex_1()
+                    .min_w_0()
+                    .sovra_text(TextRole::Caption, cx)
+                    .child(status),
+            )
+            .child(
+                design::button(
+                    if paused {
+                        "voice-resume"
+                    } else {
+                        "voice-pause"
+                    },
+                    "",
+                    cx,
+                )
+                .ghost()
+                .xsmall()
+                .icon(if paused {
+                    gpui_kit::assets::IconName::Play
+                } else {
+                    gpui_kit::assets::IconName::Pause
+                })
+                .tooltip(if paused {
+                    "Resume reading"
+                } else {
+                    "Pause reading"
+                })
+                .accessibility_label(if paused {
+                    "Resume reading"
+                } else {
+                    "Pause reading"
+                })
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.voice_command(
+                        if paused {
+                            VoiceCommand::Resume
+                        } else {
+                            VoiceCommand::Pause
+                        },
+                        cx,
+                    );
+                })),
+            )
+            .child(
+                design::button("voice-stop", "", cx)
+                    .ghost()
+                    .xsmall()
+                    .icon(gpui_kit::assets::IconName::Square)
+                    .tooltip("Stop reading")
+                    .accessibility_label("Stop reading")
+                    .on_click(cx.listener(|shell, _, _, cx| {
+                        shell.voice_command(VoiceCommand::Stop, cx);
+                    })),
+            )
+            .into_any_element();
+    }
     let active = state.activity != VoiceActivity::Idle;
     let mut panel = v_flex()
         .id(if plugin {
@@ -637,7 +722,7 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> impl In
             })),
         );
     }
-    panel.child(actions)
+    panel.child(actions).into_any_element()
 }
 
 fn action(id: &'static str, label: &str, command: VoiceCommand, cx: &Context<Shell>) -> Button {
