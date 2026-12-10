@@ -15,6 +15,9 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Security:** update `p521` to 0.14.1 (and `ecdsa` to 0.17.1) to address
+  RustSec advisory RUSTSEC-2026-0662.
+
 - **Code: choose the agent the helper works as.** More has an **Agent** picker beside
   the model: Build, Plan, or an agent the project defines in `.opencode/agents/*.md` or
   the `agents` setting of `opencode.json`, such as a careful reviewer. A project's own
