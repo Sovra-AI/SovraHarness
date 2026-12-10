@@ -30,6 +30,11 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 - **Security:** update `p521` to 0.14.1 (and `ecdsa` to 0.17.1) to address
   RustSec advisory RUSTSEC-2026-0662.
 
+- **A phone opens the chat you are typing into.** When a paired phone lists this
+  computer's chats, it is now told which one the window is showing, so the phone can
+  open that conversation instead of guessing. While phone control is on, the window
+  reports it each time you switch chats, start a new one or reopen an old one.
+
 - **Code: choose the agent the helper works as.** More has an **Agent** picker beside
   the model: Build, Plan, or an agent the project defines in `.opencode/agents/*.md` or
   the `agents` setting of `opencode.json`, such as a careful reviewer. A project's own

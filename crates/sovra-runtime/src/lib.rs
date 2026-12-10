@@ -788,6 +788,7 @@ async fn serve(
         },
     );
     // After the schedules runtime: a paired phone reads the schedule book through it.
+    let open_chat: remote_control::OpenChat = Arc::default();
     let remote_control = remote_control::RemoteRuntime::start(
         remote_control,
         events.clone(),
@@ -796,6 +797,7 @@ async fn serve(
             memory: memory.clone(),
             skills: Arc::clone(&skills.catalog),
             schedules: Some(schedules.reader()),
+            open_chat: Arc::clone(&open_chat),
         },
     );
     while let Ok(command) = commands.recv().await {
@@ -1153,6 +1155,11 @@ async fn serve(
             }
             Command::LoadChatHistory => {
                 chat_history.load();
+            }
+            Command::ConversationShown { session_id } => {
+                *open_chat
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session_id);
             }
             Command::SaveChatThread { thread } => {
                 if let Some(message) = thread
