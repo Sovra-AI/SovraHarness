@@ -571,7 +571,7 @@ async fn waking_from_sleep_reopens_phone_access_and_keeps_phones_paired() {
     let before = endpoints.recv().await.unwrap();
     let generation = actor.state.generation;
     let second = Duration::from_secs(1);
-    let night = Duration::from_secs(8 * 60 * 60);
+    let night = Duration::from_hours(8);
 
     let (now, wall) = actor.last_tick;
     actor.restart_after_sleep(now + second, wall + second).await;
