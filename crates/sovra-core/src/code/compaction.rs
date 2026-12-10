@@ -32,10 +32,85 @@ pub fn reserve(window: u64) -> u64 {
 
 /// Whether a call that used `used` tokens (prompt and reply) leaves too little room.
 pub fn needs_compaction(used: u64, window: Option<u64>) -> bool {
+    needs_compaction_with(used, window, CompactionSettings::default())
+}
+
+/// `OpenCode`'s `compaction` settings: `auto` switches automatic compaction off,
+/// `buffer` sets the room kept free (a share of the window or a token count).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CompactionSettings {
+    pub auto: Option<bool>,
+    pub buffer: Option<Buffer>,
+    /// Recent conversation kept word for word through a summary, in tokens.
+    pub keep_tokens: Option<u64>,
+}
+
+/// Room kept free below the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Buffer {
+    /// Hundredths of a percent of the window (`"12.5%"` is 1250).
+    Share(u32),
+    Tokens(u64),
+}
+
+impl Buffer {
+    /// `"20%"` (1 % up to, not including, 100 %) or a whole token count.
+    pub fn parse(value: &serde_json::Value) -> Result<Self, String> {
+        match value {
+            serde_json::Value::Number(number) => number.as_u64().map(Self::Tokens).ok_or_else(
+                || {
+                    "compaction.buffer must be a whole number of tokens or a share like \"20%\"."
+                        .to_owned()
+                },
+            ),
+            serde_json::Value::String(text) => {
+                let invalid = || {
+                    format!("compaction.buffer {text:?} must be a share from \"1%\" to \"99%\".")
+                };
+                let number = text.strip_suffix('%').ok_or_else(invalid)?;
+                let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));
+                let ok = !whole.is_empty()
+                    && whole.len() <= 2
+                    && !whole.starts_with('0')
+                    && whole.bytes().all(|b| b.is_ascii_digit())
+                    && fraction.bytes().all(|b| b.is_ascii_digit())
+                    && number.contains('.') != fraction.is_empty();
+                if !ok {
+                    return Err(invalid());
+                }
+                let whole: u32 = whole.parse().map_err(|_| invalid())?;
+                let hundredths: u32 = format!("{fraction:0<2}")[..2]
+                    .parse()
+                    .map_err(|_| invalid())?;
+                Ok(Self::Share(whole * 100 + hundredths))
+            }
+            _ => Err(
+                "compaction.buffer must be a whole number of tokens or a share like \"20%\"."
+                    .to_owned(),
+            ),
+        }
+    }
+
+    fn room(self, window: u64) -> u64 {
+        match self {
+            Self::Share(hundredths) => window.saturating_mul(u64::from(hundredths)) / 10_000,
+            Self::Tokens(tokens) => tokens,
+        }
+    }
+}
+
+/// [`needs_compaction`] under a project's settings.
+pub fn needs_compaction_with(used: u64, window: Option<u64>, settings: CompactionSettings) -> bool {
+    if settings.auto == Some(false) {
+        return false;
+    }
     let window = window
         .filter(|window| *window > 0)
         .unwrap_or(UNKNOWN_WINDOW);
-    used.saturating_add(reserve(window)) >= window
+    let room = settings
+        .buffer
+        .map_or_else(|| reserve(window), |buffer| buffer.room(window));
+    used.saturating_add(room) >= window
 }
 
 /// Whether a provider's error says the request was too long for the model.
@@ -134,6 +209,37 @@ pub enum Turn {
     ToolResult { name: String, output: String },
 }
 
+/// The newest steps that fit in `keep_tokens` (about four characters a token), word
+/// for word, as `OpenCode` keeps `keep.tokens` of recent context through a summary.
+/// `None` when nothing fits or nothing is asked for.
+pub fn recent_context(turns: &[Turn], keep_tokens: u64) -> Option<String> {
+    let budget = usize::try_from(keep_tokens.saturating_mul(4)).unwrap_or(usize::MAX);
+    let mut kept: Vec<String> = Vec::new();
+    let mut used = 0usize;
+    for turn in turns.iter().rev() {
+        let line = match turn {
+            Turn::User(text) => format!("User: {text}"),
+            Turn::Assistant(text) => format!("Assistant: {text}"),
+            Turn::ToolCall { name, arguments } => format!("Tool call {name}: {arguments}"),
+            Turn::ToolResult { name, output } => format!("Tool result {name}: {output}"),
+        };
+        let size = line.chars().count();
+        if used + size > budget {
+            break;
+        }
+        used += size;
+        kept.push(line);
+    }
+    if kept.is_empty() {
+        return None;
+    }
+    kept.reverse();
+    Some(format!(
+        "<recent-context>\n{}\n</recent-context>",
+        kept.join("\n\n")
+    ))
+}
+
 /// The conversation as text for the summary call: an earlier summary first (when
 /// there is one), then each step, tool output clipped to [`TRANSCRIPT_CLIP`], the
 /// oldest text dropped first beyond [`MAX_TRANSCRIPT_CHARS`].
@@ -216,6 +322,73 @@ pub fn looks_like_summary(reply: &str) -> bool {
     reply.contains("## Objective")
         || reply.contains("## Work State")
         || reply.contains("## Next Move")
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::{Buffer, CompactionSettings, needs_compaction, needs_compaction_with};
+    use serde_json::json;
+
+    #[test]
+    fn settings_move_or_switch_off_the_threshold() {
+        let window = Some(100_000);
+        // Default: 16k reserve on a 100k window.
+        assert!(!needs_compaction(83_000, window));
+        assert!(needs_compaction(84_000, window));
+        let off = CompactionSettings {
+            auto: Some(false),
+            ..CompactionSettings::default()
+        };
+        assert!(!needs_compaction_with(99_999, window, off));
+        let share = CompactionSettings {
+            buffer: Some(Buffer::Share(4000)),
+            ..CompactionSettings::default()
+        };
+        assert!(needs_compaction_with(60_000, window, share));
+        assert!(!needs_compaction_with(59_999, window, share));
+        let tokens = CompactionSettings {
+            buffer: Some(Buffer::Tokens(5_000)),
+            ..CompactionSettings::default()
+        };
+        assert!(!needs_compaction_with(94_999, window, tokens));
+        assert!(needs_compaction_with(95_000, window, tokens));
+    }
+
+    #[test]
+    fn recent_context_keeps_the_newest_steps_that_fit() {
+        use super::{Turn, recent_context};
+        let turns = [
+            Turn::User("old request".into()),
+            Turn::Assistant("x".repeat(400)),
+            Turn::User("latest request".into()),
+            Turn::Assistant("done".into()),
+        ];
+        let kept = recent_context(&turns, 10).expect("fits");
+        assert!(kept.contains("User: latest request\n\nAssistant: done"));
+        assert!(!kept.contains("old request"));
+        assert!(kept.starts_with("<recent-context>"));
+        assert_eq!(recent_context(&turns, 0), None);
+        assert!(recent_context(&turns, 1_000).is_some_and(|text| text.contains("old request")));
+    }
+
+    #[test]
+    fn buffers_parse_like_opencode() {
+        assert_eq!(Buffer::parse(&json!("20%")), Ok(Buffer::Share(2000)));
+        assert_eq!(Buffer::parse(&json!("12.5%")), Ok(Buffer::Share(1250)));
+        assert_eq!(Buffer::parse(&json!("1%")), Ok(Buffer::Share(100)));
+        assert_eq!(Buffer::parse(&json!(8000)), Ok(Buffer::Tokens(8000)));
+        for bad in [
+            json!("100%"),
+            json!("0%"),
+            json!("5"),
+            json!("05%"),
+            json!("1.%"),
+            json!(-1),
+            json!(true),
+        ] {
+            assert!(Buffer::parse(&bad).is_err(), "{bad}");
+        }
+    }
 }
 
 #[cfg(test)]

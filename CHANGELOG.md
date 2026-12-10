@@ -15,6 +15,44 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Code: choose the agent the helper works as.** More has an **Agent** picker beside
+  the model: Build, Plan, or an agent the project defines in `.opencode/agents/*.md` or
+  the `agents` setting of `opencode.json`, such as a careful reviewer. A project's own
+  agent starts from OpenCode's default rules, follows its own `model`, `steps` (tools
+  switch off and it sums up when they run out) and prompt, and the setup chip names it.
+  `/agents` and the **Choose how the coding helper works** skill (`/code-agent`) open
+  the picker. Typing `@docs` hands a request to the project's `docs` subagent; the
+  helper is told about the project's own subagents, which now get the project's
+  instructions and skills and may use their own model. Command files' `agent`, `model`
+  and `subagent` fields apply to the request they send.
+
+- **Code: more of opencode.json is honoured.** `agents` (and the older `agent`),
+  `commands` (and `command`), `compaction` (`auto`, `buffer` as a share or tokens,
+  `keep.tokens` of recent conversation kept word for word), `tool_output`
+  (`max_lines`, `max_bytes`), `skills` folders and the older `permission` and `tools`
+  maps (in the order written) now take effect instead of being refused or ignored. A
+  `#variant` on a model (`anthropic/claude#high`) sets how much it thinks.
+
+- **Code: Redo, fork and conversation files.** After **Go back**, **Redo** (or `/redo`)
+  brings back what it took away until you send a new request. The copy button beside a
+  request starts a new session from just before it, with that request ready to change;
+  `/fork` copies the whole conversation. Your files are not touched. `/export json`
+  saves the conversation as a file and `/import <file>` opens it as a new session, here
+  or on another computer (skill **Save or open a coding conversation**, `/code-save`).
+
+- **Code: attach pictures and files.** Paste a picture into the Code box, or press **+**
+  to choose pictures and text files; they wait above the box (each can be taken off)
+  and go with your next request. A model that can't see pictures is told so instead.
+
+- **Code: review every change.** **Review** in the Code bar lists every file that
+  differs from the last commit (or a branch or commit you type), each with its changes;
+  **Mark reviewed** folds a file away so what is left stays in view, as OpenCode's
+  review view does.
+
+- **Code: more headless options.** `sovra --code-headless` takes `-s <session>`,
+  `--fork`, `-m <provider/model>`, `--agent <name>` and `--title <text>`, as
+  `opencode run` does.
+
 - **The status bar shows which version you have.** Its bottom left quietly reads the
   installed version (for example "Sovra 0.10.0"), and the model moved to the bottom
   right, where it can still be clicked to change it. The word "Ready" is gone: the bar

@@ -89,6 +89,14 @@ pub fn slice_lines(text: &str, (start, end): (usize, usize)) -> String {
         .join("\n")
 }
 
+/// `@agent` naming one of the project's subagents: the helper is told to hand
+/// the request to it, in `OpenCode`'s words for an agent mention.
+pub fn agent_block(id: &str) -> String {
+    format!(
+        "Use the above message and context to generate a prompt and call the subagent tool with agent: {id}"
+    )
+}
+
 /// A file's attachment, word for word as `OpenCode` sends it.
 pub fn file_block(name: &str, text: &str) -> String {
     format!("Attached file: {name}\n\n{text}")
@@ -112,6 +120,14 @@ pub fn directory_block(path: &str, entries: &[(String, bool)]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_agent_mention_hands_the_request_over() {
+        assert_eq!(
+            agent_block("docs"),
+            "Use the above message and context to generate a prompt and call the subagent tool with agent: docs"
+        );
+    }
+
     use super::*;
 
     fn mention(path: &str, lines: Option<(usize, usize)>) -> Mention {
