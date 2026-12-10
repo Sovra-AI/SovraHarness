@@ -25,6 +25,12 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   sends only its name. A picture keeps its name even when it cannot be shown.
   A comparison of numbers can be bars or a line. Ordinary answers stay as text.
 
+- **A skill in History looks like the pill in chat.** When a conversation’s name
+  or latest line starts with a skill shortcut, History shows that skill’s icon
+  and plain name in the same pill used on a message, and the rest of the words
+  stay beside it. The saved words are unchanged, so search, rename and copy
+  still use them.
+
 - **Security:** update `p521` to 0.14.1 (and `ecdsa` to 0.17.1) to address
   RustSec advisory RUSTSEC-2026-0662.
 

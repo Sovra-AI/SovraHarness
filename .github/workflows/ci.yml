@@ -10,6 +10,8 @@
 #   workflows Ubuntu — actionlint and zizmor over .github
 #   changelog PR-only — CHANGELOG.md must change (label skip-changelog to skip)
 #   CI        aggregator — the single status to require in a ruleset on main
+# PRs that only change Markdown, docs/, LICENSES/, or non-CI .github/ files keep
+# lint/docs and workflow checks while skipping platform jobs unaffected by that diff.
 #
 # A job that never reaches a runner is rerun by rerun-stranded.yml.
 name: CI
@@ -45,6 +47,32 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
+  changes:
+    name: Detect code changes
+    runs-on: ubuntu-24.04
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Decide whether Rust validation is needed
+        id: filter
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != "pull_request" ]]; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git diff --name-only HEAD^1 HEAD^2 > changed-files.txt
+          if [[ -s changed-files.txt ]] && ! grep -qx '\.github/workflows/ci\.yml' changed-files.txt && ! grep -Eqv '^(\.github/|docs/|LICENSES/|([^/]+/)*[^/]+\.md$)' changed-files.txt; then
+            echo "rust=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+          fi
+
   lint:
     name: Lint
     # fmt, layering, styles, docs, plugin.wasm, release files, deny, shear, clippy
@@ -77,6 +105,8 @@ jobs:
 
   test:
     name: Test
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: macos-15
     # A cold build of the test executables alone takes over 45 minutes. A test
     # that hangs is stopped by the profile's slow-timeout, not by this limit.
@@ -91,6 +121,9 @@ jobs:
       - run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # The test workspace is large; retain local crate artifacts too so a
+          # workflow-only rerun can reuse them. Cargo fingerprints rebuild stale crates.
+          cache-workspace-crates: true
           # PR caches are scoped to that PR's merge ref, so untrusted branches
           # cannot populate the default-branch cache. Reuse them on later pushes.
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
@@ -110,6 +143,8 @@ jobs:
 
   nearby:
     name: Nearby (Linux)
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     # The same-room code tests need local-network multicast, which Linux runners allow.
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -135,6 +170,8 @@ jobs:
 
   compile:
     name: Compile (${{ matrix.os }})
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -205,13 +242,14 @@ jobs:
     # is not `success`. With `!cancelled()` it was skipped instead, and a skipped
     # required check counts as passing: the pull request could merge untested.
     if: always()
-    needs: [lint, test, nearby, compile, workflows, changelog]
+    needs: [changes, lint, test, nearby, compile, workflows, changelog]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: All required jobs passed
         env:
           LINT: ${{ needs.lint.result }}
+          RUST: ${{ needs.changes.outputs.rust }}
           TEST: ${{ needs.test.result }}
           NEARBY: ${{ needs.nearby.result }}
           COMPILE: ${{ needs.compile.result }}
@@ -219,15 +257,26 @@ jobs:
           CHANGELOG: ${{ needs.changelog.result }}
         run: |
           echo "lint=$LINT"
+          echo "rust=$RUST"
           echo "test=$TEST"
           echo "nearby=$NEARBY"
           echo "compile=$COMPILE"
           echo "workflows=$WORKFLOWS"
           echo "changelog=$CHANGELOG"
           test "$LINT" = success
-          test "$TEST" = success
-          test "$NEARBY" = success
-          test "$COMPILE" = success
+          case "$RUST" in
+            true|false) ;;
+            *) exit 1 ;;
+          esac
+          if [ "$RUST" = true ]; then
+            test "$TEST" = success
+            test "$NEARBY" = success
+            test "$COMPILE" = success
+          else
+            test "$TEST" = skipped
+            test "$NEARBY" = skipped
+            test "$COMPILE" = skipped
+          fi
           test "$WORKFLOWS" = success
           case "$CHANGELOG" in
             success|skipped) ;;
