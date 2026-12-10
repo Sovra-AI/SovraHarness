@@ -14,6 +14,7 @@ mod checkpoints;
 mod commands;
 pub mod compaction;
 mod config;
+pub mod console;
 mod devices;
 mod diff;
 pub mod engine;
@@ -373,6 +374,27 @@ pub enum CodeCommand {
         session_id: String,
         base: Option<String>,
     },
+    /// Starts (or shows again) the project's terminal: the person's own shell in
+    /// the project folder. Answers with [`CodeEvent::Console`].
+    ConsoleOpen {
+        session_id: String,
+        cols: u16,
+        rows: u16,
+    },
+    /// Keys or pasted text for the terminal ([`console::key_bytes`]).
+    ConsoleInput {
+        session_id: String,
+        data: String,
+    },
+    ConsoleResize {
+        session_id: String,
+        cols: u16,
+        rows: u16,
+    },
+    /// Ends the shell and closes the terminal.
+    ConsoleClose {
+        session_id: String,
+    },
     /// Chooses the agent and model for this session's next request only, as a
     /// command file or `sovra --code-headless --agent/-m` does.
     ChooseNext {
@@ -643,6 +665,11 @@ pub enum CodeEvent {
         session_id: String,
         agent: Option<String>,
     },
+    /// What the project's terminal shows now; `None` once it is closed.
+    Console {
+        session_id: String,
+        screen: Option<console::ConsoleScreen>,
+    },
     /// The services the project's `opencode.json` lists under `mcp.servers`, for the
     /// person to add under Connections.
     SuggestedServices {
@@ -911,6 +938,8 @@ pub struct CodeState {
     pub redo: std::collections::BTreeSet<String>,
     /// What each session's next request carries.
     pub attached: BTreeMap<String, Vec<attach::AttachedItem>>,
+    /// Each session's terminal, while it is open.
+    pub consoles: BTreeMap<String, console::ConsoleScreen>,
     /// Services each session's project suggests.
     pub suggested_services: BTreeMap<String, Vec<SuggestedService>>,
     /// Each session's last review: what it was compared with, the files, and how
@@ -1105,6 +1134,14 @@ impl CodeState {
                     self.redo.remove(session_id);
                 }
             }
+            CodeEvent::Console { session_id, screen } => match screen {
+                Some(screen) => {
+                    self.consoles.insert(session_id.clone(), screen.clone());
+                }
+                None => {
+                    self.consoles.remove(session_id);
+                }
+            },
             CodeEvent::SuggestedServices {
                 session_id,
                 services,

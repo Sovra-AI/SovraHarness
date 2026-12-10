@@ -120,7 +120,7 @@ impl SuggestedService {
 }
 
 /// Most `mcp.servers` entries read from one project.
-pub const MAX_SUGGESTED_SERVICES: usize = 32;
+const MAX_SUGGESTED_SERVICES: usize = 32;
 
 /// `OpenCode`'s `tool_output`: where long tool results are cut.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

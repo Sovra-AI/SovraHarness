@@ -3,6 +3,7 @@
 mod agent_defs;
 mod approvals;
 mod board_key;
+mod console;
 mod engine;
 mod events;
 mod formatter;
@@ -300,6 +301,10 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::Unattach { .. }
         | CodeCommand::ChooseNext { .. }
         | CodeCommand::Review { .. }
+        | CodeCommand::ConsoleOpen { .. }
+        | CodeCommand::ConsoleInput { .. }
+        | CodeCommand::ConsoleResize { .. }
+        | CodeCommand::ConsoleClose { .. }
         | CodeCommand::Unqueue { .. }
         | CodeCommand::FindFiles { .. } => None,
     }
@@ -374,6 +379,7 @@ impl CodeRuntime {
                 next_request: HashMap::new(),
                 redo: HashMap::new(),
                 attached: HashMap::new(),
+                consoles: HashMap::new(),
                 service_prompts: HashMap::new(),
                 shell_runs: std::collections::HashSet::new(),
                 reports,
@@ -532,6 +538,8 @@ struct Actor {
     redo: HashMap<String, Redo>,
     /// Pictures and files waiting for each session's next request.
     attached: HashMap<String, Vec<Attached>>,
+    /// Each session's open terminal; dropping one ends its shell.
+    consoles: HashMap<String, console::Console>,
     /// Each session's service prompts by command name: the service and the prompt.
     service_prompts: HashMap<String, Vec<(String, String, sovra_core::mcp::ServicePrompt)>>,
     reports: Sender<Report>,
@@ -562,6 +570,8 @@ impl Drop for Actor {
         for (_, (_, slash)) in self.slash_runs.drain() {
             slash.abort();
         }
+        // Every terminal's shell ends with Sovra.
+        self.consoles.clear();
         for (_, live) in self.live.drain() {
             live.shared.stop_jobs();
             live.shared.decline_all();
@@ -1532,6 +1542,58 @@ impl Actor {
                 session_id,
                 attachment,
             } => self.attach(session_id, attachment).await?,
+            CodeCommand::ConsoleOpen {
+                session_id,
+                cols,
+                rows,
+            } => {
+                let screen = match self.consoles.get(&session_id) {
+                    Some(console) => console.screen(),
+                    None => {
+                        let folder =
+                            PathBuf::from(&self.book.sessions[self.index(&session_id)?].folder);
+                        let console = console::Console::open(
+                            &folder,
+                            cols,
+                            rows,
+                            session_id.clone(),
+                            self.events.clone(),
+                            &self.spawner,
+                        )?;
+                        let screen = console.screen();
+                        self.consoles.insert(session_id.clone(), console);
+                        screen
+                    }
+                };
+                self.emit(CodeEvent::Console {
+                    session_id,
+                    screen: Some(screen),
+                })
+                .await;
+            }
+            CodeCommand::ConsoleInput { session_id, data } => self
+                .consoles
+                .get(&session_id)
+                .ok_or("Open the terminal first.")?
+                .input(&data)?,
+            CodeCommand::ConsoleResize {
+                session_id,
+                cols,
+                rows,
+            } => {
+                if let Some(console) = self.consoles.get(&session_id) {
+                    console.resize(cols, rows)?;
+                }
+            }
+            CodeCommand::ConsoleClose { session_id } => {
+                // Dropping it ends the shell.
+                self.consoles.remove(&session_id);
+                self.emit(CodeEvent::Console {
+                    session_id,
+                    screen: None,
+                })
+                .await;
+            }
             CodeCommand::Review { session_id, base } => {
                 let folder = PathBuf::from(&self.book.sessions[self.index(&session_id)?].folder);
                 let events = self.events.clone();
@@ -1756,6 +1818,13 @@ impl Actor {
     }
 
     async fn archive(&mut self, session_id: String) -> Result<(), String> {
+        if self.consoles.remove(&session_id).is_some() {
+            self.emit(CodeEvent::Console {
+                session_id: session_id.clone(),
+                screen: None,
+            })
+            .await;
+        }
         self.pause_goal(
             &session_id,
             "The project was archived. Open it and resume the goal to continue.",

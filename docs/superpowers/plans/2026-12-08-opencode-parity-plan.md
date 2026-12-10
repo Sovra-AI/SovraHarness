@@ -82,6 +82,9 @@ passing `cargo xtask ci`. Plain words in the UI; developer words only on the Cod
 
 ## Phase 10 — Terminal, compaction, review, headless
 
+- [x] Interactive terminal pane (U01): the person's shell in a pseudo-terminal
+      (`portable-pty`, ConPTY on Windows) with `vt100` keeping the screen; keys,
+      paste and resize; text without colours.
 - [x] Compaction keeps recent messages and honours settings (M01).
 - [x] Review view of all changes against the last commit or a branch, file by file,
       with Mark reviewed (U04).
@@ -94,10 +97,6 @@ passing `cargo xtask ci`. Plain words in the UI; developer words only on the Cod
 
 ## Deferred, with reasons
 
-- **Interactive terminal pane (U01).** A real PTY needs a new platform dependency, a
-  terminal emulator and a GPUI grid with keyboard input on macOS, Windows and Linux: a
-  project of its own. Meanwhile the helper's commands stream their output in the
-  conversation and `!command` runs one yourself.
 
 OpenCode's HTTP server/SDK/ACP (E01, E06), npm plugin hooks (E02), hosted services and
 sharing (E07; sharing is removed upstream), media generation, machines and automations

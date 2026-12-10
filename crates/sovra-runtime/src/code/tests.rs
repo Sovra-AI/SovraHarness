@@ -1889,3 +1889,80 @@ async fn pictures_and_files_are_attached_listed_and_taken_off() {
     assert_eq!(items[0].name, "Pasted picture 1.png");
     stop(client).await;
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_terminal_runs_a_shell_in_the_project_folder_and_ends_with_it() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("marker.txt"), "here").unwrap();
+    let client = client(&temp.path().join("code"));
+    let session = open(&client, temp.path()).await;
+    send(
+        &client,
+        CodeCommand::ConsoleOpen {
+            session_id: session.id.clone(),
+            cols: 80,
+            rows: 24,
+        },
+    );
+    assert!(matches!(
+        next_for(&client, |e| matches!(e, CodeEvent::Console { .. })).await,
+        CodeEvent::Console {
+            screen: Some(_),
+            ..
+        }
+    ));
+    send(
+        &client,
+        CodeCommand::ConsoleInput {
+            session_id: session.id.clone(),
+            data: "ls; echo sovra-$((40+2))\r".into(),
+        },
+    );
+    let shows = |e: &CodeEvent| {
+        matches!(e, CodeEvent::Console { screen: Some(screen), .. }
+            if screen.rows.iter().any(|row| row.contains("sovra-42"))
+                && screen.rows.iter().any(|row| row.contains("marker.txt")))
+    };
+    let mut seen = false;
+    for _ in 0..5 {
+        if shows(&next_for(&client, shows).await) {
+            seen = true;
+            break;
+        }
+    }
+    assert!(seen, "the shell's output reaches the screen");
+    send(
+        &client,
+        CodeCommand::ConsoleResize {
+            session_id: session.id.clone(),
+            cols: 100,
+            rows: 30,
+        },
+    );
+    send(
+        &client,
+        CodeCommand::ConsoleClose {
+            session_id: session.id.clone(),
+        },
+    );
+    assert!(matches!(
+        next_for(&client, |e| matches!(
+            e,
+            CodeEvent::Console { screen: None, .. }
+        ))
+        .await,
+        CodeEvent::Console { screen: None, .. }
+    ));
+    send(
+        &client,
+        CodeCommand::ConsoleInput {
+            session_id: session.id.clone(),
+            data: "ls\r".into(),
+        },
+    );
+    assert!(
+        matches!(next_for(&client, |_| false).await, CodeEvent::Error(message) if message.contains("Open the terminal"))
+    );
+    stop(client).await;
+}

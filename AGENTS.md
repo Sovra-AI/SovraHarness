@@ -254,6 +254,7 @@ crates/
                   online storage (S3-language buckets, WebDAV, Azure Blob) behind the core
                   StorageConnector port.
   sovra-runtime   tokio on a background thread; serves the UI over channels (Client).
+                  Also runs the Code page's terminal (portable-pty, vt100).
   sovra-store-surreal  SurrealDB adapter for MemoryStore. The only crate naming surrealdb.
   sovra-whatsapp  WhatsApp Web client adapter for the core MessagingChannel port. The only
                   crate naming whatsapp-rust and qrcode.

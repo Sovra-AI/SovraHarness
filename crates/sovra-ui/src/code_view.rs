@@ -3,6 +3,7 @@
 //! belongs to the shell; this view only renders it and sends commands.
 
 mod attach;
+mod console;
 mod files;
 mod git;
 mod goal;
@@ -266,6 +267,8 @@ enum Strip {
     Connect,
     /// Every change against the last commit or a branch, file by file.
     Review,
+    /// The project's own shell.
+    Console,
 }
 
 impl Strip {
@@ -335,6 +338,10 @@ pub(crate) struct CodeView {
     review_base: Entity<InputState>,
     /// Files marked reviewed, by session and path, for this run of Sovra.
     reviewed: BTreeSet<(String, String)>,
+    /// Where keys go while the terminal has focus.
+    console_focus: gpui_kit::FocusHandle,
+    /// Columns the terminal was last given.
+    console_cols: u16,
     /// Options picked on question cards that are answered together, by call and question.
     picks: BTreeMap<(String, usize), BTreeSet<usize>>,
     /// Typed answers kept on such cards until they are sent, by call and question.
@@ -675,6 +682,8 @@ impl CodeView {
             reply,
             review_base,
             reviewed: BTreeSet::new(),
+            console_focus: cx.focus_handle(),
+            console_cols: 0,
             picks: BTreeMap::new(),
             typed: BTreeMap::new(),
             show_thinking: false,
@@ -1146,6 +1155,7 @@ impl CodeView {
             | CodeEvent::GitFailed { .. }
             | CodeEvent::Reviewed { .. }
             | CodeEvent::SuggestedServices { .. }
+            | CodeEvent::Console { .. }
             | CodeEvent::ApprovalSaved { .. }
             | CodeEvent::ApprovalsCleared { .. }
             | CodeEvent::SlashCommandsLoaded { .. }
@@ -2487,6 +2497,7 @@ impl CodeView {
         let strip = match self.panels.strip {
             Strip::Connect => Some(self.connect_panel(cx)),
             Strip::Review => Some(self.review_strip(&session, cx)),
+            Strip::Console => Some(self.console_strip(&session, cx)),
             Strip::More => Some(self.more_strip(&session, snapshot, cx)),
             Strip::None => None,
         };
@@ -2733,6 +2744,16 @@ impl CodeView {
                                 }
                             })),
                     )
+                    .child({
+                        let id = id.clone();
+                        design::button("code-more-console", "Terminal", cx)
+                            .ghost()
+                            .icon(IconName::SquareTerminal)
+                            .accessibility_label("Terminal: your own shell in the project folder")
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.open_console(&id, window, cx);
+                            }))
+                    })
                     .child({
                         let id = id.clone();
                         design::button("code-more-review", "Review changes", cx)
@@ -3949,9 +3970,28 @@ impl CodeView {
             );
         }
         let review_id = session.id.clone();
+        let console_id = session.id.clone();
         bar = bar.child(div().flex_1().min_w_0());
-        // A narrow bar would wrap onto a second line; Review is under More there.
+        // A narrow bar would wrap onto a second line; Review and Terminal are under
+        // More there.
         if !compact {
+            bar = bar.child(
+                design::button("code-console-open", "Terminal", cx)
+                    .ghost()
+                    .icon(IconName::SquareTerminal)
+                    .accessibility_label("Terminal: your own shell in the project folder")
+                    .tooltip("Your own shell in the project folder")
+                    .selected(self.panels.strip == Strip::Console)
+                    .toggled(self.panels.strip == Strip::Console)
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if view.panels.strip == Strip::Console {
+                            view.panels.strip = Strip::None;
+                            cx.notify();
+                        } else {
+                            view.open_console(&console_id, window, cx);
+                        }
+                    })),
+            );
             bar = bar.child(
             design::button("code-review", "Review", cx)
                 .ghost()
