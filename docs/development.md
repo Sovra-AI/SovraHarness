@@ -56,7 +56,9 @@ and report which base you used. Do not force an occupied branch or reuse another
 session's folder. Open the new folder as the editor workspace too; changing an
 integrated terminal's directory does not redirect the editor's file tools.
 Git's [worktree documentation](https://git-scm.com/docs/git-worktree) describes
-branch ownership and worktree lifecycle.
+branch ownership and worktree lifecycle. A finished checkout is removed only
+by the rule in
+[AGENTS.md](../AGENTS.md#clean-finished-worktrees-and-branches).
 
 ### Verify before editing
 

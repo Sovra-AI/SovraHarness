@@ -365,6 +365,14 @@ impl SchedulesRuntime {
         }
     }
 
+    /// Whether `session_id` is a task this scheduler started and nobody is watching.
+    pub(crate) fn is_unattended(&self, session_id: &str) -> bool {
+        self.unattended
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(session_id)
+    }
+
     /// The schedule tools for the turn in `session_id`. A run a task started by
     /// itself may only read the list: it cannot add, start, pause or resume
     /// tasks, so one task can never grow into many while nobody is looking.
@@ -1782,6 +1790,10 @@ mod tests {
             let Command::RunPrompt { session_id, .. } = dispatched else {
                 panic!("{dispatched:?}");
             };
+            assert!(
+                runtime.is_unattended(&session_id),
+                "a scheduled research task cannot wait for a choice"
+            );
             tapped
                 .send(Event::AgUi {
                     session_id,
