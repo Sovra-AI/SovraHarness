@@ -234,6 +234,7 @@ fn render_research_board(
             div()
                 .id(("research-board-status", index))
                 .test_support()
+                .aria_label(board.status.clone())
                 .sovra_text(TextRole::Caption, cx)
                 .text_color(t.text_secondary)
                 .child(board.status.clone()),
@@ -290,26 +291,40 @@ fn render_research_lane(
                 ResearchGoalState::Done => "Done",
                 ResearchGoalState::Failed => "Couldn't finish",
             };
-            kanban_card(
-                gpui_kit::SharedString::from(format!(
-                    "research-goal-{lane_id}-{board_index}-{goal_index}"
-                )),
-                cx,
-            )
-            .child(
-                div()
-                    .sovra_text(TextRole::Caption, cx)
-                    .min_w_0()
-                    .child(goal.text.clone()),
-            )
-            .child(
-                div()
-                    .sovra_text(TextRole::Caption, cx)
-                    .text_color(accent)
-                    .child(state_label),
-            )
-            .test_support()
-            .into_any_element()
+            {
+                let mut card = kanban_card(
+                    gpui_kit::SharedString::from(format!(
+                        "research-goal-{lane_id}-{board_index}-{goal_index}"
+                    )),
+                    cx,
+                )
+                .child(
+                    div()
+                        .sovra_text(TextRole::Caption, cx)
+                        .min_w_0()
+                        .child(goal.text.clone()),
+                )
+                .child(
+                    div()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(accent)
+                        .child(state_label),
+                );
+                if !goal.note.is_empty() {
+                    card = card.child(
+                        div()
+                            .id(gpui_kit::SharedString::from(format!(
+                                "research-goal-note-{lane_id}-{board_index}-{goal_index}"
+                            )))
+                            .test_support()
+                            .aria_label(goal.note.clone())
+                            .min_w_0()
+                            .sovra_text(TextRole::Caption, cx)
+                            .child(goal.note.clone()),
+                    );
+                }
+                card.test_support().into_any_element()
+            }
         })
         .collect();
     kanban_lane(

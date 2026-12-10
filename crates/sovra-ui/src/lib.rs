@@ -23,7 +23,6 @@ mod file_index_view;
 mod github_card;
 mod google_card;
 mod groups_view;
-mod inspector;
 mod knowledge_explorer;
 mod knowledge_map;
 mod knowledge_review;
