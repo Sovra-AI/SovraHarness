@@ -15,6 +15,9 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Map tests no longer print place coordinates.** They still check both positions
+  and that the returned places have different locations.
+
 - **A reply can show a map of places, a picture, and a simple chart.** Ask where
   something is, such as which shopping malls are nearby, and the places appear
   together, each with its name, the area, and a short note (opening hours when
