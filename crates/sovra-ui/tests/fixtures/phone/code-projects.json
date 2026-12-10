@@ -16,9 +16,21 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 1111.0,
+        "x": 1081.0,
         "y": 0.0,
         "width": 169.0,
+        "height": 33.0
+      }
+    },
+    {
+      "target": "35bbf3fe1309404d",
+      "label": "Notifications",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 1250.0,
+        "y": 0.0,
+        "width": 22.0,
         "height": 33.0
       }
     },
@@ -28,7 +40,7 @@
       "bounds": {
         "x": 80.0,
         "y": 7.5,
-        "width": 1031.0,
+        "width": 1001.0,
         "height": 18.0
       }
     },
@@ -848,12 +860,22 @@
       }
     },
     {
+      "target": "eda6eb50c362a0f5",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 798.5,
+        "width": 103.0,
+        "height": 18.0
+      }
+    },
+    {
       "target": "c55368a9ecec299c",
       "label": "Sovra",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 8.0,
+        "x": 1220.0,
         "y": 798.5,
         "width": 52.0,
         "height": 18.0
@@ -969,11 +991,11 @@
       }
     }
   ],
-  "total": 86,
+  "total": 88,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
-  "revision": "7ac26524e2065e65",
-  "view": "10bc86f984f7be49"
+  "revision": "09e402d58dfd2606",
+  "view": "aa315f4951ed36c3"
 }

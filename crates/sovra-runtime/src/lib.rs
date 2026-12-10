@@ -585,10 +585,6 @@ async fn serve(
         known_people.clone(),
     );
     let events = connections.route_events(ui_events, &handle);
-    // Everything after this emits through the inbox, which picks out what to tell the person.
-    let (notifications, events) =
-        notifications::NotificationsRuntime::start(notifications_directory, events, &handle);
-    let updates = updates::UpdatesRuntime::start(updates_config, &version, events.clone(), &handle);
     let mut auth = auth::AuthRuntime::start(
         signin,
         google.clone(),
@@ -762,9 +758,21 @@ async fn serve(
         memory_configured = memory.is_some(),
         "runtime started"
     );
-    if events.send(Event::Ready { version }).await.is_err() {
+    if events
+        .send(Event::Ready {
+            version: version.clone(),
+        })
+        .await
+        .is_err()
+    {
         return;
     }
+    // After Ready, which stays the first event the window sees, and before the
+    // runtimes whose events become notifications (updates, schedules): everything
+    // started from here emits through the inbox, which picks out what to tell.
+    let (notifications, events) =
+        notifications::NotificationsRuntime::start(notifications_directory, events, &handle);
+    let updates = updates::UpdatesRuntime::start(updates_config, &version, events.clone(), &handle);
     let voice = voice::VoiceRuntime::start(voice, events.clone(), &handle);
     let mut remembering = memory.as_ref().map(|store| {
         remembering::RememberingRuntime::start(

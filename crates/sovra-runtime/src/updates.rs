@@ -108,12 +108,13 @@ struct Worker {
 impl Worker {
     async fn run(mut self, config: Option<UpdatesConfig>, commands: Receiver<UpdateCommand>) {
         let Some(config) = config else {
-            self.status(UpdateStatus::Unavailable {
+            // Said only when asked: without an updater there is nothing to announce.
+            self.state.status = UpdateStatus::Unavailable {
                 reason: "This copy of Sovra can't update itself. Download the newest version \
                          from the Sovra website."
                     .into(),
-            })
-            .await;
+            };
+            self.published.send_replace(self.state.clone());
             return self.idle(commands).await;
         };
         let updater = config.updater.clone();

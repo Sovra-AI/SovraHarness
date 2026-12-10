@@ -385,13 +385,12 @@ fn terminal_config(data_dir: &std::path::Path) -> sovra_runtime::TerminalConfig 
     }
 }
 
+/// `SOVRA_UPDATE_FEED`: a feed URL or local folder to update from instead of the
+/// published releases, for trying a release on an installed copy before publishing.
 #[expect(
     clippy::disallowed_methods,
     reason = "sovra-app is the composition root and reads process environment variables once at startup"
 )]
-/// Optional: web search needs no setup. A self-hosted `SearXNG` only adds a source.
-/// `SOVRA_UPDATE_FEED`: a feed URL or local folder to update from instead of the
-/// published releases, for trying a release on an installed copy before publishing.
 fn read_update_feed() -> Option<String> {
     std::env::var("SOVRA_UPDATE_FEED")
         .ok()
@@ -399,6 +398,11 @@ fn read_update_feed() -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "sovra-app is the composition root and reads process environment variables once at startup"
+)]
+/// Optional: web search needs no setup. A self-hosted `SearXNG` only adds a source.
 fn read_searxng_base_url() -> Option<String> {
     std::env::var("SOVRA_SEARXNG_URL")
         .ok()

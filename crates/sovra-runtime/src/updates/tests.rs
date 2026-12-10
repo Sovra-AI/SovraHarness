@@ -157,7 +157,7 @@ async fn a_download_from_an_earlier_run_is_offered_without_asking_the_server() {
     );
     until(&ui, status_is(|s| matches!(s, UpdateStatus::Ready { .. }))).await;
     tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(fake.calls().is_empty(), "no check: {:?}", fake.calls());
+    assert_eq!(fake.calls(), Vec::<String>::new(), "no check");
 }
 
 #[tokio::test]
@@ -276,10 +276,12 @@ async fn a_copy_that_cannot_update_says_why() {
         status_is(|s| matches!(s, UpdateStatus::Unavailable { .. })),
     )
     .await;
-    assert!(fake.calls().is_empty());
+    assert_eq!(fake.calls(), Vec::<String>::new());
 
     let (events, ui) = async_channel::unbounded();
-    let _none = UpdatesRuntime::start(None, "0.10.0", events, &tokio::runtime::Handle::current());
+    let none = UpdatesRuntime::start(None, "0.10.0", events, &tokio::runtime::Handle::current());
+    // Nothing to announce without an updater, but asking gets the reason.
+    none.send(UpdateCommand::CheckNow);
     until(
         &ui,
         status_is(|s| matches!(s, UpdateStatus::Unavailable { .. })),

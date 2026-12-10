@@ -1483,6 +1483,14 @@ impl WorkspaceState {
                 self.updates.apply(event);
                 None
             }
+            // The running version, so "Sovra version" reads right before the
+            // updater says anything.
+            Event::Ready { version } => {
+                if self.updates.current.is_empty() {
+                    self.updates.current.clone_from(version);
+                }
+                None
+            }
             Event::Auth(auth_event) => {
                 self.apply_auth(auth_event);
                 None
@@ -1602,7 +1610,6 @@ impl WorkspaceState {
             | Event::KnowledgeMapped { .. }
             | Event::Explored { .. }
             | Event::FileIndex(_)
-            | Event::Ready { .. }
             | Event::Pong
             | Event::Stopped
             // The window decides whether to show an alert; nothing to keep.

@@ -16,9 +16,21 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 471.0,
+        "x": 441.0,
         "y": 0.0,
         "width": 169.0,
+        "height": 33.0
+      }
+    },
+    {
+      "target": "35bbf3fe1309404d",
+      "label": "Notifications",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 610.0,
+        "y": 0.0,
+        "width": 22.0,
         "height": 33.0
       }
     },
@@ -28,7 +40,7 @@
       "bounds": {
         "x": 80.0,
         "y": 7.5,
-        "width": 391.0,
+        "width": 361.0,
         "height": 18.0
       }
     },
@@ -53,7 +65,7 @@
       }
     },
     {
-      "target": "d83d537f7e951861",
+      "target": "a0751f237fc9b60f",
       "label": "Code workspace",
       "role": "Group",
       "visible": true,
@@ -87,7 +99,7 @@
       }
     },
     {
-      "target": "6ff23c75d5ddfb5a",
+      "target": "53cf1d2d7761a7f5",
       "label": "Projects",
       "role": "Button",
       "visible": true,
@@ -112,7 +124,7 @@
       }
     },
     {
-      "target": "0a44d89db9b9c44d",
+      "target": "a683dd287e91bd44",
       "label": "Start a project",
       "role": "Group",
       "visible": true,
@@ -216,7 +228,7 @@
       }
     },
     {
-      "target": "620f0c7c5673b86f",
+      "target": "cf5a5b29af78c51b",
       "label": "Where should this be saved?",
       "role": "Heading",
       "visible": true,
@@ -310,7 +322,7 @@
       }
     },
     {
-      "target": "fd94089127a98dfb",
+      "target": "79967a1e11d5b6c5",
       "label": "Your new project gets a folder of its own. Keep the one below, type another place, or choose a folder. Nothing is made until you start.",
       "visible": true,
       "bounds": {
@@ -366,12 +378,22 @@
       }
     },
     {
+      "target": "eda6eb50c362a0f5",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 398.5,
+        "width": 103.0,
+        "height": 18.0
+      }
+    },
+    {
       "target": "c55368a9ecec299c",
       "label": "Sovra",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 8.0,
+        "x": 580.0,
         "y": 398.5,
         "width": 52.0,
         "height": 18.0
@@ -424,7 +446,7 @@
       }
     },
     {
-      "target": "5a76fcd8756a11ea",
+      "target": "445dd59113f3ef44",
       "label": "The helper starts on this as soon as you choose: “Build a website for our garden club”",
       "role": "Note",
       "visible": false,
@@ -482,7 +504,7 @@
       }
     },
     {
-      "target": "306a9d3b85efcc81",
+      "target": "a49e36e4db5577f0",
       "label": "The new project will be saved in /Users/sam/Projects/website-garden-club",
       "role": "Note",
       "visible": false,
@@ -504,7 +526,7 @@
       }
     },
     {
-      "target": "fa93867a4d7ee28c",
+      "target": "69a631edde627bc1",
       "visible": false,
       "bounds": {
         "x": 132.0,
@@ -527,7 +549,7 @@
       }
     },
     {
-      "target": "61a55f593f6b28e5",
+      "target": "fd83526111336ce4",
       "label": "Folder for the new project",
       "role": "TextInput",
       "visible": false,
@@ -549,7 +571,7 @@
       }
     },
     {
-      "target": "785b693fafa52add",
+      "target": "5a092d8744667267",
       "label": "Start here",
       "role": "Button",
       "visible": false,
@@ -561,7 +583,7 @@
       }
     },
     {
-      "target": "8cdeb696d48ea017",
+      "target": "9d065c1ae3f5ee2b",
       "label": "Choose another folder…",
       "role": "Button",
       "visible": false,
@@ -573,7 +595,7 @@
       }
     },
     {
-      "target": "dbe4378197cea65e",
+      "target": "dc2bae2983483cd9",
       "label": "Keep working on Garden site",
       "role": "Button",
       "visible": false,
@@ -585,11 +607,11 @@
       }
     }
   ],
-  "total": 51,
+  "total": 53,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
-  "revision": "f5798df304d3f190",
-  "view": "43d7805a164aa680"
+  "revision": "359f0f145e264ed4",
+  "view": "070dd254874a6f9b"
 }

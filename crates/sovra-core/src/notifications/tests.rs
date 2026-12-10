@@ -63,7 +63,7 @@ fn dismissed_words_never_return_but_new_words_do() {
         inbox.post(note("a", "one", 3), Timestamp(3)),
         Posted::Unchanged
     );
-    assert!(inbox.items().is_empty());
+    assert_eq!(inbox.items().len(), 0);
     assert_eq!(inbox.post(note("a", "two", 4), Timestamp(4)), Posted::Fresh);
 }
 
@@ -99,7 +99,11 @@ fn read_items_fade_and_the_list_is_bounded() {
 
     for index in 0..(MAX_KEPT + 20) {
         inbox.post(
-            note(&format!("k{index}"), "x", 40 * DAY + index as i64),
+            note(
+                &format!("k{index}"),
+                "x",
+                40 * DAY + i64::try_from(index).expect("a small index"),
+            ),
             Timestamp(40 * DAY),
         );
     }
@@ -113,7 +117,7 @@ fn clear_all_empties_and_remembers() {
     inbox.post(note("a", "one", 1), Timestamp(1));
     inbox.post(note("b", "two", 2), Timestamp(2));
     assert!(inbox.apply(&NotificationCommand::ClearAll, Timestamp(3)));
-    assert!(inbox.items().is_empty());
+    assert_eq!(inbox.items().len(), 0);
     assert!(!inbox.apply(&NotificationCommand::ClearAll, Timestamp(4)));
     assert_eq!(
         inbox.post(note("b", "two", 5), Timestamp(5)),
@@ -245,13 +249,13 @@ fn schedule_runs_that_finish_while_open_are_told_once() {
     let mut deriver = Deriver::default();
     // What already happened before Sovra opened is not news.
     let first = snapshot(vec![run("old", "daily", Some(RunOutcome::Failed), None)]);
-    assert!(deriver.observe(&first, Timestamp(5)).is_empty());
+    assert_eq!(deriver.observe(&first, Timestamp(5)), Vec::new());
 
     let running = snapshot(vec![
         run("old", "daily", Some(RunOutcome::Failed), None),
         run("new", "daily", None, None),
     ]);
-    assert!(deriver.observe(&running, Timestamp(6)).is_empty());
+    assert_eq!(deriver.observe(&running, Timestamp(6)), Vec::new());
 
     let failed = snapshot(vec![
         run("old", "daily", Some(RunOutcome::Failed), None),
@@ -270,7 +274,7 @@ fn schedule_runs_that_finish_while_open_are_told_once() {
     assert_eq!(posted.body, "No internet");
     assert_eq!(posted.priority, Priority::High);
     assert_eq!(posted.action, Some(NotificationAction::OpenSchedules));
-    assert!(deriver.observe(&failed, Timestamp(8)).is_empty());
+    assert_eq!(deriver.observe(&failed, Timestamp(8)), Vec::new());
 
     let succeeded = snapshot(vec![run(
         "next",

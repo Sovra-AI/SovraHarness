@@ -7,6 +7,8 @@
 //! notification appears only for important news and only while Sovra's window
 //! is not in front. Closing the list marks what was shown as read.
 
+use std::fmt::Write as _;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, button::ButtonVariants as _, h_flex,
@@ -37,7 +39,7 @@ pub(crate) struct NotificationsUi {
 struct SovraAlert;
 
 impl Shell {
-    pub(crate) fn notification_command(&mut self, command: NotificationCommand, cx: &mut App) {
+    pub(crate) fn notification_command(command: NotificationCommand, cx: &mut App) {
         let _ = cx
             .global::<RuntimeClient>()
             .0
@@ -64,7 +66,7 @@ impl Shell {
 
     fn set_notifications_open(&mut self, open: bool, cx: &mut Context<Self>) {
         if self.notifications_ui.open && !open && self.state.notifications.unread() > 0 {
-            self.notification_command(NotificationCommand::MarkAllRead, cx);
+            Self::notification_command(NotificationCommand::MarkAllRead, cx);
         }
         self.notifications_ui.open = open;
         self.refresh(cx);
@@ -112,7 +114,7 @@ pub(crate) fn alert(
         .message(notification.body.clone())
         .system()
         .on_click(move |_, _, cx| {
-            let _ = shell.update(cx, |shell, cx| shell.open_notifications(cx));
+            let _ = shell.update(cx, Shell::open_notifications);
         });
     window.push_notification(toast, cx);
 }
@@ -252,8 +254,8 @@ fn panel(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                 .xsmall()
                 .icon(IconName::CheckCheck)
                 .accessibility_label("Mark all notifications as read")
-                .on_click(cx.listener(|shell, _, _, cx| {
-                    shell.notification_command(NotificationCommand::MarkAllRead, cx);
+                .on_click(cx.listener(|_, _, _, cx| {
+                    Shell::notification_command(NotificationCommand::MarkAllRead, cx);
                 }))
         }));
     let items = inbox.items().to_vec();
@@ -270,7 +272,7 @@ fn panel(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                 items
                     .into_iter()
                     .enumerate()
-                    .map(|(index, item)| row(shell, index, item, now, cx)),
+                    .map(|(index, item)| row(shell, index, &item, now, cx)),
             )
             .into_any_element()
     };
@@ -374,7 +376,7 @@ fn empty(cx: &Context<Shell>) -> impl IntoElement + use<> {
 fn row(
     shell: &Shell,
     index: usize,
-    item: Notification,
+    item: &Notification,
     now: Timestamp,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
@@ -382,7 +384,7 @@ fn row(
     let muted = cx.theme().muted_foreground;
     let mut meta = when(now, item.at);
     if item.count > 1 {
-        meta.push_str(&format!(" · {} times", item.count));
+        let _ = write!(meta, " · {} times", item.count);
     }
     let action = item.action.clone().map(|action| {
         let installing = matches!(shell.state.updates.status, UpdateStatus::Installing { .. });
@@ -499,8 +501,8 @@ fn row(
             .icon(IconName::Close)
             .tooltip("Dismiss")
             .accessibility_label(format!("Dismiss: {}", item.title))
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                shell.notification_command(NotificationCommand::Dismiss { key: key.clone() }, cx);
+            .on_click(cx.listener(move |_, _, _, cx| {
+                Shell::notification_command(NotificationCommand::Dismiss { key: key.clone() }, cx);
             })),
         )
 }

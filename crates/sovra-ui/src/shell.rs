@@ -718,6 +718,14 @@ impl Shell {
                                 cx.notify();
                             });
                         }
+                        if let sovra_core::Event::Ready { version } = &event {
+                            shell.models.update(cx, |models, cx| {
+                                if models.updates.current.is_empty() {
+                                    models.updates.current.clone_from(version);
+                                    cx.notify();
+                                }
+                            });
+                        }
                         if let sovra_core::Event::Models(event) = &event {
                             shell
                                 .models

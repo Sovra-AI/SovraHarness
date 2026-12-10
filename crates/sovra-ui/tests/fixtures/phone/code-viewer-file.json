@@ -38,9 +38,21 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 1111.0,
+        "x": 1081.0,
         "y": 0.0,
         "width": 169.0,
+        "height": 33.0
+      }
+    },
+    {
+      "target": "35bbf3fe1309404d",
+      "label": "Notifications",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 1250.0,
+        "y": 0.0,
+        "width": 22.0,
         "height": 33.0
       }
     },
@@ -50,7 +62,7 @@
       "bounds": {
         "x": 80.0,
         "y": 7.5,
-        "width": 1031.0,
+        "width": 1001.0,
         "height": 18.0
       }
     },
@@ -344,7 +356,7 @@
       }
     },
     {
-      "target": "7920a0094165f907",
+      "target": "9813dc6128ac4cc2",
       "label": "app.js",
       "role": "MultilineTextInput",
       "visible": true,
@@ -356,7 +368,7 @@
       }
     },
     {
-      "target": "d411ddbe2a22a2ed",
+      "target": "4ceb699c65675bfb",
       "visible": true,
       "bounds": {
         "x": 512.0,
@@ -964,7 +976,7 @@
       }
     },
     {
-      "target": "f479e670bb9f0c80",
+      "target": "bf376e3be32227ea",
       "label": "Describe your next code change",
       "role": "MultilineTextInput",
       "visible": true,
@@ -976,7 +988,7 @@
       }
     },
     {
-      "target": "2949cefa4b49e341",
+      "target": "7335a9e809148659",
       "visible": true,
       "bounds": {
         "x": 898.0,
@@ -1069,12 +1081,22 @@
       }
     },
     {
+      "target": "eda6eb50c362a0f5",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 798.5,
+        "width": 103.0,
+        "height": 18.0
+      }
+    },
+    {
       "target": "c55368a9ecec299c",
       "label": "Sovra",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 8.0,
+        "x": 1220.0,
         "y": 798.5,
         "width": 52.0,
         "height": 18.0
@@ -1187,7 +1209,7 @@
       }
     },
     {
-      "target": "fdc44ee2488df90d",
+      "target": "602e6613501bf7e5",
       "role": "Button",
       "visible": false,
       "bounds": {
@@ -1357,11 +1379,11 @@
       }
     }
   ],
-  "total": 119,
+  "total": 121,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
-  "revision": "c33dac8513bdbf4e",
-  "view": "73b300cf0ca63c40"
+  "revision": "75beabd12bfd6ac7",
+  "view": "2d34e5963a987823"
 }

@@ -73,7 +73,10 @@ impl Worker {
     async fn run(mut self, events: Receiver<Event>, commands: Receiver<NotificationCommand>) {
         self.inbox = self.load().await;
         self.inbox.prune(crate::now());
-        self.publish(Vec::new()).await;
+        // The window starts with an empty list: only a saved one is news.
+        if !self.inbox.items().is_empty() {
+            self.publish(Vec::new()).await;
+        }
         let mut commands_open = true;
         loop {
             tokio::select! {
@@ -210,7 +213,7 @@ mod tests {
         let (downstream, ui) = async_channel::unbounded();
         let handle = tokio::runtime::Handle::current();
         let (runtime, tap) = NotificationsRuntime::start(Some(folder.clone()), downstream, &handle);
-        assert!(next_inbox(&ui).await.items().is_empty());
+        // An empty saved list is not announced: the window starts empty anyway.
 
         tap.send(ready("0.11.0")).await.expect("tap open");
         // The original event passes through unchanged, then the inbox, then one alert.

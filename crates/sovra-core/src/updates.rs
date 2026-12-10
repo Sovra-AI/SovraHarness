@@ -258,46 +258,48 @@ fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
 mod tests {
     use super::*;
 
-    fn at(hours: f64) -> Timestamp {
-        Timestamp((hours * HOUR_MS as f64) as i64)
+    /// `minutes` after the epoch.
+    fn at(minutes: i64) -> Timestamp {
+        Timestamp(minutes * MINUTE_MS)
     }
+
+    const HOUR: i64 = 60;
 
     #[test]
     fn checks_every_six_hours_with_a_small_spread() {
         let policy = CheckPolicy::default();
-        assert!(policy.due(at(10.0), None, 0, 500));
-        assert!(!policy.due(at(5.9), Some(at(0.0)), 0, 0));
-        assert!(policy.due(at(6.0), Some(at(0.0)), 0, 0));
-        // The spread delays by at most a tenth of the gap.
-        assert!(!policy.due(at(6.5), Some(at(0.0)), 0, 1000));
-        assert!(policy.due(at(6.6), Some(at(0.0)), 0, 1000));
+        assert!(policy.due(at(10 * HOUR), None, 0, 500));
+        assert!(!policy.due(at(6 * HOUR - 6), Some(at(0)), 0, 0));
+        assert!(policy.due(at(6 * HOUR), Some(at(0)), 0, 0));
+        // The spread delays by at most a tenth of the gap (36 minutes).
+        assert!(!policy.due(at(6 * HOUR + 30), Some(at(0)), 0, 1000));
+        assert!(policy.due(at(6 * HOUR + 36), Some(at(0)), 0, 1000));
     }
 
     #[test]
     fn failures_retry_sooner_and_back_off_to_the_normal_gap() {
         let policy = CheckPolicy::default();
-        let five = 5.0 / 60.0;
-        assert!(!policy.due(at(five - 0.01), Some(at(0.0)), 1, 0));
-        assert!(policy.due(at(five), Some(at(0.0)), 1, 0));
-        assert!(!policy.due(at(five * 2.0 - 0.01), Some(at(0.0)), 2, 0));
-        assert!(policy.due(at(five * 2.0), Some(at(0.0)), 2, 0));
+        assert!(!policy.due(at(4), Some(at(0)), 1, 0));
+        assert!(policy.due(at(5), Some(at(0)), 1, 0));
+        assert!(!policy.due(at(9), Some(at(0)), 2, 0));
+        assert!(policy.due(at(10), Some(at(0)), 2, 0));
         // Never waits longer than the normal gap, however many failures.
-        assert!(policy.due(at(6.0), Some(at(0.0)), 60, 0));
+        assert!(policy.due(at(6 * HOUR), Some(at(0)), 60, 0));
     }
 
     #[test]
     fn a_clock_set_backwards_checks_instead_of_waiting_forever() {
         let policy = CheckPolicy::default();
-        assert!(policy.due(at(1.0), Some(at(100.0)), 0, 0));
-        assert!(policy.due_at_startup(at(1.0), Some(at(100.0))));
+        assert!(policy.due(at(HOUR), Some(at(100 * HOUR)), 0, 0));
+        assert!(policy.due_at_startup(at(HOUR), Some(at(100 * HOUR))));
     }
 
     #[test]
     fn startup_skips_the_check_only_right_after_another() {
         let policy = CheckPolicy::default();
-        assert!(policy.due_at_startup(at(5.0), None));
-        assert!(!policy.due_at_startup(at(5.5), Some(at(5.0))));
-        assert!(policy.due_at_startup(at(6.0), Some(at(5.0))));
+        assert!(policy.due_at_startup(at(5 * HOUR), None));
+        assert!(!policy.due_at_startup(at(5 * HOUR + 30), Some(at(5 * HOUR))));
+        assert!(policy.due_at_startup(at(6 * HOUR), Some(at(5 * HOUR))));
     }
 
     #[test]
