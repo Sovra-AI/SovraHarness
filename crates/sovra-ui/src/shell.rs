@@ -2845,11 +2845,9 @@ impl Render for Shell {
                                     .rounded(t.radius.small)
                                     .px(t.space.small)
                                     .hover(move |style| style.text_color(foreground))
-                                    .on_click(
-                                        cx.listener(|shell, _, _, cx| {
-                                            shell.choose_status_model(cx)
-                                        }),
-                                    )
+                                    .on_click(cx.listener(|shell, _, _, cx| {
+                                        shell.choose_status_model(cx);
+                                    }))
                                     .child(model),
                             )
                     }),
