@@ -142,12 +142,21 @@ mod tests {
         let response = respond(json!({"request": "x", "board": "toaster"}));
         assert_eq!(response["shown"], false);
         assert!(response["error"].as_str().unwrap().contains("raspberry-pi"));
-        assert!(widgets(&result_event(OPEN_CODE_TOOL_NAME, response)).is_empty());
+        assert_eq!(
+            widgets(&result_event(OPEN_CODE_TOOL_NAME, response)),
+            Vec::<AgUiWidget>::new()
+        );
         // Another tool's result is not an offer, and neither is a forged one.
         let forged = json!({"shown": true, "offer": {"request": "x", "board": "toaster"}});
-        assert!(widgets(&result_event(OPEN_CODE_TOOL_NAME, forged)).is_empty());
+        assert_eq!(
+            widgets(&result_event(OPEN_CODE_TOOL_NAME, forged)),
+            Vec::<AgUiWidget>::new()
+        );
         let other = json!({"shown": true, "offer": {"request": "x"}});
-        assert!(widgets(&result_event("render_card", other)).is_empty());
+        assert_eq!(
+            widgets(&result_event("render_card", other)),
+            Vec::<AgUiWidget>::new()
+        );
     }
 
     #[test]

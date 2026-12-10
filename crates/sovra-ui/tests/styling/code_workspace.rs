@@ -3200,7 +3200,7 @@ fn a_new_project_on_the_pi_the_chat_was_about_opens_code_for_that_pi(cx: &mut Te
         let rest: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
             .filter(|command| matches!(command, Command::Code(CodeCommand::Send { .. })))
             .collect();
-        assert!(rest.is_empty(), "{rest:?}");
+        assert_eq!(rest.len(), 0, "{rest:?}");
     }
 }
 
