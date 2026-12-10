@@ -16,6 +16,96 @@ fn settle(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn every_message_has_a_visible_play_icon_that_reads_its_own_words(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            for message in [
+                ChatMessage::user("question", "When is dinner?", "Earlier"),
+                ChatMessage::assistant("answer", "Dinner is at seven.", "Earlier", vec![]),
+            ] {
+                let (client, commands, events) = Client::loopback();
+                cx.update(|cx| {
+                    sovra_ui::init(client, cx);
+                    Theme::change(mode, None, cx);
+                    design::set_interface_scale(
+                        sovra_core::models::InterfaceScale::from_percent(scale),
+                        cx,
+                    );
+                });
+                let mut entity = None;
+                let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                    let shell = cx.new(|cx| Shell::new(0, window, cx));
+                    entity = Some(shell.clone());
+                    Root::new(shell, window, cx)
+                });
+                let shell = entity.unwrap();
+                let mut thread = ChatThread::new("voice-icons", Timestamp(1));
+                thread.messages.push(message.clone());
+                events
+                    .send_blocking(Event::ChatHistoryLoaded {
+                        threads: vec![thread],
+                    })
+                    .unwrap();
+                events
+                    .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+                        supported: true,
+                        ..VoiceState::default()
+                    })))
+                    .unwrap();
+                settle(cx);
+                cx.update_window(window.into(), |_, window, cx| {
+                    shell.update(cx, |shell, cx| shell.select_thread("voice-icons", cx));
+                    window.render_frame(cx);
+                    let play = window.find(("voice-read-message", 0usize));
+                    assert!(play.visible(), "play must be visible without hovering");
+                    assert_eq!(play.label(), Some("Read this message aloud"));
+                    let bounds = play.bounds();
+                    assert!(bounds.left() >= px(0.) && bounds.right() <= px(width));
+                    assert!(bounds.top() >= px(0.) && bounds.bottom() <= px(height));
+                    window.click(("voice-read-message", 0usize), cx);
+                    window.render_frame(cx);
+                    reveal_voice(window, "voice-install", cx);
+                    assert!(window.find("voice-install").visible());
+                })
+                .unwrap();
+                assert!(
+                    !std::iter::from_fn(|| commands.try_recv().ok()).any(|command| {
+                        matches!(command, Command::Voice(VoiceCommand::Speak { .. }))
+                    })
+                );
+                events
+                    .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+                        supported: true,
+                        installed: true,
+                        ..VoiceState::default()
+                    })))
+                    .unwrap();
+                settle(cx);
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.render_frame(cx);
+                    reveal_voice(window, "voice-dismiss", cx);
+                    window.click("voice-dismiss", cx);
+                    window.render_frame(cx);
+                    window.click(("voice-read-message", 0usize), cx);
+                })
+                .unwrap();
+                assert!(
+                    std::iter::from_fn(|| commands.try_recv().ok()).any(|command| {
+                        command
+                            == Command::Voice(VoiceCommand::Speak {
+                                message_id: message.id.clone(),
+                                text: message.text.clone(),
+                            })
+                    })
+                );
+                cx.update_window(window.into(), |_, window, _| window.remove_window())
+                    .unwrap();
+            }
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn voice_setup_preserves_draft_and_fits_small_wide_and_large_text(cx: &mut TestAppContext) {
     for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
         for mode in [ThemeMode::Dark, ThemeMode::Light] {

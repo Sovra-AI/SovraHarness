@@ -42,6 +42,29 @@ fn call_icon(call: &CodeCall) -> IconName {
 }
 
 impl CodeView {
+    fn message_play_button(
+        &self,
+        index: usize,
+        text: &str,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let shell = self.shell.clone();
+        let words = text.to_owned();
+        design::button(("code-play-message", index), "", cx)
+            .ghost()
+            .xsmall()
+            .icon(IconName::Play)
+            .tooltip("Read aloud")
+            .accessibility_label("Read this message aloud")
+            .on_click(cx.listener(move |_, _, _, cx| {
+                if let Some(shell) = shell.upgrade() {
+                    shell.update(cx, |shell, cx| {
+                        shell.read_aloud(format!("code-message-{index}"), words.clone(), cx);
+                    });
+                }
+            }))
+    }
+
     pub(super) fn transcript(
         &self,
         session_id: &str,
@@ -80,6 +103,7 @@ impl CodeView {
                     .justify_end()
                     .items_center()
                     .gap(t.space.compact)
+                    .child(self.message_play_button(index, text, cx))
                     // Every request can be gone back to, as OpenCode reverts a message.
                     .children((!running && starts.contains(&(removed + index))).then(|| {
                         let (session_id, entry) = (session_id.to_owned(), removed + index);
@@ -154,7 +178,10 @@ impl CodeView {
                         );
                         let saved_text = text.clone();
                         reply = reply.child(
-                            design::button(("code-save-reply", index), "Save", cx)
+                            h_flex()
+                            .gap(t.space.compact)
+                            .child(self.message_play_button(index, text, cx))
+                            .child(design::button(("code-save-reply", index), "Save", cx)
                                 .ghost()
                                 .icon(IconName::Bookmark)
                                 .accessibility_label("Save this answer to Saved work")
@@ -175,7 +202,7 @@ impl CodeView {
                                         view.notice = Some(error.to_string());
                                         cx.notify();
                                     }
-                                })),
+                                }))),
                         );
                     }
                     reply.into_any_element()

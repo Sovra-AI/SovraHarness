@@ -15,6 +15,11 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Read every conversation message aloud.** Code prompts and replies now show a
+  small play icon beside the message, alongside the existing Chat play controls.
+  Choosing it opens Voice setup on first use or reads that message locally when
+  Voice is ready.
+
 - **The status bar shows which version you have.** Its bottom left quietly reads the
   installed version (for example "Sovra 0.10.0"), and the model moved to the bottom
   right, where it can still be clicked to change it. The word "Ready" is gone: the bar
