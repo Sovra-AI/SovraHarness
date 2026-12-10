@@ -2793,26 +2793,16 @@ impl Render for Shell {
                     .border_color(border)
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(muted_foreground)
-                    // The model sits bottom left, where people look to change it.
-                    .child({
-                        let model = self.status_model(cx);
-                        let foreground = cx.theme().foreground;
+                    // The installed version, quietly bottom left, for "which version do I have?".
+                    .child(
                         div()
-                            .id("status-model")
+                            .id("status-version")
                             .test_support()
-                            .role(Role::Button)
-                            .aria_label(model.clone())
-                            .tooltip(|window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new("Change the model")
-                                    .build(window, cx)
-                            })
-                            .cursor_pointer()
-                            .rounded(t.radius.small)
+                            .aria_label(concat!("Sovra version ", env!("CARGO_PKG_VERSION")))
+                            .flex_shrink_0()
                             .px(t.space.small)
-                            .hover(move |style| style.text_color(foreground))
-                            .on_click(cx.listener(|shell, _, _, cx| shell.choose_status_model(cx)))
-                            .child(model)
-                    })
+                            .child(concat!("Sovra ", env!("CARGO_PKG_VERSION"))),
+                    )
                     // What the open Code project has used, as OpenCode's status shows.
                     .children(self.code_usage(cx).map(|usage| {
                         div()
@@ -2824,10 +2814,44 @@ impl Render for Shell {
                             .truncate()
                             .child(usage)
                     }))
-                    .child(match &self.state.runtime_status {
-                        RuntimeStatus::Starting => "Connecting…",
-                        RuntimeStatus::Ready { .. } => "Ready",
-                        RuntimeStatus::Stopped => "Disconnected",
+                    // The model sits bottom right; a working connection needs no word, but
+                    // a missing one still says so beside it.
+                    .child({
+                        let model = self.status_model(cx);
+                        let foreground = cx.theme().foreground;
+                        let connection = match &self.state.runtime_status {
+                            RuntimeStatus::Starting => Some("Connecting…"),
+                            RuntimeStatus::Ready { .. } => None,
+                            RuntimeStatus::Stopped => Some("Disconnected"),
+                        };
+                        h_flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(t.space.small)
+                            .children(connection)
+                            .child(
+                                div()
+                                    .id("status-model")
+                                    .test_support()
+                                    .role(Role::Button)
+                                    .aria_label(model.clone())
+                                    .tooltip(|window, cx| {
+                                        gpui_kit::component::tooltip::Tooltip::new(
+                                            "Change the model",
+                                        )
+                                        .build(window, cx)
+                                    })
+                                    .cursor_pointer()
+                                    .rounded(t.radius.small)
+                                    .px(t.space.small)
+                                    .hover(move |style| style.text_color(foreground))
+                                    .on_click(
+                                        cx.listener(|shell, _, _, cx| {
+                                            shell.choose_status_model(cx)
+                                        }),
+                                    )
+                                    .child(model),
+                            )
                     }),
             )
     }
