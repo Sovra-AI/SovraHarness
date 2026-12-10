@@ -46,7 +46,7 @@ pub fn is_short_window(window: &Window) -> bool {
 /// The window's size in rems (width, height), for the shell to hand to pop-up
 /// panels that must fit inside it.
 #[must_use]
-pub fn window_size_rems(window: &Window) -> (f32, f32) {
+pub fn window_room(window: &Window) -> (f32, f32) {
     let size = window.viewport_size();
     (
         size.width / window.rem_size(),

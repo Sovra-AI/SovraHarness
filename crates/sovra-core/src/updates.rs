@@ -202,7 +202,7 @@ impl Default for CheckPolicy {
 }
 
 impl CheckPolicy {
-    /// Whether a background check is due at `now`. `jitter` (0.0–1.0, chosen
+    /// Whether a background check is due at `now`. `jitter` (0–1000 per mille, chosen
     /// once per run) spreads many copies of Sovra over the first tenth of the
     /// gap, so they do not all ask the server in the same minute.
     pub fn due(
@@ -210,13 +210,13 @@ impl CheckPolicy {
         now: Timestamp,
         last_attempt: Option<Timestamp>,
         failures: u32,
-        jitter: f64,
+        jitter: u16,
     ) -> bool {
         let Some(last) = last_attempt else {
             return true;
         };
         let gap = if failures == 0 {
-            let spread = (self.every_ms as f64 * 0.1 * jitter.clamp(0.0, 1.0)) as i64;
+            let spread = self.every_ms / 10 * i64::from(jitter.min(1000)) / 1000;
             self.every_ms + spread
         } else {
             let doublings = (failures - 1).min(16);
@@ -265,30 +265,30 @@ mod tests {
     #[test]
     fn checks_every_six_hours_with_a_small_spread() {
         let policy = CheckPolicy::default();
-        assert!(policy.due(at(10.0), None, 0, 0.5));
-        assert!(!policy.due(at(5.9), Some(at(0.0)), 0, 0.0));
-        assert!(policy.due(at(6.0), Some(at(0.0)), 0, 0.0));
+        assert!(policy.due(at(10.0), None, 0, 500));
+        assert!(!policy.due(at(5.9), Some(at(0.0)), 0, 0));
+        assert!(policy.due(at(6.0), Some(at(0.0)), 0, 0));
         // The spread delays by at most a tenth of the gap.
-        assert!(!policy.due(at(6.5), Some(at(0.0)), 0, 1.0));
-        assert!(policy.due(at(6.6), Some(at(0.0)), 0, 1.0));
+        assert!(!policy.due(at(6.5), Some(at(0.0)), 0, 1000));
+        assert!(policy.due(at(6.6), Some(at(0.0)), 0, 1000));
     }
 
     #[test]
     fn failures_retry_sooner_and_back_off_to_the_normal_gap() {
         let policy = CheckPolicy::default();
         let five = 5.0 / 60.0;
-        assert!(!policy.due(at(five - 0.01), Some(at(0.0)), 1, 0.0));
-        assert!(policy.due(at(five), Some(at(0.0)), 1, 0.0));
-        assert!(!policy.due(at(five * 2.0 - 0.01), Some(at(0.0)), 2, 0.0));
-        assert!(policy.due(at(five * 2.0), Some(at(0.0)), 2, 0.0));
+        assert!(!policy.due(at(five - 0.01), Some(at(0.0)), 1, 0));
+        assert!(policy.due(at(five), Some(at(0.0)), 1, 0));
+        assert!(!policy.due(at(five * 2.0 - 0.01), Some(at(0.0)), 2, 0));
+        assert!(policy.due(at(five * 2.0), Some(at(0.0)), 2, 0));
         // Never waits longer than the normal gap, however many failures.
-        assert!(policy.due(at(6.0), Some(at(0.0)), 60, 0.0));
+        assert!(policy.due(at(6.0), Some(at(0.0)), 60, 0));
     }
 
     #[test]
     fn a_clock_set_backwards_checks_instead_of_waiting_forever() {
         let policy = CheckPolicy::default();
-        assert!(policy.due(at(1.0), Some(at(100.0)), 0, 0.0));
+        assert!(policy.due(at(1.0), Some(at(100.0)), 0, 0));
         assert!(policy.due_at_startup(at(1.0), Some(at(100.0))));
     }
 

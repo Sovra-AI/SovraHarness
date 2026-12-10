@@ -83,7 +83,8 @@ pub(crate) struct RemoteData {
     pub(crate) memory: Option<Arc<dyn MemoryStore>>,
     pub(crate) skills: Arc<tokio::sync::RwLock<Arc<SkillCatalog>>>,
     pub(crate) schedules: Option<ScheduleReader>,
-    pub(crate) notifications: Option<tokio::sync::watch::Receiver<sovra_core::notifications::Inbox>>,
+    pub(crate) notifications:
+        Option<tokio::sync::watch::Receiver<sovra_core::notifications::Inbox>>,
     pub(crate) updates: Option<tokio::sync::watch::Receiver<sovra_core::updates::UpdateState>>,
 }
 

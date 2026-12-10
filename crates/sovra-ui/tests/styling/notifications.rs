@@ -125,7 +125,10 @@ fn bell_badge_pill_and_list_fit_and_work_at_every_size(cx: &mut TestAppContext) 
                     );
                 }
                 let install = window.find("notification-action-0");
-                assert!(install.visible(), "install reachable at {width}x{height} {scale}%");
+                assert!(
+                    install.visible(),
+                    "install reachable at {width}x{height} {scale}%"
+                );
                 window.click("notification-action-0", cx);
             })
             .unwrap();

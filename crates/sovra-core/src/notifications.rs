@@ -270,17 +270,21 @@ impl Inbox {
                 .unwrap_or(self.items.len() - 1);
             self.items.remove(victim);
         }
-        self.items.sort_by(|a, b| b.at.cmp(&a.at));
+        self.items.sort_by_key(|item| std::cmp::Reverse(item.at));
         before != self.items.len()
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotificationCommand {
-    MarkRead { key: String },
+    MarkRead {
+        key: String,
+    },
     MarkAllRead,
     /// Removes the item; the same words never come back.
-    Dismiss { key: String },
+    Dismiss {
+        key: String,
+    },
     ClearAll,
 }
 
@@ -352,57 +356,57 @@ impl Deriver {
         runs: &[crate::schedules::ScheduleRun],
         now: Timestamp,
     ) -> Vec<Derived> {
-                for schedule in schedules {
-                    self.schedule_names
-                        .insert(schedule.id.clone(), schedule.name.clone());
-                }
-                let mut derived = Vec::new();
-                let mut finished = BTreeSet::new();
-                for run in runs {
-                    let Some(outcome) = run.outcome.filter(|_| run.finished_at.is_some()) else {
-                        continue;
-                    };
-                    finished.insert(run.id.clone());
-                    if !self.seeded || self.seen_runs.contains(&run.id) {
-                        continue;
-                    }
-                    let name = self
-                        .schedule_names
-                        .get(&run.schedule_id)
-                        .map_or("A scheduled task", String::as_str);
-                    let at = run.finished_at.unwrap_or(now);
-                    match outcome {
-                        RunOutcome::Failed => derived.push(Derived::Post(
-                            Notification::new(
-                                format!("schedule-failed:{}", run.schedule_id),
-                                NotificationKind::Schedule,
-                                Priority::High,
-                                format!("“{name}” didn’t finish"),
-                                run.error.clone().unwrap_or_else(|| {
-                                    "Open Schedules to see what happened and try again.".to_owned()
-                                }),
-                                at,
-                            )
-                            .with_action(NotificationAction::OpenSchedules),
-                        )),
-                        RunOutcome::Succeeded => derived.push(Derived::Post(
-                            Notification::new(
-                                format!("schedule-done:{}", run.schedule_id),
-                                NotificationKind::Schedule,
-                                Priority::Low,
-                                format!("“{name}” finished"),
-                                "Its result is in your chats.",
-                                at,
-                            )
-                            .with_action(NotificationAction::OpenSchedules),
-                        )),
-                        RunOutcome::Skipped => {}
-                    }
-                }
-                // Only runs still in the book need remembering, which keeps this bounded.
-                self.seen_runs = finished;
-                self.seeded = true;
-                derived
+        for schedule in schedules {
+            self.schedule_names
+                .insert(schedule.id.clone(), schedule.name.clone());
+        }
+        let mut derived = Vec::new();
+        let mut finished = BTreeSet::new();
+        for run in runs {
+            let Some(outcome) = run.outcome.filter(|_| run.finished_at.is_some()) else {
+                continue;
+            };
+            finished.insert(run.id.clone());
+            if !self.seeded || self.seen_runs.contains(&run.id) {
+                continue;
+            }
+            let name = self
+                .schedule_names
+                .get(&run.schedule_id)
+                .map_or("A scheduled task", String::as_str);
+            let at = run.finished_at.unwrap_or(now);
+            match outcome {
+                RunOutcome::Failed => derived.push(Derived::Post(
+                    Notification::new(
+                        format!("schedule-failed:{}", run.schedule_id),
+                        NotificationKind::Schedule,
+                        Priority::High,
+                        format!("“{name}” didn’t finish"),
+                        run.error.clone().unwrap_or_else(|| {
+                            "Open Schedules to see what happened and try again.".to_owned()
+                        }),
+                        at,
+                    )
+                    .with_action(NotificationAction::OpenSchedules),
+                )),
+                RunOutcome::Succeeded => derived.push(Derived::Post(
+                    Notification::new(
+                        format!("schedule-done:{}", run.schedule_id),
+                        NotificationKind::Schedule,
+                        Priority::Low,
+                        format!("“{name}” finished"),
+                        "Its result is in your chats.",
+                        at,
+                    )
+                    .with_action(NotificationAction::OpenSchedules),
+                )),
+                RunOutcome::Skipped => {}
+            }
+        }
+        // Only runs still in the book need remembering, which keeps this bounded.
+        self.seen_runs = finished;
+        self.seeded = true;
+        derived
     }
 }
 

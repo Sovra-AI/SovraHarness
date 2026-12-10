@@ -83,14 +83,20 @@ impl ModelsView {
         };
         let busy = matches!(
             state.status,
-            UpdateStatus::Checking | UpdateStatus::Downloading { .. } | UpdateStatus::Installing { .. }
+            UpdateStatus::Checking
+                | UpdateStatus::Downloading { .. }
+                | UpdateStatus::Installing { .. }
         );
         let mut buttons = h_flex().flex_wrap().gap(design::tokens(cx).space.small);
         if let Some(version) = state.ready_version() {
             buttons = buttons.child(
-                design::primary_button("settings-install-update", format!("Restart to update to {version}"), cx)
-                    .small()
-                    .on_click(cx.listener(send(UpdateCommand::Install))),
+                design::primary_button(
+                    "settings-install-update",
+                    format!("Restart to update to {version}"),
+                    cx,
+                )
+                .small()
+                .on_click(cx.listener(send(UpdateCommand::Install))),
             );
         }
         let unavailable = matches!(state.status, UpdateStatus::Unavailable { .. });

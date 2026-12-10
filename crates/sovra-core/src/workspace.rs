@@ -1479,8 +1479,6 @@ impl WorkspaceState {
                 self.notifications = inbox.clone();
                 None
             }
-            // The window decides whether to show it; nothing to keep.
-            Event::Notifications(crate::notifications::NotificationEvent::Alert(_)) => None,
             Event::Updates(event) => {
                 self.updates.apply(event);
                 None
@@ -1607,6 +1605,8 @@ impl WorkspaceState {
             | Event::Ready { .. }
             | Event::Pong
             | Event::Stopped
+            // The window decides whether to show an alert; nothing to keep.
+            | Event::Notifications(crate::notifications::NotificationEvent::Alert(_))
             | Event::FilePrepared(_) => None,
             Event::Teams(team_event) => {
                 self.team.apply(team_event);

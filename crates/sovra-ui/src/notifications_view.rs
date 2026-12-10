@@ -9,12 +9,8 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
-    notification::Notification as Toast,
-    popover::Popover,
-    v_flex,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, button::ButtonVariants as _, h_flex,
+    notification::Notification as Toast, popover::Popover, v_flex,
 };
 use gpui_kit::{
     Anchor, AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -251,11 +247,10 @@ fn panel(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                 .child("Notifications"),
         )
         .children((unread > 0).then(|| {
-            Button::new("notifications-mark-all-read")
+            design::button("notifications-mark-all-read", "Mark all as read", cx)
                 .ghost()
                 .xsmall()
                 .icon(IconName::CheckCheck)
-                .label("Mark all as read")
                 .accessibility_label("Mark all notifications as read")
                 .on_click(cx.listener(|shell, _, _, cx| {
                     shell.notification_command(NotificationCommand::MarkAllRead, cx);
@@ -315,11 +310,10 @@ fn panel(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                 .child(updates.summary()),
         )
         .children(can_check.then(|| {
-            Button::new("notifications-check-updates")
+            design::button("notifications-check-updates", "Check for updates", cx)
                 .ghost()
                 .xsmall()
                 .icon(IconName::RefreshCw)
-                .label("Check for updates")
                 .on_click(cx.listener(|shell, _, _, cx| {
                     shell.update_command(UpdateCommand::CheckNow, cx);
                 }))
@@ -495,9 +489,11 @@ fn row(
                 .children(action.map(|button| div().pt(t.space.hair).child(button))),
         )
         .child(
-            Button::new(gpui_kit::SharedString::from(format!(
-                "notification-dismiss-{index}"
-            )))
+            design::button(
+                gpui_kit::SharedString::from(format!("notification-dismiss-{index}")),
+                "",
+                cx,
+            )
             .ghost()
             .xsmall()
             .icon(IconName::Close)

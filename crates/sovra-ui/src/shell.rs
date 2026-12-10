@@ -1280,7 +1280,7 @@ impl Shell {
             history_overlay_open: false,
             inspector_docked: design::WidthClass::of_window(window).fits_side_pane(),
             short_window: design::is_short_window(window),
-            window_rems: design::window_size_rems(window),
+            window_rems: design::window_room(window),
             code_panel_open: true,
             composer_input,
             text_drafts: std::collections::HashMap::new(),
@@ -2799,7 +2799,7 @@ impl Render for Shell {
         }
         self.inspector_docked = design::WidthClass::of_window(window).fits_side_pane();
         self.short_window = design::is_short_window(window);
-        self.window_rems = design::window_size_rems(window);
+        self.window_rems = design::window_room(window);
         if self.history_compact != compact {
             self.history_compact = compact;
             self.history_overlay_open = false;
@@ -2819,8 +2819,7 @@ impl Render for Shell {
         // update pill move to the bottom right instead, so they are always there.
         let status_bell = title_bar.is_none().then(|| {
             let pill = crate::notifications_view::update_pill(self, cx);
-            let bell =
-                crate::notifications_view::bell(self, gpui_kit::Anchor::BottomRight, cx);
+            let bell = crate::notifications_view::bell(self, gpui_kit::Anchor::BottomRight, cx);
             pill.into_iter().chain(std::iter::once(bell))
         });
         v_flex()

@@ -24,7 +24,7 @@ use crate::private_storage;
 
 const FILE: &str = "state.json";
 /// How often the worker asks the policy whether a check is due.
-const TICK: Duration = Duration::from_secs(15 * 60);
+const TICK: Duration = Duration::from_mins(15);
 
 /// The installer and where its small state file lives, from the composition root.
 pub struct UpdatesConfig {
@@ -102,7 +102,7 @@ struct Worker {
     published: watch::Sender<UpdateState>,
     failures: u32,
     last_attempt: Option<Timestamp>,
-    jitter: f64,
+    jitter: u16,
 }
 
 impl Worker {
@@ -119,7 +119,7 @@ impl Worker {
         let updater = config.updater.clone();
         let reason = blocking(updater.clone(), |updater| updater.availability())
             .await
-            .unwrap_or_else(|error| Err(error));
+            .unwrap_or_else(Err);
         if let Err(reason) = reason {
             tracing::info!(%reason, "in-app updates unavailable");
             self.status(UpdateStatus::Unavailable { reason }).await;
@@ -364,13 +364,13 @@ where
         .map_err(|_| "The updater stopped unexpectedly.".to_owned())
 }
 
-/// A per-run spread for the check schedule, 0.0–1.0.
-fn jitter() -> f64 {
+/// A per-run spread for the check schedule, 0–1000 per mille.
+fn jitter() -> u16 {
     let mut bytes = [0_u8; 2];
     if getrandom::fill(&mut bytes).is_err() {
-        return 0.5;
+        return 500;
     }
-    f64::from(u16::from_le_bytes(bytes)) / f64::from(u16::MAX)
+    u16::from_le_bytes(bytes) % 1001
 }
 
 async fn load(directory: &std::path::Path) -> Saved {
