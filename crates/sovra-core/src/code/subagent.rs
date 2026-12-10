@@ -15,23 +15,30 @@ pub const MAX_SUBAGENT_PROMPT_CHARS: usize = 32 * 1024;
 /// Longest label shown for a subagent task.
 pub const MAX_SUBAGENT_LABEL_CHARS: usize = 80;
 
-/// One task for a subagent.
+/// One task for a subagent. The agent id is checked against the session's
+/// [`super::agent_registry::AgentRegistry`] when the task runs, since custom
+/// subagents come from the project's files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubagentRequest {
-    pub agent: CodeAgent,
+    pub agent: String,
     /// A short label for the transcript (3–5 words).
     pub description: String,
     pub prompt: String,
 }
 
 impl SubagentRequest {
-    /// Checks the helper's arguments: a subagent-only agent, a label, a task.
+    /// Checks the helper's arguments: an agent id, a label, a task.
     pub fn new(agent: &str, description: &str, prompt: &str) -> Result<Self, String> {
-        let known: Vec<&str> = subagents().map(CodeAgent::id).collect();
-        let agent = CodeAgent::from_id(agent)
-            .ok_or_else(|| format!("Unknown agent: {agent}. Use one of: {}.", known.join(", ")))?;
-        if !agent.is_subagent() {
-            return Err(format!("Agent {} cannot run as a subagent.", agent.id()));
+        let agent = agent.trim();
+        if !super::agent_registry::valid_agent_id(agent) {
+            let known: Vec<&str> = subagents().map(CodeAgent::id).collect();
+            return Err(format!(
+                "Unknown agent: {agent}. Use one of: {}.",
+                known.join(", ")
+            ));
+        }
+        if CodeAgent::from_id(agent).is_some_and(|builtin| !builtin.is_subagent()) {
+            return Err(format!("Agent {agent} cannot run as a subagent."));
         }
         let description = description.trim();
         if description.is_empty() || description.chars().count() > MAX_SUBAGENT_LABEL_CHARS {
@@ -49,21 +56,22 @@ impl SubagentRequest {
             ));
         }
         Ok(Self {
-            agent,
+            agent: agent.to_owned(),
             description: description.to_owned(),
             prompt: prompt.to_owned(),
         })
     }
 }
 
-/// The agents a parent can hand work to.
+/// The built-in agents a parent can hand work to.
 pub fn subagents() -> impl Iterator<Item = CodeAgent> {
     CodeAgent::ALL
         .into_iter()
         .filter(|agent| agent.is_subagent())
 }
 
-/// The tool description, listing the agents with `OpenCode`'s descriptions.
+/// The tool description, listing the built-in helpers with `OpenCode`'s
+/// descriptions; a project's own subagents are listed in the instructions.
 pub fn tool_description() -> String {
     let mut text = String::from(
         "Spawns an agent in a child session to work on the specified task, and returns its \
@@ -88,8 +96,7 @@ pub fn result_text(request: &SubagentRequest, report: &str) -> String {
     };
     format!(
         "<subagent_result agent=\"{}\" task=\"{}\">\n{report}\n</subagent_result>",
-        request.agent.id(),
-        request.description
+        request.agent, request.description
     )
 }
 
@@ -105,11 +112,13 @@ mod tests {
             "Find where routes are defined.",
         )
         .expect("explore");
-        assert_eq!(ok.agent, CodeAgent::Explore);
+        assert_eq!(ok.agent, "explore");
         assert!(SubagentRequest::new("build", "x", "y").is_err());
         assert!(SubagentRequest::new("plan", "x", "y").is_err());
+        // A project's own subagent is checked against its registry when it runs.
+        assert!(SubagentRequest::new("docs-writer", "x", "y").is_ok());
         assert!(
-            SubagentRequest::new("wizard", "x", "y")
+            SubagentRequest::new("two words", "x", "y")
                 .is_err_and(|error| error.contains("explore") && error.contains("general"))
         );
         assert!(SubagentRequest::new("general", " ", "y").is_err());

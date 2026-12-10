@@ -286,14 +286,17 @@ test their readers against. Change a name there and the phone apps change with i
 | What the helper is doing now | `Status` | a sentence; inside its bounds the latest line of thought or output, what is done so far, and a `Timer` with how long the turn has run |
 | How a turn ended, or what it changed | `Note` (`Alert` for a failure) | its text, such as `Changed 2 files · +10 −3` |
 | The message box | multi-line text input | `Describe your next code change`; Enter sends |
-| Its buttons | `Button` | `Send`, or `Stop` while the helper works; `Undo changes` after a turn that changed files |
+| Its buttons | `Button` | `Send`, or `Stop` while the helper works; `Undo changes` after a turn that changed files; `Redo: bring back what Go back took away` after Go back; `Attach pictures or files` (it opens the computer's file picker, so a phone is told to attach from the computer) |
+| What the next request carries | `Group` | `Attached to your next request`; each item has a `Button` named `Remove <name>` |
+| Beside each request | `Button` | `Go back to before this request` and `Start a new session from before this request` |
 | How much the helper asks | `Button` | `<choice>. Choose how much the helper asks before it acts`: it names the current choice, and pressing it opens or closes the list of choices |
 | The list of those choices, while open | `RadioGroup` | `How much the helper may do`; inside it each choice is a `Button` named `<choice>: <what it means>`, the current one `checked`. Pressing one sets it and closes the list |
 | The open project | `Button` | `Project <title>. Copy its folder path` |
-| The top bar | `Button` | `Projects`, `New project`, `Files`, `More: <what is under it>`, `<Run> this project`, `Deploy to <board>`; `Projects`, `Files` and `More: …` are `checked` while what they open is showing |
+| The top bar | `Button` | `Projects`, `New project`, `Files`, `Review changes: every file that differs from the last commit`, `More: <what is under it>`, `<Run> this project`, `Deploy to <board>`; `Projects`, `Files`, `Review changes…` and `More: …` are `checked` while what they open is showing; in a narrow window Review is a `Review changes: …` button under More instead |
+| The review | `Group` | `Review changes`; a text input `Compare with a branch or commit; empty for the last commit`, `Compare`, a `Status` saying how many files differ and how many are reviewed, and per file a `Figure` with its changes and a `Button` `Mark reviewed: <path>` (`Reviewed: <path>` once marked) |
 | The files | `Group` | `Files`; `Folder <name>` and `Open <name>` buttons, indented by depth, `<n> changed by the helper`, `See the change to <name>` |
 | The open file | `Group` | `File viewer`; a `Code` element named `<path>` then the file's text, or a `Figure` with what the helper changed in it; `Back to the conversation` where the viewer takes the whole pane |
-| The project's settings | `Group` | `More for this project`; each picker is a `ComboBox` named `<setting>: <what it is set to>`, the settings being `Code session model`, `How much the helper thinks` and `Language for new code` |
+| The project's settings | `Group` | `More for this project`; each picker is a `ComboBox` named `<setting>: <what it is set to>`, the settings being `Code session model`, `How much the helper thinks` and `Language for new code`; the agent picker is a `ComboBox` named `Agent: <name>` |
 | Where a board project runs | `Group` | `Where this project runs` |
 | The goal | `Group` | `Goal` |
 

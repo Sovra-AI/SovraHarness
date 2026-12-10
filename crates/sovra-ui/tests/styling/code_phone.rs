@@ -73,6 +73,7 @@ fn project(id: &str, title: &str, folder: &str) -> CodeSessionSummary {
         language: None,
         worktree_root: None,
         engine: None,
+        agent: None,
     }
 }
 

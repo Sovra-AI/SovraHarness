@@ -1505,6 +1505,9 @@ fn code_action(name: &str) -> Option<sovra_core::skills::SkillAction> {
         "goal" => Some(SkillAction::CodeGoal),
         "code-init" => Some(SkillAction::CodeInit),
         "code-review" => Some(SkillAction::CodeReview),
+        "code-agent" => Some(SkillAction::CodeAgent),
+        "code-fork" => Some(SkillAction::CodeFork),
+        "code-save" => Some(SkillAction::CodeSave),
         _ => None,
     }
 }

@@ -21,6 +21,9 @@ use sovra_core::code::truncate::{
 pub(super) struct ToolOutput {
     directory: PathBuf,
     counter: AtomicU64,
+    /// The project's `tool_output.max_lines` / `max_bytes`; zero keeps the default.
+    max_lines: std::sync::atomic::AtomicUsize,
+    max_bytes: std::sync::atomic::AtomicUsize,
 }
 
 impl ToolOutput {
@@ -32,7 +35,25 @@ impl ToolOutput {
         Self {
             directory: data_dir.join(OUTPUT_DIRECTORY).join(scope),
             counter: AtomicU64::new(0),
+            max_lines: std::sync::atomic::AtomicUsize::new(0),
+            max_bytes: std::sync::atomic::AtomicUsize::new(0),
         }
+    }
+
+    /// Follows the project's `tool_output` setting from the next result on.
+    pub(super) fn set_limits(&self, limits: sovra_core::code::ToolOutputLimits) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.max_lines.store(limits.max_lines.unwrap_or(0), Relaxed);
+        self.max_bytes.store(limits.max_bytes.unwrap_or(0), Relaxed);
+    }
+
+    fn limits(&self) -> (usize, usize) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let or = |value: usize, default: usize| if value == 0 { default } else { value };
+        (
+            or(self.max_lines.load(Relaxed), MAX_OUTPUT_LINES),
+            or(self.max_bytes.load(Relaxed), MAX_OUTPUT_BYTES),
+        )
     }
 
     /// Only this session's output namespace can become a read capability. The
@@ -51,7 +72,8 @@ impl ToolOutput {
     /// `text` as the helper should read it: unchanged when it fits, otherwise the
     /// start, then where the full text was saved (or why it couldn't be).
     pub(super) async fn bound(&self, text: String) -> String {
-        let Some(cut) = cut(&text, MAX_OUTPUT_LINES, MAX_OUTPUT_BYTES) else {
+        let (max_lines, max_bytes) = self.limits();
+        let Some(cut) = cut(&text, max_lines, max_bytes) else {
             return text;
         };
         let path = self.directory.join(output_file_name(self.unique()));

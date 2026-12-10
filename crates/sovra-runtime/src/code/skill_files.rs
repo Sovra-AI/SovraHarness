@@ -15,13 +15,23 @@ pub(super) struct Found {
     pub(super) mentioned: Vec<String>,
 }
 
+/// The folders outside the project that skills come from.
+#[derive(Debug, Default)]
+pub(super) struct Places {
+    pub(super) home: Option<PathBuf>,
+    /// The global `OpenCode` folder.
+    pub(super) config: Option<PathBuf>,
+    /// The skills installed on the Skills page.
+    pub(super) library: Option<PathBuf>,
+    /// The project's `skills` folders from `opencode.json`, as absolute paths.
+    pub(super) extra: Vec<String>,
+}
+
 /// Skills under the home folder (`~/.claude`, `~/.agents`), the global `OpenCode`
 /// folder and every folder from `root` (the git root) down to `folder`.
 pub(super) async fn discover(
     finder: Option<Arc<dyn SkillFiles>>,
-    home: Option<PathBuf>,
-    config: Option<PathBuf>,
-    library: Option<PathBuf>,
+    places: Places,
     root: PathBuf,
     folder: PathBuf,
     prompt: String,
@@ -29,14 +39,26 @@ pub(super) async fn discover(
     let Some(finder) = finder else {
         return Found::default();
     };
+    let Places {
+        home,
+        config,
+        library,
+        extra,
+    } = places;
     let scan = move || {
         let dirs = project_dirs(&root, &folder);
-        let roots = skills::skill_roots(
+        let mut roots = skills::skill_roots(
             home.as_deref().and_then(Path::to_str),
             config.as_deref().and_then(Path::to_str),
             library.as_deref().and_then(Path::to_str),
             &dirs,
         );
+        // The project's `skills` folders load last, so they win, as `OpenCode`'s do.
+        for folder in extra {
+            if !roots.contains(&folder) {
+                roots.push(folder);
+            }
+        }
         let found = skills::merge(finder.discover(&roots));
         let mentioned = skills::mentioned(&prompt, &found)
             .into_iter()

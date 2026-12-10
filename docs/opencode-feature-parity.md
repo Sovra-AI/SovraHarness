@@ -34,7 +34,7 @@ detection; those are therefore not parity requirements.
 | `websearch` | query via configured search integration | `web_search` (1–6 queries) behind the app switch | Done |
 | `question` | options, `multiple`, typed own answer | card with options, typed answer, multi-select, Skip | Done |
 | `skill` | load skill body and file list | `skill` | Done |
-| `subagent` | background child session, `model`, `sessionID` follow-up, depth limit | synchronous one-level helper, fresh conversation | Partial (C09) |
+| `subagent` | background child session, `model`, `sessionID` follow-up, depth limit | synchronous one-level helper with a fresh conversation, the project's instructions and skills, the agent's own model and `steps`; built-in and project subagents | Partial (C09): no background run or follow-up by session id |
 | `todowrite` | todo list | `update_todos` | Done |
 | `cd` | change the session's working folder | none (`workdir` per command only) | Missing (T05) |
 | `opencode_session_rename`, `opencode_worktree_*`, `opencode_models` | session/worktree/model management by the model | worktrees via the Git panel only | Missing as tools |
@@ -50,13 +50,13 @@ detection; those are therefore not parity requirements.
 | Feature | Sovra | Status |
 | --- | --- | --- |
 | `build`, `plan` primary agents | build, and plan via **Plan** mode | Done |
-| `general`, `explore` subagents | yes, synchronous | Partial (C09) |
+| `general`, `explore` subagents | yes, synchronous, plus the project's own | Partial (C09): synchronous |
 | Hidden `compaction`, `title`, `summary` agents | title and compaction prompts exist | Done |
-| Agent files (`agent/`, `agents/`, `mode/`, `modes/`), V1 migration | parsed; only built-in ids take effect | Partial (C08) |
-| Agent fields `model`, `steps`, `mode`, `hidden`, `disabled`, `color`, `system` | parsed, ignored | Missing (C08) |
-| `default_agent` | build/plan only | Partial |
-| Agent picker, cycle (Shift+Tab), `/agents` | Shift+Tab cycles permission modes | Missing |
-| `@agent` mention | none | Missing |
+| Agent files (`agent/`, `agents/`, `mode/`, `modes/`), V1 migration | resolved into the session's agents: new primary agents and subagents, built-ins changed or disabled | Done (C08) |
+| Agent fields `model`, `steps`, `mode`, `hidden`, `disabled`, `color`, `system` | honoured; `steps` switches tools off and asks for a summary, as upstream | Done (C08) |
+| `default_agent` | any selectable agent | Done |
+| Agent picker, cycle (Shift+Tab), `/agents` | **Agent** picker under More, named on the setup chip; `/agents` opens it; Shift+Tab still cycles permission modes | Done (native) |
+| `@agent` mention | `@docs` hands the request to that subagent | Done |
 | Child-session browsing | none | Missing (C09) |
 
 ## 3. Sessions
@@ -67,17 +67,17 @@ detection; those are therefore not parity requirements.
 | Saved conversation survives restart | versioned snapshots | Done (S01) |
 | Model change keeps conversation | yes | Done (S02) |
 | Automatic titles, rename | yes | Done |
-| `/rename` with no title regenerates | none | Missing |
-| Undo (stage revert to last prompt, put prompt back) / redo | **Undo changes** restores files only; no redo | Partial (S06) |
-| Revert to a chosen message | **Go back** on each request: files, conversation and model history return to before it | Done (S06); no redo yet |
-| Fork at a message | none | Missing (S08) |
+| `/rename` with no title regenerates | opens the name field | Native |
+| Undo (stage revert to last prompt, put prompt back) / redo | **Undo** restores files; **Go back** reverts files and conversation; **Redo** / `/redo` brings back what Go back took, until the next request | Done (S06) |
+| Revert to a chosen message | **Go back** on each request: files, conversation and model history return to before it | Done (S06) |
+| Fork at a message | copy button on each request: a new session from before it, the request in its box; `/fork` copies all | Done (S08) |
 | Timeline / jump to message | none | Missing (S08) |
-| Export Markdown/JSON, copy transcript, import | Markdown export and copy; no JSON or import | Partial (S08) |
-| Delete session | archive only | Missing |
+| Export Markdown/JSON, copy transcript, import | `/export`, `/export json`, `/copy`, `/import <file>` | Done (S08) |
+| Delete session | **Archive** and remove from the list; resumable | Native: Sovra never deletes work outright (AGENTS.md: deletes are soft) |
 | Steer / queue a prompt while busy, queued-prompt list | Enter steers, ⌘Enter queues; list with Send now / Remove; Stop holds | Done (S07); waiting messages are not kept across a restart, and there is no setting to make Enter queue |
 | Interrupt (Esc twice) | Stop button | Done |
-| Compaction auto + manual `/compact` | auto after turn; manual command without UI | Partial (M01) |
-| Compaction settings (`auto`, `buffer`, `keep.tokens`, background) | fixed 15 %/16k | Missing (M01) |
+| Compaction auto + manual `/compact` | auto after a turn near the limit, on overflow, and `/compact` | Done (M01) |
+| Compaction settings (`auto`, `buffer`, `keep.tokens`, background) | `auto`, `buffer`, `keep.tokens` honoured; `background` accepted (Sovra summarises in the turn) | Done (M01) |
 | `/goal` loop | yes, same limits | Done |
 | Background command completion continues the session | yes | Done (S03) |
 | Usage and cost per session (`/usage`, context %) | tokens in/out/cache/reasoning per turn, cost from catalogue prices, context %; status bar and `/usage` | Done (M03) |
@@ -90,19 +90,19 @@ detection; those are therefore not parity requirements.
 | `/new`, `/clear` | yes | Done |
 | `/sessions` (`/resume`, `/continue`) | Projects rail | Missing as command |
 | `/models`, `/variants` | `/models` opens the More pickers | Done (native) |
-| `/agents` | opens the mode picker; custom agents come with C08 | Partial |
+| `/agents` | opens the Agent picker | Done |
 | `/compact` | yes | Done |
-| `/undo`, `/redo` | `/undo` restores files; no conversation rewind or redo yet | Partial (S06) |
+| `/undo`, `/redo` | `/undo` restores files; `/redo` after Go back | Done (S06) |
 | `/rename` | yes; no title opens the name field | Done |
-| `/timeline`, `/fork` | none | Missing |
+| `/timeline`, `/fork` | `/fork`; the conversation itself is the timeline, with Go back and copy on each request | Done (native) |
 | `/copy`, `/export` | Markdown to clipboard / new project file | Done |
 | `/init` (write AGENTS.md) | OpenCode's template | Done |
 | `/review [commit|branch|pr]` | OpenCode's template | Done |
 | `/help` | yes | Done |
 | `/editor`, `/themes`, `/connect`, `/mcps`, `/status`, `/settings`, `/usage`, `/skills`, `/worktrees`, `/exit` | partly covered by Sovra pages (Models, Connections, Skills, Git panel) | Partial |
 | Custom command files (`command/`, `commands/`), `$ARGUMENTS`, `$1…$N`, `` !`cmd` `` | yes | Done |
-| Command `agent`, `model`, `subagent` fields | parsed, ignored | Missing (C10) |
-| Commands from config `commands.<name>` | none | Missing (C10) |
+| Command `agent`, `model`, `subagent` fields | applied to the request the command sends | Done (C10) |
+| Commands from config `commands.<name>` | listed under `/` unless a command file has the name | Done (C10) |
 | MCP prompts as `/<server>:<prompt>` | none | Missing (E03) |
 
 ## 5. Prompt box
@@ -111,7 +111,7 @@ detection; those are therefore not parity requirements.
 | --- | --- | --- |
 | Multi-line, Enter sends, drafts kept | yes | Done |
 | `@file` (fuzzy, line ranges), `@folder` | `@` menu of matching files; `@path`, `@path#L10-20` and `@folder` attach as OpenCode's `Attached file:` / `Attached directory:` blocks, within read rules | Done; the menu lists files only (type a folder name yourself) |
-| Image paste, file attachments | none (headless `--file` only) | Missing |
+| Image paste, file attachments | paste a picture or press **+**; listed above the box; pictures go as images to a model that can see them | Done |
 | `!` shell mode | `!command` runs in the project folder; output shown and passed to the helper's next request; deny rules hold | Done |
 | History (Up/Down) | per session, while the box is empty or showing a recalled prompt | Done |
 | Stash | none | Missing |
@@ -124,9 +124,9 @@ detection; those are therefore not parity requirements.
 | File tree, find a file (⌘P) | yes (substring match) | Partial: no fuzzy ranking |
 | Editor | syntax colours, tabs, edit and Save (⌘S) with conflict check | Done |
 | Diff of each change, turn summary | yes | Done |
-| Review: split/unified, branch/turn sources, mark reviewed | none | Missing (U04) |
+| Review: split/unified, branch/turn sources, mark reviewed | **Review**: every file against the last commit or a branch, its changes, Mark reviewed | Done (U04): unified only; a turn's own changes are on its cards |
 | Approval card: once / always / decline with feedback | Allow, Always allow, Allow all edits, Decline, Tell it what to do instead | Done |
-| Terminal pane (PTY) | none; output inline | Missing (U01) |
+| Terminal pane (PTY) | none; output inline and `!command` | Deferred (U01): see the plan |
 | Command palette | none | Missing |
 | Token speed, per-turn tokens, retry countdown | retry countdown only | Partial |
 | Todos, working status, thinking | yes | Done |
@@ -142,7 +142,7 @@ detection; those are therefore not parity requirements.
 | All tool actions, `external_directory` | yes | Done |
 | Once / always / reject with feedback | yes | Done |
 | `--auto` | headless `--auto`, Auto mode | Done |
-| Per-agent permissions | built-in ids only | Partial (C08) |
+| Per-agent permissions | every agent's own rules, after the project's | Done (C08) |
 | `policies` | refused with an error | Missing |
 | Approved outside-folder access actually works | capability root blocks it | Partial (P08) |
 
@@ -153,13 +153,13 @@ detection; those are therefore not parity requirements.
 | Global + project + `.opencode` layers, JSONC | yes | Done |
 | `{env:}`, `{file:}` | yes | Done |
 | `permissions`, `instructions`, `model`, `default_agent`, `snapshots`, `formatter`, `worktree.directory` | honoured | Done |
-| `agents`, `commands` | refused / absent | Missing (C08, C10) |
-| `mcp.servers` | warning only | Missing (E03) |
-| `compaction`, `tool_output` | warning only | Missing (M01) |
-| `model#variant`, provider variants | refused | Missing (M03) |
-| `skills[]`, `references{}` | warning only | Missing |
+| `agents`, `commands` (and V1 `agent`, `command`) | honoured | Done (C08, C10) |
+| `mcp.servers` | warning only | Deferred (E03): see the plan |
+| `compaction`, `tool_output` | honoured | Done (M01) |
+| `model#variant`, provider variants | the variant sets the thinking level (none, low, medium, high, max) | Done (native) |
+| `skills[]`, `references{}` | `skills` folders honoured (web addresses skipped); `references` warning only | Partial |
 | `providers`, `plugins`, `share`, `update`, `keybinds`, `lsp`, `experimental` | warning only | Upstream-only |
-| V1 `permission` map | refused | Missing |
+| V1 `permission` map | turned into rules in the order written, before `permissions` | Done |
 
 ## 9. Providers and models
 
@@ -192,7 +192,7 @@ detection; those are therefore not parity requirements.
 | Interactive terminal, process daemon | none | Missing (U01) |
 | Skills (folders, `SKILL.md`, `@skill`) | yes, plus the Skills page | Done |
 | OpenCode npm plugins and hooks | Sovra's own plugin system | Upstream-only (E02) |
-| `opencode run` flags (`-m`, `--agent`, `-s`, `--fork`, `--title`, `-f`, `--format json`) | `--code-headless` with folder, prompt, mode, auto, continue, file | Partial (U02) |
+| `opencode run` flags (`-m`, `--agent`, `-s`, `--fork`, `--title`, `-f`, `--format json`) | `--code-headless` with all of them (`--file` for `-f`; JSON lines always) | Done (U02) |
 | Server API, SSE, SDK, ACP | none | Upstream-only (E01, E06) |
 | File watcher (live reload of config, agents, commands, skills) | reread before each request | Done (native) |
 | Session full-text search | none | Missing |
@@ -204,4 +204,5 @@ detection; those are therefore not parity requirements.
 Done or native-equivalent today: the core edit/read/search/shell/web tools, permissions,
 configuration layers, instructions, skills, formatters, snapshots, git, goals and saved
 sessions, and typing while the helper works. The largest gaps for a person coding in
-Sovra are, in order of effect: image attachments, `/redo` and `/fork`, custom agents and background helpers, and an interactive terminal.
+Sovra are, in order of effect: an interactive terminal, background helpers that report
+later, and MCP resources and prompts.

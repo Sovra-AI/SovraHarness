@@ -16,6 +16,7 @@ fn session() -> CodeSessionSummary {
     CodeSessionSummary {
         thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
         engine: None,
+        agent: None,
         id: "g".into(),
         title: "Fix the calendar".into(),
         folder: "/projects/garden".into(),
