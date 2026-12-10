@@ -375,6 +375,11 @@ fn said(view: &Value) -> Vec<(String, String)> {
         .filter(|element| element["role"] != "Timer")
         .filter_map(|element| {
             let label = element["label"].as_str()?;
+            // The app-wide version footer is outside the phone's Code view and
+            // changes on every release, so don't pin it in phone reader fixtures.
+            if label.starts_with("Sovra version ") {
+                return None;
+            }
             Some((
                 element["role"].as_str().unwrap_or_default().to_owned(),
                 label.to_owned(),
