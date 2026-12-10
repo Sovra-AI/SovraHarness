@@ -46,11 +46,12 @@ impl CodeView {
         &self,
         index: usize,
         text: &str,
+        placement: &'static str,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let shell = self.shell.clone();
         let words = text.to_owned();
-        design::button(("code-play-message", index), "", cx)
+        design::button((placement, index), "", cx)
             .ghost()
             .xsmall()
             .icon(IconName::Play)
@@ -109,7 +110,7 @@ impl CodeView {
                     .justify_end()
                     .items_center()
                     .gap(t.space.compact)
-                    .child(self.message_play_button(index, text, cx))
+                    .child(self.message_play_button(index, text, "code-play-message", cx))
                     // Every request can be gone back to, as OpenCode reverts a message.
                     .children((!running && starts.contains(&(removed + index))).then(|| {
                         let (session_id, entry) = (session_id.to_owned(), removed + index);
@@ -164,7 +165,12 @@ impl CodeView {
                         );
                     }
                     if !text.trim().is_empty() {
-                        reply = reply.child(self.message_play_button(index, text, cx));
+                        reply = reply.child(self.message_play_button(
+                            index,
+                            text,
+                            "code-play-message",
+                            cx,
+                        ));
                         reply = reply.child(
                             div()
                                 .id(("code-reply-text", index))
@@ -208,6 +214,14 @@ impl CodeView {
                                     }
                                 })),
                         );
+                        if text.len() >= 800 {
+                            reply = reply.child(self.message_play_button(
+                                index,
+                                text,
+                                "code-play-message-end",
+                                cx,
+                            ));
+                        }
                     }
                     reply.into_any_element()
                 }

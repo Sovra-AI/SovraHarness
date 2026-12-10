@@ -345,8 +345,17 @@ pub(crate) fn recording_strip(shell: &Shell, cx: &Context<Shell>) -> Option<AnyE
 }
 
 pub(crate) fn read_button(id: &str, index: usize, cx: &Context<Shell>) -> Button {
+    read_button_at(id, index, "voice-read-message", cx)
+}
+
+pub(crate) fn read_button_at(
+    id: &str,
+    index: usize,
+    placement: &'static str,
+    cx: &Context<Shell>,
+) -> Button {
     let id = id.to_owned();
-    design::button(("voice-read-message", index), "", cx)
+    design::button((placement, index), "", cx)
         .ghost()
         .icon(gpui_kit::assets::IconName::Play)
         .tooltip("Read aloud")

@@ -40,7 +40,12 @@ fn every_message_has_a_visible_play_icon_that_reads_its_own_words(cx: &mut TestA
         for mode in [ThemeMode::Dark, ThemeMode::Light] {
             for message in [
                 ChatMessage::user("question", "When is dinner?", "Earlier"),
-                ChatMessage::assistant("answer", "Dinner is at seven.", "Earlier", vec![]),
+                ChatMessage::assistant(
+                    "answer",
+                    "Dinner is at seven. ".repeat(50),
+                    "Earlier",
+                    vec![],
+                ),
             ] {
                 let (client, commands, events) = Client::loopback();
                 cx.update(|cx| {
@@ -85,9 +90,15 @@ fn every_message_has_a_visible_play_icon_that_reads_its_own_words(cx: &mut TestA
                     assert!(bounds.top() >= px(0.) && bounds.bottom() <= px(height));
                     if message.id == "answer" {
                         let answer = window.find(("assistant-answer", 0usize));
+                        let top = window.find(("voice-read-message-top", 0usize));
+                        assert_eq!(top.label(), Some("Read this message aloud"));
                         assert!(
-                            bounds.bottom() <= answer.bounds().top(),
+                            top.bounds().bottom() <= answer.bounds().top(),
                             "long replies must show play before their text"
+                        );
+                        assert!(
+                            bounds.top() >= answer.bounds().bottom(),
+                            "long replies must also show play after their text"
                         );
                     }
                     window.click(("voice-read-message", 0usize), cx);
