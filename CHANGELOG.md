@@ -8,9 +8,10 @@ Velopack feed (see the [release guide](docs/releasing.md)). A matching
 `vX.Y.Z` tag publishes the same version. The version is never the branch
 name `main`. Installed apps do not yet check that feed.
 
-Add entries under **Unreleased** as part of the change that introduces them.
-`cargo xtask release` moves them under the new version heading in the same
-commit that bumps the package version; a release is due once they have waited
+Add entries as part of the change that introduces them, preferably as a new file
+in [changelog.d](changelog.d/README.md) (so pull requests never conflict here), or
+under **Unreleased**. `cargo xtask release` moves both under the new version heading
+in the same commit that bumps the package version; a release is due once they have waited
 seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
@@ -22,6 +23,22 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   and offers **Try again**. Before, set-up ran through the
   chat model, and a small local model could not follow it. Claude and Codex, which
   start through Node.js, are still set up in chat.
+
+- **Map tests no longer print place coordinates.** They still check both positions
+  and that the returned places have different locations.
+
+- **A reply can show a map of places, a picture, and a simple chart.** Ask where
+  something is, such as which shopping malls are nearby, and the places appear
+  together, each with its name, the area, and a short note (opening hours when
+  they are known). A place without a position is still listed. Choosing a place
+  sends only its name. A picture keeps its name even when it cannot be shown.
+  A comparison of numbers can be bars or a line. Ordinary answers stay as text.
+
+- **A skill in History looks like the pill in chat.** When a conversation’s name
+  or latest line starts with a skill shortcut, History shows that skill’s icon
+  and plain name in the same pill used on a message, and the rest of the words
+  stay beside it. The saved words are unchanged, so search, rename and copy
+  still use them.
 
 - **Security:** update `p521` to 0.14.1 (and `ecdsa` to 0.17.1) to address
   RustSec advisory RUSTSEC-2026-0662.

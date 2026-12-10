@@ -14,9 +14,11 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    Context, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    AnyElement, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    div, relative,
 };
+use sovra_core::skills::SkillCatalog;
 use sovra_core::{
     ChatHistoryFilter, ChatThread, ConversationTopicIcon, NavTab, Timestamp, WorkspaceState,
     format_relative_time, infer_topic_icon,
@@ -28,6 +30,7 @@ use crate::shell::Shell;
 /// Renders the unified conversation history section inside the single left sidebar.
 pub(crate) fn render_chat_history_section(
     state: &WorkspaceState,
+    skills: &SkillCatalog,
     history_search_input: &Entity<InputState>,
     rename_thread_input: &Entity<InputState>,
     cx: &mut Context<Shell>,
@@ -61,6 +64,7 @@ pub(crate) fn render_chat_history_section(
         .children(notice)
         .child(render_thread_list(
             state,
+            skills,
             &grouped,
             reference_now,
             rename_thread_input,
@@ -142,6 +146,7 @@ fn render_filter_pills(
 
 fn render_thread_list(
     state: &WorkspaceState,
+    skills: &SkillCatalog,
     grouped: &sovra_core::GroupedHistory<'_>,
     reference_now: Timestamp,
     rename_thread_input: &Entity<InputState>,
@@ -184,13 +189,14 @@ fn render_thread_list(
         }
         list = list.child(render_section_label(label, cx));
         for thread in items.iter().filter(|th| !th.is_untouched_draft()) {
-            let is_active = thread.id == state.session_id;
-            let is_renaming = state.renaming_thread_id.as_deref() == Some(&thread.id);
             list = list.child(render_thread_row(
                 thread,
+                skills,
                 row_idx,
-                is_active,
-                is_renaming,
+                ThreadRowFlags {
+                    active: thread.id == state.session_id,
+                    renaming: state.renaming_thread_id.as_deref() == Some(&thread.id),
+                },
                 reference_now,
                 rename_thread_input,
                 cx,
@@ -270,20 +276,129 @@ fn render_rename_row(
         )
 }
 
+/// Title grows beside the time. Preview fills the row under it.
+#[derive(Clone, Copy)]
+enum HistoryLineKind {
+    Title,
+    Preview,
+}
+
+impl HistoryLineKind {
+    fn line_id(self, idx: usize) -> ElementId {
+        match self {
+            Self::Title => ("chat-thread-title", idx).into(),
+            Self::Preview => ("chat-thread-preview", idx).into(),
+        }
+    }
+
+    fn pill_id(self, idx: usize) -> ElementId {
+        match self {
+            Self::Title => ("history-skill-pill", idx).into(),
+            Self::Preview => ("history-preview-skill-pill", idx).into(),
+        }
+    }
+
+    fn rest_id(self, idx: usize) -> ElementId {
+        match self {
+            Self::Title => ("history-title-rest", idx).into(),
+            Self::Preview => ("history-preview-rest", idx).into(),
+        }
+    }
+
+    fn grows(self) -> bool {
+        matches!(self, Self::Title)
+    }
+}
+
+/// Whether this history row is the open conversation, and whether its name is being edited.
+#[derive(Clone, Copy)]
+struct ThreadRowFlags {
+    active: bool,
+    renaming: bool,
+}
+
+/// A history title or preview. A leading known shortcut is the same pill used
+/// in chat; the stored words stay on the element's name for search and rename.
+fn render_history_line(
+    stored: &str,
+    skills: &SkillCatalog,
+    idx: usize,
+    kind: HistoryLineKind,
+    role: TextRole,
+    color: Option<gpui_kit::Hsla>,
+    cx: &Context<Shell>,
+) -> AnyElement {
+    let t = design::tokens(cx);
+    let mut line = div()
+        .id(kind.line_id(idx))
+        .aria_label(stored.to_owned())
+        .test_support()
+        .min_w_0()
+        .overflow_hidden()
+        .sovra_text(role, cx);
+    if kind.grows() {
+        line = line.flex_1();
+    } else {
+        line = line.w_full();
+    }
+    if let Some(color) = color {
+        line = line.text_color(color);
+    }
+    let Some((skill, range)) = crate::widgets::skill_pill::leading_skill(skills, stored) else {
+        return line.truncate().child(stored.to_owned()).into_any_element();
+    };
+    let rest = crate::widgets::skill_pill::remainder(stored, &range);
+    let mut pill = crate::widgets::skill_pill::pill(
+        kind.pill_id(idx),
+        &skill.title,
+        crate::skill_library::skill_icon(skill),
+        cx,
+    )
+    .flex_grow_0()
+    .flex_shrink_1()
+    .overflow_hidden();
+    // Leave room for the words that follow, so a long skill name ellipsizes
+    // inside the pill instead of pushing them under the time.
+    if !rest.is_empty() {
+        pill = pill.max_w(relative(0.5));
+    }
+    let mut row = h_flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .gap(t.space.compact)
+        .child(pill);
+    if !rest.is_empty() {
+        let mut words = div()
+            .id(kind.rest_id(idx))
+            .test_support()
+            .aria_label(rest.to_owned())
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .child(rest.to_owned());
+        if let Some(color) = color {
+            words = words.text_color(color);
+        }
+        row = row.child(words);
+    }
+    line.child(row).into_any_element()
+}
+
 fn render_thread_row(
     thread: &ChatThread,
+    skills: &SkillCatalog,
     idx: usize,
-    is_active: bool,
-    is_renaming: bool,
+    flags: ThreadRowFlags,
     reference_now: Timestamp,
     rename_thread_input: &Entity<InputState>,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let (link, muted) = (cx.theme().link, cx.theme().muted_foreground);
-    let icon_color = if is_active { link } else { t.text_secondary };
+    let icon_color = if flags.active { link } else { t.text_secondary };
     let time_label = format_relative_time(thread.updated_at, reference_now);
-    let surface = if is_active {
+    let surface = if flags.active {
         Surface::NavActive
     } else {
         Surface::Chrome
@@ -293,14 +408,14 @@ fn render_thread_row(
         .w_full()
         .sovra_surface(surface, cx);
 
-    if is_renaming {
+    if flags.renaming {
         return card
             .child(render_rename_row(
                 thread.id.clone(),
                 rename_thread_input,
                 cx,
             ))
-            .children(is_active.then(|| render_thread_actions(thread, idx, cx)));
+            .children(flags.active.then(|| render_thread_actions(thread, idx, cx)));
     }
 
     let thread_id = thread.id.clone();
@@ -309,17 +424,15 @@ fn render_thread_row(
         .items_center()
         .justify_between()
         .gap(t.space.compact)
-        .child(
-            div()
-                .id(("chat-thread-title", idx))
-                .aria_label(thread.title.clone())
-                .test_support()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .sovra_text(TextRole::Body, cx)
-                .child(thread.title.clone()),
-        )
+        .child(render_history_line(
+            &thread.title,
+            skills,
+            idx,
+            HistoryLineKind::Title,
+            TextRole::Body,
+            None,
+            cx,
+        ))
         .child(
             h_flex()
                 .flex_shrink_0()
@@ -332,18 +445,25 @@ fn render_thread_row(
                 )
                 .child(
                     div()
+                        .id(("chat-thread-time", idx))
+                        .test_support()
+                        .aria_label(time_label.clone())
+                        .flex_shrink_0()
                         .sovra_text(TextRole::Caption, cx)
                         .text_color(muted)
                         .child(time_label),
                 ),
         );
     let preview = (!thread.last_message_preview.is_empty()).then(|| {
-        div()
-            .w_full()
-            .truncate()
-            .sovra_text(TextRole::Caption, cx)
-            .text_color(t.text_secondary)
-            .child(thread.last_message_preview.clone())
+        render_history_line(
+            &thread.last_message_preview,
+            skills,
+            idx,
+            HistoryLineKind::Preview,
+            TextRole::Caption,
+            Some(t.text_secondary),
+            cx,
+        )
     });
 
     card.child(
@@ -374,7 +494,7 @@ fn render_thread_row(
             )
             .on_click(cx.listener(move |shell, _, _, cx| shell.select_thread(&thread_id, cx))),
     )
-    .children(is_active.then(|| render_thread_actions(thread, idx, cx)))
+    .children(flags.active.then(|| render_thread_actions(thread, idx, cx)))
 }
 
 fn action_btn(
