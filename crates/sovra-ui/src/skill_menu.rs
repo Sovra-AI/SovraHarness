@@ -242,6 +242,9 @@ impl Shell {
                 | SkillAction::CodeHelper
                 | SkillAction::CodeInit
                 | SkillAction::CodeReview
+                | SkillAction::CodeAgent
+                | SkillAction::CodeFork
+                | SkillAction::CodeSave
         ) {
             self.fill_composer_draft(arguments, window, cx);
         }
@@ -301,6 +304,20 @@ impl Shell {
             }
             SkillAction::CodeReview => {
                 self.continue_in_code(format!("/review {arguments}").trim_end().to_owned(), cx);
+            }
+            SkillAction::CodeAgent => self.continue_in_code("/agents".to_owned(), cx),
+            SkillAction::CodeFork => self.continue_in_code("/fork".to_owned(), cx),
+            SkillAction::CodeSave => {
+                // A file name after the shortcut opens that conversation instead.
+                let file = arguments.trim();
+                self.continue_in_code(
+                    if file.is_empty() {
+                        "/export json".to_owned()
+                    } else {
+                        format!("/import {file}")
+                    },
+                    cx,
+                );
             }
             SkillAction::Training => self.select_tab(NavTab::Training, cx),
             SkillAction::Models => self.select_tab(NavTab::Models, cx),
@@ -500,6 +517,7 @@ mod tests {
             worktree_root: None,
             thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
             engine: None,
+            agent: None,
         };
         shell.update(cx, |shell, _| {
             shell.state.code.apply(&CodeEvent::Loaded {

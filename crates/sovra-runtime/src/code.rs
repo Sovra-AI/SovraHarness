@@ -245,6 +245,8 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::RunSlash { session_id, .. }
         | CodeCommand::Compact { session_id }
         | CodeCommand::Undo { session_id }
+        | CodeCommand::Redo { session_id }
+        | CodeCommand::Fork { session_id, .. }
         | CodeCommand::RevertTo { session_id, .. }
         | CodeCommand::RevertToEntry { session_id, .. }
         | CodeCommand::Archive { session_id }
@@ -259,6 +261,8 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::SetLanguage { .. }
         | CodeCommand::SetThinking { .. }
         | CodeCommand::SetModel { .. }
+        | CodeCommand::SetAgent { .. }
+        | CodeCommand::ListAgents { .. }
         | CodeCommand::SetEngine { .. }
         | CodeCommand::SetEngineOption { .. }
         | CodeCommand::FindEngines
@@ -281,6 +285,12 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::CloseFile { .. }
         | CodeCommand::SaveFile { .. }
         | CodeCommand::ExportConversation { .. }
+        | CodeCommand::ExportJson { .. }
+        | CodeCommand::Import { .. }
+        | CodeCommand::Attach { .. }
+        | CodeCommand::Unattach { .. }
+        | CodeCommand::ChooseNext { .. }
+        | CodeCommand::Review { .. }
         | CodeCommand::Unqueue { .. }
         | CodeCommand::FindFiles { .. } => None,
     }
@@ -352,6 +362,9 @@ impl CodeRuntime {
                 git: HashMap::new(),
                 browse: HashMap::new(),
                 slash_runs: HashMap::new(),
+                next_request: HashMap::new(),
+                redo: HashMap::new(),
+                attached: HashMap::new(),
                 shell_runs: std::collections::HashSet::new(),
                 reports,
                 finished,
@@ -502,6 +515,13 @@ struct Actor {
     slash_runs: HashMap<String, (u64, tokio::task::JoinHandle<()>)>,
     /// Sessions whose `slash_runs` entry is a `!command` showing as a running turn.
     shell_runs: std::collections::HashSet<String>,
+    /// What a command file chose for the request it sends next (its `agent`,
+    /// `model`, `subagent`), per session; taken by that request.
+    next_request: HashMap<String, RequestChoice>,
+    /// What the last "Go back" replaced, per session, until a new request is sent.
+    redo: HashMap<String, Redo>,
+    /// Pictures and files waiting for each session's next request.
+    attached: HashMap<String, Vec<Attached>>,
     reports: Sender<Report>,
     finished: Sender<Finished>,
     background: Sender<String>,
@@ -645,6 +665,7 @@ impl Actor {
 
     /// Stops a slash command whose shell blocks are still running.
     fn cancel_slash(&mut self, session_id: &str) {
+        self.next_request.remove(session_id);
         if let Some((_, task)) = self.slash_runs.remove(session_id) {
             task.abort();
         }
@@ -693,6 +714,27 @@ impl Actor {
         Ok(())
     }
 
+    /// The `commands` of the project's opencode.json files; none when they can't
+    /// be read (the request itself reports why).
+    async fn configured_commands(
+        &self,
+        folder: &Path,
+        root: &Path,
+    ) -> Vec<sovra_core::code::SlashCommand> {
+        let loaded = project_config::load(
+            folder.to_path_buf(),
+            root.to_path_buf(),
+            self.config.as_ref().and_then(|c| c.global_config.clone()),
+            self.config.as_ref().and_then(|c| c.home.clone()),
+            self.config
+                .as_ref()
+                .map(|c| Arc::clone(&c.variables))
+                .unwrap_or_default(),
+        )
+        .await;
+        loaded.config.commands
+    }
+
     /// Finds the session's slash commands and tells the tab about them.
     async fn load_slash(&mut self, session: &CodeSessionSummary) {
         let folder = PathBuf::from(&session.folder);
@@ -701,16 +743,30 @@ impl Actor {
             .config
             .as_ref()
             .and_then(|config| config.global_commands.clone());
-        let commands = slash::discover(folder, root, global).await;
+        let configured = self.configured_commands(&folder, &root).await;
+        let mut commands = slash::discover(folder, root, global).await;
+        // `commands` from opencode.json, unless a command file has that name.
+        for command in configured {
+            if !commands.iter().any(|known| known.name == command.name) {
+                commands.push(command);
+            }
+        }
         self.slash.insert(session.id.clone(), commands.clone());
         self.emit(CodeEvent::SlashCommandsLoaded {
             session_id: session.id.clone(),
             commands,
         })
         .await;
+        // The Agent picker's choices come with the other per-project lists.
+        if let Err(message) = self.list_agents(session.id.clone()).await {
+            tracing::warn!(%message, "agents not listed");
+        }
     }
 
-    /// Expands a slash command and sends it as the next request. Shell blocks run only
+    /// Expands a slash command and sends it as the next request.
+    /// Its `agent` and `model` apply to that request only, as `OpenCode` runs a
+    /// command; `subagent: true` hands the request to that agent (`general` when
+    /// it names none). Shell blocks run only
     /// when the session's rules would run them without asking; otherwise their text
     /// stays in the prompt with a note, so nothing runs behind the person's back.
     async fn run_slash(
@@ -729,6 +785,7 @@ impl Actor {
             .and_then(|commands| commands.iter().find(|command| command.name == name))
             .cloned()
             .ok_or_else(|| format!("There is no /{name} command in this project."))?;
+        let choice = RequestChoice::for_command(&command);
         let folder = PathBuf::from(&session.folder);
         // The session's live rules (with saved approvals) decide what may run.
         let (_, loaded) = self.configured_instructions(&folder).await?;
@@ -740,6 +797,11 @@ impl Actor {
                 .is_some_and(|live| live.run.is_some())
         {
             return Err("The helper is still working. Stop it or wait for it to finish.".into());
+        }
+        if choice == RequestChoice::default() {
+            self.next_request.remove(&session_id);
+        } else {
+            self.next_request.insert(session_id.clone(), choice);
         }
         // Each block: `Ok(command to run)` or `Err(what the prompt says instead)`.
         let mut blocks = Vec::new();
@@ -930,6 +992,10 @@ impl Actor {
                 self.emit(CodeEvent::ModelChanged { session_id, model })
                     .await;
             }
+            CodeCommand::SetAgent { session_id, agent } => {
+                self.set_agent(session_id, agent).await?;
+            }
+            CodeCommand::ListAgents { session_id } => self.list_agents(session_id).await?,
             CodeCommand::SetEngine { session_id, engine } => {
                 self.set_engine(session_id, engine).await?;
             }
@@ -1041,8 +1107,16 @@ impl Actor {
             CodeCommand::Undo { session_id } => {
                 self.pause_goal(&session_id, "Paused because you requested undo.")
                     .await?;
+                self.forget_redo(&session_id).await;
                 self.undo(&session_id).await?;
             }
+            CodeCommand::Redo { session_id } => {
+                self.pause_goal(&session_id, "Paused because you requested redo.")
+                    .await?;
+                self.redo(&session_id).await?;
+            }
+            CodeCommand::Fork { session_id, entry } => self.fork(&session_id, entry).await?,
+            CodeCommand::Import { session_id, path } => self.import(&session_id, &path).await?,
             CodeCommand::SetDevice { session_id, device } => {
                 if let Some(device) = &device {
                     device.validate()?;
@@ -1156,7 +1230,7 @@ impl Actor {
                 let (_, loaded) = self
                     .configured_instructions(Path::new(&session.folder))
                     .await?;
-                let model = self.request_model(&session, &loaded.config).await?;
+                let model = self.session_model(&session, &loaded.config).await?;
                 if self.live.get(&session_id).is_some_and(|live| {
                     live.pending_history.is_some()
                         || live.helper.as_ref().is_some_and(|(current, thinking, _)| {
@@ -1273,6 +1347,65 @@ impl Actor {
             }
             CodeCommand::ExportConversation { session_id } => {
                 self.export_conversation(session_id).await?;
+            }
+            CodeCommand::ExportJson { session_id } => {
+                self.export_json(session_id).await?;
+            }
+            CodeCommand::Attach {
+                session_id,
+                attachment,
+            } => self.attach(session_id, attachment).await?,
+            CodeCommand::Review { session_id, base } => {
+                let folder = PathBuf::from(&self.book.sessions[self.index(&session_id)?].folder);
+                let events = self.events.clone();
+                // Reading many files takes a moment: off the actor, like git status.
+                drop(self.spawner.spawn(async move {
+                    let event = match git::review(&folder, base.as_deref()).await {
+                        Ok((files, more)) => CodeEvent::Reviewed {
+                            session_id,
+                            base,
+                            files,
+                            more,
+                        },
+                        Err(message) => CodeEvent::GitFailed {
+                            session_id,
+                            message,
+                        },
+                    };
+                    let _ = events.send(Event::Code(event)).await;
+                }));
+            }
+            CodeCommand::ChooseNext {
+                session_id,
+                agent,
+                model,
+            } => {
+                self.index(&session_id)?;
+                if agent
+                    .as_deref()
+                    .is_some_and(|id| !sovra_core::code::agent_registry::valid_agent_id(id))
+                {
+                    return Err("Choose an agent from the list.".into());
+                }
+                if let Some(reference) = &model {
+                    sovra_core::code::variant_thinking(reference)?;
+                }
+                let choice = RequestChoice {
+                    agent,
+                    model,
+                    handoff: None,
+                };
+                if choice == RequestChoice::default() {
+                    self.next_request.remove(&session_id);
+                } else {
+                    self.next_request.insert(session_id, choice);
+                }
+            }
+            CodeCommand::Unattach { session_id, id } => {
+                if let Some(list) = self.attached.get_mut(&session_id) {
+                    list.retain(|attached| attached.item.id != id);
+                }
+                self.emit_attached(&session_id).await;
             }
             CodeCommand::CloseFile { session_id, path } => {
                 self.index(&session_id)?;
@@ -1849,6 +1982,7 @@ impl Actor {
                 spawner: self.spawner.clone(),
                 in_background: std::sync::Mutex::new(std::collections::HashSet::new()),
                 agent: None,
+                models: self.services.harnesses.clone(),
                 harness: std::sync::Mutex::new(None),
             });
             let pending_history = if let Some(mut saved) = saved {
@@ -2114,7 +2248,72 @@ impl Actor {
         self.send_request(session_id, prompt, shown, false).await
     }
 
+    /// The model for the next request: the agent's own `model` when it names one
+    /// that a connection in Models serves, then the session's, then the project's.
+    /// The text says why an agent's model was passed over.
     async fn request_model(
+        &self,
+        session: &CodeSessionSummary,
+        config: &sovra_core::code::ProjectConfig,
+        agent: Option<&sovra_core::code::agent_registry::ResolvedAgent>,
+        command_model: Option<&str>,
+    ) -> Result<
+        (
+            Option<ModelKey>,
+            Option<String>,
+            Option<sovra_core::ai_tiers::ThinkingLevel>,
+        ),
+        String,
+    > {
+        let mut passed_over = None;
+        let variant =
+            |reference: &str| sovra_core::code::variant_thinking(reference).ok().flatten();
+        if let Some(reference) = command_model {
+            let resolved = match &self.services.harnesses {
+                Some(source) => source.configured_code_model(reference.to_owned()).await,
+                None => Err("No connection in Models serves it.".to_owned()),
+            };
+            match resolved {
+                Ok(key) => return Ok((Some(key), None, variant(reference))),
+                Err(error) => {
+                    passed_over = Some(format!(
+                        "This command asks for {reference}, which isn't available ({error})."
+                    ));
+                }
+            }
+        }
+        if let Some((agent, model)) =
+            agent.and_then(|agent| agent.model.as_ref().map(|model| (agent, model)))
+        {
+            let reference = sovra_core::code::agent_registry::model_text(model);
+            let resolved = match &self.services.harnesses {
+                Some(source) => source.configured_code_model(reference.clone()).await,
+                None => Err("No connection in Models serves it.".to_owned()),
+            };
+            match resolved {
+                Ok(key) => return Ok((Some(key), passed_over, variant(&reference))),
+                Err(error) => {
+                    passed_over.get_or_insert(format!(
+                        "The {} agent asks for {reference}, which isn't available ({error}), so this project's model is used.",
+                        agent.name
+                    ));
+                }
+            }
+        }
+        // The project's own `model#variant` applies only while the session follows it.
+        let configured = session
+            .model
+            .is_none()
+            .then(|| config.model.as_deref().and_then(variant))
+            .flatten();
+        Ok((
+            self.session_model(session, config).await?,
+            passed_over,
+            configured,
+        ))
+    }
+
+    async fn session_model(
         &self,
         session: &CodeSessionSummary,
         config: &sovra_core::code::ProjectConfig,
@@ -2157,6 +2356,15 @@ impl Actor {
         if session.archived {
             return Err("Resume this session before sending.".into());
         }
+        let choice = if automatic {
+            RequestChoice::default()
+        } else {
+            self.next_request.remove(&session_id).unwrap_or_default()
+        };
+        if !automatic {
+            // A new request starts a new future: what Go back replaced is gone.
+            self.forget_redo(&session_id).await;
+        }
         if self
             .live
             .get(&session_id)
@@ -2174,7 +2382,7 @@ impl Actor {
         };
         // These independent reads have a fixed concurrency bound and stay owned
         // by this preparation future. Their results are folded in a stable order.
-        let (standing, extra, agents, found) = tokio::join!(
+        let (standing, extra, agents) = tokio::join!(
             instructions::load(session.folder.clone(), self.globals()),
             self.configured_instructions(&folder),
             agent_defs::read(
@@ -2183,17 +2391,25 @@ impl Actor {
                 root.clone(),
                 folder.clone(),
             ),
-            skill_files::discover(
-                self.config.as_ref().and_then(|c| c.skill_files.clone()),
-                self.config.as_ref().and_then(|c| c.home.clone()),
-                self.config.as_ref().and_then(|c| c.global_config.clone()),
-                self.config.as_ref().and_then(|c| c.skill_library.clone()),
-                root,
-                folder.clone(),
-                prompt.clone(),
-            ),
         );
         let (extra, loaded) = extra?;
+        // The config's `skills` folders are known only once it is read.
+        let found = skill_files::discover(
+            self.config.as_ref().and_then(|c| c.skill_files.clone()),
+            skill_files::Places {
+                home: self.config.as_ref().and_then(|c| c.home.clone()),
+                config: self.config.as_ref().and_then(|c| c.global_config.clone()),
+                library: self.config.as_ref().and_then(|c| c.skill_library.clone()),
+                extra: loaded.config.skills.clone(),
+            },
+            root,
+            folder.clone(),
+            prompt.clone(),
+        )
+        .await;
+        // Agent files first, then the config's `agents` entries.
+        let mut agents = agents;
+        agents.extend(loaded.config.agents.iter().cloned());
         if let Some(chosen) = session
             .engine
             .as_deref()
@@ -2204,7 +2420,32 @@ impl Actor {
                 .send_engine(session, &loaded.config, chosen, prompt, shown, automatic)
                 .await;
         }
-        let model = self.request_model(&session, &loaded.config).await?;
+        let registry = sovra_core::code::agent_registry::AgentRegistry::resolve(agents.clone());
+        let session_agent = registry
+            .session_agent(
+                session.mode,
+                choice.agent.as_deref().or(session.agent.as_deref()),
+                loaded.config.default_agent.as_deref(),
+            )
+            .cloned();
+        let (model, passed_over, variant) = self
+            .request_model(
+                &session,
+                &loaded.config,
+                session_agent.as_ref(),
+                choice.model.as_deref(),
+            )
+            .await?;
+        // A `#variant` on the chosen model sets how much it thinks for this request.
+        let thinking = variant.unwrap_or(session.thinking);
+        let compaction = loaded.config.compaction;
+        if let Some(text) = passed_over {
+            self.emit(CodeEvent::Notice {
+                session_id: session_id.clone(),
+                text,
+            })
+            .await;
+        }
         if let Some(text) = loaded.warning() {
             self.emit(CodeEvent::Notice {
                 session_id: session_id.clone(),
@@ -2228,15 +2469,17 @@ impl Actor {
         let snapshot_before = !automatic && loaded.config.snapshots != Some(false);
         let live = self.live(&session, &loaded.config).await?;
         live.shared.set_mode(session.mode);
+        live.shared
+            .set_chosen(choice.agent.clone().or_else(|| session.agent.clone()));
         let helper = match &live.helper {
-            Some((current, thinking, helper))
-                if *current == model && *thinking == session.thinking =>
+            Some((current, current_thinking, helper))
+                if *current == model && *current_thinking == thinking =>
             {
                 helper.clone()
             }
             _ => {
                 let harness = match harnesses {
-                    Some(source) => source.harness(model.clone(), session.thinking).await,
+                    Some(source) => source.harness(model.clone(), thinking).await,
                     None => Err("No AI model is set up yet. Add one in Models.".to_owned()),
                 };
                 let harness = match harness {
@@ -2281,7 +2524,7 @@ impl Actor {
                     None => helper,
                 };
                 live.pending_history = None;
-                live.helper = Some((model, session.thinking, helper.clone()));
+                live.helper = Some((model, thinking, helper.clone()));
                 helper
             }
         };
@@ -2322,6 +2565,12 @@ impl Actor {
                 self.events.transcript(&session_id, None),
             ))
         };
+        // Pictures and files attached in the box go with a typed request only.
+        let carried = if automatic {
+            Vec::new()
+        } else {
+            self.attached.remove(&session_id).unwrap_or_default()
+        };
         let live = self.live(&session, &loaded.config).await?;
         // The turn whose "before" picture the task takes; a continuation after
         // background work belongs to the turn already open.
@@ -2334,6 +2583,8 @@ impl Actor {
         let shared = Arc::clone(&live.shared);
         let folder = session.folder.clone();
         live.shared.set_agent_files(agents);
+        // Subagents get the project's instructions, not this agent's own prompt.
+        live.shared.set_instructions(instructions.clone());
         if let Some((id, prompt)) = live.shared.agent_prompt() {
             // Project content, like AGENTS.md: it can't grant permissions.
             instructions.push(sovra_core::code::ProjectInstruction {
@@ -2341,8 +2592,34 @@ impl Actor {
                 text: prompt,
             });
         }
+        if let Some(output) = &live.access.output {
+            output.set_limits(loaded.config.tool_output);
+        }
+        helper.set_compaction(compaction);
         let skill_guidance = live.access.set_skills(found.skills);
-        let attached = live.access.attach_mentions(&prompt).await;
+        let mut attached = live.access.attach_mentions(&prompt).await;
+        let mut images = Vec::new();
+        let mut names = Vec::new();
+        for item in carried.iter().cloned() {
+            names.push(item.item.name.clone());
+            match item.payload {
+                Payload::Image(image) => images.push(image),
+                Payload::Text(text) => attached.push(sovra_core::code::mention::file_block(
+                    &item.item.name,
+                    &text,
+                )),
+            }
+        }
+        let shown = match sovra_core::code::attach::shown_line(&names) {
+            Some(line) => Some(format!(
+                "{}\n\n{line}",
+                shown.clone().unwrap_or_else(|| prompt.clone())
+            )),
+            None => shown,
+        };
+        if let Some(agent) = &choice.handoff {
+            attached.push(sovra_core::code::mention::agent_block(agent));
+        }
         // Results of background commands that finished since the last turn come first,
         // as OpenCode's `<background-result>` notices do.
         let turn = sovra_adk::CodeTurn {
@@ -2364,7 +2641,19 @@ impl Actor {
                 .as_ref()
                 .map(sovra_core::code::DeviceTarget::prompt_context),
             language: session.language.clone(),
+            agents: live.access.subagent_guidance(),
+            max_steps: session_agent.as_ref().and_then(|agent| agent.steps),
+            tools_off: false,
+            images,
         };
+        if !carried.is_empty() {
+            let _ = events
+                .send(Event::Code(CodeEvent::Attached {
+                    session_id: session_id.clone(),
+                    items: Vec::new(),
+                }))
+                .await;
+        }
         let started = if automatic {
             CodeEvent::ContinuationStarted {
                 session_id: session_id.clone(),
@@ -2456,7 +2745,7 @@ impl Actor {
             // Near the context limit: summarise now so the next request has room, as
             // OpenCode compacts at its buffer.
             if result.is_ok()
-                && helper.needs_compaction()
+                && helper.needs_compaction_with(compaction)
                 && let Err(error) = helper.compact().await
             {
                 tracing::warn!(%error, "Code session compaction failed");
@@ -2928,13 +3217,414 @@ impl Actor {
             });
         }
         self.pending_background.remove(session_id);
+        self.redo
+            .insert(session_id.to_owned(), Redo { original, spans });
         self.emit(restored_conversation).await;
         self.emit(CodeEvent::Undone {
             session_id: session_id.to_owned(),
             files: restored.len(),
         })
         .await;
+        self.emit(CodeEvent::RedoAvailable {
+            session_id: session_id.to_owned(),
+            available: true,
+        })
+        .await;
         Ok(())
+    }
+
+    /// Reads a picked file or takes a pasted picture for the next request.
+    async fn attach(
+        &mut self,
+        session_id: String,
+        attachment: sovra_core::code::attach::CodeAttachment,
+    ) -> Result<(), String> {
+        use sovra_core::code::attach::{self, CodeAttachment};
+        self.index(&session_id)?;
+        let already = self.attached.get(&session_id).map_or(0, Vec::len);
+        let (name, payload) = match attachment {
+            CodeAttachment::Image {
+                name,
+                mime_type,
+                data,
+            } => {
+                attach::check(already, true, data.len(), &name)?;
+                if !mime_type.starts_with("image/") {
+                    return Err("Only pictures can be pasted as attachments.".into());
+                }
+                (
+                    name,
+                    Payload::Image(sovra_core::code::MediaImage { mime_type, data }),
+                )
+            }
+            CodeAttachment::File { path } => {
+                tokio::task::spawn_blocking(move || read_attachment(&path, already))
+                    .await
+                    .map_err(|_| "Reading the file stopped unexpectedly.".to_owned())??
+            }
+        };
+        let bytes = match &payload {
+            Payload::Image(image) => image.data.len(),
+            Payload::Text(text) => text.len(),
+        };
+        let id = self
+            .serial
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let item = attach::AttachedItem {
+            id,
+            name,
+            picture: matches!(payload, Payload::Image(_)),
+            bytes,
+        };
+        self.attached
+            .entry(session_id.clone())
+            .or_default()
+            .push(Attached { item, payload });
+        self.emit_attached(&session_id).await;
+        Ok(())
+    }
+
+    async fn emit_attached(&self, session_id: &str) {
+        let items = self
+            .attached
+            .get(session_id)
+            .map(|list| list.iter().map(|attached| attached.item.clone()).collect())
+            .unwrap_or_default();
+        self.emit(CodeEvent::Attached {
+            session_id: session_id.to_owned(),
+            items,
+        })
+        .await;
+    }
+
+    async fn forget_redo(&mut self, session_id: &str) {
+        if self.redo.remove(session_id).is_some() {
+            self.emit(CodeEvent::RedoAvailable {
+                session_id: session_id.to_owned(),
+                available: false,
+            })
+            .await;
+        }
+    }
+
+    /// Puts back the files and conversation the last "Go back" replaced, as
+    /// `OpenCode`'s `/redo` does after `/undo`.
+    async fn redo(&mut self, session_id: &str) -> Result<(), String> {
+        let session = self.book.sessions[self.index(session_id)?].clone();
+        let live = self
+            .live
+            .get(session_id)
+            .ok_or("There's nothing to redo in this session.")?;
+        if live.run.is_some() {
+            return Err("Stop the helper before redoing.".into());
+        }
+        let point = self
+            .redo
+            .remove(session_id)
+            .ok_or("There's nothing to redo. Redo brings back what Go back took away, until you send a new request.")?;
+        live.shared.cancel_jobs().await;
+        let data = self
+            .config
+            .as_ref()
+            .map(|config| config.directory.clone())
+            .ok_or("Snapshots are unavailable.")?;
+        let shadow = shadow::Shadow::new(&data, Path::new(&session.folder));
+        // Each span forward again: from the folder as Go back left it to as it was.
+        let forward: Vec<(String, String)> = point
+            .spans
+            .iter()
+            .rev()
+            .map(|(before, after)| (after.clone(), before.clone()))
+            .collect();
+        let helper = match (&live.helper, &point.original.history) {
+            (Some((model, thinking, helper)), Some(history)) => Some((
+                model.clone(),
+                *thinking,
+                helper.clone().with_history(history.clone()).await?,
+            )),
+            _ => None,
+        };
+        let restored = shadow.restore_spans(&forward).await?;
+        live.shared.restore(&point.original);
+        let live = self
+            .live
+            .get_mut(session_id)
+            .ok_or("The session closed during redo.")?;
+        if let Some(helper) = helper {
+            live.helper = Some(helper);
+            live.pending_history = None;
+        } else {
+            live.helper = None;
+            live.pending_history.clone_from(&point.original.history);
+        }
+        let conversation = CodeEvent::ConversationRestored {
+            session_id: session_id.to_owned(),
+            transcript: point.original.transcript.clone(),
+        };
+        self.persist(session_id, Some(&conversation)).await?;
+        self.emit(conversation).await;
+        self.emit(CodeEvent::Redone {
+            session_id: session_id.to_owned(),
+            files: restored.len(),
+        })
+        .await;
+        Ok(())
+    }
+
+    /// Copies the conversation into a new session of the same folder, as
+    /// `OpenCode`'s fork does: all of it, or what came before the request at
+    /// `entry`, whose words wait in the new session's box. No file changes.
+    async fn fork(&mut self, session_id: &str, entry: Option<usize>) -> Result<(), String> {
+        let session = self.book.sessions[self.index(session_id)?].clone();
+        let (_, loaded) = self
+            .configured_instructions(Path::new(&session.folder))
+            .await?;
+        let transcript = self.events.transcript(session_id, None);
+        let next_call = self.serial.load(std::sync::atomic::Ordering::Relaxed);
+        let live = self.live(&session, &loaded.config).await?;
+        if live.run.is_some() {
+            return Err("Wait for the helper to finish, then fork.".into());
+        }
+        if live.engine_session().is_some() {
+            return Err("Forking works with Sovra's own helper.".into());
+        }
+        let history = match &live.helper {
+            Some((_, _, helper)) => Some(helper.history().await?),
+            None => live.pending_history.clone(),
+        };
+        let mut copy = live.shared.saved(history, transcript);
+        copy.next_call = next_call;
+        copy.engine_session = None;
+        copy.notices.clear();
+        copy.transcript.running = false;
+        let mut draft = None;
+        if let Some(entry) = entry {
+            let turn = live
+                .shared
+                .turn_at(entry)
+                .ok_or("That message has no saved point to fork from.")?;
+            let point = live
+                .shared
+                .rewind_point(turn)
+                .ok_or("That message has no saved point to fork from.")?;
+            draft = entry
+                .checked_sub(copy.transcript.removed_entries)
+                .and_then(|index| copy.transcript.entries.get(index))
+                .and_then(|entry| match entry {
+                    sovra_core::code::CodeEntry::Prompt(text) => Some(text.clone()),
+                    _ => None,
+                });
+            copy.transcript = copy.transcript.rewound(point.cursor, point.todos.clone())?;
+            copy.history = copy
+                .history
+                .map(|history| history.rewound(&point.history))
+                .transpose()?;
+            copy.checkpoints.truncate(point.turn);
+            copy.trees.retain(|(t, _)| *t < point.turn);
+            copy.after_trees.retain(|(t, _)| *t < point.turn);
+            copy.rewind_points.retain(|p| p.turn < point.turn);
+            copy.shown_instructions
+                .clone_from(&point.shown_instructions);
+            copy.turn = point.turn - 1;
+        }
+        let title = forked_title(&session.title, "fork");
+        self.open_session(
+            session.folder.clone(),
+            session.device.clone(),
+            Some(Template {
+                title,
+                mode: session.mode,
+                model: session.model.clone(),
+                worktree_root: session.worktree_root.clone(),
+            }),
+        )
+        .await?;
+        let mut fresh = self.book.sessions[0].clone();
+        fresh.thinking = session.thinking;
+        fresh.language.clone_from(&session.language);
+        fresh.agent.clone_from(&session.agent);
+        fresh.draft = draft.clone().unwrap_or_default();
+        let mut next = self.book.clone();
+        next.sessions[0] = fresh.clone();
+        self.save(next).await?;
+        self.save_copy(&fresh, copy).await?;
+        if let Some(draft) = draft {
+            self.emit(CodeEvent::DraftSaved {
+                session_id: fresh.id.clone(),
+                draft,
+            })
+            .await;
+        }
+        Ok(())
+    }
+
+    /// Saves `copy` as `session`'s conversation and shows it.
+    async fn save_copy(
+        &self,
+        session: &CodeSessionSummary,
+        mut copy: store::Conversation,
+    ) -> Result<(), String> {
+        copy.session_id.clone_from(&session.id);
+        copy.folder.clone_from(&session.folder);
+        let transcript = copy.transcript.clone();
+        self.store
+            .as_ref()
+            .ok_or("Code session storage is unavailable.")?
+            .save_conversation(session.clone(), copy)
+            .await?;
+        self.emit(CodeEvent::ConversationRestored {
+            session_id: session.id.clone(),
+            transcript,
+        })
+        .await;
+        Ok(())
+    }
+
+    /// `/export json`: the conversation and the model's history as a file in the
+    /// project, for `/import` here or on another computer.
+    async fn export_json(&self, session_id: String) -> Result<(), String> {
+        let session = self.book.sessions[self.index(&session_id)?].clone();
+        let history = match self.live.get(&session_id) {
+            Some(live) => match &live.helper {
+                Some((_, _, helper)) => Some(helper.history().await?),
+                None => live.pending_history.clone(),
+            },
+            None => None,
+        };
+        let file = SessionFile {
+            format: sovra_core::code::builtin::SESSION_FILE_FORMAT.to_owned(),
+            version: 1,
+            title: session.title.clone(),
+            transcript: self.events.transcript(&session_id, None),
+            history,
+        };
+        let text = serde_json::to_string_pretty(&file)
+            .map_err(|_| "The conversation could not be written as JSON.".to_owned())?;
+        let base = sovra_core::code::builtin::export_json_file_name(&session.title);
+        self.write_new_file(session_id, session.folder, base, text)
+            .await
+    }
+
+    /// Writes `text` to a new project file named `base` (or `-2`, `-3`… when it is
+    /// taken) and opens it; never replaces a file.
+    async fn write_new_file(
+        &self,
+        session_id: String,
+        root: String,
+        base: String,
+        text: String,
+    ) -> Result<(), String> {
+        let files = self
+            .config
+            .as_ref()
+            .and_then(|config| config.files.clone())
+            .ok_or("Project files are unavailable.")?;
+        let result = tokio::task::spawn_blocking(move || {
+            let (stem, extension) = base.rsplit_once('.').unwrap_or((base.as_str(), ""));
+            let mut last = String::from("No free file name for the conversation.");
+            for attempt in 1..=9 {
+                let name = if attempt == 1 {
+                    base.clone()
+                } else {
+                    format!("{stem}-{attempt}.{extension}")
+                };
+                match files.write_text_checked(&root, &name, None, &text, false) {
+                    Ok(_) => return Ok((name, text)),
+                    Err(error) => last = error.to_string(),
+                }
+            }
+            Err(last)
+        })
+        .await
+        .map_err(|_| "The export stopped unexpectedly.".to_owned())
+        .and_then(|result| result);
+        self.emit(match result {
+            Ok((path, text)) => CodeEvent::FileOpened {
+                session_id,
+                path,
+                text,
+            },
+            Err(message) => CodeEvent::FileFailed {
+                session_id,
+                path: String::new(),
+                message,
+            },
+        })
+        .await;
+        Ok(())
+    }
+
+    /// `/import <file>`: a conversation saved with `/export json`, opened as a new
+    /// session of this project. Its earlier requests can't be gone back to, since
+    /// the folder snapshots stayed where it was made.
+    async fn import(&mut self, session_id: &str, path: &str) -> Result<(), String> {
+        let path = path.trim().trim_matches(['"', '\'']);
+        if path.is_empty() {
+            return Err("Type the file to open after /import, such as /import garden-site-conversation.json.".into());
+        }
+        let session = self.book.sessions[self.index(session_id)?].clone();
+        let sovra_core::code::ProjectPath::Inside(relative) =
+            sovra_core::code::resolve(&session.folder, path)
+        else {
+            return Err("Choose a file inside this project.".into());
+        };
+        let files = self
+            .config
+            .as_ref()
+            .and_then(|config| config.files.clone())
+            .ok_or("Project files are unavailable.")?;
+        let root = session.folder.clone();
+        let text = tokio::task::spawn_blocking(move || files.read_text(&root, &relative))
+            .await
+            .map_err(|_| "Reading the file stopped unexpectedly.".to_owned())?
+            .map_err(|error| format!("{path} could not be read: {error}"))?;
+        let file: SessionFile = serde_json::from_str(&text)
+            .map_err(|_| format!("{path} isn't a conversation saved with /export json."))?;
+        if file.format != sovra_core::code::builtin::SESSION_FILE_FORMAT || file.version != 1 {
+            return Err(format!(
+                "{path} isn't a conversation saved with /export json."
+            ));
+        }
+        if let Some(history) = &file.history {
+            history.validate()?;
+        }
+        let mut transcript = file.transcript;
+        transcript.running = false;
+        let title = forked_title(
+            normalize_session_title(&file.title)
+                .as_deref()
+                .unwrap_or("Conversation"),
+            "imported",
+        );
+        self.open_session(
+            session.folder.clone(),
+            session.device.clone(),
+            Some(Template {
+                title,
+                mode: session.mode,
+                model: session.model.clone(),
+                worktree_root: session.worktree_root.clone(),
+            }),
+        )
+        .await?;
+        let fresh = self.book.sessions[0].clone();
+        let copy = store::Conversation {
+            version: 1,
+            session_id: fresh.id.clone(),
+            folder: fresh.folder.clone(),
+            transcript,
+            history: file.history,
+            checkpoints: sovra_core::code::CheckpointLog::default(),
+            turn: 0,
+            next_call: 1,
+            trees: Vec::new(),
+            after_trees: Vec::new(),
+            rewind_points: Vec::new(),
+            shown_instructions: std::collections::BTreeSet::new(),
+            notices: Vec::new(),
+            engine_session: None,
+        };
+        self.save_copy(&fresh, copy).await
     }
 
     async fn undo(&mut self, session_id: &str) -> Result<(), String> {
@@ -3061,6 +3751,73 @@ impl Actor {
             let _ = events.try_send(Event::Code(CodeEvent::EnginesFound { engines }));
             let _ = installed.send(engine.id).await;
         });
+        Ok(())
+    }
+
+    /// The developer's pick of agent for this project; `None` follows the default.
+    async fn set_agent(&mut self, session_id: String, agent: Option<String>) -> Result<(), String> {
+        let agent = agent
+            .map(|id| id.trim().to_owned())
+            .filter(|id| !id.is_empty());
+        if agent
+            .as_deref()
+            .is_some_and(|id| !sovra_core::code::agent_registry::valid_agent_id(id))
+        {
+            return Err("Choose an agent from the list.".into());
+        }
+        let index = self.index(&session_id)?;
+        if self.book.sessions[index].archived {
+            return Err("Resume this session before changing its agent.".into());
+        }
+        let mut next = self.book.clone();
+        next.sessions[index].agent.clone_from(&agent);
+        self.save(next).await?;
+        if let Some(live) = self.live.get(&session_id) {
+            live.shared.set_chosen(agent.clone());
+        }
+        self.emit(CodeEvent::AgentChanged { session_id, agent })
+            .await;
+        Ok(())
+    }
+
+    /// Reads the project's agent files and config for the picker.
+    async fn list_agents(&mut self, session_id: String) -> Result<(), String> {
+        let index = self.index(&session_id)?;
+        let folder = PathBuf::from(&self.book.sessions[index].folder);
+        let root = {
+            let folder = folder.clone();
+            tokio::task::spawn_blocking(move || instructions::project_root(&folder))
+                .await
+                .map_err(|_| "Project discovery stopped unexpectedly.")?
+        };
+        let (agents, loaded) = tokio::join!(
+            agent_defs::read(
+                self.config.as_ref().and_then(|c| c.agent_files.clone()),
+                self.config.as_ref().and_then(|c| c.global_config.clone()),
+                root.clone(),
+                folder.clone(),
+            ),
+            project_config::load(
+                folder,
+                root,
+                self.config.as_ref().and_then(|c| c.global_config.clone()),
+                self.config.as_ref().and_then(|c| c.home.clone()),
+                self.config
+                    .as_ref()
+                    .map(|c| Arc::clone(&c.variables))
+                    .unwrap_or_default(),
+            ),
+        );
+        let mut agents = agents;
+        agents.extend(loaded.config.agents.iter().cloned());
+        let registry = sovra_core::code::agent_registry::AgentRegistry::resolve(agents);
+        let agents = registry
+            .selectable(loaded.config.default_agent.as_deref())
+            .into_iter()
+            .map(sovra_core::code::agent_registry::ResolvedAgent::summary)
+            .collect();
+        self.emit(CodeEvent::AgentsListed { session_id, agents })
+            .await;
         Ok(())
     }
 
@@ -3536,6 +4293,7 @@ impl Actor {
         let mut session = CodeSessionSummary {
             thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
             engine: None,
+            agent: None,
             id: crate::private_storage::random_secret()?,
             title,
             folder: project.folder,
@@ -3670,6 +4428,115 @@ impl Actor {
 
 /// Waits on the runtime's timer between attempts and shows each retry in the
 /// conversation ("Attempt 2 – retrying in 4s").
+/// A picture or file waiting for the next request.
+#[derive(Clone)]
+struct Attached {
+    item: sovra_core::code::attach::AttachedItem,
+    payload: Payload,
+}
+
+#[derive(Clone)]
+enum Payload {
+    Image(sovra_core::code::MediaImage),
+    Text(String),
+}
+
+/// A file the person picked: a picture, or a text file attached whole. Their own
+/// choice of file, so it may live outside the project.
+fn read_attachment(path: &str, already: usize) -> Result<(String, Payload), String> {
+    use sovra_core::code::attach;
+    let path = Path::new(path);
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("That file has no readable name.")?
+        .to_owned();
+    let meta = std::fs::metadata(path).map_err(|_| format!("{name} could not be found."))?;
+    if !meta.is_file() {
+        return Err(format!(
+            "{name} is a folder. Type @ and its name to attach a project folder."
+        ));
+    }
+    let size = usize::try_from(meta.len()).unwrap_or(usize::MAX);
+    let picture = attach::image_mime(&name);
+    attach::check(already, picture.is_some(), size, &name)?;
+    let bytes = std::fs::read(path).map_err(|_| format!("{name} could not be read."))?;
+    attach::check(already, picture.is_some(), bytes.len(), &name)?;
+    match picture {
+        Some(mime_type) => Ok((
+            name,
+            Payload::Image(sovra_core::code::MediaImage {
+                mime_type: mime_type.to_owned(),
+                data: bytes,
+            }),
+        )),
+        None => String::from_utf8(bytes)
+            .map(|text| (name.clone(), Payload::Text(text)))
+            .map_err(|_| {
+                format!("{name} isn't a picture or a text file, so it can't be attached.")
+            }),
+    }
+}
+
+/// What the last "Go back" replaced: the saved state before it and the folder
+/// spans it restored, so `/redo` can run them forward again.
+struct Redo {
+    original: store::Conversation,
+    spans: Vec<(String, String)>,
+}
+
+/// The file `/export json` writes and `/import` reads.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SessionFile {
+    format: String,
+    version: u32,
+    title: String,
+    transcript: sovra_core::code::CodeTranscript,
+    #[serde(default)]
+    history: Option<sovra_adk::CodeHistory>,
+}
+
+/// `Garden site (fork)`, kept within the session-name limit.
+fn forked_title(title: &str, what: &str) -> String {
+    let suffix = format!(" ({what})");
+    let room = 200usize.saturating_sub(suffix.chars().count());
+    let base: String = title.chars().take(room).collect();
+    format!("{}{suffix}", base.trim_end())
+}
+
+/// A command file's choices for the one request it sends.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct RequestChoice {
+    /// Runs the request as this agent instead of the project's.
+    agent: Option<String>,
+    /// `provider/model#variant` for this request.
+    model: Option<String>,
+    /// Hands the request to this subagent through the `subagent` tool.
+    handoff: Option<String>,
+}
+
+impl RequestChoice {
+    fn for_command(command: &sovra_core::code::SlashCommand) -> Self {
+        if command.subagent {
+            return Self {
+                handoff: Some(
+                    command
+                        .agent
+                        .clone()
+                        .unwrap_or_else(|| sovra_core::code::CodeAgent::General.id().to_owned()),
+                ),
+                ..Self::default()
+            };
+        }
+        Self {
+            agent: command.agent.clone(),
+            model: command.model.clone(),
+            handoff: None,
+        }
+    }
+}
+
 fn retry_hooks(events: &Events, session_id: &str) -> sovra_adk::RetryHooks {
     let events = events.clone();
     let session_id = session_id.to_owned();

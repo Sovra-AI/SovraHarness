@@ -216,6 +216,10 @@ fn knowledge_sections_follow_the_pane(cx: &mut TestAppContext) {
                             "picture should track the column: {canvas:?} vs {column:?}"
                         );
                     }
+                    assert!(
+                        window.try_find("sovra-inspector").is_none(),
+                        "Knowledge has no Personal AI inspector"
+                    );
                     let window_class = design::WidthClass::of_window(window);
                     if window_class.fits_side_pane() {
                         let floor = tokens.layout.content_min_width.to_pixels(rem);
@@ -223,8 +227,6 @@ fn knowledge_sections_follow_the_pane(cx: &mut TestAppContext) {
                             page.size.width >= floor,
                             "knowledge pane squeezed: {page:?} < {floor:?}"
                         );
-                    } else {
-                        assert!(window.try_find("sovra-inspector").is_none());
                     }
                     if scale == 200 {
                         assert!((rem - px(32.)).abs() < px(0.5));

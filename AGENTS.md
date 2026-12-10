@@ -98,6 +98,20 @@ Loading instructions and creating a worktree are separate steps: Markdown is
 guidance, not a filesystem access control. See the linked guide for each tool's
 entry point and launch procedure.
 
+## Clean finished worktrees and branches
+
+When asked to clean, prune, or delete branches or worktrees, or to see which
+checkouts are finished, follow
+[clean-branches-worktrees](.agents/skills/clean-branches-worktrees/SKILL.md).
+Look through every worktree and every local branch of this repository. That
+skill is the only procedure. Remove a local checkout only when its pull request
+is merged, or every commit is already on the base branch, and it has no
+uncommitted work. Leave the checkout you are in, the primary checkout, `main`,
+open pull requests, and anything with uncommitted work. Do not remove a
+worktree or branch from memory, from `git branch --merged` alone, or to free a
+path for the task you are on. Point 6 above still forbids clearing unrelated
+work to make room. Do not start that cleanup during an unrelated task.
+
 ## Commands
 
 | Task                    | Command                     |

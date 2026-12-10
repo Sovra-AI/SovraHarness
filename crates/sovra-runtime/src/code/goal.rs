@@ -538,6 +538,9 @@ mod tests {
             git: HashMap::new(),
             browse: HashMap::new(),
             slash_runs: HashMap::new(),
+            next_request: HashMap::new(),
+            redo: HashMap::new(),
+            attached: HashMap::new(),
             shell_runs: std::collections::HashSet::new(),
             reports: async_channel::unbounded().0,
             finished: async_channel::unbounded().0,
@@ -554,6 +557,7 @@ mod tests {
         let session = CodeSessionSummary {
             thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
             engine: None,
+            agent: None,
             id: "a".repeat(64),
             title: "Test".into(),
             folder: directory.to_str().unwrap().into(),

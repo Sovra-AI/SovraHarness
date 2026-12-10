@@ -23,6 +23,77 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   chat model, and a small local model could not follow it. Claude and Codex, which
   start through Node.js, are still set up in chat.
 
+- **Security:** update `p521` to 0.14.1 (and `ecdsa` to 0.17.1) to address
+  RustSec advisory RUSTSEC-2026-0662.
+
+- **A phone opens the chat you are typing into.** When a paired phone lists this
+  computer's chats, it is now told which one the window is showing, so the phone can
+  open that conversation instead of guessing. While phone control is on, the window
+  reports it each time you switch chats, start a new one or reopen an old one.
+
+- **Code: choose the agent the helper works as.** More has an **Agent** picker beside
+  the model: Build, Plan, or an agent the project defines in `.opencode/agents/*.md` or
+  the `agents` setting of `opencode.json`, such as a careful reviewer. A project's own
+  agent starts from OpenCode's default rules, follows its own `model`, `steps` (tools
+  switch off and it sums up when they run out) and prompt, and the setup chip names it.
+  `/agents` and the **Choose how the coding helper works** skill (`/code-agent`) open
+  the picker. Typing `@docs` hands a request to the project's `docs` subagent; the
+  helper is told about the project's own subagents, which now get the project's
+  instructions and skills and may use their own model. Command files' `agent`, `model`
+  and `subagent` fields apply to the request they send.
+
+- **Code: more of opencode.json is honoured.** `agents` (and the older `agent`),
+  `commands` (and `command`), `compaction` (`auto`, `buffer` as a share or tokens,
+  `keep.tokens` of recent conversation kept word for word), `tool_output`
+  (`max_lines`, `max_bytes`), `skills` folders and the older `permission` and `tools`
+  maps (in the order written) now take effect instead of being refused or ignored. A
+  `#variant` on a model (`anthropic/claude#high`) sets how much it thinks.
+
+- **Code: Redo, fork and conversation files.** After **Go back**, **Redo** (or `/redo`)
+  brings back what it took away until you send a new request. The copy button beside a
+  request starts a new session from just before it, with that request ready to change;
+  `/fork` copies the whole conversation. Your files are not touched. `/export json`
+  saves the conversation as a file and `/import <file>` opens it as a new session, here
+  or on another computer (skill **Save or open a coding conversation**, `/code-save`).
+
+- **Code: attach pictures and files.** Paste a picture into the Code box, or press **+**
+  to choose pictures and text files; they wait above the box (each can be taken off)
+  and go with your next request. A model that can't see pictures is told so instead.
+
+- **Code: review every change.** **Review** in the Code bar lists every file that
+  differs from the last commit (or a branch or commit you type), each with its changes;
+  **Mark reviewed** folds a file away so what is left stays in view, as OpenCode's
+  review view does.
+
+- **Code: more headless options.** `sovra --code-headless` takes `-s <session>`,
+  `--fork`, `-m <provider/model>`, `--agent <name>` and `--title <text>`, as
+  `opencode run` does.
+
+- **Finished git checkouts can be cleared on purpose.** Ask to clean up
+  branches or checkouts, and the finished ones go: a merged pull request, or
+  commits already on the main line, with nothing left unsaved. The checkout you
+  are in, the main checkout, and anything still in progress stay.
+
+- **Deep research asks how long the report should be, then keeps what it found.**
+  Start research without saying how long it should be, and Sovra asks once: a
+  short overview, a detailed report (recommended), or a very detailed report.
+  A request that already says, and a task that runs on its own, skip the
+  question. The saved report keeps each finding and its sources. The chat shows
+  what was found on the board and a readable part of the report, and the full
+  report stays saved so you can open it.
+
+- **The My Personal AI column is gone from Knowledge.** That side panel
+  (search, the six cards, and Preview my AI) did not set anything up: Deployment
+  and Preview only changed a local label, and the other cards opened pages the
+  sidebar already opens. Knowledge is now just the knowledge page.
+
+## [0.11.0] — 2026-12-09
+
+- **The status bar shows which version you have.** Its bottom left quietly reads the
+  installed version (for example "Sovra 0.10.0"), and the model moved to the bottom
+  right, where it can still be clicked to change it. The word "Ready" is gone: the bar
+  only mentions the connection when it is connecting or disconnected.
+
 - **Code: go back to any earlier request.** Each request in the conversation has a
   **Go back** arrow (once the helper is idle) that puts the files, the conversation and
   the helper's memory back as they were before it, as OpenCode reverts a message.
@@ -4361,7 +4432,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.7.0...v0.8.0

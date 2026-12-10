@@ -62,6 +62,7 @@ fn is_git(event: &CodeEvent) -> bool {
             | CodeEvent::Committed { .. }
             | CodeEvent::GitFailed { .. }
             | CodeEvent::SlashCommandsLoaded { .. }
+            | CodeEvent::AgentsListed { .. }
             | CodeEvent::EnginesFound { .. }
             | CodeEvent::EngineInstall { .. }
     )
@@ -1638,3 +1639,252 @@ async fn run_reads_the_manifest_and_shows_as_one_line() {
 
 #[path = "goal_tests.rs"]
 mod goal;
+
+/// The next event for `session` that `want` accepts; errors fail the test.
+async fn next_for(client: &crate::Client, want: impl Fn(&CodeEvent) -> bool) -> CodeEvent {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Event::Code(event) = client.events().recv().await.unwrap() {
+                if let CodeEvent::Error(message) = &event {
+                    return CodeEvent::Error(message.clone());
+                }
+                if want(&event) {
+                    return event;
+                }
+            }
+        }
+    })
+    .await
+    .expect("Code event deadline")
+}
+
+#[tokio::test]
+async fn the_agent_picker_lists_config_agents_and_the_pick_is_saved() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(
+        temp.path().join("opencode.json"),
+        r#"{"default_agent":"reviewer","agents":{
+            "reviewer":{"description":"Reviews carefully","mode":"primary"},
+            "docs":{"description":"Writes docs","mode":"subagent"},
+            "plan":{"disabled":true}}}"#,
+    )
+    .unwrap();
+    let root = temp.path().join("code");
+    let client = client(&root);
+    let session = open(&client, temp.path()).await;
+    send(
+        &client,
+        CodeCommand::ListAgents {
+            session_id: session.id.clone(),
+        },
+    );
+    let CodeEvent::AgentsListed { agents, .. } =
+        next_for(&client, |e| matches!(e, CodeEvent::AgentsListed { .. })).await
+    else {
+        panic!("agents");
+    };
+    let ids: Vec<&str> = agents.iter().map(|agent| agent.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["reviewer", "build"],
+        "default first; subagents and disabled left out"
+    );
+    assert_eq!(agents[0].description, "Reviews carefully");
+
+    send(
+        &client,
+        CodeCommand::SetAgent {
+            session_id: session.id.clone(),
+            agent: Some("two words".into()),
+        },
+    );
+    assert!(matches!(
+        next_for(&client, |e| matches!(e, CodeEvent::AgentChanged { .. })).await,
+        CodeEvent::Error(_)
+    ));
+    send(
+        &client,
+        CodeCommand::SetAgent {
+            session_id: session.id.clone(),
+            agent: Some("build".into()),
+        },
+    );
+    assert!(matches!(
+        next_for(&client, |e| matches!(e, CodeEvent::AgentChanged { .. })).await,
+        CodeEvent::AgentChanged { agent: Some(agent), .. } if agent == "build"
+    ));
+    send(
+        &client,
+        CodeCommand::ChooseNext {
+            session_id: session.id.clone(),
+            agent: None,
+            model: Some("anthropic/claude#turbo".into()),
+        },
+    );
+    assert!(
+        matches!(next_for(&client, |_| false).await, CodeEvent::Error(message) if message.contains("turbo"))
+    );
+    stop(client).await;
+
+    let client = self::client(&root);
+    let saved = load(&client).await;
+    assert_eq!(saved[0].agent.as_deref(), Some("build"));
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn a_conversation_is_forked_exported_and_imported_as_new_sessions() {
+    let temp = tempfile::tempdir().unwrap();
+    let client = client(&temp.path().join("code"));
+    let session = open(&client, temp.path()).await;
+
+    send(
+        &client,
+        CodeCommand::Fork {
+            session_id: session.id.clone(),
+            entry: None,
+        },
+    );
+    let CodeEvent::Opened(fork) = next_for(&client, |e| matches!(e, CodeEvent::Opened(_))).await
+    else {
+        panic!("fork");
+    };
+    assert_ne!(fork.id, session.id);
+    assert_eq!(fork.folder, session.folder);
+    assert!(fork.title.ends_with(" (fork)"), "{}", fork.title);
+    assert!(matches!(
+        next_for(&client, |e| matches!(e, CodeEvent::ConversationRestored { .. })).await,
+        CodeEvent::ConversationRestored { session_id, .. } if session_id == fork.id
+    ));
+
+    send(
+        &client,
+        CodeCommand::ExportJson {
+            session_id: session.id.clone(),
+        },
+    );
+    let CodeEvent::FileOpened { path, text, .. } = next_for(&client, |e| {
+        matches!(
+            e,
+            CodeEvent::FileOpened { .. } | CodeEvent::FileFailed { .. }
+        )
+    })
+    .await
+    else {
+        panic!("export");
+    };
+    assert!(path.ends_with("-conversation.json"), "{path}");
+    assert!(text.contains("\"format\": \"sovra-code-session\""));
+
+    send(
+        &client,
+        CodeCommand::Import {
+            session_id: session.id.clone(),
+            path: path.clone(),
+        },
+    );
+    let CodeEvent::Opened(imported) =
+        next_for(&client, |e| matches!(e, CodeEvent::Opened(_))).await
+    else {
+        panic!("import");
+    };
+    assert!(
+        imported.title.ends_with(" (imported)"),
+        "{}",
+        imported.title
+    );
+
+    send(
+        &client,
+        CodeCommand::Import {
+            session_id: session.id.clone(),
+            path: "missing.json".into(),
+        },
+    );
+    assert!(matches!(
+        next_for(&client, |e| matches!(e, CodeEvent::Opened(_))).await,
+        CodeEvent::Error(_)
+    ));
+    send(
+        &client,
+        CodeCommand::Redo {
+            session_id: session.id.clone(),
+        },
+    );
+    assert!(
+        matches!(next_for(&client, |e| matches!(e, CodeEvent::Redone { .. })).await, CodeEvent::Error(message) if message.contains("redo"))
+    );
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn pictures_and_files_are_attached_listed_and_taken_off() {
+    let temp = tempfile::tempdir().unwrap();
+    let notes = temp.path().join("notes.txt");
+    std::fs::write(&notes, "Opening times: 9 to 5").unwrap();
+    let binary = temp.path().join("tool.bin");
+    std::fs::write(&binary, [0xff, 0xfe, 0x00]).unwrap();
+    let client = client(&temp.path().join("code"));
+    let session = open(&client, temp.path()).await;
+    let attached = |client: &crate::Client| {
+        let client = client.clone();
+        async move {
+            match next_for(&client, |e| matches!(e, CodeEvent::Attached { .. })).await {
+                CodeEvent::Attached { items, .. } => Ok(items),
+                CodeEvent::Error(message) => Err(message),
+                other => panic!("{other:?}"),
+            }
+        }
+    };
+    send(
+        &client,
+        CodeCommand::Attach {
+            session_id: session.id.clone(),
+            attachment: sovra_core::code::attach::CodeAttachment::File {
+                path: notes.to_str().unwrap().into(),
+            },
+        },
+    );
+    let items = attached(&client).await.unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].name, "notes.txt");
+    assert!(!items[0].picture);
+    send(
+        &client,
+        CodeCommand::Attach {
+            session_id: session.id.clone(),
+            attachment: sovra_core::code::attach::CodeAttachment::Image {
+                name: "Pasted picture 1.png".into(),
+                mime_type: "image/png".into(),
+                data: vec![0x89, b'P', b'N', b'G'],
+            },
+        },
+    );
+    let items = attached(&client).await.unwrap();
+    assert!(items[1].picture);
+    send(
+        &client,
+        CodeCommand::Attach {
+            session_id: session.id.clone(),
+            attachment: sovra_core::code::attach::CodeAttachment::File {
+                path: binary.to_str().unwrap().into(),
+            },
+        },
+    );
+    assert!(
+        attached(&client)
+            .await
+            .is_err_and(|message| message.contains("isn't a picture or a text file"))
+    );
+    send(
+        &client,
+        CodeCommand::Unattach {
+            session_id: session.id.clone(),
+            id: items[0].id,
+        },
+    );
+    let items = attached(&client).await.unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].name, "Pasted picture 1.png");
+    stop(client).await;
+}

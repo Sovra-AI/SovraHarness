@@ -435,6 +435,7 @@ mod tests {
         let session = CodeSessionSummary {
             thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
             engine: None,
+            agent: None,
             id: "s1".into(),
             title: "Garden website".into(),
             folder: "/projects/garden".into(),
