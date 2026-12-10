@@ -158,6 +158,7 @@ impl CodeView {
                         );
                     }
                     if !text.trim().is_empty() {
+                        reply = reply.child(self.message_play_button(index, text, cx));
                         reply = reply.child(
                             div()
                                 .id(("code-reply-text", index))
@@ -178,10 +179,7 @@ impl CodeView {
                         );
                         let saved_text = text.clone();
                         reply = reply.child(
-                            h_flex()
-                            .gap(t.space.compact)
-                            .child(self.message_play_button(index, text, cx))
-                            .child(design::button(("code-save-reply", index), "Save", cx)
+                            design::button(("code-save-reply", index), "Save", cx)
                                 .ghost()
                                 .icon(IconName::Bookmark)
                                 .accessibility_label("Save this answer to Saved work")
@@ -202,7 +200,7 @@ impl CodeView {
                                         view.notice = Some(error.to_string());
                                         cx.notify();
                                     }
-                                }))),
+                                })),
                         );
                     }
                     reply.into_any_element()
