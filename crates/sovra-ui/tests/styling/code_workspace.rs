@@ -3147,12 +3147,9 @@ fn a_new_project_on_the_pi_the_chat_was_about_opens_code_for_that_pi(cx: &mut Te
         let _ = take_files(&commands);
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            for id in [
-                "code-start-title",
-                "code-carried",
-                "code-carried-board",
-                "code-start-here",
-            ] {
+            // The big title wraps taller than a minimum window at 200% text, so it is
+            // read, not scrolled into full view; the page scrolls past it.
+            for id in ["code-carried", "code-carried-board", "code-start-here"] {
                 reveal(window, "code-workspace-scroll", id, cx);
             }
             assert_eq!(
