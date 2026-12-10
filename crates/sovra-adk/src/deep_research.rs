@@ -748,25 +748,34 @@ mod tests {
         active: Arc<AtomicUsize>,
         max_active: Arc<AtomicUsize>,
         goal_calls: Arc<AtomicUsize>,
-        /// Streams the final document in pieces spread over a few seconds.
-        slow_compose: bool,
+        /// How the final write-up comes back.
+        compose: Compose,
         /// Replaces the scripted plan when set.
         plan: Option<String>,
         /// Every research goal ends in a model error.
         fail_goals: bool,
-        /// The final write-up is one short paragraph with none of the findings.
-        thin_compose: bool,
         /// Tool names offered with each research goal's first request.
         goal_tools: Arc<Mutex<Vec<Vec<String>>>>,
+    }
+
+    /// How the scripted model writes the final document.
+    #[derive(Clone, Copy, Default, PartialEq, Eq)]
+    enum Compose {
+        /// The whole document at once.
+        #[default]
+        Full,
+        /// The document in pieces spread over a few seconds.
+        Slow,
+        /// One short paragraph with none of the findings.
+        Thin,
     }
 
     /// What one scripted research run is set up with.
     #[derive(Default)]
     struct Script {
-        slow_compose: bool,
+        compose: Compose,
         plan: Option<String>,
         fail_goals: bool,
-        thin_compose: bool,
         prompt: Option<String>,
         unattended: bool,
     }
@@ -804,7 +813,7 @@ mod tests {
             } else if seen.contains("Write a clear, cited research document")
                 || seen.contains("final research document")
             {
-                if self.slow_compose && !self.thin_compose {
+                if self.compose == Compose::Slow {
                     let pieces = [
                         "# Heat pumps vs gas boilers\n\n",
                         "Heat pumps win on running cost ",
@@ -824,7 +833,7 @@ mod tests {
                     );
                     return Ok(Box::pin(stream));
                 }
-                if self.thin_compose {
+                if self.compose == Compose::Thin {
                     "Too short.".to_owned()
                 } else {
                     "# Heat pumps vs gas boilers\n\nHeat pumps win on running cost in most climates.\n\n## Sources\n\n- Example Source — https://example.test/heat-pumps\n".to_owned()
@@ -885,10 +894,9 @@ mod tests {
             active: Arc::clone(&active),
             max_active: Arc::clone(&max_active),
             goal_calls: Arc::clone(&goal_calls),
-            slow_compose: script.slow_compose,
+            compose: script.compose,
             plan: script.plan,
             fail_goals: script.fail_goals,
-            thin_compose: script.thin_compose,
             goal_tools: Arc::clone(&goal_tools),
         });
         let base =
@@ -982,10 +990,9 @@ mod tests {
             active: Arc::default(),
             max_active: Arc::default(),
             goal_calls: Arc::default(),
-            slow_compose: false,
+            compose: Compose::Full,
             plan: None,
             fail_goals: false,
-            thin_compose: false,
             goal_tools: Arc::default(),
         });
         let base =
@@ -1219,7 +1226,7 @@ mod tests {
     #[tokio::test]
     async fn a_slow_write_up_reports_its_progress_while_writing() {
         let events = run_research(Script {
-            slow_compose: true,
+            compose: Compose::Slow,
             ..Script::default()
         })
         .await
@@ -1287,7 +1294,7 @@ mod tests {
         let (prompt, chips) = clarify(&asked.events).expect("one plain question");
         assert_eq!(prompt, "How long should this research be?");
         assert_eq!(chips.len(), 3);
-        assert!(chips[1].label.contains("Recommended"), "{:?}", chips);
+        assert!(chips[1].label.contains("Recommended"), "{chips:?}");
         assert!(chips.iter().all(|chip| chip.prompt.contains(question)));
         let chat = closing_text(&asked.events);
         assert!(
@@ -1351,7 +1358,7 @@ mod tests {
         let unattended = run_research(Script {
             prompt: Some("Compare heat pumps vs gas boilers for a small family home".into()),
             unattended: true,
-            thin_compose: true,
+            compose: Compose::Thin,
             ..Script::default()
         })
         .await;
@@ -1366,7 +1373,7 @@ mod tests {
     #[tokio::test]
     async fn a_thin_rewrite_is_not_what_gets_saved_and_a_short_report_invents_no_source() {
         let detailed = run_research(Script {
-            thin_compose: true,
+            compose: Compose::Thin,
             ..Script::default()
         })
         .await;
@@ -1392,7 +1399,7 @@ mod tests {
 
         let very = run_research(Script {
             prompt: Some("Write a very detailed report on heat pumps versus gas boilers".into()),
-            thin_compose: true,
+            compose: Compose::Thin,
             ..Script::default()
         })
         .await;
