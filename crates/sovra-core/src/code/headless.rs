@@ -392,6 +392,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::Attached { session_id, .. }
         | CodeEvent::Reviewed { session_id, .. }
         | CodeEvent::SuggestedServices { session_id, .. }
+        | CodeEvent::Console { session_id, .. }
         | CodeEvent::RedoAvailable { session_id, .. }
         | CodeEvent::AgentsListed { session_id, .. }
         | CodeEvent::EngineOptions { session_id, .. }

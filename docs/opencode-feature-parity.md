@@ -132,7 +132,7 @@ detection; those are therefore not parity requirements.
 | Diff of each change, turn summary | yes | Done |
 | Review: split/unified, branch/turn sources, mark reviewed | **Review**: every file against the last commit or a branch, its changes, Mark reviewed | Done (U04): unified only; a turn's own changes are on its cards |
 | Approval card: once / always / decline with feedback | Allow, Always allow, Allow all edits, Decline, Tell it what to do instead | Done |
-| Terminal pane (PTY) | none; output inline and `!command` | Deferred (U01): see the plan |
+| Terminal pane (PTY) | **Terminal**: your shell in a pseudo-terminal, keys, paste and resize | Done (U01); shown without colours |
 | Command palette | none | Missing |
 | Token speed, per-turn tokens, retry countdown | retry countdown only | Partial |
 | Todos, working status, thinking | yes | Done |
@@ -195,7 +195,7 @@ detection; those are therefore not parity requirements.
 | MCP servers from config, resources, prompts, OAuth | config servers offered for Connections; tools, resources and prompts; sign-in through Connections | Done (E03) |
 | Snapshots and revert | shadow git per turn | Done/Partial (S06) |
 | Git: status, commit, branch, worktrees | Git panel | Done |
-| Interactive terminal, process daemon | none | Missing (U01) |
+| Interactive terminal, process daemon | **Terminal** pane; background commands for the helper | Done (U01) |
 | Skills (folders, `SKILL.md`, `@skill`) | yes, plus the Skills page | Done |
 | OpenCode npm plugins and hooks | Sovra's own plugin system | Upstream-only (E02) |
 | `opencode run` flags (`-m`, `--agent`, `-s`, `--fork`, `--title`, `-f`, `--format json`) | `--code-headless` with all of them (`--file` for `-f`; JSON lines always) | Done (U02) |
@@ -210,4 +210,6 @@ detection; those are therefore not parity requirements.
 Done or native-equivalent at that baseline: the core edit/read/search/shell/web tools, permissions,
 configuration layers, instructions, skills, formatters, snapshots, git, goals and saved
 sessions, and typing while the helper works. The largest gaps recorded then were, in order of effect: an interactive terminal, background helpers that report
-later, and MCP resources and prompts.
+later, and MCP resources and prompts. The terminal and MCP resources and prompts have
+since been added; what remains is background helpers that report later and terminal
+colours.
