@@ -934,9 +934,7 @@ fn render_user_message(
     let copy_id = msg.id.clone();
     let shortcut = crate::widgets::skill_pill::leading_skill(&shell.skills, &msg.text);
     let body = shortcut.as_ref().map_or(msg.text.as_str(), |(_, range)| {
-        msg.text[range.end..]
-            .strip_prefix(char::is_whitespace)
-            .unwrap_or_default()
+        crate::widgets::skill_pill::remainder(&msg.text, range)
     });
     h_flex()
         .id(("user-msg", index))
@@ -1011,7 +1009,7 @@ fn render_user_message(
                         .flex_col()
                         .items_start()
                         .gap(t.space.compact)
-                        .children(shortcut.map(|(skill, _)| {
+                        .children(shortcut.as_ref().map(|(skill, _)| {
                             crate::widgets::skill_pill::pill(
                                 ("message-skill-pill", index),
                                 &skill.title,
@@ -1020,9 +1018,24 @@ fn render_user_message(
                             )
                         }))
                         .children((!body.is_empty()).then(|| {
-                            TextView::markdown(("user-text-md", index), body.to_owned())
-                                .selectable(true)
-                                .scrollable(false)
+                            let markdown =
+                                TextView::markdown(("user-text-md", index), body.to_owned())
+                                    .selectable(true)
+                                    .scrollable(false);
+                            // The bubble's accessible name stays the stored message.
+                            // These are the words actually drawn after the pill.
+                            if shortcut.is_some() {
+                                div()
+                                    .id(("user-text-body", index))
+                                    .test_support()
+                                    .aria_label(body.to_owned())
+                                    .min_w_0()
+                                    .w_full()
+                                    .child(markdown)
+                                    .into_any_element()
+                            } else {
+                                markdown.into_any_element()
+                            }
                         })),
                 ),
         )

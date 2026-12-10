@@ -27,6 +27,12 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   and the Pi card's **Build a project** button take the same path; the button used to
   write code in chat instead.
 
+- **A skill in History looks like the pill in chat.** When a conversation’s name
+  or latest line starts with a skill shortcut, History shows that skill’s icon
+  and plain name in the same pill used on a message, and the rest of the words
+  stay beside it. The saved words are unchanged, so search, rename and copy
+  still use them.
+
 - **Security:** update `p521` to 0.14.1 (and `ecdsa` to 0.17.1) to address
   RustSec advisory RUSTSEC-2026-0662.
 

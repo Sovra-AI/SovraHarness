@@ -23,7 +23,7 @@ use crate::knowledge_view::render_knowledge_view;
 use crate::login::render_login_screen;
 use crate::my_ais_view::render_my_ais_view;
 use crate::schedules_view::render_schedules_view;
-use crate::sidebar::render_sidebar;
+use crate::sidebar::{SidebarChrome, render_sidebar};
 
 /// How long the UI waits to coalesce streamed tokens into one update.
 const FRAME_BUDGET: std::time::Duration = std::time::Duration::from_millis(8);
@@ -1356,10 +1356,14 @@ impl Shell {
         let connections_summary = self.models.read(cx).connection_nav_summary();
         render_sidebar(
             &self.state,
+            &self.skills,
             connections_summary.as_deref(),
             &self.history_search_input,
             &self.rename_thread_input,
-            self.history_compact || self.state.history_collapsed,
+            SidebarChrome::from_flags(
+                self.history_compact || self.state.history_collapsed,
+                self.short_window,
+            ),
             cx,
         )
         .into_any_element()
@@ -2410,6 +2414,15 @@ impl Shell {
         self.refresh(cx);
     }
 
+    /// Move the keyboard into History search. Typed words then filter saved
+    /// chats through the field's own change event, using the stored title.
+    pub fn focus_history_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history_search_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+    }
+
     pub fn begin_rename_thread(
         &mut self,
         session_id: &str,
@@ -3316,10 +3329,11 @@ impl Shell {
                             };
                             overlay.child(render_sidebar(
                                 &self.state,
+                                &self.skills,
                                 connections_summary.as_deref(),
                                 &self.history_search_input,
                                 &self.rename_thread_input,
-                                false,
+                                SidebarChrome::from_flags(false, self.short_window),
                                 cx,
                             ))
                         }),
