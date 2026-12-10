@@ -18,7 +18,8 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 - **Read every conversation message aloud.** Code prompts and replies now show a
   small play icon beside the message; long replies show one at each end so it
   stays easy to find. Choosing it opens Voice setup on first use
-  or reads that message locally when Voice is ready. Playback controls stay compact.
+  or reads that message locally when Voice is ready. Code replies get the play
+  icon when they finish writing. Playback controls stay compact.
 
 ## [0.11.0] — 2026-12-09
 

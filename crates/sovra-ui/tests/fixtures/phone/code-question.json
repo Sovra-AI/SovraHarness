@@ -1045,12 +1045,22 @@
       }
     },
     {
+      "target": "eda6eb50c362a0f5",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 798.5,
+        "width": 103.0,
+        "height": 18.0
+      }
+    },
+    {
       "target": "c55368a9ecec299c",
       "label": "Sovra",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 8.0,
+        "x": 1220.0,
         "y": 798.5,
         "width": 52.0,
         "height": 18.0
@@ -1066,6 +1076,18 @@
         "y": -2839.0,
         "width": 328.0,
         "height": 39.0
+      }
+    },
+    {
+      "target": "dc3d06b6f8d1ea2e",
+      "label": "Read this message aloud",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 904.0,
+        "y": -2837.5,
+        "width": 20.0,
+        "height": 36.0
       }
     },
     {
@@ -1275,7 +1297,7 @@
     },
     {
       "target": "b2030d2f77357888",
-      "label": "0s",
+      "label": "1s",
       "role": "Timer",
       "visible": false,
       "bounds": {
@@ -1309,11 +1331,11 @@
       }
     }
   ],
-  "total": 115,
+  "total": 117,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
-  "revision": "9b032f1b62f74c96",
-  "view": "5bbf58b19fcc16b8"
+  "revision": "80646f052952a48b",
+  "view": "bd7dff13f3589643"
 }

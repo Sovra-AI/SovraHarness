@@ -165,12 +165,14 @@ impl CodeView {
                         );
                     }
                     if !text.trim().is_empty() {
-                        reply = reply.child(self.message_play_button(
-                            index,
-                            text,
-                            "code-play-message",
-                            cx,
-                        ));
+                        if !running {
+                            reply = reply.child(self.message_play_button(
+                                index,
+                                text,
+                                "code-play-message",
+                                cx,
+                            ));
+                        }
                         reply = reply.child(
                             div()
                                 .id(("code-reply-text", index))
@@ -214,7 +216,7 @@ impl CodeView {
                                     }
                                 })),
                         );
-                        if text.len() >= 800 {
+                        if !running && text.len() >= 800 {
                             reply = reply.child(self.message_play_button(
                                 index,
                                 text,

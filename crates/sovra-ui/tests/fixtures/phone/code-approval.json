@@ -974,12 +974,22 @@
       }
     },
     {
+      "target": "eda6eb50c362a0f5",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 798.5,
+        "width": 103.0,
+        "height": 18.0
+      }
+    },
+    {
       "target": "c55368a9ecec299c",
       "label": "Sovra",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 8.0,
+        "x": 1220.0,
         "y": 798.5,
         "width": 52.0,
         "height": 18.0
@@ -995,6 +1005,18 @@
         "y": -1328.0,
         "width": 328.0,
         "height": 39.0
+      }
+    },
+    {
+      "target": "dc3d06b6f8d1ea2e",
+      "label": "Read this message aloud",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 904.0,
+        "y": -1326.5,
+        "width": 20.0,
+        "height": 36.0
       }
     },
     {
@@ -1275,11 +1297,11 @@
       }
     }
   ],
-  "total": 112,
+  "total": 114,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
-  "revision": "ebc11a953400ba1e",
-  "view": "2cfd60470e4dbe2a"
+  "revision": "afe374c0abf815b5",
+  "view": "da21fbf434e6187f"
 }

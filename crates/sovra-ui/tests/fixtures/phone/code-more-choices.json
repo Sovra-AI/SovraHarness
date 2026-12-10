@@ -5,9 +5,9 @@
       "visible": true,
       "bounds": {
         "x": 889.0,
-        "y": -2438.5,
+        "y": -2545.5,
         "width": 367.0,
-        "height": 3556.0
+        "height": 3753.0
       }
     },
     {
@@ -17,7 +17,7 @@
       "visible": true,
       "bounds": {
         "x": 889.0,
-        "y": -456.5,
+        "y": -410.5,
         "width": 367.0,
         "height": 1107.0
       }
@@ -790,28 +790,6 @@
       }
     },
     {
-      "target": "8389cbc72cb48772",
-      "visible": true,
-      "bounds": {
-        "x": 914.0,
-        "y": 415.5,
-        "width": 317.0,
-        "height": 32.0
-      }
-    },
-    {
-      "target": "478f816d084129e9",
-      "label": "Search...",
-      "role": "TextInput",
-      "visible": true,
-      "bounds": {
-        "x": 934.0,
-        "y": 415.5,
-        "width": 297.0,
-        "height": 32.0
-      }
-    },
-    {
       "target": "b30b124db0cf7ca5",
       "label": "Training",
       "role": "Button",
@@ -832,6 +810,28 @@
         "y": 420.5,
         "width": 333.0,
         "height": 56.0
+      }
+    },
+    {
+      "target": "8389cbc72cb48772",
+      "visible": true,
+      "bounds": {
+        "x": 914.0,
+        "y": 420.5,
+        "width": 317.0,
+        "height": 32.0
+      }
+    },
+    {
+      "target": "478f816d084129e9",
+      "label": "Search...",
+      "role": "TextInput",
+      "visible": true,
+      "bounds": {
+        "x": 934.0,
+        "y": 420.5,
+        "width": 297.0,
+        "height": 32.0
       }
     },
     {
@@ -1113,12 +1113,22 @@
       }
     },
     {
+      "target": "eda6eb50c362a0f5",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 798.5,
+        "width": 103.0,
+        "height": 18.0
+      }
+    },
+    {
       "target": "c55368a9ecec299c",
       "label": "Sovra",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 8.0,
+        "x": 1220.0,
         "y": 798.5,
         "width": 52.0,
         "height": 18.0
@@ -1130,10 +1140,22 @@
       "role": "Comment",
       "visible": false,
       "bounds": {
-        "x": 928.0,
-        "y": -2438.5,
-        "width": 328.0,
-        "height": 39.0
+        "x": 941.0,
+        "y": -2545.5,
+        "width": 315.0,
+        "height": 60.0
+      }
+    },
+    {
+      "target": "dc3d06b6f8d1ea2e",
+      "label": "Read this message aloud",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 889.0,
+        "y": -2533.5,
+        "width": 20.0,
+        "height": 36.0
       }
     },
     {
@@ -1142,9 +1164,21 @@
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 900.0,
-        "y": -2437.0,
+        "x": 913.0,
+        "y": -2533.5,
         "width": 24.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "111ac9b02f32a75a",
+      "label": "Read this message aloud",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 889.0,
+        "y": -2469.5,
+        "width": 20.0,
         "height": 36.0
       }
     },
@@ -1155,7 +1189,7 @@
       "visible": false,
       "bounds": {
         "x": 889.0,
-        "y": -2383.5,
+        "y": -2425.5,
         "width": 367.0,
         "height": 1763.0
       }
@@ -1167,8 +1201,20 @@
       "visible": false,
       "bounds": {
         "x": 889.0,
-        "y": -612.5,
+        "y": -654.5,
         "width": 367.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0f9663e55a731fbe",
+      "label": "Read this message aloud",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 889.0,
+        "y": -610.5,
+        "width": 20.0,
         "height": 36.0
       }
     },
@@ -1180,7 +1226,7 @@
       "expanded": false,
       "bounds": {
         "x": 906.0,
-        "y": -551.5,
+        "y": -549.5,
         "width": 333.0,
         "height": 18.0
       }
@@ -1191,7 +1237,7 @@
       "visible": false,
       "bounds": {
         "x": 1166.0,
-        "y": -551.5,
+        "y": -549.5,
         "width": 51.0,
         "height": 18.0
       }
@@ -1204,7 +1250,7 @@
       "expanded": false,
       "bounds": {
         "x": 906.0,
-        "y": -499.5,
+        "y": -497.5,
         "width": 333.0,
         "height": 18.0
       }
@@ -1215,9 +1261,21 @@
       "visible": false,
       "bounds": {
         "x": 1173.0,
-        "y": -499.5,
+        "y": -497.5,
         "width": 44.0,
         "height": 18.0
+      }
+    },
+    {
+      "target": "04ea9c90276f984d",
+      "label": "Read this message aloud",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 889.0,
+        "y": -454.5,
+        "width": 20.0,
+        "height": 36.0
       }
     },
     {
@@ -1417,34 +1475,21 @@
       "visible": false,
       "bounds": {
         "x": 889.0,
-        "y": 658.5,
+        "y": 704.5,
         "width": 367.0,
         "height": 36.0
       }
     },
     {
-      "target": "a9193dd9bbd06c83",
-      "label": "Edit src/app.js · Done",
-      "role": "ListItem",
-      "visible": false,
-      "expanded": true,
-      "bounds": {
-        "x": 906.0,
-        "y": 719.5,
-        "width": 333.0,
-        "height": 18.0
-      }
-    },
-    {
-      "target": "878215ce80f6ef5d",
-      "label": "Changes to src/app.js\n− const title = 'Hello';\n+ const title = 'Garden club';\n  export function greet() {\n−   return title;\n+   return `Welcome to ${title}`;\n  }",
-      "role": "Figure",
+      "target": "3db89d49553ebf41",
+      "label": "Read this message aloud",
+      "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 906.0,
-        "y": 745.5,
-        "width": 333.0,
-        "height": 125.0
+        "x": 889.0,
+        "y": 748.5,
+        "width": 20.0,
+        "height": 36.0
       }
     },
     {
@@ -1460,13 +1505,38 @@
       }
     },
     {
+      "target": "a9193dd9bbd06c83",
+      "label": "Edit src/app.js · Done",
+      "role": "ListItem",
+      "visible": false,
+      "expanded": true,
+      "bounds": {
+        "x": 906.0,
+        "y": 809.5,
+        "width": 333.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "878215ce80f6ef5d",
+      "label": "Changes to src/app.js\n− const title = 'Hello';\n+ const title = 'Garden club';\n  export function greet() {\n−   return title;\n+   return `Welcome to ${title}`;\n  }",
+      "role": "Figure",
+      "visible": false,
+      "bounds": {
+        "x": 906.0,
+        "y": 835.5,
+        "width": 333.0,
+        "height": 125.0
+      }
+    },
+    {
       "target": "7c2004d04e6ceafb",
       "label": "Ask: Sign-ups · Done",
       "role": "ListItem",
       "visible": false,
       "bounds": {
         "x": 906.0,
-        "y": 904.5,
+        "y": 994.5,
         "width": 333.0,
         "height": 18.0
       }
@@ -1478,7 +1548,7 @@
       "visible": false,
       "bounds": {
         "x": 889.0,
-        "y": 947.5,
+        "y": 1037.5,
         "width": 367.0,
         "height": 18.0
       }
@@ -1490,7 +1560,7 @@
       "visible": false,
       "bounds": {
         "x": 889.0,
-        "y": 981.5,
+        "y": 1071.5,
         "width": 367.0,
         "height": 102.0
       }
@@ -1502,7 +1572,7 @@
       "visible": false,
       "bounds": {
         "x": 906.0,
-        "y": 1012.5,
+        "y": 1102.5,
         "width": 333.0,
         "height": 18.0
       }
@@ -1514,7 +1584,7 @@
       "visible": false,
       "bounds": {
         "x": 906.0,
-        "y": 1034.5,
+        "y": 1124.5,
         "width": 333.0,
         "height": 18.0
       }
@@ -1526,7 +1596,7 @@
       "visible": false,
       "bounds": {
         "x": 906.0,
-        "y": 1056.5,
+        "y": 1146.5,
         "width": 333.0,
         "height": 18.0
       }
@@ -1538,17 +1608,17 @@
       "visible": false,
       "bounds": {
         "x": 889.0,
-        "y": 1099.5,
+        "y": 1189.5,
         "width": 367.0,
         "height": 18.0
       }
     }
   ],
-  "total": 136,
+  "total": 142,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
-  "revision": "8c7fcc5f36e8e680",
-  "view": "663980b2e6151c71"
+  "revision": "8a4129eeab90d00e",
+  "view": "809d666e179be511"
 }
