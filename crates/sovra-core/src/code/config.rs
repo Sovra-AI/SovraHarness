@@ -3,6 +3,7 @@
 //! `{env:NAME}` / `{file:path}` values; everything else is decided here.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -110,7 +111,7 @@ impl SuggestedService {
                 if !environment.is_empty() {
                     let names: Vec<&str> =
                         environment.iter().map(|(key, _)| key.as_str()).collect();
-                    text.push_str(&format!(" with {}", names.join(", ")));
+                    let _ = write!(text, " with {}", names.join(", "));
                 }
                 text
             }
