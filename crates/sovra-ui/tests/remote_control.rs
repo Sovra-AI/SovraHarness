@@ -244,8 +244,9 @@ fn remote_control_skill_starts_without_a_model(cx: &mut TestAppContext) {
 }
 
 /// A phone lists this computer's chats from its records, not the window, so it has to be
-/// told which one the window shows: that is where its typing goes. The shell reports the
-/// conversation on screen once, then again only when the person switches.
+/// told which one the window shows: that is where its typing goes. While phone control is
+/// on, the shell reports the conversation on screen once, then again only when the person
+/// switches; while it is off nothing is sent.
 #[gpui_kit::test]
 fn the_window_tells_a_phone_which_conversation_it_shows(cx: &mut TestAppContext) {
     let (client, commands, events) = Client::loopback();
@@ -266,8 +267,20 @@ fn the_window_tells_a_phone_which_conversation_it_shows(cx: &mut TestAppContext)
             .collect::<Vec<_>>()
     };
     cx.run_until_parked();
-    let first = shown();
-    assert_eq!(first.len(), 1, "the first conversation is reported once");
+    assert!(
+        shown().is_empty(),
+        "nothing is sent while phone control is off"
+    );
+    deliver(cx, &events, RemoteEvent::State(active()));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert_eq!(
+        shown().len(),
+        1,
+        "turning phone control on reports the conversation on screen"
+    );
 
     let mut saved = sovra_core::ChatThread::new("saved-chat", sovra_core::Timestamp(1));
     saved.messages = vec![sovra_core::ChatMessage::user("u1", "Plan my week", "")];

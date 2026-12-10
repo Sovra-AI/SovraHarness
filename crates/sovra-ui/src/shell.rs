@@ -2142,8 +2142,14 @@ impl Shell {
     /// Tells the runtime which conversation is on screen whenever that changes, by any
     /// path (new chat, history, delete, restore), so a paired phone's chat list names
     /// the one its typing goes into. Checked each render instead of at every switch so
-    /// no new switching path can forget it.
+    /// no new switching path can forget it. Only while phone control is on: no phone
+    /// reads it otherwise, and turning control on announces the current one before any
+    /// phone can pair.
     fn announce_open_chat(&mut self, cx: &mut Context<Self>) {
+        if self.state.remote_control.generation.is_none() {
+            self.announced_open_chat = None;
+            return;
+        }
         if self.announced_open_chat.as_deref() == Some(self.state.session_id.as_str()) {
             return;
         }
