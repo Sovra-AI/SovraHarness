@@ -150,6 +150,9 @@ impl CodeView {
                     .into_any_element(),
                 CodeEntry::Reply { text, thinking } => {
                     let mut reply = v_flex().w_full().min_w_0().gap(t.space.small);
+                    // Only the last reply can still receive streamed text. Earlier
+                    // replies stay readable while the next part of a turn runs.
+                    let reply_finished = !running || index + 1 < entries.len();
                     if self.show_thinking && !thinking.trim().is_empty() {
                         reply = reply.child(
                             div()
@@ -165,7 +168,7 @@ impl CodeView {
                         );
                     }
                     if !text.trim().is_empty() {
-                        if !running {
+                        if reply_finished {
                             reply = reply.child(self.message_play_button(
                                 index,
                                 text,
@@ -216,7 +219,7 @@ impl CodeView {
                                     }
                                 })),
                         );
-                        if !running && text.len() >= 800 {
+                        if reply_finished && text.len() >= 800 {
                             reply = reply.child(self.message_play_button(
                                 index,
                                 text,

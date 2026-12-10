@@ -196,6 +196,71 @@ fn code_reply_play_survives_shell_refresh_and_reads_the_reply(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn earlier_code_replies_keep_their_play_button_while_a_new_reply_streams(cx: &mut TestAppContext) {
+    let (client, _commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(0, window, cx);
+            shell.select_tab(NavTab::Code, cx);
+            shell
+        });
+        Root::new(shell, window, cx)
+    });
+    let session_id = "voice-code-stream";
+    let session = CodeSessionSummary {
+        id: session_id.into(),
+        title: "Voice example".into(),
+        folder: "/projects/voice-example".into(),
+        mode: PermissionMode::Manual,
+        model: None,
+        draft: String::new(),
+        archived: false,
+        device: None,
+        language: None,
+        worktree_root: None,
+        thinking: ThinkingLevel::default(),
+        engine: None,
+    };
+    for event in [
+        CodeEvent::Loaded {
+            sessions: vec![session.clone()],
+            sandboxed: false,
+        },
+        CodeEvent::Opened(session),
+        CodeEvent::ConversationRestored {
+            session_id: session_id.into(),
+            transcript: CodeTranscript {
+                entries: vec![
+                    CodeEntry::Reply {
+                        text: "The first answer is ready.".into(),
+                        thinking: String::new(),
+                    },
+                    CodeEntry::Prompt("One more change".into()),
+                    CodeEntry::Reply {
+                        text: "I am writing the next answer".into(),
+                        thinking: String::new(),
+                    },
+                ],
+                running: true,
+                ..CodeTranscript::default()
+            },
+        },
+    ] {
+        events.send_blocking(Event::Code(event)).unwrap();
+    }
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find(("code-play-message", 0usize)).visible());
+        assert!(window.try_find(("code-play-message", 2usize)).is_none());
+    })
+    .unwrap();
+    cx.update_window(window.into(), |_, window, _| window.remove_window())
+        .unwrap();
+}
+
+#[gpui_kit::test]
 fn voice_setup_preserves_draft_and_fits_small_wide_and_large_text(cx: &mut TestAppContext) {
     for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
         for mode in [ThemeMode::Dark, ThemeMode::Light] {

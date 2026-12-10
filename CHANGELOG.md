@@ -19,7 +19,8 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   small play icon beside the message; long replies show one at each end so it
   stays easy to find. Choosing it opens Voice setup on first use
   or reads that message locally when Voice is ready. Code replies get the play
-  icon when they finish writing. Playback controls stay compact.
+  icon when they finish writing; older replies keep their icon while the next
+  reply is being written. Playback controls stay compact.
 
 - **Finished git checkouts can be cleared on purpose.** Ask to clean up
   branches or checkouts, and the finished ones go: a merged pull request, or
