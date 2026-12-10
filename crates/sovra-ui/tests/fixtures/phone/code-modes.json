@@ -5,9 +5,9 @@
       "visible": true,
       "bounds": {
         "x": 889.0,
-        "y": -2792.0,
+        "y": -2813.0,
         "width": 367.0,
-        "height": 3556.0
+        "height": 3577.0
       }
     },
     {
@@ -145,6 +145,19 @@
         "x": 592.0,
         "y": 42.0,
         "width": 125.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "8348c60b9e4275ef",
+      "label": "Review changes: every file that differs from the last commit",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 977.0,
+        "y": 42.0,
+        "width": 107.0,
         "height": 36.0
       }
     },
@@ -910,7 +923,7 @@
       }
     },
     {
-      "target": "f479e670bb9f0c80",
+      "target": "5ad1ddfb23815058",
       "label": "Describe your next code change",
       "role": "MultilineTextInput",
       "visible": true,
@@ -922,7 +935,7 @@
       }
     },
     {
-      "target": "2949cefa4b49e341",
+      "target": "aedb37829cbb118f",
       "visible": true,
       "bounds": {
         "x": 898.0,
@@ -954,12 +967,24 @@
       }
     },
     {
+      "target": "be345616cae4683e",
+      "label": "Attach pictures or files",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 898.0,
+        "y": 733.0,
+        "width": 24.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "5e9a8337be502126",
       "label": "Ask first. Choose how much the helper asks before it acts",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 898.0,
+        "x": 926.0,
         "y": 733.0,
         "width": 126.0,
         "height": 36.0
@@ -971,9 +996,9 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 1028.0,
+        "x": 1056.0,
         "y": 733.0,
-        "width": 95.0,
+        "width": 67.0,
         "height": 36.0
       }
     },
@@ -1015,12 +1040,22 @@
       }
     },
     {
+      "target": "eda6eb50c362a0f5",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 798.5,
+        "width": 103.0,
+        "height": 18.0
+      }
+    },
+    {
       "target": "c55368a9ecec299c",
       "label": "Sovra",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 8.0,
+        "x": 1220.0,
         "y": 798.5,
         "width": 52.0,
         "height": 18.0
@@ -1032,10 +1067,22 @@
       "role": "Comment",
       "visible": false,
       "bounds": {
-        "x": 928.0,
-        "y": -2792.0,
-        "width": 328.0,
-        "height": 39.0
+        "x": 945.0,
+        "y": -2813.0,
+        "width": 311.0,
+        "height": 60.0
+      }
+    },
+    {
+      "target": "09722dc61be9a791",
+      "label": "Start a new session from before this request",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 889.0,
+        "y": -2801.0,
+        "width": 24.0,
+        "height": 36.0
       }
     },
     {
@@ -1044,8 +1091,8 @@
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 900.0,
-        "y": -2790.5,
+        "x": 917.0,
+        "y": -2801.0,
         "width": 24.0,
         "height": 36.0
       }
@@ -1328,11 +1375,11 @@
       }
     }
   ],
-  "total": 116,
+  "total": 120,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
-  "revision": "580fb635bf952fe2",
-  "view": "5d37fe7aaccde627"
+  "revision": "f8463bcb0e906c6d",
+  "view": "f28fed1e66949def"
 }

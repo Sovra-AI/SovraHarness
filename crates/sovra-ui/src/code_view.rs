@@ -2,10 +2,12 @@
 //! call and change, approval cards, and a composer with durable drafts. Domain state
 //! belongs to the shell; this view only renders it and sends commands.
 
+mod attach;
 mod files;
 mod git;
 mod goal;
 mod inbox;
+mod review;
 mod transcript;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -175,6 +177,8 @@ struct Snapshot {
     engines_found: Option<Vec<String>>,
     /// The active project's helper's own choices.
     engine_options: Vec<EngineOption>,
+    /// The agents the active project offers, the default first.
+    agents: Vec<sovra_core::code::agent_registry::AgentSummary>,
 }
 
 /// What a narrow pane shows while a file is open: the file, the board's pins or the
@@ -252,6 +256,8 @@ enum Strip {
     More,
     /// Where the project runs: a board or computer over SSH, or this computer.
     Connect,
+    /// Every change against the last commit or a branch, file by file.
+    Review,
 }
 
 impl Strip {
@@ -317,6 +323,10 @@ pub(crate) struct CodeView {
     /// The text box open under a waiting card, and what it answers.
     reply_box: Option<transcript::ReplyBox>,
     reply: Entity<InputState>,
+    /// What the Review strip compares with; empty for the last commit.
+    review_base: Entity<InputState>,
+    /// Files marked reviewed, by session and path, for this run of Sovra.
+    reviewed: BTreeSet<(String, String)>,
     /// Options picked on question cards that are answered together, by call and question.
     picks: BTreeMap<(String, usize), BTreeSet<usize>>,
     /// Typed answers kept on such cards until they are sent, by call and question.
@@ -367,6 +377,8 @@ pub(crate) struct CodeView {
     language: Entity<Selector>,
     /// How much the helper thinks in this project.
     thinking: Entity<Selector>,
+    /// The agent the helper runs as in this project (`OpenCode`'s agent picker).
+    agent: Entity<Selector>,
     /// Who does the coding in this project: Sovra's own helper or another one.
     helper: Entity<Selector>,
     /// The chosen helper's own choices (its model, how hard it thinks) as it offers
@@ -410,8 +422,11 @@ impl CodeView {
         });
         let language = selector(Vec::new(), window, cx);
         let thinking = selector(Vec::new(), window, cx);
+        let agent = selector(Vec::new(), window, cx);
         let reply =
             cx.new(|cx| InputState::new(window, cx).placeholder("Type here and press Enter"));
+        let review_base =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Last commit, or a branch name"));
         let helper = selector(Vec::new(), window, cx);
         let engine_choices = [
             selector(Vec::new(), window, cx),
@@ -448,6 +463,23 @@ impl CodeView {
             cx.subscribe(&engine_choices[1], |view, _, event, cx| {
                 if let SelectEvent::Confirm(Some(value)) = event {
                     view.set_engine_option(1, value.clone(), cx);
+                }
+            }),
+            cx.subscribe(&agent, |view, _, event, cx| {
+                let SelectEvent::Confirm(Some(value)) = event else {
+                    return;
+                };
+                if let Some(session) = view.active(cx) {
+                    let agent = (value != DEFAULT_AGENT).then(|| value.clone());
+                    if agent != session.agent {
+                        view.send(
+                            CodeCommand::SetAgent {
+                                session_id: session.id,
+                                agent,
+                            },
+                            cx,
+                        );
+                    }
                 }
             }),
             cx.subscribe(&thinking, |view, _, event, cx| {
@@ -633,6 +665,8 @@ impl CodeView {
             expanded: BTreeSet::new(),
             reply_box: None,
             reply,
+            review_base,
+            reviewed: BTreeSet::new(),
             picks: BTreeMap::new(),
             typed: BTreeMap::new(),
             show_thinking: false,
@@ -658,6 +692,7 @@ impl CodeView {
             folder_path,
             language,
             thinking,
+            agent,
             helper,
             engine_choices,
             engine_options: Vec::new(),
@@ -719,6 +754,11 @@ impl CodeView {
             engine_options: active
                 .as_ref()
                 .and_then(|s| state.engine_options.get(&s.id))
+                .cloned()
+                .unwrap_or_default(),
+            agents: active
+                .as_ref()
+                .and_then(|s| state.agents.get(&s.id))
                 .cloned()
                 .unwrap_or_default(),
             active,
@@ -1057,6 +1097,11 @@ impl CodeView {
             | CodeEvent::LanguageChanged { .. }
             | CodeEvent::ThinkingChanged { .. }
             | CodeEvent::EngineChanged { .. }
+            | CodeEvent::AgentChanged { .. }
+            | CodeEvent::AgentsListed { .. }
+            | CodeEvent::RedoAvailable { .. }
+            | CodeEvent::Redone { .. }
+            | CodeEvent::Attached { .. }
             | CodeEvent::EngineOptions { .. }
             | CodeEvent::EnginesFound { .. }
             | CodeEvent::DeviceChanged { .. } => self.refresh.selection = true,
@@ -1067,6 +1112,7 @@ impl CodeView {
             | CodeEvent::FileFailed { .. }
             | CodeEvent::Git { .. }
             | CodeEvent::GitFailed { .. }
+            | CodeEvent::Reviewed { .. }
             | CodeEvent::ApprovalSaved { .. }
             | CodeEvent::ApprovalsCleared { .. }
             | CodeEvent::SlashCommandsLoaded { .. }
@@ -1495,7 +1541,12 @@ impl CodeView {
         let id = session_id.to_owned();
         let needs_idle = matches!(
             builtin,
-            Builtin::Init(_) | Builtin::Review(_) | Builtin::Undo | Builtin::Compact
+            Builtin::Init(_)
+                | Builtin::Review(_)
+                | Builtin::Undo
+                | Builtin::Redo
+                | Builtin::Fork
+                | Builtin::Compact
         );
         if needs_idle && self.is_running(session_id, cx) {
             self.notice =
@@ -1521,6 +1572,26 @@ impl CodeView {
                 cx,
             ),
             Builtin::Undo => self.dispatch(CodeCommand::Undo { session_id: id }, cx),
+            Builtin::Redo => self.dispatch(CodeCommand::Redo { session_id: id }, cx),
+            Builtin::Fork => {
+                self.dispatch(
+                    CodeCommand::Fork {
+                        session_id: id,
+                        entry: None,
+                    },
+                    cx,
+                );
+                self.info = Some("Copying this conversation into a new session…".into());
+            }
+            Builtin::Import(path) => {
+                self.dispatch(
+                    CodeCommand::Import {
+                        session_id: id,
+                        path,
+                    },
+                    cx,
+                );
+            }
             Builtin::Compact => self.dispatch(CodeCommand::Compact { session_id: id }, cx),
             Builtin::New => {
                 self.page = Page::Start;
@@ -1540,7 +1611,11 @@ impl CodeView {
                 self.panels.strip = Strip::More;
                 self.panels.rename = true;
             }
-            Builtin::Models | Builtin::Agents => self.panels.strip = Strip::More,
+            Builtin::Models => self.panels.strip = Strip::More,
+            Builtin::Agents => {
+                self.dispatch(CodeCommand::ListAgents { session_id: id }, cx);
+                self.panels.strip = Strip::More;
+            }
             Builtin::Copy => {
                 let text =
                     self.shell
@@ -1556,10 +1631,15 @@ impl CodeView {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
                 self.info = Some("Copied the conversation.".into());
             }
-            Builtin::Export => {
+            Builtin::Export { json: false } => {
                 self.dispatch(CodeCommand::ExportConversation { session_id: id }, cx);
                 self.info =
                     Some("Saving the conversation as a Markdown file in the project…".into());
+            }
+            Builtin::Export { json: true } => {
+                self.dispatch(CodeCommand::ExportJson { session_id: id }, cx);
+                self.info =
+                    Some("Saving the conversation as a file /import can open again…".into());
             }
             Builtin::Help => self.info = Some(builtin::help_text()),
             Builtin::Usage => {
@@ -1946,6 +2026,11 @@ impl CodeView {
         self.thinking.update(cx, |select, cx| {
             select.set_items(SearchableVec::new(levels), window, cx);
             select.set_selected_value(&session_thinking, window, cx);
+        });
+        let (agents, chosen_agent) = agent_choices(snapshot);
+        self.agent.update(cx, |select, cx| {
+            select.set_items(SearchableVec::new(agents), window, cx);
+            select.set_selected_value(&chosen_agent, window, cx);
         });
         self.model.update(cx, |select, cx| {
             select.set_items(SearchableVec::new(choices), window, cx);
@@ -2350,6 +2435,7 @@ impl CodeView {
         // nothing.
         let strip = match self.panels.strip {
             Strip::Connect => Some(self.connect_panel(cx)),
+            Strip::Review => Some(self.review_strip(&session, cx)),
             Strip::More => Some(self.more_strip(&session, snapshot, cx)),
             Strip::None => None,
         };
@@ -2596,6 +2682,19 @@ impl CodeView {
                                 }
                             })),
                     )
+                    .child({
+                        let id = id.clone();
+                        design::button("code-more-review", "Review changes", cx)
+                            .ghost()
+                            .icon(IconName::Eye)
+                            .accessibility_label(
+                                "Review changes: every file that differs from the last commit",
+                            )
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.open_review(&id, window, cx);
+                                cx.notify();
+                            }))
+                    })
                     .child(
                         design::button("code-archive", "Archive", cx)
                             .ghost()
@@ -2711,6 +2810,20 @@ impl CodeView {
                         .accessibility_label(readout::setting_label(
                             readout::SETTING_THINKING,
                             sovra_core::code::code_thinking_label(session.thinking),
+                        ))
+                        .disabled(self.pending.is_some())
+                        .size_full(),
+                    cx,
+                ))
+                .child(labelled(
+                    "code-agent-field",
+                    "Agent",
+                    Select::new(&self.agent)
+                        .cursor_pointer()
+                        .id("code-agent")
+                        .accessibility_label(format!(
+                            "Agent: {}",
+                            agent_name(snapshot, session.agent.as_deref())
                         ))
                         .disabled(self.pending.is_some())
                         .size_full(),
@@ -2941,6 +3054,11 @@ impl CodeView {
         let saved = text == session.draft;
         let running = transcript.is_some_and(|t| t.running);
         let undoable = transcript.is_some_and(|t| t.undoable) && !running;
+        let redoable = !running
+            && self
+                .shell
+                .upgrade()
+                .is_some_and(|shell| shell.read(cx).state.code.redo.contains(&session.id));
         // Typing `/` lists the project's commands and the Skills page's skills; one
         // click puts the name in the box.
         let slash_menu = (text.trim_start().starts_with('/')
@@ -3123,7 +3241,11 @@ impl CodeView {
                     .find(|choice| &choice.key == key)
                     .is_none_or(|choice| choice.thinks)
             });
-            sovra_core::code::code_setup_label(&model_name, session.thinking, thinks)
+            let setup = sovra_core::code::code_setup_label(&model_name, session.thinking, thinks);
+            match session.agent.as_deref() {
+                Some(agent) => format!("{} · {setup}", agent_name(snapshot, Some(agent))),
+                None => setup,
+            }
         };
         let setup = design::button("code-setup-chip", "", cx)
             .ghost()
@@ -3182,6 +3304,43 @@ impl CodeView {
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.dispatch(
                         CodeCommand::Undo {
+                            session_id: id.clone(),
+                        },
+                        cx,
+                    );
+                }))
+        });
+        let attached_items: Vec<sovra_core::code::attach::AttachedItem> = self
+            .shell
+            .upgrade()
+            .and_then(|shell| shell.read(cx).state.code.attached.get(&session.id).cloned())
+            .unwrap_or_default();
+        let attached_count = attached_items.len();
+        let attach_button = {
+            let id = session.id.clone();
+            design::button("code-attach", "", cx)
+                .ghost()
+                .small()
+                .flex_shrink_0()
+                .icon(IconName::Plus)
+                .accessibility_label("Attach pictures or files")
+                .tooltip("Attach pictures or files to your next request. You can also paste a picture into the box.")
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.choose_attachments(&id, window, cx);
+                }))
+        };
+        let redo = redoable.then(|| {
+            let id = session.id.clone();
+            design::button("code-redo", "Redo", cx)
+                .ghost()
+                .small()
+                .flex_shrink_0()
+                .icon(IconName::Redo2)
+                .accessibility_label("Redo: bring back what Go back took away")
+                .tooltip("Puts the files and the conversation back as they were before you went back. Sending a new request clears this.")
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.dispatch(
+                        CodeCommand::Redo {
                             session_id: id.clone(),
                         },
                         cx,
@@ -3275,6 +3434,28 @@ impl CodeView {
                     }))
                     .child(
                         Textarea::new(&draft)
+                            .on_paste({
+                                let view = cx.entity().downgrade();
+                                let (session_id, already) = (session.id.clone(), attached_count);
+                                move |item, _, cx| {
+                                    let found = attach::pasted(item, already);
+                                    if found.is_empty() {
+                                        return false;
+                                    }
+                                    view.update(cx, |view, cx| {
+                                        for attachment in found {
+                                            view.dispatch(
+                                                CodeCommand::Attach {
+                                                    session_id: session_id.clone(),
+                                                    attachment,
+                                                },
+                                                cx,
+                                            );
+                                        }
+                                    })
+                                    .is_ok()
+                                }
+                            })
                             .aria_label("Describe your next code change")
                             .appearance(false)
                             .bordered(false)
@@ -3288,10 +3469,12 @@ impl CodeView {
                     .flex_wrap()
                     .items_center()
                     .gap(t.space.compact)
+                    .child(attach_button)
                     .child(mode_chip)
                     .child(setup)
                     .child(status)
                     .children(undo)
+                    .children(redo)
                     .child(div().flex_shrink_0().child(act)),
             );
         div()
@@ -3315,6 +3498,10 @@ impl CodeView {
             .children(
                 (!snapshot.inbox.is_empty())
                     .then(|| Self::inbox_panel(&session.id, &snapshot.inbox, cx)),
+            )
+            .children(
+                (!attached_items.is_empty())
+                    .then(|| Self::attached_panel(&session.id, &attached_items, cx)),
             )
             .child(
                 h_flex().w_full().min_w_0().justify_center().child(
@@ -3619,7 +3806,31 @@ impl CodeView {
                     })),
             );
         }
-        bar = bar.child(div().flex_1().min_w_0()).child(
+        let review_id = session.id.clone();
+        bar = bar.child(div().flex_1().min_w_0());
+        // A narrow bar would wrap onto a second line; Review is under More there.
+        if !compact {
+            bar = bar.child(
+            design::button("code-review", "Review", cx)
+                .ghost()
+                .icon(IconName::Eye)
+                .accessibility_label("Review changes: every file that differs from the last commit")
+                .tooltip(
+                    "Every file that differs from the last commit or a branch, with its changes",
+                )
+                .selected(self.panels.strip == Strip::Review)
+                .toggled(self.panels.strip == Strip::Review)
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    if view.panels.strip == Strip::Review {
+                        view.panels.strip = Strip::None;
+                    } else {
+                        view.open_review(&review_id, window, cx);
+                    }
+                    cx.notify();
+                })),
+            );
+        }
+        bar = bar.child(
             design::button("code-more", if compact { "" } else { "More" }, cx)
                 .ghost()
                 .icon(IconName::Settings)
@@ -3968,6 +4179,52 @@ fn clock(secs: u64) -> String {
 enum SlashTarget {
     Command { name: String, arguments: String },
     Skill { name: String, rest: String },
+}
+
+/// The Agent picker's value for "the project's default agent".
+const DEFAULT_AGENT: &str = "default";
+
+/// The Agent picker's choices and the one selected. The project's default comes
+/// first, named after the agent it stands for; an agent the project no longer
+/// offers stays visible as unavailable so the setting is never hidden.
+fn agent_choices(snapshot: &Snapshot) -> (Vec<Choice>, String) {
+    let default_name = snapshot
+        .agents
+        .first()
+        .map_or("Build", |agent| agent.name.as_str());
+    let mut choices = vec![Choice::new(
+        DEFAULT_AGENT,
+        &format!("Project default · {default_name}"),
+    )];
+    choices.extend(snapshot.agents.iter().map(|agent| {
+        if agent.description.is_empty() {
+            Choice::new(&agent.id, &agent.name)
+        } else {
+            Choice::new(
+                &agent.id,
+                &format!("{} · {}", agent.name, agent.description),
+            )
+        }
+    }));
+    let chosen = snapshot.active.as_ref().and_then(|s| s.agent.clone());
+    if let Some(id) = &chosen
+        && !snapshot.agents.iter().any(|agent| &agent.id == id)
+    {
+        choices.push(Choice::new(id, &format!("{id} · unavailable")));
+    }
+    (choices, chosen.unwrap_or_else(|| DEFAULT_AGENT.to_owned()))
+}
+
+/// An agent's name as the picker lists it; the project default when `None`.
+fn agent_name(snapshot: &Snapshot, id: Option<&str>) -> String {
+    match id {
+        Some(id) => snapshot
+            .agents
+            .iter()
+            .find(|agent| agent.id == id)
+            .map_or_else(|| id.to_owned(), |agent| agent.name.clone()),
+        None => "Project default".to_owned(),
+    }
 }
 
 /// A picker value back into a thinking level.

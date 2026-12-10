@@ -7,6 +7,7 @@ fn session(id: &str, mode: PermissionMode) -> CodeSessionSummary {
     CodeSessionSummary {
         thinking: crate::ai_tiers::ThinkingLevel::default(),
         engine: None,
+        agent: None,
         id: id.to_owned(),
         title: format!("Session {id}"),
         folder: format!("/work/{id}"),
