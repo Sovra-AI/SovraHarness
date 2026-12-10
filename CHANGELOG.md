@@ -15,9 +15,8 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
-- **Security: SSH signing library updated.** `p521` moves to 0.14.1 (and `ecdsa` to
-  0.17.1) for RUSTSEC-2026-0662, which could leak a P-521 key used to sign long
-  pre-hashed messages. Sovra's SSH connections (through `russh`) use the fixed version.
+- **Security:** update `p521` to 0.14.1 (and `ecdsa` to 0.17.1) to address
+  RustSec advisory RUSTSEC-2026-0662.
 
 - **A phone opens the chat you are typing into.** When a paired phone lists this
   computer's chats, it is now told which one the window is showing, so the phone can
