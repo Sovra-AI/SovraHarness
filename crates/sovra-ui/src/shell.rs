@@ -23,7 +23,7 @@ use crate::knowledge_view::render_knowledge_view;
 use crate::login::render_login_screen;
 use crate::my_ais_view::render_my_ais_view;
 use crate::schedules_view::render_schedules_view;
-use crate::sidebar::render_sidebar;
+use crate::sidebar::{SidebarChrome, render_sidebar};
 
 /// How long the UI waits to coalesce streamed tokens into one update.
 const FRAME_BUDGET: std::time::Duration = std::time::Duration::from_millis(8);
@@ -175,6 +175,9 @@ pub struct Shell {
     pub(crate) people_groups_shown: usize,
     /// Counts address-book changes, so the People list knows when to search again.
     pub(crate) people_revision: u64,
+    /// The conversation last reported to the runtime as the one on screen, so a paired
+    /// phone reads the chat its typing goes into; sent again only when it changes.
+    announced_open_chat: Option<String>,
     /// The People list's last search, reused while nothing it reads changed.
     pub(crate) people_list: std::cell::RefCell<crate::knowledge_view::PeopleListCache>,
     _people_search_events: Subscription,
@@ -1281,6 +1284,7 @@ impl Shell {
             people_shown: sovra_core::PEOPLE_PAGE,
             people_groups_shown: sovra_core::PEOPLE_PAGE,
             people_revision: 0,
+            announced_open_chat: None,
             people_list: std::cell::RefCell::default(),
             _people_search_events: people_search_events,
             people_open_review: None,
@@ -1352,10 +1356,14 @@ impl Shell {
         let connections_summary = self.models.read(cx).connection_nav_summary();
         render_sidebar(
             &self.state,
+            &self.skills,
             connections_summary.as_deref(),
             &self.history_search_input,
             &self.rename_thread_input,
-            self.history_compact || self.state.history_collapsed,
+            SidebarChrome::from_flags(
+                self.history_compact || self.state.history_collapsed,
+                self.short_window,
+            ),
             cx,
         )
         .into_any_element()
@@ -2130,6 +2138,30 @@ impl Shell {
         self.refresh(cx);
     }
 
+    /// Tells the runtime which conversation is on screen whenever that changes, by any
+    /// path (new chat, history, delete, restore), so a paired phone's chat list names
+    /// the one its typing goes into. Checked each render instead of at every switch so
+    /// no new switching path can forget it. Only while phone control is on: no phone
+    /// reads it otherwise, and turning control on announces the current one before any
+    /// phone can pair.
+    fn announce_open_chat(&mut self, cx: &mut Context<Self>) {
+        if self.state.remote_control.generation.is_none() {
+            self.announced_open_chat = None;
+            return;
+        }
+        if self.announced_open_chat.as_deref() == Some(self.state.session_id.as_str()) {
+            return;
+        }
+        let session_id = self.state.session_id.clone();
+        let _ = cx
+            .global::<RuntimeClient>()
+            .0
+            .send(Command::ConversationShown {
+                session_id: session_id.clone(),
+            });
+        self.announced_open_chat = Some(session_id);
+    }
+
     pub fn select_thread(&mut self, session_id: &str, cx: &mut Context<Self>) {
         let previous = self.state.session_id.clone();
         self.forget_pending_delete(cx);
@@ -2261,6 +2293,15 @@ impl Shell {
                 });
         }
         self.refresh(cx);
+    }
+
+    /// Move the keyboard into History search. Typed words then filter saved
+    /// chats through the field's own change event, using the stored title.
+    pub fn focus_history_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history_search_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
     }
 
     pub fn begin_rename_thread(
@@ -2715,6 +2756,7 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.continue_helper_setup(window, cx);
+        self.announce_open_chat(cx);
         if let Some(text) = self.pending_composer_text.take() {
             let end = text.len();
             self.skill_menu = crate::skill_menu::MenuState::default();
@@ -3168,10 +3210,11 @@ impl Shell {
                             };
                             overlay.child(render_sidebar(
                                 &self.state,
+                                &self.skills,
                                 connections_summary.as_deref(),
                                 &self.history_search_input,
                                 &self.rename_thread_input,
-                                false,
+                                SidebarChrome::from_flags(false, self.short_window),
                                 cx,
                             ))
                         }),
