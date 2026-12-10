@@ -323,6 +323,32 @@ async fn authenticated_phone_identity_and_multiple_bounded_exchanges() {
     phone.close().await;
 }
 
+/// A phone without a relay only knows `ip:port`, so access that restarts after
+/// sleep must come back where it was.
+#[tokio::test]
+async fn a_reopened_endpoint_keeps_its_port() {
+    let first = RemoteMesh::bind([39; 32], Reach::LocalOnly).await.unwrap();
+    let port = first.port().expect("an IPv4 socket");
+    first.close().await;
+    drop(first);
+    let again = RemoteMesh::bind_on([39; 32], Reach::LocalOnly, Some(port))
+        .await
+        .unwrap();
+    assert_eq!(again.port(), Some(port));
+    again.close().await;
+}
+
+#[tokio::test]
+async fn a_port_taken_meanwhile_does_not_stop_phone_access() {
+    let other = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    let port = other.local_addr().unwrap().port();
+    let mesh = RemoteMesh::bind_on([40; 32], Reach::LocalOnly, Some(port))
+        .await
+        .unwrap();
+    assert!(mesh.port().is_some_and(|bound| bound != port));
+    mesh.close().await;
+}
+
 #[tokio::test]
 async fn wrong_protocol_never_becomes_a_remote_connection() {
     let desktop = RemoteMesh::bind([33; 32], Reach::LocalOnly).await.unwrap();
@@ -410,7 +436,7 @@ async fn starting_with_no_relay_in_reach_stays_inside_its_allowance() {
         .collect();
     let allowance = Duration::from_millis(1500);
     let started = std::time::Instant::now();
-    let mesh = RemoteMesh::on_relays_within([71; 32], relays, allowance)
+    let mesh = RemoteMesh::on_relays_within([71; 32], relays, allowance, None)
         .await
         .unwrap();
     // Opening the endpoints comes out of the allowance; it is not added on top.
