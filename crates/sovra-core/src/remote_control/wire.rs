@@ -216,6 +216,7 @@ mod tests {
             include_str!("fixtures/pair-request.json"),
             include_str!("fixtures/inspect-request.json"),
             include_str!("fixtures/data-request.json"),
+            include_str!("fixtures/notifications-request.json"),
         ] {
             let request: RemoteRequest = serde_json::from_str(text).unwrap();
             assert_eq!(request.version, PROTOCOL_VERSION);

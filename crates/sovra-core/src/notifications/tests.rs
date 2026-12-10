@@ -1,0 +1,301 @@
+use super::*;
+use crate::schedules::{ScheduleItem, ScheduleRun};
+use crate::updates::UpdateState;
+
+const DAY: i64 = 24 * 60 * 60 * 1000;
+
+fn note(key: &str, body: &str, at: i64) -> Notification {
+    Notification::new(
+        key,
+        NotificationKind::General,
+        Priority::Normal,
+        "Title",
+        body,
+        Timestamp(at),
+    )
+}
+
+#[test]
+fn the_same_news_twice_changes_nothing() {
+    let mut inbox = Inbox::default();
+    assert_eq!(inbox.post(note("a", "one", 1), Timestamp(1)), Posted::Fresh);
+    inbox.apply(
+        &NotificationCommand::MarkRead { key: "a".into() },
+        Timestamp(2),
+    );
+    // A background check that finds the same thing again must not re-badge it.
+    assert_eq!(
+        inbox.post(note("a", "one", 5), Timestamp(5)),
+        Posted::Unchanged
+    );
+    assert_eq!(inbox.unread(), 0);
+    assert_eq!(inbox.items().len(), 1);
+}
+
+#[test]
+fn new_news_about_the_same_thing_updates_one_item_and_counts() {
+    let mut inbox = Inbox::default();
+    inbox.post(note("a", "first", 1), Timestamp(1));
+    inbox.post(note("b", "other", 2), Timestamp(2));
+    inbox.apply(&NotificationCommand::MarkAllRead, Timestamp(3));
+    assert_eq!(
+        inbox.post(note("a", "second", 4), Timestamp(4)),
+        Posted::Fresh
+    );
+    assert_eq!(inbox.items().len(), 2);
+    let first = &inbox.items()[0];
+    assert_eq!(first.key, "a");
+    assert_eq!(first.body, "second");
+    assert_eq!(first.count, 2);
+    assert!(!first.read);
+    assert_eq!(inbox.unread(), 1);
+}
+
+#[test]
+fn dismissed_words_never_return_but_new_words_do() {
+    let mut inbox = Inbox::default();
+    inbox.post(note("a", "one", 1), Timestamp(1));
+    assert!(inbox.apply(
+        &NotificationCommand::Dismiss { key: "a".into() },
+        Timestamp(2)
+    ));
+    assert_eq!(
+        inbox.post(note("a", "one", 3), Timestamp(3)),
+        Posted::Unchanged
+    );
+    assert!(inbox.items().is_empty());
+    assert_eq!(inbox.post(note("a", "two", 4), Timestamp(4)), Posted::Fresh);
+}
+
+#[test]
+fn retracting_is_not_dismissing() {
+    let mut inbox = Inbox::default();
+    inbox.post(note("a", "one", 1), Timestamp(1));
+    assert!(inbox.retract("a"));
+    assert!(!inbox.retract("a"));
+    assert_eq!(inbox.post(note("a", "one", 2), Timestamp(2)), Posted::Fresh);
+}
+
+#[test]
+fn low_priority_waits_quietly() {
+    let mut inbox = Inbox::default();
+    let mut quiet = note("q", "quiet", 1);
+    quiet.priority = Priority::Low;
+    inbox.post(quiet, Timestamp(1));
+    assert_eq!(inbox.items().len(), 1);
+    assert_eq!(inbox.unread(), 0);
+}
+
+#[test]
+fn read_items_fade_and_the_list_is_bounded() {
+    let mut inbox = Inbox::default();
+    inbox.post(note("old", "x", 0), Timestamp(0));
+    inbox.apply(&NotificationCommand::MarkAllRead, Timestamp(0));
+    inbox.post(note("unread-old", "x", 1), Timestamp(1));
+    assert!(inbox.prune(Timestamp(31 * DAY)));
+    // Unread items are kept however old: nobody has seen them yet.
+    assert_eq!(inbox.items().len(), 1);
+    assert_eq!(inbox.items()[0].key, "unread-old");
+
+    for index in 0..(MAX_KEPT + 20) {
+        inbox.post(
+            note(&format!("k{index}"), "x", 40 * DAY + index as i64),
+            Timestamp(40 * DAY),
+        );
+    }
+    assert_eq!(inbox.items().len(), MAX_KEPT);
+    assert_eq!(inbox.items()[0].key, format!("k{}", MAX_KEPT + 19));
+}
+
+#[test]
+fn clear_all_empties_and_remembers() {
+    let mut inbox = Inbox::default();
+    inbox.post(note("a", "one", 1), Timestamp(1));
+    inbox.post(note("b", "two", 2), Timestamp(2));
+    assert!(inbox.apply(&NotificationCommand::ClearAll, Timestamp(3)));
+    assert!(inbox.items().is_empty());
+    assert!(!inbox.apply(&NotificationCommand::ClearAll, Timestamp(4)));
+    assert_eq!(
+        inbox.post(note("b", "two", 5), Timestamp(5)),
+        Posted::Unchanged
+    );
+}
+
+#[test]
+fn long_words_are_cut_on_a_character() {
+    let mut inbox = Inbox::default();
+    let mut long = note(&"k".repeat(1000), &"é".repeat(2000), 1);
+    long.title = "t".repeat(500);
+    inbox.post(long, Timestamp(1));
+    let item = &inbox.items()[0];
+    assert!(item.key.len() <= MAX_KEY_BYTES);
+    assert_eq!(item.title.chars().count(), MAX_TITLE_CHARS + 1);
+    assert_eq!(item.body.chars().count(), MAX_BODY_CHARS + 1);
+}
+
+#[test]
+fn the_inbox_survives_a_save_and_load() {
+    let mut inbox = Inbox::default();
+    inbox.post(
+        note("a", "one", 1).with_action(NotificationAction::InstallUpdate {
+            version: "0.11.0".into(),
+        }),
+        Timestamp(1),
+    );
+    inbox.apply(
+        &NotificationCommand::Dismiss { key: "a".into() },
+        Timestamp(2),
+    );
+    inbox.post(note("b", "two", 3), Timestamp(3));
+    let saved = serde_json::to_string(&inbox).expect("inbox serialises");
+    let loaded: Inbox = serde_json::from_str(&saved).expect("inbox loads");
+    assert_eq!(loaded, inbox);
+}
+
+fn update(status: UpdateStatus) -> Event {
+    Event::Updates(UpdateEvent::State(UpdateState {
+        current: "0.10.0".into(),
+        status,
+        last_checked: None,
+    }))
+}
+
+#[test]
+fn a_ready_update_is_one_item_with_one_button_and_goes_once_installed() {
+    let mut deriver = Deriver::default();
+    let mut inbox = Inbox::default();
+    let ready = update(UpdateStatus::Ready {
+        version: "0.11.0".into(),
+    });
+    let derived = deriver.observe(&ready, Timestamp(10));
+    let [Derived::Post(posted)] = derived.as_slice() else {
+        panic!("one post expected, got {derived:?}");
+    };
+    assert_eq!(posted.key, UPDATE_KEY);
+    assert_eq!(posted.title, "Sovra 0.11.0 is ready");
+    assert!(alerts(posted));
+    assert_eq!(
+        posted.action.as_ref().map(NotificationAction::label),
+        Some("Restart to update")
+    );
+    assert_eq!(inbox.post(posted.clone(), Timestamp(10)), Posted::Fresh);
+    // Checks every few hours find the same version: no second item, no new alert.
+    let again = deriver.observe(&ready, Timestamp(20));
+    let [Derived::Post(again)] = again.as_slice() else {
+        panic!("one post expected, got {again:?}");
+    };
+    assert_eq!(inbox.post(again.clone(), Timestamp(20)), Posted::Unchanged);
+    assert_eq!(
+        deriver.observe(&update(UpdateStatus::Checking), Timestamp(30)),
+        Vec::new()
+    );
+    assert_eq!(
+        deriver.observe(&update(UpdateStatus::UpToDate), Timestamp(40)),
+        vec![Derived::Retract(UPDATE_KEY.into())]
+    );
+}
+
+fn schedule(id: &str, name: &str) -> ScheduleItem {
+    ScheduleItem {
+        id: id.into(),
+        name: name.into(),
+        cadence: crate::schedules::ScheduleCadence::Daily { hour: 9, minute: 0 },
+        prompt: "x".into(),
+        send: None,
+        research: None,
+        status: crate::schedules::ScheduleStatus::Active,
+        created_at: Timestamp(0),
+        next_run_at: Timestamp(0),
+        tz_offset_minutes: 0,
+        due_local: None,
+    }
+}
+
+fn run(
+    id: &str,
+    schedule_id: &str,
+    outcome: Option<RunOutcome>,
+    error: Option<&str>,
+) -> ScheduleRun {
+    ScheduleRun {
+        id: id.into(),
+        schedule_id: schedule_id.into(),
+        session_id: "s".into(),
+        started_at: Timestamp(1),
+        finished_at: outcome.map(|_| Timestamp(2)),
+        outcome,
+        error: error.map(str::to_owned),
+        attempt: 1,
+        retry_at: None,
+        pending: None,
+        planned_at: None,
+    }
+}
+
+fn snapshot(runs: Vec<ScheduleRun>) -> Event {
+    Event::Schedule(ScheduleEvent::Snapshot {
+        schedules: vec![schedule("daily", "Morning news")],
+        runs,
+        zone: crate::LocalZone::utc(),
+    })
+}
+
+#[test]
+fn schedule_runs_that_finish_while_open_are_told_once() {
+    let mut deriver = Deriver::default();
+    // What already happened before Sovra opened is not news.
+    let first = snapshot(vec![run("old", "daily", Some(RunOutcome::Failed), None)]);
+    assert!(deriver.observe(&first, Timestamp(5)).is_empty());
+
+    let running = snapshot(vec![
+        run("old", "daily", Some(RunOutcome::Failed), None),
+        run("new", "daily", None, None),
+    ]);
+    assert!(deriver.observe(&running, Timestamp(6)).is_empty());
+
+    let failed = snapshot(vec![
+        run("old", "daily", Some(RunOutcome::Failed), None),
+        run(
+            "new",
+            "daily",
+            Some(RunOutcome::Failed),
+            Some("No internet"),
+        ),
+    ]);
+    let derived = deriver.observe(&failed, Timestamp(7));
+    let [Derived::Post(posted)] = derived.as_slice() else {
+        panic!("one post expected, got {derived:?}");
+    };
+    assert_eq!(posted.title, "“Morning news” didn’t finish");
+    assert_eq!(posted.body, "No internet");
+    assert_eq!(posted.priority, Priority::High);
+    assert_eq!(posted.action, Some(NotificationAction::OpenSchedules));
+    assert!(deriver.observe(&failed, Timestamp(8)).is_empty());
+
+    let succeeded = snapshot(vec![run(
+        "next",
+        "daily",
+        Some(RunOutcome::Succeeded),
+        None,
+    )]);
+    let derived = deriver.observe(&succeeded, Timestamp(9));
+    let [Derived::Post(posted)] = derived.as_slice() else {
+        panic!("one post expected, got {derived:?}");
+    };
+    assert_eq!(posted.priority, Priority::Low);
+    assert!(!alerts(posted));
+}
+
+#[test]
+fn times_read_like_people_say_them() {
+    let minute = 60_000;
+    let at = Timestamp(0);
+    assert_eq!(when(Timestamp(30_000), at), "just now");
+    assert_eq!(when(Timestamp(5 * minute), at), "5 min ago");
+    assert_eq!(when(Timestamp(61 * minute), at), "1 hour ago");
+    assert_eq!(when(Timestamp(5 * 60 * minute), at), "5 hours ago");
+    assert_eq!(when(Timestamp(30 * 60 * minute), at), "yesterday");
+    assert_eq!(when(Timestamp(4 * DAY), at), "4 days ago");
+    // A clock that moved backwards never says "in the future".
+    assert_eq!(when(Timestamp(0), Timestamp(DAY)), "just now");
+}

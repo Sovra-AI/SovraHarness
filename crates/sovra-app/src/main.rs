@@ -4,6 +4,7 @@
 //! Logic belongs in the library crates.
 
 mod logging;
+mod updater;
 
 #[cfg(test)]
 mod google_client;
@@ -269,6 +270,13 @@ fn main() -> anyhow::Result<ExitCode> {
                 data_dir.as_path().join("schedules.json"),
             ))),
             schedule_search: None,
+            notifications: Some(data_dir.as_path().join("notifications")),
+            updates: Some(sovra_runtime::UpdatesConfig {
+                updater: Arc::new(updater::VelopackUpdater::new(read_update_feed())),
+                directory: data_dir.as_path().join("updates"),
+                policy: sovra_core::updates::CheckPolicy::default(),
+                startup_delay: std::time::Duration::from_secs(20),
+            }),
         },
     )
     .context("failed to start the runtime")?;
@@ -382,6 +390,15 @@ fn terminal_config(data_dir: &std::path::Path) -> sovra_runtime::TerminalConfig 
     reason = "sovra-app is the composition root and reads process environment variables once at startup"
 )]
 /// Optional: web search needs no setup. A self-hosted `SearXNG` only adds a source.
+/// `SOVRA_UPDATE_FEED`: a feed URL or local folder to update from instead of the
+/// published releases, for trying a release on an installed copy before publishing.
+fn read_update_feed() -> Option<String> {
+    std::env::var("SOVRA_UPDATE_FEED")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
 fn read_searxng_base_url() -> Option<String> {
     std::env::var("SOVRA_SEARXNG_URL")
         .ok()

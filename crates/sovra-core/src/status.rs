@@ -31,6 +31,8 @@ impl RuntimeStatus {
             | Event::Terminal(_)
             | Event::RemoteControl(_)
             | Event::Development(_)
+            | Event::Notifications(_)
+            | Event::Updates(_)
             | Event::Models(_)
             | Event::Skills(_)
             | Event::KnowledgeMapped { .. }

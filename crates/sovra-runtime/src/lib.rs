@@ -39,6 +39,9 @@ mod memory_semantic;
 mod microsoft;
 mod model_priority;
 mod models;
+mod notifications;
+mod updates;
+pub use updates::UpdatesConfig;
 mod quiet_deadline;
 pub use local_models::LocalModelServers;
 mod recalling;
@@ -384,6 +387,8 @@ pub fn start_with_auth(
             schedules: None,
             groups: None,
             schedule_search: None,
+            notifications: None,
+            updates: None,
         },
     )
 }
@@ -440,6 +445,10 @@ pub struct RuntimeServices {
     /// Search used when a saved research job comes due. `None` uses the same
     /// built-in client as chat, so a test can stub this without replacing chat search.
     pub schedule_search: Option<SearchClient>,
+    /// Private folder for the notification list. `None` keeps it for this run only.
+    pub notifications: Option<std::path::PathBuf>,
+    /// Looking for and installing new versions. `None` says this copy can't update itself.
+    pub updates: Option<UpdatesConfig>,
 }
 
 impl std::fmt::Debug for RuntimeServices {
@@ -551,6 +560,8 @@ async fn serve(
         schedules: schedule_store,
         groups: group_services,
         schedule_search: schedule_search_override,
+        notifications: notifications_directory,
+        updates: updates_config,
     } = services;
     let channels = connections::Channels {
         whatsapp: messaging.whatsapp,
@@ -574,6 +585,10 @@ async fn serve(
         known_people.clone(),
     );
     let events = connections.route_events(ui_events, &handle);
+    // Everything after this emits through the inbox, which picks out what to tell the person.
+    let (notifications, events) =
+        notifications::NotificationsRuntime::start(notifications_directory, events, &handle);
+    let updates = updates::UpdatesRuntime::start(updates_config, &version, events.clone(), &handle);
     let mut auth = auth::AuthRuntime::start(
         signin,
         google.clone(),
@@ -796,6 +811,8 @@ async fn serve(
             memory: memory.clone(),
             skills: Arc::clone(&skills.catalog),
             schedules: Some(schedules.reader()),
+            notifications: Some(notifications.reader()),
+            updates: Some(updates.reader()),
         },
     );
     while let Ok(command) = commands.recv().await {
@@ -1043,6 +1060,8 @@ async fn serve(
                 connections.handle(command);
             }
             Command::RemoteControl(command) => remote_control.send(command),
+            Command::Notifications(command) => notifications.send(command),
+            Command::Updates(command) => updates.send(command),
             Command::Development(command) => {
                 if let Some(worker) = &development {
                     worker.send(command);

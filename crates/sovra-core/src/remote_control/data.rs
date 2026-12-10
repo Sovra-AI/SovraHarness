@@ -42,12 +42,19 @@ pub enum DataQuery {
     },
     Schedules {},
     Skills {},
+    /// The bell's list, newest first, with the unread count and update state.
+    Notifications {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+    },
 }
 
 impl DataQuery {
     pub fn validate(&self) -> Result<(), WireError> {
         let limit = match self {
-            Self::Chats { limit } | Self::Messages { limit, .. } => *limit,
+            Self::Chats { limit }
+            | Self::Messages { limit, .. }
+            | Self::Notifications { limit } => *limit,
             Self::Schedules {} | Self::Skills {} => None,
         };
         if limit.is_some_and(|limit| limit == 0 || limit > MAX_PAGE) {
@@ -132,6 +139,48 @@ pub fn messages(thread: &ChatThread, before: Option<usize>, limit: Option<usize>
     })
 }
 
+/// `{"notifications": [...], "unread": n, "total": n, "update": {...}|null}`:
+/// what the bell shows, so a phone can show the same list and badge. Actions are
+/// named, not performed: a phone offers "Restart to update" by asking the person
+/// to do it on the computer, since installing closes the window they would watch.
+pub fn notifications(
+    inbox: &crate::notifications::Inbox,
+    update: Option<&crate::updates::UpdateState>,
+    limit: Option<usize>,
+) -> Value {
+    let items: Vec<Value> = inbox
+        .items()
+        .iter()
+        .take(DataQuery::page(limit))
+        .map(|item| {
+            json!({
+                "key": item.key,
+                "kind": item.kind,
+                "priority": item.priority,
+                "title": item.title,
+                "body": item.body,
+                "at_ms": item.at.0,
+                "read": item.read,
+                "count": item.count,
+                "action": item.action.as_ref().map(|action| json!({
+                    "label": action.label(),
+                    "detail": action,
+                })),
+            })
+        })
+        .collect();
+    json!({
+        "notifications": items,
+        "unread": inbox.unread(),
+        "total": inbox.items().len(),
+        "update": update.map(|state| json!({
+            "current": state.current,
+            "status": state.status,
+            "summary": state.summary(),
+        })),
+    })
+}
+
 /// The same words the Schedules page shows for each task.
 pub fn schedules(book: &ScheduleBook, now: Timestamp, zone: &LocalZone) -> Value {
     let latest = latest_runs(&book.runs);
@@ -176,6 +225,63 @@ pub fn skills(skills: &[Skill]) -> Value {
 mod tests {
     use super::*;
     use crate::agui::ChatMessage;
+
+    #[test]
+    fn notifications_match_the_published_phone_fixture() {
+        use crate::notifications::{
+            Inbox, Notification, NotificationAction, NotificationCommand, NotificationKind,
+            Priority,
+        };
+        use crate::updates::{UpdateState, UpdateStatus};
+        let mut inbox = Inbox::default();
+        let failed = |body: &str| {
+            Notification::new(
+                "schedule-failed:daily",
+                NotificationKind::Schedule,
+                Priority::High,
+                "“Morning news” didn’t finish",
+                body,
+                Timestamp(1_765_340_000_000),
+            )
+            .with_action(NotificationAction::OpenSchedules)
+        };
+        inbox.post(failed("Timed out"), Timestamp(1_765_340_000_000));
+        inbox.post(failed("No internet"), Timestamp(1_765_340_000_000));
+        inbox.apply(
+            &NotificationCommand::MarkAllRead,
+            Timestamp(1_765_340_000_000),
+        );
+        inbox.post(
+            Notification::new(
+                "update",
+                NotificationKind::Update,
+                Priority::Normal,
+                "Sovra 0.11.0 is ready",
+                "Restart Sovra to start using the new version. It takes a few seconds, \
+                 and your chats and work stay as they are.",
+                Timestamp(1_765_350_000_000),
+            )
+            .with_action(NotificationAction::InstallUpdate {
+                version: "0.11.0".into(),
+            }),
+            Timestamp(1_765_350_000_000),
+        );
+        let update = UpdateState {
+            current: "0.10.0".into(),
+            status: UpdateStatus::Ready {
+                version: "0.11.0".into(),
+            },
+            last_checked: None,
+        };
+        let expected: Value =
+            serde_json::from_str(include_str!("fixtures/notifications-response.json"))
+                .expect("fixture is JSON");
+        assert_eq!(notifications(&inbox, Some(&update), None), expected);
+        let one = notifications(&inbox, None, Some(1));
+        assert_eq!(one["notifications"].as_array().map(Vec::len), Some(1));
+        assert_eq!(one["total"], 2);
+        assert!(one["update"].is_null());
+    }
 
     fn thread(id: &str, updated: i64, pinned: bool, messages: usize) -> ChatThread {
         let mut thread = ChatThread::new(id, Timestamp(updated));

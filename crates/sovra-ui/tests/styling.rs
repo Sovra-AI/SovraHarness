@@ -45,6 +45,8 @@ mod memory_sources;
 mod messaging;
 #[path = "styling/microsoft.rs"]
 mod microsoft;
+#[path = "styling/notifications.rs"]
+mod notifications;
 #[path = "styling/plugins.rs"]
 mod plugins;
 #[path = "styling/pool_cards.rs"]

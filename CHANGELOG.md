@@ -6,7 +6,7 @@ All notable changes to SovraHarness are documented here. The format follows
 package version above the one already published on the GitHub Release and
 Velopack feed (see the [release guide](docs/releasing.md)). A matching
 `vX.Y.Z` tag publishes the same version. The version is never the branch
-name `main`. Installed apps do not yet check that feed.
+name `main`. Installed apps check that feed by themselves and offer the new version.
 
 Add entries under **Unreleased** as part of the change that introduces them.
 `cargo xtask release` moves them under the new version heading in the same
@@ -14,6 +14,22 @@ commit that bumps the package version; a release is due once they have waited
 seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
+
+- **Sovra updates itself, with one click.** Installed copies look for a new version
+  quietly every few hours, download it in the background and check it, then say once
+  that it is ready. A small **Update** button appears beside the bell; one click
+  restarts Sovra into the new version, with chats and settings saved first. Ignoring
+  it is fine: the next time Sovra opens, it starts on the new version. Settings has a
+  **Sovra version** section with **Check for updates**, and `/update` does the same.
+  A copy built from source says it cannot update itself instead of trying.
+
+- **A notification bell.** A small bell at the top right counts what is new and
+  opens a short list: a new version that is ready, and a scheduled task that did not
+  finish (with a quiet note when one finishes). Repeats update one item instead of
+  piling up, dismissed items stay gone, and closing the list marks them read. Only
+  important news also shows as the computer's own notification, and only while
+  Sovra is in the background. `/notifications` opens the list. Paired phones read
+  the same list and count with a new `notifications` data request.
 
 - **The status bar shows which version you have.** Its bottom left quietly reads the
   installed version (for example "Sovra 0.10.0"), and the model moved to the bottom

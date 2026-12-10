@@ -43,6 +43,28 @@ pub fn is_short_window(window: &Window) -> bool {
     window.viewport_size().height / window.rem_size() < SHORT_WINDOW_REMS
 }
 
+/// The window's size in rems (width, height), for the shell to hand to pop-up
+/// panels that must fit inside it.
+#[must_use]
+pub fn window_size_rems(window: &Window) -> (f32, f32) {
+    let size = window.viewport_size();
+    (
+        size.width / window.rem_size(),
+        size.height / window.rem_size(),
+    )
+}
+
+/// The largest a pop-up panel may be along one side: `cap`, or less in a window
+/// with less room, leaving `reserve` for the bar it opens from and its margins.
+#[must_use]
+pub fn fit_within(
+    window_rems: f32,
+    reserve: gpui_kit::Rems,
+    cap: gpui_kit::Rems,
+) -> gpui_kit::Rems {
+    gpui_kit::Rems((window_rems - reserve.0).clamp(0., cap.0))
+}
+
 impl WidthClass {
     /// Upper bounds in rems (16px reference) for every class but the last.
     const BOUNDS: [(f32, Self); 4] = [
@@ -196,6 +218,18 @@ mod tests {
     use gpui_kit::px;
 
     use super::*;
+
+    #[test]
+    fn pop_up_panels_shrink_to_the_room_a_window_has() {
+        let cap = gpui_kit::Rems(28.75);
+        let reserve = gpui_kit::Rems(4.5);
+        // The minimum window at 100% text (26 rems) has less room than the cap.
+        assert!((fit_within(26.25, reserve, cap).0 - 21.75).abs() < f32::EPSILON);
+        // A tall window keeps the cap.
+        assert!((fit_within(90., reserve, cap).0 - 28.75).abs() < f32::EPSILON);
+        // Nothing negative, however small.
+        assert!(fit_within(2., reserve, cap).0.abs() < f32::EPSILON);
+    }
 
     #[test]
     fn width_classes_follow_material_breakpoints_in_rems() {

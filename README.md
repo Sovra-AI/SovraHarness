@@ -226,7 +226,9 @@ and press **Start training**.
   web search or another service, it receives the messages and files you give
   it. An AI on your own computer answers without sending them to one.
   [What goes over the network →](docs/network.md)
-- **Sovra does not update itself yet.** Come back here for new versions.
+- **Sovra keeps itself up to date.** New versions download in the background;
+  the bell at the top right says when one is ready, and one click restarts Sovra
+  into it. [Notifications and updates →](docs/notifications.md)
 - **It is still growing.** See the [changelog](CHANGELOG.md) for what is new
   and the [roadmap](docs/roadmap.md) for what is coming.
 

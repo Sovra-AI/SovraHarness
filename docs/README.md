@@ -25,6 +25,7 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 | Keep company decisions, evidence and acceptance | [Decision records](decisions.md) |
 | Keep outside parties, separate pieces of work, packs and plans | [Company records](company-records.md) |
 | Run prompts or send messages later | [Schedules](schedules.md) |
+| See what's new and keep Sovra up to date | [Notifications and updates](notifications.md) |
 | Share selected work across computers | [Groups](groups.md) |
 | Train your own small AI, alone or with your group | [Training](training.md) |
 | Connect WhatsApp or Telegram | [Messaging](communications.md) |

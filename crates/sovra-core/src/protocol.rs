@@ -20,6 +20,10 @@ pub enum Command {
     Training(crate::training::TrainingCommand),
     RemoteControl(crate::remote_control::RemoteCommand),
     Development(crate::development::DevelopmentCommand),
+    /// The bell's list: mark read, dismiss, clear.
+    Notifications(crate::notifications::NotificationCommand),
+    /// Looking for and installing a new version of Sovra.
+    Updates(crate::updates::UpdateCommand),
     Auth(crate::auth::AuthCommand),
     Memory(crate::MemoryCommand),
     Models(crate::models::ModelCommand),
@@ -111,6 +115,8 @@ pub enum Event {
     Training(crate::training::TrainingEvent),
     RemoteControl(Box<crate::remote_control::RemoteEvent>),
     Development(crate::development::DevelopmentEvent),
+    Notifications(crate::notifications::NotificationEvent),
+    Updates(crate::updates::UpdateEvent),
     Auth(crate::auth::AuthEvent),
     Memory(crate::MemoryEvent),
     Models(crate::models::ModelEvent),
@@ -226,6 +232,8 @@ impl Event {
             | Self::Decisions(_)
             | Self::Records(_)
             | Self::Development(_)
+            | Self::Notifications(_)
+            | Self::Updates(_)
             | Self::Auth(_)
             | Self::Memory(_)
             | Self::Models(_)

@@ -1,0 +1,39 @@
+{
+  "notifications": [
+    {
+      "key": "update",
+      "kind": "update",
+      "priority": "normal",
+      "title": "Sovra 0.11.0 is ready",
+      "body": "Restart Sovra to start using the new version. It takes a few seconds, and your chats and work stay as they are.",
+      "at_ms": 1765350000000,
+      "read": false,
+      "count": 1,
+      "action": {
+        "label": "Restart to update",
+        "detail": { "type": "install_update", "version": "0.11.0" }
+      }
+    },
+    {
+      "key": "schedule-failed:daily",
+      "kind": "schedule",
+      "priority": "high",
+      "title": "“Morning news” didn’t finish",
+      "body": "No internet",
+      "at_ms": 1765340000000,
+      "read": true,
+      "count": 2,
+      "action": {
+        "label": "Open schedules",
+        "detail": { "type": "open_schedules" }
+      }
+    }
+  ],
+  "unread": 1,
+  "total": 2,
+  "update": {
+    "current": "0.10.0",
+    "status": { "state": "ready", "version": "0.11.0" },
+    "summary": "Sovra 0.11.0 is ready. Restart Sovra to start using it."
+  }
+}

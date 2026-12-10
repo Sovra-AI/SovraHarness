@@ -62,6 +62,65 @@ pub(crate) fn settings_section(
         .child(caption(description, cx))
 }
 
+impl ModelsView {
+    /// Which version this is, whether a newer one is out, and the two buttons a
+    /// person needs: look now, and restart into a downloaded version.
+    fn render_updates_section(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        use sovra_core::updates::{UpdateCommand, UpdateStatus};
+        let state = &self.updates;
+        let send = |command: UpdateCommand| {
+            move |_: &mut Self, _: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                if command == UpdateCommand::Install
+                    && crate::remote_control_view::is_remote_input(cx)
+                {
+                    return;
+                }
+                let _ = cx
+                    .global::<crate::RuntimeClient>()
+                    .0
+                    .send(sovra_core::Command::Updates(command.clone()));
+            }
+        };
+        let busy = matches!(
+            state.status,
+            UpdateStatus::Checking | UpdateStatus::Downloading { .. } | UpdateStatus::Installing { .. }
+        );
+        let mut buttons = h_flex().flex_wrap().gap(design::tokens(cx).space.small);
+        if let Some(version) = state.ready_version() {
+            buttons = buttons.child(
+                design::primary_button("settings-install-update", format!("Restart to update to {version}"), cx)
+                    .small()
+                    .on_click(cx.listener(send(UpdateCommand::Install))),
+            );
+        }
+        let unavailable = matches!(state.status, UpdateStatus::Unavailable { .. });
+        if !unavailable {
+            buttons = buttons.child(
+                design::button("settings-check-updates", "Check for updates", cx)
+                    .small()
+                    .loading(busy)
+                    .disabled(!state.can_check())
+                    .on_click(cx.listener(send(UpdateCommand::CheckNow))),
+            );
+        }
+        settings_section(
+            "settings-updates",
+            "Sovra version",
+            "Sovra looks for new versions by itself and gets them ready in the background. When one is ready, the bell at the top right says so, and one click restarts Sovra into it.",
+            cx,
+        )
+        .child(
+            div()
+                .id("settings-update-summary")
+                .test_support()
+                .min_w_0()
+                .sovra_text(TextRole::Body, cx)
+                .child(state.summary()),
+        )
+        .child(buttons)
+    }
+}
+
 pub(crate) fn settings_page(content: gpui_kit::AnyElement, cx: &App) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     v_flex()
@@ -138,6 +197,7 @@ impl ModelsView {
                 v_flex()
                     .w_full()
                     .gap(t.space.small)
+                    .child(self.render_updates_section(cx))
                     .child(Self::render_appearance_section(cx))
                     .child(self.render_language_section(cx))
                     .child(Self::render_open_connections_section(cx))
