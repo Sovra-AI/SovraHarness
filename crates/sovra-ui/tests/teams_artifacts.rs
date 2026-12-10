@@ -955,7 +955,10 @@ fn one_helper_and_a_group_keep_their_own_members(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn deep_research_board_and_document_card_stay_in_chat(cx: &mut TestAppContext) {
-    let (window, shell, commands, events) = open(cx, 1280., 820.);
+    // The finished board, its finding note, and the saved document are taller
+    // than a one-line closer. This height keeps the status and the Open
+    // control on screen together.
+    let (window, shell, commands, events) = open(cx, 1280., 1600.);
     cx.update_window(window.into(), |_, window, cx| {
         shell.update(cx, |shell, cx| {
             shell.send_prompt_text(
@@ -1003,10 +1006,15 @@ fn deep_research_board_and_document_card_stay_in_chat(cx: &mut TestAppContext) {
     }
     settle(cx);
     board.set("goal-0", ResearchGoalState::Done);
+    board.set_note(
+        "goal-0",
+        "Cold-climate heat pumps keep a COP of 2.4 at -7C.",
+    );
     board.set("goal-1", ResearchGoalState::Done);
     board.begin_writing();
     board.set("goal-2", ResearchGoalState::Done);
-    board.finish("Your research document is ready");
+    board.finish("Your research report is saved");
+    let board_title = board.title.clone();
     for event in [
         AgUiEvent::ActivitySnapshot {
             message_id: "research-1-board".into(),
@@ -1018,7 +1026,7 @@ fn deep_research_board_and_document_card_stay_in_chat(cx: &mut TestAppContext) {
         },
         AgUiEvent::TextMessageContent {
             message_id: "research-1-closing".into(),
-            delta: "Your research document is ready. Open it below.".into(),
+            delta: "Cold-climate heat pumps keep a COP of 2.4 at -7C. A heat pump costs about 40 percent less to run than a gas boiler.\n\nThe full report is saved. Open it below.".into(),
         },
         AgUiEvent::TextMessageEnd {
             message_id: "research-1-closing".into(),
@@ -1080,7 +1088,29 @@ fn deep_research_board_and_document_card_stay_in_chat(cx: &mut TestAppContext) {
             .iter()
             .find(|m| m.id == "research-1-closing")
             .expect("closing note");
-        assert!(closing.text.contains("research document is ready"));
+        assert!(
+            closing.text.contains("COP of 2.4"),
+            "the closing includes report substance: {}",
+            closing.text
+        );
+        assert!(closing.text.contains("Open it below"), "{}", closing.text);
+        let status = owned_label(window, ("research-board-status", board_msg * 10));
+        assert!(status.contains("saved"), "{status}");
+        let note = owned_label(
+            window,
+            gpui_kit::SharedString::from(format!("research-goal-note-done-{}-0", board_msg * 10)),
+        );
+        assert!(
+            note.contains("COP of 2.4"),
+            "a finished goal shows what was found: {note}"
+        );
+        for visible in [status, note, closing.text.clone(), board_title] {
+            assert!(!says_jargon(&visible), "{visible}");
+            assert!(
+                !visible.to_ascii_lowercase().contains("export"),
+                "{visible}"
+            );
+        }
         // Widget ElementIds use message_index × 10 + widget_index (see chat_view).
         let artifact_index = state
             .messages

@@ -17,8 +17,23 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 - **A phone opens the chat you are typing into.** When a paired phone lists this
   computer's chats, it is now told which one the window is showing, so the phone can
-  open that conversation instead of guessing. The window reports it each time you
-  switch chats, start a new one or reopen an old one.
+  open that conversation instead of guessing. While phone control is on, the window
+  reports it each time you switch chats, start a new one or reopen an old one.
+
+- **Deep research asks how long the report should be, then keeps what it found.**
+  Start research without saying how long it should be, and Sovra asks once: a
+  short overview, a detailed report (recommended), or a very detailed report.
+  A request that already says, and a task that runs on its own, skip the
+  question. The saved report keeps each finding and its sources. The chat shows
+  what was found on the board and a readable part of the report, and the full
+  report stays saved so you can open it.
+
+- **The My Personal AI column is gone from Knowledge.** That side panel
+  (search, the six cards, and Preview my AI) did not set anything up: Deployment
+  and Preview only changed a local label, and the other cards opened pages the
+  sidebar already opens. Knowledge is now just the knowledge page.
+
+## [0.11.0] — 2026-12-09
 
 - **The status bar shows which version you have.** Its bottom left quietly reads the
   installed version (for example "Sovra 0.10.0"), and the model moved to the bottom
@@ -4363,7 +4378,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.7.0...v0.8.0
