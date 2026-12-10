@@ -10,8 +10,8 @@
 #   workflows Ubuntu — actionlint and zizmor over .github
 #   changelog PR-only — CHANGELOG.md must change (label skip-changelog to skip)
 #   CI        aggregator — the single status to require in a ruleset on main
-# PRs that only change Markdown, docs/, LICENSES/, or .github/ keep lint/docs and
-# workflow checks while skipping Rust tests and platform compiles unaffected by that diff.
+# PRs that only change Markdown, docs/, LICENSES/, or non-CI .github/ files keep
+# lint/docs and workflow checks while skipping platform jobs unaffected by that diff.
 #
 # A job that never reaches a runner is rerun by rerun-stranded.yml.
 name: CI
@@ -67,7 +67,7 @@ jobs:
           fi
 
           git diff --name-only HEAD^1 HEAD^2 > changed-files.txt
-          if [[ -s changed-files.txt ]] && ! grep -Eqv '^(\.github/|docs/|LICENSES/|([^/]+/)*[^/]+\.md$)' changed-files.txt; then
+          if [[ -s changed-files.txt ]] && ! grep -qx '\.github/workflows/ci\.yml' changed-files.txt && ! grep -Eqv '^(\.github/|docs/|LICENSES/|([^/]+/)*[^/]+\.md$)' changed-files.txt; then
             echo "rust=false" >> "$GITHUB_OUTPUT"
           else
             echo "rust=true" >> "$GITHUB_OUTPUT"
@@ -121,6 +121,9 @@ jobs:
       - run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # The test workspace is large; retain local crate artifacts too so a
+          # workflow-only rerun can reuse them. Cargo fingerprints rebuild stale crates.
+          cache-workspace-crates: true
           # PR caches are scoped to that PR's merge ref, so untrusted branches
           # cannot populate the default-branch cache. Reuse them on later pushes.
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
