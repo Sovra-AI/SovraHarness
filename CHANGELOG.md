@@ -16,9 +16,9 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
-- **Your phone can reconnect after the computer has been asleep.** When the computer
-  wakes, Sovra now restarts phone access by itself. Your phone stays paired, so you
-  should no longer need to forget it and pair it again.
+- **Your phone reconnects after the computer wakes.** A paired phone reaches Sovra
+  again on its own, on the address it already saved, without forgetting it or
+  pairing again. Stopping phone control still stays stopped.
 
 ## [0.12.0] — 2026-12-11
 

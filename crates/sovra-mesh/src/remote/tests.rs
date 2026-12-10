@@ -184,6 +184,117 @@ async fn a_fresh_internet_endpoint_puts_its_relay_in_the_pairing_address() {
     desktop.close().await;
 }
 
+/// The port a phone saved still accepts after the listener is closed and opened
+/// again, under the same device key. A fresh bind, while that port is held, gets
+/// a different one: preserving the port is the product path, not a frozen socket.
+#[tokio::test]
+async fn a_rebind_keeps_the_direct_address_a_phone_already_saved() {
+    let secret = [91; 32];
+    let first = RemoteMesh::bind(secret, Reach::LocalOnly).await.unwrap();
+    let saved = first.address();
+    assert_eq!(saved.device, Mesh::device_for(&secret));
+    assert!(saved.relay.is_none(), "local reach names no relay");
+    assert!(
+        !saved.addrs.is_empty(),
+        "a phone has a direct address to save"
+    );
+    first.close().await;
+    drop(first);
+
+    let restored = RemoteMesh::bind_keeping(secret, Reach::LocalOnly, Some(&saved))
+        .await
+        .unwrap();
+    assert_eq!(restored.address().device, saved.device);
+    let restored_ports: Vec<u16> = restored
+        .primary()
+        .bound_sockets()
+        .into_iter()
+        .map(|socket| socket.port())
+        .collect();
+    for addr in &saved.addrs {
+        let socket: SocketAddr = addr.parse().expect("a published address is a socket");
+        assert!(
+            restored_ports.contains(&socket.port()),
+            "rebinding did not keep port {} from {addr}; listening on {restored_ports:?}",
+            socket.port()
+        );
+    }
+
+    let phone = RemoteMesh::bind([92; 32], Reach::LocalOnly).await.unwrap();
+    let dial = PeerAddress {
+        relay: None,
+        ..saved.clone()
+    };
+    let (server, client) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(
+            async { restored.accept().await.unwrap().complete().await.unwrap() },
+            phone.connect(&dial),
+        )
+    })
+    .await
+    .expect("the address saved before the rebind still connects");
+    let client = client.expect("dial the saved address");
+    assert_eq!(client.peer(), saved.device);
+    assert_eq!(server.peer(), phone.address().device);
+
+    let fresh = RemoteMesh::bind(secret, Reach::LocalOnly).await.unwrap();
+    let fresh_ports: Vec<u16> = fresh
+        .primary()
+        .bound_sockets()
+        .into_iter()
+        .map(|socket| socket.port())
+        .collect();
+    assert!(
+        fresh_ports
+            .iter()
+            .all(|port| !restored_ports.contains(port)),
+        "a fresh bind reused {restored_ports:?}; got {fresh_ports:?}"
+    );
+
+    client.close();
+    phone.close().await;
+    restored.close().await;
+    fresh.close().await;
+}
+
+/// A relay named in the address a phone saved is still one this computer answers
+/// on, under the same device key, including a relay that was not in the pin list.
+#[tokio::test]
+async fn a_rebind_keeps_the_relay_a_phone_already_saved() {
+    let secret = [93; 32];
+    let relays = [
+        "https://relay.example.org./",
+        "https://relay-two.example.org./",
+    ];
+    let first = RemoteMesh::bind_pinned(secret, &relays).await.unwrap();
+    let mut saved = first.address();
+    assert_eq!(saved.device, Mesh::device_for(&secret));
+    assert_eq!(saved.relay.as_deref(), Some(relays[0]));
+    saved.relay = Some("https://phone-saved.example.org./".into());
+    first.close().await;
+    drop(first);
+
+    let restored = RemoteMesh::bind_pinned_keeping(secret, &relays, Some(&saved))
+        .await
+        .unwrap();
+    assert_eq!(restored.address().device, saved.device);
+    assert!(
+        restored
+            .relays
+            .iter()
+            .any(|relay| relay.as_str() == "https://phone-saved.example.org./"),
+        "the saved relay is not served: {:?}",
+        restored.relays
+    );
+    // Before that relay connects, the address a new phone would see still names it:
+    // it was put first so the saved hint is the one published.
+    assert_eq!(
+        restored.address().relay.as_deref(),
+        Some("https://phone-saved.example.org./")
+    );
+    restored.close().await;
+}
+
 #[tokio::test]
 async fn a_pinned_relay_is_in_every_pairing_code_at_once() {
     // No network needed: the pinned relay is named before it connects.
@@ -321,39 +432,6 @@ async fn authenticated_phone_identity_and_multiple_bounded_exchanges() {
     );
     desktop.close().await;
     phone.close().await;
-}
-
-/// A phone without a relay only knows `ip:port`, so access that restarts after
-/// sleep must come back where it was.
-#[tokio::test]
-async fn a_reopened_endpoint_keeps_its_port() {
-    // Outside the usual ephemeral range so another concurrently running test does
-    // not immediately claim the port after the first endpoint closes.
-    let port = (20_000_u16..=30_000)
-        .find(|port| std::net::UdpSocket::bind(("0.0.0.0", *port)).is_ok())
-        .expect("an available test port below the ephemeral range");
-    let first = RemoteMesh::bind_on([39; 32], Reach::LocalOnly, Some(port))
-        .await
-        .unwrap();
-    assert_eq!(first.port(), Some(port));
-    first.close().await;
-    drop(first);
-    let again = RemoteMesh::bind_on([39; 32], Reach::LocalOnly, Some(port))
-        .await
-        .unwrap();
-    assert_eq!(again.port(), Some(port));
-    again.close().await;
-}
-
-#[tokio::test]
-async fn a_port_taken_meanwhile_does_not_stop_phone_access() {
-    let other = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
-    let port = other.local_addr().unwrap().port();
-    let mesh = RemoteMesh::bind_on([40; 32], Reach::LocalOnly, Some(port))
-        .await
-        .unwrap();
-    assert!(mesh.port().is_some_and(|bound| bound != port));
-    mesh.close().await;
 }
 
 #[tokio::test]
