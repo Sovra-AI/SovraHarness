@@ -1,0 +1,208 @@
+//! Headless check that a places map, a picture and a chart share one native surface.
+
+use gpui_kit::component::{Root, Theme, ThemeMode};
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AppContext as _, ScrollDelta, TestAppContext, point, px, size};
+use sovra_core::{AgUiWidget, ChartKind, ChartValue, Command, Event, MapPlace, UiComponent};
+use sovra_runtime::Client;
+use sovra_ui::Shell;
+
+/// 1×1 PNG. The surface shows it only because these bytes are a real picture.
+const MALL_PNG: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0,
+    0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 218, 99, 252, 207, 192, 80, 15, 0, 4,
+    133, 1, 128, 132, 169, 140, 33, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+];
+
+#[gpui_kit::test]
+fn places_image_and_chart_show_in_both_themes(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(1800.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.expect("shell");
+    events
+        .send_blocking(Event::AgUiSurface {
+            session_id: sovra_core::WorkspaceState::new(0).session_id,
+            widget: AgUiWidget::Components {
+                surface_id: "places".into(),
+                version: 1,
+                components: fixture(),
+            },
+        })
+        .expect("surface event");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            Theme::change(mode, Some(window), cx);
+            window.render_frame(cx);
+            for id in [
+                "place-open-0-0-0",
+                "place-open-0-0-1",
+                "place-area-0-0-1",
+                "place-note-0-0-0",
+                "place-note-0-0-2",
+                "place-marker-0-0-0",
+                "place-marker-0-0-1",
+                "surface-image-0-1",
+                "surface-image-0-3",
+                "surface-chart-title-0-2",
+                "surface-chart-label-0-2-0",
+                "surface-chart-label-0-2-1",
+            ] {
+                reveal(window, id, cx);
+            }
+            let central = label(window, "place-open-0-0-0");
+            let jungceylon = label(window, "place-open-0-0-1");
+            let patong = label(window, "place-area-0-0-1");
+            let hours = label(window, "place-note-0-0-0");
+            let boat = label(window, "place-open-0-0-2");
+            let souvenirs = label(window, "place-note-0-0-2");
+            let image = label(window, "surface-image-0-1");
+            let missing = label(window, "surface-image-0-3");
+            let title = label(window, "surface-chart-title-0-2");
+            let floresta = label(window, "surface-chart-label-0-2-0");
+            let festival = label(window, "surface-chart-label-0-2-1");
+            let central_at = window.find("place-marker-0-0-0").bounds();
+            let jung_at = window.find("place-marker-0-0-1").bounds();
+            println!(
+                "theme={mode:?} central={central:?} jungceylon={jungceylon:?} patong={patong:?} image={image:?} missing={missing:?} title={title:?} floresta={floresta:?} festival={festival:?} central_bounds={central_at:?} jung_bounds={jung_at:?}"
+            );
+            assert_eq!(central, "Central Phuket");
+            assert_eq!(jungceylon, "Jungceylon");
+            assert_eq!(patong, "Patong");
+            assert!(hours.contains("11:00"), "hours stay with the place: {hours}");
+            assert_eq!(boat, "Boat Avenue");
+            assert!(
+                souvenirs.contains("Local souvenirs"),
+                "an unlocated place keeps its description: {souvenirs}"
+            );
+            assert_eq!(image, "Central Phuket mall");
+            assert_eq!(missing, "Missing mall photo");
+            assert_eq!(title, "Shops compared");
+            assert_eq!(floresta, "Floresta");
+            assert_eq!(festival, "Festival");
+            assert_ne!(
+                central_at, jung_at,
+                "different coordinates must land on different markers"
+            );
+            assert!(
+                window.try_find("place-marker-0-0-2").is_none(),
+                "a place without coordinates is listed, not plotted"
+            );
+        }
+        reveal(window, "place-open-0-0-0", cx);
+        window.click("place-open-0-0-0", cx);
+    })
+    .expect("window");
+    let dispatched = std::iter::from_fn(|| commands.try_recv().ok())
+        .find(|command| matches!(command, Command::RunPrompt { .. }));
+    let Some(Command::RunPrompt { prompt, .. }) = dispatched else {
+        panic!("choosing a place must send a message");
+    };
+    assert_eq!(prompt, "Central Phuket");
+    let stored = shell.read_with(cx, |shell, _| {
+        let user = shell
+            .workspace()
+            .messages
+            .iter()
+            .rev()
+            .find(|message| message.role == sovra_core::MessageRole::User)
+            .expect("the choice is stored");
+        assert_eq!(user.text, "Central Phuket");
+        user.text.clone()
+    });
+    println!("place activation sent only {prompt:?}; stored user text {stored:?}");
+    println!("native surface test passed");
+}
+
+fn fixture() -> Vec<UiComponent> {
+    vec![
+        UiComponent::Places {
+            places: vec![
+                MapPlace {
+                    name: "Central Phuket".into(),
+                    area: "Phuket Town".into(),
+                    description: "Floresta and Festival, joined by a skywalk. Open 11:00–22:00."
+                        .into(),
+                    latitude_micro: Some(7_875_000),
+                    longitude_micro: Some(98_375_000),
+                },
+                MapPlace {
+                    name: "Jungceylon".into(),
+                    area: "Patong".into(),
+                    description:
+                        "In Patong, with a food court and an evening square. Open 11:00–22:00."
+                            .into(),
+                    latitude_micro: Some(7_750_000),
+                    longitude_micro: Some(98_250_000),
+                },
+                MapPlace {
+                    name: "Boat Avenue".into(),
+                    area: "Chalong".into(),
+                    description: "Local souvenirs, better than the malls for gifts.".into(),
+                    latitude_micro: None,
+                    longitude_micro: None,
+                },
+            ],
+        },
+        UiComponent::Image {
+            name: "Central Phuket mall".into(),
+            bytes: Some(MALL_PNG.to_vec()),
+        },
+        UiComponent::Chart {
+            title: "Shops compared".into(),
+            kind: ChartKind::Bar,
+            values: vec![
+                ChartValue {
+                    label: "Floresta".into(),
+                    value_milli: 120_000,
+                },
+                ChartValue {
+                    label: "Festival".into(),
+                    value_milli: 80_000,
+                },
+            ],
+        },
+        UiComponent::Image {
+            name: "Missing mall photo".into(),
+            bytes: Some(vec![1, 2, 3]),
+        },
+    ]
+}
+
+fn element_id(id: &str) -> gpui_kit::SharedString {
+    gpui_kit::SharedString::from(id.to_owned())
+}
+
+fn label(window: &gpui_kit::Window, id: &str) -> String {
+    window.find(element_id(id)).label().unwrap_or("").to_owned()
+}
+
+fn reveal(window: &mut gpui_kit::Window, id: &str, cx: &mut gpui_kit::App) {
+    for _ in 0..40 {
+        window.render_frame(cx);
+        if window.find(element_id(id)).visible() {
+            return;
+        }
+        let bounds = window.find(element_id(id)).bounds();
+        let pane = window.find("chat-scroll-area").bounds();
+        let delta = if bounds.top() < pane.top() {
+            pane.top() - bounds.top()
+        } else {
+            pane.bottom() - bounds.bottom()
+        };
+        window.scroll(
+            "chat-scroll-area",
+            ScrollDelta::Pixels(point(px(0.), delta)),
+            cx,
+        );
+    }
+    panic!("{id} must be visible");
+}

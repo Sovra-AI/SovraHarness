@@ -243,9 +243,13 @@ one-shot [native launch](development.md) (`cargo xtask dev`; re-run after edits)
 
 ## Native structured results
 
-Supported tools can return cards, confirmations, tables, alerts, and progress
-through AG-UI surface events. GPUI renders the supported components without a
-WebView. Buttons send their visible label as a follow-up prompt in the same
-session. The built-in MCP sample also demonstrates a native card.
-Arbitrary remote AG-UI endpoints and browser-only widgets are not exposed.
+Supported tools can return cards, confirmations, tables, alerts, progress,
+a map of places, pictures, and simple bar or line charts through AG-UI surface
+events. GPUI renders the supported components without a WebView. Buttons send
+their visible label as a follow-up prompt in the same session, and choosing a
+place sends only that place's name. A picture always keeps a name a person can
+read, even when the picture itself cannot be shown. A chart is a comparison of
+labeled numbers. Ordinary greetings and explanations stay as text. The built-in
+MCP sample also demonstrates a native card. Arbitrary remote AG-UI endpoints
+and browser-only widgets are not exposed.
 See [MCP servers](connected-services.md) and [Teams and artifacts](teams-and-artifacts.md).

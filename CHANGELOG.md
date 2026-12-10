@@ -15,6 +15,13 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **A reply can show a map of places, a picture, and a simple chart.** Ask where
+  something is, such as which shopping malls are nearby, and the places appear
+  together, each with its name, the area, and a short note (opening hours when
+  they are known). A place without a position is still listed. Choosing a place
+  sends only its name. A picture keeps its name even when it cannot be shown.
+  A comparison of numbers can be bars or a line. Ordinary answers stay as text.
+
 - **Code: go back to any earlier request.** Each request in the conversation has a
   **Go back** arrow (once the helper is idle) that puts the files, the conversation and
   the helper's memory back as they were before it, as OpenCode reverts a message.
