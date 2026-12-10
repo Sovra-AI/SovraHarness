@@ -26,6 +26,7 @@ pub(crate) fn tools() -> Vec<Arc<dyn Tool>> {
         })
         .map(|tool| Arc::new(NativeTool(tool)) as Arc<dyn Tool>)
         .chain(std::iter::once(crate::pool_cards::tool()))
+        .chain(std::iter::once(crate::code_offer::tool()))
         .collect()
 }
 

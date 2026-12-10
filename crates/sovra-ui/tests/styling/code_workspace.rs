@@ -3070,6 +3070,177 @@ fn a_build_request_in_chat_moves_to_code_and_starts_in_the_chosen_folder(cx: &mu
     }
 }
 
+/// The conversation that once stayed in chat: the chat had just found the Pi, and
+/// "a new project on it" now goes to Code, asks where to save it, and opens it
+/// set up for that Pi, waiting to be told what to make.
+#[gpui_kit::test]
+fn a_new_project_on_the_pi_the_chat_was_about_opens_code_for_that_pi(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let mut shell_entity = None;
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| Shell::new(0, window, cx));
+            shell_entity = Some(shell.clone());
+            Root::new(shell, window, cx)
+        });
+        let shell = shell_entity.unwrap();
+        load_skills(&events, cx);
+        let mut thread = sovra_core::ChatThread::new("pi-chat", sovra_core::Timestamp(1));
+        thread.messages.push(sovra_core::ChatMessage::user(
+            "u1",
+            "Can you see my Raspberry Pi?",
+            "Earlier",
+        ));
+        thread.messages.push(sovra_core::ChatMessage::assistant(
+            "a1",
+            "Yes, I can see it. It's online at pi@raspberrypi.local.",
+            "Earlier",
+            vec![],
+        ));
+        events
+            .send_blocking(Event::ChatHistoryLoaded {
+                threads: vec![thread],
+            })
+            .expect("the shell still receives events");
+        settle(cx);
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.select_thread("pi-chat", cx)));
+        settle(cx);
+        type_in_chat(
+            &shell,
+            window.into(),
+            "I want to start a new project on it",
+            cx,
+        );
+        cx.update(|cx| {
+            assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Code);
+            // Nothing was sent to the chat helper.
+            assert_eq!(shell.read(cx).workspace().messages.len(), 2);
+        });
+        assert_eq!(
+            take(&commands),
+            CodeCommand::SuggestFolder {
+                name: "raspberry-pi-project".into(),
+            }
+        );
+        assert_eq!(take(&commands), CodeCommand::Load);
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: Vec::new(),
+                sandboxed: false,
+            },
+            cx,
+        );
+        const SUGGESTED: &str = "/home/me/Sovra Projects/raspberry-pi-project";
+        deliver(
+            &events,
+            CodeEvent::FolderSuggested {
+                name: "raspberry-pi-project".into(),
+                folder: SUGGESTED.into(),
+            },
+            cx,
+        );
+        let _ = take_files(&commands);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            for id in [
+                "code-start-title",
+                "code-carried",
+                "code-carried-board",
+                "code-start-here",
+            ] {
+                reveal(window, "code-workspace-scroll", id, cx);
+            }
+            assert_eq!(
+                window.find("code-start-title").label(),
+                Some("Where should this be saved?")
+            );
+            // It says which board, and that the helper waits to be told what to make.
+            assert_eq!(
+                window.find("code-carried-board").label(),
+                Some(
+                    "For your Raspberry Pi at pi@raspberrypi.local. You can change this under More."
+                )
+            );
+            assert_eq!(
+                window.find("code-carried").label(),
+                Some(sovra_core::code::readout::WAITING_TO_BEGIN)
+            );
+            let pane = window.find("code-workspace-scroll").bounds();
+            let board = window.find("code-carried-board").bounds();
+            assert!(
+                board.left() >= pane.left() - px(1.) && board.right() <= pane.right() + px(1.),
+                "{width}@{scale}: the board line exceeds its pane: {board:?} vs {pane:?}"
+            );
+            window.click("code-start-here", cx);
+        })
+        .unwrap();
+        settle(cx);
+        assert!(matches!(
+            take(&commands),
+            CodeCommand::Open { folder } if folder == SUGGESTED
+        ));
+        deliver(&events, CodeEvent::Opened(session("n")), cx);
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        settle(cx);
+        // The new project is for the Pi; there is no request to send yet.
+        assert_eq!(
+            take(&commands),
+            CodeCommand::SetDevice {
+                session_id: "n".into(),
+                device: Some(sovra_core::code::DeviceTarget {
+                    model: "raspberry-pi".into(),
+                    address: "pi@raspberrypi.local".into(),
+                    board: None,
+                }),
+            }
+        );
+        let rest: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
+            .filter(|command| matches!(command, Command::Code(CodeCommand::Send { .. })))
+            .collect();
+        assert!(rest.is_empty(), "{rest:?}");
+    }
+}
+
+/// Talk that only mentions code stays a chat; asking to go there opens Code.
+#[gpui_kit::test]
+fn talk_about_code_stays_in_chat_and_asking_for_the_coding_page_opens_it(cx: &mut TestAppContext) {
+    let (client, _commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell_entity = None;
+    let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        shell_entity = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    let shell = shell_entity.unwrap();
+    load_skills(&events, cx);
+    type_in_chat(
+        &shell,
+        window.into(),
+        "I have a native app built for both phones. I used a mac to build them both",
+        cx,
+    );
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat));
+    type_in_chat(&shell, window.into(), "Take me to the coding page", cx);
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Code));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        // Nothing carried: the plain Start page.
+        assert!(window.try_find("code-carried").is_none());
+        assert_eq!(
+            window.find("code-start-title").label(),
+            Some("What do you want to build?")
+        );
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 fn slash_code_starts_empty_and_a_request_can_keep_working_in_the_open_project(
     cx: &mut TestAppContext,

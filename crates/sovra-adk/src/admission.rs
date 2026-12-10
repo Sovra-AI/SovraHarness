@@ -16,6 +16,7 @@ pub(crate) const ERROR_CODE: &str = "model.sovra.context_budget";
 /// helpers are never on this list.
 const OPTIONAL_TOOLS: &[&str] = &[
     sovra_core::pool::SHOW_POOL_CARD_TOOL_NAME,
+    sovra_core::code::entry::OPEN_CODE_TOOL_NAME,
     "render_progress",
     "render_alert",
     "render_confirm",

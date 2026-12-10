@@ -243,12 +243,16 @@ pub(crate) fn render_chat_card(
             })),
         );
     card = card.child(
-        design::primary_button(("pi-chat-build", index), "Build a project", cx).on_click(
-            cx.listener(|shell, _, window, cx| {
-                // What is already typed is what they want to build: keep it.
-                shell.start_composer_command("/coding ", window, cx);
-            }),
-        ),
+        design::primary_button(("pi-chat-build", index), "Build a project", cx)
+            .tooltip("Start a project for this board in Code. You choose where it is saved first.")
+            .on_click(cx.listener({
+                let service_id = service_id.to_owned();
+                let board_id = board.id;
+                move |shell, _, window, cx| {
+                    // What is already typed is what they want to build: it goes along.
+                    shell.build_on_chat_pi(&service_id, board_id, window, cx);
+                }
+            })),
     );
     if open {
         card = card.child(render_pin_maps(

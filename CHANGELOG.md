@@ -15,6 +15,18 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Starting a coding project from chat understands everyday words and the
+  conversation.** "I want to start a new coding project", "let's code", "program my
+  Arduino" and "take me to the coding page" now open Code. So does "start a new project
+  on it" just after the chat talked about your Raspberry Pi; before, that stayed in
+  chat. Code still asks where to save first, and the new project is set up for that
+  board: the Pi this chat is about, or your only paired one, with its real address.
+  Talk that only mentions code ("I used a Mac to build them both", "how do I start a
+  project?") stays in chat. When the chat helper understands you want to make software
+  in words Sovra didn't catch, its reply gets an **Open in Code** button. `/code` words
+  and the Pi card's **Build a project** button take the same path; the button used to
+  write code in chat instead.
+
 - **The status bar shows which version you have.** Its bottom left quietly reads the
   installed version (for example "Sovra 0.10.0"), and the model moved to the bottom
   right, where it can still be clicked to change it. The word "Ready" is gone: the bar

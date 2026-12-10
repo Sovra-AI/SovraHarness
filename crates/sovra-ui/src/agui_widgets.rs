@@ -10,7 +10,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
 use sovra_core::{AgUiWidget, BuildStep, BuildStepState, ClarifyChip};
@@ -90,7 +90,68 @@ pub(crate) fn render_agui_widget(
                 .into_any_element()
         }
         AgUiWidget::Pool(card) => crate::pool_card::render(card, index, cx).into_any_element(),
+        AgUiWidget::CodeOffer(offer) => render_code_offer(offer, index, cx).into_any_element(),
     }
+}
+
+/// The chat helper's offer to carry on in Code: what it understood, the board it
+/// is for, and one button that goes to Code's Start page to choose where to save it.
+fn render_code_offer(
+    offer: &sovra_core::code::entry::CodeOffer,
+    index: usize,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    let project = offer.project();
+    let what = match &project.request {
+        Some(request) => request.chars().take(200).collect::<String>(),
+        None => "A new project".to_owned(),
+    };
+    let board = project
+        .device
+        .map(|device| format!("For your {}. ", device.name))
+        .unwrap_or_default();
+    let detail = format!("{board}You choose where it is saved, then the coding helper starts.");
+    h_flex()
+        .id(("code-offer", index))
+        .test_support()
+        .role(Role::Group)
+        .aria_label(format!("Start in Code: {what}. {detail}"))
+        .w_full()
+        .max_w(t.layout.card_max_width)
+        .flex_wrap()
+        .items_center()
+        .gap(t.space.small)
+        .p(t.space.small)
+        .sovra_surface(Surface::Subtle, cx)
+        .child(Icon::new(IconName::Code).text_color(cx.theme().primary))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .sovra_text(TextRole::Body, cx)
+                        .whitespace_normal()
+                        .child(what),
+                )
+                .child(
+                    div()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .whitespace_normal()
+                        .child(detail),
+                ),
+        )
+        .child(
+            design::primary_button(("code-offer-open", index), "Open in Code", cx)
+                .small()
+                .icon(Icon::new(IconName::Code))
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    let chat_pi = shell.chat_pi_service();
+                    shell.route_project(project.clone(), chat_pi, cx);
+                })),
+        )
 }
 
 /// A team or research board that its turn left unfinished (the turn failed or

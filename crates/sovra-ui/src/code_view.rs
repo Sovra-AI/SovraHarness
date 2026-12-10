@@ -154,10 +154,15 @@ enum Asked {
 
 /// A request carried over from chat.
 struct Carried {
+    /// Empty when chat only asked to begin ("start a new project on my Pi"): the
+    /// project opens ready to be told what to make.
     prompt: String,
     /// Sent as soon as a project is open, because the person already pressed Send
     /// in chat. A prefilled draft (a `/goal` from the Skills page) waits instead.
     send: bool,
+    /// The board the chat said the project is for. A new project starts with it; a
+    /// project that already has a board keeps its own.
+    device: Option<sovra_core::code::DeviceTarget>,
 }
 
 struct Snapshot {
@@ -775,6 +780,7 @@ impl CodeView {
         self.carried = Some(Carried {
             prompt,
             send: false,
+            device: None,
         });
         cx.notify();
     }
@@ -784,7 +790,24 @@ impl CodeView {
     /// the suggested folder, another folder, or the project already open.
     pub(crate) fn carry_request(&mut self, prompt: String, cx: &mut Context<Self>) {
         let name = sovra_core::project_folder_name(&prompt);
-        self.carried = Some(Carried { prompt, send: true });
+        self.carry_project(prompt, None, name, cx);
+    }
+
+    /// [`Self::carry_request`] for new work chat understood more of: `request` may be
+    /// empty ("start a new project on it"), and `device` is the board it is for. The
+    /// Start page still asks where to save it first.
+    pub(crate) fn carry_project(
+        &mut self,
+        request: String,
+        device: Option<sovra_core::code::DeviceTarget>,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.carried = Some(Carried {
+            prompt: request,
+            send: true,
+            device,
+        });
         self.wanted_folder = Some(name.clone());
         // Not a session control: it never holds up the Start page's buttons.
         self.dispatch(CodeCommand::SuggestFolder { name }, cx);
@@ -2921,11 +2944,25 @@ impl CodeView {
         let draft = self.draft(session, window, cx);
         if let Some(carried) = self.carried.take() {
             self.forget_suggestion();
-            draft.update(cx, |input, cx| {
-                input.set_value(carried.prompt.clone(), window, cx);
-            });
-            if carried.send {
-                self.submit(&session.id, carried.prompt, window, cx);
+            // The board goes first, so the helper's first turn already knows it.
+            if session.device.is_none()
+                && let Some(device) = carried.device
+            {
+                self.dispatch(
+                    CodeCommand::SetDevice {
+                        session_id: session.id.clone(),
+                        device: Some(device),
+                    },
+                    cx,
+                );
+            }
+            if !carried.prompt.is_empty() {
+                draft.update(cx, |input, cx| {
+                    input.set_value(carried.prompt.clone(), window, cx);
+                });
+                if carried.send {
+                    self.submit(&session.id, carried.prompt, window, cx);
+                }
             }
         }
         if self
@@ -3445,20 +3482,51 @@ impl CodeView {
                     .child(readout::start_hint(asking)),
             )
             .children(self.carried.as_ref().map(|carried| {
-                let request = carried.prompt.chars().take(200).collect::<String>();
+                let (short, full) = if carried.prompt.is_empty() {
+                    (
+                        readout::WAITING_TO_BEGIN.to_owned(),
+                        readout::WAITING_TO_BEGIN.to_owned(),
+                    )
+                } else {
+                    let request = carried.prompt.chars().take(200).collect::<String>();
+                    (
+                        readout::waiting_request(&request, carried.send),
+                        readout::waiting_request(&carried.prompt, carried.send),
+                    )
+                };
                 div()
                     .id("code-carried")
                     .test_support()
                     // The page shows a short form; the whole request is said here.
                     .role(Role::Note)
-                    .aria_label(readout::waiting_request(&carried.prompt, carried.send))
+                    .aria_label(full)
                     .w_full()
                     .min_w_0()
                     .whitespace_normal()
                     .text_center()
                     .sovra_text(TextRole::Caption, cx)
-                    .child(readout::waiting_request(&request, carried.send))
-            }));
+                    .child(short)
+            }))
+            .children(
+                self.carried
+                    .as_ref()
+                    .and_then(|carried| carried.device.as_ref())
+                    .map(|device| {
+                        let line = readout::waiting_board(device.name(), &device.address);
+                        div()
+                            .id("code-carried-board")
+                            .test_support()
+                            .role(Role::Note)
+                            .aria_label(line.clone())
+                            .w_full()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .text_center()
+                            .sovra_text(TextRole::Caption, cx)
+                            .text_color(t.text_secondary)
+                            .child(line)
+                    }),
+            );
         // Asked where to save, the folder comes first; otherwise the one button does.
         let body = if asking {
             body.child(folder).child(actions)

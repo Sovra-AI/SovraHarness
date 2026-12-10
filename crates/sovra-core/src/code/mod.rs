@@ -15,6 +15,7 @@ mod config;
 mod devices;
 mod diff;
 pub mod engine;
+pub mod entry;
 mod formatter;
 mod git;
 mod glob;

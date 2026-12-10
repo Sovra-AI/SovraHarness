@@ -91,6 +91,9 @@ pub enum AgUiWidget {
     },
     /// A computer-pool card: setup steps, the computers, or a job.
     Pool(crate::pool::PoolCard),
+    /// The chat helper's offer to start this work in Code. Nothing happens until the
+    /// person presses **Open in Code**, which asks where to save it first.
+    CodeOffer(crate::code::entry::CodeOffer),
 }
 
 /// Live activity payload for AG-UI `ACTIVITY_SNAPSHOT` (team card or research board).
