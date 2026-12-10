@@ -109,8 +109,7 @@ fn render_code_offer(
     };
     let board = project
         .device
-        .map(|device| format!("For your {}. ", device.name))
-        .unwrap_or_default();
+        .map_or_else(String::new, |device| format!("For your {}. ", device.name));
     let detail = format!("{board}You choose where it is saved, then the coding helper starts.");
     h_flex()
         .id(("code-offer", index))

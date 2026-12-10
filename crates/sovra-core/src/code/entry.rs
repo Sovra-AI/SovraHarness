@@ -142,7 +142,8 @@ pub fn code_entry(prompt: &str, earlier: &[&str], coding_enabled: bool) -> Optio
     let named = device_named(&text);
     let build = classify_coding_request(prompt) == CodingRequest::Build;
     // "How do I start a project?" asks for an answer, not a project.
-    let asks = asks_for_work(&text) && !(is_howto(&text) && !has_build_request(&text));
+    let only_howto = is_howto(&text) && !has_build_request(&text);
+    let asks = !only_howto && asks_for_work(&text);
     let project = asks && starts_project(&text);
     // "Build something on my Raspberry Pi": making, for a board, is coding.
     let for_board = named.is_some()
@@ -310,11 +311,12 @@ fn codes_something(text: &str) -> bool {
     if words.iter().any(|word| LEARNING.contains(word)) {
         return false;
     }
+    let writes_code = words
+        .windows(2)
+        .any(|pair| pair[0] == "write" && matches!(pair[1], "code" | "some"))
+        && words.contains(&"code");
     words.contains(&"coding")
-        || words
-            .windows(2)
-            .any(|pair| pair[0] == "write" && matches!(pair[1], "code" | "some"))
-            && words.contains(&"code")
+        || writes_code
         || text
             .split(['.', '!', '?', ';', ':', ','])
             .any(|sentence| opens_with_verb(sentence, &["code", "program"]))

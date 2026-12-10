@@ -1503,7 +1503,8 @@ impl Shell {
         });
         let typed = self.composer_input.read(cx).value().trim().to_owned();
         // A shortcut being typed is not a description of the project.
-        let request = (!typed.is_empty() && !typed.starts_with('/')).then_some(typed);
+        let shortcut_or_empty = typed.is_empty() || typed.starts_with('/');
+        let request = (!shortcut_or_empty).then_some(typed);
         if request.is_some() {
             self.clear_composer(window, cx);
         }
