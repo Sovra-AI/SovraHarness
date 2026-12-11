@@ -117,11 +117,15 @@ fn knowledge_sections_stay_reachable_at_minimum_wide_and_double_text_sizes(
         cx.update_window(window.into(), |_, window, cx| {
             for mode in [ThemeMode::Dark, ThemeMode::Light] {
                 Theme::change(mode, Some(window), cx);
+                assert!(window.try_find("knowledge-auto-status").is_none());
+                knowledge::reveal(window, "knowledge-relationships", cx);
+                window.click("knowledge-relationships", cx);
                 knowledge::reveal(window, "knowledge-auto-status", cx);
                 assert_eq!(
                     window.find("knowledge-auto-status").label(),
                     Some("2 files sorted · 5 findings")
                 );
+                window.click("knowledge-overview", cx);
                 for (section, content) in [
                     ("knowledge-files", "index-folder"),
                     ("knowledge-relationships", "knowledge-auto-details"),
@@ -542,6 +546,11 @@ fn semantic_folder_choice_discloses_the_destination_and_fits_each_layout(cx: &mu
                 train_ok: false,
             }])))
             .unwrap();
+        events
+            .send_blocking(Event::FileIndex(IndexEvent::SearchHelper(Some(
+                "local@1".into(),
+            ))))
+            .unwrap();
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(16));
         cx.run_until_parked();
@@ -626,8 +635,22 @@ fn semantic_folder_choice_discloses_the_destination_and_fits_each_layout(cx: &mu
                 assert!(
                     sent.contains(&Command::FileIndex(IndexCommand::ConfigureSemantic {
                         root_id: "folder".into(),
-                        target: Some(target.clone())
+                        target: Some(target.clone().into())
                     }))
+                );
+                knowledge::reveal(window, "choose-semantic-folder", cx);
+                window.click("choose-semantic-folder", cx);
+                knowledge::reveal(window, "folder-enable-built-in", cx);
+                window.click("folder-enable-built-in", cx);
+                let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+                assert!(
+                    sent.contains(&Command::FileIndex(IndexCommand::ConfigureSemantic {
+                        root_id: "folder".into(),
+                        target: Some(semantic::FolderSearchHelper::BuiltIn {
+                            model: "local@1".into()
+                        }),
+                    })),
+                    "the local choice works without a memory service"
                 );
             })
             .unwrap();

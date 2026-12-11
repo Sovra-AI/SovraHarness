@@ -182,7 +182,7 @@ group's computers can join in to help, and everyone gets the finished model.
   <tr>
     <td width="33%" valign="top"><b>Skills</b><br>Dozens of ready-made things to ask for. Pick one and it fills in the chat for you.</td>
     <td width="33%" valign="top"><b>Code</b><br>Say what you want built. Sovra edits files, runs tests and asks before changes. You can edit and save files yourself, answer the helper's questions, or type `/` for built-in commands.</td>
-    <td width="33%" valign="top"><b>Knowledge</b><br>Point Sovra at your folders. It remembers the details and finds them by what they mean.</td>
+    <td width="33%" valign="top"><b>Knowledge</b><br>Add folders and find information by meaning with built-in local search. A simple search page shows excerpts; maps and analysis open when you need them.</td>
   </tr>
   <tr>
     <td width="33%" valign="top"><b>Helpers</b><br>A team of AI helpers that work together on bigger jobs.</td>

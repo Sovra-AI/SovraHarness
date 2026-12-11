@@ -88,7 +88,7 @@ fn granted_folder_answers_a_question_that_names_no_file() {
         natural
             .notices
             .iter()
-            .any(|notice| notice.contains("not fully vectorised"))
+            .any(|notice| notice.contains("Search coverage is incomplete"))
     );
 
     let lexical_paraphrase = answer_from_index(&store, &query(PARAPHRASE), &[]).unwrap();
@@ -143,7 +143,8 @@ fn granted_folder_answers_a_question_that_names_no_file() {
         hybrid
             .notices
             .iter()
-            .any(|notice| notice.contains("not fully vectorised") && notice.contains("not proof"))
+            .any(|notice| notice.contains("Search coverage is incomplete")
+                && notice.contains("not proof"))
     );
 
     let partial_identifier = answer_from_index(
@@ -160,7 +161,7 @@ fn granted_folder_answers_a_question_that_names_no_file() {
         partial_identifier
             .notices
             .iter()
-            .any(|notice| notice.contains("not fully vectorised"))
+            .any(|notice| notice.contains("Search coverage is incomplete"))
     );
 
     let rest = store.pending(&setting).unwrap();
@@ -187,7 +188,7 @@ fn granted_folder_answers_a_question_that_names_no_file() {
         !complete
             .notices
             .iter()
-            .any(|notice| notice.contains("not fully vectorised"))
+            .any(|notice| notice.contains("Search coverage is incomplete"))
     );
 
     store.remove(&root.id).unwrap();
