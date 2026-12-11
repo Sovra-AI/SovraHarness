@@ -169,6 +169,14 @@ fn knowledge_map_fits_the_pane_and_expands_through_the_native_controls(cx: &mut 
         let shell = retained.get().unwrap();
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
+            shell.update(cx, |shell, cx| {
+                shell.select_knowledge_section(
+                    crate::knowledge_view::KnowledgeSection::Relationships,
+                    cx,
+                );
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
             window.click("open-knowledge-map", cx);
             window.render_frame(cx);
             let request = std::iter::from_fn(|| commands.try_recv().ok())

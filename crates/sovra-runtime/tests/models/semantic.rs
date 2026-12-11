@@ -52,6 +52,7 @@ struct SemanticState {
     generation: u64,
     setting: Option<SemanticSetting>,
     vector: Option<EmbeddingVector>,
+    coverage_unavailable: bool,
 }
 #[derive(Debug, Default)]
 struct Index(Mutex<SemanticState>);
@@ -96,6 +97,9 @@ impl FileIndex for Index {
         Some(self)
     }
     fn list(&self) -> Result<Vec<IndexedRoot>, IndexError> {
+        if self.0.lock().unwrap().coverage_unavailable {
+            return Err(IndexError("Coverage temporarily unavailable".into()));
+        }
         Ok(vec![root()])
     }
     fn recover(&self) -> Result<(), IndexError> {
@@ -150,7 +154,7 @@ impl SemanticIndex for Index {
     fn settings(&self) -> Result<Vec<SemanticSetting>, IndexError> {
         Ok(self.0.lock().unwrap().setting.clone().into_iter().collect())
     }
-    fn configure(&self, root: &str, target: Option<&EmbeddingTarget>) -> Result<(), IndexError> {
+    fn configure(&self, root: &str, target: Option<&FolderSearchHelper>) -> Result<(), IndexError> {
         let mut state = self.0.lock().unwrap();
         state.generation += 1;
         state.setting = target.map(|target| SemanticSetting {
@@ -252,7 +256,7 @@ fn configure(client: &Client, target: Option<EmbeddingTarget>) {
     client
         .send(Command::FileIndex(IndexCommand::ConfigureSemantic {
             root_id: "folder".into(),
-            target,
+            target: target.map(Into::into),
         }))
         .unwrap();
 }
@@ -302,7 +306,8 @@ async fn transport(kind: ProviderKind) {
     let target = EmbeddingTarget::for_embeddings(&connection, &model).unwrap();
     connection.manual_models.push(model);
     let fixture = Fixture::new(connection, Some("embedding-test-key"));
-    let client = start(&fixture, Arc::new(Index::default()));
+    let index = Arc::new(Index::default());
+    let client = start(&fixture, index.clone());
     event(
         &client,
         |e| matches!(e,Event::FileIndex(IndexEvent::Semantic(s))if s.is_empty()),
@@ -320,8 +325,11 @@ async fn transport(kind: ProviderKind) {
     );
     configure(&client, Some(target));
     event(&client,|e|matches!(e,Event::FileIndex(IndexEvent::Semantic(s))if s.first().is_some_and(|s|s.embedded==1))).await;
+    index.0.lock().unwrap().coverage_unavailable = true;
     query(&client, 2, "aircraft");
     event(&client,|e|matches!(e,Event::FileIndex(IndexEvent::Results{request_id:2,passages})if passages==&vec![passage()])).await;
+    event(&client, |event| matches!(event, Event::FileIndex(IndexEvent::SearchNotice { request_id: 2, message }) if message.contains("Coverage temporarily unavailable"))).await;
+    index.0.lock().unwrap().coverage_unavailable = false;
     let count = server.requests.lock().unwrap().len();
     let mut saved = fixture.repo.load().unwrap();
     saved.connections[0].base_url.push_str("/changed");

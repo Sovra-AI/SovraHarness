@@ -176,7 +176,7 @@ fn notices(mut notices: Vec<String>, shortened: bool, empty: bool) -> Vec<String
 
 fn read_failure(error: &IndexError) -> String {
     format!(
-        "Indexed folders could not be read ({error}). This is not proof the fact is absent, and the folders are not fully vectorised."
+        "Connected folders could not be read ({error}). Search coverage is incomplete; this is not proof a file or detail is absent."
     )
 }
 

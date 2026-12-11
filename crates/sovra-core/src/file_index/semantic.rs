@@ -13,12 +13,51 @@ pub fn embedding_targets(state: &crate::models::ModelsState, query: &str) -> Vec
     crate::models::model_destinations(state, query, crate::models::ModelWork::Embeddings)
 }
 
+/// A local helper or an explicitly approved service. Untagged service values keep
+/// the on-disk format used before the local helper was available.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum FolderSearchHelper {
+    BuiltIn {
+        #[serde(rename = "built_in")]
+        model: String,
+    },
+    Service(EmbeddingTarget),
+}
+
+impl From<EmbeddingTarget> for FolderSearchHelper {
+    fn from(target: EmbeddingTarget) -> Self {
+        Self::Service(target)
+    }
+}
+
+impl FolderSearchHelper {
+    pub fn label(&self) -> String {
+        match self {
+            Self::BuiltIn { .. } => "Built into Sovra · on this computer".into(),
+            Self::Service(target) => format!("{} · {}", target.key.model_id, target.base_url),
+        }
+    }
+
+    pub fn admits(&self, similarity: f64, best: f64) -> bool {
+        match self {
+            Self::BuiltIn { .. } => {
+                similarity >= crate::BUILT_IN_SIMILARITY_FLOOR
+                    && similarity >= best - crate::BUILT_IN_SIMILARITY_GAP
+            }
+            // Chosen services use different score scales. Preserve their existing
+            // retrieval policy rather than applying the local model's calibration.
+            Self::Service(_) => true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SemanticSetting {
     /// Monotonic consent generation; disabling/re-enabling never resurrects work.
     pub id: u64,
     pub root_id: String,
-    pub target: EmbeddingTarget,
+    pub target: FolderSearchHelper,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,8 +156,17 @@ pub trait TextEmbedder: Send + Sync + std::fmt::Debug {
 
 /// Optional capability of the local index. All operations run on blocking workers.
 pub trait SemanticIndex: Send + Sync {
+    /// Adopt the local helper for folders without a saved choice. Explicit off
+    /// and service choices must survive restarts; a changed local model rebuilds.
+    fn initialize_built_in(&self, _model: &str) -> Result<(), IndexError> {
+        Ok(())
+    }
     fn settings(&self) -> Result<Vec<SemanticSetting>, IndexError>;
-    fn configure(&self, root_id: &str, target: Option<&EmbeddingTarget>) -> Result<(), IndexError>;
+    fn configure(
+        &self,
+        root_id: &str,
+        target: Option<&FolderSearchHelper>,
+    ) -> Result<(), IndexError>;
     fn status(&self, setting: &SemanticSetting) -> Result<SemanticStatus, IndexError>;
     fn pending(&self, setting: &SemanticSetting) -> Result<Vec<EmbeddingInput>, IndexError>;
     /// The next passages to embed, looking on from `after`, with where the look
@@ -157,18 +205,18 @@ pub struct SemanticLeg {
 }
 
 pub fn vector_off_notice() -> &'static str {
-    "Vector search is not turned on for these folders. These matches use the words in the files, so a differently worded question may be missed. This is not proof the fact is absent, and the folders are not fully vectorised."
+    "Search by meaning is off for these folders. Only matching words are available. Search coverage is incomplete; no match is not proof a file or detail is absent."
 }
 
 pub fn vector_partial_notice(embedded: u64, total: u64) -> String {
     format!(
-        "Vector search has read {embedded} of {total} passages in a connected folder. Word matches are still included. The folder is not fully vectorised, and a missing detail is not proof the fact is absent."
+        "Preparing search by meaning: {embedded} of {total} passages ready in a connected folder. Word matches still work. Search coverage is incomplete; no match is not proof a file or detail is absent."
     )
 }
 
 pub fn vector_unavailable_notice(reason: &str) -> String {
     format!(
-        "Vector search could not finish ({reason}). Word matches are still included. The folder is not fully vectorised, and a missing detail is not proof the fact is absent."
+        "Search by meaning could not finish ({reason}). Word matches still work. Search coverage is incomplete; no match is not proof a file or detail is absent."
     )
 }
 
@@ -240,17 +288,14 @@ pub fn answer_from_index(
             }
         }
     }
-    let mut report = retrieval_report(lexical, legs, query.limit, configured);
+    let mut report = retrieval_report(lexical, legs, super::MAX_SEARCH_RESULTS, configured);
     let references: Vec<PassageRef> = report
         .passages
         .iter()
         .map(|passage| passage.reference.clone())
         .collect();
-    report.passages = index
-        .read_many(&references)
-        .into_iter()
-        .filter_map(Result::ok)
-        .collect();
+    report.passages = index.read_distinct(&references)?;
+    report.passages.truncate(query.limit);
     Ok(report)
 }
 
@@ -304,7 +349,7 @@ pub fn fuse_passages(legs: Vec<Vec<IndexPassage>>, limit: usize) -> Vec<IndexPas
     scores
         .into_iter()
         .take(limit)
-        .map(|(_, (_, p))| p)
+        .map(|(_, (_, passage))| passage)
         .collect()
 }
 
@@ -312,6 +357,46 @@ pub fn fuse_passages(legs: Vec<Vec<IndexPassage>>, limit: usize) -> Vec<IndexPas
 mod tests {
     use super::*;
     use crate::models::{ModelConnection, ModelInfo, ProviderKind};
+
+    #[test]
+    fn folder_helper_preserves_service_json_and_has_a_local_match_gate() {
+        let target = EmbeddingTarget::for_embeddings(
+            &ModelConnection::new("local", ProviderKind::Ollama),
+            &ModelInfo {
+                id: "embed".into(),
+                output_modalities: vec!["embeddings".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let old_json = serde_json::to_string(&target).unwrap();
+        let helper: FolderSearchHelper = serde_json::from_str(&old_json).unwrap();
+        assert_eq!(helper, FolderSearchHelper::Service(target));
+        assert_eq!(serde_json::to_string(&helper).unwrap(), old_json);
+        let local = FolderSearchHelper::BuiltIn {
+            model: "local@1".into(),
+        };
+        assert_eq!(
+            serde_json::from_str::<FolderSearchHelper>(&serde_json::to_string(&local).unwrap())
+                .unwrap(),
+            local
+        );
+        assert!(local.admits(0.3, 0.35));
+        assert!(!local.admits(0.1, 0.35));
+        assert!(!local.admits(0.2, 0.5));
+    }
+
+    #[test]
+    fn equal_wording_alone_does_not_merge_independent_documents() {
+        let first = passage("profile");
+        let mut copy = passage("another-folder/profile-copy");
+        copy.text = format!("Source: profile-copy.txt\n\n{}", first.text);
+        let other = passage("letter");
+        assert_eq!(
+            fuse_passages(vec![vec![first.clone(), copy.clone(), other]], 2),
+            vec![first, copy]
+        );
+    }
 
     /// Regression: a ranking that worked was thrown away, and the search
     /// failed, when only the progress count could not be read.
@@ -325,7 +410,7 @@ mod tests {
             report
                 .notices
                 .iter()
-                .any(|notice| notice.contains("not fully vectorised")),
+                .any(|notice| notice.contains("Search coverage is incomplete")),
             "{:?}",
             report.notices
         );

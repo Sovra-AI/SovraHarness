@@ -2,11 +2,11 @@
 
 use async_channel::Sender;
 use sovra_core::{
-    Event,
+    BuiltInSearchHelper, Event,
     file_index::{
         FileIndex, IndexError, IndexEvent, IndexPassage, IndexQuery,
         semantic::{
-            EmbeddingTarget, PendingCursor, SearchReport, SemanticIndex, SemanticLeg,
+            FolderSearchHelper, PendingCursor, SearchReport, SemanticIndex, SemanticLeg,
             SemanticSetting, SemanticStatus, TextEmbedder, retrieval_report,
         },
     },
@@ -19,47 +19,53 @@ use std::time::Duration;
 #[derive(Debug)]
 pub(super) struct Service {
     store: Arc<dyn FileIndex>,
-    repository: ModelRepository,
+    repository: Option<ModelRepository>,
+    built_in: Option<BuiltInSearchHelper>,
     blocked: Mutex<BTreeSet<String>>,
     changed: tokio::sync::watch::Sender<u64>,
 }
 
 pub(super) struct Runtime {
     pub(super) service: Arc<Service>,
-    commands: Sender<(String, Option<EmbeddingTarget>)>,
+    commands: Sender<(String, Option<FolderSearchHelper>)>,
     task: tokio::task::JoinHandle<()>,
 }
 
 impl Runtime {
     pub(super) fn start(
         store: Arc<dyn FileIndex>,
-        repository: ModelRepository,
+        repository: Option<ModelRepository>,
+        built_in: Option<BuiltInSearchHelper>,
         events: Sender<Event>,
         handle: &tokio::runtime::Handle,
     ) -> Self {
         let service = Arc::new(Service {
             store,
             repository,
+            built_in,
             blocked: Mutex::new(BTreeSet::new()),
             changed: tokio::sync::watch::channel(0).0,
         });
-        let (commands, receiver) = async_channel::bounded::<(String, Option<EmbeddingTarget>)>(16);
+        let (commands, receiver) =
+            async_channel::bounded::<(String, Option<FolderSearchHelper>)>(16);
         let task = handle.spawn({
             let service = service.clone();
             async move {
+                let _ = events.send(Event::FileIndex(IndexEvent::SearchHelper(service.built_in.as_ref().map(|helper| helper.model.clone())))).await;
                 let mut changes = service.changed.subscribe();
                 let mut errors = BTreeMap::<u64,String>::new();
                 // Where each folder's look for passages to embed stopped.
                 let mut places = BTreeMap::<u64, PendingCursor>::new();
                 // What the page was last told, so unchanged progress is not re-sent.
                 let mut told = None::<Vec<SemanticStatus>>;
-                // No folder has search by meaning set up: nothing to do until
-                // a setting changes, which arrives as a command or a change.
+                // Recheck idle folders so a newly added grant can adopt local
+                // search without requiring a service-selection command.
                 let mut resting = false;
                 loop {
                     let work = async {
                         if resting {
-                            std::future::pending::<bool>().await
+                            tokio::time::sleep(Duration::from_secs(2)).await;
+                            cycle(service.clone(), &events, &mut errors, &mut places, &mut told).await
                         } else {
                             cycle(service.clone(), &events, &mut errors, &mut places, &mut told).await
                         }
@@ -112,7 +118,7 @@ impl Runtime {
     pub(super) fn configure(
         &self,
         root: String,
-        target: Option<EmbeddingTarget>,
+        target: Option<FolderSearchHelper>,
     ) -> Result<(), IndexError> {
         self.revoke(&root);
         self.commands.try_send((root, target)).map_err(|_| {
@@ -136,11 +142,11 @@ fn capability(store: &dyn FileIndex) -> Result<&dyn SemanticIndex, IndexError> {
 async fn configure(
     service: Arc<Service>,
     root: String,
-    target: Option<EmbeddingTarget>,
+    target: Option<FolderSearchHelper>,
 ) -> Result<(), IndexError> {
     super::retrieve(move || {
         if let Some(target) = &target {
-            HttpEmbedder::from_repository(&service.repository, target)?;
+            service.resolve_embedder(target)?;
         }
         capability(service.store.as_ref())?.configure(&root, target.as_ref())
     })
@@ -148,6 +154,30 @@ async fn configure(
 }
 
 impl Service {
+    fn resolve_embedder(
+        &self,
+        target: &FolderSearchHelper,
+    ) -> Result<Arc<dyn TextEmbedder>, IndexError> {
+        match target {
+            FolderSearchHelper::BuiltIn { model } => self
+                .built_in
+                .as_ref()
+                .filter(|helper| helper.model == *model)
+                .map(|helper| helper.embedder.clone())
+                .ok_or_else(|| {
+                    IndexError(
+                        "The built-in search helper is unavailable in this copy of Sovra.".into(),
+                    )
+                }),
+            FolderSearchHelper::Service(target) => {
+                let repository = self.repository.as_ref().ok_or_else(|| {
+                    IndexError("Set up this search service in Models first.".into())
+                })?;
+                Ok(Arc::new(HttpEmbedder::from_repository(repository, target)?))
+            }
+        }
+    }
+
     fn allowed(&self, root: &str) -> bool {
         !self
             .blocked
@@ -164,7 +194,7 @@ impl Service {
     async fn embedder(
         self: &Arc<Self>,
         setting: &SemanticSetting,
-    ) -> Result<HttpEmbedder, IndexError> {
+    ) -> Result<Arc<dyn TextEmbedder>, IndexError> {
         let service = self.clone();
         let setting = setting.clone();
         super::retrieve(move || {
@@ -174,7 +204,7 @@ impl Service {
                 ));
             }
             capability(service.store.as_ref())?.status(&setting)?;
-            HttpEmbedder::from_repository(&service.repository, &setting.target)
+            service.resolve_embedder(&setting.target)
         })
         .await
     }
@@ -191,7 +221,7 @@ impl Service {
         let semantic = tokio::select! {
             biased;
             _ = changes.changed() => Err(IndexError("Semantic settings changed during this search. Word matches are still included.".into())),
-            result = tokio::time::timeout(Duration::from_secs(10), self.semantic_legs(&query)) => result.unwrap_or_else(|_| Err(IndexError("Vector search took too long. Word matches are still included.".into()))),
+            result = tokio::time::timeout(Duration::from_secs(10), self.semantic_legs(&query)) => result.unwrap_or_else(|_| Err(IndexError("Search by meaning took too long. Word matches are still included.".into()))),
         };
         let (semantic_legs, configured) = match semantic {
             Ok(ready) => ready,
@@ -205,18 +235,45 @@ impl Service {
                 true,
             ),
         };
-        let mut report = retrieval_report(keywords, semantic_legs, query.limit, configured);
+        let mut report = retrieval_report(
+            keywords,
+            semantic_legs,
+            sovra_core::file_index::MAX_SEARCH_RESULTS,
+            configured,
+        );
+        let store = self.store.clone();
+        let roots = match super::retrieve(move || store.list()).await {
+            Ok(roots) => roots,
+            Err(error) => {
+                report.notices.push(format!("Folder coverage could not be checked ({error}). Available matches are included; no match is not proof a file is absent."));
+                vec![]
+            }
+        };
+        for root in roots
+            .iter()
+            .filter(|root| query.roots.is_empty() || query.roots.contains(&root.id))
+        {
+            if root.status != sovra_core::file_index::IndexStatus::Ready
+                || root.progress.skipped > 0
+                || root.progress.failed > 0
+                || !root.issues.is_empty()
+            {
+                report.notices.push(format!("{}: folder reading is incomplete or has items to review. Open Knowledge → Files to check progress and retry unread files.", root.path.display()));
+            }
+        }
         // Network work may outlive a scan or removal. Resolve every final citation
         // against current grants/versions immediately before returning it.
         let store = self.store.clone();
         let passages = report.passages;
         report.passages = super::retrieve(move || {
-            Ok(passages
+            let references: Vec<_> = passages
                 .into_iter()
-                .filter_map(|passage| store.read(&passage.reference).ok())
-                .collect())
+                .map(|passage| passage.reference)
+                .collect();
+            store.read_distinct(&references)
         })
         .await?;
+        report.passages.truncate(query.limit);
         Ok(report)
     }
 
@@ -228,8 +285,37 @@ impl Service {
         if settings.is_empty() {
             return Ok((Vec::new(), false));
         }
+        let store = self.store.clone();
         let mut legs = Vec::new();
+        let roots = match super::retrieve(move || store.list()).await {
+            Ok(roots) => roots,
+            Err(error) => {
+                legs.push(SemanticLeg {
+                    passages: vec![],
+                    embedded: 0,
+                    total: 0,
+                    unavailable: Some(format!("folder coverage could not be checked: {error}")),
+                });
+                vec![]
+            }
+        };
         let mut considered = false;
+        for root in roots
+            .iter()
+            .filter(|root| query.roots.is_empty() || query.roots.contains(&root.id))
+        {
+            if !settings.iter().any(|setting| setting.root_id == root.id) {
+                legs.push(SemanticLeg {
+                    passages: vec![],
+                    embedded: 0,
+                    total: 0,
+                    unavailable: Some(format!(
+                        "search by meaning is off for {}",
+                        root.path.display()
+                    )),
+                });
+            }
+        }
         for setting in settings {
             if !self.allowed(&setting.root_id)
                 || (!query.roots.is_empty() && !query.roots.contains(&setting.root_id))
@@ -306,6 +392,16 @@ async fn cycle(
     places: &mut BTreeMap<u64, PendingCursor>,
     told: &mut Option<Vec<SemanticStatus>>,
 ) -> bool {
+    if let Some(helper) = &service.built_in {
+        let store = service.store.clone();
+        let model = helper.model.clone();
+        if super::retrieve(move || capability(store.as_ref())?.initialize_built_in(&model))
+            .await
+            .is_err()
+        {
+            return true;
+        }
+    }
     let Ok(settings) = service.settings().await else {
         return true;
     };
@@ -329,11 +425,15 @@ async fn cycle(
         if !service.allowed(&setting.root_id) {
             continue;
         }
-        // A failed batch is not repeatedly sent to a possibly paid service.
+        // A local write can fail briefly while a scan is committing. Retry
+        // locally on the next round; never repeat a failed paid-service batch.
+        if matches!(setting.target, FolderSearchHelper::BuiltIn { .. }) {
+            errors.remove(&setting.id);
+        }
         if let std::collections::btree_map::Entry::Vacant(entry) = errors.entry(setting.id) {
             let result = tokio::time::timeout(
                 Duration::from_secs(30),
-                batch(
+                prepare(
                     service.clone(),
                     setting.clone(),
                     places.get(&setting.id).cloned(),
@@ -375,6 +475,28 @@ async fn status(
     setting: SemanticSetting,
 ) -> Result<SemanticStatus, IndexError> {
     super::retrieve(move || capability(service.store.as_ref())?.status(&setting)).await
+}
+
+/// Local work has no network rate limit. Process a bounded set of small batches
+/// per folder before resting, yielding between them so control remains responsive.
+/// Service work keeps its previous one-batch cadence and failure policy.
+async fn prepare(
+    service: Arc<Service>,
+    setting: SemanticSetting,
+    mut after: Option<PendingCursor>,
+) -> Result<Option<PendingCursor>, IndexError> {
+    let rounds = match &setting.target {
+        FolderSearchHelper::BuiltIn { .. } => 32,
+        FolderSearchHelper::Service(_) => 1,
+    };
+    for _ in 0..rounds {
+        after = batch(service.clone(), setting.clone(), after).await?;
+        if after.is_none() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    Ok(after)
 }
 
 /// Embeds the next few passages of one folder. Returns where to look on from
