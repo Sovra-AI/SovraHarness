@@ -255,6 +255,12 @@ mod tests {
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             assert!(window.find("explore-query").visible());
+            assert!(window.try_find("explore-map-count").is_none());
+            for i in 0..3usize {
+                assert!(window.try_find(("explore-source", i)).is_some());
+            }
+            window.click("explore-analysis", cx);
+            window.render_frame(cx);
             assert_eq!(
                 window.find("explore-map-count").label(),
                 Some("This search returned 3 excerpts and 1 shared connection.")
