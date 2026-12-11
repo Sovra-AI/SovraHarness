@@ -18,6 +18,7 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 - **Find files by meaning without setting up a service.** Connected folders use Sovra's built-in local search helper in chat and Knowledge. Existing service choices remain, preparation progress stays visible, and duplicate copies no longer crowd out other results.
 - **A simpler Knowledge page.** Start with search or Add folders, read short source excerpts, and open connections, maps and analysis when you need them.
+- Local meaning search uses the document wording so added filename and section labels do not hide a short CV match; word search keeps that source context.
 
 - **Read every conversation message aloud.** Code prompts and replies now show a
   small play icon beside the message; long replies show one at each end so it

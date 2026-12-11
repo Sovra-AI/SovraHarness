@@ -523,7 +523,18 @@ async fn batch(
         return Ok(None);
     }
     let embedder = service.embedder(&setting).await?;
-    let texts: Vec<_> = inputs.iter().map(|i| i.text.clone()).collect();
+    // The small local model is calibrated on source wording. Index-added path
+    // and section labels can overwhelm a short passage; lexical search still
+    // retains that context, and explicitly chosen services keep their contract.
+    let texts: Vec<_> = inputs
+        .iter()
+        .map(|input| match &setting.target {
+            FolderSearchHelper::BuiltIn { .. } => {
+                sovra_core::file_index::passage_wording(&input.text).to_owned()
+            }
+            FolderSearchHelper::Service(_) => input.text.clone(),
+        })
+        .collect();
     let vectors = embedder.embed(&texts).await?;
     super::retrieve(move || {
         if !service.allowed(&setting.root_id) {

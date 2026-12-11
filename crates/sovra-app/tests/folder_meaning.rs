@@ -121,6 +121,16 @@ async fn cv_finds_a_profile_in_chat_and_knowledge_without_a_service() {
     else {
         panic!("folder search failed");
     };
+    if passages.is_empty() {
+        let notice = wait(&client, |event| {
+            matches!(
+                event,
+                Event::FileIndex(IndexEvent::SearchNotice { request_id: 1, .. })
+            )
+        })
+        .await;
+        panic!("The profile was missed: {notice:?}");
+    }
     assert_eq!(passages.len(), 1, "{passages:?}");
     assert!(passages[0].path.starts_with("Profile"));
     client
