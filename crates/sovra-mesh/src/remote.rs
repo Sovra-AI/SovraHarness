@@ -383,6 +383,10 @@ fn connection(
 
 #[async_trait::async_trait]
 impl RemoteEndpoint for RemoteMesh {
+    fn online(&self) -> Option<bool> {
+        (!self.relays.is_empty()).then(|| self.connected_relay().is_some())
+    }
+
     fn address(&self) -> PeerAddress {
         let mut address = peer_address(self.primary());
         // Name a relay this computer is on; before any connects, the first configured one.

@@ -11,6 +11,11 @@ use super::{RemoteRequest, RemoteResponse};
 #[async_trait::async_trait]
 pub trait RemoteEndpoint: Send + Sync + std::fmt::Debug {
     fn address(&self) -> PeerAddress;
+    /// Whether a phone on another network can reach this endpoint right now. `None` when
+    /// it is not meant to be reached that way (same network only) or cannot tell.
+    fn online(&self) -> Option<bool> {
+        None
+    }
     async fn accept(&self) -> Result<Box<dyn RemoteHandshake>, TransportError>;
     async fn connect(
         &self,

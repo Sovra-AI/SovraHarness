@@ -219,6 +219,13 @@ fn slept(monotonic: Duration, wall: Duration) -> bool {
     monotonic > SLEEP_GAP || wall.saturating_sub(monotonic) > SLEEP_GAP
 }
 
+/// How long phone access may be cut off from every relay before it is opened afresh.
+/// Longer than a relay reconnecting by itself after a blip; short enough that a phone
+/// is not kept out for long.
+const FIRST_CUT_OFF_RESTART: Duration = Duration::from_secs(45);
+/// With no Internet at all a restart cannot help, so they thin out to this.
+const MAX_CUT_OFF_RESTART: Duration = Duration::from_mins(10);
+
 pub(crate) struct RemoteRuntime {
     commands: Sender<RemoteCommand>,
     events: Sender<Event>,
@@ -311,6 +318,10 @@ struct Actor {
     /// Both clocks at the last tick, to notice that the computer slept.
     clock: Arc<dyn RemoteClock>,
     last_tick: (Instant, SystemTime),
+    /// Since when no relay has been connected, while access is on.
+    cut_off_since: Option<Instant>,
+    /// How long to stay cut off before the next restart; it grows while restarts do not help.
+    cut_off_wait: Duration,
     /// Address a phone already saved. The next listen must keep it dialable.
     preserve_address: Option<PeerAddress>,
     data: RemoteData,
@@ -357,6 +368,8 @@ impl Actor {
             clock,
             last_tick,
             preserve_address: None,
+            cut_off_since: None,
+            cut_off_wait: FIRST_CUT_OFF_RESTART,
             data,
             queries: JoinSet::new(),
         }
@@ -395,6 +408,7 @@ impl Actor {
                     stranger_requests = 0;
                     self.notice_sleep().await;
                     self.make_room();
+                    self.restart_when_cut_off(Instant::now()).await;
                     self.expire().await;
                     self.retry().await;
                 }
@@ -493,6 +507,57 @@ impl Actor {
             }
         }
         self.publish().await;
+    }
+
+    /// A change of network while awake (a VPN switching on or off, another Wi-Fi) can
+    /// leave phone access off every relay for good: the network library keeps asking
+    /// the old network's name servers and never reconnects. Nothing fails loudly, and a
+    /// phone away from home cannot get in until Sovra restarts. So when no relay has
+    /// been connected for a while, open phone access afresh, as after sleep: new
+    /// endpoints read the network as it is now. Paired phones stay paired.
+    ///
+    /// Left alone while a phone is connected (it is working, perhaps on this network
+    /// with no Internet) and while a pairing code is showing (a restart would drop it).
+    async fn restart_when_cut_off(&mut self, now: Instant) {
+        let online = self
+            .endpoint
+            .as_ref()
+            .and_then(|endpoint| endpoint.online());
+        match online {
+            Some(false) => {}
+            Some(true) => {
+                self.cut_off_since = None;
+                self.cut_off_wait = FIRST_CUT_OFF_RESTART;
+                return;
+            }
+            // Off, or reachable on this network only: nothing to watch.
+            None => {
+                self.cut_off_since = None;
+                return;
+            }
+        }
+        if !self.live_connections.is_empty() || self.state.invitation.is_some() {
+            self.cut_off_since = Some(now);
+            return;
+        }
+        let since = *self.cut_off_since.get_or_insert(now);
+        if now.saturating_duration_since(since) < self.cut_off_wait {
+            return;
+        }
+        tracing::info!(
+            waited_s = self.cut_off_wait.as_secs(),
+            "phone access is cut off from every relay; restarting it"
+        );
+        self.cut_off_since = None;
+        self.cut_off_wait = (self.cut_off_wait * 2).min(MAX_CUT_OFF_RESTART);
+        // Keep the address phones saved, as after sleep, so they reconnect by themselves.
+        if let Some(endpoint) = &self.endpoint {
+            self.preserve_address = Some(Self::current_address(endpoint.as_ref()));
+        }
+        self.disable().await;
+        self.retry_delay = FIRST_RETRY;
+        self.retry_at = Some(Instant::now());
+        self.retry().await;
     }
 
     /// Where a phone can reach this computer right now, bounded like a pairing code.
