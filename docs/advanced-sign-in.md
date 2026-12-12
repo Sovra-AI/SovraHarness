@@ -46,12 +46,11 @@ The shared Mac initially had only 3.2 GiB free. After space recovered, queued
 passed. Both native headless journey tests now pass.
 The full gate and live Development MCP journey have not passed yet.
 
-Plugin commit `62fab95` requests Entra refresh permission and retains the fix
-preventing cancelled attempts from deleting a newer saved sign-in; its local
-suite passes 121 tests. The preceding `5c9b9e3` commit adds
-provider-managed recovery and safe error guidance and passed runtime and
-frozen-companion CI on macOS, Windows and Linux. The newer commit is running
-its independent CI.
+Plugin commit `67ecd5e` includes Entra refresh permission, provider-managed
+recovery, safe error guidance and cancellation cleanup that preserves a newer
+saved sign-in. Its independent CI passed runtime and frozen-companion checks on
+macOS, Windows and Linux, plus container and workspace checks. The functional
+suite contains 121 passing tests.
 These checks do not establish a working installed native sign-in journey.
 
 ## Build-time companion staging
@@ -89,11 +88,15 @@ a project identity does not automatically grant cloud-management permissions.
 ## Latest native verification
 
 `cargo test --locked -p sovra-ui --test shell advanced_` passes both tests on
-native commit `ba755d54` (later commits change companion pins/docs only). Coverage
+native commit `ba755d54`. Later changes include companion packaging, persistence
+failure handling and lint corrections; the latest complete native suite remains
+outstanding. Coverage
 includes pre-login discovery, failed-setup preservation, both themes and window
 sizes, project MFA, password clearing, recovery and confirmed credential removal.
 Internal subprocess regressions cover nonzero exit after a valid identity frame,
-cancellation cleanup and MFA input; their focused runtime run is queued.
+cancellation cleanup and MFA input; all five focused protocol tests passed on
+`187f9f91`. A broader runtime rerun includes a new regression ensuring failed
+local persistence never reports a successful sign-in; that run is queued.
 The full native gate, installed packaging and live Development MCP remain unverified.
 
 `Release status: not due yet` was reported by the existing xtask executable,
@@ -117,6 +120,9 @@ The downloaded 62fab95 runtime passes command-line smoke tests, but placing its
 raw directory inside the host app made `codesign` fail on an unsigned Python
 resource. Pin 67ecd5e changes macOS packaging to a proper nested app bundle and
 adds CI signing plus strict recursive verification in the host's directory
-layout. Native executable discovery follows that bundle layout. These latest
-packaging changes await CI and installed-app verification; an ad-hoc signature
-is not proof of Developer ID signing or notarization.
+layout. Native executable discovery follows that bundle layout. CI passed for
+`67ecd5e`, and its downloaded macOS artifact passed a local checksum check,
+standalone protocol smoke tests and signing inside a test host bundle with
+strict recursive signature verification. Installed-app verification remains
+outstanding; an ad-hoc signature is not proof of Developer ID signing or
+notarization.
