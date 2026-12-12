@@ -30,6 +30,8 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ### Fixed
 
+- Workspace session allocation uses the current atomic API on the pinned Rust toolchain.
+
 - Opening another workspace asks before discarding the current workspace's unsaved draft.
 
 ## [0.12.0] — 2026-12-11

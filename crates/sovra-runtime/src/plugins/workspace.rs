@@ -274,7 +274,7 @@ impl Workspaces {
 
 fn next_id(next: &AtomicU64) -> Option<u64> {
     // JSON numbers must remain exactly representable in the browser bridge.
-    next.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
+    next.try_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
         (id < 9_007_199_254_740_990).then_some(id + 1)
     })
     .ok()
