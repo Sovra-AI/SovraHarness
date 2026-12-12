@@ -18,7 +18,7 @@ use sovra_core::{AgentConfig, Command, Event, Timestamp};
 use sovra_runtime::{MessagingChannels, RuntimeServices};
 
 const OWN_CHAT: &str = "447700900123@s.whatsapp.net";
-const TOKEN: &str = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw5";
+const TOKEN: &str = "1:notarealtelegrambottokenexample";
 const NOTE: &str = "The school gate opens at 3.";
 
 struct ScriptedWhatsApp {

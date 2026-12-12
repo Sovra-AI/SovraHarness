@@ -46,7 +46,7 @@ async fn telegram_refuses_a_made_up_token_in_plain_words() {
         .start(
             ChannelStartOptions {
                 phone_number: None,
-                token: Some("123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw5".into()),
+                token: Some("1:notarealtelegrambottokenexample".into()),
             },
             Arc::new(|_| {}),
         )
