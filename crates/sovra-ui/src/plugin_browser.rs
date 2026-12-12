@@ -40,10 +40,11 @@ const OFFICIAL_ACTION_SLOTS: usize = 8;
 mod board_setup;
 mod cleanup;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum WorkspaceExit {
     Back,
     Reopen,
+    Switch(String),
 }
 
 pub(crate) struct PluginBrowser {
@@ -155,6 +156,20 @@ impl PluginBrowser {
 }
 
 impl Shell {
+    pub(crate) fn development_workspace(
+        &self,
+    ) -> Option<Entity<crate::plugin_workspace::WorkspaceView>> {
+        (self.state.active_tab == sovra_core::NavTab::Plugins
+            && self.plugins.workspace_exit.is_none())
+        .then(|| {
+            self.plugins
+                .workspace
+                .as_ref()
+                .map(|(_, view)| view.clone())
+        })
+        .flatten()
+    }
+
     pub(crate) fn close_plugin_workspace(&mut self) {
         self.plugins.workspace = None;
         self.plugins.workspace_opening = None;
@@ -168,6 +183,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         match event {
+            PluginEvent::Added {
+                id,
+                package,
+                enabled: false,
+                ..
+            } if package.workspace.is_some() => {
+                self.plugins.open_after_approval = Some(id.clone());
+                self.plugins.confirm_code = Some(id.clone());
+                self.plugins.scroll.set_offset(gpui_kit::Point::default());
+            }
             PluginEvent::Added { id, .. } | PluginEvent::Details { id, .. } => {
                 if self.plugins.open_after_approval.as_ref() == Some(id) {
                     self.plugins.confirm_code = Some(id.clone());
@@ -195,6 +220,18 @@ impl Shell {
     }
 
     pub(crate) fn open_plugin_workspace(&mut self, id: String, cx: &mut Context<Self>) {
+        if let Some((current, _)) = &self.plugins.workspace {
+            if *current != id {
+                self.plugins.workspace_exit = Some(WorkspaceExit::Switch(id));
+            }
+            self.select_tab(sovra_core::NavTab::Plugins, cx);
+            cx.notify();
+            return;
+        }
+        self.start_plugin_workspace(id, cx);
+    }
+
+    fn start_plugin_workspace(&mut self, id: String, cx: &mut Context<Self>) {
         self.plugins.workspace = None;
         self.plugins.workspace_exit = None;
         self.plugins.next_workspace_open = self.plugins.next_workspace_open.saturating_add(1);
@@ -336,7 +373,7 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
     if let Some((id, view)) = &shell.plugins.workspace {
         let id = id.clone();
-        if let Some(exit) = shell.plugins.workspace_exit {
+        if let Some(exit) = shell.plugins.workspace_exit.clone() {
             // Give the confirmation the pane while retaining the browser entity
             // and its draft. Its actions must fit even at 200% in a short window.
             return v_flex()
@@ -374,7 +411,8 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         .child(
                             design::button(
                                 "plugin-workspace-confirm-exit",
-                                match exit {
+                                match &exit {
+                                    WorkspaceExit::Switch(_) => "Open other workspace",
                                     WorkspaceExit::Back => "Close workspace",
                                     WorkspaceExit::Reopen => "Reopen workspace",
                                 },
@@ -383,9 +421,12 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                             .on_click(cx.listener(
                                 move |shell, _, _, cx| {
                                     match exit {
+                                        WorkspaceExit::Switch(next) => {
+                                            shell.start_plugin_workspace(next, cx);
+                                        }
                                         WorkspaceExit::Back => shell.close_plugin_workspace(),
                                         WorkspaceExit::Reopen => {
-                                            shell.open_plugin_workspace(id.clone(), cx);
+                                            shell.start_plugin_workspace(id.clone(), cx);
                                         }
                                     }
                                     cx.notify();
@@ -486,6 +527,7 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .child(welcome(shell, cx))
                 .child(filters(shell, cx))
                 .children(notice(&shell.plugins.state, cx))
+                .children(pending_workspace(shell, cx))
                 .children(catalogue(shell, cx)),
         )
         .into_any_element()
@@ -522,7 +564,6 @@ fn welcome(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                     .cleanable(true),
             ),
         )
-        .children(welcome_add(shell, cx))
 }
 
 /// Which catalogue group a chip shows. All shows every group that has something in it.
@@ -674,19 +715,6 @@ fn add_matches(query: &str) -> bool {
     )
 }
 
-/// The two ways to add a plugin live in the welcome band, and only while that
-/// group is on screen. A search that is not about adding hides them.
-fn welcome_add(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
-    let query = search_query(shell, cx);
-    let filter = shown_filter(shell);
-    let on_screen = matches!(filter, PluginFilter::All | PluginFilter::Add);
-    if on_screen && (query.is_empty() || add_matches(&query)) {
-        Some(add_section(shell, cx).into_any_element())
-    } else {
-        None
-    }
-}
-
 /// The same pill row as Skills. Each chip names one group and how many it holds.
 fn filters(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
@@ -726,6 +754,28 @@ fn filters(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
         }))
 }
 
+/// The plugin waiting for workspace approval, above the catalogue so it stays put
+/// when a filter hides the group it would otherwise sit in.
+fn pending_workspace(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    let id = shell.plugins.open_after_approval.as_ref()?;
+    let plugin = shell
+        .plugins
+        .state
+        .library
+        .installed
+        .iter()
+        .find(|plugin| &plugin.entry.id == id)?;
+    Some(
+        v_flex()
+            .id("plugin-workspace-next-step")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .child(plugin_card(0, plugin, shell, cx))
+            .into_any_element(),
+    )
+}
+
 /// The lists under the filters. One chip shows that group. No matches is one
 /// explanation, not a blank page.
 fn catalogue(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
@@ -754,6 +804,9 @@ fn catalogue(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     }
     if show(PluginFilter::Yours) && (counts.yours > 0 || example) {
         sections.push(installed_section(shell, cx));
+    }
+    if show(PluginFilter::Add) && counts.add > 0 {
+        sections.push(add_section(shell, cx).into_any_element());
     }
     if show(PluginFilter::Catalog)
         && counts.catalog.unwrap_or(0) > 0
@@ -875,7 +928,7 @@ fn workspace_card(
     let exists = installed.is_some();
     let summary = example_summary(example);
     let status = match (exists, enabled) {
-        (false, _) => "Not installed",
+        (false, _) => "Not added",
         (true, true) => "On",
         (true, false) => "Off",
     };
@@ -909,6 +962,7 @@ fn workspace_card(
                         if enabled {
                             shell.open_plugin_workspace(example.id().into(), cx);
                         } else {
+                            shell.plugins.scroll.set_offset(gpui_kit::Point::default());
                             shell.plugins.open_after_approval = Some(example.id().into());
                             shell.plugin_command(
                                 if exists {
@@ -1205,7 +1259,7 @@ fn voice_card(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<
 fn voice_face(shell: &Shell) -> &'static str {
     let state = &shell.voice.state;
     if !state.installed {
-        "Not installed"
+        "Not added"
     } else if state.enabled {
         "On"
     } else {
@@ -1236,7 +1290,7 @@ fn official_card(
     let status = match (installed.is_some(), enabled) {
         (true, true) => "On",
         (true, false) => "Off",
-        (false, _) => "Not installed",
+        (false, _) => "Not added",
     };
     let mut does = v_flex()
         .id(("plugin-official-about", index))
@@ -1675,14 +1729,23 @@ fn installed_section(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let browser = &shell.plugins;
     let state = &browser.state;
     let query = search_query(shell, cx);
+    // The card waiting for approval is drawn above the catalogue, so it is not
+    // repeated here and the later cards keep the next index.
+    let pending = browser.open_after_approval.as_ref().filter(|id| {
+        state
+            .library
+            .installed
+            .iter()
+            .any(|plugin| &plugin.entry.id == *id)
+    });
     let installed: Vec<_> = state
         .library
         .installed
         .iter()
-        .filter(|plugin| matches(&plugin.entry, &query))
+        .filter(|plugin| matches(&plugin.entry, &query) && pending != Some(&plugin.entry.id))
         .collect();
     if installed.is_empty() {
-        if query.is_empty() && state.library.installed.is_empty() {
+        if query.is_empty() && state.library.installed.is_empty() && pending.is_none() {
             return v_flex()
                 .id("plugin-installed")
                 .test_support()
@@ -1709,7 +1772,10 @@ fn installed_section(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .skip(page * INSTALLED_PAGE_SIZE)
         .take(INSTALLED_PAGE_SIZE)
         .enumerate()
-        .map(|(index, plugin)| plugin_card(index, plugin, shell, cx).into_any_element())
+        .map(|(index, plugin)| {
+            let index = index + usize::from(pending.is_some());
+            plugin_card(index, plugin, shell, cx).into_any_element()
+        })
         .collect();
     let mut section = v_flex()
         .id("plugin-installed")
@@ -1964,7 +2030,9 @@ fn plugin_card(
                 })),
         );
     }
-    if plugin.github.is_some() {
+    if plugin.github.is_some()
+        || sovra_core::plugins::WorkspaceExample::for_url(&plugin.entry.package_url).is_some()
+    {
         let update_id = id.clone();
         actions = actions.child(
             design::button(("plugin-check-update", index), "Check for update", cx)
@@ -2052,7 +2120,13 @@ fn approval(
     let workspace = package.and_then(|package| package.workspace.as_ref());
     // Read in full by screen readers: the question, what it can reach and its tools.
     let mut spoken = code.map_or_else(
-        || format!("Allow {title} to run its own code? Checking what it can do."),
+        || {
+            if workspace.is_some() {
+                format!("Allow {title} to open its interactive workspace?")
+            } else {
+                format!("Allow {title} to run its own code? Checking what it can do.")
+            }
+        },
         |code| {
             format!(
                 "Allow {title} to run its own code? {} Tools: {}.",
@@ -2708,7 +2782,7 @@ fn catalog_section(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
         let status = match installed {
             Some(plugin) if plugin.enabled => "On",
             Some(_) => "Off",
-            None => "Not installed",
+            None => "Not added",
         };
         let action = if same || !compatible {
             design::button(("plugin-install", index), label, cx)
