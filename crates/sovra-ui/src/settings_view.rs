@@ -146,7 +146,8 @@ impl ModelsView {
                     .child(self.render_always_context_section(cx))
                     .child(self.render_agent_behavior_section(cx))
                     .child(self.render_terminal_section(cx))
-                    .child(self.render_remote_section(cx)),
+                    .child(self.render_remote_section(cx))
+                    .child(self.server_settings.clone()),
             )
             .into_any_element(),
             cx,

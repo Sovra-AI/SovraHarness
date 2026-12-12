@@ -49,6 +49,7 @@ pub mod routing_eval;
 pub mod routing_tree;
 mod schedules;
 pub mod secrets;
+pub mod server;
 pub mod skills;
 pub mod specialists;
 mod status;

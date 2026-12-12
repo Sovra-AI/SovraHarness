@@ -44,7 +44,7 @@ impl Skill {
             "schedules" => "One-time and repeating tasks that run on their own",
             "agents" => "Use a cheap AI for easy questions and a strong one for hard ones",
             "development" => "Test Sovra while developing",
-            "settings" => "Appearance, text size & settings",
+            "settings" => "Appearance, server sign-in & settings",
             "team" => "Chat with one helper or a chosen group",
             "artifacts" => "Open your saved work library",
             "decisions" => "Keep a company decision and its reasons",
@@ -191,7 +191,7 @@ impl Skill {
                 "/development ".to_owned(),
             ),
             "settings" => (
-                "Opens Settings for light/dark mode, text size, and personal instructions."
+                "Opens Settings for appearance, text size, personal instructions, and optional Alpha server sign-in for an enterprise stats plugin."
                     .to_owned(),
                 "/settings ".to_owned(),
             ),
@@ -636,9 +636,9 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "settings",
             "Settings",
-            "Open preferences and appearance settings.",
+            "Open preferences, appearance, and optional Alpha server sign-in.",
             SkillAction::Settings,
-            &[],
+            &["server-login"],
         ),
         action(
             "team",

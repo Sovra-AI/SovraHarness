@@ -9,6 +9,7 @@ mod destination;
 mod embeddings;
 mod online_storage;
 mod outlets;
+pub mod server;
 mod sigv4;
 mod summaries;
 mod transport;

@@ -9,6 +9,7 @@ mod artifacts;
 mod auth;
 mod chat_history;
 mod code;
+mod server;
 pub use code::{CodeConfig, run_code_headless};
 mod connections;
 mod decisions;
@@ -611,6 +612,7 @@ async fn serve(
             code: Arc::clone(&code_tools),
         },
         events.clone(),
+        commands_tx.clone(),
         &handle,
     );
     let mut session_files = std::collections::BTreeMap::<String, Vec<String>>::new();
