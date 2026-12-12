@@ -56,6 +56,10 @@ pub const MAX_PLUGINS: usize = 4096;
 pub const PLUGIN_METADATA_KEY: &str = "sovra-plugin";
 /// The open-source starting point for making a plugin; also a safe one to try.
 pub const PLUGIN_TEMPLATE: &str = "https://github.com/Sovra-AI/sovra-plugin-template";
+/// The plain-words guide to the sealed box plugin code runs in. The Plugins page and the
+/// website both link here, so the safety promise reads the same everywhere.
+pub const PLUGIN_SAFETY_GUIDE: &str =
+    "https://github.com/Sovra-AI/SovraHarness/blob/main/docs/plugins.md#plugins-with-code";
 
 /// Lowercase hex of the SHA-256 digest. `GenericArray` no longer implements `LowerHex`.
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {

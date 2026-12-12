@@ -21,7 +21,7 @@ use sovra_core::{
     mcp::{McpCommand, McpPhase},
     plugins::{
         CODE_API_VERSION, InstalledPlugin, LocalStep, OFFICIAL_PLUGINS, OfficialPlugin,
-        PLUGIN_TEMPLATE, PluginChanges, PluginCommand, PluginEntry, PluginEvent, PluginPackage,
+        PLUGIN_SAFETY_GUIDE, PLUGIN_TEMPLATE, PluginChanges, PluginCommand, PluginEntry, PluginEvent, PluginPackage,
         PluginState, WORKSPACE_API_VERSION, WorkspaceCommand, WorkspaceEvent, WorkspaceExample,
         local_readiness, official_plugin,
     },
@@ -564,6 +564,52 @@ fn welcome(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                     )
                     .cleanable(true),
             ),
+        )
+        .child(safety_note(cx))
+}
+
+/// The sealed box in one sentence, worded as on the website, with its guide one click away.
+const SAFETY_NOTE: &str = "Safe by design: plugin code runs in a sealed box. It cannot see your files, accounts or other plugins, and nothing runs until you choose Allow and turn on.";
+
+fn safety_note(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    h_flex()
+        .id("plugins-safety")
+        .test_support()
+        .aria_label(SAFETY_NOTE)
+        .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
+        .gap(t.space.small)
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap(t.space.small)
+                .child(
+                    Icon::new(IconName::ShieldCheck)
+                        .small()
+                        .flex_shrink_0()
+                        .text_color(t.text_secondary),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(SAFETY_NOTE),
+                ),
+        )
+        .child(
+            design::button("plugin-safety-guide", "How the sealed box works", cx)
+                .small()
+                .ghost()
+                .icon(IconName::ExternalLink)
+                .on_click(|_, _, cx| cx.open_url(PLUGIN_SAFETY_GUIDE)),
         )
 }
 
@@ -2721,7 +2767,7 @@ fn add_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use
             t.tiles.categories[1],
             "Add a plugin",
             Some(2),
-            "Only add plugins from people you trust. Nothing in a plugin is run on your computer.",
+            "Only add plugins from people you trust. A plugin's code runs only in a sealed box, and only after you allow it.",
             cx,
         ))
         .child(ways)
