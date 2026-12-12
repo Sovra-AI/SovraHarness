@@ -707,7 +707,25 @@ fn ollama_programs() -> Vec<std::path::PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::first_non_blank;
+    use super::{data_directory, first_non_blank};
+
+    /// An update replaces the installed app's folder; a person's data must never be
+    /// inside it. Sovra keeps it in the per-user data folder on every system.
+    #[test]
+    fn data_lives_apart_from_the_app_an_update_replaces() {
+        let dirs = directories::ProjectDirs::from("com", "Sovra", "SovraHarness").expect("home");
+        let data = data_directory(&dirs);
+        let executable = std::env::current_exe().expect("this executable");
+        let app_folder = executable.parent().expect("its folder");
+        assert!(
+            !app_folder.starts_with(&data),
+            "{app_folder:?} is inside {data:?}"
+        );
+        assert!(
+            !data.starts_with(app_folder),
+            "{data:?} is inside {app_folder:?}"
+        );
+    }
 
     #[test]
     fn an_empty_first_key_does_not_hide_the_second() {

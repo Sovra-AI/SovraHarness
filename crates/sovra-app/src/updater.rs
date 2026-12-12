@@ -29,11 +29,20 @@ impl VelopackUpdater {
     /// `feed` overrides the published feed (a URL or a local folder), for trying
     /// a release before it is published.
     pub(crate) fn new(feed: Option<String>) -> Self {
+        Self::located(feed, None)
+    }
+
+    /// `install` names the installed copy's folders instead of finding them from
+    /// the running executable; tests use it for a throwaway install.
+    fn located(
+        feed: Option<String>,
+        install: Option<velopack::locator::VelopackLocatorConfig>,
+    ) -> Self {
         let feed = feed.unwrap_or_else(|| FEED.to_owned());
         if feed != FEED {
             tracing::warn!(%feed, "updates come from a feed other than the published one");
         }
-        let manager = UpdateManager::new(AutoSource::new(&feed), None, None).map_err(|error| {
+        let manager = UpdateManager::new(AutoSource::new(&feed), None, install).map_err(|error| {
             tracing::info!(%error, "not an installed copy; in-app updates off");
             "Sovra updates itself when it was installed from the download. \
              This copy was not, so get new versions from the Sovra website."
@@ -131,3 +140,6 @@ impl AppUpdater for VelopackUpdater {
             .map_err(|error| UpdateError(error.to_string()))
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests;

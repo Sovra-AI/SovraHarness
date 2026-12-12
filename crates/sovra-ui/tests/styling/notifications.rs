@@ -180,3 +180,41 @@ fn an_empty_list_says_all_caught_up_and_offers_a_check(cx: &mut TestAppContext) 
             .any(|command| command == Command::Updates(UpdateCommand::CheckNow))
     );
 }
+
+/// The one-button path: the Update pill sends Install, and when the installer is
+/// waiting the window closes the normal way. Closing tells the runtime to shut
+/// down (it saves and drains first) before the process ends, so the update never
+/// starts on top of unsaved work. The headless platform cannot quit for real, so
+/// the test ends the app itself to run the same quit hooks.
+#[gpui_kit::test]
+fn one_click_installs_and_sovra_closes_after_saving(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        Root::new(cx.new(|cx| Shell::new(0, window, cx)), window, cx)
+    });
+    events.send_blocking(ready()).unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("update-ready-pill", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(
+        std::iter::from_fn(|| commands.try_recv().ok())
+            .any(|command| command == Command::Updates(UpdateCommand::Install)),
+        "one click on Update installs"
+    );
+    events
+        .send_blocking(Event::Updates(UpdateEvent::QuitToInstall {
+            version: "0.11.0".into(),
+        }))
+        .unwrap();
+    cx.run_until_parked();
+    cx.quit();
+    assert!(
+        std::iter::from_fn(|| commands.try_recv().ok()).any(|command| command == Command::Shutdown),
+        "closing asks the runtime to save and stop first"
+    );
+}
