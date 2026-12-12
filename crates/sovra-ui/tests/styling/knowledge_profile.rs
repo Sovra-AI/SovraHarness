@@ -245,3 +245,93 @@ fn personal_knowledge_saves_retries_and_preserves_drafts_at_every_size(cx: &mut 
         }
     }
 }
+
+#[gpui_kit::test]
+fn knowledge_starts_with_search_and_readable_results_at_every_size(cx: &mut TestAppContext) {
+    use sovra_core::knowledge_analysis::{Excerpt, Exploration};
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let (client, commands, events) = Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+                Theme::change(mode, None, cx);
+            });
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let shell = cx.new(|cx| {
+                    let mut shell = Shell::new(0, window, cx);
+                    shell.select_tab(NavTab::Knowledge, cx);
+                    shell
+                });
+                Root::new(shell, window, cx)
+            });
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                for id in ["explore-query", "explore-submit", "knowledge-add-folders"] {
+                    reveal(window, id, cx);
+                }
+                assert!(window.try_find("open-knowledge-map").is_none());
+                assert!(window.try_find("knowledge-auto-overview").is_none());
+                assert_eq!(
+                    window.find("knowledge-folder-status").label(),
+                    Some("No folders connected.")
+                );
+                reveal(window, "explore-query", cx);
+                window.click("explore-query", cx);
+                window.input("my CV", cx);
+                reveal(window, "explore-submit", cx);
+                window.click("explore-submit", cx);
+            })
+            .unwrap();
+            let request = std::iter::from_fn(|| commands.try_recv().ok())
+                .find_map(|command| {
+                    if let Command::Explore(request) = command {
+                        Some(request)
+                    } else {
+                        None
+                    }
+                })
+                .expect("Search sends the ordinary question");
+            assert_eq!(request.query, "my CV");
+            let result = Exploration::from_excerpts(
+                vec![Excerpt::artifact(
+                    "profile".into(),
+                    Timestamp(1),
+                    "Profile".into(),
+                    "Professional resume and employment history.",
+                    0,
+                )],
+                &request.options,
+                &sovra_core::LocalZone::utc(),
+                vec![],
+            )
+            .unwrap();
+            events
+                .send_blocking(Event::Explored {
+                    request_id: request.id,
+                    result: Ok(result),
+                })
+                .unwrap();
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, ("explore-source", 0usize), cx);
+                assert!(
+                    window
+                        .find(("explore-source", 0usize))
+                        .label()
+                        .unwrap()
+                        .starts_with("Profile")
+                );
+                assert!(window.try_find("explore-map-count").is_none());
+                reveal(window, ("explore-wording", 0usize), cx);
+                window.click(("explore-wording", 0usize), cx);
+                window.render_frame(cx);
+                reveal(window, "explore-analysis", cx);
+                window.click("explore-analysis", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("explore-map-count").is_some());
+            })
+            .unwrap();
+        }
+    }
+}

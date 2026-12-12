@@ -33,7 +33,7 @@ pub fn run_remote_reference(
         .build()
         .map_err(crate::Error::Start)?;
     runtime.block_on(async {
-        let endpoint = tokio::time::timeout(super::TIMEOUT, transport())
+        let endpoint = tokio::time::timeout(super::TIMEOUT, transport(None))
             .await
             .map_err(|_| crate::Error::RemoteReference("Phone endpoint startup timed out.".into()))?
             .map_err(crate::Error::RemoteReference)?;

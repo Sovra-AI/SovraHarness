@@ -225,7 +225,7 @@ pub enum IndexCommand {
     },
     ConfigureSemantic {
         root_id: String,
-        target: Option<semantic::EmbeddingTarget>,
+        target: Option<semantic::FolderSearchHelper>,
     },
     Remove {
         root_id: String,
@@ -274,6 +274,7 @@ pub enum IndexEvent {
         proposal_id: u64,
         accepted: bool,
     },
+    SearchHelper(Option<String>),
     Semantic(Vec<semantic::SemanticStatus>),
     SearchNotice {
         request_id: u64,
@@ -336,6 +337,7 @@ pub struct IndexState {
     pub notice: Option<String>,
     pub monitors: std::collections::BTreeMap<String, MonitorStatus>,
     pub semantic: Vec<semantic::SemanticStatus>,
+    pub built_in_search_helper: Option<String>,
     pub knowledge_pending: Vec<graph::KnowledgeProposal>,
     pub knowledge_review_notice: Option<String>,
     pub knowledge_reviewing: std::collections::BTreeSet<u64>,
@@ -344,6 +346,45 @@ pub struct IndexState {
 }
 
 impl IndexState {
+    /// Progress of meaning search, separate from whether the files were read.
+    pub fn meaning_summary(&self) -> Option<String> {
+        if self.semantic.is_empty() || self.roots.is_empty() {
+            return None;
+        }
+        if self
+            .roots
+            .iter()
+            .any(|root| matches!(root.status, IndexStatus::Pending | IndexStatus::Scanning))
+        {
+            return Some("Reading folders and preparing search by meaning…".into());
+        }
+        if self.semantic.iter().any(|status| status.message.is_some()) {
+            return Some(
+                "Some folders need attention for search by meaning. Open Files to retry.".into(),
+            );
+        }
+        let (ready, total) = self
+            .semantic
+            .iter()
+            .fold((0u64, 0u64), |(ready, total), status| {
+                (
+                    ready.saturating_add(status.embedded),
+                    total.saturating_add(status.total),
+                )
+            });
+        if ready < total {
+            Some(format!(
+                "Preparing search by meaning: {ready} of {total} passages ready. You can search while it works."
+            ))
+        } else {
+            Some(format!(
+                "Search by meaning ready for {} of {} connected folders.",
+                self.semantic.len(),
+                self.roots.len()
+            ))
+        }
+    }
+
     /// Summarizes observed scan state without treating a finished scan as complete coverage.
     pub fn capture_summary(&self) -> String {
         if self.roots.is_empty() {
@@ -490,6 +531,7 @@ impl IndexState {
                     "Relationship proposal rejected."
                 }.into());
             }
+            IndexEvent::SearchHelper(model) => self.built_in_search_helper.clone_from(model),
             IndexEvent::Semantic(status) => self.semantic.clone_from(status),
             IndexEvent::SearchNotice {
                 request_id,
@@ -726,6 +768,16 @@ pub trait FileIndex: Send + Sync + std::fmt::Debug {
         self.search(query)
     }
     fn read(&self, reference: &PassageRef) -> Result<IndexPassage, IndexError>;
+    /// Current citations, with copies of the same file optionally collapsed.
+    /// Equal wording alone must not merge evidence from independent documents.
+    fn read_distinct(&self, references: &[PassageRef]) -> Result<Vec<IndexPassage>, IndexError> {
+        Ok(self
+            .read_many(references)
+            .into_iter()
+            .filter_map(Result::ok)
+            .collect())
+    }
+
     /// Reads several passages, one result per reference in the same order.
     /// A search re-reads every passage it is about to return; a store can
     /// answer that in one query instead of one per passage.
@@ -1107,6 +1159,36 @@ mod tests {
         };
         state.roots.push(root.clone());
         assert_eq!(state.capture_summary(), "1 folder connected. 1 checked.");
+        assert_eq!(state.meaning_summary(), None);
+        state.apply(&IndexEvent::SearchHelper(Some("local@1".into())));
+        assert_eq!(state.built_in_search_helper.as_deref(), Some("local@1"));
+        state.semantic.push(semantic::SemanticStatus {
+            setting: semantic::SemanticSetting {
+                id: 1,
+                root_id: "root".into(),
+                target: semantic::FolderSearchHelper::BuiltIn {
+                    model: "local@1".into(),
+                },
+            },
+            embedded: 1,
+            total: 2,
+            message: None,
+        });
+        assert!(
+            state
+                .meaning_summary()
+                .unwrap()
+                .contains("1 of 2 passages ready")
+        );
+        state.semantic[0].embedded = 2;
+        assert_eq!(
+            state.meaning_summary().unwrap(),
+            "Search by meaning ready for 1 of 1 connected folders."
+        );
+        state.semantic[0].message = Some("retry".into());
+        assert!(state.meaning_summary().unwrap().contains("need attention"));
+        state.semantic.clear();
+
         state.roots[0].progress.skipped = 1;
         assert_eq!(
             state.capture_summary(),

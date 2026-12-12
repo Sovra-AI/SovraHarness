@@ -24,6 +24,28 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   chat model, and a small local model could not follow it. Claude and Codex, which
   start through Node.js, are still set up in chat.
 
+## [0.12.1] — 2026-12-12
+
+- **Your phone reconnects after the computer wakes.** A paired phone reaches Sovra
+  again on its own, on the address it already saved, without forgetting it or
+  pairing again. That address can name both the local port and the port the
+  router mapped; Sovra keeps listening on the local port. Stopping phone control
+  still stays stopped.
+
+## [0.12.0] — 2026-12-11
+
+- **Find files by meaning without setting up a service.** Connected folders use Sovra's built-in local search helper in chat and Knowledge. Existing service choices remain, preparation progress stays visible, and duplicate copies no longer crowd out other results.
+- **A simpler Knowledge page.** Start with search or Add folders, read short source excerpts, and open connections, maps and analysis when you need them.
+- Local meaning search uses the document wording so added filename and section labels do not hide a short CV match; word search keeps that source context.
+- Folder-index upgrades safely repeat the new search-choice migration while preserving existing source citations.
+
+- **Read every conversation message aloud.** Code prompts and replies now show a
+  small play icon beside the message; long replies show one at each end so it
+  stays easy to find. Choosing it opens Voice setup on first use
+  or reads that message locally when Voice is ready. Code replies get the play
+  icon when they finish writing; older replies keep their icon while the next
+  reply is being written. Playback controls stay compact.
+
 - **Map tests no longer print place coordinates.** They still check both positions
   and that the returned places have different locations.
 
@@ -4449,7 +4471,9 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.12.0...v0.12.1
+[0.12.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.8.0...v0.9.0

@@ -5,7 +5,7 @@ mod worker;
 use async_channel::{Receiver, Sender};
 use sovra_core::{
     Event, LocalZone, MemoryStore, ScheduleBook,
-    group::DeviceId,
+    group::{DeviceId, PeerAddress},
     remote_control::{
         AccessError, DataQuery, ErrorCode, InvitationSecret, MAX_PAGE, MAX_REQUEST_BYTES,
         MAX_RESPONSE_BYTES, PAIRING_LIFETIME_MS, PROTOCOL_VERSION, PairingTicket, RemoteAccess,
@@ -19,7 +19,7 @@ use std::{
     path::PathBuf,
     pin::Pin,
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use tokio::{
     sync::oneshot,
@@ -28,12 +28,62 @@ use tokio::{
 
 pub type RemoteEndpointFuture =
     Pin<Box<dyn Future<Output = Result<Arc<dyn RemoteEndpoint>, String>> + Send>>;
-pub type RemoteEndpointFactory = Arc<dyn Fn() -> RemoteEndpointFuture + Send + Sync>;
+/// Builds a phone listener.
+///
+/// `None` is a first open: the transport may pick a new direct port. `Some(address)`
+/// is an address a phone already saved, and the new listener must still accept that
+/// device key, that relay and those direct addresses. A fresh port the phone has
+/// never been told is not a way back in.
+pub type RemoteEndpointFactory =
+    Arc<dyn Fn(Option<PeerAddress>) -> RemoteEndpointFuture + Send + Sync>;
+
+/// The two clocks the sleep check reads. Production uses the operating system.
+/// Tests advance these without waiting out a real sleep.
+pub(crate) trait RemoteClock: Send + Sync {
+    fn monotonic(&self) -> Instant;
+    fn wall(&self) -> SystemTime;
+}
+
+struct SystemClock;
+
+impl RemoteClock for SystemClock {
+    fn monotonic(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn wall(&self) -> SystemTime {
+        SystemTime::now()
+    }
+}
+
+fn clock_of(config: Option<&RemoteConfig>) -> Arc<dyn RemoteClock> {
+    #[cfg(test)]
+    if let Some(clock) = config.and_then(|config| config.clock.clone()) {
+        return clock;
+    }
+    let _ = config;
+    Arc::new(SystemClock)
+}
+
+fn tick_every(config: Option<&RemoteConfig>) -> Duration {
+    #[cfg(test)]
+    if let Some(every) = config.and_then(|config| config.tick_every) {
+        return every;
+    }
+    let _ = config;
+    Duration::from_secs(1)
+}
 
 pub struct RemoteConfig {
     pub directory: PathBuf,
     pub transport: RemoteEndpointFactory,
     pub qr: crate::QrEncoder,
+    /// Test-only clock. Production reads the operating system clocks.
+    #[cfg(test)]
+    pub(crate) clock: Option<Arc<dyn RemoteClock>>,
+    /// Test-only gap between clock checks. Production checks once a second.
+    #[cfg(test)]
+    pub tick_every: Option<Duration>,
 }
 
 impl std::fmt::Debug for RemoteConfig {
@@ -156,6 +206,16 @@ impl RemoteData {
 /// network yet, a locked keychain): first soon, then more slowly.
 const FIRST_RETRY: Duration = Duration::from_secs(5);
 const MAX_RETRY: Duration = Duration::from_secs(60);
+/// A gap this long between two one-second ticks means the computer was asleep.
+/// An ordinary tick is one second, and setting the clock back is not sleep.
+const SLEEP_GAP: Duration = Duration::from_secs(30);
+
+/// Whether the computer slept between two ticks. macOS and Linux stop the
+/// monotonic clock during sleep, so only the wall clock runs ahead. Windows may
+/// advance both. A clock moved backwards does not count.
+fn slept(monotonic: Duration, wall: Duration) -> bool {
+    monotonic > SLEEP_GAP || wall.saturating_sub(monotonic) > SLEEP_GAP
+}
 
 pub(crate) struct RemoteRuntime {
     commands: Sender<RemoteCommand>,
@@ -245,6 +305,11 @@ struct Actor {
     /// When to try starting again, while access should be on but is not.
     retry_at: Option<Instant>,
     retry_delay: Duration,
+    /// Both clocks at the last tick, to notice that the computer slept.
+    clock: Arc<dyn RemoteClock>,
+    last_tick: (Instant, SystemTime),
+    /// Address a phone already saved. The next listen must keep it dialable.
+    preserve_address: Option<PeerAddress>,
     data: RemoteData,
     /// Record reads in progress, each owned here so stopping access cancels them.
     queries: JoinSet<()>,
@@ -267,6 +332,8 @@ impl Actor {
             error: error.clone(),
             ..RemoteState::default()
         };
+        let clock = clock_of(config.as_ref());
+        let last_tick = (clock.monotonic(), clock.wall());
         Self {
             config,
             _storage_lock: lock,
@@ -284,6 +351,9 @@ impl Actor {
             request_id: 0,
             retry_at: None,
             retry_delay: FIRST_RETRY,
+            clock,
+            last_tick,
+            preserve_address: None,
             data,
             queries: JoinSet::new(),
         }
@@ -302,7 +372,9 @@ impl Actor {
             }
         }
         let (messages, inbox) = async_channel::bounded(32);
-        let mut tick = tokio::time::interval(Duration::from_secs(1));
+        let mut tick = tokio::time::interval(tick_every(self.config.as_ref()));
+        // One check after a stall, not a burst of restarts for the ticks that were missed.
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut admissions = 0;
         let mut requests = 0;
         let mut stranger_requests = 0;
@@ -318,6 +390,7 @@ impl Actor {
                     admissions = 0;
                     requests = 0;
                     stranger_requests = 0;
+                    self.notice_sleep().await;
                     self.make_room();
                     self.expire().await;
                     self.retry().await;
@@ -420,7 +493,7 @@ impl Actor {
     }
 
     /// Where a phone can reach this computer right now, bounded like a pairing code.
-    fn current_address(endpoint: &dyn RemoteEndpoint) -> sovra_core::group::PeerAddress {
+    fn current_address(endpoint: &dyn RemoteEndpoint) -> PeerAddress {
         let mut address = endpoint.address();
         PairingTicket::fit_addresses(&mut address.addrs);
         address
@@ -490,6 +563,7 @@ impl Actor {
             }
             RemoteCommand::Stop => {
                 self.retry_at = None;
+                self.preserve_address = None;
                 self.policy.set_keep_on(false);
                 self.disable().await;
                 // A stop that can't be saved would come back at the next launch: say so
@@ -573,7 +647,10 @@ impl Actor {
             .as_ref()
             .ok_or("Phone control is unavailable in this session.")?;
         let generation = nonce()?;
-        let endpoint = tokio::time::timeout(IO_TIMEOUT, (config.transport)())
+        // Keep a phone's saved address across a wake. A failed open leaves it set
+        // so the next try still binds that port and relay, not a new one.
+        let preserve = self.preserve_address.clone();
+        let endpoint = tokio::time::timeout(IO_TIMEOUT, (config.transport)(preserve))
             .await
             .map_err(|_| "Phone connection setup timed out.")??;
         self.policy.enable(generation.0);
@@ -586,7 +663,39 @@ impl Actor {
             self.disable().await;
             return Err(error);
         }
+        self.preserve_address = None;
         Ok(())
+    }
+
+    /// Sleep can leave the path to phones dead without an error to react to: iroh
+    /// cannot see a wake on macOS, because the clock it watches stops. Listen again
+    /// on the address a phone already saved. Paired phones stay paired. A stopped
+    /// computer stays stopped, and an open pairing code is dropped with the old listener.
+    async fn notice_sleep(&mut self) {
+        let now = self.clock.monotonic();
+        let wall = self.clock.wall();
+        let (last, last_wall) = std::mem::replace(&mut self.last_tick, (now, wall));
+        let monotonic = now.saturating_duration_since(last);
+        let wall_gap = wall.duration_since(last_wall).unwrap_or_default();
+        if !slept(monotonic, wall_gap) {
+            return;
+        }
+        if let Some(endpoint) = &self.endpoint {
+            self.preserve_address = Some(Self::current_address(endpoint.as_ref()));
+        }
+        if self.endpoint.is_some() {
+            tracing::info!(
+                monotonic_ms = u64::try_from(monotonic.as_millis()).unwrap_or(u64::MAX),
+                wall_ms = u64::try_from(wall_gap.as_millis()).unwrap_or(u64::MAX),
+                "computer woke from sleep; restarting phone access"
+            );
+            self.disable().await;
+        } else if self.retry_at.is_none() {
+            return;
+        }
+        self.retry_delay = FIRST_RETRY;
+        self.retry_at = Some(Instant::now());
+        self.retry().await;
     }
 
     fn invite(&mut self) -> Result<(), String> {

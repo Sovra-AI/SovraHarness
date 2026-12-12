@@ -11,8 +11,8 @@ the desktop protocol they implement.
 ## Enable and stop access
 
 Open **Skills → Use Sovra from your phone** or use `/remote-control`. The action
-works without a model and opens the pairing card. The computer must be awake and
-running Sovra. Pairing is explicit; remembered clients can reconnect while access
+works without a model and opens the pairing card. The computer must be running
+Sovra. Pairing is explicit; remembered clients can reconnect while access
 is enabled. **Stop phone control** closes access; **Forget** revokes a phone.
 
 Once a phone is paired, the computer stays reachable: access comes back on by
@@ -24,6 +24,18 @@ status card says so. A computer with no phone paired starts with access off: the
 is nobody to let in. The flag is a JSON `true` in the owner-private
 `remote-control/keep-on.json`, beside the phone list; a missing or damaged file
 means off.
+
+Sleep does not unpair a phone. While the computer is asleep a phone cannot reach
+it. When it wakes, a gap of more than 30 seconds between the one-second checks
+(the monotonic clock stops during sleep on macOS and Linux; both clocks jump on
+Windows) makes phone access listen again, with the same device key and the same
+relay and direct addresses the phone already saved. A phone that is open says
+Hello on that address and continues. It does not need to be forgotten, and it
+does not need **Pair another phone**. Hello also reports the address the computer
+has now, so the next dial can follow a computer that has actually moved.
+**Stop phone control** stays stopped across that gap. A pairing code that was
+open is dropped with the old listener. Setting the clock backwards, or an
+ordinary one-second check, does not restart access.
 
 Phone control uses its own device key, endpoints, and authorization. It does not
 grant access through group membership or Development MCP. The ALPN is

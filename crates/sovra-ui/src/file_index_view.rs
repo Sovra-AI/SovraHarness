@@ -344,8 +344,31 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
         );
         let mut chooser = v_flex().id("semantic-chooser").test_support().min_w_0().gap(t.space.small)
             .child(div().sovra_text(TextRole::SectionTitle,cx).child("Choose a search helper"))
-            .child(div().sovra_text(TextRole::Caption,cx).child("Enabling sends this folder’s extracted passages and future searches to the named server, including newly indexed files. The service may charge for usage. No model is downloaded automatically. Use a model designed for plain-text embeddings; models requiring task prefixes are not supported yet."))
+            .child(div().sovra_text(TextRole::Caption,cx).child("Choosing a service sends this folder’s extracted passages and future searches to the named server, including newly indexed files. The service may charge for usage. No model is downloaded automatically. Use a model designed for plain-text embeddings; models requiring task prefixes are not supported yet."))
             .child(Input::new(&shell.file_index.embedding_search).aria_label("Filter search helpers"));
+        if let Some(model) = state.built_in_search_helper.clone() {
+            let root = root_id.clone();
+            chooser = chooser.child(crate::widgets::model_destination::built_in_choice(
+                "folder-semantic-built-in".into(),
+                design::button("folder-enable-built-in", "Use on this computer", cx).on_click(
+                    cx.listener(move |shell, _, _, cx| {
+                        shell.index_command(
+                            IndexCommand::ConfigureSemantic {
+                                root_id: root.clone(),
+                                target: Some(
+                                    sovra_core::file_index::semantic::FolderSearchHelper::BuiltIn {
+                                        model: model.clone(),
+                                    },
+                                ),
+                            },
+                            cx,
+                        );
+                        shell.file_index.semantic_root = None;
+                    }),
+                ),
+                cx,
+            ));
+        }
         if candidates.is_empty() {
             chooser = chooser.child(div().sovra_text(TextRole::Body,cx).child("No matching models. In Models, refresh OpenRouter, inspect an installed Ollama embedding model to load its capabilities, or add an embedding model ID to an OpenAI-compatible connection."));
         }
@@ -361,7 +384,7 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                         shell.index_command(
                             IndexCommand::ConfigureSemantic {
                                 root_id: root_id.clone(),
-                                target: Some(selection.clone()),
+                                target: Some(selection.clone().into()),
                             },
                             cx,
                         );
@@ -733,11 +756,10 @@ fn folder_card(
                     .min_w_0()
                     .sovra_text(TextRole::Caption, cx)
                     .child(format!(
-                        "Search by meaning · {} · {} of {} unique passages · {}",
-                        status.setting.target.key.model_id,
+                        "Search by meaning · {} · {} of {} passages ready",
+                        status.setting.target.label(),
                         status.embedded,
-                        status.total,
-                        status.setting.target.base_url
+                        status.total
                     )),
             );
             if let Some(message) = &status.message {

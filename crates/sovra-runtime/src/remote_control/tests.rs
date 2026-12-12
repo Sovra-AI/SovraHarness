@@ -6,14 +6,14 @@ use sovra_core::{
     group::{PeerAddress, TransportError},
     remote_control::{IncomingRequest, RemoteHandshake, RemoteReply},
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU16, AtomicU64, Ordering};
 
 #[derive(Debug)]
 struct Endpoint {
     incoming: Receiver<Box<dyn RemoteHandshake>>,
     sender: Sender<Box<dyn RemoteHandshake>>,
     closed: AtomicBool,
-    addrs: Vec<String>,
+    address: PeerAddress,
 }
 
 #[derive(Debug)]
@@ -33,6 +33,26 @@ struct Phone(Sender<IncomingRequest>);
 
 impl Endpoint {
     async fn phone(&self, peer: DeviceId) -> Phone {
+        self.admit(peer).await
+    }
+
+    /// The phone dials an address it saved. The listener accepts it only when that
+    /// address still names this computer's key and a relay or direct address it has.
+    async fn dial(&self, peer: DeviceId, dialed: &PeerAddress) -> Option<Phone> {
+        let same_key = dialed.device == self.address.device;
+        let same_relay = dialed.relay.is_some() && dialed.relay == self.address.relay;
+        let same_direct = dialed
+            .addrs
+            .iter()
+            .any(|addr| self.address.addrs.contains(addr));
+        if same_key && (same_relay || same_direct) {
+            Some(self.admit(peer).await)
+        } else {
+            None
+        }
+    }
+
+    async fn admit(&self, peer: DeviceId) -> Phone {
         let (sender, requests) = async_channel::bounded(8);
         self.sender
             .send(Box::new(Handshake(Arc::new(Connection { peer, requests }))))
@@ -65,11 +85,7 @@ impl Phone {
 #[async_trait::async_trait]
 impl RemoteEndpoint for Endpoint {
     fn address(&self) -> PeerAddress {
-        PeerAddress {
-            device: DeviceId([7; 32]),
-            relay: None,
-            addrs: self.addrs.clone(),
-        }
+        self.address.clone()
     }
     async fn accept(&self) -> Result<Box<dyn RemoteHandshake>, TransportError> {
         self.incoming
@@ -141,7 +157,7 @@ impl Fixture {
                 remote_control: Some(RemoteConfig {
                     directory: self.0.clone(),
                     qr: Arc::new(|_| Vec::new()),
-                    transport: Arc::new(move || {
+                    transport: Arc::new(move |_preserve| {
                         let output = output.clone();
                         let addrs = addrs.clone();
                         Box::pin(async move {
@@ -150,7 +166,11 @@ impl Fixture {
                                 incoming,
                                 sender,
                                 closed: AtomicBool::new(false),
-                                addrs,
+                                address: PeerAddress {
+                                    device: DeviceId([7; 32]),
+                                    relay: None,
+                                    addrs,
+                                },
                             });
                             output
                                 .send(endpoint.clone())
@@ -159,6 +179,8 @@ impl Fixture {
                             Ok(endpoint as Arc<dyn RemoteEndpoint>)
                         })
                     }),
+                    clock: None,
+                    tick_every: None,
                 }),
                 ..crate::RuntimeServices::default()
             },
@@ -756,4 +778,329 @@ async fn a_paired_phone_reads_records_without_the_window() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     stop(&client, &fixture).await;
+}
+
+/// Clocks the actor reads on each tick. Extra time is added on top of the real
+/// clocks, so a test can show a wall-clock jump (macOS, Linux) or both clocks
+/// jumping (Windows) without sleeping the machine.
+struct ManualClock {
+    mono_base: Instant,
+    wall_base: SystemTime,
+    mono_extra_ms: AtomicU64,
+    wall_extra_ms: AtomicI64,
+}
+
+impl ManualClock {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            mono_base: Instant::now(),
+            wall_base: SystemTime::now(),
+            mono_extra_ms: AtomicU64::new(0),
+            wall_extra_ms: AtomicI64::new(0),
+        })
+    }
+
+    fn add_mono(&self, extra: Duration) {
+        let ms = u64::try_from(extra.as_millis()).unwrap_or(u64::MAX);
+        self.mono_extra_ms.fetch_add(ms, Ordering::SeqCst);
+    }
+
+    fn add_wall(&self, extra: Duration) {
+        let ms = i64::try_from(extra.as_millis()).unwrap_or(i64::MAX);
+        self.wall_extra_ms.fetch_add(ms, Ordering::SeqCst);
+    }
+
+    fn rewind_wall(&self, back: Duration) {
+        let ms = i64::try_from(back.as_millis()).unwrap_or(i64::MAX);
+        self.wall_extra_ms.fetch_sub(ms, Ordering::SeqCst);
+    }
+}
+
+impl RemoteClock for ManualClock {
+    fn monotonic(&self) -> Instant {
+        self.mono_base
+            + self.mono_base.elapsed()
+            + Duration::from_millis(self.mono_extra_ms.load(Ordering::SeqCst))
+    }
+
+    fn wall(&self) -> SystemTime {
+        let elapsed = SystemTime::now()
+            .duration_since(self.wall_base)
+            .unwrap_or_default();
+        let extra = self.wall_extra_ms.load(Ordering::SeqCst);
+        let forward = self
+            .wall_base
+            .checked_add(elapsed)
+            .unwrap_or(self.wall_base);
+        if extra >= 0 {
+            forward
+                .checked_add(Duration::from_millis(extra.cast_unsigned()))
+                .unwrap_or(forward)
+        } else {
+            forward
+                .checked_sub(Duration::from_millis(extra.unsigned_abs()))
+                .unwrap_or(forward)
+        }
+    }
+}
+
+impl Fixture {
+    /// A listener whose fresh binds take a new direct port. Preserving an address
+    /// keeps that port. `relay` is `None` for same-Wi-Fi only.
+    fn listen(
+        &self,
+        relay: Option<String>,
+    ) -> (
+        crate::Client,
+        Receiver<Arc<Endpoint>>,
+        RemoteEndpointFactory,
+        Arc<ManualClock>,
+    ) {
+        let (output, endpoints) = async_channel::bounded(8);
+        let next_port = Arc::new(AtomicU16::new(40_000));
+        let relay_for_bind = relay;
+        let clock = ManualClock::new();
+        let transport: RemoteEndpointFactory = Arc::new(move |preserve| {
+            let output = output.clone();
+            let next_port = next_port.clone();
+            let relay = relay_for_bind.clone();
+            Box::pin(async move {
+                let address = preserve.unwrap_or_else(|| {
+                    let port = next_port.fetch_add(1, Ordering::SeqCst);
+                    PeerAddress {
+                        device: DeviceId([7; 32]),
+                        relay,
+                        addrs: vec![format!("192.0.2.10:{port}")],
+                    }
+                });
+                let (sender, incoming) = async_channel::bounded(16);
+                let endpoint = Arc::new(Endpoint {
+                    incoming,
+                    sender,
+                    closed: AtomicBool::new(false),
+                    address,
+                });
+                output
+                    .send(endpoint.clone())
+                    .await
+                    .map_err(|_| "test observer closed".to_owned())?;
+                Ok(endpoint as Arc<dyn RemoteEndpoint>)
+            })
+        });
+        let client = crate::start_with_services(
+            "test",
+            AgentConfig::default(),
+            crate::RuntimeServices {
+                remote_control: Some(RemoteConfig {
+                    directory: self.0.clone(),
+                    qr: Arc::new(|_| Vec::new()),
+                    transport: Arc::clone(&transport),
+                    clock: Some(Arc::clone(&clock) as Arc<dyn RemoteClock>),
+                    tick_every: Some(Duration::from_millis(40)),
+                }),
+                ..crate::RuntimeServices::default()
+            },
+        )
+        .unwrap();
+        (client, endpoints, transport, clock)
+    }
+}
+
+#[test]
+fn only_a_gap_in_time_counts_as_sleep() {
+    let second = Duration::from_secs(1);
+    let night = Duration::from_hours(8);
+    assert!(!slept(second, second), "an ordinary tick");
+    assert!(!slept(second, Duration::ZERO), "a clock set backwards");
+    assert!(
+        slept(second, night),
+        "macOS and Linux: the monotonic clock stops"
+    );
+    assert!(slept(night, night), "Windows: both clocks jump");
+}
+
+/// Several ticks at the test interval, long enough that a loaded machine still runs one.
+async fn wait_for_ticks() {
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+}
+
+async fn restored_listener(
+    endpoints: &Receiver<Arc<Endpoint>>,
+    previous: &Endpoint,
+) -> Arc<Endpoint> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(next) = endpoints.try_recv() {
+            assert!(
+                previous.closed.load(Ordering::SeqCst),
+                "a new listener opened without closing the one the phone was using"
+            );
+            return next;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "sleep did not open a new listener"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Regression (#61): after the computer sleeps, a paired phone completes Hello and
+/// a read on the listener that came back, with the device key and address it already
+/// saved. No new invitation and no Forget. An ordinary tick and a clock set
+/// backwards leave the listener up. Stop stays stopped across the same gap.
+async fn a_paired_phone_reconnects_after_sleep(relay: Option<String>) {
+    let fixture = Fixture::new();
+    let (client, endpoints, transport, clock) = fixture.listen(relay);
+    // The actor publishes "off" before it takes commands. Read that first.
+    assert!(state(&client).await.invitation.is_none());
+    send(&client, RemoteCommand::Start);
+    let invitation = state(&client).await.invitation.expect("a pairing code");
+    let endpoint = endpoints.recv().await.unwrap();
+    let saved = endpoint.address();
+    let peer = DeviceId([3; 32]);
+    let phone = endpoint.phone(peer).await;
+    assert_eq!(
+        phone
+            .call(RemoteOperation::Pair {
+                secret: invitation.secret,
+                name: "My phone".into(),
+            })
+            .await,
+        RemoteResponse::Paired {}
+    );
+    let paired = state(&client).await;
+    assert_eq!(paired.phones.len(), 1);
+    assert_eq!(paired.phones[0].device, peer);
+    assert!(paired.invitation.is_none());
+
+    // A fresh listen, the one a wake would get if it did not ask to keep the
+    // saved address, takes a new direct port. The device key stays.
+    let fresh = transport(None).await.expect("a fresh listen binds");
+    let probed = endpoints.recv().await.unwrap();
+    assert_eq!(probed.address(), fresh.address());
+    assert_ne!(
+        fresh.address().addrs,
+        saved.addrs,
+        "a rebind must not keep the fixture's first port frozen"
+    );
+    assert_eq!(fresh.address().device, saved.device);
+
+    wait_for_ticks().await;
+    assert!(
+        !endpoint.closed.load(Ordering::SeqCst),
+        "an ordinary tick leaves the listener up"
+    );
+    clock.rewind_wall(Duration::from_secs(120));
+    wait_for_ticks().await;
+    assert!(
+        !endpoint.closed.load(Ordering::SeqCst),
+        "a clock set backwards is not sleep"
+    );
+
+    let night = Duration::from_hours(8);
+    // macOS and Linux: monotonic time barely moves, the wall clock jumps.
+    clock.add_wall(night);
+    let after_wall = restored_listener(&endpoints, &endpoint).await;
+    assert_eq!(after_wall.address(), saved);
+    say_hello_and_read(&after_wall, peer, &saved, &client).await;
+
+    // Windows: both clocks jump.
+    clock.add_mono(night);
+    clock.add_wall(night);
+    let after_both = restored_listener(&endpoints, &after_wall).await;
+    assert_eq!(after_both.address(), saved);
+    say_hello_and_read(&after_both, peer, &saved, &client).await;
+
+    send(&client, RemoteCommand::Stop);
+    let stopped = loop {
+        let current = state(&client).await;
+        if current.generation.is_none() {
+            break current;
+        }
+    };
+    assert_eq!(stopped.phones.len(), 1, "Stop remembers the phone");
+    assert!(after_both.closed.load(Ordering::SeqCst));
+    clock.add_mono(night);
+    clock.add_wall(night);
+    match tokio::time::timeout(Duration::from_secs(1), endpoints.recv()).await {
+        Err(_) => {}
+        Ok(Ok(_)) => panic!("Stop opened a listener after sleep"),
+        Ok(Err(_)) => panic!("the listener channel closed"),
+    }
+    stop(&client, &fixture).await;
+}
+
+async fn say_hello_and_read(
+    endpoint: &Endpoint,
+    peer: DeviceId,
+    saved: &PeerAddress,
+    client: &crate::Client,
+) {
+    use sovra_core::remote_control::DataQuery;
+    let phone = endpoint
+        .dial(peer, saved)
+        .await
+        .expect("the address saved before sleep still reaches this listener");
+    let RemoteResponse::Ready {
+        generation,
+        session,
+        address,
+        ..
+    } = phone.call(RemoteOperation::Hello {}).await
+    else {
+        panic!("Hello from the paired phone was not ready");
+    };
+    assert_eq!(
+        address.device, saved.device,
+        "the device key did not change"
+    );
+    assert_eq!(address.relay, saved.relay);
+    assert_eq!(address.addrs, saved.addrs);
+    let RemoteResponse::Result { value } = phone
+        .call(RemoteOperation::Data {
+            generation,
+            session,
+            sequence: 1,
+            query: DataQuery::Skills {},
+        })
+        .await
+    else {
+        panic!("a read after Hello did not return a result");
+    };
+    assert!(
+        !value["skills"]
+            .as_array()
+            .expect("skills result")
+            .is_empty(),
+        "the read is answered from this computer's skills"
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let current = state(client).await;
+        if current.connected_phone == Some(peer) {
+            assert!(
+                current.invitation.is_none(),
+                "reconnecting must not need a new pairing code"
+            );
+            assert_eq!(current.phones.len(), 1);
+            assert_eq!(current.phones[0].device, peer);
+            assert!(current.generation.is_some());
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the paired phone was not accepted"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_paired_phone_reconnects_through_the_relay_it_saved_after_sleep() {
+    a_paired_phone_reconnects_after_sleep(Some("https://relay.example/".into())).await;
+}
+
+#[tokio::test]
+async fn a_paired_phone_reconnects_on_the_local_address_it_saved_after_sleep() {
+    a_paired_phone_reconnects_after_sleep(None).await;
 }
