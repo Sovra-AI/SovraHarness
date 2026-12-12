@@ -67,11 +67,11 @@ pub fn starts_coding_run(
 ///
 /// A request to build or change something belongs beside its files, so it moves
 /// while the coding helper is switched on. A shortcut keeps its own meaning (an
-/// explicit `/coding` still writes in chat), and explanations stay in chat.
+/// explicit `/coding` still writes in chat), and explanations stay in chat. This is
+/// [`crate::code::entry::code_entry`] without the conversation before it, which
+/// the chat uses to tell what "it" means.
 pub fn opens_code_workspace(prompt: &str, coding_enabled: bool) -> bool {
-    coding_enabled
-        && !prompt.trim_start().starts_with('/')
-        && classify_coding_request(prompt) == CodingRequest::Build
+    crate::code::entry::code_entry(prompt, &[], coding_enabled).is_some()
 }
 
 /// Build or change versus explain, from the words alone.
@@ -88,7 +88,11 @@ pub fn classify_coding_request(text: &str) -> CodingRequest {
         };
     }
     let explain = asks_to_explain(&text);
-    let build = (has_action(&text) || has_build_request(&text)) && has_deliverable(&text);
+    // Words about work already done ("I used a Mac to build them both") are not a
+    // request for more of it.
+    let build = (has_action(&text) || has_build_request(&text))
+        && has_deliverable(&text)
+        && asks_for_work(&text);
     if build && !(explain && question_led(&text)) {
         CodingRequest::Build
     } else if explain {
@@ -162,6 +166,31 @@ pub fn project_folder_name(request: &str) -> String {
         "let",
         "us",
         "lets",
+        // What is left of "let's", "I'd", "I'll" once the apostrophe splits them.
+        "s",
+        "d",
+        "ll",
+        "m",
+        "re",
+        "ve",
+        "t",
+        "coding",
+        "software",
+        "programming",
+        "begin",
+        "wanna",
+        "gonna",
+        "going",
+        // Greetings and nods that open a chat message.
+        "ok",
+        "okay",
+        "hey",
+        "hi",
+        "hello",
+        "sovra",
+        "great",
+        "cool",
+        "right",
     ];
     const WORDS: usize = 3;
     let lower = request.to_lowercase();
@@ -217,7 +246,7 @@ fn is_reserved_device_name(name: &str) -> bool {
         })
 }
 
-fn normalize_request(text: &str) -> String {
+pub(crate) fn normalize_request(text: &str) -> String {
     let lower = text.to_lowercase().replace(['-', '—', '_'], " ");
     let mut out = String::with_capacity(lower.len());
     let mut pending_space = false;
@@ -235,16 +264,16 @@ fn normalize_request(text: &str) -> String {
     out
 }
 
-fn words(text: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|ch: char| !ch.is_ascii_alphanumeric())
         .filter(|word| !word.is_empty())
 }
 
-fn has_word(text: &str, word: &str) -> bool {
+pub(crate) fn has_word(text: &str, word: &str) -> bool {
     words(text).any(|part| part == word)
 }
 
-fn asks_to_explain(text: &str) -> bool {
+pub(crate) fn asks_to_explain(text: &str) -> bool {
     const PHRASES: &[&str] = &[
         "what does this",
         "what does that",
@@ -285,7 +314,7 @@ fn asks_to_explain(text: &str) -> bool {
     PHRASES.iter().any(|phrase| text.contains(phrase))
 }
 
-fn is_howto(text: &str) -> bool {
+pub(crate) fn is_howto(text: &str) -> bool {
     const PHRASES: &[&str] = &[
         "how do i",
         "how do you",
@@ -299,7 +328,7 @@ fn is_howto(text: &str) -> bool {
     PHRASES.iter().any(|phrase| text.contains(phrase))
 }
 
-fn has_build_request(text: &str) -> bool {
+pub(crate) fn has_build_request(text: &str) -> bool {
     const CUES: &[&str] = &[
         "can you build",
         "can you make",
@@ -327,6 +356,91 @@ fn has_build_request(text: &str) -> bool {
         "i'd like",
     ];
     CUES.iter().any(|cue| text.contains(cue))
+}
+
+/// Whether the words ask for something to be done, as opposed to describing what
+/// was done: a sentence that opens with a verb of making or starting (after a
+/// greeting or "please"), or a request or wish ("can you", "I want", "let's").
+pub(crate) fn asks_for_work(text: &str) -> bool {
+    const WISHES: &[&str] = &[
+        "let's ",
+        "lets ",
+        "let us ",
+        "help me ",
+        "need to ",
+        "want to ",
+        "wanna ",
+        "gonna ",
+        "going to ",
+        "would like",
+        "would love",
+        "i'd love",
+        "time to ",
+        "can we ",
+        "could we ",
+        "shall we ",
+        "can i ",
+        "could i ",
+        "we need",
+        "we want",
+        "will you ",
+        "would you ",
+        "can you ",
+        "could you ",
+        "please ",
+    ];
+    has_build_request(text)
+        || WISHES.iter().any(|wish| text.contains(wish))
+        || text
+            .split(['.', '!', '?', ';', ':', ',', '\n'])
+            .any(|sentence| opens_with_verb(sentence, WORK_VERBS))
+}
+
+/// Verbs that open a request to make, change or start something.
+pub(crate) const WORK_VERBS: &[&str] = &[
+    "build",
+    "make",
+    "create",
+    "write",
+    "fix",
+    "change",
+    "update",
+    "add",
+    "redesign",
+    "generate",
+    "implement",
+    "develop",
+    "code",
+    "program",
+    "start",
+    "begin",
+    "set",
+    "setup",
+    "spin",
+    "kick",
+    "scaffold",
+    "open",
+    "take",
+    "go",
+    "switch",
+    "bring",
+    "jump",
+    "head",
+    "refactor",
+    "debug",
+];
+
+/// Whether `sentence`'s first real word, after greetings and politeness, is one of
+/// `verbs`.
+pub(crate) fn opens_with_verb(sentence: &str, verbs: &[&str]) -> bool {
+    const LEAD_IN: &[&str] = &[
+        "hey", "hi", "hello", "ok", "okay", "so", "now", "then", "also", "and", "please", "pls",
+        "sovra", "right", "alright", "cool", "great", "thanks", "yes", "yeah", "yep", "sure",
+        "next", "just", "actually", "quickly", "let", "s", "us", "ahead",
+    ];
+    words(sentence)
+        .find(|word| !LEAD_IN.contains(word))
+        .is_some_and(|word| verbs.contains(&word))
 }
 
 fn question_led(text: &str) -> bool {
@@ -824,6 +938,11 @@ mod tests {
             true
         ));
         assert!(!opens_code_workspace("", true));
+        // Describing finished work is not a request for more.
+        assert!(!opens_code_workspace(
+            "I have a native app built for both phones. I used a mac to build them both",
+            true
+        ));
     }
 
     #[test]

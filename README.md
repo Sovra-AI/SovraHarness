@@ -77,6 +77,8 @@ Most AI lives elsewhere. Sovra lives on yours.
 
 Type your name and start. A free AI can run here. Keys stay in your keychain.
 
+“Let’s code” opens Code. After a Raspberry Pi discussion, “start a new project on it” carries it into Code. For an unpaired Pi, choose its address; chat offers **Open in Code**.
+
 <p align="center">
   <img src="docs/assets/readme/icon-share.svg" alt="Share what you know" width="48">
 </p>

@@ -105,6 +105,12 @@ enum SavedPage {
     Records,
 }
 
+/// A recent Pi reference either has a matching card or is only a text mention.
+/// The latter must not fall back to a different paired Pi.
+pub(crate) struct ChatPiReference {
+    service_id: Option<String>,
+}
+
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent view flags; a state enum would be artificial"
@@ -1456,6 +1462,145 @@ impl Shell {
         self.select_tab(NavTab::Code, cx);
     }
 
+    /// New work chat understood (see [`sovra_core::code::entry`]): Code's Start page
+    /// asks where to save it, and a board the chat named comes along with the Pi's
+    /// real address when this chat is about a paired Pi.
+    pub(crate) fn route_project(
+        &mut self,
+        project: sovra_core::code::entry::NewProject,
+        chat_pi: Option<&ChatPiReference>,
+        cx: &mut Context<Self>,
+    ) {
+        let device = project.device.map(|model| {
+            let paired = self.paired_pis(cx);
+            let bound = chat_pi
+                .and_then(|reference| reference.service_id.as_ref())
+                .and_then(|service_id| {
+                    paired
+                        .iter()
+                        .find(|(id, _)| id == service_id)
+                        .map(|(_, setup)| setup.clone())
+                });
+            let setups: Vec<_> = if chat_pi.is_none() {
+                paired.into_iter().map(|(_, setup)| setup).collect()
+            } else {
+                Vec::new()
+            };
+            sovra_core::code::entry::device_target(model, bound.as_ref(), &setups)
+        });
+        let request = project.request.unwrap_or_default();
+        let name = project.folder_name;
+        self.code_view
+            .update(cx, |view, cx| view.carry_project(request, device, name, cx));
+        self.select_tab(NavTab::Code, cx);
+    }
+
+    /// **Build a project** on a Pi chat card: Code's Start page for a project on that
+    /// board, carrying whatever is typed in the chat box as what to make.
+    pub(crate) fn build_on_chat_pi(
+        &mut self,
+        service_id: &str,
+        board_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pico = sovra_core::raspberry_pi::board(board_id)
+            .is_some_and(|board| board.family == sovra_core::raspberry_pi::Family::Pico);
+        let model = sovra_core::code::device_model(if pico {
+            "raspberry-pi-pico"
+        } else {
+            "raspberry-pi"
+        });
+        let typed = self.composer_input.read(cx).value().trim().to_owned();
+        // A shortcut being typed is not a description of the project.
+        let shortcut_or_empty = typed.is_empty() || typed.starts_with('/');
+        let request = (!shortcut_or_empty).then_some(typed);
+        if request.is_some() {
+            self.clear_composer(window, cx);
+        }
+        let chat_pi = ChatPiReference {
+            service_id: Some(service_id.to_owned()),
+        };
+        self.route_project(
+            sovra_core::code::entry::NewProject::new(request, model),
+            Some(&chat_pi),
+            cx,
+        );
+    }
+
+    /// The recent Pi this chat is about. A text-only board mention without a card
+    /// leaves its paired service unclear, so do not bind to a different device.
+    pub(crate) fn chat_pi_reference(&self) -> Option<ChatPiReference> {
+        let skip = self
+            .state
+            .messages
+            .len()
+            .saturating_sub(sovra_core::code::entry::EARLIER_MESSAGES);
+        self.state.messages[skip..]
+            .iter()
+            .rev()
+            .find_map(|message| {
+                if let Some(service_id) =
+                    message
+                        .widgets
+                        .iter()
+                        .rev()
+                        .find_map(|widget| match widget {
+                            sovra_core::AgUiWidget::RaspberryPi { service_id, .. } => {
+                                Some(service_id.clone())
+                            }
+                            _ => None,
+                        })
+                {
+                    return Some(ChatPiReference {
+                        service_id: Some(service_id),
+                    });
+                }
+                let text = message.text.to_lowercase();
+                sovra_core::code::entry::device_named(&text)
+                    .map(|_| ChatPiReference { service_id: None })
+            })
+    }
+
+    /// Every paired Pi, by its service id.
+    fn paired_pis(&self, cx: &App) -> Vec<(String, sovra_core::raspberry_pi::PiSetup)> {
+        self.models
+            .read(cx)
+            .services
+            .services
+            .iter()
+            .filter_map(|service| {
+                sovra_core::raspberry_pi::service_setup(service)
+                    .map(|setup| (service.id.clone(), setup))
+            })
+            .collect()
+    }
+
+    /// The conversation before the message being sent, as text, for
+    /// [`sovra_core::code::entry::code_entry`]. A Pi card counts as naming its board.
+    pub(crate) fn earlier_for_code_entry(&self) -> Vec<String> {
+        let skip = self
+            .state
+            .messages
+            .len()
+            .saturating_sub(sovra_core::code::entry::EARLIER_MESSAGES);
+        self.state.messages[skip..]
+            .iter()
+            .map(|message| {
+                let boards = message.widgets.iter().filter_map(|widget| match widget {
+                    sovra_core::AgUiWidget::RaspberryPi { board_id, .. } => {
+                        sovra_core::raspberry_pi::board(board_id).map(|board| board.name)
+                    }
+                    _ => None,
+                });
+                std::iter::once(message.text.as_str())
+                    .chain(boards)
+                    .collect::<Vec<_>>()
+                    .join(". ")
+            })
+            .collect()
+    }
+
     /// `/code` on its own: Code's Start page, to choose the project's folder.
     pub(crate) fn open_empty_code(&mut self, cx: &mut Context<Self>) {
         self.code_view
@@ -1875,11 +2020,22 @@ impl Shell {
             .skills
             .find(sovra_core::CODING_SKILL)
             .is_some_and(|skill| skill.enabled);
-        if self.state.room == sovra_core::teams::TeamRoom::Ordinary
-            && sovra_core::opens_code_workspace(&text, coding_enabled)
-        {
-            self.route_to_code(text, cx);
-            return;
+        if self.state.room == sovra_core::teams::TeamRoom::Ordinary {
+            // The last few messages say what "it" is in "start a project on it".
+            let earlier = self.earlier_for_code_entry();
+            let earlier: Vec<&str> = earlier.iter().map(String::as_str).collect();
+            match sovra_core::code::entry::code_entry(&text, &earlier, coding_enabled) {
+                Some(sovra_core::code::entry::CodeEntry::Open) => {
+                    self.open_empty_code(cx);
+                    return;
+                }
+                Some(sovra_core::code::entry::CodeEntry::NewProject(project)) => {
+                    let chat_pi = self.chat_pi_reference();
+                    self.route_project(project, chat_pi.as_ref(), cx);
+                    return;
+                }
+                None => {}
+            }
         }
         self.send_prompt_text(&text, window, cx);
     }

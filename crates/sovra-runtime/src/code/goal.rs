@@ -527,6 +527,8 @@ mod tests {
             }),
             services: CodeServices::default(),
             knowledge_server: None,
+            installing: std::collections::HashSet::new(),
+            installed: async_channel::unbounded().0,
             store: None,
             approvals: None,
             book: Book::default(),

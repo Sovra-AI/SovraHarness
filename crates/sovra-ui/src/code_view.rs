@@ -10,6 +10,7 @@ mod inbox;
 mod review;
 mod transcript;
 
+use sovra_core::code::engine::EngineInstall;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use gpui_kit::assets::IconName;
@@ -156,10 +157,15 @@ enum Asked {
 
 /// A request carried over from chat.
 struct Carried {
+    /// Empty when chat only asked to begin ("start a new project on my Pi"): the
+    /// project opens ready to be told what to make.
     prompt: String,
     /// Sent as soon as a project is open, because the person already pressed Send
     /// in chat. A prefilled draft (a `/goal` from the Skills page) waits instead.
     send: bool,
+    /// The board the chat said the project is for. A new project starts with it; a
+    /// project that already has a board keeps its own.
+    device: Option<sovra_core::code::DeviceTarget>,
 }
 
 struct Snapshot {
@@ -177,6 +183,8 @@ struct Snapshot {
     engines_found: Option<Vec<String>>,
     /// The active project's helper's own choices.
     engine_options: Vec<EngineOption>,
+    /// Where installing the active project's helper stands, if it is being installed.
+    engine_install: Option<EngineInstall>,
     /// The agents the active project offers, the default first.
     agents: Vec<sovra_core::code::agent_registry::AgentSummary>,
 }
@@ -751,6 +759,11 @@ impl CodeView {
                 .and_then(|s| state.draft_errors.get(&s.id))
                 .cloned(),
             engines_found: state.engines_found.clone(),
+            engine_install: active
+                .as_ref()
+                .and_then(|s| s.engine.as_ref())
+                .and_then(|engine| state.engine_installs.get(engine))
+                .cloned(),
             engine_options: active
                 .as_ref()
                 .and_then(|s| state.engine_options.get(&s.id))
@@ -815,6 +828,7 @@ impl CodeView {
         self.carried = Some(Carried {
             prompt,
             send: false,
+            device: None,
         });
         cx.notify();
     }
@@ -824,7 +838,24 @@ impl CodeView {
     /// the suggested folder, another folder, or the project already open.
     pub(crate) fn carry_request(&mut self, prompt: String, cx: &mut Context<Self>) {
         let name = sovra_core::project_folder_name(&prompt);
-        self.carried = Some(Carried { prompt, send: true });
+        self.carry_project(prompt, None, name, cx);
+    }
+
+    /// [`Self::carry_request`] for new work chat understood more of: `request` may be
+    /// empty ("start a new project on it"), and `device` is the board it is for. The
+    /// Start page still asks where to save it first.
+    pub(crate) fn carry_project(
+        &mut self,
+        request: String,
+        device: Option<sovra_core::code::DeviceTarget>,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.carried = Some(Carried {
+            prompt: request,
+            send: true,
+            device,
+        });
         self.wanted_folder = Some(name.clone());
         // Not a session control: it never holds up the Start page's buttons.
         self.dispatch(CodeCommand::SuggestFolder { name }, cx);
@@ -1104,6 +1135,7 @@ impl CodeView {
             | CodeEvent::Attached { .. }
             | CodeEvent::EngineOptions { .. }
             | CodeEvent::EnginesFound { .. }
+            | CodeEvent::EngineInstall { .. }
             | CodeEvent::DeviceChanged { .. } => self.refresh.selection = true,
             CodeEvent::GoalChanged { .. }
             | CodeEvent::InstructionsLoaded { .. }
@@ -1204,6 +1236,17 @@ impl CodeView {
 
     /// Sends a turn command. These don't block the session controls: a turn runs
     /// while the developer keeps working, and its progress arrives as events.
+    /// Installs a helper with its maker's own installer, because the person named
+    /// it with the skill or pressed **Install**.
+    pub(crate) fn install_helper(&mut self, engine: &str, cx: &mut Context<Self>) {
+        self.dispatch(
+            CodeCommand::InstallEngine {
+                engine: engine.to_owned(),
+            },
+            cx,
+        );
+    }
+
     fn dispatch(&mut self, command: CodeCommand, cx: &mut Context<Self>) {
         if let Err(error) = cx.global::<RuntimeClient>().0.send(Command::Code(command)) {
             self.notice = Some(error.to_string());
@@ -1244,9 +1287,16 @@ impl CodeView {
                 .upgrade()
                 .and_then(|shell| shell.read(cx).state.code.engines_found.clone());
             if let Some(engine) = self.choose_helper(session, found.as_deref(), arguments, cx) {
-                let _ = self
-                    .shell
-                    .update(cx, |shell, cx| shell.set_up_helper(engine, cx));
+                if installs_itself(engine) {
+                    // Naming the helper is the yes: Sovra installs it now, and More
+                    // is open on how that is going.
+                    self.install_helper(engine, cx);
+                } else {
+                    // One that needs more than its own installer is set up in chat.
+                    let _ = self
+                        .shell
+                        .update(cx, |shell, cx| shell.set_up_helper(engine, cx));
+                }
             }
             if let Some(draft) = self.drafts.get(session_id) {
                 draft
@@ -2869,19 +2919,31 @@ impl CodeView {
                 .as_ref()
                 .is_some_and(|found| !found.iter().any(|id| id == engine.id));
             // One plain sentence on where this helper stands, and the one thing
-            // to press when it is not ready.
-            let words = if missing {
-                format!("{} isn't set up on this computer yet.", engine.name)
-            } else if self.engine_options.is_empty() {
-                format!(
+            // to press when it is not ready. A helper that installs itself is
+            // installed by Sovra with one press; no chat model is involved.
+            let installer = engine.installer_for(cfg!(windows));
+            let installing = matches!(snapshot.engine_install, Some(EngineInstall::Installing));
+            let words = match (&snapshot.engine_install, missing) {
+                (Some(EngineInstall::Installing), _) => format!(
+                    "Installing {} with its own installer. This takes about a minute.",
+                    engine.name
+                ),
+                (Some(EngineInstall::Failed(why)), true) => {
+                    format!("{} couldn't be installed: {why}", engine.name)
+                }
+                (_, true) if installer.is_some() => format!(
+                    "{0} isn't on this computer yet. Sovra can install it with {0}'s own installer.",
+                    engine.name
+                ),
+                (_, true) => format!("{} isn't set up on this computer yet.", engine.name),
+                (_, false) if self.engine_options.is_empty() => format!(
                     "{} brings its own model. Its choices appear here after your first request.",
                     engine.name
-                )
-            } else {
-                format!(
+                ),
+                (_, false) => format!(
                     "{} uses the sign-in you set up in it. Sovra's permission setting still decides what it may do.",
                     engine.name
-                )
+                ),
             };
             let mut hint = h_flex()
                 .id("code-helper-hint")
@@ -2903,7 +2965,25 @@ impl CodeView {
                         .text_color(t.text_secondary)
                         .child(words),
                 );
-            if missing {
+            if missing && let Some(command) = installer {
+                let failed = matches!(snapshot.engine_install, Some(EngineInstall::Failed(_)));
+                let label = if installing {
+                    "Installing…".to_owned()
+                } else if failed {
+                    "Try again".to_owned()
+                } else {
+                    format!("Install {}", engine.name)
+                };
+                hint = hint.child(
+                    design::primary_button("code-helper-install", label, cx)
+                        // The press is the yes: the button says exactly what runs.
+                        .tooltip(format!("Runs {}'s own installer: {command}", engine.name))
+                        .disabled(installing)
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.install_helper(engine.id, cx);
+                        })),
+                );
+            } else if missing {
                 hint = hint.child(
                     design::primary_button(
                         "code-helper-setup",
@@ -3034,11 +3114,25 @@ impl CodeView {
         let draft = self.draft(session, window, cx);
         if let Some(carried) = self.carried.take() {
             self.forget_suggestion();
-            draft.update(cx, |input, cx| {
-                input.set_value(carried.prompt.clone(), window, cx);
-            });
-            if carried.send {
-                self.submit(&session.id, carried.prompt, window, cx);
+            // The board goes first, so the helper's first turn already knows it.
+            if session.device.is_none()
+                && let Some(device) = carried.device
+            {
+                self.dispatch(
+                    CodeCommand::SetDevice {
+                        session_id: session.id.clone(),
+                        device: Some(device),
+                    },
+                    cx,
+                );
+            }
+            if !carried.prompt.is_empty() {
+                draft.update(cx, |input, cx| {
+                    input.set_value(carried.prompt.clone(), window, cx);
+                });
+                if carried.send {
+                    self.submit(&session.id, carried.prompt, window, cx);
+                }
             }
         }
         if self
@@ -3632,20 +3726,51 @@ impl CodeView {
                     .child(readout::start_hint(asking)),
             )
             .children(self.carried.as_ref().map(|carried| {
-                let request = carried.prompt.chars().take(200).collect::<String>();
+                let (short, full) = if carried.prompt.is_empty() {
+                    (
+                        readout::WAITING_TO_BEGIN.to_owned(),
+                        readout::WAITING_TO_BEGIN.to_owned(),
+                    )
+                } else {
+                    let request = carried.prompt.chars().take(200).collect::<String>();
+                    (
+                        readout::waiting_request(&request, carried.send),
+                        readout::waiting_request(&carried.prompt, carried.send),
+                    )
+                };
                 div()
                     .id("code-carried")
                     .test_support()
                     // The page shows a short form; the whole request is said here.
                     .role(Role::Note)
-                    .aria_label(readout::waiting_request(&carried.prompt, carried.send))
+                    .aria_label(full)
                     .w_full()
                     .min_w_0()
                     .whitespace_normal()
                     .text_center()
                     .sovra_text(TextRole::Caption, cx)
-                    .child(readout::waiting_request(&request, carried.send))
-            }));
+                    .child(short)
+            }))
+            .children(
+                self.carried
+                    .as_ref()
+                    .and_then(|carried| carried.device.as_ref())
+                    .map(|device| {
+                        let line = readout::waiting_board(device.name(), &device.address);
+                        div()
+                            .id("code-carried-board")
+                            .test_support()
+                            .role(Role::Note)
+                            .aria_label(line.clone())
+                            .w_full()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .text_center()
+                            .sovra_text(TextRole::Caption, cx)
+                            .text_color(t.text_secondary)
+                            .child(line)
+                    }),
+            );
         // Asked where to save, the folder comes first; otherwise the one button does.
         let body = if asking {
             body.child(folder).child(actions)
@@ -4294,6 +4419,13 @@ fn labelled(
                 .h(t.layout.control_height)
                 .child(control),
         )
+}
+
+/// Whether Sovra can install this helper itself on this computer, with its
+/// maker's own installer.
+pub(crate) fn installs_itself(engine: &str) -> bool {
+    sovra_core::code::engine::engine(engine)
+        .is_some_and(|engine| engine.installer_for(cfg!(windows)).is_some())
 }
 
 /// Whether the helper is working in `session_id` right now; who codes and how can
