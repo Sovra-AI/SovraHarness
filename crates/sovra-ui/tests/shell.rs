@@ -3394,12 +3394,9 @@ fn advanced_project_signin_waits_for_verification_and_clears_password(cx: &mut T
         reveal_signin_control(window, "advanced-sign-in-screen", "advanced-connect", cx);
         window.click("advanced-connect", cx);
         reveal_signin_control(window, "advanced-sign-in-screen", "advanced-password", cx);
-        assert!(
-            window
-                .find("advanced-password")
-                .value()
-                .unwrap_or_default()
-                .is_empty()
+        assert_eq!(
+            window.find("advanced-password").value().unwrap_or_default(),
+            ""
         );
     })
     .unwrap();
