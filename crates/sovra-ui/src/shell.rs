@@ -1110,7 +1110,7 @@ impl Shell {
                             let workspace = this.upgrade().and_then(|shell| shell.read(cx).development_workspace());
                             crate::development_view::execute_with_workspace(
                                 request, &generation, workspace,
-                                Bounds::new(Point::default(), window.viewport_size()), window, cx,
+                                gpui_kit::Bounds::new(gpui_kit::Point::default(), window.viewport_size()), window, cx,
                             )
                         } else {
                             Err("Development access was revoked or the request expired.".into())
