@@ -1594,7 +1594,10 @@ mod tests {
 
     #[test]
     fn bot_tokens_are_checked_before_they_are_tried() {
-        let token = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw5";
+        // One-digit id and a 31-character phrase: still `<digits>:<secret>` for
+        // `normalize_bot_token`, and outside GitHub's telegram_bot_token shape
+        // (an 8–10 digit id, a colon, and a 35-character secret).
+        let token = "1:notarealtelegrambottokenexample";
         assert_eq!(normalize_bot_token(token), Ok(token.to_owned()));
         assert_eq!(
             normalize_bot_token(&format!("  bot{token} ")),
@@ -1602,6 +1605,11 @@ mod tests {
         );
         assert!(normalize_bot_token("hello").is_err());
         assert!(normalize_bot_token("123:short").is_err());
+        assert_eq!(token.matches(':').count(), 1);
+        let (id, secret) = token.split_once(':').unwrap_or(("", ""));
+        // A 1-digit id and a 31-character secret cannot be the 8–10 digit / 35-character shape.
+        assert_eq!(id.len(), 1);
+        assert_eq!(secret.len(), 31);
     }
 
     #[test]
