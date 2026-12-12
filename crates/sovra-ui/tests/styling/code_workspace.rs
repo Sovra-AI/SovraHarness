@@ -3276,6 +3276,7 @@ fn an_unpaired_pi_mentioned_in_chat_does_not_bind_the_only_other_paired_pi(
         "a2",
         "Your Raspberry Pi 5 is not paired with this computer.",
         "Earlier",
+        Vec::new(),
     ));
     events
         .send_blocking(Event::ChatHistoryLoaded {
