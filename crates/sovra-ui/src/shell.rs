@@ -1473,13 +1473,12 @@ impl Shell {
     pub(crate) fn route_project(
         &mut self,
         project: sovra_core::code::entry::NewProject,
-        chat_pi: Option<ChatPiReference>,
+        chat_pi: Option<&ChatPiReference>,
         cx: &mut Context<Self>,
     ) {
         let device = project.device.map(|model| {
             let paired = self.paired_pis(cx);
             let bound = chat_pi
-                .as_ref()
                 .and_then(|reference| reference.service_id.as_ref())
                 .and_then(|service_id| {
                     paired
@@ -1524,11 +1523,12 @@ impl Shell {
         if request.is_some() {
             self.clear_composer(window, cx);
         }
+        let chat_pi = ChatPiReference {
+            service_id: Some(service_id.to_owned()),
+        };
         self.route_project(
             sovra_core::code::entry::NewProject::new(request, model),
-            Some(ChatPiReference {
-                service_id: Some(service_id.to_owned()),
-            }),
+            Some(&chat_pi),
             cx,
         );
     }
@@ -2029,7 +2029,7 @@ impl Shell {
                 }
                 Some(sovra_core::code::entry::CodeEntry::NewProject(project)) => {
                     let chat_pi = self.chat_pi_reference();
-                    self.route_project(project, chat_pi, cx);
+                    self.route_project(project, chat_pi.as_ref(), cx);
                     return;
                 }
                 None => {}
