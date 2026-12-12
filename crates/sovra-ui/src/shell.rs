@@ -1872,6 +1872,7 @@ impl Shell {
     }
 
     pub(crate) fn open_advanced_signin(&mut self, cx: &mut Context<Self>) {
+        self.advanced_signin.update(cx, |view, _| view.opened());
         self.advanced_signin_open = true;
         self.state.route = ScreenRoute::Login;
         self.refresh(cx);

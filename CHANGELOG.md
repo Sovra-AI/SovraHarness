@@ -16,6 +16,14 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- Stage the authentication plugin into development bundles and installers from
+  a pinned public source commit with a checked SHA-256 digest and frozen-runtime
+  smoke test; installed users do not need Python or a plugin-store account.
+
+- Advanced sign-in remembers public connection setup without trusting it as a
+  session, verifies saved sign-ins through the plugin and coordinates credential
+  removal on sign-out. Late setup results preserve the current form draft.
+
 ### Added
 
 - Begin native Advanced sign-in integration with provider-specific forms before

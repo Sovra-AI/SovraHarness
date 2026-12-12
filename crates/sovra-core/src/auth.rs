@@ -387,6 +387,7 @@ pub fn constant_time_str_eq(a: &str, b: &str) -> bool {
 #[derive(Clone, PartialEq, Eq)]
 pub enum AuthCommand {
     StartAdvancedSignIn(crate::advanced_signin::SignInSetup),
+    RestoreAdvancedSignIn(crate::advanced_signin::SignInSetup),
     CancelAdvancedSignIn,
     Server(crate::server::ServerCommand),
     /// Load persisted accounts and restore a saved session.
@@ -416,6 +417,7 @@ pub enum AuthCommand {
 impl std::fmt::Debug for AuthCommand {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::RestoreAdvancedSignIn(_) => f.write_str("RestoreAdvancedSignIn { … }"),
             Self::StartAdvancedSignIn(_) => f.write_str("StartAdvancedSignIn { … }"),
             Self::CancelAdvancedSignIn => f.write_str("CancelAdvancedSignIn"),
             Self::Server(command) => f.debug_tuple("Server").field(command).finish(),
@@ -444,6 +446,10 @@ pub enum AuthField {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthEvent {
     AdvancedSignInProgress(crate::advanced_signin::SignInProgress),
+    AdvancedSetup(Option<crate::advanced_signin::SignInSetup>),
+    AdvancedSignedOut {
+        message: String,
+    },
     Server(crate::server::ServerState),
     /// Public names and IDs only, restricted to accounts created without credentials.
     LocalProfiles(Vec<LocalProfile>),
@@ -492,6 +498,7 @@ pub enum AuthPhase {
 /// Sign-in state as the UI sees it. Pure; fold events with [`AuthState::apply`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AuthState {
+    pub notice: Option<String>,
     pub advanced_progress: Option<crate::advanced_signin::SignInProgress>,
     pub server: crate::server::ServerState,
     pub phase: AuthPhase,
@@ -509,6 +516,13 @@ impl AuthState {
 
     pub fn apply(&mut self, event: &AuthEvent) {
         match event {
+            AuthEvent::AdvancedSetup(_) => {}
+            AuthEvent::AdvancedSignedOut { message } => {
+                self.phase = AuthPhase::SignedOut;
+                self.error = None;
+                self.advanced_progress = None;
+                self.notice = Some(message.clone());
+            }
             AuthEvent::AdvancedSignInProgress(progress) => {
                 self.advanced_progress = Some(progress.clone());
                 self.error = None;
@@ -530,6 +544,7 @@ impl AuthState {
                 };
             }
             AuthEvent::Submitting => {
+                self.notice = None;
                 self.advanced_progress = None;
                 self.error = None;
                 self.phase = AuthPhase::Submitting;
@@ -558,6 +573,7 @@ impl AuthState {
                 }
             }
             AuthEvent::SignedOut => {
+                self.notice = None;
                 self.advanced_progress = None;
                 self.error = None;
                 self.phase = AuthPhase::SignedOut;

@@ -582,7 +582,10 @@ impl WorkspaceState {
     /// the route is left alone, so tests without an auth runtime keep working.
     pub fn apply_auth(&mut self, event: &crate::auth::AuthEvent) {
         self.auth.apply(event);
-        if matches!(event, crate::auth::AuthEvent::Server(_)) {
+        if matches!(
+            event,
+            crate::auth::AuthEvent::Server(_) | crate::auth::AuthEvent::AdvancedSetup(_)
+        ) {
             return;
         }
         if let Some(session) = self.auth.session() {

@@ -37,7 +37,8 @@ enum Input {
     },
     AdvancedOutcome {
         attempt: u64,
-        outcome: Result<sovra_core::advanced_signin::VerifiedSignIn, String>,
+        setup: sovra_core::advanced_signin::SignInSetup,
+        outcome: Result<crate::advanced_signin::Outcome, String>,
     },
     /// The memory store, once the runtime has opened it.
     Store(Option<Arc<dyn MemoryStore>>),
@@ -76,6 +77,7 @@ impl AuthRuntime {
         let actor = Actor {
             handle: handle.clone(),
             plugin_path: None,
+            active_setup: None,
             advanced_cancel: None,
             advanced_tasks: Vec::new(),
             store: None,
@@ -123,6 +125,7 @@ impl AuthRuntime {
                     | AuthCommand::ContinueAsGuest
                     | AuthCommand::StartGoogleSignIn
                     | AuthCommand::StartAdvancedSignIn(_)
+                    | AuthCommand::RestoreAdvancedSignIn(_)
             ) {
                 self.server
                     .handle(sovra_core::server::ServerCommand::SignOut);
@@ -157,6 +160,7 @@ impl Drop for AuthRuntime {
 
 struct Actor {
     plugin_path: Option<std::path::PathBuf>,
+    active_setup: Option<sovra_core::advanced_signin::SignInSetup>,
     advanced_cancel: Option<tokio::sync::oneshot::Sender<()>>,
     advanced_tasks: Vec<tokio::task::JoinHandle<()>>,
     handle: tokio::runtime::Handle,
@@ -195,13 +199,20 @@ impl Actor {
     async fn run(mut self, rx: Receiver<Input>) {
         while let Ok(input) = rx.recv().await {
             match input {
-                Input::PluginPath(path) => self.plugin_path = path,
+                Input::PluginPath(path) => {
+                    self.plugin_path = path;
+                    self.load_advanced_setup();
+                }
                 Input::AdvancedProgress { attempt, progress } if attempt == self.attempt => {
                     self.emit(AuthEvent::AdvancedSignInProgress(progress)).await;
                 }
-                Input::AdvancedOutcome { attempt, outcome } if attempt == self.attempt => {
+                Input::AdvancedOutcome {
+                    attempt,
+                    setup,
+                    outcome,
+                } if attempt == self.attempt => {
                     self.advanced_cancel = None;
-                    self.advanced_outcome(outcome).await;
+                    self.advanced_outcome(setup, outcome).await;
                 }
                 Input::AdvancedProgress { .. } | Input::AdvancedOutcome { .. } => {}
                 Input::Store(store) => {
@@ -293,6 +304,7 @@ impl Actor {
             | AuthCommand::ContinueLocalProfile { .. }
             | AuthCommand::StartGoogleSignIn => true,
             AuthCommand::StartAdvancedSignIn(_)
+            | AuthCommand::RestoreAdvancedSignIn(_)
             | AuthCommand::CancelAdvancedSignIn
             | AuthCommand::Server(_)
             | AuthCommand::Load
@@ -306,7 +318,14 @@ impl Actor {
                 .await;
         }
         match command {
-            AuthCommand::StartAdvancedSignIn(setup) => self.start_advanced(setup).await,
+            AuthCommand::StartAdvancedSignIn(setup) => {
+                self.start_advanced(setup, crate::advanced_signin::Operation::Login)
+                    .await
+            }
+            AuthCommand::RestoreAdvancedSignIn(setup) => {
+                self.start_advanced(setup, crate::advanced_signin::Operation::Status)
+                    .await
+            }
             AuthCommand::CancelAdvancedSignIn => {
                 self.stop_browser_wait();
                 if let Some(session) = self.records.session.clone() {
@@ -355,6 +374,7 @@ impl Actor {
             }
             AuthCommand::SignOut => {
                 self.stop_browser_wait();
+                let connected = self.active_setup.take();
                 self.session_selected = true;
                 self.records.session = None;
                 let saved = self.save().await;
@@ -364,6 +384,10 @@ impl Actor {
                     self.fail(AuthField::General, "Signed out for this run, but the saved session could not be cleared. Try signing out again before closing Sovra.".into()).await;
                 }
                 self.emit_local_profiles().await;
+                if let Some(setup) = connected {
+                    self.start_advanced(setup, crate::advanced_signin::Operation::Logout)
+                        .await;
+                }
             }
         }
     }
@@ -391,7 +415,11 @@ impl Actor {
     }
 
     /// A new owned attempt invalidates every prior browser result.
-    async fn start_advanced(&mut self, setup: sovra_core::advanced_signin::SignInSetup) {
+    async fn start_advanced(
+        &mut self,
+        setup: sovra_core::advanced_signin::SignInSetup,
+        operation: crate::advanced_signin::Operation,
+    ) {
         self.stop_browser_wait();
         if let Err(message) = setup.validate() {
             self.fail(AuthField::General, message.into()).await;
@@ -417,7 +445,13 @@ impl Actor {
         let (progress, updates) = async_channel::bounded(8);
         let inbox = self.inbox.clone();
         self.advanced_tasks.push(self.handle.spawn(async move {
-            let operation = crate::advanced_signin::login(&path, &setup, progress, cancelled);
+            let operation = crate::advanced_signin::execute(
+                &path,
+                Some(&setup),
+                operation,
+                progress,
+                cancelled,
+            );
             tokio::pin!(operation);
             let mut updates_open = true;
             let outcome = loop {
@@ -430,16 +464,21 @@ impl Actor {
                     }
                 }
             };
-            let _ = inbox.try_send(Input::AdvancedOutcome { attempt, outcome });
+            let _ = inbox.try_send(Input::AdvancedOutcome {
+                attempt,
+                setup: setup.clone(),
+                outcome,
+            });
         }));
     }
 
     async fn advanced_outcome(
         &mut self,
-        outcome: Result<sovra_core::advanced_signin::VerifiedSignIn, String>,
+        setup: sovra_core::advanced_signin::SignInSetup,
+        outcome: Result<crate::advanced_signin::Outcome, String>,
     ) {
         match outcome {
-            Ok(identity) => {
+            Ok(crate::advanced_signin::Outcome::SignedIn(identity)) => {
                 if identity.expires_at <= crate::now().0 / 1000 {
                     self.fail(
                         AuthField::General,
@@ -456,6 +495,7 @@ impl Actor {
                     signed_in_at: crate::now(),
                 };
                 self.session_selected = true;
+                self.active_setup = Some(setup);
                 self.records.session = Some(session.clone());
                 self.save().await;
                 self.emit(AuthEvent::SignedIn {
@@ -464,8 +504,43 @@ impl Actor {
                 })
                 .await;
             }
+            Ok(crate::advanced_signin::Outcome::SignedOut(message)) => {
+                self.emit(AuthEvent::AdvancedSignedOut { message }).await;
+            }
+            Ok(crate::advanced_signin::Outcome::SavedSetup(_)) => {
+                self.fail(
+                    AuthField::General,
+                    "The sign-in plugin returned an unexpected response.".into(),
+                )
+                .await;
+            }
             Err(message) => self.fail(AuthField::General, message).await,
         }
+    }
+
+    fn load_advanced_setup(&mut self) {
+        let Some(path) = self.plugin_path.clone() else {
+            return;
+        };
+        let events = self.events.clone();
+        self.advanced_tasks.push(self.handle.spawn(async move {
+            let (progress, _updates) = async_channel::bounded(8);
+            let (cancel, cancelled) = tokio::sync::oneshot::channel();
+            let result = crate::advanced_signin::execute(
+                &path,
+                None,
+                crate::advanced_signin::Operation::Saved,
+                progress,
+                cancelled,
+            )
+            .await;
+            drop(cancel);
+            if let Ok(crate::advanced_signin::Outcome::SavedSetup(setup)) = result {
+                let _ = events
+                    .send(Event::Auth(AuthEvent::AdvancedSetup(setup)))
+                    .await;
+            }
+        }));
     }
 
     async fn resolve_google_config(&self) -> Option<GoogleOAuthConfig> {

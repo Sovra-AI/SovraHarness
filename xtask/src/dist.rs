@@ -53,6 +53,8 @@ pub(crate) fn run(root: &Path) -> anyhow::Result<()> {
     std::fs::create_dir(&output).context("create fresh installer output directory")?;
     std::fs::copy(target.join("release").join(exe), stage.join(exe))?;
 
+    crate::auth_plugin::stage(root, &stage)?;
+
     let mut package = Command::new(vpk);
     package
         .current_dir(root)

@@ -25,6 +25,8 @@ enum HostEvent {
     Checking,
     Browser { url: String },
     SignedIn { principal: VerifiedSignIn },
+    SignedOut { signed_out: bool, message: String },
+    SavedSetup { setup: Option<SignInSetup> },
     Failed { message: String },
 }
 
@@ -70,15 +72,43 @@ fn parse_frame(bytes: &[u8]) -> Result<HostEvent, String> {
                 return Err("Sign-in failed. Check the connection details and retry.".into());
             }
         }
+        HostEvent::SignedOut {
+            signed_out,
+            message,
+        } => {
+            if !signed_out || message.len() > 2048 || message.chars().any(char::is_control) {
+                return Err("The sign-in plugin could not confirm sign-out.".into());
+            }
+        }
+        HostEvent::SavedSetup { setup } => {
+            if let Some(setup) = setup {
+                setup.validate().map_err(str::to_owned)?;
+            }
+        }
         HostEvent::Checking => {}
     }
     Ok(frame.event)
 }
 
+pub(crate) enum Outcome {
+    SignedIn(VerifiedSignIn),
+    SignedOut(String),
+    SavedSetup(Option<SignInSetup>),
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Operation {
+    Login,
+    Status,
+    Logout,
+    Saved,
+}
+
 async fn receive(
     stdout: &mut tokio::process::ChildStdout,
     progress: &Sender<SignInProgress>,
-) -> Result<VerifiedSignIn, String> {
+) -> Result<Outcome, String> {
     let mut frames = 0;
     let mut pending = Vec::new();
     let mut buffer = [0_u8; 1024];
@@ -105,7 +135,9 @@ async fn receive(
                         .send(SignInProgress::Browser { url })
                         .await
                         .map_err(|_| "Sign-in was cancelled.")?,
-                    HostEvent::SignedIn { principal } => return Ok(principal),
+                    HostEvent::SignedIn { principal } => return Ok(Outcome::SignedIn(principal)),
+                    HostEvent::SignedOut { message, .. } => return Ok(Outcome::SignedOut(message)),
+                    HostEvent::SavedSetup { setup } => return Ok(Outcome::SavedSetup(setup)),
                     HostEvent::Failed { message } => return Err(message),
                 }
                 pending.clear();
@@ -119,13 +151,16 @@ async fn receive(
     }
 }
 
-pub(crate) async fn login(
+pub(crate) async fn execute(
     executable: &Path,
-    setup: &SignInSetup,
+    setup: Option<&SignInSetup>,
+    operation: Operation,
     progress: Sender<SignInProgress>,
     cancel: tokio::sync::oneshot::Receiver<()>,
-) -> Result<VerifiedSignIn, String> {
-    setup.validate().map_err(str::to_owned)?;
+) -> Result<Outcome, String> {
+    if let Some(setup) = setup {
+        setup.validate().map_err(str::to_owned)?;
+    }
     if !executable.is_absolute() {
         return Err("The bundled sign-in plugin could not be located. Reinstall Sovra.".into());
     }
@@ -146,7 +181,7 @@ pub(crate) async fn login(
         .take()
         .ok_or("The sign-in response channel could not open.")?;
     let mut request = serde_json::to_vec(
-        &serde_json::json!({"version": 1, "operation": "login", "setup": setup}),
+        &serde_json::json!({"version": 1, "operation": operation, "setup": setup}),
     )
     .map_err(|_| "The connection details could not be prepared.")?;
     if request.len() >= MAX_FRAME {
@@ -167,14 +202,33 @@ pub(crate) async fn login(
     }
     // Give cancellation a bounded chance to close the listener and discard the
     // attempt before enforcing process cleanup. The host never accepts a late result.
-    if tokio::time::timeout(Duration::from_secs(5), child.wait())
-        .await
-        .is_err()
-    {
-        let _ = child.kill().await;
-        let _ = child.wait().await;
+    match tokio::time::timeout(Duration::from_secs(5), child.wait()).await {
+        Ok(Ok(status)) if status.success() => {}
+        Ok(_) if result.is_ok() => {
+            return Err("The sign-in plugin did not finish successfully. Retry.".into());
+        }
+        Ok(_) => {}
+        Err(_) => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            if result.is_ok() {
+                return Err("The sign-in plugin did not close correctly. Retry.".into());
+            }
+        }
     }
-    result
+    result.and_then(|outcome| {
+        let expected = matches!(
+            (&operation, &outcome),
+            (Operation::Login | Operation::Status, Outcome::SignedIn(_))
+                | (Operation::Logout, Outcome::SignedOut(_))
+                | (Operation::Saved, Outcome::SavedSetup(_))
+        );
+        if expected {
+            Ok(outcome)
+        } else {
+            Err("The sign-in plugin returned an unexpected response.".into())
+        }
+    })
 }
 
 #[cfg(test)]

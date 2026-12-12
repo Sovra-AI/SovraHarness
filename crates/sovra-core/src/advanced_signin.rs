@@ -70,14 +70,33 @@ impl MicrosoftCloud {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SignInSetup {
+    #[serde(default = "native_profile_name")]
+    pub name: String,
     pub provider: SignInProvider,
     pub client_id: String,
     pub address: String,
     pub tenant: String,
     pub cloud: MicrosoftCloud,
+}
+
+fn native_profile_name() -> String {
+    "work".into()
+}
+
+impl Default for SignInSetup {
+    fn default() -> Self {
+        Self {
+            name: native_profile_name(),
+            provider: SignInProvider::default(),
+            cloud: MicrosoftCloud::default(),
+            client_id: String::new(),
+            address: String::new(),
+            tenant: String::new(),
+        }
+    }
 }
 
 impl std::fmt::Debug for SignInSetup {
@@ -91,6 +110,19 @@ impl std::fmt::Debug for SignInSetup {
 
 impl SignInSetup {
     pub fn validate(&self) -> Result<(), &'static str> {
+        if !self
+            .name
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_lowercase)
+            || self.name.len() > 32
+            || !self
+                .name
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        {
+            return Err("The saved connection name is invalid. Enter a new connection.");
+        }
         for value in [&self.client_id, &self.address, &self.tenant] {
             if value.len() > 2048 || value.chars().any(char::is_control) {
                 return Err("A connection field is too long or contains unreadable characters.");

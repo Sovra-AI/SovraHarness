@@ -271,3 +271,7 @@ my account** (`/sign-in`). It uses the separately maintained
 The native integration is in development: bundled runtime delivery, direct project
 login adapters, session restoration and complete verification are not finished.
 See [implementation status](docs/advanced-sign-in.md) before testing this branch.
+
+Advanced sign-in development now includes saved public connection details and
+explicit provider verification when reusing a sign-in. See
+[the remaining delivery and verification work](docs/advanced-sign-in.md).

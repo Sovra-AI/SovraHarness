@@ -8,13 +8,16 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    Render, Styled as _, TestSupportExt as _, Window,
 };
 use sovra_core::advanced_signin::{MicrosoftCloud, SignInProgress, SignInProvider, SignInSetup};
 use sovra_core::{AuthCommand, AuthEvent, Command};
 
 pub(crate) struct AdvancedSignIn {
     provider: SignInProvider,
+    profile_name: String,
+    opened: bool,
+    pending_setup: Option<SignInSetup>,
     cloud: MicrosoftCloud,
     address: Entity<InputState>,
     client: Entity<InputState>,
@@ -27,6 +30,9 @@ impl AdvancedSignIn {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             provider: SignInProvider::default(),
+            profile_name: "work".into(),
+            opened: false,
+            pending_setup: None,
             cloud: MicrosoftCloud::default(),
             address: cx.new(|cx| InputState::new(window, cx).placeholder("https://your-project.supabase.co")),
             client: cx.new(|cx| InputState::new(window, cx).placeholder("Public client ID from your app registration")),
@@ -36,8 +42,20 @@ impl AdvancedSignIn {
         }
     }
 
+    pub(crate) fn opened(&mut self) {
+        self.opened = true;
+    }
+
     pub(crate) fn observed(&mut self, event: &AuthEvent, cx: &mut Context<Self>) {
         match event {
+            AuthEvent::AdvancedSetup(Some(setup)) if !self.opened => {
+                self.pending_setup = Some(setup.clone());
+                self.message = "Your connection details are ready. Choose Use saved sign-in to check your account, or sign in again in your browser.".into();
+            }
+            AuthEvent::AdvancedSignedOut { message } => {
+                self.busy = false;
+                self.message.clone_from(message);
+            }
             AuthEvent::AdvancedSignInProgress(progress) => {
                 self.busy = true;
                 self.message = match progress {
@@ -54,7 +72,8 @@ impl AdvancedSignIn {
                 self.message = "Sign-in stopped. Your connection details are still here.".into();
             }
             AuthEvent::SignedIn { .. } => self.busy = false,
-            AuthEvent::Server(_)
+            AuthEvent::AdvancedSetup(_)
+            | AuthEvent::Server(_)
             | AuthEvent::LocalProfiles(_)
             | AuthEvent::Loaded { .. }
             | AuthEvent::Submitting
@@ -65,11 +84,12 @@ impl AdvancedSignIn {
         cx.notify();
     }
 
-    fn submit(&mut self, cx: &mut Context<Self>) {
+    fn submit(&mut self, restore: bool, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
         let setup = SignInSetup {
+            name: self.profile_name.clone(),
             provider: self.provider,
             cloud: self.cloud,
             address: self.address.read(cx).value().to_string(),
@@ -81,7 +101,11 @@ impl AdvancedSignIn {
         } else if cx
             .global::<RuntimeClient>()
             .0
-            .send(Command::Auth(AuthCommand::StartAdvancedSignIn(setup)))
+            .send(Command::Auth(if restore {
+                AuthCommand::RestoreAdvancedSignIn(setup)
+            } else {
+                AuthCommand::StartAdvancedSignIn(setup)
+            }))
             .is_err()
         {
             self.message = "Sovra could not start sign-in. Please restart and try again.".into();
@@ -94,7 +118,21 @@ impl AdvancedSignIn {
 }
 
 impl Render for AdvancedSignIn {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(setup) = self.pending_setup.take() {
+            self.provider = setup.provider;
+            self.cloud = setup.cloud;
+            self.profile_name.clone_from(&setup.name);
+            self.address.update(cx, |input, cx| {
+                input.set_value(setup.address.clone(), window, cx)
+            });
+            self.client.update(cx, |input, cx| {
+                input.set_value(setup.client_id.clone(), window, cx)
+            });
+            self.tenant.update(cx, |input, cx| {
+                input.set_value(setup.tenant.clone(), window, cx)
+            });
+        }
         let t = design::tokens(cx);
         let mut choices = h_flex().w_full().flex_wrap().gap(t.space.small);
         for (index, provider) in SignInProvider::ALL.into_iter().enumerate() {
@@ -174,7 +212,12 @@ impl Render for AdvancedSignIn {
         form = form.child(design::paragraph("Use a public desktop app registration. API keys, database passwords and administrator keys do not belong here."))
             .child(design::paragraph(self.message.clone()).id("advanced-sign-in-status").test_support())
             .child(design::primary_button("advanced-connect", "Connect and sign in", cx).disabled(self.busy)
-                .on_click(cx.listener(|this, _, _, cx| this.submit(cx))));
+                .on_click(cx.listener(|this, _, _, cx| this.submit(false, cx))));
+        form = form.child(
+            design::button("advanced-use-saved", "Use saved sign-in", cx)
+                .disabled(self.busy)
+                .on_click(cx.listener(|this, _, _, cx| this.submit(true, cx))),
+        );
         if self.busy {
             form = form.child(
                 design::button("advanced-cancel", "Cancel sign-in", cx).on_click(cx.listener(

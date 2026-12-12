@@ -3319,6 +3319,17 @@ fn advanced_signin_is_available_before_login_and_preserves_failed_setup(cx: &mut
                     message: "The server is unavailable. Retry shortly.".into(),
                 }))
                 .unwrap();
+            // A slow public-setup lookup must not replace a person's draft or
+            // change the screen after they have started configuring sign-in.
+            events
+                .send_blocking(Event::Auth(sovra_core::AuthEvent::AdvancedSetup(Some(
+                    sovra_core::advanced_signin::SignInSetup {
+                        client_id: "older-saved-client".into(),
+                        address: "https://older.supabase.co".into(),
+                        ..Default::default()
+                    },
+                ))))
+                .unwrap();
             cx.executor()
                 .advance_clock(std::time::Duration::from_millis(16));
             cx.run_until_parked();

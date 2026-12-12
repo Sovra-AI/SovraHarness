@@ -20,18 +20,42 @@ Its current integration branch is `feat/advanced-sign-in` (protocol version 1).
 
 ## Required before completion
 
-- Build, verify and package the companion next to the native binary on every OS;
-  the current composition-root lookup alone does not install or ship it.
+- Verify the new pinned-source companion builder in development and packaged
+  installers on every OS, including macOS code signing. Source staging is wired
+  into `xtask dev`, `xtask dist` and the release packaging workflow, but those
+  installed journeys have not passed yet.
 - Finish project-user adapters, including MFA and safe recovery, using the
   provider-specific research recorded in the plugin repository.
-- Finish logout coordination with the companion, saved public setup and verified
-  session restoration. Persisted public identity alone must never restore access.
+- Complete lifecycle regressions for coordinated logout, saved public setup and
+  verified session restoration. The source paths now exist; persisted public
+  identity alone never restores access. Removing cached credentials after an app
+  restart still needs an explicit form action.
 - Review request/frame parsing, process ownership and cancellation with actual
   subprocess tests, including failed startup and unexpected termination.
 - Run `cargo xtask ci`, headless UI/runtime regressions and Development MCP tests.
   Rustfmt success is not evidence of compilation or a working native journey.
 - Verify actual provider deployments separately from local protocol fixtures.
 
-The shared Mac had only 3.2 GiB free when these native changes were prepared. No
-local Rust build was started. The plugin's independent CI passed at `a27601c`;
-that does not validate the host changes in this repository.
+The shared Mac initially had only 3.2 GiB free. After space recovered, queued
+`cargo check --locked -p sovra-core --lib` and `cargo check --locked -p sovra-ui --lib`
+passed. The native headless journey test is queued behind other agents' jobs.
+The full gate and live Development MCP journey have not passed yet.
+
+Plugin commit `1ecf76e` adds saved public setup and direct project authentication
+adapters; its local suite passes 98 tests. Windows and Linux frozen companions
+passed at the preceding packaging commit, while macOS jobs remained queued.
+These checks do not establish a working installed native sign-in journey.
+
+## Build-time companion staging
+
+`scripts/build-auth-plugin.py` verifies the source archive SHA-256 for a fixed
+public plugin commit before extracting or building it. It rejects archive links
+and paths outside the expected root, installs locked dependencies with build tool
+uv, builds the standalone runtime and smoke-tests local mode before staging the
+whole `sovra-auth/` directory. Python and uv are build-time prerequisites only.
+`python3 -m unittest discover -s scripts -p test_build_auth_plugin.py` checks the
+source and staging boundaries without network access or a heavy build.
+
+An existing unrecognized bundle directory is preserved. A bundle for an older
+pinned commit must be removed as owned task build output before rebuilding;
+shared targets and other agents' output must not be deleted.

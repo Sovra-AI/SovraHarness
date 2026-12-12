@@ -233,6 +233,9 @@ fn login_form(
                         .text_color(t.text_secondary),
                 ),
         )
+        .when_some(auth.notice.clone(), |form, notice| {
+            form.child(design::paragraph(notice).id("login-notice").test_support())
+        })
         .when_some(auth.error.clone(), |form, (_, message)| {
             form.child(
                 div()
