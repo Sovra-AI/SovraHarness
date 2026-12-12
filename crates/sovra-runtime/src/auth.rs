@@ -561,6 +561,9 @@ impl Actor {
         self.records.session = Some(session.clone());
         if !self.save().await {
             self.records.session = None;
+            if new_account {
+                self.records.accounts.retain(|saved| saved.id != account.id);
+            }
             self.loaded = false;
             self.fail(AuthField::General, "Your sign-in details could not be saved. Check that this computer has free space, then try again.".into()).await;
             return;
@@ -723,6 +726,22 @@ mod tests {
                     break;
                 }
                 _ => {}
+            }
+        }
+        runtime.handle(AuthCommand::Load);
+        loop {
+            if let Event::Auth(AuthEvent::Loaded {
+                session,
+                has_accounts,
+                ..
+            }) = events.recv().await.expect("event")
+            {
+                assert!(session.is_none());
+                assert!(
+                    !has_accounts,
+                    "an unsaved account must not appear in the account list"
+                );
+                break;
             }
         }
         runtime.handle(AuthCommand::ContinueAsGuest);

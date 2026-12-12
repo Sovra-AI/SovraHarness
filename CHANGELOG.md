@@ -28,7 +28,7 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 - Preserve the chosen local identity when storage recovers, clear passwords from the login form after sign-in/sign-out, and explain name-only setup before asking for optional credentials.
 
-- Harden sign-in: redact passwords and OAuth proofs, require explicitly verified Google email, cap authentication responses while downloading, discard browser answers after choosing local sign-in, and report failed account/session saves, including when local storage is unavailable.
+- Harden sign-in: redact passwords and OAuth proofs, require explicitly verified Google email, cap authentication responses while downloading, discard browser answers after choosing local sign-in, and report failed account/session saves, including when local storage is unavailable. Failed signup does not leave an unsaved account in the local list.
 
 ## [0.13.0] — 2026-12-12
 
