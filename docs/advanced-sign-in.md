@@ -45,8 +45,9 @@ The shared Mac initially had only 3.2 GiB free. After space recovered, queued
 passed. The native headless journey test is queued behind other agents' jobs.
 The full gate and live Development MCP journey have not passed yet.
 
-Plugin commit `7ac8c3d` prevents cancelled attempts from deleting a newer saved
-sign-in; its local suite passes 121 tests. The preceding `5c9b9e3` commit adds
+Plugin commit `62fab95` requests Entra refresh permission and retains the fix
+preventing cancelled attempts from deleting a newer saved sign-in; its local
+suite passes 121 tests. The preceding `5c9b9e3` commit adds
 provider-managed recovery and safe error guidance and passed runtime and
 frozen-companion CI on macOS, Windows and Linux. The newer commit is running
 its independent CI.
@@ -101,3 +102,7 @@ copy the project URL and publishable key from the project's Connect dialog.
 Firebase fields use the names from [Firebase API key guidance](https://firebase.google.com/docs/projects/api-keys).
 Missing-field feedback names the selected provider's actual key or project ID;
 it does not ask project-account users for an OAuth client ID.
+
+Entra requests `offline_access` with identity scopes so saved sessions can renew
+under tenant policy. This follows [Microsoft's documented refresh-token requirement](https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc)
+and does not request cloud-management permissions.

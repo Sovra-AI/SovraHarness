@@ -16,6 +16,9 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- Update the authentication companion to request provider-approved renewal of
+  Microsoft Entra saved sign-ins, including government and China clouds.
+
 - Name missing project keys and project IDs correctly in advanced sign-in, and
   point Supabase users to the current Connect dialog for public connection details.
 
