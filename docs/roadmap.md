@@ -48,4 +48,4 @@ From [Training](training.md) and [Swarm internals](swarm.md).
 ## Install and phones
 
 - **In-app update checks.** Installer hooks exist. The app does not check the Velopack feed. A push that publishes executables does not add this check. [Releasing](releasing.md).
-- **Store releases of the phone apps.** Pairing in this repository talks to [SovraiOS](https://github.com/Sovra-AI/SovraiOS) and [SovraAndroid](https://github.com/Sovra-AI/SovraAndroid), built from source. No store release is published. That work is in those repositories, not in this one.
+- **Store releases of the phone apps.** Pairing in this repository talks to the separate iOS and Android apps linked in [Phone access](remote-control.md), built from source. No store release is published. That work is in those repositories, not in this one.

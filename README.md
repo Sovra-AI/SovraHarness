@@ -9,7 +9,7 @@
 
 <p align="center">
   Chat, share what you know, add plugins, and train an AI.<br>
-  <b>Chats, files and models stay on your computer. No account.</b>
+  <b>Your workspace lives on your computer. No account required.</b>
 </p>
 
 <p align="center">
@@ -122,14 +122,14 @@ Made by Sovra: [Raspberry Pi](https://github.com/Sovra-AI/sovra-raspberry-pi) ·
 
 ## Train your own AI
 
-Pick some text. Press **Start training**. Watch it learn on your computer.
+Train a small model from scratch, or download a chat model to teach locally. Pick your text.
 
 <p align="center">
   <img src="docs/assets/readme/app-training.png" alt="Sovra's Training page part-way through a run, with a chart of the model learning, the round, speed and time left" width="100%">
 </p>
 
 <p align="center">
-  <sub>Your group can help. These models do not replace the AI you chat with.</sub>
+  <sub>Small models can train together. Your chat AI stays unchanged.</sub>
 </p>
 
 [Training guide →](docs/training.md)

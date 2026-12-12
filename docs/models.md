@@ -72,6 +72,10 @@ The catalog is not an image/video generation interface. Servers that do not
 advertise capabilities can be tried explicitly; the server ultimately determines
 what the model supports. Switching models starts fresh provider history.
 
+Models taught on **Training** are a separate library. Small models continue
+text; taught chat models are used with **Talk to it** on Training. Neither is
+selectable here as the ordinary chat AI. See [Training](training.md).
+
 ## My AIs
 
 **My AIs** shows your saved chat AI with **Chat** and **Change AI**. If a

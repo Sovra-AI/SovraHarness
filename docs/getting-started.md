@@ -156,6 +156,12 @@ finished model. The [Training guide](training.md) covers your own text, the
 group steps, what is shared, and the limits. These are small models that write
 in the style you taught them; they do not change the AI answering your chats.
 
+For a model you can talk to, use **Teach a real AI model** on the same page.
+Choose the text first, then **Download and teach** on one of the three models.
+After teaching, **Talk to it** compares the taught version with the original.
+This downloads the model once and teaches it locally on the processor; your
+group does not help. See [Teach a real AI model](training.md#teach-a-real-ai-model).
+
 ## Find the right feature
 
 | I want to… | Start here |
@@ -172,6 +178,12 @@ in the style you taught them; they do not change the AI answering your chats.
 | Train your own small AI, alone or with my group | [Training](training.md) |
 | Connect WhatsApp or Telegram | [Messaging](communications.md) |
 | Use Google services | [Google](google.md) |
+| Use Microsoft services | [Microsoft 365](microsoft-365.md) |
+| Speak a draft or hear a message | [Voice](voice.md) |
+| Use Sovra from a paired phone | [Phone access](remote-control.md#enable-and-stop-access) |
+| Build or change a project | [Code](code-tab.md) |
+| Add a plugin or open its interactive page | [Plugins](plugins.md) and [Plugin workspaces](plugin-workspaces.md) |
+| Work with online files | [Online storage](online-storage.md) |
 | Add tools from another service | [MCP servers](connected-services.md) |
 | Let a helper run a computer command | [Terminal](terminal.md) |
 

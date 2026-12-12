@@ -65,6 +65,7 @@ of jargon.
 | Codex | [Sovra-AI/sovra-codex](https://github.com/Sovra-AI/sovra-codex) | Lets Codex, OpenAI's coding helper, do the coding in Code projects: installs it, signs you in with OpenAI, checks it works |
 | Grok | [Sovra-AI/sovra-grok](https://github.com/Sovra-AI/sovra-grok) | Lets Grok, xAI's coding helper, do the coding in Code projects: installs it, signs you in with xAI, checks it works |
 | OpenCode | [Sovra-AI/sovra-opencode](https://github.com/Sovra-AI/sovra-opencode) | Lets OpenCode, an open coding helper that works with many AI services, do the coding in Code projects: installs it, connects an AI service, checks it works |
+| Markets and practice trading | [Sovra-AI/sovra-trading-plugin](https://github.com/Sovra-AI/sovra-trading-plugin) | Shows daily currency rates, imports stock history from a Yahoo CSV you are entitled to use, and keeps watchlists, notes and practice orders across paired devices. Its currency and import helpers install with it; practice orders never go to a broker. |
 | Supabase | [Sovra-AI/sovra-supabase](https://github.com/Sovra-AI/sovra-supabase) | Runs Supabase on this computer in Docker (installs Docker and the Supabase tool, starts it, connects), then sets up tables with privacy rules, adds sign-in to apps, stores files, runs code in the background, checks on it, and moves it to a server the person owns |
 
 **Install** sends `PluginCommand::InstallOfficial`. The runtime refuses any ID
@@ -80,10 +81,10 @@ next step after setup. While that work is going, the reply shows a card: the
 setup steps, each computer and what it is busy with, or the job and the files
 it brought back. A computer that has stopped responding is shown as lost. The
 plugin card also says that the pool is separate from the **Training** page:
-Training teaches Sovra's own small models with your group, and the pool runs
-programs you choose on your computers. It also appears under **Your plugins**
-with its everyday name,
-where **Turn off**, **Check for update** and **Remove** work as for any plugin.
+Training has built-in small-model group runs and a separate local chat-model
+teaching route; the pool runs programs you choose on your computers. Official
+plugins stay in **Made by Sovra** once installed, with **Turn off**,
+**Check for update** and **Remove** on their cards.
 
 An official plugin that works through a service names it
 (`OfficialPlugin::connection`): a program on this computer at a local address, or an
@@ -432,7 +433,9 @@ Installed packages and their on/off choices work offline after restart. Failed
 downloads, invalid packages and incompatible updates leave the installed version
 and its choice intact. Updates preserve the on/off choice, except that an update
 which gives a plugin's code something new to reach comes back switched off. There
-are no automatic updates or dependency downloads. To uninstall one, see
+are no automatic updates. These API 1 catalog packages do not declare
+dependencies; GitHub plugins can install a pinned dependency set, as described
+in [Plugin dependencies](plugin-workspaces.md#required-plugins). To uninstall one, see
 [Remove a plugin](#remove-a-plugin).
 
 ## Publisher contract: version 1

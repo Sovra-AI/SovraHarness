@@ -180,6 +180,23 @@ The override is honored only in debug builds with `SOVRA_DEV=1`; the dev launche
 sets that flag. Keep test data and credentials outside the checkout. See
 [Configuration](configuration.md) for storage paths and backup limitations.
 
+## Shared development Mac
+
+On the shared Mac, follow the `shared-mac` skill and the machine's agent rules.
+Check memory and disk with `~/.agents/bin/heavy status`, then queue builds,
+tests, benchmarks and launches, one heavy job per agent:
+
+```sh
+~/.agents/bin/heavy run --who codex:docs-check -- cargo xtask check-docs
+~/.agents/bin/heavy run --who codex:full-gate -- cargo xtask ci
+```
+
+Use a name that identifies your tool and task. Do not bypass the queue or
+remove another session's caches. Below 15 GiB free, arrange owner-approved
+GitHub validation as described below. Stop only the apps and background jobs
+you started when finished. These machine-specific commands are not required
+on an ordinary contributor's computer.
+
 ## Checks
 
 | Command | Purpose |

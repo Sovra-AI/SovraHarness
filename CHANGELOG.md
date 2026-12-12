@@ -16,6 +16,12 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+### Documentation
+
+- Refresh training choices, recovery and privacy guidance; align setup, data,
+  network, phone and contributor guides, and distinguish historical audits
+  from current behavior.
+
 ## [0.13.0] — 2026-12-12
 
 ### Added

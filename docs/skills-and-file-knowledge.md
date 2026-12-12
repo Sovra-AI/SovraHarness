@@ -33,6 +33,16 @@ computer when you ask. Other source is saved as code. If nothing was written,
 Sovra says so and does not claim the work was saved. A question about what
 code means stays a normal answer. `/coding` still works and is not required.
 
+## Use knowledge for training
+
+Reading or searching a folder does not authorize training on it. Turn on
+**OK to train on** for the folders, written saved work or About you details you
+want to use, then open **Training → Use what I marked**. The
+`/train-on-marked` skill opens that flow. The marks are read again when a run
+starts. Both small-model training and local chat-model teaching can use this
+text; sharing a small-model run with the group also shares pieces of it.
+See [Training from marked knowledge](training.md#train-from-what-you-marked).
+
 ## Add reusable instructions
 
 1. Choose **Add your own** on Skills.

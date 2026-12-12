@@ -294,7 +294,9 @@ below; the public UI exposes only the controls described in this guide.
 
 ## Train together
 
-A group's computers can train a small AI model together, and every member
+A group's computers can train a built-in Starter, Small or Medium model
+together. Large trains locally but its finished model can be shared.
+**Teach a real AI model** is local-only and does not use the group. Every member
 receives the finished model. The full steps are in the
 [Training guide](training.md#train-with-your-group); this section covers the
 group's side.

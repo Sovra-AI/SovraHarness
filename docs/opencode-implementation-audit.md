@@ -1,6 +1,14 @@
 # OpenCode implementation audit
 
-Sovra implements a substantial native coding workspace, but it is not yet behaviorally equivalent to the sibling OpenCode product. The most consequential defects are in permission enforcement, session continuity, configuration application and background-process lifecycle. Similar tool names, parsers and unit tests do not establish end-to-end equivalence.
+This is the historical audit of the baseline below. It is not a list of
+current defects: later fixes are recorded in the [progress ledger](opencode-implementation-progress.md)
+and [feature comparison](opencode-feature-parity.md). For current usage, see
+[Code](code-tab.md).
+
+At that baseline, Sovra implemented a substantial native coding workspace but
+was not behaviorally equivalent to the sibling OpenCode product. The most
+consequential findings concerned permission enforcement, session continuity,
+configuration application and background-process lifecycle. Similar tool names, parsers and unit tests do not establish end-to-end equivalence.
 
 This audit records **52 findings** with source evidence and acceptance scenarios. It distinguishes defects from absent product surfaces and deliberate native-app adaptations. It does not implement fixes.
 
@@ -535,7 +543,7 @@ Every immediate upstream package/service directory is accounted for below. “In
 
 **Correction and acceptance:** Keep these surfaces in the whole-product inventory, but implement only explicitly selected product requirements. Verify Sovra packaging independently; do not replace its approved release/version/security rules merely to imitate upstream infrastructure.
 
-**Evidence:** [RS crates/sovra-app/src/main.rs:1](../crates/sovra-app/src/main.rs#L1); [RS docs/releasing.md:1](../docs/releasing.md#L1); `UP services/README.md:1`; `UP services/update/src/index.ts:1`; `UP services/data/README.md:1`; `UP services/files/README.md:1`.
+**Evidence:** [RS crates/sovra-app/src/main.rs:1](../crates/sovra-app/src/main.rs#L1); [RS docs/releasing.md:1](releasing.md); `UP services/README.md:1`; `UP services/update/src/index.ts:1`; `UP services/data/README.md:1`; `UP services/files/README.md:1`.
 
 ### E08 No shared upstream-to-Rust behavioral conformance suite exists
 

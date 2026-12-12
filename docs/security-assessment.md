@@ -4,6 +4,9 @@ Source assessment — 12 December 2026.
 
 Baseline: version 0.12.1, commit `2c7e02682d8ff50c717a70494df1d59075ec3f8b`.
 This document is a source review, not a penetration-test certificate.
+Its findings apply to the recorded baseline; later changes are described in the
+[changelog](../CHANGELOG.md) and current feature guides. A documentation refresh
+does not constitute a new security assessment.
 The assessment covers the major application trust boundaries; it does not
 prove every code path safe or establish compliance certification.
 
