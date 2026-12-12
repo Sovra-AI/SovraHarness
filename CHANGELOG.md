@@ -30,6 +30,9 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ### Fixed
 
+- Give the revised sample chart and project board new patch versions so earlier
+  installations can receive the WebKit fixes without replacing immutable package versions.
+
 - Newly installed workspaces put approval before the plugin catalogue; cancelling keeps
   them off. Development inspection keeps the native window drawing and remains usable
   while a workspace opens. Example controls retain usable heights in WebKit, and

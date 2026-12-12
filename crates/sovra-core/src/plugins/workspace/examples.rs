@@ -23,15 +23,15 @@ impl WorkspaceExample {
 
     pub fn url(self) -> &'static str {
         match self {
-            Self::StockChart => "sovra-example://stock-chart/1.1.0",
-            Self::ProjectBoard => "sovra-example://project-board/1.0.1",
+            Self::StockChart => "sovra-example://stock-chart/1.1.1",
+            Self::ProjectBoard => "sovra-example://project-board/1.0.2",
         }
     }
 
     pub fn version(self) -> &'static str {
         match self {
-            Self::StockChart => "1.1.0",
-            Self::ProjectBoard => "1.0.1",
+            Self::StockChart => "1.1.1",
+            Self::ProjectBoard => "1.0.2",
         }
     }
 
@@ -46,8 +46,15 @@ impl WorkspaceExample {
         Self::ALL.into_iter().find(|example| {
             example.url() == url
                 || match example {
-                    Self::StockChart => url == "sovra-example://stock-chart/1.0.0",
-                    Self::ProjectBoard => url == "sovra-example://project-board/1.0.0",
+                    Self::StockChart => matches!(
+                        url,
+                        "sovra-example://stock-chart/1.0.0" | "sovra-example://stock-chart/1.1.0"
+                    ),
+                    Self::ProjectBoard => matches!(
+                        url,
+                        "sovra-example://project-board/1.0.0"
+                            | "sovra-example://project-board/1.0.1"
+                    ),
                 }
         })
     }

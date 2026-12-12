@@ -1,6 +1,31 @@
 use super::*;
 
 #[test]
+fn earlier_example_sources_resolve_to_newer_immutable_packages() {
+    for (url, old_version) in [
+        ("sovra-example://stock-chart/1.0.0", "1.0.0"),
+        ("sovra-example://stock-chart/1.1.0", "1.1.0"),
+        ("sovra-example://project-board/1.0.0", "1.0.0"),
+        ("sovra-example://project-board/1.0.1", "1.0.1"),
+    ] {
+        let example = WorkspaceExample::for_url(url).unwrap();
+        let (entry, _) = example.package().unwrap();
+        let mut previous = entry.clone();
+        previous.version = old_version.into();
+        previous.sha256 = "0".repeat(64);
+        let installed = crate::plugins::InstalledPlugin {
+            entry: previous,
+            catalog_url: url.into(),
+            enabled: true,
+            github: None,
+        };
+        crate::plugins::check_update(&installed, &entry, url).unwrap();
+        assert_eq!(WorkspaceExample::for_url(example.url()), Some(example));
+    }
+    assert!(WorkspaceExample::for_url("sovra-example://stock-chart/untrusted").is_none());
+}
+
+#[test]
 fn published_manifest_schema_accepts_bundles_and_rejects_unknown_capabilities() {
     let schema: Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
