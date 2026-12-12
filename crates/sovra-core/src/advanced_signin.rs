@@ -283,7 +283,7 @@ mod tests {
     #[test]
     fn every_provider_has_plain_setup_guidance() {
         for provider in SignInProvider::ALL {
-            assert!(!provider.label().is_empty());
+            assert_ne!(provider.label(), "");
             assert!(
                 provider.is_project()
                     || provider.setup_hint().contains("client ID")
@@ -291,7 +291,7 @@ mod tests {
             );
         }
         for cloud in MicrosoftCloud::ALL {
-            assert!(!cloud.label().is_empty());
+            assert_ne!(cloud.label(), "");
         }
     }
 
