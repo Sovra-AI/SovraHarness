@@ -76,7 +76,7 @@ async fn checked_body(response: reqwest::Response) -> Result<Vec<u8>, ServerErro
 }
 
 /// GET <root>/v1/session with Authorization: Bearer <key>. The server returns
-/// {"display_name":"Sam"}. Success is never inferred from a local profile.
+/// `{"display_name":"Sam"}`. Success is never inferred from a local profile.
 pub async fn sign_in(
     address: ServerAddress,
     access_key: ModelSecret,

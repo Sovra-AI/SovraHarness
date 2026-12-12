@@ -126,6 +126,17 @@ fn login_form(
     v_flex()
         .w_full()
         .gap(t.space.small)
+        .child(
+            div()
+                .w_full()
+                .text_color(t.text_secondary)
+                .sovra_text(TextRole::Caption, cx)
+                .child(design::paragraph(if creating {
+                    design::chrome(cx, ChromeKey::LoginHintCreate)
+                } else {
+                    design::chrome(cx, ChromeKey::LoginHintSignIn)
+                })),
+        )
         .when(auth.has_accounts, |form| {
             form.child(
                 design::button(
@@ -282,17 +293,6 @@ fn login_form(
                 })),
             )
         })
-        .child(
-            div()
-                .w_full()
-                .text_color(t.text_secondary)
-                .sovra_text(TextRole::Caption, cx)
-                .child(design::paragraph(if creating {
-                    design::chrome(cx, ChromeKey::LoginHintCreate)
-                } else {
-                    design::chrome(cx, ChromeKey::LoginHintSignIn)
-                })),
-        )
 }
 
 /// English or Arabic, before anything else, so nobody has to read a language they

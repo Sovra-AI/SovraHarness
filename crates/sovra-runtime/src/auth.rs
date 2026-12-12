@@ -73,6 +73,7 @@ impl AuthRuntime {
             events,
             records: AuthRecords::default(),
             pending_load: false,
+            session_selected: false,
             loaded: true,
             browser_wait: None,
             attempt: 0,
@@ -148,6 +149,8 @@ struct Actor {
     records: AuthRecords,
     /// A `Load` arrived before the store did; answer once records exist.
     pending_load: bool,
+    /// A storage retry may recover accounts, but must not undo a local identity choice.
+    session_selected: bool,
     /// The saved records are in `records` (or there is no store). While false,
     /// nothing is saved: an unread list of accounts is not an empty one.
     loaded: bool,
@@ -212,7 +215,11 @@ impl Actor {
         };
         match store.load_auth().await {
             Ok(saved) => {
+                let current_session = self.records.session.take();
                 self.records = saved.unwrap_or_default();
+                if self.session_selected {
+                    self.records.session = current_session;
+                }
                 self.loaded = true;
             }
             Err(error) => {
@@ -288,6 +295,7 @@ impl Actor {
             }
             AuthCommand::SignOut => {
                 self.stop_browser_wait();
+                self.session_selected = true;
                 self.records.session = None;
                 let saved = self.save().await;
                 self.forget_refresh_token().await;
@@ -531,6 +539,7 @@ impl Actor {
         self.stop_browser_wait();
         self.emit(AuthEvent::Submitting).await;
         let session = AuthSession::guest(crate::now());
+        self.session_selected = true;
         self.records.session = Some(session.clone());
         self.save().await;
         self.emit(AuthEvent::SignedIn {
@@ -548,6 +557,7 @@ impl Actor {
             provider: account.provider,
             signed_in_at: crate::now(),
         };
+        self.session_selected = true;
         self.records.session = Some(session.clone());
         if !self.save().await {
             self.records.session = None;

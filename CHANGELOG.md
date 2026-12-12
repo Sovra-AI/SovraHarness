@@ -31,6 +31,8 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ### Fixed
 
+- Preserve the chosen local identity when storage recovers, clear passwords from the login form after sign-in/sign-out, and explain name-only setup before asking for optional credentials.
+
 - Harden sign-in: redact passwords and OAuth proofs, require explicitly verified Google email, cap authentication responses while downloading, discard browser answers after choosing local sign-in, and report failed account/session saves.
 
 ## [0.13.0] — 2026-12-12

@@ -13,6 +13,34 @@ without claiming complete NIST assurance-level compliance.
 Local profiles are convenience identities within a shared desktop, not an OS
 security boundary or encryption for the stored workspace.
 
+## Start locally, without setup
+
+On first launch, enter your name and choose **Create account & start**. Leave
+email and password blank. This requires no network, server, API key or app
+registration. **Continue as guest** also opens Sovra without creating an account.
+After signing out, choose your saved name to reopen a name-only profile.
+
+Email/password accounts are also local: the email is an identifier, not a verified
+mailbox, and there is no email delivery or password-reset service. Keep the password
+safe; Sovra cannot send a reset link. Guest access does not reset a password or
+impersonate the protected account. Saved sessions restore on restart until signed
+out. Use separate operating-system accounts for people who need private workspaces:
+Sovra's chat history, installed plugins and provider connections are shared on this
+desktop, not isolated by the login form.
+
+The review follows creation, password verification, saved-profile selection,
+restart, sign-out, unreadable storage, failed writes and later storage recovery.
+Account creation must report failure when it cannot save. Guest access can work
+for the current run without replacing unreadable saved accounts. Recovering the
+store must preserve a guest or signed-out choice instead of reviving an older
+identity. The login form clears its password after sign-in and sign-out.
+
+Google is optional and only appears when configured in this copy. Server setup is
+separate from local login and is never required to enter Sovra. Future centralized
+identity, password recovery, tenant isolation and enforced enterprise access would
+need an explicit server-backed authentication design; the stats connection below
+does not claim to supply those controls.
+
 ## Connect a server
 
 Open **Settings → Server connection · Alpha**, or use `/server-login` (an alias for

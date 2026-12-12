@@ -124,6 +124,21 @@ fn enter_on_the_password_field_signs_in(cx: &mut TestAppContext) {
         sign_ins,
         vec![("ada@example.com".to_owned(), "correct horse".to_owned())]
     );
+    events
+        .send_blocking(Event::Auth(sovra_core::AuthEvent::SignedOut))
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal_login_control(window, "login-submit-btn", cx);
+        window.click("login-submit-btn", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+        command, Command::Auth(sovra_core::AuthCommand::SignIn { password, .. }) if password.is_empty()
+    )), "sign-out must clear the previous password from the form");
 }
 
 #[gpui_kit::test]

@@ -360,7 +360,7 @@ fn signup_stores_the_typed_name_and_keeps_email_password_optional() {
         _ => None,
     });
     assert_eq!(field, AuthField::Password);
-    assert!(message.contains('8'), "{message}");
+    assert!(message.contains("15"), "{message}");
     assert_eq!(store.accounts(), Vec::<AuthAccount>::new());
 
     create(&session, "", "", "Sam Rivera");
@@ -610,4 +610,53 @@ fn a_failed_signup_save_reports_failure_and_can_be_retried() {
         .wait_for(|event| matches!(event, Event::Auth(AuthEvent::SignedIn { .. })).then_some(()));
     assert_eq!(store.accounts().len(), 2);
     session.shutdown();
+}
+
+#[test]
+fn recovered_storage_does_not_restore_a_session_after_guest_or_signout() {
+    use sovra_core::auth::{AuthProvider, AuthSession};
+    for sign_out in [false, true] {
+        let saved = AuthRecords {
+            accounts: vec![AuthAccount {
+                id: "local".into(),
+                email: String::new(),
+                full_name: "Sam".into(),
+                provider: AuthProvider::Password,
+                password_phc: None,
+                created_at: Timestamp(1),
+            }],
+            session: Some(AuthSession {
+                account_id: "local".into(),
+                email: String::new(),
+                full_name: "Sam".into(),
+                provider: AuthProvider::Password,
+                signed_in_at: Timestamp(1),
+            }),
+        };
+        let store = Arc::new(AuthMemory::holding(Mutex::new(Some(saved))));
+        store.fail_reads(true);
+        let mut session = Session::start(store.clone());
+        session.send(Command::Auth(AuthCommand::ContinueAsGuest));
+        session.wait_for(|event| {
+            matches!(event, Event::Auth(AuthEvent::SignedIn { .. })).then_some(())
+        });
+        if sign_out {
+            session.send(Command::Auth(AuthCommand::SignOut));
+            session
+                .wait_for(|event| matches!(event, Event::Auth(AuthEvent::SignedOut)).then_some(()));
+        }
+        store.fail_reads(false);
+        session.send(Command::Auth(AuthCommand::Load));
+        let restored = session.wait_for(|event| match event {
+            Event::Auth(AuthEvent::Loaded { session, .. }) => Some(session.clone()),
+            _ => None,
+        });
+        if sign_out {
+            assert!(restored.is_none());
+        } else {
+            assert!(restored.is_some_and(|session| session.is_guest()));
+        }
+        assert_eq!(store.accounts().len(), 1);
+        session.shutdown();
+    }
 }

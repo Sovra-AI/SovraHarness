@@ -530,6 +530,10 @@ impl Shell {
                     .collect::<Vec<_>>();
                 // Words of a reply still being written change the conversation
                 // and nothing else the window shows.
+                let clear_login_password = batch.iter().any(|event| matches!(
+                    event,
+                    sovra_core::Event::Auth(sovra_core::AuthEvent::SignedIn { .. } | sovra_core::AuthEvent::SignedOut)
+                ));
                 let only_streamed_words = batch.iter().all(streams_reply_words);
                 let applied = this.update(cx, |shell, cx| {
                     // The first words of a conversation take the welcome block
@@ -1034,6 +1038,15 @@ impl Shell {
                 });
                 if applied.is_err() {
                     break; // view dropped
+                }
+                if clear_login_password {
+                    let _ = development_window.update(cx, |_, window, cx| {
+                        if let Some(shell) = this.upgrade() {
+                            shell.read(cx).login_password_input.clone().update(cx, |input, cx| {
+                                input.set_value("", window, cx);
+                            });
+                        }
+                    });
                 }
                 for event in remote_requests {
                     let sovra_core::remote_control::RemoteEvent::UiRequest {
