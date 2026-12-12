@@ -16,6 +16,8 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-12
+
 ### Added
 
 - Document Sovra’s security controls, trust boundaries, limitations and improvement priorities in a source-backed assessment.
@@ -78,6 +80,32 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   and offers **Try again**. Before, set-up ran through the
   chat model, and a small local model could not follow it. Claude and Codex, which
   start through Node.js, are still set up in chat.
+
+- **Helper installation keeps working even when an installer is very chatty.** Sovra
+  limits how much installer output it keeps in memory while still showing the final
+  useful error if installation fails.
+
+- **Starting a coding project from chat understands everyday words and the
+  conversation.** "I want to start a new coding project", "let's code", "program my
+  Arduino" and "take me to the coding page" now open Code. So does "start a new project
+  on it" just after the chat talked about your Raspberry Pi; before, that stayed in
+  chat. Code still asks where to save first, and the new project is set up for that
+  board: the most recently discussed Pi in the recent conversation, or your only
+  paired one when the conversation hasn't identified a different Pi, with its real
+  address. If a Pi was named but not paired in the chat, Sovra doesn't guess another
+  paired device.
+  Talk that only mentions code ("I used a Mac to build them both", "how do I start a
+  project?") stays in chat. When the chat helper understands you want to make software
+  in words Sovra didn't catch, its reply gets an **Open in Code** button. `/code` words
+  and the Pi card's **Build a project** button take the same path; the button used to
+  write code in chat instead. These paths use the same recent-board rules and never
+  guess a different paired Pi when the chat names an unpaired one.
+
+- **Your phone can reconnect after the computer changes network.** Switching a VPN on or
+  off, or moving to another Wi-Fi, could leave Sovra unreachable from a phone away from
+  home until Sovra was restarted, and the phone looked as if it had to be forgotten and
+  paired again. Sovra now notices that it has lost its way to phones and restarts phone
+  access by itself. Your phone stays paired.
 
 ## [0.12.1] — 2026-12-12
 
@@ -4526,7 +4554,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.10.0...v0.11.0
