@@ -101,6 +101,11 @@ computer or network are never fetched. Skills in `.opencode/skills`, `.claude/sk
 `.agents/skills` (in the project or your home folder) are offered to the helper by name
 and description and loaded when a task matches; write `@skill-name` to use one directly. Board setup remains available through **Plugins → Made by Sovra**. Roadmap:
 [Code workspace roadmap](docs/superpowers/plans/2026-11-27-code-tab-roadmap.md).
+From chat, say "let's code" to open Code, or say "start a new project on it" just
+after discussing a Raspberry Pi to carry that board into Code with its paired address.
+If Sovra understands that you want to build software but does not catch the details,
+the chat reply offers **Open in Code**. A Pi card's **Build a project** button opens
+the same place.
 You can keep typing while the Code helper works: Enter sends your message at its next step, while ⌘Enter queues it until the current turn ends. Multi-file changes use OpenCode's `patch` tool: one approval, all files or none. Type `/` in Code for OpenCode's built-in commands (`/init`, `/review`, `/undo`, `/compact`, `/copy`, `/export`, `/help` and more). Type `/goal <objective>` in Code to keep working across turns. A separate reviewer
 checks the evidence before the goal is marked met. Use `/goal pause`, `/goal resume`
 (also `/goal continue`) or `/goal clear`, or the buttons beside the composer.
