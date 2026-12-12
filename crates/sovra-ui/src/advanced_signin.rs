@@ -288,13 +288,13 @@ impl Render for AdvancedSignIn {
             self.cloud = setup.cloud;
             self.profile_name.clone_from(&setup.name);
             self.address.update(cx, |input, cx| {
-                input.set_value(setup.address.clone(), window, cx)
+                input.set_value(setup.address.clone(), window, cx);
             });
             self.client.update(cx, |input, cx| {
-                input.set_value(setup.client_id.clone(), window, cx)
+                input.set_value(setup.client_id.clone(), window, cx);
             });
             self.tenant.update(cx, |input, cx| {
-                input.set_value(setup.tenant.clone(), window, cx)
+                input.set_value(setup.tenant.clone(), window, cx);
             });
             self.update_hints(window, cx);
         }
