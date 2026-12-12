@@ -30,6 +30,11 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ### Fixed
 
+- Newly installed workspaces put approval before the plugin catalogue; cancelling keeps
+  them off. Development inspection keeps the native window drawing and remains usable
+  while a workspace opens. Example controls retain usable heights in WebKit, and
+  browser storage stays behind the shared workspace save mechanism on every host.
+
 - Keep the plugin starter’s interactive example synchronized with the tested bundled workspace.
 
 - Development workspace controls receive the root window’s GPUI bounds for visible-target checks.

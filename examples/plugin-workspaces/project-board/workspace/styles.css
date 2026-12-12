@@ -5,8 +5,10 @@ main { max-width: 84rem; margin: auto; }
 h1 { font-size: 1.5rem; margin: 0; }
 h2 { font-size: 1.125rem; }
 p { max-width: 55rem; line-height: 1.5; }
+[role="alert"]:empty { display: none; }
 button, input, select, textarea { font: inherit; color: inherit; background: var(--sovra-background, Canvas); border: .0625rem solid var(--sovra-border, GrayText); border-radius: .5rem; padding: .5rem .75rem; }
 button { cursor: pointer; }
+select { appearance: none; padding-inline-end: 2rem; background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%); background-position: calc(100% - 1rem) 50%, calc(100% - .75rem) 50%; background-size: .25rem .25rem; background-repeat: no-repeat; }
 button:hover { background: var(--sovra-muted, ButtonFace); }
 button:disabled { cursor: wait; opacity: .6; }
 :focus-visible { outline: .1875rem solid var(--sovra-primary, Highlight); outline-offset: .1875rem; }

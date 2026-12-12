@@ -58,6 +58,44 @@ fn workspace_samples_require_review_and_open_at_supported_sizes(cx: &mut TestApp
             .unwrap();
             assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command, Command::Plugins(PluginCommand::Inspect { id }) if id == entry.id)));
             events
+                .send_blocking(Event::Plugins(PluginEvent::Added {
+                    id: entry.id.clone(),
+                    package: package.clone(),
+                    left_out: Vec::new(),
+                    enabled: false,
+                }))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let pending = window.find("plugin-workspace-next-step").bounds();
+                let examples = window.find(("plugin-workspace-example", 1usize)).bounds();
+                assert!(
+                    pending.top() < examples.top(),
+                    "approval comes before browsing more plugins"
+                );
+                reveal(window, ("plugin-code-cancel", 0usize), cx);
+                window.click(("plugin-code-cancel", 0usize), cx);
+                window.render_frame(cx);
+                assert!(window.try_find("plugin-workspace-next-step").is_none());
+                assert!(window.try_find(("plugin-code-allow", 0usize)).is_none());
+            })
+            .unwrap();
+            assert!(
+                !std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                    command,
+                    Command::Plugins(PluginCommand::AllowCode { .. } | PluginCommand::Workspace(_))
+                )),
+                "cancel does not approve or open the plugin"
+            );
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, ("plugin-workspace-example", 1usize), cx);
+                window.click(("plugin-workspace-example", 1usize), cx);
+            })
+            .unwrap();
+            events
                 .send_blocking(Event::Plugins(PluginEvent::Details {
                     id: entry.id.clone(),
                     package: package.clone(),

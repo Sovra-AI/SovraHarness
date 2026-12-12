@@ -139,7 +139,16 @@ async fn paired_workspace_saves_share_desktop_data_and_revocation_invalidates_it
     let store = Store::installed();
     let (client, endpoints) = fixture.start_with_plugins(Some(store.clone()));
     send(&client, RemoteCommand::Start);
-    let invitation = state(&client).await.invitation.unwrap();
+    // Startup can emit an initial state before the remote listener is ready.
+    let invitation = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(invitation) = state(&client).await.invitation {
+                break invitation;
+            }
+        }
+    })
+    .await
+    .expect("remote listener supplies a pairing invitation");
     let endpoint = endpoints.recv().await.unwrap();
     let phone = endpoint.phone(DeviceId([3; 32])).await;
     assert_eq!(

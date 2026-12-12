@@ -157,6 +157,9 @@ pub(crate) fn execute(
 ) -> Result<Output, String> {
     request.validate().map_err(str::to_owned)?;
     window.render_frame(cx);
+    // The test helper draws an observation without presenting it. Keep a native
+    // frame pending so inspection cannot consume the person's screen update.
+    window.refresh();
     let result = match request {
         UiRequest::Screenshot {} => {
             return window.render_to_image().map(Output::Image).map_err(|_| {
@@ -217,6 +220,7 @@ pub(crate) fn execute(
                 }
             }
             window.render_frame(cx);
+            window.refresh();
             Ok(json!({"input_delivered": true, "next": "Inspect to verify the result."}))
         }
         UiRequest::Key { key } => {
@@ -239,6 +243,7 @@ pub(crate) fn execute(
                 cx,
             );
             window.render_frame(cx);
+            window.refresh();
             Ok(json!({"input_delivered": true, "next": "Inspect to discover visible controls."}))
         }
     };
@@ -267,6 +272,13 @@ pub(crate) fn execute_with_workspace(
             UiRequest::Screenshot {} => false,
         };
         if browser_target {
+            if !view.read(cx).development_ready() {
+                return if matches!(request, UiRequest::Inspect {}) {
+                    execute(request, generation, viewport, window, cx)
+                } else {
+                    Err("The workspace is still opening. Inspect before acting.".into())
+                };
+            }
             let native = if matches!(request, UiRequest::Inspect {}) {
                 match execute(request.clone(), generation, viewport, window, cx)? {
                     Output::Data(value) => Some(value),

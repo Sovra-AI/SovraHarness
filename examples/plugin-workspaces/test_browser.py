@@ -265,11 +265,16 @@ async def browser_boundary(browser):
                 immutable: Object.isFrozen(window.sovra),
                 worker: typeof Worker,
                 peer: typeof RTCPeerConnection,
+                privateStorage: ['indexedDB', 'webkitIndexedDB', 'localStorage',
+                    'sessionStorage', 'caches', 'openDatabase'].every(name =>
+                    window[name] === undefined &&
+                    Object.getOwnPropertyDescriptor(window, name).configurable === false),
             };
         }""")
         assert result == {
             "fetched": False, "stored": False, "injected": False,
             "immutable": True, "worker": "undefined", "peer": "undefined",
+            "privateStorage": True,
         }, result
         assert not unexpected, unexpected
         assert not errors, errors

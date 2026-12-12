@@ -181,6 +181,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         match event {
+            PluginEvent::Added {
+                id,
+                package,
+                enabled: false,
+                ..
+            } if package.workspace.is_some() => {
+                self.plugins.open_after_approval = Some(id.clone());
+                self.plugins.confirm_code = Some(id.clone());
+                self.plugins.scroll.set_offset(gpui_kit::Point::default());
+            }
             PluginEvent::Added { id, .. } | PluginEvent::Details { id, .. } => {
                 if self.plugins.open_after_approval.as_ref() == Some(id) {
                     self.plugins.confirm_code = Some(id.clone());
@@ -518,6 +528,12 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                     cx,
                 ))
                 .children(notice(&shell.plugins.state, cx))
+                .children(shell.plugins.open_after_approval.as_ref().and_then(|id| {
+                    shell.plugins.state.library.installed.iter().find(|plugin| &plugin.entry.id == id)
+                }).map(|plugin| {
+                    v_flex().id("plugin-workspace-next-step").test_support().w_full().min_w_0()
+                        .child(plugin_card(0, plugin, shell, cx))
+                }))
                 .child(workspace_examples(shell, cx))
                 .child(official_section(shell, cx))
                 .child(installed_section(shell, cx))
@@ -594,6 +610,7 @@ fn workspace_examples(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElemen
                     if enabled {
                         shell.open_plugin_workspace(example.id().into(), cx);
                     } else {
+                        shell.plugins.scroll.set_offset(gpui_kit::Point::default());
                         shell.plugins.open_after_approval = Some(example.id().into());
                         shell.plugin_command(
                             if exists {
@@ -1225,7 +1242,10 @@ fn installed_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
         .library
         .installed
         .iter()
-        .filter(|plugin| matches(&plugin.entry, &query))
+        .filter(|plugin| {
+            matches(&plugin.entry, &query)
+                && browser.open_after_approval.as_ref() != Some(&plugin.entry.id)
+        })
         .collect();
     let last_page = installed.len().saturating_sub(1) / INSTALLED_PAGE_SIZE;
     let page = browser.installed_page.min(last_page);
@@ -1305,7 +1325,7 @@ fn installed_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                 ),
         );
     }
-    if installed.is_empty() && !voice_matches {
+    if installed.is_empty() && !voice_matches && browser.open_after_approval.is_none() {
         section = section.child(
             div()
                 .id("plugin-no-match")
@@ -1321,6 +1341,7 @@ fn installed_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
         .take(INSTALLED_PAGE_SIZE)
         .enumerate()
     {
+        let index = index + usize::from(browser.open_after_approval.is_some());
         section = section.child(plugin_card(index, plugin, shell, cx));
     }
     if last_page > 0 {
@@ -1693,7 +1714,13 @@ fn approval(
     let workspace = package.and_then(|package| package.workspace.as_ref());
     // Read in full by screen readers: the question, what it can reach and its tools.
     let mut spoken = code.map_or_else(
-        || format!("Allow {title} to run its own code? Checking what it can do."),
+        || {
+            if workspace.is_some() {
+                format!("Allow {title} to open its interactive workspace?")
+            } else {
+                format!("Allow {title} to run its own code? Checking what it can do.")
+            }
+        },
         |code| {
             format!(
                 "Allow {title} to run its own code? {} Tools: {}.",

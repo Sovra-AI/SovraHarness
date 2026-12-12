@@ -9,6 +9,10 @@ use sovra_core::development::UiRequest;
 pub(super) const SCRIPT: &str = include_str!("development.js");
 
 impl WorkspaceView {
+    pub(crate) fn development_ready(&self) -> bool {
+        cfg!(debug_assertions) && self.visible && self.loaded && self.browser.is_some()
+    }
+
     pub(crate) fn development(
         &mut self,
         request: &UiRequest,
