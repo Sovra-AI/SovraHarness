@@ -46,10 +46,20 @@ class BundleTests(unittest.TestCase):
                         bundle.unpack(data, Path(directory))
                 self.assertEqual(list(Path(directory).iterdir()), [])
 
+    def test_mac_build_metadata_stays_outside_the_signed_bundle(self):
+        with patch.object(bundle.sys, "platform", "darwin"):
+            self.assertEqual(bundle.bundle_name(), "sovra-auth.app")
+            app = Path("stage") / bundle.bundle_name()
+            self.assertEqual(bundle.build_marker(app), Path("stage") / bundle.MARKER)
+        with patch.object(bundle.sys, "platform", "linux"):
+            self.assertEqual(bundle.bundle_name(), "sovra-auth")
+            directory = Path("stage") / bundle.bundle_name()
+            self.assertEqual(bundle.build_marker(directory), directory / bundle.MARKER)
+
     def test_unrecognized_existing_directory_is_preserved(self):
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory)
-            existing = destination / "sovra-auth"
+            existing = destination / bundle.bundle_name()
             existing.mkdir()
             (existing / "keep.txt").write_text("unrelated work")
             with self.assertRaisesRegex(ValueError, "unrecognized"):

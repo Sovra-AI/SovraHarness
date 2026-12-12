@@ -12,12 +12,13 @@ import os
 from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import urllib.request
 
-COMMIT = "62fab95eb0b5de4e34052fdd235d6dd5bd276a60"
-DIGEST = "60f753b7a7b246a0a3e554363e70cd163bc4d9b0f066e1554997da62b13e01bc"
+COMMIT = "67ecd5e073279f768a738825f6edf1a8d6d636c8"
+DIGEST = "281457cdb074323acb4421ca43186b7d36742ccc1dcc19d796951fd7779862a5"
 ARCHIVE_ROOT = "sovra-auth-plugin-" + COMMIT
 SOURCE = "https://codeload.github.com/Sovra-AI/sovra-auth-plugin/tar.gz/" + COMMIT
 MARKER = ".sovra-auth-build.json"
@@ -49,14 +50,23 @@ def unpack(data, destination):
                     shutil.copyfileobj(source, output)
 
 
+def bundle_name():
+    return "sovra-auth.app" if sys.platform == "darwin" else "sovra-auth"
+
+
+def build_marker(bundle):
+    # Keep build bookkeeping outside the signed app's sealed contents.
+    return (bundle.parent if sys.platform == "darwin" else bundle) / MARKER
+
+
 def stage(destination):
     destination.mkdir(parents=True, exist_ok=True)
-    output = destination / "sovra-auth"
+    output = destination / bundle_name()
     identity = {"commit": COMMIT, "source_sha256": DIGEST}
     if output.exists() or output.is_symlink():
-        if output.is_symlink() or not (output / MARKER).is_file():
+        if output.is_symlink() or not build_marker(output).is_file():
             raise ValueError("Refusing to replace an unrecognized authentication plugin directory.")
-        if json.loads((output / MARKER).read_text()) == identity:
+        if json.loads(build_marker(output).read_text()) == identity:
             smoke(output)
             return
         raise ValueError("An older authentication bundle exists. Remove only this owned build output before rebuilding.")
@@ -75,14 +85,16 @@ def stage(destination):
             "uv", "run", "--python", "3.12", "--locked", "--no-dev", "--group", "bundle",
             "python", "scripts/build_runtime.py",
         ], cwd=source, check=True)
-        built = source / "dist" / "native" / "sovra-auth"
+        built = source / "dist" / "native" / bundle_name()
         smoke(built)
-        (built / MARKER).write_text(json.dumps(identity, sort_keys=True))
         built.rename(output)
+        build_marker(output).write_text(json.dumps(identity, sort_keys=True))
 
 
 def smoke(bundle):
-    executable = bundle / ("sovra-auth.exe" if os.name == "nt" else "sovra-auth")
+    executable = (bundle / "Contents" / "MacOS" / "sovra-auth"
+                  if sys.platform == "darwin"
+                  else bundle / ("sovra-auth.exe" if os.name == "nt" else "sovra-auth"))
     environment = {key: value for key, value in os.environ.items()
                    if key not in {"PYTHONPATH", "PYTHONHOME"}}
     result = subprocess.run([str(executable), "status"], env=environment,

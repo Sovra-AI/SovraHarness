@@ -181,11 +181,15 @@ fn main() -> anyhow::Result<ExitCode> {
         sovra_runtime::RuntimeServices {
             auth_plugin: std::env::current_exe().ok().and_then(|path| {
                 path.parent().map(|directory| {
-                    directory.join("sovra-auth").join(if cfg!(windows) {
-                        "sovra-auth.exe"
+                    if cfg!(target_os = "macos") {
+                        directory.join("sovra-auth.app/Contents/MacOS/sovra-auth")
                     } else {
-                        "sovra-auth"
-                    })
+                        directory.join("sovra-auth").join(if cfg!(windows) {
+                            "sovra-auth.exe"
+                        } else {
+                            "sovra-auth"
+                        })
+                    }
                 })
             }),
             voice: Some(sovra_runtime::VoiceConfig {

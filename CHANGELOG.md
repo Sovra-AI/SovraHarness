@@ -16,6 +16,9 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- Stage authentication as a nested macOS app bundle and locate its executable
+  inside Contents/MacOS. Keep build metadata outside the signed bundle.
+
 - Update the authentication companion to request provider-approved renewal of
   Microsoft Entra saved sign-ins, including government and China clouds.
 

@@ -60,7 +60,9 @@ These checks do not establish a working installed native sign-in journey.
 public plugin commit before extracting or building it. It rejects archive links
 and paths outside the expected root, installs locked dependencies with build tool
 uv, builds the standalone runtime and smoke-tests local mode before staging the
-whole `sovra-auth/` directory. Python and uv are build-time prerequisites only.
+whole `sovra-auth/` directory on Windows/Linux or `sovra-auth.app` on macOS.
+Build bookkeeping stays outside the signed macOS bundle. Python and uv are
+build-time prerequisites only.
 `python3 -m unittest discover -s scripts -p test_build_auth_plugin.py` checks the
 source and staging boundaries without network access or a heavy build.
 
@@ -108,3 +110,13 @@ it does not ask project-account users for an OAuth client ID.
 Entra requests `offline_access` with identity scopes so saved sessions can renew
 under tenant policy. This follows [Microsoft's documented refresh-token requirement](https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc)
 and does not request cloud-management permissions.
+
+### macOS signing correction
+
+The downloaded 62fab95 runtime passes command-line smoke tests, but placing its
+raw directory inside the host app made `codesign` fail on an unsigned Python
+resource. Pin 67ecd5e changes macOS packaging to a proper nested app bundle and
+adds CI signing plus strict recursive verification in the host's directory
+layout. Native executable discovery follows that bundle layout. These latest
+packaging changes await CI and installed-app verification; an ad-hoc signature
+is not proof of Developer ID signing or notarization.
