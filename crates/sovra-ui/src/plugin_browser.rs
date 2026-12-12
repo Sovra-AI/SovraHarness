@@ -1735,10 +1735,8 @@ fn approval(
     );
     if let Some(manifest) = package.and_then(|package| package.dependencies.as_ref()) {
         for dependency in &manifest.dependencies {
-            spoken.push_str(&format!(
-                " Includes required plugin: {}",
-                dependency.permission_summary()
-            ));
+            spoken.push_str(" Includes required plugin: ");
+            spoken.push_str(&dependency.permission_summary());
         }
     }
     if workspace.is_some() {

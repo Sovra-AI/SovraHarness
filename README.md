@@ -105,12 +105,11 @@ Invite your family or team with a link. Tell them once. Everyone's Sovra knows.
 
 One click teaches Sovra something new. Its code stays in a sealed box, and Sovra asks first.
 
-**Markets and practice trading** installs its currency-data and Yahoo-import helpers
-automatically, with one combined permissions review. Open its workspace from Skills
-on the computer or paired native iOS and Android phones. Daily currency charts,
-historical stock imports, notes and a practice account share the same saved work.
-No broker connection is required. Offline sample charts and a project board are
-also available through **Plugins** or `/workspaces`.
+**Markets and practice trading** automatically installs its data helpers with one
+permissions review. Open it from **Skills** on your computer or paired iOS and Android phones.
+
+Currency charts, Yahoo stock imports, notes and practice trades share your saved
+work. Find offline examples in **Plugins** or `/workspaces`.
 
 <p align="center">
   <img src="docs/assets/readme/app-plugins.png" alt="Sovra's Plugins page listing plugins made by Sovra, starting with Raspberry Pi and BeagleBone" width="100%">
