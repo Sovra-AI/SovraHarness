@@ -550,6 +550,15 @@ impl Shell {
                         )
                     )
                 });
+                let clear_login_password = batch.iter().any(|event| {
+                    matches!(
+                        event,
+                        sovra_core::Event::Auth(
+                            sovra_core::AuthEvent::SignedIn { .. }
+                                | sovra_core::AuthEvent::SignedOut
+                        )
+                    )
+                });
                 // Words of a reply still being written change the conversation
                 // and nothing else the window shows.
                 let only_streamed_words = batch.iter().all(streams_reply_words);
@@ -967,6 +976,11 @@ impl Shell {
                                 .team_view
                                 .update(cx, |view, cx| view.team_event(event, cx));
                         }
+                        if let sovra_core::Event::Auth(sovra_core::AuthEvent::Server(state)) = &event {
+                            shell.models.update(cx, |view, cx| {
+                                view.server_settings.update(cx, |view, cx| view.observed(state, cx));
+                            });
+                        }
                         if let sovra_core::Event::Auth(
                             sovra_core::AuthEvent::GoogleSignInStarted { auth_url },
                         ) = &event
@@ -1070,6 +1084,19 @@ impl Shell {
                     let shell = this.clone();
                     let _ = development_window.update(cx, |_, window, cx| {
                         crate::notifications_view::alert(shell, alert, window, cx);
+                    });
+                }
+                if clear_login_password {
+                    let _ = development_window.update(cx, |_, window, cx| {
+                        if let Some(shell) = this.upgrade() {
+                            shell
+                                .read(cx)
+                                .login_password_input
+                                .clone()
+                                .update(cx, |input, cx| {
+                                    input.set_value("", window, cx);
+                                });
+                        }
                     });
                 }
                 if quit_to_install {

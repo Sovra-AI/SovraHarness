@@ -16,6 +16,24 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Plugins say what they do in everyday words.** Each plugin made by Sovra opens with the job it does for you, on its card and in the guides.
+
+### Added
+
+- Prepare optional Alpha server sign-in and explicit stats sharing for future enterprise plugins, with protected access keys, owned cancellable requests, a native counter preview and a documented workspace bridge. No server or automatic activity collection is bundled.
+
+### Changed
+
+- Require 15 characters for newly created password accounts while preserving existing password sign-in.
+
+### Fixed
+
+- Keep optional server setup below everyday Settings controls so appearance, language and connection controls remain easy to reach.
+
+- Preserve the chosen local identity when storage recovers, clear passwords from the login form after sign-in/sign-out, and explain name-only setup before asking for optional credentials.
+
+- Harden sign-in: redact passwords and OAuth proofs, require explicitly verified Google email, cap authentication responses while downloading, discard browser answers after choosing local sign-in, and report failed account/session saves, including when local storage is unavailable. Failed signup does not leave an unsaved account in the local list.
+
 ### Documentation
 
 - Correct the guides so commands, labels, limits, and wired features match this

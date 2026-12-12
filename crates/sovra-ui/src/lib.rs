@@ -52,6 +52,7 @@ mod remote_control_view;
 #[cfg(test)]
 mod review_tests;
 mod schedules_view;
+mod server_settings;
 mod service_connect_view;
 mod settings_view;
 mod shell;

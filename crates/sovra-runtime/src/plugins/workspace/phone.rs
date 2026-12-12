@@ -14,6 +14,7 @@ type Result<T> = std::result::Result<T, (ErrorCode, String)>;
 
 #[derive(Clone)]
 pub(crate) struct WorkspaceHost {
+    host_commands: async_channel::Sender<sovra_core::Command>,
     store: Option<Arc<dyn PluginStore>>,
     code: Arc<super::super::code::CodeTools>,
     leases: Leases,
@@ -28,8 +29,10 @@ impl WorkspaceHost {
         leases: Leases,
         changes: Changes,
         next: Arc<AtomicU64>,
+        host_commands: async_channel::Sender<sovra_core::Command>,
     ) -> Self {
         Self {
+            host_commands,
             store,
             code,
             leases,
@@ -246,6 +249,7 @@ impl PhoneWorkspace {
                     session.state_version,
                     session.lease.cancelled.clone(),
                     request.action,
+                    self.host.host_commands.clone(),
                 )
                 .await
                 {
