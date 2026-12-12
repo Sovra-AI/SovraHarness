@@ -44,6 +44,7 @@
     if (!reply || reply.version !== 1) return;
     const entry = pending.get(reply.request_id);
     if (!entry) return;
+    if (reply.fatal === true) uncertain = true;
     pending.delete(reply.request_id);
     clearTimeout(entry.timer);
     if (reply.status === "ok") entry.resolve(reply.value);

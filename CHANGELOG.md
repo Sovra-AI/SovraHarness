@@ -16,6 +16,22 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+### Added
+
+- Installed plugin workspaces register a directly usable skill on Skills and a stable
+  slash shortcut, keeping chat drafts intact. The plugin template includes a working
+  interactive market example rather than requiring separate setup.
+- Paired native iOS and Android apps can open verified plugin assets locally and use
+  the computer's approved tools and saved data. Phone workspace actions require fresh
+  observations, reject replay and stale saves, and stop when access or plugin approval changes.
+- The offline market example now offers candlesticks, volume, a moving average,
+  timeframe controls, keyboard and touch inspection, a watchlist and saved notes.
+  Its fictional sample prices are clearly labelled.
+
+### Fixed
+
+- Opening another workspace asks before discarding the current workspace's unsaved draft.
+
 ## [0.12.0] — 2026-12-11
 
 - **Find files by meaning without setting up a service.** Connected folders use Sovra's built-in local search helper in chat and Knowledge. Existing service choices remain, preparation progress stays visible, and duplicate copies no longer crowd out other results.

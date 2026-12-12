@@ -68,6 +68,11 @@ fn target(window: &Window, id: &str, generation: &str) -> Result<ElementSnapshot
 pub(crate) enum Output {
     Data(Value),
     Image(image::RgbaImage),
+    Browser {
+        received: std::sync::mpsc::Receiver<Result<String, String>>,
+        native: Option<Value>,
+        origin: (f32, f32),
+    },
 }
 
 impl Output {
@@ -75,6 +80,55 @@ impl Output {
     pub(crate) fn encode(self) -> Result<Value, String> {
         match self {
             Self::Data(value) => Ok(value),
+            Self::Browser {
+                received,
+                native,
+                origin,
+            } => {
+                let raw = received
+                    .recv_timeout(std::time::Duration::from_secs(2))
+                    .map_err(
+                        |_| "The workspace did not answer. Inspect again before retrying input.",
+                    )??;
+                let mut reply: Value = serde_json::from_str(&raw)
+                    .map_err(|_| "The workspace observation was unreadable.")?;
+                if reply["ok"] != true {
+                    return Err(reply["error"]
+                        .as_str()
+                        .unwrap_or("Workspace UI input failed.")
+                        .chars()
+                        .take(1024)
+                        .collect());
+                }
+                let mut value = reply["value"].take();
+                if let Some(mut native) = native {
+                    let Some(browser) = value["elements"].as_array_mut() else {
+                        return Err("The workspace observation was unreadable.".into());
+                    };
+                    browser.truncate(160);
+                    for element in browser.iter_mut() {
+                        for (axis, offset) in [("x", origin.0), ("y", origin.1)] {
+                            let coordinate = element["bounds"][axis].as_f64().unwrap_or_default();
+                            element["bounds"][axis] = json!(coordinate + f64::from(offset));
+                        }
+                    }
+                    let mut elements = std::mem::take(browser);
+                    if let Some(existing) = native["elements"].as_array_mut() {
+                        elements.append(existing);
+                    }
+                    let total = elements.len();
+                    elements.truncate(MAX_ELEMENTS);
+                    native["elements"] = Value::Array(elements);
+                    native["total"] = json!(total);
+                    native["truncated"] = json!(
+                        native["truncated"] == true
+                            || value["truncated"] == true
+                            || total > MAX_ELEMENTS
+                    );
+                    return Ok(native);
+                }
+                Ok(value)
+            }
             Self::Image(image) => {
                 use base64::Engine as _;
                 let image = image::DynamicImage::ImageRgba8(image).thumbnail(1600, 1600);
@@ -189,4 +243,43 @@ pub(crate) fn execute(
         }
     };
     result.map(Output::Data)
+}
+
+/// Browser actions are available only in an explicitly enabled debug session.
+/// Native chrome and its confirmation dialogs still use the ordinary dispatcher.
+pub(crate) fn execute_with_workspace(
+    request: UiRequest,
+    generation: &str,
+    workspace: Option<gpui_kit::Entity<crate::plugin_workspace::WorkspaceView>>,
+    viewport: gpui_kit::Bounds<gpui_kit::Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<Output, String> {
+    if cfg!(debug_assertions)
+        && let Some(view) = workspace
+    {
+        let browser_target = match &request {
+            UiRequest::Click { target } | UiRequest::Scroll { target, .. } => {
+                target.starts_with(&format!("{generation}:workspace:"))
+            }
+            UiRequest::Type { .. } | UiRequest::Key { .. } => view.read(cx).development_focused(),
+            UiRequest::Inspect {} => true,
+            UiRequest::Screenshot {} => false,
+        };
+        if browser_target {
+            let native = if matches!(request, UiRequest::Inspect {}) {
+                match execute(request.clone(), generation, viewport, window, cx)? {
+                    Output::Data(value) => Some(value),
+                    Output::Image(_) | Output::Browser { .. } => None,
+                }
+            } else {
+                None
+            };
+            return view.update(cx, |view, _| view.development(&request, generation, native));
+        }
+        if matches!(request, UiRequest::Click { .. }) {
+            view.update(cx, |view, _| view.clear_development_focus());
+        }
+    }
+    execute(request, generation, viewport, window, cx)
 }

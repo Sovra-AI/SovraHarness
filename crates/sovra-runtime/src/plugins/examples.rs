@@ -18,7 +18,7 @@ pub(super) async fn install(
             .iter()
             .find(|plugin| plugin.entry.id == example.id())
         {
-            if installed.catalog_url != example.url() {
+            if WorkspaceExample::for_url(&installed.catalog_url) != Some(example) {
                 return Err(SkillError(
                     "A different plugin uses this sample's name. Its installed copy was kept."
                         .into(),

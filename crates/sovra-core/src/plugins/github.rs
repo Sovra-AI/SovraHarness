@@ -885,6 +885,15 @@ pub fn check_replacement(
     installed: &InstalledPlugin,
     candidate: &InstalledPlugin,
 ) -> Result<(), SkillError> {
+    if let Some(example) = super::WorkspaceExample::for_url(&installed.entry.package_url)
+        && super::WorkspaceExample::for_url(&candidate.entry.package_url) == Some(example)
+        && installed.catalog_url == installed.entry.package_url
+        && candidate.catalog_url == candidate.entry.package_url
+        && installed.github.is_none()
+        && candidate.github.is_none()
+    {
+        return check_update(installed, &candidate.entry, &installed.catalog_url);
+    }
     match (&installed.github, &candidate.github) {
         (None, None) => check_update(installed, &candidate.entry, &candidate.catalog_url),
         (Some(old), Some(new)) => {

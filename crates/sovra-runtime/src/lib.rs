@@ -800,6 +800,7 @@ async fn serve(
             skills: Arc::clone(&skills.catalog),
             schedules: Some(schedules.reader()),
             open_chat: Arc::clone(&open_chat),
+            workspaces: Some(skills.workspaces.host.clone()),
         },
     );
     while let Ok(command) = commands.recv().await {

@@ -34,3 +34,19 @@ summary { cursor: pointer; padding-block: .5rem; }
 [role="status"], [role="alert"] { min-height: 1.5rem; overflow-wrap: anywhere; }
 @media (max-width: 52rem) { .layout, .columns { grid-template-columns: minmax(0, 1fr); } .chart { height: 17rem; } }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto; } }
+
+/* Chart controls remain touchable and wrap before the chart is squeezed. */
+button, select, summary { min-height: 2.75rem; }
+.market-layout { grid-template-columns: minmax(0, 4fr) minmax(16rem, 1fr); }
+.market-workspace .chart { height: auto; min-height: 16rem; max-height: 34rem; }
+.chart-tools { margin-block: 1rem; }
+.chart-tools label { padding-block: .5rem; }
+.chart-tools input { width: 1.125rem; height: 1.125rem; vertical-align: middle; }
+.quote-detail { font-size: .8125rem; font-variant-numeric: tabular-nums; min-height: 3rem; }
+.chart-grid { stroke: var(--sovra-border, GrayText); stroke-opacity: .3; }
+.chart-label { fill: var(--sovra-muted-foreground, GrayText); font: 11px system-ui, sans-serif; }
+.chart-crosshair { stroke: var(--sovra-muted-foreground, GrayText); stroke-dasharray: 4 4; opacity: .65; }
+.chart-hint { font-size: .8125rem; }
+.table-scroll { width: 100%; overflow-x: auto; }
+.market-workspace aside h2 { margin-top: 0; }
+@media (max-width: 60rem) { .market-layout { grid-template-columns: minmax(0, 1fr); } }

@@ -132,7 +132,11 @@ Plugins teach Sovra new things. Install one with a single click, add any from
 GitHub, or make your own.
 
 Plugins can also open interactive workspaces inside Sovra. Try the included
-sample price chart or project board from **Plugins**, or type `/workspaces`.
+TradingView-style sample chart or project board from **Plugins**, or type `/workspaces`.
+An installed workspace adds an **Open workspace** skill automatically. Use the same
+skill on paired native iOS and Android phones, with the same saved data and no second
+install. The chart includes candlesticks, volume, a moving average and notes; all
+prices are fictional sample data.
 Review access before opening, keep your own saved data, and save a copy to your
 saved work. [Workspace guide and supported desktops →](docs/plugin-workspaces.md)
 

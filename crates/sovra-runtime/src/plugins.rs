@@ -390,6 +390,32 @@ pub(crate) async fn handle(
                 .await
                 .map_err(|_| SkillError("The plugin storage worker stopped. Try again.".into()))??
             };
+            if let Some(example) =
+                sovra_core::plugins::WorkspaceExample::for_url(&installed.entry.package_url)
+            {
+                let (entry, bytes) = example.package()?;
+                if installed.entry.sha256 == entry.sha256 {
+                    return Ok((library, Some(PluginEvent::UpToDate { id: id.clone() })));
+                }
+                let changes = PluginChanges::between(&current, &entry.verify_package(&bytes)?);
+                session.pending = Some((
+                    id.clone(),
+                    Download {
+                        entry,
+                        bytes,
+                        catalog_url: example.url().into(),
+                        github: None,
+                        requires_approval: changes.needs_approval(),
+                    },
+                ));
+                return Ok((
+                    library,
+                    Some(PluginEvent::UpdateReady {
+                        id: id.clone(),
+                        changes,
+                    }),
+                ));
+            }
             let Some(pin) = installed.github else {
                 return Err(SkillError(
                     "This plugin came from a catalog. Load its catalog to see newer versions."

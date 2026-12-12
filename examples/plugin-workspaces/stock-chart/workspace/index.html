@@ -1,20 +1,28 @@
 <!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Watch sample prices</title><link rel="stylesheet" href="styles.css"><script src="app.js" defer></script></head>
-<body><main>
-  <div class="row"><h1>Watch sample prices</h1><span class="badge">Sample data · works offline</span></div>
-  <p class="muted">Explore a chart, keep a watchlist and write down what you notice. These invented companies and prices are for trying the workspace. No accounts are connected and no orders can be placed.</p>
+<body><main class="market-workspace">
+  <div class="row"><h1>Market workspace</h1><span class="badge">Sample data · works offline</span></div>
+  <p class="muted">Explore candlesticks, compare a watchlist and keep your notes together. These fictional companies and prices are sample data, not live quotes.</p>
   <p id="status" role="status">Loading your saved workspace…</p>
   <p id="error" role="alert"></p>
   <div class="row">
     <label>Company<select id="symbol"><option value="ACORN">Acorn</option><option value="HARBOR">Harbor</option><option value="MEADOW">Meadow</option></select></label>
-    <label>Show<select id="range"><option value="7">One week</option><option value="30">One month</option><option value="90">Three months</option></select></label>
+    <label>Timeframe<select id="range"><option value="7">One week</option><option value="30">One month</option><option value="90">Three months</option></select></label>
     <button id="watch">Add to watchlist</button>
   </div>
-  <div class="layout">
-    <section class="panel" aria-label="Sample price chart"><h2 id="chart-title">Acorn</h2><div class="price" id="price"></div><svg id="chart" class="chart" viewBox="0 0 800 300" role="img" aria-labelledby="chart-title chart-description"><desc id="chart-description"></desc></svg>
-      <details><summary>More tools</summary><label><span><input id="average" type="checkbox"> Show the seven-day average</span></label><h2>Recent sample prices</h2><table><thead><tr><th scope="col">Date</th><th scope="col">Price</th></tr></thead><tbody id="prices"></tbody></table></details>
+  <div class="layout market-layout">
+    <section class="panel" aria-label="Sample price chart"><h2 id="chart-title">Acorn</h2><div class="price" id="price"></div>
+      <div class="row chart-tools" aria-label="Chart tools">
+        <label><span><input id="average" type="checkbox"> Moving average</span></label>
+        <label><span><input id="volume" type="checkbox" checked> Volume</span></label>
+        <button id="zoom-in" aria-label="Zoom in on chart">＋</button><button id="zoom-out" aria-label="Zoom out on chart">−</button>
+        <button id="chart-reset">Reset chart</button>
+      </div>
+      <p id="candle-detail" class="quote-detail" aria-live="polite"></p>
+      <svg id="chart" class="chart" viewBox="0 0 800 380" tabindex="0" role="img" aria-labelledby="chart-title chart-description"><desc id="chart-description"></desc></svg>
+      <p class="muted chart-hint">Touch or point to a candle for its prices. Use the left and right arrow keys while the chart is focused.</p><details><summary>Price history</summary><h2>Recent sample prices</h2><div class="table-scroll"><table><thead><tr><th scope="col">Date</th><th scope="col">Open</th><th scope="col">High</th><th scope="col">Low</th><th scope="col">Close</th></tr></thead><tbody id="prices"></tbody></table></div></details>
     </section>
-    <aside class="panel"><h2>My watchlist</h2><p id="empty-watch" class="muted">Choose a company above, then add it here.</p><ul id="watchlist"></ul><label>My notes<textarea disabled id="notes" maxlength="12000" placeholder="What would I like to understand about this chart?"></textarea></label><p><button id="save" class="primary">Save notes</button></p><p class="muted">Your selections and watchlist save automatically. Save notes before leaving. Sovra's Save a copy keeps your last saved data in your saved work.</p></aside>
+    <aside class="panel"><h2>My watchlist</h2><p id="empty-watch" class="muted">Choose a company above, then add it here.</p><ul id="watchlist"></ul><label>My notes<textarea disabled id="notes" maxlength="12000" placeholder="What would I like to understand about this chart?"></textarea></label><p><button id="save" class="primary">Save now</button></p><p class="muted">Changes save to your paired computer and open on your other devices. Keep the computer running to save.</p></aside>
   </div>
 </main></body></html>

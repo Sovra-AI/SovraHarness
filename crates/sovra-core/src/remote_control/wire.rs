@@ -9,7 +9,9 @@ use crate::{
 
 use super::{InvitationSecret, PROTOCOL_VERSION};
 
-pub const MAX_REQUEST_BYTES: usize = 32 * 1024;
+// A 64 KiB workspace state is JSON inside its bridge message inside this envelope.
+// Leave room for escaping; native UI requests retain their narrower own limits.
+pub const MAX_REQUEST_BYTES: usize = 256 * 1024;
 pub const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 // Fits a QR byte payload at the encoder's default medium error correction.
 const MAX_TICKET_BYTES: usize = 2048;
@@ -46,6 +48,13 @@ pub enum RemoteOperation {
         session: DeviceId,
         sequence: u32,
         query: super::DataQuery,
+    },
+    /// A paired phone's local sandbox, owned by this authenticated connection.
+    Workspace {
+        generation: DeviceId,
+        session: DeviceId,
+        sequence: u32,
+        request: super::WorkspaceOperation,
     },
 }
 
@@ -216,6 +225,7 @@ mod tests {
             include_str!("fixtures/pair-request.json"),
             include_str!("fixtures/inspect-request.json"),
             include_str!("fixtures/data-request.json"),
+            include_str!("fixtures/workspace-request.json"),
         ] {
             let request: RemoteRequest = serde_json::from_str(text).unwrap();
             assert_eq!(request.version, PROTOCOL_VERSION);

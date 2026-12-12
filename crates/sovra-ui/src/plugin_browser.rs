@@ -40,10 +40,11 @@ const OFFICIAL_ACTION_SLOTS: usize = 8;
 mod board_setup;
 mod cleanup;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum WorkspaceExit {
     Back,
     Reopen,
+    Switch(String),
 }
 
 pub(crate) struct PluginBrowser {
@@ -153,6 +154,20 @@ impl PluginBrowser {
 }
 
 impl Shell {
+    pub(crate) fn development_workspace(
+        &self,
+    ) -> Option<Entity<crate::plugin_workspace::WorkspaceView>> {
+        (self.state.active_tab == sovra_core::NavTab::Plugins
+            && self.plugins.workspace_exit.is_none())
+        .then(|| {
+            self.plugins
+                .workspace
+                .as_ref()
+                .map(|(_, view)| view.clone())
+        })
+        .flatten()
+    }
+
     pub(crate) fn close_plugin_workspace(&mut self) {
         self.plugins.workspace = None;
         self.plugins.workspace_opening = None;
@@ -193,6 +208,18 @@ impl Shell {
     }
 
     pub(crate) fn open_plugin_workspace(&mut self, id: String, cx: &mut Context<Self>) {
+        if let Some((current, _)) = &self.plugins.workspace {
+            if *current != id {
+                self.plugins.workspace_exit = Some(WorkspaceExit::Switch(id));
+            }
+            self.select_tab(sovra_core::NavTab::Plugins, cx);
+            cx.notify();
+            return;
+        }
+        self.start_plugin_workspace(id, cx);
+    }
+
+    fn start_plugin_workspace(&mut self, id: String, cx: &mut Context<Self>) {
         self.plugins.workspace = None;
         self.plugins.workspace_exit = None;
         self.plugins.next_workspace_open = self.plugins.next_workspace_open.saturating_add(1);
@@ -334,7 +361,7 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
     if let Some((id, view)) = &shell.plugins.workspace {
         let id = id.clone();
-        if let Some(exit) = shell.plugins.workspace_exit {
+        if let Some(exit) = shell.plugins.workspace_exit.clone() {
             // Give the confirmation the pane while retaining the browser entity
             // and its draft. Its actions must fit even at 200% in a short window.
             return v_flex()
@@ -372,7 +399,8 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         .child(
                             design::button(
                                 "plugin-workspace-confirm-exit",
-                                match exit {
+                                match &exit {
+                                    WorkspaceExit::Switch(_) => "Open other workspace",
                                     WorkspaceExit::Back => "Close workspace",
                                     WorkspaceExit::Reopen => "Reopen workspace",
                                 },
@@ -380,10 +408,13 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                             )
                             .on_click(cx.listener(
                                 move |shell, _, _, cx| {
-                                    match exit {
+                                    match &exit {
+                                        WorkspaceExit::Switch(next) => {
+                                            shell.start_plugin_workspace(next.clone(), cx)
+                                        }
                                         WorkspaceExit::Back => shell.close_plugin_workspace(),
                                         WorkspaceExit::Reopen => {
-                                            shell.open_plugin_workspace(id.clone(), cx);
+                                            shell.start_plugin_workspace(id.clone(), cx);
                                         }
                                     }
                                     cx.notify();
@@ -1540,7 +1571,7 @@ fn plugin_card(
                 })),
         );
     }
-    if plugin.github.is_some() {
+    if plugin.github.is_some() || WorkspaceExample::for_url(&plugin.entry.package_url).is_some() {
         let update_id = id.clone();
         actions = actions.child(
             design::button(("plugin-check-update", index), "Check for update", cx)

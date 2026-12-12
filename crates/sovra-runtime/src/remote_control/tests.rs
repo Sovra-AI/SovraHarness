@@ -132,12 +132,19 @@ impl Fixture {
         )
     }
     fn start(&self) -> (crate::Client, Receiver<Arc<Endpoint>>) {
+        self.start_with_plugins(None)
+    }
+    fn start_with_plugins(
+        &self,
+        plugins: Option<Arc<dyn sovra_core::plugins::PluginStore>>,
+    ) -> (crate::Client, Receiver<Arc<Endpoint>>) {
         let (output, endpoints) = async_channel::bounded(8);
         let addrs = self.1.clone();
         let client = crate::start_with_services(
             "test",
             AgentConfig::default(),
             crate::RuntimeServices {
+                plugins,
                 remote_control: Some(RemoteConfig {
                     directory: self.0.clone(),
                     qr: Arc::new(|_| Vec::new()),
@@ -757,3 +764,5 @@ async fn a_paired_phone_reads_records_without_the_window() {
     }
     stop(&client, &fixture).await;
 }
+
+mod workspaces;

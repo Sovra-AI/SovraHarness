@@ -14,7 +14,11 @@ use sovra_core::{
         WorkspaceRequest,
     },
 };
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::watch;
+
+mod phone;
+pub(crate) use phone::{PhoneWorkspace, WorkspaceHost};
 
 const MAX_SESSIONS: usize = 4;
 
@@ -42,6 +46,7 @@ impl Drop for ChangeGuard {
 }
 
 pub(crate) struct Workspaces {
+    pub(crate) host: WorkspaceHost,
     commands: Sender<WorkspaceCommand>,
     events: Sender<Event>,
     leases: Leases,
@@ -74,9 +79,16 @@ impl Workspaces {
         let changes: Changes = Arc::default();
         let changing = Arc::clone(&changes);
         let output = events.clone();
+        let next_session = Arc::new(AtomicU64::new(0));
+        let host = WorkspaceHost::new(
+            store.clone(),
+            Arc::clone(&code),
+            Arc::clone(&leases),
+            Arc::clone(&changes),
+            Arc::clone(&next_session),
+        );
         let task = handle.spawn(async move {
             let mut sessions = BTreeMap::<u64, Session>::new();
-            let mut next_session = 0_u64;
             let mut jobs = tokio::task::JoinSet::new();
             loop {
                 tokio::select! {
@@ -96,15 +108,14 @@ impl Workspaces {
                     command = receiver.recv() => {
                         let Ok(command) = command else { break };
                         sessions.retain(|_, session| !*session.cancelled.borrow());
-                        task_leases.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|id, _| sessions.contains_key(id));
+                        task_leases.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|_, (_, cancel)| !*cancel.borrow());
                         match command {
                             WorkspaceCommand::Open { plugin_id, request_id: opening } => {
-                                let Some(id) = next_session.checked_add(1) else { break };
-                                next_session = id;
+                                let Some(id) = next_id(&next_session) else { break };
                                 let (cancel, cancelled) = watch::channel(false);
                                 let admitted = {
                                     let changes = changing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                                    if changes.contains_key(&plugin_id) { false } else {
+                                    if changes.contains_key(&plugin_id) || task_leases.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len() >= MAX_SESSIONS { false } else {
                                         task_leases.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id, (plugin_id.clone(), cancel));
                                         true
                                     }
@@ -164,6 +175,7 @@ impl Workspaces {
             }
         });
         Self {
+            host,
             commands,
             events,
             leases,
@@ -258,6 +270,15 @@ impl Workspaces {
             reason: reason.into(),
         }));
     }
+}
+
+fn next_id(next: &AtomicU64) -> Option<u64> {
+    // JSON numbers must remain exactly representable in the browser bridge.
+    next.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
+        (id < 9_007_199_254_740_990).then_some(id + 1)
+    })
+    .ok()
+    .map(|id| id + 1)
 }
 
 impl Drop for Workspaces {

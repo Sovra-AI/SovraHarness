@@ -38,10 +38,10 @@ pub use official::{
 pub use workspace::{
     MAX_WORKSPACE_ASSET_BYTES, MAX_WORKSPACE_ASSETS, MAX_WORKSPACE_BYTES,
     MAX_WORKSPACE_MESSAGE_BYTES, MAX_WORKSPACE_STATE_BYTES, PluginWorkspace, WORKSPACE_API_VERSION,
-    WORKSPACE_MANIFEST_PATH, WorkspaceAction, WorkspaceChanges, WorkspaceCommand, WorkspaceData,
-    WorkspaceEvent, WorkspaceExample, WorkspaceGrant, WorkspaceManifest, WorkspaceOutcome,
-    WorkspaceReply, WorkspaceRequest, check_workspace_state, workspace_asset_type,
-    workspace_data_file,
+    WORKSPACE_BRIDGE, WORKSPACE_MANIFEST_PATH, WORKSPACE_POLICY, WorkspaceAction, WorkspaceChanges,
+    WorkspaceCommand, WorkspaceData, WorkspaceEvent, WorkspaceExample, WorkspaceGrant,
+    WorkspaceManifest, WorkspaceOutcome, WorkspaceReply, WorkspaceRequest, check_workspace_state,
+    workspace_asset_type, workspace_data_file,
 };
 
 pub const MAX_CATALOG_BYTES: usize = 256 * 1024;
@@ -480,7 +480,7 @@ impl PluginEntry {
         if let Some(example) = WorkspaceExample::for_url(&self.package_url) {
             if self.id != example.id()
                 || self.api_version != WORKSPACE_API_VERSION
-                || self.version != "1.0.0"
+                || self.package_url.rsplit('/').next() != Some(self.version.as_str())
             {
                 return Err(error("The sample workspace has an invalid identity."));
             }
@@ -622,7 +622,8 @@ impl PluginPackage {
     }
 
     pub fn skills(&self, enabled: bool) -> Vec<Skill> {
-        self.skills
+        let mut skills: Vec<Skill> = self
+            .skills
             .iter()
             .map(|skill| Skill {
                 name: self.skill_command(skill),
@@ -649,7 +650,36 @@ impl PluginPackage {
                         ),
                 ),
             })
-            .collect()
+            .collect();
+        if let Some(workspace) = &self.workspace {
+            skills.push(Skill {
+                name: format!("{}workspace", skill_command_prefix(&self.id)),
+                title: workspace.manifest.title.clone(),
+                description: workspace.manifest.description.clone(),
+                instructions: String::new(),
+                category: "Workspace".into(),
+                aliases: Vec::new(),
+                kind: SkillKind::Workspace {
+                    plugin_id: self.id.clone(),
+                },
+                tools: Vec::new(),
+                argument_hint: String::new(),
+                requires_input: false,
+                enabled,
+                auto_apply: false,
+                builtin: false,
+                license: None,
+                compatibility: None,
+                metadata: BTreeMap::from([
+                    (PLUGIN_METADATA_KEY.into(), self.id.clone()),
+                    (
+                        EXAMPLE_METADATA_KEY.into(),
+                        format!("Open {}", workspace.manifest.title),
+                    ),
+                ]),
+            });
+        }
+        skills
     }
 }
 
@@ -773,7 +803,7 @@ fn version_parts(value: &str) -> Option<[u32; 3]> {
     ])
 }
 
-fn valid_plugin_id(value: &str) -> bool {
+pub(crate) fn valid_plugin_id(value: &str) -> bool {
     value.len() <= 128 && value.split('.').count() >= 3 && value.split('.').all(valid_name)
 }
 

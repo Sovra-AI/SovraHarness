@@ -17,7 +17,7 @@ enum LibraryCommand {
 }
 
 pub(crate) struct SkillsRuntime {
-    workspaces: crate::plugins::workspace::Workspaces,
+    pub(crate) workspaces: crate::plugins::workspace::Workspaces,
     pub(crate) resources: Option<Arc<dyn sovra_core::skills::SkillResources>>,
     pub(crate) catalog: Arc<RwLock<Arc<SkillCatalog>>>,
     commands: Sender<LibraryCommand>,
@@ -382,7 +382,7 @@ pub(crate) fn resolve(
         return Ok((None, prompt.into()));
     };
     match invocation.skill.kind {
-        SkillKind::Action(_) => Err(SkillError(format!(
+        SkillKind::Action(_) | SkillKind::Workspace { .. } => Err(SkillError(format!(
             "/{} is a workspace action. Choose it from the composer / menu.",
             invocation.skill.name
         ))),

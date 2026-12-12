@@ -1,0 +1,12 @@
+{
+  "api_version": 3,
+  "title": "Watch sample prices",
+  "description": "Explore sample price charts, keep a watchlist and save your notes.",
+  "entry": "workspace/index.html",
+  "state_version": 1,
+  "assets": {
+    "workspace/index.html": "6ca72b283a53430cdafe659160744a5e18dc1302bf2c748f8675909a990ee14a",
+    "workspace/app.js": "c8e3330bb12d28c4960e586a6dcd9dce55706ab8edf7e92a68b23352bbcabfd3",
+    "workspace/styles.css": "79be2fb7d3c6b96de46aeccda4e4b2e4182df7df81b59b392e1968675522c48c"
+  }
+}

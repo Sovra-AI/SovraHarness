@@ -18,8 +18,8 @@ from playwright.async_api import async_playwright, expect
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = ROOT / "examples/plugin-workspaces"
 VIEW = ROOT / "crates/sovra-ui/src/plugin_workspace.rs"
-BRIDGE = (VIEW.parent / "plugin_workspace/bridge.js").read_text()
-POLICY = re.search(r'const POLICY: &str = "([^"]+)";', VIEW.read_text()).group(1)
+BRIDGE = (ROOT / "crates/sovra-core/src/plugins/workspace/bridge.js").read_text()
+POLICY = re.search(r'pub const WORKSPACE_POLICY: &str = "([^"]+)";', (ROOT / "crates/sovra-core/src/plugins/workspace.rs").read_text()).group(1)
 ORIGIN = "http://sovra-workspace.s17/"
 
 
@@ -67,7 +67,7 @@ async def open_example(browser, name, host, width=640, height=420, font=16, dark
     await context.add_init_script(
         "window.ipc = { postMessage(message) { "
         "window.__testHost(message).then(reply => window.__sovraReceive(reply)); } };\n"
-        + BRIDGE
+        + BRIDGE + "\n" + (ROOT / "crates/sovra-ui/src/plugin_workspace/development.js").read_text()
     )
     package = EXAMPLES / name
     manifest = json.loads((package / "sovra-workspace.json").read_text())
@@ -172,23 +172,35 @@ async def chart_journey(browser):
         await expect(page.get_by_role("button", name="Add to watchlist")).to_be_focused()
         await page.keyboard.press("Enter")
         await assert_saved(page)
-        await page.get_by_role("combobox", name="Show", exact=True).select_option("7")
+        await page.get_by_role("combobox", name="Timeframe", exact=True).select_option("7")
         await assert_saved(page)
         await page.locator("summary").click()
-        await page.get_by_label("Show the seven-day average").check()
+        await page.get_by_label("Moving average").check()
         await assert_saved(page)
-        await expect(page.locator("#chart path")).to_have_count(2)
+        await expect(page.locator("#chart .moving-average")).to_have_count(1)
         await expect(page.locator("#prices tr")).to_have_count(7)
+        await expect(page.locator("#chart .candle")).to_have_count(7)
+        await expect(page.locator("#chart .volume-bar")).to_have_count(7)
+        await page.locator("#chart").focus()
+        await page.keyboard.press("Home")
+        await expect(page.locator("#candle-detail")).to_contain_text("2026-03-25")
+        await page.keyboard.press("ArrowRight")
+        await expect(page.locator("#candle-detail")).to_contain_text("2026-03-26")
+        await page.get_by_label("Volume", exact=True).uncheck()
+        await assert_saved(page)
+        await expect(page.locator("#chart .volume-bar")).to_have_count(0)
+        await page.get_by_label("Volume", exact=True).check()
+        await assert_saved(page)
         await page.get_by_label("My notes", exact=True).fill("Remember this observation")
         host.fail_next_save = True
-        await page.get_by_role("button", name="Save notes").click()
+        await page.get_by_role("button", name="Save now").click()
         await expect(page.locator("#error")).to_contain_text("Test save failed")
         await expect(page.get_by_label("My notes", exact=True)).to_have_value("Remember this observation")
-        await page.get_by_role("button", name="Save notes").click()
+        await page.get_by_role("button", name="Save now").click()
         await assert_saved(page)
         assert host.value == {
             "symbol": "HARBOR", "range": 7, "watchlist": ["HARBOR"],
-            "notes": "Remember this observation", "average": True,
+            "notes": "Remember this observation", "average": True, "volume": True,
         }
         assert not errors, errors
         assert not unexpected, unexpected
@@ -200,7 +212,7 @@ async def chart_journey(browser):
         await assert_ready(page)
         await expect(page.get_by_label("My notes", exact=True)).to_have_value("Remember this observation")
         await expect(page.locator("#watchlist")).to_contain_text("Harbor")
-        await expect(page.locator("#chart path")).to_have_count(2)
+        await expect(page.locator("#chart .moving-average")).to_have_count(1)
         assert not errors, errors
     finally:
         await context.close()
@@ -298,10 +310,42 @@ async def moving_task_stays_visible(browser):
         await context.close()
 
 
+async def development_controls(browser):
+    host = Host()
+    context, page, errors, unexpected = await open_example(browser, "stock-chart", host, width=1200, height=1100)
+    async def call(request):
+        return await page.evaluate("request => __sovraDevelopment(request, 'test:workspace:1')", request)
+    try:
+        await assert_ready(page)
+        first = await call({"action": "inspect"})
+        assert first["ok"], first
+        notes = next(row for row in first["value"]["elements"] if row["label"] == "My notes")
+        await call({"action": "inspect"})
+        assert not (await call({"action": "click", "target": notes["target"]}))["ok"], "old observations must be refused"
+        fresh = await call({"action": "inspect"})
+        notes = next(row for row in fresh["value"]["elements"] if row["label"] == "My notes")
+        assert (await call({"action": "click", "target": notes["target"]}))["ok"]
+        assert (await call({"action": "type", "text": "MCP workspace note"}))["ok"]
+        await assert_saved(page)
+        assert host.value["notes"] == "MCP workspace note"
+        result = await call({"action": "inspect"})
+        assert "MCP workspace note" not in json.dumps(result), "input values are omitted"
+        assert not (await call({"action": "evaluate", "script": "window.bad=true"}))["ok"]
+        await page.evaluate("() => { const field = document.createElement('input'); field.type='password'; field.setAttribute('aria-label','Secret test field'); field.value='never disclose'; document.body.append(field); }")
+        result = await call({"action": "inspect"})
+        assert "never disclose" not in json.dumps(result)
+        assert not errors, errors
+        assert not unexpected, unexpected
+    finally:
+        await context.close()
+
+
 async def main():
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(channel="chrome", headless=True)
         try:
+            await development_controls(browser)
+            print("PASS: bounded Development controls use current targets, type into real fields and omit input values")
             await board_journey(browser)
             print("PASS: board add, move, save failure, retry and reopen")
             await chart_journey(browser)

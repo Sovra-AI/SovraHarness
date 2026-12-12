@@ -23,6 +23,25 @@ currently approved package. Save unfinished changes inside the page first.
 **Save a copy** puts the workspace's last saved data in saved work as JSON. It
 waits for the ordinary artifact-save result and does not execute that copy.
 
+## Install once, open from Skills
+
+Install a plugin from **Plugins** and review its requested access. Its workspace
+appears automatically on **Skills** with **Open workspace** and a stable
+`/plugin-<identity>-workspace` shortcut. Both open the installed page directly;
+no model, prompt or second installation is required. The plugin template includes
+a market workspace with fictional sample prices, candlesticks, indicators and notes.
+
+Paired native iOS and Android phones list the same skill and render the same verified
+HTML, CSS and JavaScript locally. Saves and approved tool calls remain on the paired
+computer, which must be running with phone access enabled. The phone never receives
+credentials or arbitrary host commands. Read and save use the same state revision as
+the desktop, so simultaneous views cannot silently overwrite each other.
+
+Leaving or reopening asks before discarding unsaved fields. A disconnected phone
+keeps its visible draft and does not replay writes. Reconnect and explicitly reopen
+when ready to load the last saved copy. Updating, disabling or removing the plugin,
+revoking phone access or closing its connection invalidates the phone's workspace.
+
 ## Publisher contract: API 3
 
 Put `sovra-workspace.json` at the repository root. The workspace can stand alone;
