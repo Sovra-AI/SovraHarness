@@ -3428,10 +3428,63 @@ fn advanced_project_signin_waits_for_verification_and_clears_password(cx: &mut T
         window.input("123456", cx);
         reveal_signin_control(window, "advanced-sign-in-screen", "advanced-verify", cx);
         window.click("advanced-verify", cx);
-        window.remove_window();
     })
     .unwrap();
     assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command,
         Command::Auth(sovra_core::AuthCommand::VerifyAdvancedSignIn { code }) if code == "123456"
     )));
+    events
+        .send_blocking(Event::Auth(sovra_core::AuthEvent::Failed {
+            field: sovra_core::auth::AuthField::General,
+            message: "The verification code expired. Sign in again.".into(),
+        }))
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal_signin_control(window, "advanced-sign-in-screen", "advanced-recover", cx);
+        window.click("advanced-recover", cx);
+    })
+    .unwrap();
+    assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command,
+        Command::Auth(sovra_core::AuthCommand::RecoverAdvancedSignIn { email, .. }) if email == "sam@example.com"
+    )));
+    events
+        .send_blocking(Event::Auth(sovra_core::AuthEvent::AdvancedRecoverySent {
+            message: "Check your inbox, then return here to sign in.".into(),
+        }))
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        assert!(window.try_find("advanced-sign-in-screen").is_some());
+        reveal_signin_control(window, "advanced-sign-in-screen", "advanced-forget", cx);
+        window.click("advanced-forget", cx);
+    })
+    .unwrap();
+    assert!(
+        !std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+            command,
+            Command::Auth(sovra_core::AuthCommand::ForgetAdvancedSignIn(_))
+        ))
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal_signin_control(
+            window,
+            "advanced-sign-in-screen",
+            "advanced-forget-confirm",
+            cx,
+        );
+        window.click("advanced-forget-confirm", cx);
+        window.remove_window();
+    })
+    .unwrap();
+    assert!(
+        std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command,
+            Command::Auth(sovra_core::AuthCommand::ForgetAdvancedSignIn(setup))
+                if setup.provider == sovra_core::advanced_signin::SignInProvider::Firebase
+        ))
+    );
 }

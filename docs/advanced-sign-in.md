@@ -32,7 +32,7 @@ Its current integration branch is `feat/advanced-sign-in` (protocol version 1).
 - Complete lifecycle regressions for coordinated logout, saved public setup and
   verified session restoration. The source paths now exist; persisted public
   identity alone never restores access. Removing cached credentials after an app
-  restart still needs an explicit form action.
+  restart now has a confirmed form action, awaiting the queued UI retest.
 - Review request/frame parsing, process ownership and cancellation with actual
   subprocess tests, including failed startup and unexpected termination.
 - Run `cargo xtask ci`, headless UI/runtime regressions and Development MCP tests.
@@ -44,9 +44,10 @@ The shared Mac initially had only 3.2 GiB free. After space recovered, queued
 passed. The native headless journey test is queued behind other agents' jobs.
 The full gate and live Development MCP journey have not passed yet.
 
-Plugin commit `9861900` adds saved public setup, direct project authentication
-adapters and private native MFA input; its local suite passes 104 tests. Windows and Linux frozen companions
-passed at the preceding packaging commit, while macOS jobs remained queued.
+Plugin commit `5c9b9e3` adds provider-managed recovery and safe error guidance;
+its local suite passes 119 tests. The preceding `9861900` commit passed runtime
+and frozen-companion CI on macOS, Windows and Linux. The newer commit is running
+its independent CI.
 These checks do not establish a working installed native sign-in journey.
 
 ## Build-time companion staging
@@ -78,3 +79,15 @@ or privileged administrator key cannot replace that setup. The basic local path
 needs neither cloud registration nor an account. Kubernetes exec credentials and
 workload identities remain separate, audience-bound integrations in the plugin;
 a project identity does not automatically grant cloud-management permissions.
+
+## Latest native verification
+
+The first queued UI compilation failed on a duplicate Connect control retaining
+an old callback signature. That block was removed. A queued rerun selects both
+advanced sign-in tests, including project MFA, password clearing, recovery and
+confirmed credential removal. Internal subprocess regressions also cover
+nonzero exit after a valid identity frame, cancellation cleanup and MFA input;
+these still need execution by the runtime test suite/full gate.
+
+`Release status: not due yet` was reported by the existing xtask executable,
+invoked from this worktree. The full `cargo xtask ci` gate has not passed.

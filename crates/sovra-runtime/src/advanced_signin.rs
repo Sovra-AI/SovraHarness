@@ -28,6 +28,7 @@ enum HostEvent {
     SignedIn { principal: VerifiedSignIn },
     SignedOut { signed_out: bool, message: String },
     SavedSetup { setup: Option<SignInSetup> },
+    RecoverySent { message: String },
     Failed { message: String },
 }
 
@@ -68,7 +69,7 @@ fn parse_frame(bytes: &[u8]) -> Result<HostEvent, String> {
                 return Err("The sign-in plugin returned invalid account details.".into());
             }
         }
-        HostEvent::Failed { message } => {
+        HostEvent::Failed { message } | HostEvent::RecoverySent { message } => {
             if message.len() > 2048 || message.chars().any(char::is_control) {
                 return Err("Sign-in failed. Check the connection details and retry.".into());
             }
@@ -96,10 +97,12 @@ fn parse_frame(bytes: &[u8]) -> Result<HostEvent, String> {
     Ok(frame.event)
 }
 
+#[derive(Debug)]
 pub(crate) enum Outcome {
     SignedIn(VerifiedSignIn),
     SignedOut(String),
     SavedSetup(Option<SignInSetup>),
+    RecoverySent(String),
 }
 
 #[derive(Clone, Copy, serde::Serialize)]
@@ -109,6 +112,7 @@ pub(crate) enum Operation {
     Status,
     Logout,
     Saved,
+    Recover,
 }
 
 async fn receive(
@@ -148,6 +152,9 @@ async fn receive(
                     HostEvent::SignedIn { principal } => return Ok(Outcome::SignedIn(principal)),
                     HostEvent::SignedOut { message, .. } => return Ok(Outcome::SignedOut(message)),
                     HostEvent::SavedSetup { setup } => return Ok(Outcome::SavedSetup(setup)),
+                    HostEvent::RecoverySent { message } => {
+                        return Ok(Outcome::RecoverySent(message));
+                    }
                     HostEvent::Failed { message } => return Err(message),
                 }
                 pending.clear();
@@ -174,8 +181,12 @@ pub(crate) async fn execute(
         setup.validate().map_err(str::to_owned)?;
     }
     if let Some(credentials) = credentials {
-        credentials.validate().map_err(str::to_owned)?;
-        if !matches!(operation, Operation::Login)
+        if matches!(operation, Operation::Recover) {
+            credentials.validate_email().map_err(str::to_owned)?;
+        } else {
+            credentials.validate().map_err(str::to_owned)?;
+        }
+        if !matches!(operation, Operation::Login | Operation::Recover)
             || !setup.is_some_and(|setup| setup.provider.is_project())
         {
             return Err("This operation does not accept an account password.".into());
@@ -202,8 +213,12 @@ pub(crate) async fn execute(
         .ok_or("The sign-in response channel could not open.")?;
     let mut value = serde_json::json!({"version": 1, "operation": operation, "setup": setup});
     if let Some(credentials) = credentials {
-        value["credentials"] = serde_json::to_value(credentials)
-            .map_err(|_| "The sign-in details could not be prepared.")?;
+        value["credentials"] = if matches!(operation, Operation::Recover) {
+            serde_json::json!({"email": credentials.email})
+        } else {
+            serde_json::to_value(credentials)
+                .map_err(|_| "The sign-in details could not be prepared.")?
+        };
     }
     let mut request =
         serde_json::to_vec(&value).map_err(|_| "The connection details could not be prepared.")?;
@@ -270,6 +285,7 @@ pub(crate) async fn execute(
             (Operation::Login | Operation::Status, Outcome::SignedIn(_))
                 | (Operation::Logout, Outcome::SignedOut(_))
                 | (Operation::Saved, Outcome::SavedSetup(_))
+                | (Operation::Recover, Outcome::RecoverySent(_))
         );
         if expected {
             Ok(outcome)
@@ -304,5 +320,115 @@ mod tests {
     fn mismatched_protocol_and_arbitrary_identity_fail_closed() {
         assert!(parse_frame(br#"{"version":2,"event":"checking"}"#).is_err());
         assert!(parse_frame(br#"{"version":1,"event":"signed_in","principal":{"account_id":"guest","issuer":"local","display_name":"Fake","email":null,"expires_at":1}}"#).is_err());
+    }
+
+    #[cfg(unix)]
+    fn fixture(script: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory.path().join("auth-fixture");
+        std::fs::write(
+            &executable,
+            format!("#!/bin/sh\nIFS= read -r request\n{script}\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        (directory, executable)
+    }
+
+    #[cfg(unix)]
+    fn fixture_setup() -> SignInSetup {
+        SignInSetup {
+            provider: sovra_core::advanced_signin::SignInProvider::Google,
+            client_id: "123-test.apps.googleusercontent.com".into(),
+            ..Default::default()
+        }
+    }
+
+    #[cfg(unix)]
+    const VALID_IDENTITY: &str = r#"{"version":1,"event":"signed_in","principal":{"account_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","issuer":"https://id.example.com","display_name":"Test account","email":null,"expires_at":3153600000}}"#;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_verified_frame_still_requires_successful_process_completion() {
+        for status in [0, 9] {
+            let (_directory, executable) =
+                fixture(&format!("printf '%s\\n' '{VALID_IDENTITY}'\nexit {status}"));
+            let (progress, _events) = async_channel::bounded(8);
+            let (_cancel, cancelled) = tokio::sync::oneshot::channel();
+            let result = execute(
+                &executable,
+                Some(&fixture_setup()),
+                Operation::Login,
+                None,
+                None,
+                progress,
+                cancelled,
+            )
+            .await;
+            if status == 0 {
+                assert!(matches!(result, Ok(Outcome::SignedIn(_))));
+            } else {
+                assert!(result.unwrap_err().contains("did not finish successfully"));
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unfinished_child_closes_on_cancellation() {
+        let (_directory, executable) = fixture("IFS= read -r cancellation\nexit 0");
+        let (progress, _events) = async_channel::bounded(8);
+        let (cancel, cancelled) = tokio::sync::oneshot::channel();
+        cancel.send(()).unwrap();
+        let result = execute(
+            &executable,
+            Some(&fixture_setup()),
+            Operation::Login,
+            None,
+            None,
+            progress,
+            cancelled,
+        )
+        .await;
+        assert!(result.unwrap_err().contains("cancelled"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn verification_progress_and_private_code_reach_the_owned_child() {
+        let script = format!(
+            r#"printf '%s\n' '{{"version":1,"event":"verification_required","method":"totp"}}'
+IFS= read -r reply
+case "$reply" in
+  *'"code":"123456"'*) ;;
+  *) exit 9 ;;
+esac
+printf '%s\n' '{VALID_IDENTITY}'
+"#
+        );
+        let (_directory, executable) = fixture(&script);
+        let (progress, events) = async_channel::bounded(8);
+        let (codes, verification) = async_channel::bounded(1);
+        let (_cancel, cancelled) = tokio::sync::oneshot::channel();
+        let setup = fixture_setup();
+        let operation = execute(
+            &executable,
+            Some(&setup),
+            Operation::Login,
+            None,
+            Some(verification),
+            progress,
+            cancelled,
+        );
+        let input = async {
+            assert!(matches!(
+                events.recv().await.unwrap(),
+                SignInProgress::VerificationRequired
+            ));
+            codes.send("123456".into()).await.unwrap();
+        };
+        let (result, ()) = tokio::join!(operation, input);
+        assert!(matches!(result, Ok(Outcome::SignedIn(_))));
     }
 }

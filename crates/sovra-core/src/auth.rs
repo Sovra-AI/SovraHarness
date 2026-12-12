@@ -388,9 +388,14 @@ pub fn constant_time_str_eq(a: &str, b: &str) -> bool {
 pub enum AuthCommand {
     StartAdvancedSignIn(crate::advanced_signin::SignInSetup),
     RestoreAdvancedSignIn(crate::advanced_signin::SignInSetup),
+    ForgetAdvancedSignIn(crate::advanced_signin::SignInSetup),
     StartProjectSignIn {
         setup: crate::advanced_signin::SignInSetup,
         credentials: crate::advanced_signin::SignInCredentials,
+    },
+    RecoverAdvancedSignIn {
+        setup: crate::advanced_signin::SignInSetup,
+        email: String,
     },
     VerifyAdvancedSignIn {
         code: String,
@@ -425,7 +430,9 @@ impl std::fmt::Debug for AuthCommand {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::StartProjectSignIn { .. } => f.write_str("StartProjectSignIn { … }"),
+            Self::RecoverAdvancedSignIn { .. } => f.write_str("RecoverAdvancedSignIn { … }"),
             Self::VerifyAdvancedSignIn { .. } => f.write_str("VerifyAdvancedSignIn { … }"),
+            Self::ForgetAdvancedSignIn(_) => f.write_str("ForgetAdvancedSignIn { … }"),
             Self::RestoreAdvancedSignIn(_) => f.write_str("RestoreAdvancedSignIn { … }"),
             Self::StartAdvancedSignIn(_) => f.write_str("StartAdvancedSignIn { … }"),
             Self::CancelAdvancedSignIn => f.write_str("CancelAdvancedSignIn"),
@@ -456,6 +463,9 @@ pub enum AuthField {
 pub enum AuthEvent {
     AdvancedSignInProgress(crate::advanced_signin::SignInProgress),
     AdvancedSetup(Option<crate::advanced_signin::SignInSetup>),
+    AdvancedRecoverySent {
+        message: String,
+    },
     AdvancedSignedOut {
         message: String,
     },
@@ -526,6 +536,12 @@ impl AuthState {
     pub fn apply(&mut self, event: &AuthEvent) {
         match event {
             AuthEvent::AdvancedSetup(_) => {}
+            AuthEvent::AdvancedRecoverySent { message } => {
+                self.phase = AuthPhase::SignedOut;
+                self.error = None;
+                self.advanced_progress = None;
+                self.notice = Some(message.clone());
+            }
             AuthEvent::AdvancedSignedOut { message } => {
                 self.phase = AuthPhase::SignedOut;
                 self.error = None;

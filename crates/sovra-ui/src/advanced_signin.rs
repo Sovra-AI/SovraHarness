@@ -26,6 +26,7 @@ pub(crate) struct AdvancedSignIn {
     password: Entity<InputState>,
     code: Entity<InputState>,
     awaiting_code: bool,
+    confirm_forget: Option<SignInSetup>,
     wipe_credentials: bool,
     busy: bool,
     message: String,
@@ -46,6 +47,7 @@ impl AdvancedSignIn {
             password: cx.new(|cx| InputState::new(window, cx).placeholder("Your project account password").masked(true)),
             code: cx.new(|cx| InputState::new(window, cx).placeholder("Six-digit verification code").masked(true)),
             awaiting_code: false,
+            confirm_forget: None,
             wipe_credentials: false,
             busy: false,
             message: "Choose where your account is managed. Your password stays on that service's sign-in page.".into(),
@@ -72,7 +74,8 @@ impl AdvancedSignIn {
                 self.pending_setup = Some(setup.clone());
                 self.message = "Your connection details are ready. Choose Use saved sign-in to check your account, or choose Connect and sign in.".into();
             }
-            AuthEvent::AdvancedSignedOut { message } => {
+            AuthEvent::AdvancedSignedOut { message }
+            | AuthEvent::AdvancedRecoverySent { message } => {
                 self.busy = false;
                 self.message.clone_from(message);
             }
@@ -141,18 +144,78 @@ impl AdvancedSignIn {
             .update(cx, |input, cx| input.set_placeholder(tenant, window, cx));
     }
 
-    fn submit(&mut self, restore: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
-        let setup = SignInSetup {
+    fn connection_setup(&self, cx: &Context<Self>) -> SignInSetup {
+        SignInSetup {
             name: self.profile_name.clone(),
             provider: self.provider,
             cloud: self.cloud,
             address: self.address.read(cx).value().to_string(),
             client_id: self.client.read(cx).value().to_string(),
             tenant: self.tenant.read(cx).value().to_string(),
-        };
+        }
+    }
+
+    fn forget(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let setup = self.connection_setup(cx);
+        if self.confirm_forget.as_ref() != Some(&setup) {
+            self.confirm_forget = None;
+            self.message =
+                "Connection details changed. Review them, then choose Remove saved sign-in again."
+                    .into();
+            cx.notify();
+            return;
+        }
+        if let Err(message) = setup.validate() {
+            self.message = message.into();
+        } else if cx
+            .global::<RuntimeClient>()
+            .0
+            .send(Command::Auth(AuthCommand::ForgetAdvancedSignIn(setup)))
+            .is_err()
+        {
+            self.message = "The saved sign-in could not be removed. Try again.".into();
+        } else {
+            self.confirm_forget = None;
+            self.busy = true;
+            self.message = "Removing this connection's saved sign-in…".into();
+        }
+        cx.notify();
+    }
+
+    fn recover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let setup = self.connection_setup(cx);
+        if let Err(message) = setup.validate() {
+            self.message = message.into();
+        } else if cx
+            .global::<RuntimeClient>()
+            .0
+            .send(Command::Auth(AuthCommand::RecoverAdvancedSignIn {
+                setup,
+                email: self.email.read(cx).value().to_string(),
+            }))
+            .is_err()
+        {
+            self.message = "The reset request could not start. Try again.".into();
+        } else {
+            self.password
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            self.busy = true;
+            self.message = "Requesting a password reset email from your service…".into();
+        }
+        cx.notify();
+    }
+
+    fn submit(&mut self, restore: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let setup = self.connection_setup(cx);
         if let Err(message) = setup.validate() {
             self.message = message.into();
         } else if cx
@@ -350,6 +413,13 @@ impl Render for AdvancedSignIn {
                 .id("advanced-sign-in-status")
                 .test_support(),
         );
+        if self.provider.is_project() {
+            form = form.child(
+                design::button("advanced-recover", "Send password reset email", cx)
+                    .disabled(self.busy)
+                    .on_click(cx.listener(|this, _, window, cx| this.recover(window, cx))),
+            );
+        }
         if self.awaiting_code {
             form = form
                 .child(design::paragraph("Verification code"))
@@ -369,15 +439,27 @@ impl Render for AdvancedSignIn {
                 .disabled(self.busy)
                 .on_click(cx.listener(|this, _, window, cx| this.submit(false, window, cx))),
         );
-        form = form.child(design::paragraph("Use a public desktop app registration. API keys, database passwords and administrator keys do not belong here."))
-            .child(design::paragraph(self.message.clone()).id("advanced-sign-in-status").test_support())
-            .child(design::primary_button("advanced-connect", "Connect and sign in", cx).disabled(self.busy)
-                .on_click(cx.listener(|this, _, _, cx| this.submit(false, cx))));
         form = form.child(
             design::button("advanced-use-saved", "Use saved sign-in", cx)
                 .disabled(self.busy)
                 .on_click(cx.listener(|this, _, window, cx| this.submit(true, window, cx))),
         );
+        if self.confirm_forget.is_some() {
+            form = form.child(design::paragraph("Remove this connection's saved sign-in from this computer? You will need to sign in again. Your files are kept."))
+                .child(design::button("advanced-forget-confirm", "Remove sign-in", cx).disabled(self.busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.forget(cx))))
+                .child(design::button("advanced-forget-cancel", "Keep sign-in", cx).disabled(self.busy)
+                    .on_click(cx.listener(|this, _, _, cx| { this.confirm_forget = None; cx.notify(); })));
+        } else {
+            form = form.child(
+                design::button("advanced-forget", "Remove saved sign-in…", cx)
+                    .disabled(self.busy)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm_forget = Some(this.connection_setup(cx));
+                        cx.notify();
+                    })),
+            );
+        }
         if self.busy {
             form = form.child(
                 design::button("advanced-cancel", "Cancel sign-in", cx).on_click(cx.listener(

@@ -308,8 +308,10 @@ impl Actor {
             | AuthCommand::StartGoogleSignIn => true,
             AuthCommand::StartAdvancedSignIn(_)
             | AuthCommand::RestoreAdvancedSignIn(_)
+            | AuthCommand::ForgetAdvancedSignIn(_)
             | AuthCommand::StartProjectSignIn { .. }
             | AuthCommand::VerifyAdvancedSignIn { .. }
+            | AuthCommand::RecoverAdvancedSignIn { .. }
             | AuthCommand::CancelAdvancedSignIn
             | AuthCommand::Server(_)
             | AuthCommand::Load
@@ -327,6 +329,16 @@ impl Actor {
                 self.start_advanced(setup, crate::advanced_signin::Operation::Login, None)
                     .await
             }
+            AuthCommand::ForgetAdvancedSignIn(setup) => {
+                if self.active_setup.as_ref() == Some(&setup) {
+                    self.active_setup = None;
+                    self.records.session = None;
+                    self.session_selected = true;
+                    self.save().await;
+                }
+                self.start_advanced(setup, crate::advanced_signin::Operation::Logout, None)
+                    .await;
+            }
             AuthCommand::RestoreAdvancedSignIn(setup) => {
                 self.start_advanced(setup, crate::advanced_signin::Operation::Status, None)
                     .await
@@ -336,6 +348,17 @@ impl Actor {
                     setup,
                     crate::advanced_signin::Operation::Login,
                     Some(credentials),
+                )
+                .await;
+            }
+            AuthCommand::RecoverAdvancedSignIn { setup, email } => {
+                self.start_advanced(
+                    setup,
+                    crate::advanced_signin::Operation::Recover,
+                    Some(sovra_core::advanced_signin::SignInCredentials {
+                        email,
+                        password: String::new(),
+                    }),
                 )
                 .await;
             }
@@ -535,6 +558,9 @@ impl Actor {
             }
             Ok(crate::advanced_signin::Outcome::SignedOut(message)) => {
                 self.emit(AuthEvent::AdvancedSignedOut { message }).await;
+            }
+            Ok(crate::advanced_signin::Outcome::RecoverySent(message)) => {
+                self.emit(AuthEvent::AdvancedRecoverySent { message }).await;
             }
             Ok(crate::advanced_signin::Outcome::SavedSetup(_)) => {
                 self.fail(

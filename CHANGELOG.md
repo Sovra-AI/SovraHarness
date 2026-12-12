@@ -16,6 +16,11 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- Add project password-reset email requests and confirmed removal of a saved
+  sign-in before login. Bind removal confirmation to the reviewed connection,
+  and keep recovery separate from authentication.
+- Remove the duplicate advanced Connect control found during native compilation.
+
 - Add native Supabase project and Firebase/Identity Platform sign-in forms with
   provider-specific field hints, private password submission, masked TOTP input
   and password clearing after submission or a provider change. Verification must

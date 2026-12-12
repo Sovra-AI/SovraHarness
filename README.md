@@ -279,3 +279,7 @@ explicit provider verification when reusing a sign-in. See
 The advanced sign-in branch also includes direct Supabase project and Firebase /
 Identity Platform account forms, including authenticator-code verification. These
 new native paths still require compiled and live-app verification before release.
+
+Project sign-in includes a password-reset email action and confirmed removal of
+saved credentials. These controls remain on the advanced sign-in form so recovery
+does not require a working session. Native verification remains in progress.

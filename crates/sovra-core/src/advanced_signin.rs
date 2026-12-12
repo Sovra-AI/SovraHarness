@@ -202,7 +202,7 @@ pub struct SignInCredentials {
 }
 
 impl SignInCredentials {
-    pub fn validate(&self) -> Result<(), &'static str> {
+    pub fn validate_email(&self) -> Result<(), &'static str> {
         if !(3..=254).contains(&self.email.len())
             || !self.email.contains('@')
             || self
@@ -212,6 +212,11 @@ impl SignInCredentials {
         {
             return Err("Enter your project account's email address.");
         }
+        Ok(())
+    }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        self.validate_email()?;
         if self.password.is_empty() || self.password.len() > 4096 {
             return Err("Enter your project account's password.");
         }
