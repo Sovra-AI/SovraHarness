@@ -18,9 +18,21 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 - A recent unpaired Pi mentioned in chat no longer gets confused with a different paired Pi.
 
-- **Your phone can reconnect after the computer has been asleep.** When the computer
-  wakes, Sovra now restarts phone access by itself. Your phone stays paired, so you
-  should no longer need to forget it and pair it again.
+- **Code: Sovra installs a missing helper itself.** Typing `/coding-helper OpenCode`
+  (or `Grok`) when it is not on this computer now runs the maker's own installer
+  straight away; choosing it under **More** shows **Install OpenCode** to press. **More**
+  says **Installing…**, and the helper is ready when it finishes; a failure says why
+  and offers **Try again**. Before, set-up ran through the
+  chat model, and a small local model could not follow it. Claude and Codex, which
+  start through Node.js, are still set up in chat.
+
+## [0.12.1] — 2026-12-12
+
+- **Your phone reconnects after the computer wakes.** A paired phone reaches Sovra
+  again on its own, on the address it already saved, without forgetting it or
+  pairing again. That address can name both the local port and the port the
+  router mapped; Sovra keeps listening on the local port. Stopping phone control
+  still stays stopped.
 
 ## [0.12.0] — 2026-12-11
 
@@ -4461,7 +4473,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.9.0...v0.10.0
