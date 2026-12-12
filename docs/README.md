@@ -46,6 +46,7 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 - [Roadmap](roadmap.md): the only list of work that is still open. No dates.
 - [Contributing](../CONTRIBUTING.md): issues, branches, pull requests, and required checks.
 - [Native development](development.md): prerequisites, manual launch, and build caches.
+- [Performance](performance.md): measure speed, find what is slow, and keep it fast. Local benchmarks and profiles, not a product speed guarantee.
 - [Development MCP](development-mcp.md): inspect and operate the native app for testing.
 - [Styling](styling.md): native tokens, accessibility, and responsive layout.
 - [Releasing](releasing.md): packaging, signing, and release verification.
@@ -54,17 +55,17 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 
 ## Understand the implementation
 
-- [Security assessment](security-assessment.md): source-backed controls, limitations and improvement priorities for version 0.12.1.
+- [Security assessment](security-assessment.md): historical source review of version 0.12.1 (12 December 2026, commit `2c7e026`). Findings belong to that baseline, not a new test, and are not the open-work list.
 
 - [Architecture](architecture.md): crate boundaries and the Command/Event protocol.
 - [Agent loop](agent-loop.md): delegation, limits, and streamed progress.
-- [OpenCode feature parity](opencode-feature-parity.md): feature comparison and native equivalents, with its recorded baseline.
+- [OpenCode feature parity](opencode-feature-parity.md): historical comparison with OpenCode 2.4.1 at the recorded baseline (Sovra `main` at `2cd60d4`, 2026-12-08), not a fresh check of later commits. Current use is [Code tab](code-tab.md).
 - [OpenCode implementation audit](opencode-implementation-audit.md): historical source-backed findings and acceptance scenarios from the recorded audit baseline.
-- [OpenCode implementation progress](opencode-implementation-progress.md): finding-by-finding implementation status, benchmark coverage and validation evidence.
+- [OpenCode implementation progress](opencode-implementation-progress.md): historical finding-by-finding ledger for the audit baseline, including that batch's benchmarks and checks. A failed check there is not the current `main` CI result. Current use is [Code tab](code-tab.md).
 - [Memory capture and recall](memory-capture-and-recall.md): evidence, extraction, retrieval, and withdrawal.
 - [File understanding](file-ontology.md): classification and bounded folder scanning.
 - [Phone control protocol](remote-control.md): desktop transport and reference client; phone app repositories and pairing steps are linked in the guide.
-- [Swarm internals](swarm.md): how training works inside: the model shapes, work packets and merge rules, saved-file formats, group messages, model delivery and tests.
+- [Audit and training internals](swarm.md): signed group history plus training internals (model shapes, work packets, merge rules, saved files, group messages, and tests). To train, use [Training](training.md).
 - [Network access](network.md): configured destinations and local-operation limits.
 - [Dependency license evidence](dependency-licenses.md): version-specific clarification.
 

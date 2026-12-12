@@ -5,48 +5,57 @@ same official plugin is on **Plugins → Made by Sovra**. Setup downloads about
 370 MB and needs 1.5 GB of free space. It never starts recording on its own.
 The Voice panel shows downloading, checking the download, and installing as
 separate steps. A moving indicator stays visible until Voice is ready.
+**Cancel setup** pauses a download and keeps the partial files; choose
+**Download Voice** to continue.
 
 Choose the microphone, allow access when your computer asks,
-and choose the checkmark or the microphone again when done. A compact waveform
-responds to actual microphone input. It stays still and says **No sound yet**
-when no sound arrives. The cross cancels without changing your draft. Quiet
-recordings are amplified locally without changing your system volume.
-Recordings last at most two minutes. Sovra
-adds the words to that conversation's draft, including if you have switched
-chats. Review and edit them, then send when ready. **Cancel recording** discards
-only the recording and keeps your draft. Longer recordings are split at quiet
-boundaries so Whisper receives every part. If transcription fails, choose
-**Retry** to use the kept recording or **Discard recording** to delete it.
-Kept recordings are temporary and are removed when Sovra closes.
+and choose **Finish recording** (the checkmark) or the microphone again when
+done. A compact waveform responds to actual microphone input. It stays still
+and says **No sound yet** when no sound arrives, and **Listening** when sound
+does. **Cancel recording** discards only the recording and keeps your draft.
+Quiet recordings are amplified locally without changing your system volume.
+Recordings last at most two minutes. Sovra adds the words to that
+conversation's draft, including if you have switched chats. Review and edit
+them, then send when ready. Longer recordings are split at quiet boundaries so
+Whisper receives every part. If transcription fails, choose **Retry** to use
+the kept recording or **Discard recording** to delete it. Kept recordings are
+temporary and are removed when Sovra closes.
 
 The microphone stays beside the message box. Voice controls open in a small
 panel; click outside or press Escape to close it. Closing that panel does not
 cancel recording, playback or setup. The **+** menu contains attachments,
 helpers and thinking choices, so those options do not crowd the message box.
 
-Every text message has a play icon (**Read aloud**). Use **Pause**, **Resume**, or **Stop** in
-the voice panel. **Speed** changes the speed for the next message. Read-aloud
-uses an English voice. Whisper automatically recognizes spoken languages;
-recognition and pronunciation quality vary with language, noise, and names.
+Finished chat messages, and Code requests and finished replies, have a play
+icon (**Read aloud**). While one is read, the panel offers **Pause reading**,
+**Resume reading**, and **Stop reading**. On the Voice card in Plugins those
+actions are **Pause**, **Resume**, and **Stop**. **Speed** there cycles 75%,
+100%, 125%, and 150% and applies to the next message. Read-aloud uses an
+English voice. A message with no words, or one too long to read at once, is
+left unread and the panel explains what to do. Whisper automatically recognizes
+spoken languages; recognition and pronunciation quality vary with language,
+noise, and names.
 
 Find **Speak instead of typing** and **Listen to a message** in **Skills**.
 Their shortcuts are `/dictate` (alias `/voice`) and
 `/read-aloud Dinner will be ready at seven.` (alias `/speak`). Without words,
-`/read-aloud` reads the latest message in the current chat.
+`/read-aloud` reads the latest message in the current chat that has words.
 
 In Plugins, **Turn off** releases audio devices and keeps the downloads.
-**Remove**, followed by **Confirm removal**, deletes the downloaded package;
-messages and drafts remain. Cancelled downloads keep their partial files for
-retry. No speech service account or key is needed.
+**Turn on Voice** starts it again. **Remove** (or **Remove downloads**),
+followed by **Confirm removal**, deletes the downloaded files; messages and
+drafts remain. No speech service account or key is needed.
 
 ## Privacy and supported computers
 
 After setup, speech processing happens on this computer. Temporary audio is
-removed when its job ends. Dictation text is only sent to your chosen chat AI
-when you send the message. Sovra does not log recordings or transcripts.
-The pinned upstream speech executable accepts read-aloud text as a process
-argument; other software with access to your process list can see that text
-while it runs. Remote phone controls cannot start this computer's microphone.
+removed when its job finishes, when you discard a kept recording, or when
+Sovra closes. Dictation text is only sent to your chosen chat AI when you send
+the message. Sovra does not log recordings or transcripts. The pinned upstream
+speech executable accepts read-aloud text as a process argument; other software
+with access to your process list can see that text while it runs. Remote phone
+controls cannot start Voice on this computer, including the microphone and
+read-aloud.
 
 Voice supports macOS on Apple silicon and Intel, Windows x64, and Linux x64.
 A connected microphone and speakers are needed. On macOS, enable microphone
@@ -61,10 +70,9 @@ microphone**. Unsupported or ambiguous consent results are not treated as a
 grant: the native device open still has to succeed. Sovra ships as a desktop
 executable, not a Microsoft Store/UWP package.
 
-Linux native packages use the default audio device without inventing a macOS-style
-permission prompt. Select and unmute your microphone in Sound settings if no
-audio arrives. Sovra does not currently ship a Flatpak; any future sandboxed
-package also needs its audio access configured by that packaging format.
+Linux uses the default audio device and does not show a macOS-style permission
+prompt. Select and unmute your microphone in Sound settings if no audio
+arrives. Sovra does not ship a Flatpak.
 
 ## Package and architecture
 
@@ -112,4 +120,3 @@ Hardened builds also carry Apple's [audio input entitlement](https://developer.a
 Windows sources: [desktop microphone access](https://support.microsoft.com/en-us/windows/privacy/turn-on-app-permissions-for-your-microphone-in-windows),
 [AppCapability.CheckAccess](https://learn.microsoft.com/en-us/uwp/api/windows.security.authorization.appcapabilityaccess.appcapability.checkaccess),
 and [consent statuses](https://learn.microsoft.com/en-us/uwp/api/windows.security.authorization.appcapabilityaccess.appcapabilityaccessstatus).
-Linux sandbox packaging reference: [Flatpak audio permissions](https://docs.flatpak.org/en/latest/sandbox-permissions.html).

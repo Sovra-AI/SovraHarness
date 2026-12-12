@@ -153,7 +153,7 @@ input or pairing.
 | Data | Generation, session, sequence and a query: `chats`, `messages`, `schedules` or `skills` | The records themselves, not the window (see *Record reads*) |
 
 The outer request has `version` and `operation`; `operation.op` is `pair`, `hello`,
-`control` or `data`. Control embeds the validated native `request`, whose `action` is
+`control`, `data` or `workspace`. Control embeds the validated native `request`, whose `action` is
 `inspect`, `screenshot`, `click`, `type`, `key` or `scroll`. Fixed 32-byte values
 are represented by 64 hexadecimal characters. Requests cannot supply a claimed
 phone identity. Replies use the `status` tag: `paired`, `ready`, `result` or
@@ -166,6 +166,9 @@ rejects extra URL parameters, fragments, credentials, unsupported versions,
 non-HTTPS relay hints and invalid socket addresses. Encoded links are capped at
 2048 bytes to fit the QR encoder's medium error-correction capacity. The URI is
 an invitation credential and must never be logged, indexed or saved in chat.
+The ticket keeps at most 16 direct addresses: home or office networks first, then
+public addresses, then IPv6. Duplicates are removed, and container-bridge,
+link-local and loopback addresses are dropped first. Hello reports that same list.
 
 There is one shared Sovra window. Desktop and phone changes are visible to each
 other. The phone uses screenshots and accessible control bounds to present the
@@ -187,11 +190,16 @@ Enforced protocol limits: 256 KiB request frames (UI text retains its 4 KiB limi
 frames, 5 MiB PNGs, 1000 observed controls, 4096-byte text, 100 scroll lines,
 16 connections, 8 pending UI calls, 5-second transport deadlines (a reply gets 20 more
 seconds per MiB it carries, so a window snapshot still reaches a phone on a slow relay) and 3-second UI
-deadlines. After 4096 control requests, require a fresh Hello session with a new
+deadlines. After 4096 requests on the shared sequence (control, record reads and workspace),
+require a fresh Hello session with a new
 random nonce; never reuse previous session IDs. Rate-limit handshake
 and pairing attempts globally so new keys cannot bypass limits: the runtime
-admits at most 16 handshakes and processes at most 32 requests per second across
-all peers. The transport allows one incoming stream at a time per connection.
+admits at most 16 handshakes a second. Paired phones share 32 requests a second.
+Phones that are not paired are counted apart, at most 8 a second, so they cannot
+use up the paired budget. A connection that is not paired, or that keeps presenting
+a wrong invitation, is closed after three such refusals. When all 16 places are
+taken, the longest-connected phone that is not paired is hung up, at most once a
+second, so a paired phone can still get in. The transport allows one incoming stream at a time per connection.
 Slow readers/writers must not occupy all slots indefinitely. An idle connection
 also closes after 90 seconds without a request; both ends send a QUIC keep-alive
 every 10 seconds meanwhile, which holds the mapping in carrier and home NATs, and
@@ -204,10 +212,10 @@ while the phone app is suspended.
 
 A `result.value` for Inspect contains `elements`, `total`, `truncated`,
 `input_values`, `appearance`, `interface_scale_percent` and `revision`. Each
-element has an opaque `target` (the activation generation and a 16-digit hex digest of
-the control's place in the window, about 80 bytes), optional `label` and `role`, `visible`, optional
+element has an opaque `target` (16 hexadecimal digits derived from the activation
+generation and the control's place in the window; the long native path is not sent), optional `label` and `role`, `visible`, optional
 `disabled`/`checked`/`selected`/`expanded`, and logical-coordinate `bounds`
-(`x`, `y`, `width`, `height`). Input values are intentionally omitted. Do not parse
+(`x`, `y`, `width`, `height`). `input_values` is the fixed string `omitted for privacy`; typed secrets are not sent. Do not parse
 or construct target IDs; discard them on reconnect.
 
 A label is a control's name, cut at 1,024 characters, or something to read. What is
@@ -269,7 +277,7 @@ new phone is being paired. `query.kind` is one of:
 | `chats` | `limit` (1–200, default 50) | `chats`: `[{id, title, kind: "chat"\|"scheduled", pinned, updated_at_ms, preview, messages}]` pinned first then newest first, without untouched drafts; `total` counts them all; `open`: the id of the conversation the window shows, where typed text goes, or null before there is one (it may be a new, empty chat not in the list) |
 | `messages` | `chat` (its id), `before`, `limit` (1–200, default 50) | `chat`, `title`, `messages`: `[{id, from: "you"\|"sovra", author, text, timestamp, at_ms}]` oldest first within the page, the newest page when `before` is absent; `total`; `before`: the position to ask for next for older ones, absent at the beginning |
 | `schedules` | none | `schedules`: `[{id, name, cadence, next, status: "active"\|"paused", last}]` in the Schedules page's own words; `time_zone` |
-| `skills` | none | `skills`: `[{name, title, description, argument_hint}]`, enabled ones only |
+| `skills` | none | `skills`: `[{name, title, description, argument_hint, workspace}]`, enabled ones only. `workspace` is the plugin id when the skill opens a plugin workspace, otherwise `null` |
 
 A `messages` read for a chat this computer does not have returns `invalid_request`;
 ask for the chats again. A store that cannot be read returns `storage_unavailable`.
@@ -291,11 +299,13 @@ test their readers against. Change a name there and the phone apps change with i
 | The Code page | `Group` | `Code workspace` |
 | The Start page, which scrolls in a small window | `Group` | `Start a project` |
 | Start page title | `Heading` | `What do you want to build?`, or `Where should this be saved?` while a request from chat waits for its new project's folder |
-| A request waiting for its project | `Note` | `The helper starts on this as soon as you choose: “…”`, or `Open a project to continue: “…”`, with the whole request |
+| A request waiting for its project | `Note` | `The helper starts on this as soon as you choose: “…”`, or `Open a project to continue: “…”`, with the whole request. When chat only asked to begin, the note is `Once it is saved, tell the helper what you want to make.` |
+| The board that request is for | `Note` | `For your <board> at <address>. You can change this under More.`, or `For your <board>. You can change this under More.` when there is no address |
+| Continue in the project already open | `Button` | `Keep working on <title>`, present while the page asks where to save and a project is open. The title is cut at 32 characters and then `…` |
 | Folder box | text input | `Folder path, for example ~/Projects/my-app`, or `Folder for the new project` while the page asks where to save; Enter opens it |
 | The folder in that box, while the page asks where to save | `Note` | `The new project will be saved in <folder>`, or `No folder chosen yet for the new project.` What a box holds is not reported, so the folder Sovra suggests (or someone typed) is said here |
 | Start in the folder the box holds | `Button` | `Start here`, present while the box holds a folder; the picker button is then `Choose another folder…` instead of `Choose a folder…` |
-| The projects list | `List` | `Projects`; each project is a `Button` named `Resume <title>` (`, working` while its helper works) or `Restore <title>` |
+| The projects list | `List` | `Projects`; each project is a `Button` named `Resume <title>` (`, working` while its helper works) or `Restore <title>`. Also `Find a Code session`, `Recent`, `Archived`, `Start something new`, `Close`, and `Remove <title> from the list` (that archives the project; the folder stays) |
 | The conversation | `Log` | `Code conversation` |
 | A request | `Comment` | its text |
 | A reply | `Article` | its text, as Markdown |
@@ -316,13 +326,14 @@ test their readers against. Change a name there and the phone apps change with i
 | How much the helper asks | `Button` | `<choice>. Choose how much the helper asks before it acts`: it names the current choice, and pressing it opens or closes the list of choices |
 | The list of those choices, while open | `RadioGroup` | `How much the helper may do`; inside it each choice is a `Button` named `<choice>: <what it means>`, the current one `checked`. Pressing one sets it and closes the list |
 | The open project | `Button` | `Project <title>. Copy its folder path` |
-| The top bar | `Button` | `Projects`, `New project`, `Files`, `Review changes: every file that differs from the last commit`, `More: <what is under it>`, `<Run> this project`, `Deploy to <board>`; `Projects`, `Files`, `Review changes…` and `More: …` are `checked` while what they open is showing; in a narrow window Review is a `Review changes: …` button under More instead |
+| The top bar | `Button` | `Projects`, `New project`, `Files`, `Project <title>. Copy its folder path`, `Review changes: every file that differs from the last commit`, `More: name, model, thinking, language, instructions and git`, `<Run> this project`, `Deploy to <board>`, and, when the project has a board, `Runs on <name or name · address>. Change where it runs`; `Projects`, `Files`, `Review changes…` and `More: …` are `checked` while what they open is showing. In a narrow window `New project` is absent (the projects list has `Start something new` instead) and Review is a `Review changes: …` button under More instead |
 | The review | `Group` | `Review changes`; a text input `Compare with a branch or commit; empty for the last commit`, `Compare`, a `Status` saying how many files differ and how many are reviewed, and per file a `Figure` with its changes and a `Button` `Mark reviewed: <path>` (`Reviewed: <path>` once marked) |
-| The files | `Group` | `Files`; `Folder <name>` and `Open <name>` buttons, indented by depth, `<n> changed by the helper`, `See the change to <name>` |
+| The files | `Group` | `Files`; a text input `Find a file by name`, `Folder <name>` and `Open <name>` buttons, indented by depth, `<n> changed by the helper`, `See the change to <name>`. On a board project, `Pins of the <board>` opens the pin drawing |
 | The open file | `Group` | `File viewer`; a `Code` element named `<path>` then the file's text, or a `Figure` with what the helper changed in it; `Back to the conversation` where the viewer takes the whole pane |
-| The project's settings | `Group` | `More for this project`; each picker is a `ComboBox` named `<setting>: <what it is set to>`, the settings being `Code session model`, `How much the helper thinks` and `Language for new code`; the agent picker is a `ComboBox` named `Agent: <name>` |
-| Where a board project runs | `Group` | `Where this project runs` |
-| The goal | `Group` | `Goal` |
+| The project's settings | `Group` | `More for this project`. `Who does the coding: <name>` is always a `ComboBox`. For Sovra's own helper the other pickers are `Code session model: <choice>` (`Use the chat model` when none is set), `How much the helper thinks: <choice>`, `Agent: <name>` and `Language for new code: <choice>` (`Let the helper decide` when none is set). Another helper names its own choices `<choice>: <what it is set to>`. Also `Rename`, `Session name` while renaming (`Save name`, `Cancel`), `Archive`, `Close More`, and `Review changes: every file that differs from the last commit` |
+| Where a board project runs | `Group` | `Where this project runs`; a `ComboBox` `Board or computer` and a text input `Address, such as pi@raspberrypi.local` |
+| The goal | `Group` | `Goal`. A `Status` reads `Goal active: <objective>`, `Goal paused: <objective>` or `Goal met: <objective>`. Buttons are `<status>. Show goal details`, and `Pause goal`, `Resume goal` or `Clear goal` for what that state allows |
+| Messages waiting while the helper works | `Status` | `Goes in at the helper's next step: <text>`, `Waits until the helper finishes: <text>`, or `Kept when the helper stopped; sent only if you say so: <text>`. `Send now` is present except on the next-step line. `Remove “<text>”` drops the line |
 
 The conversation is not virtualised: requests, replies and steps that have scrolled out
 of the window are still reported, with `visible` false, so a phone reads the whole
@@ -407,13 +418,17 @@ wrapper is in [`stdio.rs`](../crates/sovra-runtime/src/remote_reference/stdio.rs
 `workspace` shares the connection's `generation`, `session` and monotonic `sequence`
 with `control` and `data`. `request.action` is `open` (`plugin_id`), `inspect`
 (`workspace`), `message` (`workspace`, `revision`, `message`) or `close` (`workspace`).
-Open returns an owned workspace number, verified package, package hash and the host
+Open returns an owned workspace number, plugin id, verified package, package hash and the host
 bridge. A phone can inspect or message only its own lease. Every message consumes a
 fresh inspection revision and a monotonic browser request ID. Writes never replay
 after an unknown result. Plugin changes and connection revocation cancel the lease.
+Opening fails while that plugin is changing or four workspaces are already open.
+Workspace actions pause while a pairing code is showing.
 
 Workspace messages retain the 64 KiB state limit; the outer frame allows JSON
-escaping. Workspace operations have a 65-second runtime deadline, within the
-67-second worker and 70-second phone reply waits. Other controls keep their short
+escaping. Workspace operations have a 65-second runtime deadline. The connection
+worker waits 67 seconds for that answer, then sends the reply on the same
+size-based write deadline as other replies. They share the eight in-flight
+record-read slots with `data`. Other controls keep their short
 request deadlines. Assets remain bounded to 64 files, 512 KiB each and 2 MiB total.
 The final encoded reply is also subject to the 8 MiB transport limit.

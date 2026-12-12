@@ -87,8 +87,8 @@ flows** fallback is for other flows without redirects, such as device code.
    address was saved under **Mobile and desktop applications**.
 5. Select **Save and sign in**. Sign in on Microsoft's browser page, review the
    requested permissions, and approve them if you agree. Return to Sovra.
-6. Wait for **Connected** and your account name. Opening the browser alone does
-   not mean the connection succeeded.
+6. Wait for **Connected**, your name and your email. Opening the browser alone
+   does not mean the connection succeeded.
 
 Use the exact ID labels, not **Object ID**. IDs contain 36 characters including
 dashes. Sovra trims pasted whitespace and catches missing, malformed, all-zero
@@ -107,17 +107,26 @@ Do not select application permissions or give the app `Mail.Send`.
 
 ## After setup
 
-The IDs and account connection are saved on this computer. Next time, Sovra
-restores the saved connection or offers **Sign in again**. **Choose what Sovra
-can use** reveals service switches. Switching a service off restricts Sovra's
-tools; it does not revoke Microsoft's consent.
+The IDs and account connection are saved on this computer. Next time, a saved
+sign-in opens as **Connected**, with your name and email. If that sign-in later
+stops working, Sovra offers **Sign in again**. If the IDs are saved but there
+is no sign-in, use **Connect Microsoft 365**. **Choose what Sovra can use**
+reveals the service switches. Switching a service off restricts Sovra's tools;
+it does not revoke Microsoft's consent. Turning on a service that was not
+included starts sign-in again for those permissions. That sign-in is refused
+if you pick a different Microsoft account; disconnect first to switch accounts.
+
+After you are connected, ask in chat, or open **Skills** and use **Microsoft
+365 email, files & tasks helper** (`/microsoft-workspace`).
 
 **Cancel** stops a pending sign-in. **Open Microsoft again** reopens its page.
-**Disconnect Microsoft 365** asks for confirmation and removes local access,
-keeping the public IDs for easy reconnection. To change registrations,
-disconnect first, then use **Edit setup**. **Forget setup** asks for confirmation
-and removes the local IDs; it does not delete anything in Entra. Revoking
-Microsoft's server-side consent is a separate Microsoft account/admin action.
+**Disconnect Microsoft 365** asks you to confirm, then **Disconnect** removes
+local access and keeps the public IDs. **Edit setup** and **Forget setup**
+appear when you are not signed in. **Keep saved setup** leaves an edit without
+saving it. **Forget setup** asks for confirmation and removes the local IDs; it
+does not delete anything in Entra. Disconnect first to change a registration
+while connected. Removing Microsoft's consent is done in your Microsoft
+account, not by a button in Sovra.
 
 ## If something goes wrong
 
@@ -151,13 +160,13 @@ tenant-wide background administration are outside this desktop design.
 
 | Service | Intended actions | Delegated scopes | Account limits |
 | --- | --- | --- | --- |
-| Email in Outlook | Find and read messages; create drafts for review | `Mail.ReadWrite` | Personal and work; requires a mailbox |
-| Outlook Calendar | Read a date range; add appointments without guests | `Calendars.ReadWrite` | Personal and work; requires a mailbox |
-| OneDrive files | Find and read Word, Excel, PowerPoint, PDF and text files | `Files.Read` | Personal and work |
-| Outlook contacts | Look up contacts | `Contacts.Read` | Personal and work |
+| Outlook email | Find and read messages. An empty search lists recent mail. A draft goes to one address and stays in Outlook until you send it | `Mail.ReadWrite` | Personal and work; requires a mailbox |
+| Outlook calendar | Read a date range, including repeating appointments, on this computer's clock. Add an appointment with no guests. Start and end need a UTC offset, time zone UTC, and must fall within one year. All-day events stay as dates | `Calendars.ReadWrite` | Personal and work; requires a mailbox |
+| OneDrive files | Find and read Word, Excel, PowerPoint, PDF and text files up to 20 MB. An empty search lists the top of OneDrive. Pictures in a file are not read as text | `Files.Read` | Personal and work |
+| Outlook contacts | Look up contacts by the start of the name, including email and phone. An empty search lists contacts | `Contacts.Read` | Personal and work |
 | Microsoft To Do | List task lists and tasks; add a task | `Tasks.ReadWrite` | Personal and work |
 | OneNote | List and read pages | `Notes.Read` | Personal and work |
-| SharePoint | Find sites and document libraries; find and read files | `Sites.Read.All` | Work or school |
+| SharePoint | Find sites and document libraries; find and read files up to 20 MB. An empty library search lists that library's top folder | `Sites.Read.All` | Work or school |
 | Teams chats | List joined chats and read messages | `Chat.Read` | Work or school |
 | Teams channels | List joined teams, channels, messages and replies | `Team.ReadBasic.All`, `Channel.ReadBasic.All`, `ChannelMessage.Read.All` | Work or school; channel messages require administrator consent |
 | Planner | Read tasks assigned to the signed-in person | `Tasks.Read` | Work or school; service/license must be available |
@@ -218,10 +227,8 @@ Microsoft recommends MSAL for supported platforms. Its
 [published MSAL platform list](https://learn.microsoft.com/en-us/entra/identity-platform/msal-overview)
 does not provide a Rust desktop implementation. Sovra therefore shares its
 native callback and PKCE implementation between account adapters and uses the
-existing reqwest/rustls stack for Microsoft protocol calls. Device code flow
-adds a code-entry step and can be blocked by organization policy; it is not the
-primary desktop experience. Embedded webviews, password collection, and a
-confidential-client secret are inappropriate for this distribution model.
+existing reqwest/rustls stack for Microsoft protocol calls. Device code,
+embedded webviews, password collection and a client secret are not offered.
 
 ## Tokens and service failures
 
@@ -231,11 +238,13 @@ Changing setup is allowed only while disconnected and removes any prior saved
 access. No old shared registration is inferred from legacy token entries or
 build-time/environment settings. Refresh tokens go into the same vault. The approved debug
 development store remains isolated outside the checkout. Access tokens stay in
-memory. Refresh before expiry, serialize concurrent refreshes, and persist the
-replacement refresh token before considering renewal successful. Microsoft
-returns replacement refresh tokens and does not invalidate the old one merely
-because it was used. A revoked grant leads to **Sign in again**, without a
-retry loop. See [refresh tokens](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens).
+memory. Sovra refreshes one a minute before it expires, and checks the wall
+clock as well so sleep does not keep a lapsed token. One refresh runs at a
+time, and a replacement refresh token is saved before the new access token is
+used. Microsoft returns replacement refresh tokens and does not invalidate the
+old one merely because it was used. If a call is rejected, Sovra renews the
+access token once and tries that call again. A revoked grant leads to **Sign
+in again**, without a retry loop. See [refresh tokens](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens).
 
 Keep identity stable when adding a service; silently switching the account must
 not attach new permissions to the old account. Late completion after Cancel or
@@ -263,11 +272,10 @@ the `cp1` capability without implementing claims challenges. See
 [throttling](https://learn.microsoft.com/en-us/graph/throttling) and
 [claims challenges](https://learn.microsoft.com/en-us/entra/identity-platform/claims-challenge).
 
-Disconnect removes Sovra's local tokens. It must not claim to revoke Microsoft's
-server-side consent or sign the person out of all Microsoft applications. Offer
-Microsoft account application-management instructions separately. Read content
-is untrusted data and can enter the user's chosen model context, as with the
-Google connector.
+Disconnect removes Sovra's local tokens. It does not revoke Microsoft's
+server-side consent or sign the person out of other Microsoft applications.
+Read content is untrusted data and can enter the user's chosen model context,
+as with the Google connector.
 
 ## Architecture and verification
 

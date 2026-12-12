@@ -8,22 +8,32 @@ page, as does `/decisions`.
 ## Save a draft
 
 1. Choose **New decision**, or **Record a decision** under a completed chat reply.
-2. Write the question, your proposed decision and your company's criteria.
+   Finish or discard a decision already open before starting another. That draft stays.
+2. Write the **Question**, the **Decision** and **Our criteria**.
 3. Add the source reference and exact wording of each cited passage. Include
-   the file, page or lines, and date where useful. These are quotations entered
-   by the person saving the record; Sovra does not certify their accuracy.
-4. Set **Review on** as `YYYY-MM-DD`, a day on your own clock. Write what would make the
-   decision no longer valid.
-5. Add any company-written hard stops. Check **This condition has been met**
-   only when it has. A check applies to the exact wording reviewed; check a
-   changed condition again. An unchecked condition blocks acceptance.
+   the file or source, page or lines, and the wording you relied on. At least
+   one passage is required, and at most 16. The form will not remove the last
+   passage. These are quotations entered by the person saving the record; Sovra
+   does not certify their accuracy.
+4. Set **Review on** as `YYYY-MM-DD`, a real day from 1970 to 9999 on this
+   computer's clock. Write **What would end this decision**.
+5. Add any company-written hard stops. They are optional, and at most 32. Check
+   **This condition has been met** only when it has. A check applies to the
+   exact wording reviewed; changing those words clears it. An unchecked
+   condition blocks acceptance and the list shows **Blocked by your hard stops**.
 6. Choose **Save decision draft**. The record is saved only after storage succeeds.
-   A failed save keeps your fields. Back asks before discarding unsaved changes.
+   A failed save keeps your fields. **Back to decisions** asks before discarding
+   unsaved changes. Confirm with **Discard unsaved changes**, or choose **Go back**.
 
-A chat-started record retains the original reply, its conversation reference and
-the model that wrote it, separately from the decision wording you edit. A
-[pack](company-records.md#packs) names that model. Quoted passages are saved with
-the record; later changes to the source files do not change those quotations.
+Until a second person accepts it, the list shows **Needs a second person's
+acceptance**. Open a row with **Open decision**.
+
+A chat-started record retains the original reply and its conversation reference,
+separately from the decision wording you edit. The open page shows that reply.
+**Copy record and history** names the model that wrote it when one was recorded. A
+[pack](company-records.md#packs) names that model, or says the decision was
+written by a person when no chat reply is attached. Quoted passages are saved
+with the record; later changes to the source files do not change those quotations.
 
 ## Accept a company position
 
@@ -39,8 +49,10 @@ has no account here yet, choose **Create another account** on the sign-in page.
 **Use an existing account** switches back without changing saved accounts.
 
 Anyone who drafted a version of the record cannot accept it. Acceptance also
-requires every written hard stop to be cleared and a future review date.
-The record keeps who drafted each version, who accepted it and when.
+requires every written hard stop to be cleared and a review date that has not
+arrived. Confirm with **Confirm acceptance**, or choose **Go back**.
+The record keeps who drafted each version, who accepted it and when. The list
+then shows **Accepted company position**.
 
 These are the app's existing local accounts, including name-only accounts.
 A different account is not independent identity verification: someone with
@@ -56,12 +68,13 @@ The new version is a draft and needs fresh acceptance. A person who edits the
 record becomes one of its writers, so they cannot then accept it.
 
 At midnight at the start of the review day, in this computer's time zone, an
-accepted record is **Review due** and
-no longer counts as an accepted current position. Save a reviewed version
+accepted record is **Review due — needs a new decision** and
+no longer counts as an accepted current position. If this computer will not
+report a time zone, that midnight is read in UTC. Save a reviewed version
 with a future date and have another person accept it.
 
 When a written ending condition happens, enter the reason and choose **End this
-decision**, then confirm. The record becomes **No longer valid**. The reason,
+decision**, then **Confirm end decision**. The record becomes **No longer valid**. The reason,
 person and date remain alongside its acceptance and evidence. This also allows
 withdrawal of an unaccepted draft without deleting its history. Earlier versions
 remain readable through **Earlier versions**; **Copy record and history** copies
@@ -79,17 +92,20 @@ and stops and records when those conditions have been met or broken.
 | A second person must sign in | Sign out and let someone who has not drafted any version use their own account. Creating a new version yourself does not make you its reviewer. |
 | Sign in with your own account before accepting or ending | A guest visit cannot accept or end a company decision. Sign out, then use your own account. |
 | Blocked by your hard stops | Review each condition your company wrote. Save a new version with a condition checked only when it has been met, then ask the second person to accept it. |
-| The review date has arrived | Save a reviewed version with a future date, then obtain fresh acceptance. |
-| Already accepted or no longer valid | Keep the existing record as history. Use **Save a new version** when a new company position is needed. |
+| The review date has arrived | The list shows **Review due — needs a new decision**. Save a reviewed version with a future date, then obtain fresh acceptance. |
+| Accepted company position | Acceptance is already recorded. You also see **Save a new version before accepting this decision again.** Use **Save a new version** when a new company position is needed. |
+| No longer valid | The decision has ended and **End this decision** is gone. Keep the record as history. Use **Save a new version** when a new company position is needed. |
 
 ## Storage and tests
 
 The decision table lives in the existing local memory database, independently
 of memory extraction and automatic recall. Decision records are not fed to chat
 or shared automatically. Records have no delete action. Each holds at most 128
-versions, 16 cited passages per version and 32 hard stops. At the version limit,
+versions, 1–16 cited passages per version and at most 32 hard stops. At the version limit,
 start another decision and cite the earlier record. Lists load 100 summaries at
-a time and open one complete history when requested.
+a time; **Previous page** and **Next page** move between them, and **Open decision**
+loads one complete history. If the record changed before a save, you see
+**This decision changed. Reopen it before trying again.**
 
 Core owns validation, status, versioning and acceptance. The auth actor orders
 decision commands with account changes; the UI supplies no author or approver

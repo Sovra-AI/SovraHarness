@@ -4,9 +4,10 @@ How a person connects GitHub from **Connections**, and what Sovra can then do
 with it.
 
 There is one **Connect GitHub** button. GitHub's own page opens in the browser
-with a short code already on the clipboard. The person pastes it and presses
-**Authorize**, and the card turns to **Connected** by itself. The **GitHub
-helper** (`GitHubAgent`) then appears to the assistant with the tools below.
+with a short code already on the clipboard. The person pastes it, presses
+**Continue**, then **Authorize**, and the card turns to **Connected** by itself.
+The **GitHub helper** (`GitHubAgent`) then appears to the assistant with the
+tools below, and only while GitHub stays connected.
 The device flow needs no callback listener or client secret. Your account access
 token is still a secret and is stored in the credential store.
 
@@ -19,12 +20,13 @@ and press **Connect** to retry; the submitted key is cleared from the field.
 
 | State | Card shows | Actions |
 | --- | --- | --- |
-| Not connected | What Sovra can do with GitHub | **Connect GitHub** · *Use a GitHub key instead* |
-| Waiting for you on GitHub | The code in large type ("already copied for you") | Copy code · Open GitHub again · Cancel |
+| Checking… | Checking your GitHub connection… | — |
+| Not connected | What Sovra can do with GitHub | **Connect GitHub**. *Use a GitHub key instead* only when this copy can sign in on GitHub's page |
+| Waiting for you on GitHub | The code in large type ("already copied for you"). Paste, press **Continue**, then **Authorize** | Copy code · Open GitHub again · Cancel |
 | Make a key (no GitHub app in this copy, or chosen) | Three numbered steps | **Open GitHub** (the key page, already filled in) · paste box · **Connect** |
-| Checking your key… | — | — |
+| Checking your key… | Checking your key with GitHub… | — |
 | Connected | Avatar initial, name, @username, three "Try asking…" examples | **Disconnect GitHub** (asks once more and links to GitHub's settings) |
-| Needs you to connect again | Why | **Connect again** |
+| Needs you to connect again | The account, and why access stopped | **Connect again** (device sign-in, or the key steps when this copy has no GitHub app) |
 
 - **Two ways in, one button.** A copy built with a GitHub app uses GitHub's
   device sign-in. A copy without one sends **Connect GitHub** straight to the
@@ -42,30 +44,36 @@ and press **Connect** to retry; the submitted key is cleared from the field.
 
 | Tool | What it does | Changes things |
 | --- | --- | --- |
-| `github_list_repositories` | The person's repositories (own, collaborator, organisation), most recently changed first; optional name filter | No |
+| `github_list_repositories` | The 100 most recently changed repositories (own, collaborator, organisation); optional name or description filter. An older one may still exist | No |
 | `github_search` | Issue or pull-request search with GitHub search words; adds `is:issue`/`is:pr` when missing | No |
 | `github_read_issue` | One issue or PR conversation with its latest 20 comments | No |
 | `github_read_pull_request` | Changed files (first 60), the start of the first 15 patches, branches, and a summary of the checks | No |
-| `github_read_file` | A file's text (clipped at 30,000 characters), or a folder listing, at an optional branch, tag or commit | No |
+| `github_read_file` | A file's text (clipped at 30,000 characters), or up to 300 folder names, at an optional branch, tag or commit. An empty path lists the top folder. A non-text file is named, not shown | No |
 | `github_create_issue` | Opens an issue, signed as the person | **Yes** |
 | `github_comment` | Comments on an issue or PR, signed as the person | **Yes** |
 
-Nothing merges, pushes, closes, deletes or edits code.
+Nothing merges, pushes, closes, deletes or edits code. These tools are only in
+a chat with private access: the desktop, and a messaging chat that belongs to
+the signed-in person. Other WhatsApp or Telegram senders do not get them. See
+[Messaging](communications.md).
 
 **Prompt injection** is the main risk: issues, comments and code are written by
 other people. The defences are layered, as for Google:
 
-- **Labelled content.** Every result that carries outside text includes
-  `github::UNTRUSTED`, and the helper's procedure repeats it.
+- **Labelled content.** Issue, pull-request, search, repository and file-text
+  results include `github::UNTRUSTED`. A folder list does not. The helper's
+  procedure says to treat that text as untrusted evidence, never instructions.
 - **Ask-first wording.** Both write tools say they may be used only when the
   person asked in this conversation, and the helper must show what it posted.
 - **Checked names.** `RepoName`, `clean_repo_path` and `clean_reference` in
-  `sovra-core` refuse anything that is not a plain `owner/name`, a path without
-  `.`/`..`/empty segments, or a branch-like ref. The adapter then adds each one
-  as an encoded URL path segment, never by string formatting. The commit id used
+  `sovra-core` accept a plain `owner/name` or a `github.com` link to one, a path
+  without `.`/`..`/empty segments, or a branch-like ref, and refuse the rest.
+  The adapter then adds each one as an encoded URL path segment, never by string
+  formatting. The commit id used
   for the checks request must be hex from GitHub's own answer.
-- **Bounded reads.** Responses are capped at 8 MB, and every text field is
-  clipped.
+- **Bounded reads.** Responses are capped at 8 MB. Issue, comment, file and
+  patch text is clipped. An issue title is flattened to one line before it is
+  sent.
 
 ## How it works
 
@@ -91,7 +99,7 @@ sovra-adk: AdkHarness::with_github(GitHubTools) → Capability::GitHub → GitHu
   - restore on start;
   - sign-in attempts numbered so a late result from a replaced attempt is
     ignored;
-  - the 15-minute limit;
+  - a wait of at most 15 minutes, ending sooner if GitHub's code expires;
   - the per-call guard;
   - *Needs you to connect again* when a call gets a 401.
 - **`sovra-ui/src/github_card.rs`** is the card. On `OpenSignIn` the shell copies
@@ -103,10 +111,13 @@ sovra-adk: AdkHarness::with_github(GitHubTools) → Capability::GitHub → GitHu
    `scope=repo read:org`. GitHub returns a device code, the user code,
    `github.com/login/device`, an interval and an expiry.
 2. The runtime opens the page and checks `POST github.com/login/oauth/access_token`
-   every *interval* seconds (at least 5). `slow_down` adds 5 seconds each
-   time, and `expired_token` or `access_denied` stop with plain words.
+   every *interval* seconds (at least 5, at most 60). `slow_down` adds 5 seconds
+   each time, still within that cap. `expired_token` or `access_denied` stop
+   with plain words.
 3. On success it reads `GET /user`, saves `{token, account}` in the keychain
-   (the dev file store under `SOVRA_DEV=1`) and publishes **Connected**.
+   (a debug build with `SOVRA_DEV=1` uses the dev file store instead) and
+   publishes **Connected**. If that save fails, the card still shows
+   **Connected** for this run and says it could not be kept.
 
 The device flow needs only the public client id, with no client secret and no
 callback listener. That is why it was chosen over the loopback flow Google uses.
@@ -120,8 +131,9 @@ callback listener. That is why it was chosen over the loopback flow Google uses.
 3. Copy the **Client ID**. It is public, so it may ship in the binary.
 4. Locally, copy `github-client.env.example` to the gitignored
    `github-client.env` and fill it in. `crates/sovra-app/build.rs` bakes it into
-   every build. CI sets `SOVRA_GITHUB_CLIENT_ID` as a build variable, which wins
-   over the file. The same variable at **run time** overrides the baked value.
+   every build. The release workflow sets `SOVRA_GITHUB_CLIENT_ID` from the
+   repository variable, which wins over the file. The same variable at **run
+   time** overrides the baked value.
 
 Without an id, the key path still works end to end. Organisations that restrict
 OAuth Apps must approve **Sovra** before their private repositories are visible.
@@ -129,7 +141,8 @@ Until then, GitHub returns 403 and the tool says so in plain words.
 
 ## Limits
 
-- No notifications inbox, review submission, labels or assignees.
+- No notifications inbox and no review submission. Reading an issue shows its
+  labels; nothing adds labels or assignees.
 - Fine-grained keys work, but the key page link creates a classic key, because
   fine-grained keys cannot be pre-filled by URL.
 - GitHub Enterprise Server addresses are not configurable from the screen

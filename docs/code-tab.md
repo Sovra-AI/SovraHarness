@@ -25,10 +25,11 @@ Developer words (diff, commit, subagent) are used on the Code tab only.
    if you meant the project that was open. Nothing is made, and nothing is sent to
    the helper, until you choose; the project that was open is never used unless
    you pick it. For
-   a board, install its plugin (Raspberry Pi, BeagleBone, …) and press **Code for my …**
-   on the Plugins page: the project opens with the board set, its address is shown next
-   to the project's name (click it to change, as you would type it after `ssh`), and
-   **Deploy** appears. Sovra uses your SSH keys and never asks the board for a password.
+   a board, open **Plugins**, choose it under **Which board do you have?** and press
+   **Start developing** (see [Starting from a board](#starting-from-a-board)): the project
+   opens with the board set, its address is shown next to the project's name (click it
+   to change, as you would type it after `ssh`), and **Deploy** appears. Sovra uses your
+   SSH keys and never asks the board for a password.
 2. **Work.** Say what you want in the box at the bottom. The helper reads your files, makes
    the changes, runs the checks and shows every change; **Undo changes** puts them back.
    A change to several files at once (OpenCode's `patch` tool) comes as one card listing
@@ -51,9 +52,9 @@ plain words ("Thinking…", "Preparing the next step…" while a file change or 
 being spelled out, "Now: Run the tests: cargo test", "Writing the reply…"), shows
 the latest line of thought or of the running command's output, how long the turn has
 taken and what it has done so far; each step also appears as its own row as it starts.
-If the model ends a step without a word (some models do after a few tool calls), Sovra
-tells it to carry on, up to three times, and says so in the conversation; only then does
-the conversation say the helper stopped and how to continue.
+If the model ends a step without a word, or it stops while items of its plan are still
+open, Sovra tells it to carry on, up to three times, and says so in the conversation;
+only then does the conversation say the helper stopped and how to continue.
 
 The message box is one box, like the chat's: your words on top and one quiet row under
 them. On that row, the first button says how much the helper asks before it acts
@@ -76,10 +77,16 @@ path it cannot place (`$DIR/x`), and before a command that changes something and
 place outside the project. Your own ask and deny rules always win. The other modes ask
 before anything outside the project, as before.
 
-Everything else (model, thinking, language, instructions, the project's name, git) sits
-behind **More** at the top right, each choice under its name; the cross closes it, and
-so does sending a request. **Projects** on the left lists your recent and archived
-projects.
+Everything else (who does the coding, model, thinking, agent, language, instructions,
+the project's name, git) sits behind **More** at the top right, each choice under its
+name. **Show thinking** shows or hides the helper's reasoning in the conversation, and
+**Archive** puts the project away. The cross closes **More**, and so does sending a
+request. Under **Git** there, **Commit…** stages every change and commits it, **Branch…**
+creates a branch or switches to one, and **New worktree…** creates the branch in its own
+folder (under `.sovra/worktrees`, or `worktree.directory` in `opencode.json`) and opens
+a session there, leaving this session's files alone. **Remove worktree…** appears only
+in that session, and git refuses while the worktree still has uncommitted changes.
+**Projects** on the left lists your recent and archived projects.
 
 A paired phone shows Code as a screen of its own and can do the same things from it:
 start in a project, follow the helper as it works, allow or decline a step, answer its
@@ -91,8 +98,9 @@ phone reads of this page is in [Code on a phone](remote-control.md#code-on-a-pho
 On **Plugins**, each board plugin (Raspberry Pi, BeagleBone, Small boards) asks
 **Which board do you have?** with one button per board. Choosing a board installs or turns
 on the plugin if needed and opens that board's panel, so there is no separate Install
-step; the plugin's own "set up" chat shortcuts are left out because the panel does that,
-and the plugin's long description is shown only until it is on. Every board's panel shows
+step; the plugin's own "set up" chat shortcuts are left out because the panel does that.
+You can also name the exact model printed on the board; that choice is optional and
+gives the helper that board's own pins. Every board's panel shows
 the first steps from its official guide (ESP32:
 [MicroPython on the ESP32](https://docs.micropython.org/en/latest/esp32/tutorial/intro.html);
 Arduino: [Getting started](https://docs.arduino.cc/learn/starting-guide/getting-started-arduino/)).
@@ -102,8 +110,13 @@ For a board reached over the network, the panel follows:
 [BeagleBone Black](https://docs.beagleboard.org/boards/beaglebone/black/)
 (`debian@beaglebone.local`, or `debian@192.168.7.2` over the USB cable; password
 `temppwd`). Opening the panel checks the usual address straight away (**Check again**
-repeats it after an edit) with `ssh -o BatchMode=yes`, exactly as Deploy will, recording a new board's host key on first contact (`accept-new`) and refusing a
-changed one. When the board refuses the key, the panel asks for its password once (**Sign in to my
+repeats it after an edit) with `ssh -o BatchMode=yes -o StrictHostKeyChecking=yes` and
+no password, the same way Deploy connects. A board this computer has never met is not
+recorded yet: the panel shows its identity code and **Yes, this is my board**. Nothing,
+including the password, is sent until you confirm. If that identity has changed since
+this computer last saw the board, the check stops; remove the old entry with
+`ssh-keygen -R <address>` and try again. When the board refuses the key, the panel asks
+for its password once (**Sign in to my
 board**; the field appears only after the board answered, or after a sign-in failed) and
 adds this computer's public key to `~/.ssh/authorized_keys` on the board the way
 `ssh-copy-id` does: a private `~/.ssh`, mode 600, no duplicate line. Sovra uses the
@@ -178,7 +191,10 @@ your rules before it is followed. A page over 5 MB isn't read, and a fetch stops
 after 30 seconds unless the helper asks for longer (two minutes at most).
 
 To stop or limit fetching, add a `webfetch` rule to the project's `opencode.json`;
-"Always allow this" on a card saves the whole site.
+**Always allow** on a card saves that site. The helper can also search the public web
+(`web_search`) and open a result with `webfetch` or `read_web_page`. Each search and
+each page is checked against your rules. The **Web search** switch turns both searches
+and page reads off.
 
 ## Choose who does the coding
 
@@ -345,10 +361,14 @@ helper with a fresh conversation:
 - **explore** searches and reads quickly and never changes files;
 - **general** can do multi-step work, following your permission mode.
 
-Its steps appear in the conversation labelled **Explore** or **General**, its edits
-ask (or not) as your mode says, and **Undo** covers them. Only its final report goes
-back to the main helper. A helper agent can't start another one, and it doesn't use
-connected services. The main helper waits for the report before it carries on.
+Its steps appear in the conversation labelled with that helper's name. **Explore**
+never changes files. **General** follows your permission mode, so its edits ask or not
+as that mode says, and **Undo** covers them. A project can add more helpers the main
+helper may call, with `mode: subagent` or `mode: all` in an agent file (see
+[Agents, going back, copies and review](#agents-going-back-copies-and-review)). Only
+its final report goes back to the main helper. A helper agent can't start another one,
+and it doesn't use connected services. The main helper waits for the report before it
+carries on.
 
 ## Go back to an earlier request
 
@@ -374,10 +394,11 @@ same name (see [OpenCode commands](https://opencode.ai/docs/commands/)) takes it
 | `/init` | The helper reads the project and writes or improves `AGENTS.md`; text after it says what to focus on |
 | `/review` | The helper reviews your uncommitted changes, or a commit, a branch or a PR number you add |
 | `/undo` | Puts back the files the last request changed (same as **Undo changes**) |
-| `/compact` | Summarises the conversation now to make room |
+| `/compact` (`/summarize`) | Summarises the conversation now to make room |
 | `/new` (`/clear`) | Starts a new project |
 | `/rename` | Renames the session; with no name it opens the name field |
-| `/models`, `/agents` | Open **More**, where the model and the permission mode are chosen |
+| `/models` | Opens **More** on the model |
+| `/agents` | Opens **More** on **Agent** (who the helper works as), not the permission mode |
 | `/copy` | Copies the conversation as Markdown |
 | `/export` | Saves the conversation as a Markdown file in the project and opens it; an existing file is never replaced |
 | `/usage` | Shows the tokens, cost and context the session used |
@@ -428,12 +449,9 @@ goal (or a successful control command), and retain the existing one-hour deadlin
 Use paths in the objective for the helper to read files; `--file` cannot be combined
 with `/goal`. Use `--continue` to control the folder's latest saved session.
 
-Implementation reference: the local OpenCode checkout at commit
-`314842df119544845441fe6f7a3dec0bba857624`, especially
-`packages/core/src/plugin/goal.ts`, its prompt templates, and
-`packages/tui/src/feature-plugins/prompt/goal.tsx`. Sovra adapts that behavior to its
-native Command/Event interface, private session book, owned tasks and permission
-cards; it does not launch a separate OpenCode process.
+Goals run inside Sovra (`sovra-core/src/code/goal.rs`,
+`sovra-runtime/src/code/goal.rs`). They use Sovra's own helper, not a separate
+OpenCode process.
 
 ## Long sessions
 
@@ -446,9 +464,14 @@ conversation shows **Older messages were summarised to save space.** Your files 
 the transcript on screen aren't changed. If the summary doesn't come back in that
 form, nothing is replaced and the helper keeps the full conversation.
 
-When a model call fails for a reason worth retrying (the provider is busy or the
-network dropped), the helper tries again on its own and shows **Attempt 2 – retrying
-in 4s** while it waits.
+When a model call fails for a reason worth retrying (the provider is busy, a call
+times out, or the network dropped), the helper tries again on its own. The first wait
+is about 2 seconds (**Attempt 2 – retrying in 2s**); later waits double, up to 10
+seconds, for at most 10 tries. A provider that says how long to wait is honoured, up
+to 15 minutes. A timed-out call is tried at most three more times. If this computer
+cannot reach the provider at all, waits are capped at 30 seconds and retrying stops
+an hour after the first such failure. A bad key, a bad request or a used-up quota is
+not retried.
 
 ## Long results
 
@@ -488,16 +511,16 @@ change the model you are working with. The chat-based builder (see
 [Build or change something](skills-and-file-knowledge.md#build-or-change-something))
 remains available.
 
-Press **Choose a folder**; if the system picker does not appear, enter the folder's
-path in the fallback form. The workspace opens with file previews, the OpenCode
-assistant and command output. Board setup remains available through
+Press **Choose a folder…**; if the system picker does not appear, enter the folder's
+path in the fallback form. The workspace opens with file previews, the coding helper
+and command output. Board setup remains available through
 **Plugins → Made by Sovra**.
 
 ### How much the helper asks
 
 Choose the coding model under **More**, and how much the helper asks with the first
 button in the message box (**Ask first**, **Edits allowed**, **Plan only** or
-**Auto**). Type what you want in the OpenCode panel and press Enter. The helper reads
+**Auto**). Type what you want in the message box and press Enter. The helper reads
 the project, edits files, runs your build and tests, and streams every step: each
 change appears as a `+N −M` diff.
 
@@ -515,8 +538,10 @@ once. Each session keeps its own model, mode and unsent draft, and follows
 ### Approval cards and rules
 
 When Sovra asks before an edit or a command, the card offers **Allow**, **Always
-allow this** (saves a rule for this project: a command's first words, a website, an
-outside folder) and **Not now**, where you can say what to do instead. Rules follow
+allow** (saves a rule for this project: a command's first words, a website, an
+outside folder), **Allow all edits** when the step changes a file and the session is
+in **Ask first** (later file edits in this session no longer ask; commands still do),
+**Decline**, and **Tell it what to do instead**. Rules follow
 OpenCode: the last matching rule wins, and a saved approval never overrides a block.
 
 Put standing instructions in `~/.config/opencode/AGENTS.md` (or
@@ -540,9 +565,7 @@ Background command results continue the current task automatically; **Stop** hol
 them for the next request.
 
 The [implementation tracker](opencode-implementation-progress.md) records the
-remaining OpenCode differences and reproducible performance measurements, and the
-[Code workspace roadmap](superpowers/plans/2026-11-27-code-tab-roadmap.md) lists what
-is planned.
+remaining OpenCode differences and reproducible performance measurements.
 
 ### Run without a window
 
@@ -550,17 +573,23 @@ For scripts and CI:
 
 ```text
 sovra --code-headless --folder <dir> --prompt <text>
-      [--mode manual|accept-edits|plan|auto] [--auto] [--continue] [--file <path>]
+      [--mode manual|accept-edits|plan|auto] [--auto]
+      [--continue | -c | --session <id> | -s <id>] [--fork]
+      [-m <provider/model[#variant]>] [--agent <name>] [--title <text>]
+      [--file <path>]...
 ```
 
 This runs one request without a window and prints one JSON object per line in the
 shape `opencode run --format json` uses: `text`, `reasoning`, `tool_use`,
 `step_start`, `step_finish`, `todos`, `committed` and `error`, each with a
-`timestamp` and `sessionID` (plus a first `session` line). Nobody can answer an
+`timestamp` and `sessionID` (plus a first `session` line). Sovra also prints `goal`,
+`preparing`, `retry`, `notice` and `session_idle`. Nobody can answer an
 approval card, so cards are declined unless `--auto` allows whatever no rule refuses.
-`--continue` picks up the folder's latest session and `--file` attaches a text file
-(up to 10 MiB) to the request. Exit code 0 when the request finishes, 1 when it
-fails, 2 for a usage error.
+`--continue` (or `-c`) picks up the folder's latest session; `--session` (or `-s`)
+names one, and `--fork` runs in a copy of that session. `-m` and `--agent` choose the
+model and agent for this request; `--title` names the session. `--file` may be repeated
+and attaches a text file (up to 10 MiB each) to the request. Exit code 0 when the
+request finishes, 1 when it fails, 2 for a usage error.
 
 ## Agents, going back, copies and review
 

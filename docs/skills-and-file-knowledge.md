@@ -7,9 +7,12 @@ Neither an imported skill nor a model's request grants access to new files or to
 ## Find and use a skill
 
 1. Open **Skills** and search or browse the capability cards.
-2. Choose **Try in chat** to add the skill to your draft as a pill with its name and icon.
-   **Try the example** also fills in a sample request. Edit the request, then press **Send**
-   to run the skill or open its workspace action.
+2. Choose **Try in chat** to put most skills in your draft as a pill with the skill's
+   title and icon. **Try the example** also fills a sample request when the card shows
+   one. Edit the request, then press **Send**. **Open workspace** and **Open now** open
+   that place immediately. Coding-page skills, such as a goal or a code review, open
+   Code instead of filling a shortcut. **Build a website or get help with code** fills
+   an ordinary sentence.
 3. You can also type `/` in the composer. Choose a shortcut with Tab or Enter, or type its
    full name and a space. Missing arguments produce a usage hint.
 
@@ -24,14 +27,21 @@ request separate from their instruction text.
 
 ## Build or change something
 
-Say what you want in everyday words, for example “Build a website for our
-garden club with meeting times and upcoming events”. Sovra writes the files,
-shows the source in chat, and saves them in your library. A simple website is
-one page with its styles and script inside the file. A framework website, with
-`package.json` and a build script, is one website project you can run on this
-computer when you ask. Other source is saved as code. If nothing was written,
-Sovra says so and does not claim the work was saved. A question about what
-code means stays a normal answer. `/coding` still works and is not required.
+In an ordinary chat, say what you want in everyday words, for example “Build a
+website for our garden club with meeting times and upcoming events”. While
+**Build a website or get help with code** is switched on, Code opens and asks
+where to save a new project. Nothing is written until you start it there. See
+[Code](code-tab.md). A question about what code means stays in chat. Choosing
+this skill from a team chat switches back to an ordinary chat before you send.
+A build request you type while still talking with a group stays in that chat
+and is saved the same way as `/coding`.
+
+`/coding` also stays in chat. It writes the files, shows the source, and saves
+them in your library. A simple website is one page with its styles and script
+inside the file. A framework website, with `package.json` and a build script,
+is one website project you can run on this computer when you ask. Other source
+is saved as code. If nothing was written, Sovra says so and does not claim the
+work was saved. The shortcut is not required for the Code path above.
 
 ## Use knowledge for training
 
@@ -50,6 +60,9 @@ See [Training from marked knowledge](training.md#train-from-what-you-marked).
    Leave **Shortcut** blank to generate an unused one.
 3. Choose whether to enable **Use it on its own when a request fits**.
 4. Save and wait for confirmation. Use **Edit** on the saved skill for later changes.
+On a skill you made, the card also offers **Turn off** and **Remove**. When you
+can add things to your group, **Share with my group** sends the title,
+description, and instructions only; any tools it names stay on this computer.
 
 The editor retains your draft if saving fails. Back asks before discarding
 unsaved changes. Typing during a save preserves the newer draft and reminds you
@@ -84,7 +97,8 @@ all original bytes. Ordinary chat and eligible helpers can retrieve relevant
 passages without a filename in the question. The query's folder grants still
 bound access. External models may receive retrieved passages when answering.
 
-Use **Refresh** to reconcile changes. **Pause** stops automatic updates;
+Use **Refresh** to reconcile changes, or **Retry scan** after a failed,
+interrupted, or cancelled scan. **Pause updates** stops automatic updates;
 cancelling a scan also pauses them. **Remove**, then **Remove index**, revokes
 indexed retrieval and deletes that folder's index and saved quotations without
 changing the original files. Sovra says the folder is being removed until it
@@ -135,7 +149,9 @@ For progress and classification, see [File understanding](file-ontology.md).
 - A question that sounds current ("latest", "today") is forced to web search
   only when the connected folders have no matching passage, unless the person
   explicitly asks to search the web.
-- `query_file_knowledge` returns every saved relationship. Each one's
+- `query_file_knowledge` looks up saved relationships. It does not return the
+  whole graph at once. Filter by text, one thing, or a relationship type from
+  the overview, and narrow the question if the answer is cut short. Each one's
   `basis.tier` says where it came from: `deterministic_extraction` (a table),
   `heuristic_extraction` (sentence wording, so check the cited passage), or
   `model_inference` (a helper's proposal that you approved).

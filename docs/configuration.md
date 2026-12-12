@@ -15,14 +15,15 @@ and Models. Environment changes require restarting the app.
 | `GEMINI_API_KEY`, `GOOGLE_API_KEY` | Agent configuration fallback; Gemini takes precedence. This does not replace the Models setup flow. |
 | `SOVRA_GOOGLE_CLIENT_ID`, `SOVRA_GOOGLE_CLIENT_SECRET` | Desktop OAuth client fallback: saved Settings client, then startup environment, then build-time values. See [Google](google.md). |
 | `SOVRA_SEARXNG_URL` | Optional additional web-search source. Omitting it does not disable other web search. |
-| `SOVRA_MEMORY_EXTRACTION_SLOTS` | Background memory-extraction capacity; parsed at startup. See [memory limits](memory-capture-and-recall.md#limits-in-force). |
+| `SOVRA_MEMORY_EXTRACTION_SLOTS` | Background memory-extraction capacity, read once at startup. Unset, unreadable, or `0` means 4; any other value is limited to 1–16. See [memory limits](memory-capture-and-recall.md#limits-in-force). |
 | `SOVRA_GROUP_REACH=local` | Direct group networking without Internet discovery/relays. `relay` sends all group traffic through a relay and never connects directly, to check that a group still works on a network that blocks direct connections; it is slower. Other values, including unset, select Internet reach. |
 | `SOVRA_REMOTE_REACH=local` | Direct phone-control networking without Internet discovery/relays. Other values select Internet reach. This does not enable phone control. |
 | `SOVRA_REMOTE_RELAY=https://…[,https://…]` | Relays you run for phone control, one endpoint each ([packaging/relay](../packaging/relay/README.md)); the pairing code names the first. Unset: an endpoint on every one of n0's public relays, nothing to host. Ignored with `SOVRA_REMOTE_REACH=local`. |
-| `RUST_LOG` | Tracing filter for app logs. |
+| `RUST_LOG` | Tracing filter for app logs. Unset uses `info` in a release build, and `info` plus debug for Sovra crates in a debug build. |
 | `RUST_BACKTRACE` | Rust backtraces; the dev launcher defaults it to `1` if unset. |
 | `SOVRA_TARGET_BUDGET_GIB` | Advisory build-cache budget for the dev launcher, default 30 GiB. |
 | `SOVRA_VPK` | Override the Velopack executable for local packaging; see [releasing](releasing.md). |
+| `SOVRA_MPREMOTE_PROGRAM` | Program the Raspberry Pi helper runs. Unset uses `mpremote` on `PATH`. See [Raspberry Pi](raspberry-pi.md). |
 | `CARGO_TARGET_DIR` | Cargo build output location; xtask cache reporting honours it. |
 | `SHELL`, `PATH` | Inputs to terminal execution setup; see [Terminal](terminal.md). |
 
@@ -52,10 +53,14 @@ accounts, memory or connections.
 | Path within app data | Contents |
 | --- | --- |
 | `memory/` | Embedded memory database and persisted workspace records |
-| `models/` | Connection metadata, preferences and cached catalogs |
+| `models/` | Connection metadata and preferences (`connections.json`) and cached catalogs (`catalogs/`) |
 | `attachments/` | Managed chat attachments |
 | `skills/` | Imported skill packages |
 | `file-index/` | Local folder-index data |
+| `code/` | Code session state (`sessions.json`), conversation snapshots, and `snapshots/` for file history. Long tool text is under `tool-output/` and removed after seven days. |
+| `plugins/` | Installed plugins (`plugins.json`) and their saved workspace data |
+| `voice/` | Voice on/off and speed (`settings.json`), plus downloaded speech files. Scratch recordings are removed. |
+| `laya/` | Laya weights, downloaded only when you ask |
 | `whatsapp/` | WhatsApp session database, including pairing credentials |
 | `connected-services/services.json` | Saved MCP service catalog |
 | `schedules.json` | Scheduled prompts, timed sends and run history |
@@ -63,17 +68,24 @@ accounts, memory or connections.
 | `training/` | Training runs (`run-<id>.train`, which include the chosen text, with chart notes beside them), a pointer to the latest run, `models/` holding every model trained here or received from the group, and `outlets.json` with the storage bucket and Ollama choices (never the bucket's secret key, which is in the credential store as `training-bucket-secret`). The `knowledge-set/` folder holds prepared marked text; `tune/` holds downloaded chat models, taught models and unfinished teaching text/checkpoints. Some temporary and explicitly removed files are deleted. See [Training: where files live](training.md#where-files-live). |
 | `remote-control/phones.json` | Remembered phone public keys and names. An owner lock prevents concurrent writers. Access resumes at launch after pairing unless you stopped phone control; see `keep-on.json` below. |
 | `remote-control/keep-on.json` | Whether paired-phone access should return at launch. **Stop phone control** persists the off choice. See [Phone access](remote-control.md#enable-and-stop-access). |
-| `remote-control-reference/desktop.json` | Public desktop routing hints for the optional `--remote-control-client` developer client. Its separate phone identity is in the credential store. |
+| `remote-control-reference/desktop.json` | Public desktop routing hints for the optional `--remote-control-client` developer client. Its separate phone identity is the credential `remote-control-reference-phone-key`. |
 | `terminal/settings.json` | Terminal preferences |
 | `development-control/` | Local development-control state and endpoint descriptor |
 | `storage/places.json` | Linked online storage places, owner-only. Never holds a secret: each place's secret is in the credential store as `storage-secret-<place id>`. See [Online storage](online-storage.md). |
 | `dev-credentials/` | Debug-only plaintext credential store |
-| `logs/` | Daily rolling application logs |
+| `logs/` | Daily rolling application logs; 14 daily files are kept |
+
+These paths are inside the app data root. New Code projects are created in the
+home folder `Sovra Projects`. Standing instructions, when a file exists, come
+from `~/.config/opencode/AGENTS.md` and otherwise from `~/.claude/CLAUDE.md`.
+Coding settings and extra commands may also be read from `~/.config/opencode`.
 
 Phone control uses the separate `remote-control-device-key` credential, independent
 of Groups and Development MCP. Invitations are temporary and are not saved.
+The Telegram bot token is the credential `telegram-bot-token`.
 
-Installed/release credentials use the OS keychain. Debug `SOVRA_DEV=1` credentials
+Installed/release credentials use the OS keychain service
+`com.Sovra.SovraHarness.models`. Debug `SOVRA_DEV=1` credentials
 are separate files with owner-only permissions on Unix. Development and normal
 launches otherwise use the same app-data root: a dev launch is not an isolated
 copy of your workspace.
