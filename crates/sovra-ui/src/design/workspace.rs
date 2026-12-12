@@ -28,7 +28,9 @@ pub(crate) fn browser_theme(window: &Window, cx: &App) -> serde_json::Value {
             "--sovra-primary": css(theme.primary),
             "--sovra-primary-foreground": css(theme.primary_foreground),
             "--sovra-chart-one": css(theme.chart_1),
-            "--sovra-chart-two": css(theme.chart_2)
+            "--sovra-chart-two": css(theme.chart_2),
+            "--sovra-positive": css(theme.success),
+            "--sovra-negative": css(theme.danger)
         }
     })
 }

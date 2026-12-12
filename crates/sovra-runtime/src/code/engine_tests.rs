@@ -20,6 +20,39 @@ use crate::code::turn::Shared;
 
 const ROOT: &str = "/home/ada/shop";
 
+#[cfg(unix)]
+#[tokio::test]
+async fn installer_output_is_drained_but_only_a_bounded_tail_is_kept() {
+    let result = super::install(
+        "i=0; while [ \"$i\" -lt 1200 ]; do printf '%100s\\n' x; i=$((i + 1)); done; printf 'Error: final installer failure\\n' >&2; exit 1",
+        None,
+        None,
+    )
+    .await;
+
+    assert!(matches!(
+        result,
+        Err(error) if error == "Error: final installer failure"
+    ));
+}
+
+#[tokio::test]
+async fn installer_output_tail_never_exceeds_its_memory_limit() {
+    let (mut writer, reader) = tokio::io::duplex(4096);
+    let mut printed = vec![b'a'; super::MAX_INSTALL_OUTPUT_BYTES];
+    printed.extend_from_slice(b"tail");
+    let expected_len = super::MAX_INSTALL_OUTPUT_BYTES;
+    let (written, retained) = tokio::join!(
+        async move { writer.write_all(&printed).await },
+        super::read_output_tail(reader),
+    );
+
+    written.expect("the full installer output is accepted");
+    let retained = retained.expect("the output pipe can be read");
+    assert_eq!(retained.len(), expected_len);
+    assert!(retained.ends_with(b"tail"));
+}
+
 /// The test's side of the pipes.
 struct Engine {
     lines: Lines<BufReader<ReadHalf<DuplexStream>>>,
@@ -795,4 +828,45 @@ async fn live_engine_searches_knowledge_and_writes_a_file() {
         "the knowledge search never ran. rows: {rows:#?}\nsaid: {said}"
     );
     assert!(!said.trim().is_empty(), "the engine said nothing");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_installer_that_works_says_nothing_and_one_that_fails_says_why() {
+    let home = tempfile::tempdir().expect("a folder");
+    assert_eq!(
+        super::install(
+            "echo installing; touch installed-here",
+            None,
+            Some(home.path())
+        )
+        .await,
+        Ok(())
+    );
+    assert!(
+        home.path().join("installed-here").is_file(),
+        "it runs in the home folder"
+    );
+    let failed = super::install(
+        "echo downloading; echo 'curl: (6) Could not resolve host' >&2; exit 6",
+        None,
+        Some(home.path()),
+    )
+    .await;
+    assert_eq!(failed, Err("curl: (6) Could not resolve host".to_owned()));
+    // An error printed to the other pipe, in colour, still explains it.
+    let coloured = super::install(
+        "printf '\\033[0;31mError: not this way\\033[0m\\n\\033[2mDocs: see the site\\033[0m\\n'; exit 1",
+        None,
+        Some(home.path()),
+    )
+    .await;
+    assert_eq!(coloured, Err("Error: not this way".to_owned()));
+    let silent = super::install("exit 1", None, Some(home.path())).await;
+    assert!(silent.is_err_and(|why| why.contains("without saying why")));
+    // Nothing can be typed into an installer: one that waits for input ends at once.
+    assert_eq!(
+        super::install("read answer; test -z \"$answer\"", None, Some(home.path())).await,
+        Ok(())
+    );
 }

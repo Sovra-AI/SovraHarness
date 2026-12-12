@@ -1226,7 +1226,9 @@ fn card(
         visible.push_str("\nOff");
     }
 
-    let primary_cta_label = if skill.name == "raspberry-pi" {
+    let primary_cta_label = if matches!(skill.kind, SkillKind::Workspace { .. }) {
+        "Open workspace"
+    } else if skill.name == "raspberry-pi" {
         "Open now"
     } else {
         "Try in chat"

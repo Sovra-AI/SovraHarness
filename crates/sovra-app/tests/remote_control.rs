@@ -22,15 +22,19 @@ impl Fixture {
             RuntimeServices {
                 remote_control: Some(RemoteConfig {
                     directory: self.0.join("desktop"),
-                    transport: Arc::new(|| {
-                        Box::pin(async {
-                            sovra_mesh::RemoteMesh::bind([71; 32], sovra_mesh::Reach::LocalOnly)
-                                .await
-                                .map(|endpoint| {
-                                    Arc::new(endpoint)
-                                        as Arc<dyn sovra_core::remote_control::RemoteEndpoint>
-                                })
-                                .map_err(|error| error.to_string())
+                    transport: Arc::new(|preserve| {
+                        Box::pin(async move {
+                            sovra_mesh::RemoteMesh::bind_keeping(
+                                [71; 32],
+                                sovra_mesh::Reach::LocalOnly,
+                                preserve.as_ref(),
+                            )
+                            .await
+                            .map(|endpoint| {
+                                Arc::new(endpoint)
+                                    as Arc<dyn sovra_core::remote_control::RemoteEndpoint>
+                            })
+                            .map_err(|error| error.to_string())
                         })
                     }),
                     qr: Arc::new(sovra_whatsapp::qr_matrix),

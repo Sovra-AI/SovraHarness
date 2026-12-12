@@ -188,9 +188,23 @@ does the coding** lists it beside **Claude** (Anthropic), **Codex** (OpenAI),
 
 The quickest way is to type it: `/coding-helper Claude` in chat or in Code's own
 message box chooses Claude for the open project (`/coding-helper` on its own shows
-the choice, and `/coding-helper Sovra` goes back). If that helper is not on this
-computer yet, Sovra adds its plugin and starts its set-up in chat by itself; each
-install step still shows its approval card. By hand, the same steps are:
+the choice, and `/coding-helper Sovra` goes back).
+
+If that helper is not on this computer yet, what happens depends on the helper:
+
+- **Grok and OpenCode install themselves**, so Sovra does it. Typing
+  `/coding-helper OpenCode` starts the maker's own installer straight away; choosing
+  it under **More** shows **Install OpenCode** to press (hover it to see the exact
+  command). **More** says **Installing…** while it works, the helper is ready as soon
+  as it finishes, and if it fails the line says why and the button becomes
+  **Try again**. No chat model is involved, so this works whichever model you use,
+  or none. On Windows these two are set up in chat.
+- **Claude and Codex need Node.js.** When Node.js is on this computer there is
+  nothing to install: Sovra fetches the pinned helper on your first request. Without
+  Node.js, Sovra adds their plugin and starts their set-up in chat by itself; each
+  install step shows its approval card, and it needs a capable chat model.
+
+By hand, the set-up steps are:
 
 1. Open **Plugins → Made by Sovra** and install the one you want.
 2. Press **Set up**. Sovra installs the helper's own program, asking first.
@@ -455,7 +469,21 @@ itself, carrying your words. The first thing it asks is where to save the new pr
 a folder of its own is already suggested, so press **Start here**, type another place,
 or choose a folder, and the helper starts. A project that was already open is only
 used if you press **Keep working on …**. `/goal` with something to do works the same
-way from chat. Type `/code` on its own for an empty start. Click the model name at the bottom left to
+way from chat. Type `/code` on its own for an empty start.
+
+Everyday words work too: "I want to start a new coding project", "let's code",
+"program my Arduino" or "take me to the coding page". Sovra reads the last few messages,
+so "start a new project on it" right after talking about your Raspberry Pi is a project
+for that Pi. If you have discussed more than one Pi, Sovra uses the most recently
+discussed one in the recent conversation. The Start page says which board, and the
+project opens set up for it, at the paired Pi's own address when the chat is about one.
+If the chat named a Pi without showing its paired card, Sovra does not guess by sending
+the project to a different paired Pi; choose the intended board under **More**.
+Talk that only mentions code
+("how do I start a project?") stays in chat. If the chat helper understands you want to
+make software in words Sovra did not catch, its reply has an **Open in Code** button
+that takes the same path. A Pi chat card's **Build a project** does the same, carrying
+whatever you have typed. The rules are in `sovra-core/src/code/entry.rs`. Click the model name at the bottom left to
 change the model you are working with. The chat-based builder (see
 [Build or change something](skills-and-file-knowledge.md#build-or-change-something))
 remains available.

@@ -16,9 +16,74 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
-- **Your phone can reconnect after the computer has been asleep.** When the computer
-  wakes, Sovra now restarts phone access by itself. Your phone stays paired, so you
-  should no longer need to forget it and pair it again.
+### Added
+
+- Install a workspace and its exact-version provider dependencies together, review combined permissions once, and prevent shared dependencies from being removed or silently upgraded.
+- Offer the separate Sovra trading plugin in Plugins, with automatic daily currency data and Yahoo historical imports. The offline chart example now includes a chart-first layout, price marks and a practice account.
+
+### Fixed
+
+- Repair a damaged cached plugin only from freshly verified identical package bytes, without changing its approval or saved data.
+
+- Stage dependency upgrades before update review, commit them together without further downloads, protect other dependents, and keep unrelated damaged plugins from blocking activation.
+
+- Keep popup search controls usable through Development MCP while clipping navigation clicks to their visible pane. Update the template regression for its workspace description.
+
+
+### Added
+
+- Installed plugin workspaces register a directly usable skill on Skills and a stable
+  slash shortcut, keeping chat drafts intact. The plugin template includes a working
+  interactive market example rather than requiring separate setup.
+- Paired native iOS and Android apps can open verified plugin assets locally and use
+  the computer's approved tools and saved data. Phone workspace actions require fresh
+  observations, reject replay and stale saves, and stop when access or plugin approval changes.
+- The offline market example now offers candlesticks, volume, a moving average,
+  timeframe controls, keyboard and touch inspection, a watchlist and saved notes.
+  Its fictional sample prices are clearly labelled.
+
+### Fixed
+
+- Allow an explicitly requested GitHub CI run to execute the complete xtask gate,
+  retaining the separate Linux tests for multicast unavailable on hosted macOS.
+
+- Development and phone UI input stays inside a control's observed parent panes,
+  so enlarged navigation cannot click a different control beneath a clipped button.
+
+
+- Give the revised sample chart and project board new patch versions so earlier
+  installations can receive the WebKit fixes without replacing immutable package versions.
+
+- Newly installed workspaces put approval before the plugin catalogue; cancelling keeps
+  them off. Development inspection keeps the native window drawing and remains usable
+  while a workspace opens. Example controls retain usable heights in WebKit, and
+  browser storage stays behind the shared workspace save mechanism on every host.
+
+- Keep the plugin starter’s interactive example synchronized with the tested bundled workspace.
+
+- Development workspace controls receive the root window’s GPUI bounds for visible-target checks.
+
+- Workspace session allocation uses the current atomic API on the pinned Rust toolchain.
+
+- Opening another workspace asks before discarding the current workspace's unsaved draft.
+
+- A recent unpaired Pi mentioned in chat no longer gets confused with a different paired Pi.
+
+- **Code: Sovra installs a missing helper itself.** Typing `/coding-helper OpenCode`
+  (or `Grok`) when it is not on this computer now runs the maker's own installer
+  straight away; choosing it under **More** shows **Install OpenCode** to press. **More**
+  says **Installing…**, and the helper is ready when it finishes; a failure says why
+  and offers **Try again**. Before, set-up ran through the
+  chat model, and a small local model could not follow it. Claude and Codex, which
+  start through Node.js, are still set up in chat.
+
+## [0.12.1] — 2026-12-12
+
+- **Your phone reconnects after the computer wakes.** A paired phone reaches Sovra
+  again on its own, on the address it already saved, without forgetting it or
+  pairing again. That address can name both the local port and the port the
+  router mapped; Sovra keeps listening on the local port. Stopping phone control
+  still stays stopped.
 
 ## [0.12.0] — 2026-12-11
 
@@ -4459,7 +4524,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.9.0...v0.10.0

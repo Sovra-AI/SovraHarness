@@ -171,6 +171,21 @@ pub fn waiting_request(request: &str, sends: bool) -> String {
     }
 }
 
+/// The board a project carried from chat is for, said on the Start page:
+/// `For your Raspberry Pi 5 at pi@kitchen.local. You can change this under More.`
+pub fn waiting_board(name: &str, address: &str) -> String {
+    let address = address.trim();
+    if address.is_empty() {
+        format!("For your {name}. You can change this under More.")
+    } else {
+        format!("For your {name} at {address}. You can change this under More.")
+    }
+}
+
+/// What the Start page says when chat only asked to begin: the helper waits to be
+/// told what to make.
+pub const WAITING_TO_BEGIN: &str = "Once it is saved, tell the helper what you want to make.";
+
 /// The Start page's title. A request from chat asks where to save its project first.
 pub fn start_title(asking: bool) -> &'static str {
     if asking {

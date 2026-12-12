@@ -11,8 +11,8 @@ the desktop protocol they implement.
 ## Enable and stop access
 
 Open **Skills → Use Sovra from your phone** or use `/remote-control`. The action
-works without a model and opens the pairing card. The computer must be awake and
-running Sovra. Pairing is explicit; remembered clients can reconnect while access
+works without a model and opens the pairing card. The computer must be running
+Sovra. Pairing is explicit; remembered clients can reconnect while access
 is enabled. **Stop phone control** closes access; **Forget** revokes a phone.
 
 Once a phone is paired, the computer stays reachable: access comes back on by
@@ -25,16 +25,17 @@ is nobody to let in. The flag is a JSON `true` in the owner-private
 `remote-control/keep-on.json`, beside the phone list; a missing or damaged file
 means off.
 
-Sleep ends no connection with an error the desktop could react to, and Iroh cannot
-detect a wake on macOS. So when the clocks show that the computer slept (a gap of
-more than 30 s between one-second ticks), the desktop closes its endpoints and
-opens new ones, with a fresh activation generation. Phones stay paired and
-reconnect with **Hello**; a pairing code open at the time is dropped. A stopped
-computer stays stopped. The new endpoint asks for the same IPv4 UDP port, because
-a phone with no relay or address lookup (`SOVRA_REMOTE_REACH=local`, or **Same
-Wi-Fi only**) knows only `ip:port`; if something else has taken it, any free port
-is used and such a phone has to be paired again. The port is not kept across app
-restarts.
+Sleep does not unpair a phone. While the computer is asleep a phone cannot reach
+it. When it wakes, a gap of more than 30 seconds between the one-second checks
+(the monotonic clock stops during sleep on macOS and Linux; both clocks jump on
+Windows) makes phone access listen again, with the same device key and the same
+relay and direct addresses the phone already saved. A phone that is open says
+Hello on that address and continues. It does not need to be forgotten, and it
+does not need **Pair another phone**. Hello also reports the address the computer
+has now, so the next dial can follow a computer that has actually moved.
+**Stop phone control** stays stopped across that gap. A pairing code that was
+open is dropped with the old listener. Setting the clock backwards, or an
+ordinary one-second check, does not restart access.
 
 A change of network while awake can do the same without a sleep. On macOS, joining
 or leaving a VPN left every endpoint off its relay for good: Iroh kept asking the
@@ -182,7 +183,7 @@ are **outcome unknown**, never automatically replayed. After a timeout, reconnec
 or stale revision, inspect again. Read operations may retry. A version mismatch
 offers an update instruction, not silent downgrade.
 
-Enforced protocol limits: 32 KiB request frames, 8 MiB response
+Enforced protocol limits: 256 KiB request frames (UI text retains its 4 KiB limit), 8 MiB response
 frames, 5 MiB PNGs, 1000 observed controls, 4096-byte text, 100 scroll lines,
 16 connections, 8 pending UI calls, 5-second transport deadlines (a reply gets 20 more
 seconds per MiB it carries, so a window snapshot still reaches a phone on a slow relay) and 3-second UI
@@ -400,3 +401,19 @@ external public relays. They exercise relay transport, not mobile operating-syst
 or cellular handover. The reference client API lives in
 [`remote_reference.rs`](../crates/sovra-runtime/src/remote_reference.rs); its stdio
 wrapper is in [`stdio.rs`](../crates/sovra-runtime/src/remote_reference/stdio.rs).
+
+## Paired plugin workspaces
+
+`workspace` shares the connection's `generation`, `session` and monotonic `sequence`
+with `control` and `data`. `request.action` is `open` (`plugin_id`), `inspect`
+(`workspace`), `message` (`workspace`, `revision`, `message`) or `close` (`workspace`).
+Open returns an owned workspace number, verified package, package hash and the host
+bridge. A phone can inspect or message only its own lease. Every message consumes a
+fresh inspection revision and a monotonic browser request ID. Writes never replay
+after an unknown result. Plugin changes and connection revocation cancel the lease.
+
+Workspace messages retain the 64 KiB state limit; the outer frame allows JSON
+escaping. Workspace operations have a 65-second runtime deadline, within the
+67-second worker and 70-second phone reply waits. Other controls keep their short
+request deadlines. Assets remain bounded to 64 files, 512 KiB each and 2 MiB total.
+The final encoded reply is also subject to the 8 MiB transport limit.

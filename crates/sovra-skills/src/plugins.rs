@@ -117,9 +117,18 @@ impl PluginStore for LocalPluginStore {
         entry.verify_package(bytes)?;
         private_directory(&self.directory)?;
         let path = self.directory.join(format!("{}.json", entry.sha256));
-        if path.try_exists().map_err(|error| io_error(&error))? {
-            self.package(entry)?;
-            return Ok(());
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if !metadata.file_type().is_file() => {
+                return Err(SkillError(
+                    "A cached plugin must be a regular file, not a link or directory.".into(),
+                ));
+            }
+            Ok(_) if self.package(entry).is_ok() => return Ok(()),
+            // The replacement was verified against the same SHA above. Repairing
+            // these bytes changes no version, permission, index or saved state.
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(io_error(&error)),
         }
         // Immutable content-addressed files can be shared by installations and
         // retained across updates; only the small index is rewritten.

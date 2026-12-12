@@ -71,6 +71,11 @@ pub enum SkillAction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SkillKind {
     Action(SkillAction),
+    /// An installed package's own interface. Opening never grants permission or
+    /// delegates to a model; the runtime checks the current package approval.
+    Workspace {
+        plugin_id: String,
+    },
     Procedure,
 }
 
@@ -417,6 +422,18 @@ impl Skill {
             return Err(SkillError(
                 "User skills contain procedures; native actions are registered by the app.".into(),
             ));
+        }
+        if let SkillKind::Workspace { plugin_id } = &self.kind
+            && (!crate::plugins::valid_plugin_id(plugin_id)
+                || self.name
+                    != format!(
+                        "{}workspace",
+                        crate::plugins::skill_command_prefix(plugin_id)
+                    )
+                || self.metadata.get(crate::plugins::PLUGIN_METADATA_KEY) != Some(plugin_id)
+                || self.auto_apply)
+        {
+            return Err(SkillError("Workspace skills must belong to their installed plugin and cannot run automatically.".into()));
         }
         if self.aliases.len() > 16 || self.tools.len() > 64 || self.argument_hint.len() > 256 {
             return Err(SkillError(

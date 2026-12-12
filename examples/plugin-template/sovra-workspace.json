@@ -1,0 +1,12 @@
+{
+  "api_version": 3,
+  "title": "Trading workspace",
+  "description": "Explore charts, mark price levels and practise trading with sample money. Your watchlist and notes follow you to your phone.",
+  "entry": "workspace/index.html",
+  "state_version": 1,
+  "assets": {
+    "workspace/index.html": "d93a01150143d19db9eb995b5f38c3eca1bf4b6fcd1aa9dd5bbf1ff44be2fb02",
+    "workspace/app.js": "528b61f56058385fcf096d542637b6d96d667783796ba489610b556e21d71a15",
+    "workspace/styles.css": "33022179e46dd31ab9e0bd65f04338e6ea0bb642f329ddb8ea87e2534de51452"
+  }
+}

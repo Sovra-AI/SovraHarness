@@ -380,6 +380,26 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
         connection: None,
         engine: Some("opencode"),
     },
+    OfficialPlugin {
+        repository: "Sovra-AI/sovra-trading-plugin",
+        title: "Markets and practice trading",
+        summary: "Explore daily currency charts, import stock history and practise with sample money.",
+        does: &[
+            "Loads daily currency rates automatically, with no account or key",
+            "Imports Yahoo stock history from a CSV you are entitled to use",
+            "Keeps your watchlist, notes and practice orders together across paired devices",
+        ],
+        needs: "An internet connection for currency rates. Keep this computer running to use the workspace from a paired phone.",
+        good_to_know: "Includes its currency-data and Yahoo-import helpers automatically. Currency rates are daily reference rates, not live trading quotes. Practice orders never reach a broker.",
+        actions: &[OfficialAction {
+            label: "Open markets",
+            skill: "workspace",
+            prompt: "Open my market charts, watchlist and practice account.",
+        }],
+        boards: &[],
+        connection: None,
+        engine: None,
+    },
 ];
 
 impl OfficialPlugin {

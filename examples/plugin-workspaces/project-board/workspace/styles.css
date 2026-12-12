@@ -5,8 +5,10 @@ main { max-width: 84rem; margin: auto; }
 h1 { font-size: 1.5rem; margin: 0; }
 h2 { font-size: 1.125rem; }
 p { max-width: 55rem; line-height: 1.5; }
+[role="alert"]:empty { display: none; }
 button, input, select, textarea { font: inherit; color: inherit; background: var(--sovra-background, Canvas); border: .0625rem solid var(--sovra-border, GrayText); border-radius: .5rem; padding: .5rem .75rem; }
 button { cursor: pointer; }
+select { appearance: none; padding-inline-end: 2rem; background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%); background-position: calc(100% - 1rem) 50%, calc(100% - .75rem) 50%; background-size: .25rem .25rem; background-repeat: no-repeat; }
 button:hover { background: var(--sovra-muted, ButtonFace); }
 button:disabled { cursor: wait; opacity: .6; }
 :focus-visible { outline: .1875rem solid var(--sovra-primary, Highlight); outline-offset: .1875rem; }
@@ -34,3 +36,19 @@ summary { cursor: pointer; padding-block: .5rem; }
 [role="status"], [role="alert"] { min-height: 1.5rem; overflow-wrap: anywhere; }
 @media (max-width: 52rem) { .layout, .columns { grid-template-columns: minmax(0, 1fr); } .chart { height: 17rem; } }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto; } }
+
+/* Chart controls remain touchable and wrap before the chart is squeezed. */
+button, select, summary { min-height: 2.75rem; }
+.market-layout { grid-template-columns: minmax(0, 4fr) minmax(16rem, 1fr); }
+.market-workspace .chart { height: auto; min-height: 16rem; max-height: 34rem; }
+.chart-tools { margin-block: 1rem; }
+.chart-tools label { padding-block: .5rem; }
+.chart-tools input { width: 1.125rem; height: 1.125rem; vertical-align: middle; }
+.quote-detail { font-size: .8125rem; font-variant-numeric: tabular-nums; min-height: 3rem; }
+.chart-grid { stroke: var(--sovra-border, GrayText); stroke-opacity: .3; }
+.chart-label { fill: var(--sovra-muted-foreground, GrayText); font: 11px system-ui, sans-serif; }
+.chart-crosshair { stroke: var(--sovra-muted-foreground, GrayText); stroke-dasharray: 4 4; opacity: .65; }
+.chart-hint { font-size: .8125rem; }
+.table-scroll { width: 100%; overflow-x: auto; }
+.market-workspace aside h2 { margin-top: 0; }
+@media (max-width: 60rem) { .market-layout { grid-template-columns: minmax(0, 1fr); } }
