@@ -484,6 +484,7 @@ fn github_add_check_and_update_controls_fit_supported_sizes(cx: &mut TestAppCont
                             "A much longer skill title that has to wrap on a narrow window".into(),
                         ],
                         changed: vec!["letters".into()],
+                        dependencies_changed: true,
                         ..Default::default()
                     },
                 }))
@@ -494,6 +495,13 @@ fn github_add_check_and_update_controls_fit_supported_sizes(cx: &mut TestAppCont
             cx.update_window(window.into(), |_, window, cx| {
                 // The review can be taller than a small window; its button must still be reachable
                 // and nothing in it may overflow sideways.
+                window.render_frame(cx);
+                let note = window
+                    .find("plugin-update-dependencies")
+                    .label()
+                    .unwrap_or_default()
+                    .to_owned();
+                assert!(note.contains("Its required plugins have changed"), "{note}");
                 reveal(window, "plugin-apply-update", cx);
                 window.click("plugin-apply-update", cx);
             })
@@ -897,10 +905,26 @@ fn a_code_plugin_turns_on_only_after_its_access_is_shown_and_allowed(cx: &mut Te
         .unwrap();
         assert!(commands.try_recv().is_err(), "Allow waits for the details");
 
+        let mut detailed = package.clone();
+        detailed.dependencies = Some(sovra_core::plugins::DependencyManifest {
+            schema_version: 1,
+            version: "1.0.0".into(),
+            dependencies: vec![sovra_core::plugins::PluginDependency {
+                name: "dates".into(),
+                repository: sovra_core::plugins::GitHubRepository {
+                    owner: "Sovra-AI".into(),
+                    name: "sovra-dates".into(),
+                },
+                version: "1.2.3".into(),
+                commit: "0123456789abcdef0123456789abcdef01234567".into(),
+                network: Vec::new(),
+                tools: vec!["count_days".into()],
+            }],
+        });
         events
             .send_blocking(Event::Plugins(PluginEvent::Details {
                 id: plugin.entry.id.clone(),
-                package: package.clone(),
+                package: detailed,
             }))
             .unwrap();
         settle(cx);
@@ -917,6 +941,17 @@ fn a_code_plugin_turns_on_only_after_its_access_is_shown_and_allowed(cx: &mut Te
                 question.contains("Count the days between two dates"),
                 "{question}"
             );
+            assert!(
+                question.contains("Includes required plugin: sovra-dates 1.2.3"),
+                "{question}"
+            );
+            let included = window
+                .find(("plugin-required-plugin", 0usize))
+                .label()
+                .unwrap_or_default()
+                .to_owned();
+            assert!(included.contains("Included automatically"), "{included}");
+            assert!(included.contains("sovra-dates 1.2.3"), "{included}");
             reveal(window, ("plugin-code-allow", 0usize), cx);
             window.click(("plugin-code-allow", 0usize), cx);
         })
