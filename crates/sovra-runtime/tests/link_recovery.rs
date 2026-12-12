@@ -15,7 +15,7 @@ use sovra_core::connections::{
 use sovra_core::{AgentConfig, Command, Event, Timestamp};
 use sovra_runtime::{Client, MessagingChannels, RuntimeServices};
 
-const TOKEN: &str = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw5";
+const TOKEN: &str = "1:notarealtelegrambottokenexample";
 
 #[derive(Default)]
 struct Session {
