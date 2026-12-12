@@ -620,9 +620,10 @@ impl Actor {
             tracing::warn!("sign-in records not saved: the saved ones were never read");
             return false;
         }
-        if let Some(store) = &self.store
-            && let Err(error) = store.save_auth(&self.records).await
-        {
+        let Some(store) = &self.store else {
+            return false;
+        };
+        if let Err(error) = store.save_auth(&self.records).await {
             tracing::warn!(%error, "failed to persist sign-in records");
             return false;
         }
@@ -702,6 +703,41 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn missing_storage_refuses_account_creation_but_allows_a_guest_visit() {
+        let (output, events) = async_channel::unbounded();
+        let mut runtime =
+            AuthRuntime::start(None, None, None, output, &tokio::runtime::Handle::current());
+        runtime.attach_store(None);
+        runtime.handle(AuthCommand::CreateAccount {
+            full_name: "Sam".into(),
+            email: String::new(),
+            password: String::new(),
+        });
+        loop {
+            match events.recv().await.expect("event") {
+                Event::Auth(AuthEvent::SignedIn { .. }) => {
+                    panic!("an unsaved account must not succeed")
+                }
+                Event::Auth(AuthEvent::Failed { message, .. }) => {
+                    assert!(message.contains("could not be saved"));
+                    break;
+                }
+                _ => {}
+            }
+        }
+        runtime.handle(AuthCommand::ContinueAsGuest);
+        loop {
+            if let Event::Auth(AuthEvent::SignedIn { session, .. }) =
+                events.recv().await.expect("event")
+            {
+                assert!(session.is_guest());
+                break;
+            }
+        }
+        runtime.stop().await;
+    }
+
+    #[tokio::test]
     async fn a_local_sign_in_choice_invalidates_the_previous_browser_answer() {
         let (events_tx, events) = async_channel::unbounded();
         let mut runtime = AuthRuntime::start(
@@ -712,11 +748,7 @@ mod tests {
             &tokio::runtime::Handle::current(),
         );
         runtime.attach_store(None);
-        runtime.handle(AuthCommand::CreateAccount {
-            full_name: "Local Sam".into(),
-            email: String::new(),
-            password: String::new(),
-        });
+        runtime.handle(AuthCommand::ContinueAsGuest);
         runtime
             .inbox
             .try_send(Input::GoogleOutcome {
@@ -733,7 +765,7 @@ mod tests {
             if let Event::Auth(AuthEvent::Loaded { session, .. }) =
                 events.recv().await.expect("event")
             {
-                assert_eq!(session.expect("local session").full_name, "Local Sam");
+                assert!(session.expect("local session").is_guest());
                 break;
             }
         }
@@ -777,14 +809,16 @@ mod tests {
                 _ => {}
             }
         }
-        // The current attempt's answer still works.
+        // The current answer is processed, but this fixture has no persistent store.
         runtime.inbox.try_send(answer(1)).expect("queued");
         loop {
-            if let Event::Auth(AuthEvent::SignedIn { session, .. }) =
-                events.recv().await.expect("event")
-            {
-                assert_eq!(session.email, "sam@example.com");
-                break;
+            match events.recv().await.expect("event") {
+                Event::Auth(AuthEvent::SignedIn { .. }) => panic!("no persistent store"),
+                Event::Auth(AuthEvent::Failed { message, .. }) => {
+                    assert!(message.contains("could not be saved"));
+                    break;
+                }
+                _ => {}
             }
         }
     }

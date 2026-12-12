@@ -30,7 +30,8 @@ desktop, not isolated by the login form.
 
 The review follows creation, password verification, saved-profile selection,
 restart, sign-out, unreadable storage, failed writes and later storage recovery.
-Account creation must report failure when it cannot save. Guest access can work
+Account creation must report failure when it cannot save, including when the local
+store could not open at all. Guest access can work
 for the current run without replacing unreadable saved accounts. Recovering the
 store must preserve a guest or signed-out choice instead of reviving an older
 identity. The login form clears its password after sign-in and sign-out.
