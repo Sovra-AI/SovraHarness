@@ -300,6 +300,15 @@ fn plugins_reopen_offline_and_keep_index_and_content_separate() {
     assert_eq!(reopened.package(&entry).unwrap().id, entry.id);
     fs::write(directory.join(format!("{}.json", entry.sha256)), b"corrupt").unwrap();
     assert!(reopened.package(&entry).is_err());
+    reopened
+        .cache(&entry, PLUGIN)
+        .expect("verified identical bytes repair a damaged cache");
+    assert_eq!(reopened.package(&entry).unwrap().id, entry.id);
+    assert_eq!(
+        reopened.load().unwrap(),
+        changed,
+        "repair does not change approval or the index"
+    );
     assert!(
         reopened.load().is_ok(),
         "a damaged package must not hide the controls needed to disable it"

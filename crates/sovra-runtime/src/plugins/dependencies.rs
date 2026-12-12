@@ -274,7 +274,7 @@ pub(super) fn check_replacements(
                 .find(|download| download.entry.id == dependency.repository.plugin_id())
             {
                 dependency.check_package(&download.entry.verify_package(&download.bytes)?, download.github.as_ref().map_or("", |pin| pin.commit.as_str()))
-                    .map_err(|_| SkillError(format!("{} still needs a different version of {}. Update those plugins together before trying again. Nothing was changed.", parent.entry.title, dependency.repository.name)))?;
+                    .map_err(|_| SkillError(format!("{} still needs a different version of {}. Remove the dependent workspace before updating, then reinstall it at a compatible version. Saved workspace data is kept. Nothing was changed.", parent.entry.title, dependency.repository.name)))?;
             }
         }
     }
