@@ -59,6 +59,10 @@ pub fn workspace_data_file(plugin_id: &str, state_version: u32) -> Result<String
     ))
 }
 
+/// The host bridge is shared by desktop and paired native phones.
+pub const WORKSPACE_BRIDGE: &str = include_str!("workspace/bridge.js");
+pub const WORKSPACE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox allow-scripts; webrtc 'block'";
+
 pub const WORKSPACE_API_VERSION: u32 = 3;
 pub const WORKSPACE_MANIFEST_PATH: &str = "sovra-workspace.json";
 pub const MAX_WORKSPACE_ASSETS: usize = 64;
@@ -366,9 +370,11 @@ impl WorkspaceRequest {
             WorkspaceAction::SaveState { value, .. } => check_workspace_state(value)?,
             WorkspaceAction::CallTool { name, arguments } => {
                 if name.is_empty()
-                    || name.len() > 48
+                    || name.len() > 69
                     || !name.bytes().all(|byte| {
-                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
+                        byte.is_ascii_lowercase()
+                            || byte.is_ascii_digit()
+                            || matches!(byte, b'_' | b'.' | b'-')
                     })
                     || !arguments.is_object()
                     || serde_json::to_vec(arguments).map_or(true, |bytes| bytes.len() > 16 * 1024)

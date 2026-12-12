@@ -16,6 +16,129 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+### Documentation
+
+- Refresh training choices, recovery and privacy guidance; align setup, data,
+  network, phone and contributor guides, and distinguish historical audits
+  from current behavior.
+
+## [0.13.0] — 2026-12-12
+
+### Added
+
+- Document Sovra’s security controls, trust boundaries, limitations and improvement priorities in a source-backed assessment.
+
+- Install a workspace and its exact-version provider dependencies together, review combined permissions once, and prevent shared dependencies from being removed or silently upgraded.
+- Offer the separate Sovra trading plugin in Plugins, with automatic daily currency data and Yahoo historical imports. The offline chart example now includes a chart-first layout, price marks and a practice account.
+
+### Fixed
+
+- Give an open sandbox its friendly workspace title and a compact Save a copy action; explain the shared desktop and phone sandbox journey in the README.
+
+- Verify that unrelated damaged packages cannot block installation or approval of a workspace's required plugins, and keep its introductory guidance concise.
+
+- Repair a damaged cached plugin only from freshly verified identical package bytes, without changing its approval or saved data.
+
+- Stage dependency upgrades before update review, commit them together without further downloads, protect other dependents, and keep unrelated damaged plugins from blocking activation.
+
+- Keep popup search controls usable through Development MCP while clipping navigation clicks to their visible pane. Update the template regression for its workspace description.
+
+
+### Added
+
+- Installed plugin workspaces register a directly usable skill on Skills and a stable
+  slash shortcut, keeping chat drafts intact. The plugin template includes a working
+  interactive market example rather than requiring separate setup.
+- Paired native iOS and Android apps can open verified plugin assets locally and use
+  the computer's approved tools and saved data. Phone workspace actions require fresh
+  observations, reject replay and stale saves, and stop when access or plugin approval changes.
+- The offline market example now offers candlesticks, volume, a moving average,
+  timeframe controls, keyboard and touch inspection, a watchlist and saved notes.
+  Its fictional sample prices are clearly labelled.
+
+### Fixed
+
+- Allow an explicitly requested GitHub CI run to execute the complete xtask gate,
+  retaining the separate Linux tests for multicast unavailable on hosted macOS.
+
+- Development and phone UI input stays inside a control's observed parent panes,
+  so enlarged navigation cannot click a different control beneath a clipped button.
+
+
+- Give the revised sample chart and project board new patch versions so earlier
+  installations can receive the WebKit fixes without replacing immutable package versions.
+
+- Newly installed workspaces put approval before the plugin catalogue; cancelling keeps
+  them off. Development inspection keeps the native window drawing and remains usable
+  while a workspace opens. Example controls retain usable heights in WebKit, and
+  browser storage stays behind the shared workspace save mechanism on every host.
+
+- Keep the plugin starter’s interactive example synchronized with the tested bundled workspace.
+
+- Development workspace controls receive the root window’s GPUI bounds for visible-target checks.
+
+- Workspace session allocation uses the current atomic API on the pinned Rust toolchain.
+
+- Opening another workspace asks before discarding the current workspace's unsaved draft.
+
+- A recent unpaired Pi mentioned in chat no longer gets confused with a different paired Pi.
+
+- **Code: Sovra installs a missing helper itself.** Typing `/coding-helper OpenCode`
+  (or `Grok`) when it is not on this computer now runs the maker's own installer
+  straight away; choosing it under **More** shows **Install OpenCode** to press. **More**
+  says **Installing…**, and the helper is ready when it finishes; a failure says why
+  and offers **Try again**. Before, set-up ran through the
+  chat model, and a small local model could not follow it. Claude and Codex, which
+  start through Node.js, are still set up in chat.
+
+- **Helper installation keeps working even when an installer is very chatty.** Sovra
+  limits how much installer output it keeps in memory while still showing the final
+  useful error if installation fails.
+
+- **Starting a coding project from chat understands everyday words and the
+  conversation.** "I want to start a new coding project", "let's code", "program my
+  Arduino" and "take me to the coding page" now open Code. So does "start a new project
+  on it" just after the chat talked about your Raspberry Pi; before, that stayed in
+  chat. Code still asks where to save first, and the new project is set up for that
+  board: the most recently discussed Pi in the recent conversation, or your only
+  paired one when the conversation hasn't identified a different Pi, with its real
+  address. If a Pi was named but not paired in the chat, Sovra doesn't guess another
+  paired device.
+  Talk that only mentions code ("I used a Mac to build them both", "how do I start a
+  project?") stays in chat. When the chat helper understands you want to make software
+  in words Sovra didn't catch, its reply gets an **Open in Code** button. `/code` words
+  and the Pi card's **Build a project** button take the same path; the button used to
+  write code in chat instead. These paths use the same recent-board rules and never
+  guess a different paired Pi when the chat names an unpaired one.
+
+- **Your phone can reconnect after the computer changes network.** Switching a VPN on or
+  off, or moving to another Wi-Fi, could leave Sovra unreachable from a phone away from
+  home until Sovra was restarted, and the phone looked as if it had to be forgotten and
+  paired again. Sovra now notices that it has lost its way to phones and restarts phone
+  access by itself. Your phone stays paired.
+
+## [0.12.1] — 2026-12-12
+
+- **Your phone reconnects after the computer wakes.** A paired phone reaches Sovra
+  again on its own, on the address it already saved, without forgetting it or
+  pairing again. That address can name both the local port and the port the
+  router mapped; Sovra keeps listening on the local port. Stopping phone control
+  still stays stopped.
+
+## [0.12.0] — 2026-12-11
+
+- **Find files by meaning without setting up a service.** Connected folders use Sovra's built-in local search helper in chat and Knowledge. Existing service choices remain, preparation progress stays visible, and duplicate copies no longer crowd out other results.
+- **A simpler Knowledge page.** Start with search or Add folders, read short source excerpts, and open connections, maps and analysis when you need them.
+- Local meaning search uses the document wording so added filename and section labels do not hide a short CV match; word search keeps that source context.
+- Folder-index upgrades safely repeat the new search-choice migration while preserving existing source citations.
+
+- **Read every conversation message aloud.** Code prompts and replies now show a
+  small play icon beside the message; long replies show one at each end so it
+  stays easy to find. Choosing it opens Voice setup on first use
+  or reads that message locally when Voice is ready. Code replies get the play
+  icon when they finish writing; older replies keep their icon while the next
+  reply is being written. Playback controls stay compact.
+
 - **Map tests no longer print place coordinates.** They still check both positions
   and that the returned places have different locations.
 
@@ -4441,7 +4564,10 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.12.1...v0.13.0
+[0.12.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.12.0...v0.12.1
+[0.12.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.8.0...v0.9.0

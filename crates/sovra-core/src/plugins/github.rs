@@ -69,6 +69,20 @@ pub struct GitHubPin {
 }
 
 impl GitHubRepository {
+    /// An optional immutable revision supports reviewing a plugin before its PR
+    /// is merged. Moving branch names are deliberately not accepted here.
+    pub fn parse_install(input: &str) -> Result<(Self, Option<String>), SkillError> {
+        if let Some((address, commit)) = input.trim().rsplit_once("/tree/") {
+            if !valid_commit(commit) {
+                return Err(error(
+                    "Use a full 40-character commit after /tree/, or the repository's main address.",
+                ));
+            }
+            return Ok((Self::parse(address)?, Some(commit.into())));
+        }
+        Self::parse(input).map(|repository| (repository, None))
+    }
+
     /// Accepts `https://github.com/owner/name`, `github.com/owner/name(.git)` or `owner/name`.
     pub fn parse(input: &str) -> Result<Self, SkillError> {
         let mut text = input.trim();
@@ -274,6 +288,7 @@ pub fn plan_repository(tree_json: &[u8]) -> Result<RepositoryPlan, SkillError> {
             || path == ".claude-plugin/plugin.json"
             || path == CODE_MANIFEST_PATH
             || path == WORKSPACE_MANIFEST_PATH
+            || path == super::DEPENDENCIES_MANIFEST_PATH
         {
             plan.manifests.push(path);
             continue;
@@ -503,7 +518,12 @@ impl RepositorySnapshot {
         let mut code = None;
         let mut code_description = None;
         let mut workspace = None;
+        let mut dependencies = None;
         for (path, bytes) in &self.manifests {
+            if path == super::DEPENDENCIES_MANIFEST_PATH {
+                dependencies = Some(super::DependencyManifest::parse(bytes)?);
+                continue;
+            }
             if path == WORKSPACE_MANIFEST_PATH {
                 let manifest = WorkspaceManifest::parse(bytes)?;
                 workspace = Some(manifest.with_assets(self.workspace_assets.clone())?);
@@ -590,7 +610,11 @@ impl RepositorySnapshot {
                 1
             },
             id: self.repository.plugin_id(),
-            version: GITHUB_PLUGIN_VERSION.into(),
+            version: dependencies.as_ref().map_or_else(
+                || GITHUB_PLUGIN_VERSION.into(),
+                |manifest| manifest.version.clone(),
+            ),
+            dependencies,
             title: clean_text(
                 &format!("{}/{}", self.repository.owner, self.repository.name),
                 120,
@@ -798,6 +822,7 @@ pub struct PluginChanges {
     /// What changes in the plugin's code, its tools and the addresses it may contact.
     pub code: CodeChanges,
     pub workspace: super::WorkspaceChanges,
+    pub dependencies_changed: bool,
 }
 
 /// Explains an empty result, naming the skills that were found but could not be used.
@@ -843,6 +868,7 @@ impl PluginChanges {
                     .push(format!("{}: {}", service.name, service.address));
             }
         }
+        changes.dependencies_changed = old.dependencies != new.dependencies;
         changes.code = CodeChanges::between(old.code.as_ref(), new.code.as_ref());
         changes.workspace = match (&old.workspace, &new.workspace) {
             (None, Some(_)) => super::WorkspaceChanges::Added,
@@ -858,7 +884,8 @@ impl PluginChanges {
     /// New executable interfaces and new data namespaces need an exact-package
     /// review, just like new network access in a code plugin.
     pub fn needs_approval(&self) -> bool {
-        self.code.needs_approval()
+        self.dependencies_changed
+            || self.code.needs_approval()
             || matches!(
                 self.workspace,
                 super::WorkspaceChanges::Added
@@ -869,7 +896,8 @@ impl PluginChanges {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.added.is_empty()
+        !self.dependencies_changed
+            && self.added.is_empty()
             && self.removed.is_empty()
             && self.changed.is_empty()
             && self.connections_added.is_empty()
@@ -885,6 +913,15 @@ pub fn check_replacement(
     installed: &InstalledPlugin,
     candidate: &InstalledPlugin,
 ) -> Result<(), SkillError> {
+    if let Some(example) = super::WorkspaceExample::for_url(&installed.entry.package_url)
+        && super::WorkspaceExample::for_url(&candidate.entry.package_url) == Some(example)
+        && installed.catalog_url == installed.entry.package_url
+        && candidate.catalog_url == candidate.entry.package_url
+        && installed.github.is_none()
+        && candidate.github.is_none()
+    {
+        return check_update(installed, &candidate.entry, &installed.catalog_url);
+    }
     match (&installed.github, &candidate.github) {
         (None, None) => check_update(installed, &candidate.entry, &candidate.catalog_url),
         (Some(old), Some(new)) => {

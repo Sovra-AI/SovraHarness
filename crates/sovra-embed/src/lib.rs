@@ -292,4 +292,25 @@ mod parity {
             assert!(score > floor, "{query:?} vs {fact:?}: {score}");
         }
     }
+    #[test]
+    fn cv_query_finds_a_resume_without_admitting_a_technical_audit() {
+        use sovra_core::file_index::semantic::FolderSearchHelper;
+        let embedder = bundled();
+        let helper = FolderSearchHelper::BuiltIn {
+            model: MODEL_ID.into(),
+        };
+        let query = embedder.embed_text("my CV");
+        let resume = embedder.embed_text("Professional resume. Employment history: software engineer and technical director. Education: Bachelor of Computer Science. Skills, qualifications and career experience.");
+        let audit = embedder.embed_text("Certificate of independent technical audit. The Jito analytical software processes financial transactions and produces quantitative reports.");
+        let matched = cosine(&query, &resume);
+        let unrelated = cosine(&query, &audit);
+        assert!(
+            helper.admits(matched, matched),
+            "CV/resume score: {matched}"
+        );
+        assert!(
+            !helper.admits(unrelated, matched),
+            "CV/audit: {unrelated}; CV/resume: {matched}"
+        );
+    }
 }

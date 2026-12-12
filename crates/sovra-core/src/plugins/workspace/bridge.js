@@ -2,7 +2,7 @@
   "use strict";
   // Every frame gets these restrictions before publisher scripts. The response
   // policy also denies frames, workers, remote resources and ordinary networking.
-  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "Worker", "SharedWorker"]) {
+  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "Worker", "SharedWorker", "indexedDB", "webkitIndexedDB", "localStorage", "sessionStorage", "caches", "openDatabase"]) {
     Object.defineProperty(window, name, { value: undefined, configurable: false, writable: false });
   }
   const post = window.ipc.postMessage.bind(window.ipc);
@@ -44,6 +44,7 @@
     if (!reply || reply.version !== 1) return;
     const entry = pending.get(reply.request_id);
     if (!entry) return;
+    if (reply.fatal === true) uncertain = true;
     pending.delete(reply.request_id);
     clearTimeout(entry.timer);
     if (reply.status === "ok") entry.resolve(reply.value);

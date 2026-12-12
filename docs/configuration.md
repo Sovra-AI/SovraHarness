@@ -60,8 +60,9 @@ accounts, memory or connections.
 | `connected-services/services.json` | Saved MCP service catalog |
 | `schedules.json` | Scheduled prompts, timed sends and run history |
 | `groups/` | Group records and shared state; `groups/network.json` holds this computer's own relay, if one was chosen |
-| `training/` | Training runs (`run-<id>.train`, which include the chosen text, with chart notes beside them), a pointer to the latest run, `models/` holding every model trained here or received from the group, and `outlets.json` with the storage bucket and Ollama choices (never the bucket's secret key, which is in the credential store as `training-bucket-secret`). Sovra never deletes these. See [Training: where files live](training.md#where-files-live). |
-| `remote-control/phones.json` | Remembered phone public keys and names; access still starts off. An owner lock prevents concurrent writers. |
+| `training/` | Training runs (`run-<id>.train`, which include the chosen text, with chart notes beside them), a pointer to the latest run, `models/` holding every model trained here or received from the group, and `outlets.json` with the storage bucket and Ollama choices (never the bucket's secret key, which is in the credential store as `training-bucket-secret`). The `knowledge-set/` folder holds prepared marked text; `tune/` holds downloaded chat models, taught models and unfinished teaching text/checkpoints. Some temporary and explicitly removed files are deleted. See [Training: where files live](training.md#where-files-live). |
+| `remote-control/phones.json` | Remembered phone public keys and names. An owner lock prevents concurrent writers. Access resumes at launch after pairing unless you stopped phone control; see `keep-on.json` below. |
+| `remote-control/keep-on.json` | Whether paired-phone access should return at launch. **Stop phone control** persists the off choice. See [Phone access](remote-control.md#enable-and-stop-access). |
 | `remote-control-reference/desktop.json` | Public desktop routing hints for the optional `--remote-control-client` developer client. Its separate phone identity is in the credential store. |
 | `terminal/settings.json` | Terminal preferences |
 | `development-control/` | Local development-control state and endpoint descriptor |

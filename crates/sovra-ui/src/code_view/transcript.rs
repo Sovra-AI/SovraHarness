@@ -42,6 +42,36 @@ fn call_icon(call: &CodeCall) -> IconName {
 }
 
 impl CodeView {
+    fn message_play_button(
+        &self,
+        index: usize,
+        text: &str,
+        placement: &'static str,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let shell = self.shell.clone();
+        let words = text.to_owned();
+        design::button((placement, index), "", cx)
+            .ghost()
+            .xsmall()
+            .icon(IconName::Play)
+            .tooltip("Read aloud")
+            .accessibility_label("Read this message aloud")
+            .on_click(cx.listener(move |_, _, window, cx| {
+                let shell = shell.clone();
+                let words = words.clone();
+                // Shell refreshes the active Code view. Wait until this click has
+                // released that view before asking Shell to start playback.
+                window.defer(cx, move |_, cx| {
+                    if let Some(shell) = shell.upgrade() {
+                        shell.update(cx, |shell, cx| {
+                            shell.read_aloud(format!("code-message-{index}"), words, cx);
+                        });
+                    }
+                });
+            }))
+    }
+
     pub(super) fn transcript(
         &self,
         session_id: &str,
@@ -80,6 +110,7 @@ impl CodeView {
                     .justify_end()
                     .items_center()
                     .gap(t.space.compact)
+                    .child(self.message_play_button(index, text, "code-play-message", cx))
                     // Every request can be gone back to, as OpenCode reverts a message.
                     .children((!running && starts.contains(&(removed + index))).then(|| {
                         let (session_id, entry) = (session_id.to_owned(), removed + index);
@@ -137,6 +168,9 @@ impl CodeView {
                     .into_any_element(),
                 CodeEntry::Reply { text, thinking } => {
                     let mut reply = v_flex().w_full().min_w_0().gap(t.space.small);
+                    // Only the last reply can still receive streamed text. Earlier
+                    // replies stay readable while the next part of a turn runs.
+                    let reply_finished = !running || index + 1 < entries.len();
                     if self.show_thinking && !thinking.trim().is_empty() {
                         reply = reply.child(
                             div()
@@ -152,6 +186,14 @@ impl CodeView {
                         );
                     }
                     if !text.trim().is_empty() {
+                        if reply_finished {
+                            reply = reply.child(self.message_play_button(
+                                index,
+                                text,
+                                "code-play-message",
+                                cx,
+                            ));
+                        }
                         reply = reply.child(
                             div()
                                 .id(("code-reply-text", index))
@@ -195,6 +237,14 @@ impl CodeView {
                                     }
                                 })),
                         );
+                        if reply_finished && text.len() >= 800 {
+                            reply = reply.child(self.message_play_button(
+                                index,
+                                text,
+                                "code-play-message-end",
+                                cx,
+                            ));
+                        }
                     }
                     reply.into_any_element()
                 }

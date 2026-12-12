@@ -51,6 +51,43 @@ pub struct CodeEngine {
     /// key has no credit, Sovra starts the engine without it so the person's plan
     /// sign-in is used instead.
     pub key_variable: Option<&'static str>,
+    /// The maker's own one-line installer for macOS and Linux, when the engine is a
+    /// single program that installs itself into the person's home folder. Sovra runs
+    /// it when the person presses **Install**, so setting up never depends on how
+    /// capable the chat model is. `None` for an engine that needs something else
+    /// first (Node.js); its plugin's set-up skill covers that.
+    pub installer: Option<&'static str>,
+}
+
+impl CodeEngine {
+    /// What to say when a request is sent and this engine's program is not there:
+    /// the one thing to press, which differs by whether Sovra can install it.
+    pub fn missing_words(&self, windows: bool) -> String {
+        if self.installer_for(windows).is_some() {
+            format!(
+                "{0} isn't on this computer yet. Open More and press Install {0}.",
+                self.name
+            )
+        } else {
+            format!(
+                "{0} isn't on this computer yet. Open Plugins, choose {0}, and press Set up {0}.",
+                self.name
+            )
+        }
+    }
+
+    /// The installer Sovra can run on this kind of computer, if any.
+    pub fn installer_for(&self, windows: bool) -> Option<&'static str> {
+        self.installer.filter(|_| !windows)
+    }
+}
+
+/// Where installing an engine stands. Absent means nothing is being installed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EngineInstall {
+    Installing,
+    /// It did not work; the installer's last words, safe to show.
+    Failed(String),
 }
 
 /// The name of the helper built into Sovra, wherever a helper is named.
@@ -84,6 +121,7 @@ pub const ENGINES: &[CodeEngine] = &[
         ask_first_command: None,
         environment: &[],
         key_variable: Some("ANTHROPIC_API_KEY"),
+        installer: None,
     },
     CodeEngine {
         id: "codex",
@@ -107,6 +145,7 @@ pub const ENGINES: &[CodeEngine] = &[
         ask_first_command: None,
         environment: &[],
         key_variable: Some("OPENAI_API_KEY"),
+        installer: None,
     },
     CodeEngine {
         id: "grok",
@@ -126,6 +165,7 @@ pub const ENGINES: &[CodeEngine] = &[
         ask_first_command: Some("/always-approve off"),
         environment: &[],
         key_variable: Some("XAI_API_KEY"),
+        installer: Some("curl -fsSL https://x.ai/cli/unified/install.sh | bash"),
     },
     CodeEngine {
         id: "opencode",
@@ -147,6 +187,10 @@ pub const ENGINES: &[CodeEngine] = &[
             r#"{"permission":{"edit":"ask","bash":"ask"}}"#,
         )],
         key_variable: None,
+        // OpenCode 2's own installer, pinned like the adapters above to the version
+        // Sovra was tried with. The older address installs OpenCode 1, which cannot
+        // open the data of an OpenCode 2 that was on the computer before.
+        installer: Some("curl -fsSL https://opencode.ai/v2/install | bash -s -- --version 2.4.3"),
     },
 ];
 
@@ -162,6 +206,46 @@ pub fn is_credit_failure(message: &str) -> bool {
     ]
     .iter()
     .any(|words| message.contains(words))
+}
+
+/// The most of an installer's output kept to explain a failure.
+pub const MAX_INSTALL_WORDS: usize = 300;
+
+/// Why an installer failed, from what it printed: the line where it says "error",
+/// or else the last thing it said, without terminal colour codes.
+pub fn install_failure_words(printed: &str) -> Option<String> {
+    let plain = without_colour_codes(printed);
+    let mut lines = plain.lines().map(str::trim).filter(|line| !line.is_empty());
+    let all: Vec<&str> = lines.by_ref().collect();
+    let line = all
+        .iter()
+        .find(|line| line.to_ascii_lowercase().contains("error"))
+        .or(all.last())?;
+    Some(
+        line.chars()
+            .filter(|c| !c.is_control())
+            .take(MAX_INSTALL_WORDS)
+            .collect(),
+    )
+}
+
+/// Drops terminal colour and cursor sequences (`ESC [ … letter`).
+fn without_colour_codes(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' && chars.peek() == Some(&'[') {
+            chars.next();
+            for code in chars.by_ref() {
+                if code.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            plain.push(c);
+        }
+    }
+    plain
 }
 
 /// Folders under the person's home folder where these helpers install themselves.
@@ -411,6 +495,57 @@ mod tests {
         ));
         assert!(!is_credit_failure("Authentication required"));
         assert!(!is_credit_failure("The model is overloaded"));
+    }
+
+    #[test]
+    fn a_failed_installer_is_explained_by_its_error_line_without_colour_codes() {
+        let printed = "\u{1b}[0;31mError: OpenCode 9 can't be installed this way.\u{1b}[0m\n\u{1b}[0;2mDocs: https://example.test/docs\u{1b}[0m\n";
+        assert_eq!(
+            install_failure_words(printed).as_deref(),
+            Some("Error: OpenCode 9 can't be installed this way.")
+        );
+        assert_eq!(
+            install_failure_words("downloading\n\ncurl: (6) Could not resolve host\n").as_deref(),
+            Some("curl: (6) Could not resolve host")
+        );
+        assert_eq!(install_failure_words(" \n"), None);
+        let long = "x".repeat(2 * MAX_INSTALL_WORDS);
+        assert_eq!(
+            install_failure_words(&long).map(|words| words.chars().count()),
+            Some(MAX_INSTALL_WORDS)
+        );
+    }
+
+    #[test]
+    fn only_self_installing_helpers_have_an_installer_and_never_on_windows() {
+        for engine in ENGINES {
+            assert_eq!(engine.installer_for(true), None, "{}", engine.id);
+            if let Some(command) = engine.installer {
+                assert!(
+                    command.starts_with("curl -fsSL https://") && command.contains(" | bash"),
+                    "{} installs from its maker's own address",
+                    engine.id
+                );
+                // It lands where Sovra looks without a restart.
+                assert_eq!(engine.launches.len(), 1, "{}", engine.id);
+            }
+        }
+        assert!(engine("grok").is_some_and(|engine| engine.installer.is_some()));
+        assert_eq!(
+            engine("opencode").map(|engine| engine.missing_words(false)),
+            Some(
+                "OpenCode isn't on this computer yet. Open More and press Install OpenCode."
+                    .to_owned()
+            )
+        );
+        assert!(
+            engine("claude")
+                .is_some_and(|engine| engine.missing_words(false).contains("press Set up Claude"))
+        );
+        assert!(engine("opencode").is_some_and(|engine| engine.installer.is_some()));
+        // These start through Node.js, which one line cannot promise.
+        assert!(engine("claude").is_some_and(|engine| engine.installer.is_none()));
+        assert!(engine("codex").is_some_and(|engine| engine.installer.is_none()));
     }
 
     #[test]

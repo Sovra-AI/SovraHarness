@@ -606,6 +606,7 @@ async fn serve(
         events.clone(),
         &handle,
         models.as_ref().map(|m| m.repository.clone()),
+        search_helper.clone(),
     );
     let file_jobs = files
         .as_ref()
@@ -743,6 +744,7 @@ async fn serve(
         knowledge_analysis::Sources {
             groups: groups.knowledge.clone(),
             media: files.clone(),
+            indexed: file_index.reader.clone(),
             files: index,
             memory: memory.clone(),
             control: memory_control.clone(),
@@ -823,6 +825,7 @@ async fn serve(
             notifications: Some(notifications.reader()),
             updates: Some(updates.reader()),
             open_chat: Arc::clone(&open_chat),
+            workspaces: Some(skills.workspaces.host.clone()),
         },
     );
     while let Ok(command) = commands.recv().await {

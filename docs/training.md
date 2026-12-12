@@ -1,25 +1,29 @@
-# Train your own small AI, privately, with your group
+# Train a model from your own text
 
-Sovra can teach a small AI model from text you choose. It runs inside the Sovra
-app on your own computer, the computers in your [group](groups.md) can join in,
-and every computer in the group receives the finished model. There is no cloud
-service, no Python and no separate training program: the training engine is
-part of the one Sovra executable on macOS, Windows and Linux. No chat provider
-or API key is needed.
+Training teaches a model from text you choose, inside Sovra on your computer.
+No chat provider or API key is needed. Open **Training**, or find **Teach your
+own AI model with your group** on **Skills** and choose **Try in chat**. The
+`/training` shortcut opens the same page.
 
-There are two ways to teach:
+## Choose what you want to teach
 
-- **A small model of your own**, from scratch. It continues text in the style
-  you taught it. Nothing is downloaded, and your group can help.
-- **A real AI model** from a short list of open chat models. One button
-  downloads it, checks it and teaches it from your text; then you talk to your
-  taught version beside the original. See
-  [Teach a real AI model](#teach-a-real-ai-model).
+| Your goal | Choose | What you get |
+| --- | --- | --- |
+| Watch a small model learn your writing style | **Start training** with a built-in starting point | A text continuation model under **Your models**. No download. Starter, Small and Medium can train with your group; Large trains locally. |
+| Teach an existing chat model from your writing | **Teach a real AI model → Download and teach** | A local taught version under **Your taught AI models**, with **Talk to it** and comparison against the original. The first use downloads the chosen model. |
+| Prepare marked knowledge for a separate computer pool | **Use what I marked → Make ready for a computer pool** | A folder of text and a manifest. Running a pool job is a separate step through the Computer pool plugin. |
 
-Neither replaces the AI that answers your chats, and neither changes it. See
-[Limits](#limits) for exactly what is and is not supported.
+Neither kind of training replaces the AI answering your ordinary chats. The
+chat-model route runs on this computer's processor only; group training,
+graphics cards, Ollama copies and bucket backups below apply to the small
+models. See [Teach a real AI model](#teach-a-real-ai-model) for that separate
+journey and [Limits](#limits) for the supported boundaries.
 
-## Your first run, in five minutes
+Start with the sample to learn the controls. Before choosing private writing,
+read [Privacy and consent](#privacy-and-consent): a group helper receives pieces
+of the training text, and a finished model can repeat what it learned.
+
+## Your first run
 
 1. Open **Training** in the sidebar. It is also on **Skills** as
    **Teach your own AI model with your group**, and in the guided tour.
@@ -549,7 +553,10 @@ same helper on every computer. The finished helper is a small file:
 
 Your text is cut into passages of about 640 bytes. Each becomes a short
 lesson: a question asking it to continue the passage, answered by the passage.
-Every tenth passage is kept back to measure the model before and after. Sovra
+Every tenth passage is kept back to measure the model before and after, up to
+24 check passages. With two to nine passages, the last one is kept back; a
+single passage has no separate check text. A lower score alone does not prove
+that answers are accurate or that private text cannot be repeated. Sovra
 chooses the rest from this computer: every processor thread but one, four
 lessons per step, and how many steps from **How thorough?**:
 
@@ -567,7 +574,13 @@ progress every minute. **Pause**, a crash or closing Sovra keeps everything up
 to the last save; **Continue** carries on from exactly that step, reading the
 lessons in the same order. **Finish now and keep what it learned** saves the
 helper as it is. One real model is taught at a time, and not while a small
-model of your own is training or this computer helps the group.
+model of your own is training or this computer is helping a group member you
+chose with **Help now**. Automatic group helping gives way to your teaching run.
+
+Continue, finish or discard a paused teaching run before starting another.
+**Start over** on a paused run asks before removing its progress and working
+text. It keeps models already saved. Choose **Finish now and keep what it
+learned** instead if you want to preserve this run as a taught model.
 
 ### Which text may teach it
 
@@ -738,6 +751,9 @@ it.
 
 ### Does the model repeat your text?
 
+This automatic check covers finished small models trained here. It does not
+run on the separately taught chat models or certify that any model is private.
+
 Sending a model never sends your text file, but the model itself can carry
 your text. A small model that has read a short text many times can learn it
 by heart, and anyone who has the model can then make it write that text back
@@ -816,23 +832,25 @@ starts training by itself. Runs saved by Sovra 0.5.0 (`run-<id>.json`) still
 open, as a **Starter** run.
 
 Keep backups private: run files contain your text and are not encrypted by
-Sovra. Close Sovra before copying the folder. Sovra never deletes anything in
-it except the previous `knowledge-set/` when it makes a new one, a finished
-teaching run's `run.txt` and checkpoint, and a model download you cancel or
-remove; remove other
-files yourself, with Sovra closed, if you need the space.
+Sovra. Close Sovra before copying the folder. The previous `knowledge-set/` is
+replaced when you make a new one. Finishing or explicitly discarding a teaching
+run removes its working text and
+checkpoint; cancelling or removing a model download deletes that download.
+Other saved training files remain. Remove those yourself, with Sovra closed,
+if you need the space.
 
 ## One executable, every operating system
 
-The training engine is the Rust library [Burn](https://burn.dev), compiled
+The small-model training engine is the Rust library [Burn](https://burn.dev), compiled
 into the Sovra executable with its pure-Rust processor backend and its
 graphics backend (wgpu). The same released executable for macOS, Windows and
 Linux contains everything on this page, and decides for itself whether this
 computer's [graphics card](#graphics-cards) is worth using.
 
 - No Python, no separate trainer process, no container, no cluster software.
-- No model, vocabulary or other download. The starting points are built in and
-  start untrained.
+- The small-model starting points and vocabulary are built in and start
+  untrained. **Teach a real AI model** instead downloads one of the three
+  pinned chat models and uses the separate candle-based processor engine.
 - No system library beyond what Sovra already needs to draw its window. The
   graphics engine talks to the card through the graphics driver the computer
   already has; no CUDA or other toolkit is installed.
@@ -843,6 +861,10 @@ Released builds are made for macOS on Apple Silicon, Windows x64 and Linux x64;
 see [Releasing](releasing.md).
 
 ## Measuring it
+
+These developer commands run real training or uploads. Use test text and a
+test destination. On the shared development Mac, put heavy commands through
+the queue described in [Native development](development.md#shared-development-mac).
 
 Training is measured with one tool, kept beside the engine. It runs real
 training runs through the same engine and the same recommended settings as the
@@ -896,6 +918,9 @@ an independent calculation from the model file (log-probabilities within
 
 | What you see | What to do |
 | --- | --- |
+| A real-model download is paused or interrupted | Press **Continue** on its card to resume. **Cancel** removes the partial download. |
+| A paused teaching run blocks another one | Choose **Continue**, **Finish now and keep what it learned**, or **Start over** and confirm removal. |
+| The saved teaching progress could not be used | Sovra sets the unusable checkpoint aside and starts teaching again; check the notice before assuming it resumed the old step. |
 | "Use between 32 bytes and 4 MB of text for training." | The text is too short, too long or blank. A file larger than 4 MiB is refused without being loaded. |
 | "Choose a plain text file ending in .txt or .md." or "That file is not plain text…" | Save the document as plain UTF-8 text first. Word, PDF and other formats are not read here. |
 | A sentence such as "Rounds must be between 20 and 100,000." | An Advanced value is out of range. Fix it or press **Reset to recommended**. |

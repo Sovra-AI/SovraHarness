@@ -1,6 +1,8 @@
 # OpenCode feature parity
 
-Every user-facing feature of OpenCode, set against Sovra's **Code** tab. The
+A baseline-specific comparison of OpenCode features with Sovra's **Code** tab.
+For the current user workflow, read [Code](code-tab.md); the statuses below are
+the recorded comparison, not a fresh verification of every subsequent commit. The
 [audit](opencode-implementation-audit.md) records defects with evidence and the
 [progress ledger](opencode-implementation-progress.md) tracks their fixes; this page is the
 feature checklist the [parity plan](superpowers/plans/2026-12-08-opencode-parity-plan.md)

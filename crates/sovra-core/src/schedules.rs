@@ -1489,10 +1489,12 @@ pub fn check_scheduled_skill(
         Ok(Some(_)) if crate::teams::strip_team_command(prompt).is_some() => Ok(()),
         Ok(Some(invocation)) => match invocation.skill.kind {
             crate::skills::SkillKind::Procedure => Ok(()),
-            crate::skills::SkillKind::Action(_) => Err(ScheduleError(format!(
-                "/{} opens a page in Sovra, so it cannot run by itself. Write what you want done in plain words, or start with a skill that does the work.",
-                invocation.skill.name
-            ))),
+            crate::skills::SkillKind::Action(_) | crate::skills::SkillKind::Workspace { .. } => {
+                Err(ScheduleError(format!(
+                    "/{} opens a page in Sovra, so it cannot run by itself. Write what you want done in plain words, or start with a skill that does the work.",
+                    invocation.skill.name
+                )))
+            }
         },
         Err(error) => Err(ScheduleError(format!(
             "This task starts with a skill Sovra cannot run. {error}"

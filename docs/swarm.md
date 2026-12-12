@@ -322,7 +322,10 @@ measured.
 Burn owns tensor code, core owns decisions, the runtime owns tasks and IO, and
 GPUI owns the native controls. The adapter is linked into `sovra-app`; no
 separate training process is started. Python, Ray, Slurm, a trainer service
-and a browser UI are not dependencies, and nothing is downloaded. `sysinfo`
+and a browser UI are not dependencies of this small-model route, and its
+starting points require no download. The separate [chat-model teaching
+route](training.md#teach-a-real-ai-model) downloads pinned weights and uses
+`sovra-tune` on the processor; it does not use this group merge protocol. `sysinfo`
 supplies hardware facts without running an external tool.
 
 ### Research used
@@ -342,7 +345,7 @@ supplies hardware facts without running an external tool.
 
 ## Integration and security limits
 
-Desktop training uses only the built-in recipes described above; it has no
+The group-training path uses only the built-in recipes described above; it has no
 general outbound-message gate using `EgressGate`. Ordinary messaging uses the separate
 review and trusted-recipient rules in [Messaging](communications.md). Department
 spaces in Groups do not establish a company-wide policy system.

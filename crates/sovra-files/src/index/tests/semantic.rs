@@ -1,8 +1,10 @@
 use super::*;
-use sovra_core::file_index::semantic::{EmbeddingTarget, EmbeddingVector, SemanticIndex};
+use sovra_core::file_index::semantic::{
+    EmbeddingTarget, EmbeddingVector, FolderSearchHelper, SemanticIndex,
+};
 use sovra_core::models::{ModelConnection, ModelInfo, ProviderKind};
 
-pub(super) fn target() -> EmbeddingTarget {
+pub(super) fn target() -> FolderSearchHelper {
     EmbeddingTarget::for_embeddings(
         &ModelConnection::new("local", ProviderKind::Ollama),
         &ModelInfo {
@@ -12,6 +14,7 @@ pub(super) fn target() -> EmbeddingTarget {
         },
     )
     .unwrap()
+    .into()
 }
 
 #[test]
@@ -302,4 +305,121 @@ fn a_kept_place_offers_every_passage_once_and_starts_over_for_files_changed_behi
     let plan = plan.join(" | ");
     assert!(!plan.contains("TEMP B-TREE"), "{plan}");
     assert!(plan.contains("sqlite_autoindex_index_files_2"), "{plan}");
+}
+
+#[test]
+fn local_meaning_search_starts_once_preserves_choices_and_tracks_model_changes() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "Profile.txt",
+        "Employment history and professional qualifications.",
+    );
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    store.initialize_built_in("local@1").unwrap();
+    let first = store.settings().unwrap().remove(0);
+    assert_eq!(
+        first.target,
+        FolderSearchHelper::BuiltIn {
+            model: "local@1".into()
+        }
+    );
+    store.initialize_built_in("local@1").unwrap();
+    assert_eq!(store.settings().unwrap(), vec![first.clone()]);
+    store.initialize_built_in("local@2").unwrap();
+    assert!(store.settings().unwrap()[0].id > first.id);
+    store.configure(&root.id, Some(&target())).unwrap();
+    store.initialize_built_in("local@3").unwrap();
+    assert_eq!(store.settings().unwrap()[0].target, target());
+    store.configure(&root.id, None).unwrap();
+    fixture.store().initialize_built_in("local@4").unwrap();
+    assert!(
+        store.settings().unwrap().is_empty(),
+        "turning it off survives restart"
+    );
+}
+
+#[test]
+fn meaning_search_rejects_unrelated_passages_and_repeated_copies() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "Profile.txt",
+        "Employment history and professional qualifications.",
+    );
+    fixture.write(
+        "Profile copy.txt",
+        "Employment history and professional qualifications.",
+    );
+    fixture.write(
+        "audit.txt",
+        "Certificate of technical audit for analytical software.",
+    );
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    store.initialize_built_in("local@1").unwrap();
+    let setting = store.settings().unwrap().remove(0);
+    let inputs = store.pending(&setting).unwrap();
+    let vectors: Vec<_> = inputs
+        .iter()
+        .map(|input| {
+            EmbeddingVector::new(if input.text.contains("Employment") {
+                vec![1., 0.]
+            } else {
+                vec![0., 1.]
+            })
+            .unwrap()
+        })
+        .collect();
+    store.commit(&setting, &inputs, &vectors).unwrap();
+    let query = IndexQuery {
+        text: "my CV".into(),
+        roots: vec![],
+        path_prefix: None,
+        limit: 6,
+    };
+    let hits = store
+        .nearest(
+            &setting,
+            &query,
+            &EmbeddingVector::new(vec![1., 0.]).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].text.contains("Employment"));
+}
+
+#[test]
+fn duplicate_files_collapse_but_shared_wording_in_different_documents_does_not() {
+    let fixture = Fixture::new();
+    let shared = "common paragraph words ".repeat(600);
+    let first = format!("{shared}\nAlice owns this document.");
+    fixture.write("first.txt", &first);
+    fixture.write("first copy.txt", &first);
+    fixture.write("second.txt", &format!("{shared}\nBob owns this document."));
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    let references: Vec<_> = store
+        .search(&IndexQuery {
+            text: "common".into(),
+            roots: vec![],
+            path_prefix: None,
+            limit: sovra_core::file_index::MAX_SEARCH_RESULTS,
+        })
+        .unwrap()
+        .into_iter()
+        .filter(|hit| hit.reference.ordinal == 0)
+        .map(|hit| hit.reference)
+        .collect();
+    assert_eq!(references.len(), 3);
+    let distinct = store.read_distinct(&references).unwrap();
+    assert_eq!(distinct.len(), 2);
+    assert_eq!(
+        sovra_core::file_index::passage_wording(&distinct[0].text),
+        sovra_core::file_index::passage_wording(&distinct[1].text)
+    );
+    store.remove(&root.id).unwrap();
+    assert_eq!(store.read_distinct(&references).unwrap(), vec![]);
 }

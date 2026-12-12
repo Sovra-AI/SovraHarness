@@ -56,6 +56,23 @@ See the website section below for browser previews and build requirements.
 criteria, cited wording, a second person's acceptance and retained versions.
 Chat replies also offer **Record a decision**. See [Decision records](decisions.md).
 
+## Places, pictures and charts in replies
+
+A reply can show named places on a map, a picture, or a bar or line chart.
+Ask in ordinary words, such as “Show these places on a map” or “Compare these
+three monthly totals.” A place without known coordinates stays in the list;
+choosing a place sends its name as your next message. A chart displays the
+numbers supplied to it, so check their source before relying on the comparison.
+
+Pictures use inline image data or an existing local file. This display tool
+does not fetch web image addresses or generate new images. If a picture cannot
+be shown, its accessible name remains visible. These native reply components
+are separate from executable [plugin workspaces](plugin-workspaces.md) and
+saved HTML previews. Ordinary explanations can remain plain text.
+
+The tool definitions are in [native_components.rs](../crates/sovra-adk/src/native_components.rs)
+and rendering is in [native_surface.rs](../crates/sovra-ui/src/native_surface.rs).
+
 ## Everything streams as AG-UI
 
 A team turn is a multi-agent run, so it uses the AG-UI protocol's own events

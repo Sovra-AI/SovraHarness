@@ -5,7 +5,7 @@ how the person sees each step while it happens.
 
 ## What the loop is
 
-Every helper in Sovra is a model in a **ReAct loop**: it reasons, calls a tool,
+Each built-in chat helper uses a **ReAct loop**: it reasons, calls a tool,
 reads the result ("the observation"), and repeats until it can answer. Modern
 models do this through native function calling, so Sovra never parses
 "Thought: / Action:" text. ADK (`adk-agent`'s `LlmAgent`) runs the loop. The
@@ -31,6 +31,11 @@ through ADK `AgentTool`s. Independent helpers run **at the same time**
 `run_config`). A helper whose tools are all read-only and concurrency-safe uses
 ADK's `Auto` strategy, so its safe reads run together and ordered calls keep
 their order. Team members use the same rule.
+
+External coding helpers selected in **Code** run their own engines and
+authentication. The ADK limits below describe Sovra's built-in loops, not
+Claude Code, Codex, Grok or OpenCode processes. See [Choose who does the
+coding](code-tab.md#choose-who-does-the-coding).
 
 ## Guard rails (every loop)
 

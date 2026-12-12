@@ -22,6 +22,15 @@ from Settings. This launches only a small protocol bridge, not another app or
 database, and not a file watcher. Keep the GUI from `cargo xtask dev` open with
 Development mode enabled before tools can operate it.
 
+In debug builds, inspection also includes an open plugin workspace's real HTML
+controls. Targets beginning with the current `workspace` scope are handled by a
+fixed, bounded UI adapter: click, type, supported keys and scroll. It omits input
+values, rejects stale observations, and exposes no JavaScript evaluation or host
+commands. Native confirmation dialogs continue through GPUI. The adapter is not
+injected in release builds. Renderer screenshots can omit the child browser;
+verify its controls and saved results through inspection and use a window capture
+when checking the embedded page's appearance.
+
 ## Connect a coding assistant
 
 Replace `/absolute/path/to/sovra` with the executable shown in Settings. Use an

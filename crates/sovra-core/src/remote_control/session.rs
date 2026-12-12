@@ -83,6 +83,27 @@ impl SessionGuard {
         Ok(query)
     }
 
+    pub fn admit_workspace<'a>(
+        &mut self,
+        envelope: &'a RemoteRequest,
+    ) -> Result<&'a super::WorkspaceOperation, ErrorCode> {
+        if envelope.version != PROTOCOL_VERSION {
+            return Err(ErrorCode::UnsupportedVersion);
+        }
+        let RemoteOperation::Workspace {
+            generation,
+            session,
+            sequence,
+            request,
+        } = &envelope.operation
+        else {
+            return Err(ErrorCode::InvalidRequest);
+        };
+        self.take_sequence(*generation, *session, *sequence)?;
+        request.validate().map_err(|_| ErrorCode::InvalidRequest)?;
+        Ok(request)
+    }
+
     fn take_sequence(
         &mut self,
         generation: DeviceId,
@@ -170,6 +191,50 @@ mod tests {
         request.version = 1;
         request.operation = RemoteOperation::Hello {};
         assert_eq!(guard.admit(&request), Err(ErrorCode::InvalidRequest));
+    }
+
+    #[test]
+    fn workspace_actions_share_replay_protection_with_controls_and_records() {
+        let mut guard = SessionGuard::new(DeviceId([1; 32]), DeviceId([2; 32]));
+        let workspace = |sequence, id| RemoteRequest {
+            version: 1,
+            operation: RemoteOperation::Workspace {
+                generation: DeviceId([1; 32]),
+                session: DeviceId([2; 32]),
+                sequence,
+                request: super::super::WorkspaceOperation::Inspect { workspace: id },
+            },
+        };
+        assert!(guard.admit_workspace(&workspace(1, 9)).is_ok());
+        assert_eq!(
+            guard.admit_workspace(&workspace(1, 9)),
+            Err(ErrorCode::StaleSession)
+        );
+        assert!(guard.admit(&control(2)).is_ok());
+        assert_eq!(
+            guard.admit_workspace(&workspace(3, 0)),
+            Err(ErrorCode::InvalidRequest)
+        );
+        assert_eq!(
+            guard.admit_workspace(&workspace(3, 9)),
+            Err(ErrorCode::StaleSession)
+        );
+        let mut other = SessionGuard::new(DeviceId([1; 32]), DeviceId([3; 32]));
+        assert_eq!(
+            other.admit_workspace(&workspace(1, 9)),
+            Err(ErrorCode::StaleSession)
+        );
+        let data = RemoteRequest {
+            version: 1,
+            operation: RemoteOperation::Data {
+                generation: DeviceId([1; 32]),
+                session: DeviceId([2; 32]),
+                sequence: 4,
+                query: super::super::DataQuery::Skills {},
+            },
+        };
+        assert!(guard.admit_data(&data).is_ok());
+        assert!(guard.admit_workspace(&workspace(5, 9)).is_ok());
     }
 
     #[test]

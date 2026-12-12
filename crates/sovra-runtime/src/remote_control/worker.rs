@@ -41,6 +41,14 @@ pub(super) async fn serve(
         else {
             break;
         };
+        let deadline = if matches!(
+            incoming.request.operation,
+            sovra_core::remote_control::RemoteOperation::Workspace { .. }
+        ) {
+            std::time::Duration::from_secs(67)
+        } else {
+            IO_TIMEOUT
+        };
         let (reply, received) = oneshot::channel();
         if messages
             .try_send(WorkerMessage::Request {
@@ -54,7 +62,7 @@ pub(super) async fn serve(
         {
             break;
         }
-        let response = match tokio::time::timeout(IO_TIMEOUT, received).await {
+        let response = match tokio::time::timeout(deadline, received).await {
             Ok(Ok(response)) => response,
             _ => failure(
                 ErrorCode::OutcomeUnknown,

@@ -34,11 +34,29 @@ entry points follow [GitHub's contribution-guideline guidance](https://docs.gith
 - Keep measured results with their test conditions; a synthetic test is not a
   product accuracy, performance, or security guarantee.
 
+## Refresh the documentation set
+
+Start with the user's task guide, then follow its links to setup, data,
+network behavior and implementation reference. Check the documentation index
+and Getting started so the same feature can be found from either entry point.
+A training change, for example, may affect Training, Groups, Swarm internals,
+Configuration and Network access as well as the opening README.
+
+Audit all tracked Markdown for relative targets and heading links, including
+examples and shipped skills. Correct demonstrated drift; do not rewrite a
+correct guide merely to give every file a new modification date. Dated audits,
+benchmarks and plans retain their original baseline and verification results.
+Mark them as historical and link to current guides when their wording could
+otherwise be read as current behavior. Never turn an old measurement into a
+claim that the current build was tested.
+
 ## Verify a change
 
 `cargo xtask check-docs` checks relative Markdown file targets in root documents
-and recursively under `docs`, `.github`, `crates`, and `tests`, plus the required
-architecture diagrams and README logo. It does not validate heading anchors or
+and recursively under `docs`, `.github`, `crates`, `tests`, `packaging`,
+`examples`, `skills` and `xtask` (excluding build output and `node_modules`).
+It also checks required architecture diagrams, the README logo and the
+screenshot-led README word limits. It does not validate heading anchors or
 external URLs. Check those when moving sections or changing links.
 
 Run `cargo xtask check-docs` and `git diff --check` while editing, then

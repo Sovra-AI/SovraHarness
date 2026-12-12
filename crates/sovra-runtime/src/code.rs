@@ -266,6 +266,7 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::SetEngine { .. }
         | CodeCommand::SetEngineOption { .. }
         | CodeCommand::FindEngines
+        | CodeCommand::InstallEngine { .. }
         | CodeCommand::SaveDraft { .. }
         | CodeCommand::Stop { .. }
         | CodeCommand::Answer { .. }
@@ -333,6 +334,7 @@ impl CodeRuntime {
         let (reviewed, reviews) = async_channel::bounded(16);
         let (background, wakes) = async_channel::unbounded();
         let (reports, reported) = async_channel::unbounded();
+        let (installed, installs) = async_channel::unbounded();
         let spawner = handle.clone();
         let task = handle.spawn(async move {
             // Another coding engine searches what Sovra remembers through this
@@ -349,6 +351,8 @@ impl CodeRuntime {
                 config,
                 services,
                 knowledge_server,
+                installing: std::collections::HashSet::new(),
+                installed,
                 store: None,
                 approvals: None,
                 book: Book::default(),
@@ -397,6 +401,10 @@ impl CodeRuntime {
                     }
                     Ok(report) = reported.recv() => {
                         actor.reported(report).await;
+                        continue;
+                    }
+                    Ok(engine) = installs.recv() => {
+                        actor.installing.remove(engine);
                         continue;
                     }
                     Ok(reviewed) = reviews.recv() => {
@@ -484,6 +492,10 @@ struct Actor {
     services: CodeServices,
     /// Open for as long as the actor lives, so engines keep their knowledge.
     knowledge_server: Option<knowledge::Server>,
+    /// Engines whose installer is running, so a second press does not start a
+    /// second one; each task says here when it has ended.
+    installing: std::collections::HashSet<&'static str>,
+    installed: Sender<&'static str>,
     store: Option<Store>,
     approvals: Option<approvals::Approvals>,
     book: Book,
@@ -993,6 +1005,7 @@ impl Actor {
                 value,
             } => self.set_engine_option(&session_id, option, value)?,
             CodeCommand::FindEngines => self.find_engines(),
+            CodeCommand::InstallEngine { engine } => self.install_engine(&engine)?,
             CodeCommand::SaveDraft { session_id, draft } => {
                 if draft.len() > sovra_core::code::MAX_DRAFT_BYTES {
                     return Err("This draft is over 64 KiB. Shorten it to save; your text is still in the editor.".into());
@@ -3696,6 +3709,49 @@ impl Actor {
             let engines = engine::found(environment.as_ref(), home.as_deref()).await;
             let _ = events.try_send(Event::Code(CodeEvent::EnginesFound { engines }));
         });
+    }
+
+    /// Runs an engine's own installer off the actor, because the person pressed
+    /// **Install**. Says it started, then how it ended, then looks for every engine
+    /// again so the picker shows it without a restart.
+    fn install_engine(&mut self, engine: &str) -> Result<(), String> {
+        let engine =
+            sovra_core::code::engine::engine(engine).ok_or("Choose a helper from the list.")?;
+        let command = engine.installer_for(cfg!(windows)).ok_or_else(|| {
+            format!(
+                "Sovra can't install {0} by itself on this computer. Open Plugins, choose {0}, and press Set up {0}.",
+                engine.name
+            )
+        })?;
+        if !self.installing.insert(engine.id) {
+            return Ok(());
+        }
+        let environment = self
+            .services
+            .commands
+            .as_ref()
+            .map(crate::terminal::CommandHost::environment);
+        let home = self.config.as_ref().and_then(|config| config.home.clone());
+        let events = self.events.clone();
+        let installed = self.installed.clone();
+        let _ = events.try_send(Event::Code(CodeEvent::EngineInstall {
+            engine: engine.id.to_owned(),
+            install: Some(sovra_core::code::engine::EngineInstall::Installing),
+        }));
+        self.spawner.spawn(async move {
+            let install = engine::install(command, environment.as_ref(), home.as_deref())
+                .await
+                .err()
+                .map(sovra_core::code::engine::EngineInstall::Failed);
+            let _ = events.try_send(Event::Code(CodeEvent::EngineInstall {
+                engine: engine.id.to_owned(),
+                install,
+            }));
+            let engines = engine::found(environment.as_ref(), home.as_deref()).await;
+            let _ = events.try_send(Event::Code(CodeEvent::EnginesFound { engines }));
+            let _ = installed.send(engine.id).await;
+        });
+        Ok(())
     }
 
     /// The developer's pick of agent for this project; `None` follows the default.

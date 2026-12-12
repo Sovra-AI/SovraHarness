@@ -1,6 +1,6 @@
 use super::*;
 use gpui_kit::{
-    TestAppContext,
+    ScrollDelta, TestAppContext,
     component::{Root, Theme, ThemeMode},
     point, size,
     test::{TestEventExt as _, TestWindowExt as _},
@@ -169,6 +169,31 @@ fn knowledge_map_fits_the_pane_and_expands_through_the_native_controls(cx: &mut 
         let shell = retained.get().unwrap();
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
+            shell.update(cx, |shell, cx| {
+                shell.select_knowledge_section(
+                    crate::knowledge_view::KnowledgeSection::Relationships,
+                    cx,
+                );
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+            for _ in 0..10 {
+                let button = window.find("open-knowledge-map");
+                let bounds = button.bounds();
+                let pane = window.find("sovra-knowledge-view").bounds();
+                if button.visible()
+                    && bounds.top() >= pane.top()
+                    && bounds.bottom() <= pane.bottom()
+                {
+                    break;
+                }
+                window.scroll(
+                    "sovra-knowledge-view",
+                    ScrollDelta::Pixels(point(Pixels::ZERO, pane.center().y - bounds.center().y)),
+                    cx,
+                );
+                window.render_frame(cx);
+            }
             window.click("open-knowledge-map", cx);
             window.render_frame(cx);
             let request = std::iter::from_fn(|| commands.try_recv().ok())
@@ -220,7 +245,7 @@ fn knowledge_map_fits_the_pane_and_expands_through_the_native_controls(cx: &mut 
             let before = frame.to_screen(map.camera, 500., 500.);
             window.scroll(
                 ("atlas-label", label),
-                gpui_kit::ScrollDelta::Lines(point(0., 3.)),
+                ScrollDelta::Lines(point(0., 3.)),
                 cx,
             );
             window.render_frame(cx);
@@ -238,7 +263,7 @@ fn knowledge_map_fits_the_pane_and_expands_through_the_native_controls(cx: &mut 
             );
             window.scroll(
                 "knowledge-map-canvas",
-                gpui_kit::ScrollDelta::Pixels(point(Pixels::ZERO, -window.line_height())),
+                ScrollDelta::Pixels(point(Pixels::ZERO, -window.line_height())),
                 cx,
             );
             window.render_frame(cx);

@@ -91,6 +91,12 @@ fn bell_badge_pill_and_list_fit_and_work_at_every_size(cx: &mut TestAppContext) 
                 assert!(bell.bounds().bottom() <= title.bottom());
                 let badge = window.find("notifications-badge");
                 assert!(badge.visible());
+                assert_eq!(
+                    badge.label(),
+                    Some("2"),
+                    "the bell shows how many are unread"
+                );
+                assert_eq!(bell.label(), Some("Notifications, 2 new"));
                 assert!(badge.bounds().right() <= px(width));
                 let pill = window.find("update-ready-pill");
                 assert!(pill.visible());
@@ -163,6 +169,10 @@ fn an_empty_list_says_all_caught_up_and_offers_a_check(cx: &mut TestAppContext) 
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("notifications-badge").is_none());
+        assert_eq!(
+            window.find("notifications-bell").label(),
+            Some("Notifications")
+        );
         assert!(window.try_find("update-ready-pill").is_none());
         window.click("notifications-bell", cx);
     })

@@ -1,9 +1,11 @@
 # Sovra plugin template
 
 Start your own [Sovra](https://github.com/Sovra-AI/SovraHarness) plugin. A plugin
-gives Sovra new skills: written instructions that tell a helper how to do a job,
-like writing a thank-you note. This template already works. Copy it, change the
-words, and add it to Sovra.
+includes a ready-to-use market workspace and a written thank-you skill. Install it
+once from **Plugins**, review its permissions, then choose **Watch sample prices**
+on **Skills**. It opens a sandbox with candlesticks, a watchlist and notes. The same
+skill appears on paired iOS and Android phones; there is no second installation.
+The prices are fictional sample data and the example cannot place orders.
 
 This template is open source under the [MIT License](LICENSE). Your copy is yours:
 keep that license or choose another one.
@@ -23,8 +25,8 @@ keep that license or choose another one.
 4. Choose **What's included** to see its skills, then **Turn on**.
 
 Now ask Sovra something like *"Help me thank my neighbour for watering my plants"*
-and it uses the thank-you skill. Your skill also appears on the **Skills** page
-under **From plugins**.
+and it uses the thank-you skill. Both skills appear on **Skills** under **From plugins**. Choose **Open workspace**
+to use the market example directly. A workspace needs no model or chat prompt.
 
 When you change your repository later, choose **Check for update** in Sovra. It
 shows what changed, and nothing changes until you choose **Update**.
@@ -78,8 +80,31 @@ Sovra leaves out anything it can't use and tells you what it left out:
   other non-text files are left out.
 - Folders that start with a dot (except `.claude`), and `node_modules`, `target`,
   `vendor` and `__pycache__`, are skipped.
-- Nothing in the repository is run. Scripts are kept as text only, and
-  `allowed-tools` does not give a skill any tools.
+- Written skill attachments remain text; `allowed-tools` grants no permissions.
+- Only the files declared in `sovra-workspace.json` run inside the approved sandbox.
+  It has no ordinary network, file-system or shell access.
+
+## Build your own interactive skill
+
+Edit `workspace/index.html`, `workspace/app.js` and `workspace/styles.css`. Keep the
+manifest's `title` and `description` readable: Sovra uses them for the skill card.
+A verified workspace automatically registers a stable `/plugin-…-workspace`
+shortcut and an **Open workspace** action. Do not add a pretend chat instruction
+that tells the helper to open a URL; the installed skill opens the real sandbox.
+Written skills can still sit alongside it in `skills/`.
+
+The page uses `sovra.readState()` and `sovra.saveState(value, expectedRevision)`.
+Saves live on the paired computer and are shared across its desktop and phone
+views. A stale view cannot overwrite a newer save. Keep a person's draft on screen
+when saving fails, show a clear error and let them reopen their last saved copy.
+The computer must be running and phone access enabled for phone saves and tools.
+
+After editing an asset, update its exact SHA-256 in `sovra-workspace.json`, for
+example with `shasum -a 256 workspace/*`. Keep every asset local and declared.
+Sovra verifies the files before installation and again before displaying them.
+See the [workspace contract](https://github.com/Sovra-AI/SovraHarness/blob/main/docs/plugin-workspaces.md)
+for limits and the bounded API. A plugin update asks for review and closes older
+workspace sessions; it never silently deletes saved data.
 
 ## Suggest a connection (optional)
 

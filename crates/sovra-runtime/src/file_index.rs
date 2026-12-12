@@ -49,13 +49,19 @@ impl IndexRuntime {
         events: Sender<Event>,
         handle: &tokio::runtime::Handle,
         repository: Option<sovra_providers::ModelRepository>,
+        built_in: Option<sovra_core::BuiltInSearchHelper>,
     ) -> Self {
         let semantic = store
             .as_ref()
             .filter(|s| s.semantic().is_some())
-            .zip(repository)
-            .map(|(store, repository)| {
-                semantic::Runtime::start(store.clone(), repository, events.clone(), handle)
+            .map(|store| {
+                semantic::Runtime::start(
+                    store.clone(),
+                    repository,
+                    built_in,
+                    events.clone(),
+                    handle,
+                )
             });
         let controls = Arc::new(Mutex::new(Controls::default()));
         // Told whenever a folder's saved content may have changed, so the

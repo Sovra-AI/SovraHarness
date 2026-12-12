@@ -51,6 +51,64 @@ fn request(
 }
 
 #[gpui_kit::test]
+fn large_text_navigation_never_clicks_the_profile_below_its_scroll_pane(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| {
+        sovra_ui::init(client, cx);
+        sovra_ui::design::set_interface_scale(
+            sovra_core::models::InterfaceScale::from_percent(200),
+            cx,
+        );
+    });
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        view.update(cx, |shell, cx| shell.select_tab(NavTab::Settings, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    deliver(
+        cx,
+        &events,
+        DevelopmentEvent::State(DevelopmentState {
+            enabled: true,
+            generation: Some("large-text".into()),
+            error: None,
+            connection_command: "sovra --development-mcp".into(),
+        }),
+    );
+    let snapshot = request(cx, &events, &commands, "large-text", UiRequest::Inspect {}).unwrap();
+    let plugin = snapshot["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|element| element["label"] == "Plugins")
+        .unwrap();
+    let result = request(
+        cx,
+        &events,
+        &commands,
+        "large-text",
+        UiRequest::Click {
+            target: plugin["target"].as_str().unwrap().into(),
+        },
+    );
+    cx.update(|cx| {
+        assert_eq!(
+            shell.read(cx).workspace().route,
+            sovra_core::ScreenRoute::MainWorkspace,
+            "clipped navigation must never sign out"
+        );
+        if result.is_ok() {
+            assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Plugins);
+        }
+    });
+    cx.update_window(window.into(), |_, window, _| window.remove_window())
+        .unwrap();
+}
+
+#[gpui_kit::test]
 fn inspect_click_and_keyboard_drive_real_controls_and_reject_stale_requests(
     cx: &mut TestAppContext,
 ) {

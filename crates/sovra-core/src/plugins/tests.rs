@@ -297,6 +297,7 @@ fn a_one_click_official_install_says_it_is_ready_not_that_it_is_off() {
         .find(|plugin| plugin.boards.is_empty())
         .expect("the computer pool");
     let package = PluginPackage {
+        dependencies: None,
         schema_version: 1,
         title: official.repository.into(),
         description: official.summary.into(),

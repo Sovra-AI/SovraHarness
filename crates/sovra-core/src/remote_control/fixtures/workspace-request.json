@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "operation": {
+    "op": "workspace",
+    "generation": "0101010101010101010101010101010101010101010101010101010101010101",
+    "session": "0303030303030303030303030303030303030303030303030303030303030303",
+    "sequence": 3,
+    "request": { "action": "open", "plugin_id": "org.sovra.example.stock-chart" }
+  }
+}

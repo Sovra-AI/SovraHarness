@@ -158,9 +158,17 @@ pub(crate) fn bell(shell: &Shell, anchor: Anchor, cx: &mut Context<Shell>) -> An
     });
     // The count rides on the bell's top-right corner, as in other apps; it is a
     // child of the button so the whole thing stays one control.
+    // The same digits are the visible count and the badge name, so a test (and a
+    // screen reader) fails closed if the number is dropped.
+    let count = if unread > 9 {
+        "9+".to_owned()
+    } else {
+        unread.to_string()
+    };
     let badge = (unread > 0).then(|| {
         h_flex()
             .id("notifications-badge")
+            .aria_label(count.clone())
             .test_support()
             .absolute()
             .top(-t.space.hair)
@@ -175,11 +183,7 @@ pub(crate) fn bell(shell: &Shell, anchor: Anchor, cx: &mut Context<Shell>) -> An
             .text_color(cx.theme().danger_foreground)
             .text_xs()
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-            .child(if unread > 9 {
-                "9+".to_owned()
-            } else {
-                unread.to_string()
-            })
+            .child(count)
     });
     let trigger = design::button("notifications-bell", "", cx)
         .ghost()

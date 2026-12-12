@@ -217,6 +217,10 @@ pub fn skills(skills: &[Skill]) -> Value {
                 "title": skill.title,
                 "description": skill.description,
                 "argument_hint": skill.argument_hint,
+                "workspace": match &skill.kind {
+                    crate::skills::SkillKind::Workspace { plugin_id } => Some(plugin_id.as_str()),
+                    crate::skills::SkillKind::Action(_) | crate::skills::SkillKind::Procedure => None,
+                },
             })
         })
         .collect();
