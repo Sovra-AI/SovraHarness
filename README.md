@@ -77,7 +77,7 @@ Most AI lives elsewhere. Sovra lives on yours.
 
 Type your name and start. A free AI can run here. Keys stay in your keychain.
 
-From chat, say "let's code" to open Code, or say "start a new project on it" just after discussing a Raspberry Pi to carry that board into Code with its paired address. If the chat names a Pi without a matching paired card, Sovra leaves the address for you to choose under **More** instead of guessing another Pi. If Sovra understands that you want to build software but does not catch the details, the chat reply offers **Open in Code**. A Pi card's **Build a project** button opens the same place.
+“Let’s code” opens Code. After a Raspberry Pi discussion, “start a new project on it” carries it into Code. For an unpaired Pi, choose its address; chat offers **Open in Code**.
 
 <p align="center">
   <img src="docs/assets/readme/icon-share.svg" alt="Share what you know" width="48">
