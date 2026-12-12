@@ -15,6 +15,7 @@ pub(crate) struct Sources {
     pub(crate) groups: crate::groups::GroupKnowledge,
     pub(crate) media: Option<Arc<dyn FileStore>>,
     pub(crate) files: Option<Arc<dyn FileIndex>>,
+    pub(crate) indexed: Option<Arc<dyn sovra_core::file_index::IndexedFiles>>,
     pub(crate) memory: Option<Arc<dyn MemoryStore>>,
     pub(crate) control: MemoryControl,
     pub(crate) artifacts: ArtifactRuntime,
@@ -84,6 +85,10 @@ impl Sources {
         );
         let mut excerpts = Vec::new();
         let mut notices = Vec::new();
+        let files = files.map(|(hits, warnings)| {
+            notices.extend(warnings);
+            hits
+        });
         for (name, result) in [
             ("Folders", files),
             ("About you", personal),
@@ -125,14 +130,37 @@ impl Sources {
         }
         Ok(result)
     }
-    async fn folders(&self, query: IndexQuery, language: Language) -> Result<Vec<Excerpt>, String> {
+    async fn folders(
+        &self,
+        query: IndexQuery,
+        language: Language,
+    ) -> Result<(Vec<Excerpt>, Vec<String>), String> {
         let Some(store) = self.files.clone() else {
-            return Ok(vec![]);
+            return Ok((vec![], vec![]));
+        };
+        let report = if let Some(reader) = &self.indexed {
+            Some(reader.search_report(query.clone()).await.map_err(|e| e.0)?)
+        } else {
+            None
         };
         tokio::task::spawn_blocking(move || {
             let mut sources = Vec::new();
             let mut complete_tables = std::collections::BTreeSet::new();
-            for hit in store.search_language(&query, language)? {
+            let (hits, notices) = if let Some(report) = report {
+                // Retain language-aware word matching alongside the shared chat search.
+                let words = store.search_language(&query, language)?;
+                (
+                    sovra_core::file_index::semantic::fuse_passages(
+                        vec![report.passages, words],
+                        query.limit,
+                    ),
+                    report.notices,
+                )
+            } else {
+                (store.search_language(&query, language)?, vec![])
+            };
+            let references: Vec<_> = hits.into_iter().map(|hit| hit.reference).collect();
+            for hit in store.read_distinct(&references)? {
                 let extension = hit.path.rsplit_once('.').map(|(_, ext)| ext);
                 let tabular = extension
                     .is_some_and(|ext| ["csv", "tsv"].iter().any(|v| ext.eq_ignore_ascii_case(v)));
@@ -164,7 +192,7 @@ impl Sources {
                 source.mask = mask;
                 sources.push(source);
             }
-            Ok::<_, IndexError>(sources)
+            Ok::<_, IndexError>((sources, notices))
         })
         .await
         .map_err(|_| "Folder search was interrupted.".to_owned())?

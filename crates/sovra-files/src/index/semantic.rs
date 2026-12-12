@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use sovra_core::file_index::{
     IndexError, IndexPassage, IndexQuery,
     semantic::{
-        EMBEDDING_BATCH, EmbeddingInput, EmbeddingTarget, EmbeddingVector, PendingCursor,
+        EMBEDDING_BATCH, EmbeddingInput, EmbeddingVector, FolderSearchHelper, PendingCursor,
         SemanticIndex, SemanticSetting, SemanticStatus,
     },
 };
@@ -46,7 +46,7 @@ fn approved(db: &Connection, setting: &SemanticSetting) -> Result<(), IndexError
         .map_err(|e| db_error(&e))?;
     if target
         .as_deref()
-        .and_then(|s| serde_json::from_str::<EmbeddingTarget>(s).ok())
+        .and_then(|s| serde_json::from_str::<FolderSearchHelper>(s).ok())
         .as_ref()
         != Some(&setting.target)
     {
@@ -64,6 +64,24 @@ fn approved(db: &Connection, setting: &SemanticSetting) -> Result<(), IndexError
 pub(super) const PENDING_AFTER: &str = "SELECT c.id,c.body,f.path,vc.ordinal FROM index_files f JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_chunks c ON c.id=vc.chunk_id WHERE f.root_id=?1 AND f.available=1 AND f.path>=?3 AND (f.path>?3 OR vc.ordinal>?4) AND NOT EXISTS (SELECT 1 FROM index_embeddings e WHERE e.setting_id=?2 AND e.chunk_id=c.id) ORDER BY f.path,vc.ordinal";
 
 impl SemanticIndex for LocalFileIndex {
+    fn initialize_built_in(&self, model: &str) -> Result<(), IndexError> {
+        let _guard = self
+            .writes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut db = self.connect()?;
+        let tx = db.transaction().map_err(|e| db_error(&e))?;
+        let json = serde_json::to_string(&FolderSearchHelper::BuiltIn {
+            model: model.to_owned(),
+        })
+        .map_err(|_| IndexError("Invalid local search helper.".into()))?;
+        // Changing the model invalidates its vectors atomically. Service choices
+        // and explicit off marks are never replaced by this default.
+        tx.execute("DELETE FROM index_semantic_settings WHERE json_extract(target,'$.built_in') IS NOT NULL AND target<>?1", [&json]).map_err(|e| db_error(&e))?;
+        tx.execute("INSERT INTO index_semantic_settings(root_id,target) SELECT id,?1 FROM index_roots WHERE id NOT IN (SELECT root_id FROM index_semantic_settings) AND id NOT IN (SELECT root_id FROM index_semantic_disabled)", [&json]).map_err(|e| db_error(&e))?;
+        tx.commit().map_err(|e| db_error(&e))
+    }
+
     fn settings(&self) -> Result<Vec<SemanticSetting>, IndexError> {
         let db = self.connect()?;
         let mut statement = db
@@ -93,7 +111,11 @@ impl SemanticIndex for LocalFileIndex {
         .collect()
     }
 
-    fn configure(&self, root_id: &str, target: Option<&EmbeddingTarget>) -> Result<(), IndexError> {
+    fn configure(
+        &self,
+        root_id: &str,
+        target: Option<&FolderSearchHelper>,
+    ) -> Result<(), IndexError> {
         let _guard = self
             .writes
             .lock()
@@ -106,6 +128,18 @@ impl SemanticIndex for LocalFileIndex {
             [root_id],
         )
         .map_err(|e| db_error(&e))?;
+        tx.execute(
+            "DELETE FROM index_semantic_disabled WHERE root_id=?1",
+            [root_id],
+        )
+        .map_err(|e| db_error(&e))?;
+        if target.is_none() {
+            tx.execute(
+                "INSERT INTO index_semantic_disabled(root_id) VALUES(?1)",
+                [root_id],
+            )
+            .map_err(|e| db_error(&e))?;
+        }
         if let Some(target) = target {
             let json = serde_json::to_string(target)
                 .map_err(|_| IndexError("Invalid embedding destination.".into()))?;
@@ -169,9 +203,13 @@ impl SemanticIndex for LocalFileIndex {
                 |r| r.get(0),
             )
             .map_err(|e| db_error(&e))?;
-        let limit = MAX_VECTORS
-            .saturating_sub(count)
-            .min(i64::try_from(EMBEDDING_BATCH).expect("batch fits i64"));
+        // Local preparation has no paid-service passage cap. Each batch and
+        // query remains bounded; large folders can finish across many batches.
+        let remaining = match &setting.target {
+            FolderSearchHelper::BuiltIn { .. } => i64::MAX,
+            FolderSearchHelper::Service(_) => MAX_VECTORS.saturating_sub(count),
+        };
+        let limit = remaining.min(i64::try_from(EMBEDDING_BATCH).expect("batch fits i64"));
         let wanted = usize::try_from(limit.max(1)).expect("batch size fits usize");
         // No path sorts before the empty one and no passage is numbered below zero.
         let (path, ordinal) =
@@ -291,9 +329,10 @@ impl SemanticIndex for LocalFileIndex {
         approved(&tx, setting)?;
         let prefix = query.path_prefix.as_deref().unwrap_or("");
         let mut best = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
         let started = std::time::Instant::now();
         {
-            let mut statement = tx.prepare("SELECT f.id,f.current_version,vc.ordinal,e.vector FROM index_files f JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_embeddings e ON e.chunk_id=vc.chunk_id AND e.setting_id=?2 WHERE f.root_id=?1 AND f.available=1 AND substr(f.path,1,length(?3))=?3").map_err(|e| db_error(&e))?;
+            let mut statement = tx.prepare("SELECT f.id,f.current_version,vc.ordinal,e.vector,v.digest FROM index_files f JOIN index_versions v ON v.id=f.current_version JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_embeddings e ON e.chunk_id=vc.chunk_id AND e.setting_id=?2 WHERE f.root_id=?1 AND f.available=1 AND substr(f.path,1,length(?3))=?3").map_err(|e| db_error(&e))?;
             let rows = statement
                 .query_map(params![setting.root_id, sql_id(setting.id)?, prefix], |r| {
                     Ok((
@@ -301,6 +340,7 @@ impl SemanticIndex for LocalFileIndex {
                         r.get::<_, String>(1)?,
                         r.get::<_, u32>(2)?,
                         r.get::<_, Vec<u8>>(3)?,
+                        r.get::<_, String>(4)?,
                     ))
                 })
                 .map_err(|e| db_error(&e))?;
@@ -310,7 +350,10 @@ impl SemanticIndex for LocalFileIndex {
                         "Semantic ranking took too long. Search a smaller folder.".into(),
                     ));
                 }
-                let (file, version, ordinal, bytes) = row.map_err(|e| db_error(&e))?;
+                let (file, version, ordinal, bytes, digest) = row.map_err(|e| db_error(&e))?;
+                if !seen.insert((digest, ordinal)) {
+                    continue;
+                }
                 if bytes.len() % 4 != 0 {
                     return Err(IndexError(
                         "An embedding is corrupt. Re-enable semantic search to rebuild it.".into(),
@@ -333,6 +376,9 @@ impl SemanticIndex for LocalFileIndex {
             }
         }
         best.sort_by(ranked);
+        if let Some(top) = best.first().map(|hit| hit.0) {
+            best.retain(|hit| setting.target.admits(hit.0, top));
+        }
         best.truncate(query.limit);
         let sql = format!(
             "{PASSAGES} WHERE f.root_id=?1 AND f.id=?2 AND v.id=?3 AND vc.ordinal=?4 AND f.available=1 AND f.current_version=v.id"
