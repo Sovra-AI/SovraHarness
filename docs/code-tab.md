@@ -469,7 +469,21 @@ itself, carrying your words. The first thing it asks is where to save the new pr
 a folder of its own is already suggested, so press **Start here**, type another place,
 or choose a folder, and the helper starts. A project that was already open is only
 used if you press **Keep working on …**. `/goal` with something to do works the same
-way from chat. Type `/code` on its own for an empty start. Click the model name at the bottom left to
+way from chat. Type `/code` on its own for an empty start.
+
+Everyday words work too: "I want to start a new coding project", "let's code",
+"program my Arduino" or "take me to the coding page". Sovra reads the last few messages,
+so "start a new project on it" right after talking about your Raspberry Pi is a project
+for that Pi. If you have discussed more than one Pi, Sovra uses the most recently
+discussed one in the recent conversation. The Start page says which board, and the
+project opens set up for it, at the paired Pi's own address when the chat is about one.
+If the chat named a Pi without showing its paired card, Sovra does not guess by sending
+the project to a different paired Pi; choose the intended board under **More**.
+Talk that only mentions code
+("how do I start a project?") stays in chat. If the chat helper understands you want to
+make software in words Sovra did not catch, its reply has an **Open in Code** button
+that takes the same path. A Pi chat card's **Build a project** does the same, carrying
+whatever you have typed. The rules are in `sovra-core/src/code/entry.rs`. Click the model name at the bottom left to
 change the model you are working with. The chat-based builder (see
 [Build or change something](skills-and-file-knowledge.md#build-or-change-something))
 remains available.

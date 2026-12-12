@@ -16,6 +16,8 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- A recent unpaired Pi mentioned in chat no longer gets confused with a different paired Pi.
+
 - **Code: Sovra installs a missing helper itself.** Typing `/coding-helper OpenCode`
   (or `Grok`) when it is not on this computer now runs the maker's own installer
   straight away; choosing it under **More** shows **Install OpenCode** to press. **More**
