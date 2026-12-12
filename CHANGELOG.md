@@ -30,6 +30,8 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ### Fixed
 
+- Development workspace controls receive the root window bounds for visible-target checks.
+
 - Workspace session allocation uses the current atomic API on the pinned Rust toolchain.
 
 - Opening another workspace asks before discarding the current workspace's unsaved draft.
