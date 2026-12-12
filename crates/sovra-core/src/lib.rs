@@ -69,10 +69,11 @@ mod workspace;
 
 pub use agent::{AgentConfig, DEFAULT_GEMINI_MODEL, DEFAULT_SYSTEM_INSTRUCTION};
 pub use agui::{
-    AgUiEvent, AgUiWidget, BuildStep, BuildStepState, ChatMessage, ClarifyChip,
-    LLM_SETUP_SURFACE_ID, LiveActivity, MessageRole, ResponseModel, Speaker, SubagentOutcome,
-    UiComponent, default_llm_setup_widget, default_personal_ai_build_widget,
-    llm_setup_widget_for_stage,
+    AgUiEvent, AgUiWidget, BuildStep, BuildStepState, ChartKind, ChartValue, ChatMessage,
+    ClarifyChip, LLM_SETUP_SURFACE_ID, LiveActivity, MapPlace, MessageRole, PictureKind,
+    PlacedPlace, ResponseModel, Speaker, SubagentOutcome, UiComponent, default_llm_setup_widget,
+    default_personal_ai_build_widget, layout_places, llm_setup_widget_for_stage, microdegrees,
+    picture_kind, thousandths,
 };
 pub use auth::{AuthCommand, AuthEvent, AuthPhase, AuthSession, AuthState};
 pub use capabilities::{
@@ -160,9 +161,11 @@ pub use providers::{
     ModelTier, TierLadderEntry, default_tier_ladder, parse_params_billions, suggest_model_tier,
 };
 pub use research::{
-    DEEP_RESEARCH_AGENT_ID, DEEP_RESEARCH_SKILL, ParsedResearchGoal, ResearchBoard, ResearchGoal,
-    ResearchGoalKind, ResearchGoalState, ResearchLanes, ResearchPhase, is_deep_research_skill,
-    parse_research_plan, research_board_title, skill_requests_deep_research,
+    DEEP_RESEARCH_AGENT_ID, DEEP_RESEARCH_SKILL, DepthDecision, ParsedResearchGoal, ResearchBoard,
+    ResearchDepth, ResearchDepthAsk, ResearchDepthChoice, ResearchFinding, ResearchGoal,
+    ResearchGoalKind, ResearchGoalState, ResearchLanes, ResearchPhase, ResearchReportInput,
+    assemble_research_document, decide_research_depth, finding_note, is_deep_research_skill,
+    parse_research_plan, research_board_title, research_closing, skill_requests_deep_research,
 };
 pub use routing::{needs_current_facts, required_delegate};
 pub use routing_eval::{evaluate_routing, heuristic_answers, resolve_tier_model};
@@ -197,7 +200,4 @@ pub use web_search::{
     is_explicit_web_search, parse_and_rank_searxng, parse_mwmbl, parse_wikipedia,
     rank_search_outcomes, strip_html, wikipedia_article_url,
 };
-pub use workspace::{
-    ConfigCardStatus, NavTab, PersonalAiConfigCard, ScreenRoute, TourStep, UserProfile,
-    WorkspaceState, window_title,
-};
+pub use workspace::{NavTab, ScreenRoute, TourStep, UserProfile, WorkspaceState, window_title};

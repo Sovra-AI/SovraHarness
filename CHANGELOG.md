@@ -8,28 +8,95 @@ Velopack feed (see the [release guide](docs/releasing.md)). A matching
 `vX.Y.Z` tag publishes the same version. The version is never the branch
 name `main`. Installed apps check that feed by themselves and offer the new version.
 
-Add entries under **Unreleased** as part of the change that introduces them.
-`cargo xtask release` moves them under the new version heading in the same
-commit that bumps the package version; a release is due once they have waited
+Add entries as part of the change that introduces them, preferably as a new file
+in [changelog.d](changelog.d/README.md) (so pull requests never conflict here), or
+under **Unreleased**. `cargo xtask release` moves both under the new version heading
+in the same commit that bumps the package version; a release is due once they have waited
 seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
-- **Sovra updates itself, with one click.** Installed copies look for a new version
-  quietly every few hours, download it in the background and check it, then say once
-  that it is ready. A small **Update** button appears beside the bell; one click
-  restarts Sovra into the new version, with chats and settings saved first. Ignoring
-  it is fine: the next time Sovra opens, it starts on the new version. Settings has a
-  **Sovra version** section with **Check for updates**, and `/update` does the same.
-  A copy built from source says it cannot update itself instead of trying.
+- **Map tests no longer print place coordinates.** They still check both positions
+  and that the returned places have different locations.
 
-- **A notification bell.** A small bell at the top right counts what is new and
-  opens a short list: a new version that is ready, and a scheduled task that did not
-  finish (with a quiet note when one finishes). Repeats update one item instead of
-  piling up, dismissed items stay gone, and closing the list marks them read. Only
-  important news also shows as the computer's own notification, and only while
-  Sovra is in the background. `/notifications` opens the list. Paired phones read
-  the same list and count with a new `notifications` data request.
+- **A reply can show a map of places, a picture, and a simple chart.** Ask where
+  something is, such as which shopping malls are nearby, and the places appear
+  together, each with its name, the area, and a short note (opening hours when
+  they are known). A place without a position is still listed. Choosing a place
+  sends only its name. A picture keeps its name even when it cannot be shown.
+  A comparison of numbers can be bars or a line. Ordinary answers stay as text.
+
+- **A skill in History looks like the pill in chat.** When a conversation’s name
+  or latest line starts with a skill shortcut, History shows that skill’s icon
+  and plain name in the same pill used on a message, and the rest of the words
+  stay beside it. The saved words are unchanged, so search, rename and copy
+  still use them.
+
+- **Security:** update `p521` to 0.14.1 (and `ecdsa` to 0.17.1) to address
+  RustSec advisory RUSTSEC-2026-0662.
+
+- **A phone opens the chat you are typing into.** When a paired phone lists this
+  computer's chats, it is now told which one the window is showing, so the phone can
+  open that conversation instead of guessing. While phone control is on, the window
+  reports it each time you switch chats, start a new one or reopen an old one.
+
+- **Code: choose the agent the helper works as.** More has an **Agent** picker beside
+  the model: Build, Plan, or an agent the project defines in `.opencode/agents/*.md` or
+  the `agents` setting of `opencode.json`, such as a careful reviewer. A project's own
+  agent starts from OpenCode's default rules, follows its own `model`, `steps` (tools
+  switch off and it sums up when they run out) and prompt, and the setup chip names it.
+  `/agents` and the **Choose how the coding helper works** skill (`/code-agent`) open
+  the picker. Typing `@docs` hands a request to the project's `docs` subagent; the
+  helper is told about the project's own subagents, which now get the project's
+  instructions and skills and may use their own model. Command files' `agent`, `model`
+  and `subagent` fields apply to the request they send.
+
+- **Code: more of opencode.json is honoured.** `agents` (and the older `agent`),
+  `commands` (and `command`), `compaction` (`auto`, `buffer` as a share or tokens,
+  `keep.tokens` of recent conversation kept word for word), `tool_output`
+  (`max_lines`, `max_bytes`), `skills` folders and the older `permission` and `tools`
+  maps (in the order written) now take effect instead of being refused or ignored. A
+  `#variant` on a model (`anthropic/claude#high`) sets how much it thinks.
+
+- **Code: Redo, fork and conversation files.** After **Go back**, **Redo** (or `/redo`)
+  brings back what it took away until you send a new request. The copy button beside a
+  request starts a new session from just before it, with that request ready to change;
+  `/fork` copies the whole conversation. Your files are not touched. `/export json`
+  saves the conversation as a file and `/import <file>` opens it as a new session, here
+  or on another computer (skill **Save or open a coding conversation**, `/code-save`).
+
+- **Code: attach pictures and files.** Paste a picture into the Code box, or press **+**
+  to choose pictures and text files; they wait above the box (each can be taken off)
+  and go with your next request. A model that can't see pictures is told so instead.
+
+- **Code: review every change.** **Review** in the Code bar lists every file that
+  differs from the last commit (or a branch or commit you type), each with its changes;
+  **Mark reviewed** folds a file away so what is left stays in view, as OpenCode's
+  review view does.
+
+- **Code: more headless options.** `sovra --code-headless` takes `-s <session>`,
+  `--fork`, `-m <provider/model>`, `--agent <name>` and `--title <text>`, as
+  `opencode run` does.
+
+- **Finished git checkouts can be cleared on purpose.** Ask to clean up
+  branches or checkouts, and the finished ones go: a merged pull request, or
+  commits already on the main line, with nothing left unsaved. The checkout you
+  are in, the main checkout, and anything still in progress stay.
+
+- **Deep research asks how long the report should be, then keeps what it found.**
+  Start research without saying how long it should be, and Sovra asks once: a
+  short overview, a detailed report (recommended), or a very detailed report.
+  A request that already says, and a task that runs on its own, skip the
+  question. The saved report keeps each finding and its sources. The chat shows
+  what was found on the board and a readable part of the report, and the full
+  report stays saved so you can open it.
+
+- **The My Personal AI column is gone from Knowledge.** That side panel
+  (search, the six cards, and Preview my AI) did not set anything up: Deployment
+  and Preview only changed a local label, and the other cards opened pages the
+  sidebar already opens. Knowledge is now just the knowledge page.
+
+## [0.11.0] — 2026-12-09
 
 - **The status bar shows which version you have.** Its bottom left quietly reads the
   installed version (for example "Sovra 0.10.0"), and the model moved to the bottom
@@ -4374,7 +4441,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.7.0...v0.8.0

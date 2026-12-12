@@ -76,6 +76,9 @@ pub(crate) type ScheduleReader = Arc<
         + Sync,
 >;
 
+/// The conversation the window shows, as the UI last reported it; `None` before any.
+pub(crate) type OpenChat = Arc<std::sync::Mutex<Option<String>>>;
+
 /// This computer's records a paired phone may read without the window: wired once in
 /// the composition root. Missing pieces answer with empty lists, not errors.
 #[derive(Clone)]
@@ -86,6 +89,7 @@ pub(crate) struct RemoteData {
     pub(crate) notifications:
         Option<tokio::sync::watch::Receiver<sovra_core::notifications::Inbox>>,
     pub(crate) updates: Option<tokio::sync::watch::Receiver<sovra_core::updates::UpdateState>>,
+    pub(crate) open_chat: OpenChat,
 }
 
 impl RemoteData {
@@ -98,6 +102,7 @@ impl RemoteData {
             schedules: None,
             notifications: None,
             updates: None,
+            open_chat: Arc::default(),
         }
     }
 
@@ -112,9 +117,16 @@ impl RemoteData {
             }
         };
         let value = match query {
-            DataQuery::Chats { limit } => threads(MAX_PAGE)
-                .await
-                .map(|threads| data::chats(&threads, limit)),
+            DataQuery::Chats { limit } => {
+                let open = self
+                    .open_chat
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
+                threads(MAX_PAGE)
+                    .await
+                    .map(|threads| data::chats(&threads, limit, open.as_deref()))
+            }
             DataQuery::Messages {
                 chat,
                 before,

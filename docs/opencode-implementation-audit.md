@@ -531,7 +531,7 @@ Every immediate upstream package/service directory is accounted for below. “In
 
 ### E07 Hosted services and OpenCode release infrastructure are separate missing product surfaces
 
-**Intentional divergence · P3.** The sibling repository includes the site/docs application, public-file distribution, release-selection service, data/statistics site and legacy services. Sovra uses GitHub releases and Velopack, with no in-app update checks wired, and does not reproduce those hosted deployments. Enterprise/sharing/account behavior and the data service need product decisions; their absence is not automatically a native coding-engine bug.
+**Intentional divergence · P3.** The sibling repository includes the site/docs application, public-file distribution, release-selection service, data/statistics site and legacy services. Sovra uses GitHub releases and Velopack, with in-app updates read from that feed ([Notifications and updates](notifications.md)), and does not reproduce those hosted deployments. Enterprise/sharing/account behavior and the data service need product decisions; their absence is not automatically a native coding-engine bug.
 
 **Correction and acceptance:** Keep these surfaces in the whole-product inventory, but implement only explicitly selected product requirements. Verify Sovra packaging independently; do not replace its approved release/version/security rules merely to imitate upstream infrastructure.
 

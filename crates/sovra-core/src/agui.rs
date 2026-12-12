@@ -466,6 +466,179 @@ pub fn llm_setup_widget_for_stage(
     }
 }
 
+/// One named place on a map. Coordinates are optional: a place that was not
+/// located still keeps its name, area and description.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MapPlace {
+    pub name: String,
+    pub area: String,
+    pub description: String,
+    /// Millionths of a degree. Absent when this place has no position.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latitude_micro: Option<i32>,
+    /// Millionths of a degree. Absent when this place has no position.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub longitude_micro: Option<i32>,
+}
+
+/// How a comparison of numbers is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChartKind {
+    Bar,
+    Line,
+}
+
+/// One labeled number in a chart.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ChartValue {
+    pub label: String,
+    /// Thousandths, so a saved chart round-trips without binary fractions.
+    pub value_milli: i64,
+}
+
+/// A place after coordinates are laid into one box. `x` and `y` run from 0 at
+/// the top-left to 1 at the bottom-right. North is up, so a higher latitude has
+/// a smaller `y`. Both are absent when the place has no coordinates.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlacedPlace {
+    pub name: String,
+    pub area: String,
+    pub description: String,
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+}
+
+/// Picture bytes the native surface can show. Anything else keeps the name only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureKind {
+    Png,
+    Jpeg,
+    Gif,
+    Webp,
+    Bmp,
+    Svg,
+}
+
+/// Millionths of a degree, or nothing when the number is not a real location.
+#[must_use]
+pub fn microdegrees(degrees: f64) -> Option<i32> {
+    if !degrees.is_finite() {
+        return None;
+    }
+    let scaled = (degrees * 1_000_000.0).round();
+    if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&scaled) {
+        return None;
+    }
+    // `scaled` is a whole number inside the i32 range, which f64 holds exactly.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "scaled is rounded and range-checked to fit in i32"
+    )]
+    Some(scaled as i32)
+}
+
+/// Thousandths of a chart value, or nothing when it is not a finite comparison.
+#[must_use]
+pub fn thousandths(value: f64) -> Option<i64> {
+    // 1e12 * 1000 stays inside the integers f64 represents exactly.
+    if !value.is_finite() || value.abs() > 1_000_000_000_000.0 {
+        return None;
+    }
+    let scaled = (value * 1_000.0).round();
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "scaled is rounded and capped inside the exact f64 integer range"
+    )]
+    Some(scaled as i64)
+}
+
+/// Lay places into one box. Different coordinates land on different points.
+/// A place missing either coordinate keeps its name and description and is not
+/// given a point, so the list can still show it.
+#[must_use]
+pub fn layout_places(places: &[MapPlace]) -> Vec<PlacedPlace> {
+    let located: Vec<(f64, f64)> = places
+        .iter()
+        .filter_map(
+            |place| match (place.latitude_micro, place.longitude_micro) {
+                (Some(latitude), Some(longitude)) => Some((
+                    f64::from(latitude) / 1_000_000.0,
+                    f64::from(longitude) / 1_000_000.0,
+                )),
+                _ => None,
+            },
+        )
+        .collect();
+    let latitudes: Vec<f64> = located.iter().map(|point| point.0).collect();
+    let longitudes: Vec<f64> = located.iter().map(|point| point.1).collect();
+    // Keep pins off the frame so a label still fits.
+    let x_of = unit_axis(&longitudes, false);
+    let y_of = unit_axis(&latitudes, true);
+    places
+        .iter()
+        .map(|place| {
+            let at = match (place.latitude_micro, place.longitude_micro) {
+                (Some(latitude), Some(longitude)) => Some((
+                    x_of(f64::from(longitude) / 1_000_000.0),
+                    y_of(f64::from(latitude) / 1_000_000.0),
+                )),
+                _ => None,
+            };
+            PlacedPlace {
+                name: place.name.clone(),
+                area: place.area.clone(),
+                description: place.description.clone(),
+                x: at.map(|point| point.0),
+                y: at.map(|point| point.1),
+            }
+        })
+        .collect()
+}
+
+fn unit_axis(values: &[f64], invert: bool) -> impl Fn(f64) -> f64 {
+    const INSET: f64 = 0.12;
+    let min = values.iter().copied().fold(f64::INFINITY, f64::min);
+    let max = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let span = max - min;
+    move |value| {
+        let unit = if !span.is_finite() || span == 0.0 {
+            0.5
+        } else {
+            INSET + (value - min) / span * (1.0 - INSET * 2.0)
+        };
+        if invert { 1.0 - unit } else { unit }
+    }
+}
+
+/// Recognise a picture by its bytes. A web address is not a picture.
+#[must_use]
+pub fn picture_kind(bytes: &[u8]) -> Option<PictureKind> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some(PictureKind::Png)
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some(PictureKind::Jpeg)
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some(PictureKind::Gif)
+    } else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        Some(PictureKind::Webp)
+    } else if bytes.starts_with(b"BM") {
+        Some(PictureKind::Bmp)
+    } else if svg_document(bytes) {
+        Some(PictureKind::Svg)
+    } else {
+        None
+    }
+}
+
+fn svg_document(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(512)];
+    let text = String::from_utf8_lossy(head);
+    let trimmed = text.trim_start_matches('\u{feff}').trim_start();
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("<svg") || (lower.starts_with("<?xml") && lower.contains("<svg"))
+}
+
 /// Native component vocabulary; no GUI or ADK dependency crosses the domain boundary.
 ///
 /// Saved through [`StoredComponent`]: serde cannot write an internally tagged
@@ -504,6 +677,21 @@ pub enum UiComponent {
         disabled: bool,
     },
     Divider,
+    /// Several named places. Coordinates are data for the layout, not a live map.
+    Places {
+        places: Vec<MapPlace>,
+    },
+    /// A picture. `bytes` is absent when the source cannot be shown; `name` remains.
+    Image {
+        name: String,
+        bytes: Option<Vec<u8>>,
+    },
+    /// A comparison of labeled numbers, drawn as bars or a line.
+    Chart {
+        title: String,
+        kind: ChartKind,
+        values: Vec<ChartValue>,
+    },
 }
 
 /// [`UiComponent`] as JSON. Struct variants keep the format replies were already
@@ -550,6 +738,19 @@ enum StoredComponent {
         disabled: bool,
     },
     Divider,
+    Places {
+        places: Vec<MapPlace>,
+    },
+    Image {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bytes: Option<Vec<u8>>,
+    },
+    Chart {
+        title: String,
+        kind: ChartKind,
+        values: Vec<ChartValue>,
+    },
 }
 
 impl From<UiComponent> for StoredComponent {
@@ -582,6 +783,17 @@ impl From<UiComponent> for StoredComponent {
                 disabled,
             },
             UiComponent::Divider => Self::Divider,
+            UiComponent::Places { places } => Self::Places { places },
+            UiComponent::Image { name, bytes } => Self::Image { name, bytes },
+            UiComponent::Chart {
+                title,
+                kind,
+                values,
+            } => Self::Chart {
+                title,
+                kind,
+                values,
+            },
         }
     }
 }
@@ -616,6 +828,17 @@ impl From<StoredComponent> for UiComponent {
                 disabled,
             },
             StoredComponent::Divider => Self::Divider,
+            StoredComponent::Places { places } => Self::Places { places },
+            StoredComponent::Image { name, bytes } => Self::Image { name, bytes },
+            StoredComponent::Chart {
+                title,
+                kind,
+                values,
+            } => Self::Chart {
+                title,
+                kind,
+                values,
+            },
         }
     }
 }
@@ -668,7 +891,7 @@ mod setup_tests {
 
 #[cfg(test)]
 mod component_storage_tests {
-    use super::UiComponent;
+    use super::{ChartKind, ChartValue, MapPlace, UiComponent, layout_places, microdegrees};
 
     /// Chat history stores replies as JSON. Every component must round-trip, or the
     /// whole conversation fails to save.
@@ -701,5 +924,126 @@ mod component_storage_tests {
                 heading: true
             }
         );
+    }
+
+    /// A places map, a picture and a chart survive chat history, and a text
+    /// component saved before they existed still loads.
+    #[test]
+    fn places_image_and_chart_round_trip_and_older_text_still_loads() {
+        let reply = UiComponent::Column(vec![
+            malls(),
+            UiComponent::Image {
+                name: "Central Phuket mall".into(),
+                bytes: Some(vec![0x89, b'P', b'N', b'G', 1, 2, 3]),
+            },
+            UiComponent::Chart {
+                title: "Shops compared".into(),
+                kind: ChartKind::Bar,
+                values: vec![
+                    ChartValue {
+                        label: "Floresta".into(),
+                        value_milli: 120_000,
+                    },
+                    ChartValue {
+                        label: "Festival".into(),
+                        value_milli: 80_000,
+                    },
+                ],
+            },
+        ]);
+        let saved = serde_json::to_string(&reply).expect("components serialize");
+        let read: UiComponent = serde_json::from_str(&saved).expect("components deserialize");
+        assert_eq!(read, reply);
+        let earlier = r#"{"type":"text","text":"Hi","heading":true}"#;
+        let older = serde_json::from_str::<UiComponent>(earlier).expect("older text loads");
+        assert_eq!(
+            older,
+            UiComponent::Text {
+                text: "Hi".into(),
+                heading: true
+            }
+        );
+        println!("component storage test passed");
+        println!("saved={saved}");
+        println!("older text still loads: {older:?}");
+    }
+
+    #[test]
+    fn distinct_coordinates_land_apart_and_a_place_without_them_keeps_its_words() {
+        let mut places = mall_places();
+        places.push(MapPlace {
+            name: "Boat Avenue".into(),
+            area: "Chalong".into(),
+            description: "Local souvenirs, better than the malls for gifts.".into(),
+            latitude_micro: None,
+            longitude_micro: None,
+        });
+        places.push(MapPlace {
+            name: "Only a latitude".into(),
+            area: "Somewhere".into(),
+            description: "Not enough to plot.".into(),
+            latitude_micro: Some(7_000_000),
+            longitude_micro: None,
+        });
+        let laid = layout_places(&places);
+        let central = &laid[0];
+        let jungceylon = &laid[1];
+        let (central_x, central_y) = (central.x.expect("central"), central.y.expect("central"));
+        let (jung_x, jung_y) = (
+            jungceylon.x.expect("jungceylon"),
+            jungceylon.y.expect("jungceylon"),
+        );
+        assert!(
+            (central_x - jung_x).abs() > 0.05,
+            "longitudes differ, so x differs: {central_x} vs {jung_x}"
+        );
+        assert!(
+            (central_y - jung_y).abs() > 0.05,
+            "latitudes differ, so y differs: {central_y} vs {jung_y}"
+        );
+        // Central is farther north, and north is the top of the box.
+        assert!(central_y < jung_y);
+        assert!(central_x > jung_x);
+        let boat = &laid[2];
+        assert_eq!(boat.name, "Boat Avenue");
+        assert_eq!(
+            boat.description,
+            "Local souvenirs, better than the malls for gifts."
+        );
+        assert_eq!(boat.x, None);
+        assert_eq!(boat.y, None);
+        assert_eq!(laid[3].name, "Only a latitude");
+        assert_eq!(laid[3].description, "Not enough to plot.");
+        assert_eq!(laid[3].x, None);
+        println!(
+            "layout test passed central=({central_x},{central_y}) jungceylon=({jung_x},{jung_y}) boat=({}, none)",
+            boat.name
+        );
+    }
+
+    fn malls() -> UiComponent {
+        UiComponent::Places {
+            places: mall_places(),
+        }
+    }
+
+    fn mall_places() -> Vec<MapPlace> {
+        vec![
+            MapPlace {
+                name: "Central Phuket".into(),
+                area: "Phuket Town".into(),
+                description: "Floresta and Festival, joined by a skywalk. Open 11:00–22:00.".into(),
+                latitude_micro: microdegrees(7.875),
+                longitude_micro: microdegrees(98.375),
+            },
+            MapPlace {
+                name: "Jungceylon".into(),
+                area: "Patong".into(),
+                description:
+                    "In Patong, with a food court and an evening square. Open 11:00–22:00.".into(),
+                latitude_micro: microdegrees(7.75),
+                longitude_micro: microdegrees(98.25),
+            },
+        ]
     }
 }

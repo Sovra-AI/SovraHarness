@@ -1,4 +1,4 @@
-//! The main window's root view: title bar (when the app draws one), Login / 3-column Main Chat workspace, and status bar.
+//! The main window's root view: title bar (when the app draws one), Login, the workspace, and status bar.
 
 use gpui_kit::component::{
     ActiveTheme as _, Selectable as _, TitleBar, WindowExt as _, h_flex,
@@ -19,12 +19,11 @@ use sovra_core::{
 use crate::RuntimeClient;
 use crate::chat_view::{ChatPresentation, render_chat_column};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
-use crate::inspector::render_inspector;
 use crate::knowledge_view::render_knowledge_view;
 use crate::login::render_login_screen;
 use crate::my_ais_view::render_my_ais_view;
 use crate::schedules_view::render_schedules_view;
-use crate::sidebar::render_sidebar;
+use crate::sidebar::{SidebarChrome, render_sidebar};
 
 /// How long the UI waits to coalesce streamed tokens into one update.
 const FRAME_BUDGET: std::time::Duration = std::time::Duration::from_millis(8);
@@ -146,7 +145,6 @@ pub struct Shell {
     pub(crate) explorer: crate::knowledge_explorer::ExplorerView,
     pub(crate) file_index: crate::file_index_view::FileIndexView,
     pub(crate) memory_view: Entity<crate::memory_view::MemoryView>,
-    search_input: Entity<InputState>,
     history_search_input: Entity<InputState>,
     rename_thread_input: Entity<InputState>,
     schedule_name_input: Entity<InputState>,
@@ -180,6 +178,9 @@ pub struct Shell {
     pub(crate) people_groups_shown: usize,
     /// Counts address-book changes, so the People list knows when to search again.
     pub(crate) people_revision: u64,
+    /// The conversation last reported to the runtime as the one on screen, so a paired
+    /// phone reads the chat its typing goes into; sent again only when it changes.
+    announced_open_chat: Option<String>,
     /// The People list's last search, reused while nothing it reads changed.
     pub(crate) people_list: std::cell::RefCell<crate::knowledge_view::PeopleListCache>,
     _people_search_events: Subscription,
@@ -279,8 +280,6 @@ impl Shell {
                 InputEvent::PressEnter { .. } => {}
             },
         );
-        let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search anything..."));
         let skill_library = crate::skill_library::SkillLibrary::new(window, cx);
         let plugins = crate::plugin_browser::PluginBrowser::new(window, cx);
         let explorer = crate::knowledge_explorer::ExplorerView::new(window, cx);
@@ -1307,7 +1306,6 @@ impl Shell {
             explorer,
             file_index,
             memory_view,
-            search_input,
             history_search_input,
             rename_thread_input,
             schedule_name_input,
@@ -1336,6 +1334,7 @@ impl Shell {
             people_shown: sovra_core::PEOPLE_PAGE,
             people_groups_shown: sovra_core::PEOPLE_PAGE,
             people_revision: 0,
+            announced_open_chat: None,
             people_list: std::cell::RefCell::default(),
             _people_search_events: people_search_events,
             people_open_review: None,
@@ -1407,10 +1406,14 @@ impl Shell {
         let connections_summary = self.models.read(cx).connection_nav_summary();
         render_sidebar(
             &self.state,
+            &self.skills,
             connections_summary.as_deref(),
             &self.history_search_input,
             &self.rename_thread_input,
-            self.history_compact || self.state.history_collapsed,
+            SidebarChrome::from_flags(
+                self.history_compact || self.state.history_collapsed,
+                self.short_window,
+            ),
             cx,
         )
         .into_any_element()
@@ -2185,6 +2188,30 @@ impl Shell {
         self.refresh(cx);
     }
 
+    /// Tells the runtime which conversation is on screen whenever that changes, by any
+    /// path (new chat, history, delete, restore), so a paired phone's chat list names
+    /// the one its typing goes into. Checked each render instead of at every switch so
+    /// no new switching path can forget it. Only while phone control is on: no phone
+    /// reads it otherwise, and turning control on announces the current one before any
+    /// phone can pair.
+    fn announce_open_chat(&mut self, cx: &mut Context<Self>) {
+        if self.state.remote_control.generation.is_none() {
+            self.announced_open_chat = None;
+            return;
+        }
+        if self.announced_open_chat.as_deref() == Some(self.state.session_id.as_str()) {
+            return;
+        }
+        let session_id = self.state.session_id.clone();
+        let _ = cx
+            .global::<RuntimeClient>()
+            .0
+            .send(Command::ConversationShown {
+                session_id: session_id.clone(),
+            });
+        self.announced_open_chat = Some(session_id);
+    }
+
     pub fn select_thread(&mut self, session_id: &str, cx: &mut Context<Self>) {
         let previous = self.state.session_id.clone();
         self.forget_pending_delete(cx);
@@ -2316,6 +2343,15 @@ impl Shell {
                 });
         }
         self.refresh(cx);
+    }
+
+    /// Move the keyboard into History search. Typed words then filter saved
+    /// chats through the field's own change event, using the stored title.
+    pub fn focus_history_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history_search_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
     }
 
     pub fn begin_rename_thread(
@@ -2550,22 +2586,6 @@ impl Shell {
         self.refresh(cx);
     }
 
-    pub fn preview_personal_ai(&mut self, cx: &mut Context<Self>) {
-        self.state.activate_preview_ai();
-        self.refresh(cx);
-    }
-
-    pub fn handle_config_card_click(&mut self, key: &str, cx: &mut Context<Self>) {
-        match key {
-            "model" => self.select_tab(NavTab::MyAis, cx),
-            "deployment" => self.state.activate_preview_ai(),
-            "knowledge" => self.select_tab(NavTab::Knowledge, cx),
-            "memory" | "behaviour" | "guardrails" => self.select_tab(NavTab::Settings, cx),
-            _ => {}
-        }
-        self.refresh(cx);
-    }
-
     pub fn handle_llm_setup_action(
         &mut self,
         target: &str,
@@ -2786,6 +2806,7 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.continue_helper_setup(window, cx);
+        self.announce_open_chat(cx);
         if let Some(text) = self.pending_composer_text.take() {
             let end = text.len();
             self.skill_menu = crate::skill_menu::MenuState::default();
@@ -3255,10 +3276,11 @@ impl Shell {
                             };
                             overlay.child(render_sidebar(
                                 &self.state,
+                                &self.skills,
                                 connections_summary.as_deref(),
                                 &self.history_search_input,
                                 &self.rename_thread_input,
-                                false,
+                                SidebarChrome::from_flags(false, self.short_window),
                                 cx,
                             ))
                         }),
@@ -3279,9 +3301,6 @@ impl Shell {
                     } else {
                         body.child(div().absolute().inset_0().occlude().child(panel))
                     };
-                }
-                if self.state.active_tab == NavTab::Knowledge && self.inspector_docked {
-                    body = body.child(render_inspector(&self.state, &self.search_input, cx));
                 }
                 v_flex()
                     .flex_1()

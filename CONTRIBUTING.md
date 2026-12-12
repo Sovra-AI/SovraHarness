@@ -79,17 +79,22 @@ requests so CI, changelog, and review happen before `main` moves.
    gitmoji and conventional scope (`✨ feat(ui): …`, `🐛 fix(runtime): …`,
    `📝 docs: …`). No attribution or co-author trailers.
 3. **Mandatory Changelog & README rule:** Every change that adds, changes,
-   fixes, or removes behaviour updates [CHANGELOG.md](CHANGELOG.md) under
-   **Unreleased**, and [README.md](README.md) whenever user-visible features,
-   tabs, or commands change. CI fails the pull request if `CHANGELOG.md` is
-   untouched; add the `skip-changelog` label only for a docs-only or CI-only
-   change that has nothing to record.
-4. Open a pull request against the upstream `main`, including from your fork.
-   Fill in the template and record the checks run and any failures. Maintainers
-   arrange review and apply labels such as `skip-changelog` when appropriate.
-   CI must be green.
-5. Maintainers squash-merge the pull request. The squash title is the PR title (gitmoji
-   prefix, same style as commits). Delete the branch on merge.
+   fixes, or removes behaviour adds a changelog entry: a new
+   `changelog.d/<topic>.md` file ([format](changelog.d/README.md)), which never
+   conflicts with other pull requests, or an edit under **Unreleased** in
+   [CHANGELOG.md](CHANGELOG.md). Update [README.md](README.md) whenever
+   user-visible features, tabs, or commands change. CI fails the pull request
+   without an entry; add the `skip-changelog` label only for a docs-only or
+   CI-only change that has nothing to record.
+4. Open the pull request with `cargo xtask pr` (`--draft` for work in progress,
+   `--skip-changelog` for docs/CI-only work). It checks for the changelog entry,
+   pushes, opens the pull request against `main` titled after the first commit,
+   and turns on auto-merge. From a fork, open it on GitHub and fill in the
+   template. Record the checks run and any failures.
+5. The required **CI** check must pass on `main`'s ruleset; the pull request then
+   squash-merges itself. The squash title is the PR title (gitmoji prefix, same
+   style as commits), and the branch is deleted on merge. If `main` moved and
+   GitHub reports a conflict, rebase and push again; auto-merge stays on.
 
 Do not force-push `main`. Do not commit to `main` on your laptop except for
 an agreed hotfix; even then, prefer a pull request so CI still runs.
@@ -110,11 +115,13 @@ plain-English title, description, and example prompt.
 | Nearby      | Ubuntu        | Same-room code tests (macOS 15 runners block local multicast) |
 | Compile     | Windows       | `cargo check --workspace --locked --all-targets`    |
 | Workflows   | Ubuntu        | actionlint and zizmor over `.github`                |
-| Changelog   | Ubuntu        | `CHANGELOG.md` changed (pull requests only)         |
+| Changelog   | Ubuntu        | A `changelog.d/` entry or `CHANGELOG.md` edit (pull requests only) |
 | **CI**      | Ubuntu        | Aggregator — required check for branch protection |
 
-A new push on a pull request cancels the previous run for that PR. Pushes to
-`main` are never cancelled, so a green result on `main` is trustworthy.
+A new push on a pull request cancels the previous run for that PR, and a newer
+manual run (`gh workflow run ci.yml --ref <branch>`) cancels the older one for
+the same branch. Pushes to `main` and the Release workflow's CI are never
+cancelled, so a green result on `main` is trustworthy.
 
 The two test jobs use the `macos-ci` and `nearby` profiles in
 `.config/nextest.toml`. Both run every test after a failure, so one run names
@@ -147,27 +154,27 @@ jobs cannot acquire a runner; the workflow files do not prove the account's plan
 
 ## Branch protection
 
-Where the organisation's plan supports it, configure a ruleset on `main`.
-Until protection is enabled, follow these rules during review and treat a red
-**CI** check as a blocked merge.
+The repository ruleset **main: CI must pass** (Settings → Rules) protects `main`:
 
-Turn on a ruleset (or classic branch protection) on
-`main`:
+- The **CI** aggregator check must pass before a pull request merges. It is not
+  required to be up to date with `main`, so one merge does not force every other
+  open pull request to rebase and rerun an hour of CI; the push to `main` runs CI
+  again on the merged result.
+- Force pushes and deleting `main` are blocked.
+- Repository and organisation admins may bypass it. That keeps the release step
+  (`git push origin HEAD:main` of the commit `cargo xtask release` prepared) working;
+  do not use the bypass for ordinary changes.
 
-- Require a pull request before merging, 1 approving review
-- Dismiss stale reviews on new commits
-- Require review from Code Owners (`.github/CODEOWNERS`)
-- Require conversation resolution
-- Require status checks: **CI** (the aggregator job), and do not skip if
-  they are pending
-- Block force pushes and branch deletions
-- Optionally require linear history and allow only squash merges
+The repository allows only squash merges, turns on auto-merge, and deletes a
+branch once its pull request merges, so `cargo xtask pr` (or `gh pr merge --auto
+--squash`) leaves nothing to come back for. Review is not required by the ruleset;
+`.github/CODEOWNERS` still requests the default reviewers.
 
 ## Releasing
 
 A push to `main` that updates the downloadable executables bumps `version` in
 the root `Cargo.toml` above the version already published on the GitHub Release
-and Velopack feed, and moves the **Unreleased** changelog entries under that
+and Velopack feed, and moves the waiting changelog entries (`changelog.d/` and **Unreleased**) under that
 same version in the same change. The package version is a semantic version,
 never the branch name `main`. `.github/workflows/release.yml` then
 release-builds the three executables — macOS `sovra` on `macos-15`, Windows
@@ -175,7 +182,8 @@ release-builds the three executables — macOS `sovra` on `macos-15`, Windows
 `cargo build --release --locked --package sovra-app`, and publishes them on
 that existing feed. A matching `vX.Y.Z` tag runs the same workflow when the tag
 equals that package version. Signing is skipped when its secrets are absent.
-In-app update checks are not implemented. See the [roadmap](docs/roadmap.md).
+Installed copies find and offer the new version by themselves; see
+[Notifications and updates](docs/notifications.md).
 Do not bump the version on a push
 that does not publish executables, and do not publish the same version twice.
 

@@ -595,3 +595,54 @@ mod tests {
         assert!(valid_commit_message(&"x".repeat(MAX_COMMIT_MESSAGE_BYTES + 1)).is_none());
     }
 }
+
+/// Most files one review lists.
+pub const MAX_REVIEW_FILES: usize = 200;
+
+/// What a review may compare with: a branch, tag or commit name, never an option
+/// for git (`-…`) and never more than one word.
+pub fn valid_review_base(base: &str) -> Option<String> {
+    let base = base.trim();
+    (!base.is_empty()
+        && base.len() <= MAX_BRANCH_CHARS
+        && !base.starts_with('-')
+        && !base.contains("..")
+        && base.chars().all(|ch| {
+            ch.is_alphanumeric() || matches!(ch, '-' | '_' | '/' | '.' | '~' | '^' | '@')
+        }))
+    .then(|| base.to_owned())
+}
+
+/// `git diff --name-status -z` output as `(status letter, path)` pairs.
+pub fn parse_name_status(output: &str) -> Vec<(char, String)> {
+    let mut fields = output.split('\0').filter(|field| !field.is_empty());
+    let mut found = Vec::new();
+    while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
+        if let Some(letter) = status.chars().next() {
+            found.push((letter, path.to_owned()));
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::{parse_name_status, valid_review_base};
+
+    #[test]
+    fn review_bases_and_name_status() {
+        assert_eq!(valid_review_base(" main "), Some("main".into()));
+        assert_eq!(valid_review_base("HEAD~3"), Some("HEAD~3".into()));
+        assert_eq!(valid_review_base("--output=x"), None);
+        assert_eq!(valid_review_base("a b"), None);
+        assert_eq!(valid_review_base("a..b"), None);
+        assert_eq!(
+            parse_name_status("M\0src/lib.rs\0A\0new file.txt\0D\0old.rs\0"),
+            [
+                ('M', "src/lib.rs".to_owned()),
+                ('A', "new file.txt".to_owned()),
+                ('D', "old.rs".to_owned())
+            ]
+        );
+    }
+}

@@ -1,5 +1,6 @@
 //! Headless Code runs for scripts and CI: `sovra --code-headless --folder <dir>
-//! --prompt <text> [--mode <mode>] [--auto] [--continue] [--file <path>]…`. Pure rules
+//! --prompt <text> [--mode <mode>] [--auto] [--continue | --session <id>] [--fork]
+//! [--model <provider/model>] [--agent <name>] [--title <text>] [--file <path>]…`. Pure rules
 //! only: argument parsing, the JSON line each event becomes (the shape `opencode run
 //! --format json` prints: `type`, `timestamp`, `sessionID` and a `part`), and what the
 //! driver does next. Nobody can answer an approval card in a headless run, so every card
@@ -22,12 +23,15 @@ pub const MAX_ATTACHED_FILE_BYTES: u64 = 10 * 1024 * 1024;
 
 /// Printed for `--help` and after a usage error.
 pub const HEADLESS_USAGE: &str = "Usage: sovra --code-headless --folder <dir> --prompt <text> \
-[--mode manual|accept-edits|plan|auto] [--auto] [--continue] [--file <path>]...\n\
+[--mode manual|accept-edits|plan|auto] [--auto] [--continue | -s <session>] [--fork] \
+[-m <provider/model[#variant]>] [--agent <name>] [--title <text>] [--file <path>]...\n\
 Runs one Code request without a window and prints one JSON object per line \
 (text, reasoning, tool_use, step_start, step_finish, todos, committed, error), each with \
 a timestamp and sessionID, the way `opencode run --format json` does. \
 Approval requests are declined unless --auto allows what no rule refuses. \
---continue resumes the folder's latest session; --file attaches a text file to the request. \
+--continue resumes the folder's latest session and -s a given one; --fork runs in a copy of it. \
+-m and --agent choose the model and agent for this request; --title names the session. \
+--file attaches a text file to the request. \
 Exits 0 when the request finishes, 1 when it fails, 2 on a usage error.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +45,16 @@ pub struct HeadlessRequest {
     pub continue_last: bool,
     /// Text files whose contents join the request, in order.
     pub files: Vec<String>,
+    /// Resume this session (`opencode run --session`).
+    pub session: Option<String>,
+    /// Run in a copy of the resumed session instead of the session itself.
+    pub fork: bool,
+    /// `provider/model#variant` for this request.
+    pub model: Option<String>,
+    /// The agent this request runs as.
+    pub agent: Option<String>,
+    /// A name for the session.
+    pub title: Option<String>,
 }
 
 impl HeadlessRequest {
@@ -52,6 +66,8 @@ impl HeadlessRequest {
         let mut auto = false;
         let mut continue_last = false;
         let mut files = Vec::new();
+        let (mut session, mut fork, mut model, mut agent, mut title) =
+            (None, false, None, None, None);
         let mut args = args.into_iter();
         while let Some(flag) = args.next() {
             let mut value = || args.next().ok_or_else(|| format!("{flag} needs a value."));
@@ -60,7 +76,30 @@ impl HeadlessRequest {
                 "--prompt" => prompt = Some(value()?),
                 "--mode" => mode = parse_mode(&value()?)?,
                 "--auto" => auto = true,
-                "--continue" => continue_last = true,
+                "--continue" | "-c" => continue_last = true,
+                "--session" | "-s" => session = Some(value()?),
+                "--fork" => fork = true,
+                "--model" | "-m" => {
+                    let reference = value()?;
+                    if !reference.contains('/') {
+                        return Err("--model must look like provider/model.".into());
+                    }
+                    model = Some(reference);
+                }
+                "--agent" => {
+                    let id = value()?;
+                    if !super::agent_registry::valid_agent_id(&id) {
+                        return Err(format!("--agent {id:?} isn't an agent name."));
+                    }
+                    agent = Some(id.trim().to_owned());
+                }
+                "--title" => {
+                    let text = value()?;
+                    title = Some(
+                        super::normalize_session_title(&text)
+                            .ok_or("--title must be one line of up to 200 characters.")?,
+                    );
+                }
                 "--file" => {
                     let file = value()?;
                     if file.trim().is_empty() {
@@ -81,6 +120,12 @@ impl HeadlessRequest {
         if prompt.len() > MAX_PROMPT_BYTES {
             return Err("--prompt is too long.".into());
         }
+        if continue_last && session.is_some() {
+            return Err("Use --continue or --session, not both.".into());
+        }
+        if fork && !continue_last && session.is_none() {
+            return Err("--fork needs --continue or --session to say what to copy.".into());
+        }
         Ok(Self {
             folder,
             prompt,
@@ -88,6 +133,11 @@ impl HeadlessRequest {
             auto,
             continue_last,
             files,
+            session,
+            fork,
+            model,
+            agent,
+            title,
         })
     }
 }
@@ -337,6 +387,12 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::ThinkingChanged { session_id, .. }
         | CodeEvent::ModelChanged { session_id, .. }
         | CodeEvent::EngineChanged { session_id, .. }
+        | CodeEvent::AgentChanged { session_id, .. }
+        | CodeEvent::Redone { session_id, .. }
+        | CodeEvent::Attached { session_id, .. }
+        | CodeEvent::Reviewed { session_id, .. }
+        | CodeEvent::RedoAvailable { session_id, .. }
+        | CodeEvent::AgentsListed { session_id, .. }
         | CodeEvent::EngineOptions { session_id, .. }
         | CodeEvent::DraftSaved { session_id, .. }
         | CodeEvent::DraftFailed { session_id, .. }
@@ -401,6 +457,41 @@ fn state_name(state: CallState) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_session_model_agent_and_title_flags_parse() {
+        let request = HeadlessRequest::parse(
+            [
+                "--folder",
+                "/w",
+                "--prompt",
+                "Hi",
+                "-s",
+                "abc",
+                "--fork",
+                "-m",
+                "anthropic/claude#high",
+                "--agent",
+                "reviewer",
+                "--title",
+                "Night run",
+            ]
+            .map(str::to_owned),
+        )
+        .expect("valid");
+        assert_eq!(request.session.as_deref(), Some("abc"));
+        assert!(request.fork);
+        assert_eq!(request.model.as_deref(), Some("anthropic/claude#high"));
+        assert_eq!(request.agent.as_deref(), Some("reviewer"));
+        assert_eq!(request.title.as_deref(), Some("Night run"));
+        let parse =
+            |args: &[&str]| HeadlessRequest::parse(args.iter().map(|arg| (*arg).to_owned()));
+        assert!(parse(&["--folder", "/w", "--prompt", "Hi", "--fork"]).is_err());
+        assert!(parse(&["--folder", "/w", "--prompt", "Hi", "-c", "-s", "x"]).is_err());
+        assert!(parse(&["--folder", "/w", "--prompt", "Hi", "-m", "claude"]).is_err());
+        assert!(parse(&["--folder", "/w", "--prompt", "Hi", "--agent", "two words"]).is_err());
+        assert!(parse(&["--folder", "/w", "--prompt", "Hi", "-c", "--fork"]).is_ok());
+    }
+
     use super::*;
     use crate::code::{CodeCall, FileChange};
 
@@ -472,6 +563,7 @@ mod tests {
         let session = |id: &str, folder: &str, archived: bool| CodeSessionSummary {
             thinking: crate::ai_tiers::ThinkingLevel::default(),
             engine: None,
+            agent: None,
             id: id.into(),
             title: id.into(),
             folder: folder.into(),

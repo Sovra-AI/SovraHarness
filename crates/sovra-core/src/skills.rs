@@ -42,6 +42,13 @@ pub enum SkillAction {
     CodeInit,
     /// Opens Code with `/review` ready: the helper reviews the project's changes.
     CodeReview,
+    /// Opens Code's agent picker (`/agents`).
+    CodeAgent,
+    /// Opens Code with `/fork` ready: the conversation is copied into a new session.
+    CodeFork,
+    /// Opens Code with `/export json` ready: the conversation saved as a file
+    /// `/import` opens again.
+    CodeSave,
     Knowledge,
     ExploreKnowledge,
     Schedules,

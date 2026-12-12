@@ -5,9 +5,9 @@
       "visible": true,
       "bounds": {
         "x": 889.0,
-        "y": -2792.0,
+        "y": -2813.0,
         "width": 367.0,
-        "height": 3556.0
+        "height": 3577.0
       }
     },
     {
@@ -38,21 +38,9 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 1081.0,
+        "x": 1111.0,
         "y": 0.0,
         "width": 169.0,
-        "height": 33.0
-      }
-    },
-    {
-      "target": "35bbf3fe1309404d",
-      "label": "Notifications",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 1250.0,
-        "y": 0.0,
-        "width": 22.0,
         "height": 33.0
       }
     },
@@ -62,7 +50,7 @@
       "bounds": {
         "x": 80.0,
         "y": 7.5,
-        "width": 1001.0,
+        "width": 1031.0,
         "height": 18.0
       }
     },
@@ -161,6 +149,19 @@
       }
     },
     {
+      "target": "8348c60b9e4275ef",
+      "label": "Review changes: every file that differs from the last commit",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 977.0,
+        "y": 42.0,
+        "width": 107.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "809e3a370bfcdf86",
       "label": "More: name, model, thinking, language, instructions and git",
       "role": "Button",
@@ -240,7 +241,7 @@
         "x": 865.0,
         "y": 87.0,
         "width": 415.0,
-        "height": 568.0
+        "height": 528.0
       }
     },
     {
@@ -356,7 +357,7 @@
       }
     },
     {
-      "target": "9813dc6128ac4cc2",
+      "target": "b5f786599021e7bf",
       "label": "app.js",
       "role": "MultilineTextInput",
       "visible": true,
@@ -368,7 +369,7 @@
       }
     },
     {
-      "target": "4ceb699c65675bfb",
+      "target": "a760f7cb033aff65",
       "visible": true,
       "bounds": {
         "x": 512.0,
@@ -944,25 +945,13 @@
       }
     },
     {
-      "target": "21b60165a1c2eebf",
-      "label": "Plan",
-      "role": "List",
-      "visible": true,
-      "bounds": {
-        "x": 889.0,
-        "y": 628.0,
-        "width": 367.0,
-        "height": 102.0
-      }
-    },
-    {
       "target": "dcb2382d6abcc08e",
       "visible": true,
       "bounds": {
         "x": 865.0,
-        "y": 655.0,
+        "y": 615.0,
         "width": 415.0,
-        "height": 139.0
+        "height": 179.0
       }
     },
     {
@@ -970,29 +959,29 @@
       "visible": true,
       "bounds": {
         "x": 881.0,
-        "y": 664.0,
+        "y": 624.0,
         "width": 383.0,
-        "height": 114.0
+        "height": 154.0
       }
     },
     {
-      "target": "bf376e3be32227ea",
+      "target": "5ad1ddfb23815058",
       "label": "Describe your next code change",
       "role": "MultilineTextInput",
       "visible": true,
       "bounds": {
         "x": 898.0,
-        "y": 673.0,
+        "y": 633.0,
         "width": 357.0,
         "height": 56.0
       }
     },
     {
-      "target": "7335a9e809148659",
+      "target": "aedb37829cbb118f",
       "visible": true,
       "bounds": {
         "x": 898.0,
-        "y": 673.0,
+        "y": 633.0,
         "width": 357.0,
         "height": 56.0
       }
@@ -1002,9 +991,57 @@
       "visible": true,
       "bounds": {
         "x": 898.0,
-        "y": 673.0,
+        "y": 633.0,
         "width": 357.0,
         "height": 56.0
+      }
+    },
+    {
+      "target": "be345616cae4683e",
+      "label": "Attach pictures or files",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 898.0,
+        "y": 693.0,
+        "width": 24.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "5e9a8337be502126",
+      "label": "Edits allowed. Choose how much the helper asks before it acts",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 926.0,
+        "y": 693.0,
+        "width": 160.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "88b3a19248261b86",
+      "label": "the chat model · Think hard",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 1090.0,
+        "y": 693.0,
+        "width": 73.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "b11d6d5041c51f02",
+      "label": "Undo changes",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 1171.0,
+        "y": 693.0,
+        "width": 84.0,
+        "height": 36.0
       }
     },
     {
@@ -1020,49 +1057,13 @@
       }
     },
     {
-      "target": "5e9a8337be502126",
-      "label": "Edits allowed. Choose how much the helper asks before it acts",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 898.0,
-        "y": 733.0,
-        "width": 160.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "88b3a19248261b86",
-      "label": "the chat model · Think hard",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 1062.0,
-        "y": 733.0,
-        "width": 61.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "b11d6d5041c51f02",
-      "label": "Undo changes",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 1131.0,
-        "y": 733.0,
-        "width": 84.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "c98cd85136b1f247",
       "label": "Send",
       "role": "Button",
       "visible": true,
       "disabled": true,
       "bounds": {
-        "x": 1219.0,
+        "x": 898.0,
         "y": 733.0,
         "width": 36.0,
         "height": 36.0
@@ -1108,10 +1109,22 @@
       "role": "Comment",
       "visible": false,
       "bounds": {
-        "x": 928.0,
-        "y": -2792.0,
-        "width": 328.0,
-        "height": 39.0
+        "x": 945.0,
+        "y": -2813.0,
+        "width": 311.0,
+        "height": 60.0
+      }
+    },
+    {
+      "target": "09722dc61be9a791",
+      "label": "Start a new session from before this request",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 889.0,
+        "y": -2801.0,
+        "width": 24.0,
+        "height": 36.0
       }
     },
     {
@@ -1120,8 +1133,8 @@
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 900.0,
-        "y": -2790.5,
+        "x": 917.0,
+        "y": -2801.0,
         "width": 24.0,
         "height": 36.0
       }
@@ -1209,7 +1222,7 @@
       }
     },
     {
-      "target": "602e6613501bf7e5",
+      "target": "1df1a509cf617da5",
       "role": "Button",
       "visible": false,
       "bounds": {
@@ -1319,6 +1332,18 @@
       }
     },
     {
+      "target": "21b60165a1c2eebf",
+      "label": "Plan",
+      "role": "List",
+      "visible": false,
+      "bounds": {
+        "x": 889.0,
+        "y": 628.0,
+        "width": 367.0,
+        "height": 102.0
+      }
+    },
+    {
       "target": "9b4780c3b57452d8",
       "label": "Read the project · Done",
       "role": "ListItem",
@@ -1355,6 +1380,18 @@
       }
     },
     {
+      "target": "3808414a195ae185",
+      "label": "Draft saved",
+      "role": "Status",
+      "visible": false,
+      "bounds": {
+        "x": 1167.0,
+        "y": 711.0,
+        "width": 0.0,
+        "height": 0.0
+      }
+    },
+    {
       "target": "f198f409878dabd5",
       "label": "Changed 1 file · +2 −2",
       "role": "Note",
@@ -1365,25 +1402,13 @@
         "width": 367.0,
         "height": 18.0
       }
-    },
-    {
-      "target": "3808414a195ae185",
-      "label": "Draft saved",
-      "role": "Status",
-      "visible": false,
-      "bounds": {
-        "x": 1127.0,
-        "y": 751.0,
-        "width": 0.0,
-        "height": 0.0
-      }
     }
   ],
-  "total": 121,
+  "total": 123,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
-  "revision": "75beabd12bfd6ac7",
-  "view": "2d34e5963a987823"
+  "revision": "fe99629fc8562263",
+  "view": "68977e5ebf48afe4"
 }

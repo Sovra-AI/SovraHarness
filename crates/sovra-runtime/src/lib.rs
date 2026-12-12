@@ -811,6 +811,7 @@ async fn serve(
         },
     );
     // After the schedules runtime: a paired phone reads the schedule book through it.
+    let open_chat: remote_control::OpenChat = Arc::default();
     let remote_control = remote_control::RemoteRuntime::start(
         remote_control,
         events.clone(),
@@ -821,6 +822,7 @@ async fn serve(
             schedules: Some(schedules.reader()),
             notifications: Some(notifications.reader()),
             updates: Some(updates.reader()),
+            open_chat: Arc::clone(&open_chat),
         },
     );
     while let Ok(command) = commands.recv().await {
@@ -1181,6 +1183,11 @@ async fn serve(
             Command::LoadChatHistory => {
                 chat_history.load();
             }
+            Command::ConversationShown { session_id } => {
+                *open_chat
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session_id);
+            }
             Command::SaveChatThread { thread } => {
                 if let Some(message) = thread
                     .messages
@@ -1429,6 +1436,8 @@ async fn serve(
                         } else {
                             None
                         },
+                        unattended: schedules.is_unattended(&session_id)
+                            || sovra_core::channel_of_session(&session_id).is_some(),
                     },
                 );
                 runs.insert(session_id, run);
@@ -1633,6 +1642,8 @@ struct PromptJob {
     remote_caller: Arc<plugins::code::ToolRouter>,
     approvals: terminal::ApprovalWatch,
     pi_deployment: Option<Arc<dyn sovra_core::raspberry_pi::PiDeployment>>,
+    /// A scheduled task, or a chat on a linked phone service, cannot click a choice.
+    unattended: bool,
 }
 
 fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
@@ -1659,6 +1670,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
         remote_caller,
         approvals,
         pi_deployment,
+        unattended,
     } = job;
     let asking = {
         let session_id = session_id.clone();
@@ -1820,6 +1832,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 session_id: session_id.clone(),
                 run_id: sovra_adk::new_research_run_id(),
                 prompt,
+                unattended,
             };
             if let Some(timeout) = timeout {
                 let (relay, relayed) = quiet_deadline::relay();

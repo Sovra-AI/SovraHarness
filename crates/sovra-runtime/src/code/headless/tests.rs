@@ -19,6 +19,7 @@ fn session() -> CodeSessionSummary {
     CodeSessionSummary {
         thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
         engine: None,
+        agent: None,
         id: "h1".into(),
         title: "Project".into(),
         folder: "/work/project".into(),
@@ -73,6 +74,11 @@ fn a_request_runs_to_the_end_declining_approvals() {
         auto: false,
         continue_last: false,
         files: Vec::new(),
+        session: None,
+        fork: false,
+        model: None,
+        agent: None,
+        title: None,
     });
     assert!(matches!(
         next(&commands),
@@ -215,6 +221,11 @@ fn continue_resumes_the_folders_session_and_auto_allows_cards() {
         auto: true,
         continue_last: true,
         files: vec!["notes.md".into()],
+        session: None,
+        fork: false,
+        model: None,
+        agent: None,
+        title: None,
     });
     next(&commands);
     events
@@ -292,6 +303,11 @@ fn background_completion_waits_for_delivery_and_failure_changes_the_exit_status(
             auto: true,
             continue_last: false,
             files: Vec::new(),
+            session: None,
+            fork: false,
+            model: None,
+            agent: None,
+            title: None,
         });
         next(&commands);
         events
@@ -375,6 +391,11 @@ fn a_missing_attachment_fails_before_anything_opens() {
         auto: false,
         continue_last: false,
         files: vec!["missing.md".into()],
+        session: None,
+        fork: false,
+        model: None,
+        agent: None,
+        title: None,
     });
     next(&commands);
     events
@@ -396,6 +417,11 @@ fn a_model_problem_or_a_failed_turn_fails_the_run() {
         auto: false,
         continue_last: false,
         files: Vec::new(),
+        session: None,
+        fork: false,
+        model: None,
+        agent: None,
+        title: None,
     };
     let (commands, events, finished) = start(request.clone());
     next(&commands);
@@ -456,6 +482,11 @@ fn a_folder_that_cannot_open_fails_the_run() {
         auto: false,
         continue_last: false,
         files: Vec::new(),
+        session: None,
+        fork: false,
+        model: None,
+        agent: None,
+        title: None,
     });
     next(&commands);
     events
@@ -499,6 +530,11 @@ fn goal_headless_waits_for_the_review_and_controls_finish_without_a_turn() {
             auto: false,
             continue_last: false,
             files: vec![],
+            session: None,
+            fork: false,
+            model: None,
+            agent: None,
+            title: None,
         });
         assert!(matches!(
             next(&commands),

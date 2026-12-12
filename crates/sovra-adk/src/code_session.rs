@@ -118,6 +118,16 @@ pub struct CodeTurn {
     /// Tools of connected services offered to this turn, each gated by the session's
     /// rules when called.
     pub remote_tools: Vec<sovra_core::mcp::ToolOffer>,
+    /// The project's own subagents, listed for the `subagent` tool
+    /// (`sovra_core::code::agent_registry::AgentRegistry::extra_subagents`).
+    pub agents: Option<String>,
+    /// The agent's `steps`: model calls before tools are switched off and the helper
+    /// must answer with what it has. `None` keeps Sovra's own cap.
+    pub max_steps: Option<u32>,
+    /// One step with no tools at all: the answer after `max_steps` ran out.
+    pub tools_off: bool,
+    /// Pictures attached to this request; sent once, with the request itself.
+    pub images: Vec<sovra_core::code::MediaImage>,
 }
 
 /// Streamed model output for the transcript.
@@ -197,6 +207,9 @@ struct Compaction {
     /// Whether this turn called a tool; reset each turn, so never saved.
     #[serde(skip)]
     used_tools: bool,
+    /// The project's `compaction` settings, given before each turn.
+    #[serde(skip)]
+    settings: compaction::CompactionSettings,
     /// What this turn did with its plan; reset each turn, so never saved.
     #[serde(skip)]
     plan: PlanThisTurn,
@@ -371,7 +384,19 @@ impl CodeHelper {
     /// Whether the last call came close enough to the context window that the
     /// conversation should be summarised before the next request.
     pub fn needs_compaction(&self) -> bool {
-        compaction::needs_compaction(self.state().used, self.context_window)
+        let state = self.state();
+        compaction::needs_compaction_with(state.used, self.context_window, state.settings)
+    }
+
+    /// Follows the project's `compaction` settings from now on: when to compact,
+    /// and how much recent conversation to keep word for word.
+    pub fn set_compaction(&self, settings: compaction::CompactionSettings) {
+        self.state().settings = settings;
+    }
+
+    /// [`Self::needs_compaction`] under the project's `compaction` settings.
+    pub fn needs_compaction_with(&self, settings: compaction::CompactionSettings) -> bool {
+        compaction::needs_compaction_with(self.state().used, self.context_window, settings)
     }
 
     /// Whether a compaction happened since the last ask, so the transcript can say so.
@@ -443,8 +468,13 @@ impl CodeHelper {
                     .to_owned(),
             );
         }
+        let keep = self.state().settings.keep_tokens.unwrap_or(0);
+        let summary = match compaction::recent_context(&turns, keep) {
+            Some(recent) => format!("{}\n\n{recent}", reply.trim()),
+            None => reply.trim().to_owned(),
+        };
         let mut state = self.state();
-        state.summary = Some(reply.trim().to_owned());
+        state.summary = Some(summary);
         state.generation += 1;
         state.used = 0;
         state.notice = true;
@@ -535,6 +565,7 @@ impl CodeHelper {
             if !steered.is_empty() {
                 let follow = CodeTurn {
                     prompt: sovra_core::code::inbox::steering_prompt(&steered),
+                    images: Vec::new(),
                     ..turn.clone()
                 };
                 reply = self.run_once(&follow, deltas).await?;
@@ -553,6 +584,7 @@ impl CodeHelper {
                 .await;
             let follow = CodeTurn {
                 prompt: CONTINUE_PROMPT.to_owned(),
+                images: Vec::new(),
                 ..turn.clone()
             };
             reply = self.run_once(&follow, deltas).await?;
@@ -583,6 +615,21 @@ impl CodeHelper {
     ) -> Result<String, String> {
         match self.attempt(turn, deltas).await {
             Ok(reply) => Ok(reply),
+            // The agent's `steps` ran out: one last step without tools, so the
+            // helper reports what it did and what is left, as `OpenCode` does.
+            Err((raw, _))
+                if turn.max_steps.is_some()
+                    && !turn.tools_off
+                    && sovra_core::work::is_step_limit_error(&raw) =>
+            {
+                let last = CodeTurn {
+                    prompt: sovra_core::code::agent_registry::MAX_STEPS_PROMPT.to_owned(),
+                    tools_off: true,
+                    images: Vec::new(),
+                    ..turn.clone()
+                };
+                self.attempt(&last, deltas).await.map_err(|(_, safe)| safe)
+            }
             // A request too long for the model: summarise the conversation and try
             // once more from the summary, as `OpenCode` recovers an overflow.
             Err((raw, safe)) if compaction::is_context_overflow(&raw) => {
@@ -593,6 +640,29 @@ impl CodeHelper {
             }
             Err((_, safe)) => Err(safe),
         }
+    }
+
+    /// The developer's request with its attached pictures, as image parts for a
+    /// model that can see them; otherwise a line saying they were left out.
+    fn request_content(&self, turn: &CodeTurn) -> Content {
+        if turn.images.is_empty() {
+            return Content::new("user").with_text(turn.prompt.clone());
+        }
+        if !self.harness.model_info.accepts_images() {
+            let names: Vec<String> = (1..=turn.images.len())
+                .map(|n| format!("picture {n}"))
+                .collect();
+            return Content::new("user").with_text(format!(
+                "{}\n\n{}",
+                turn.prompt,
+                sovra_core::code::attach::unseen_pictures(&names)
+            ));
+        }
+        let mut content = Content::new("user").with_text(turn.prompt.clone());
+        for image in &turn.images {
+            content = content.with_inline_data(&image.mime_type, image.data.clone());
+        }
+        content
     }
 
     /// One try at a turn; errors carry the raw text (to recognise an overflow) and
@@ -613,7 +683,7 @@ impl CodeHelper {
             .run_str(
                 DEFAULT_USER_ID,
                 &self.conversation_id(),
-                Content::new("user").with_text(turn.prompt.clone()),
+                self.request_content(turn),
             )
             .await
             .map_err(|error| fail(&error))?;
@@ -796,7 +866,6 @@ impl CodeHelper {
     }
 
     async fn runner(&self, turn: &CodeTurn, waits: &OtherWaits) -> Result<Runner, crate::Error> {
-        let harness = &self.harness;
         let access: Arc<dyn ProjectAccess> = Arc::new(WaitingAccess {
             inner: Arc::clone(&self.access),
             waits: waits.clone(),
@@ -806,10 +875,15 @@ impl CodeHelper {
                 .description("Reads, edits and verifies code in the developer's project folder.")
                 .instruction(self.instruction_with_summary(turn))
                 .model(self.model(Some(waits))),
-            CODE_MAX_STEPS,
+            turn.max_steps
+                .map_or(CODE_MAX_STEPS, |steps| steps.clamp(1, CODE_MAX_STEPS)),
         )
         // An edit or command can wait on the developer's approval card.
         .tool_timeout(crate::terminal::TERMINAL_TOOL_TIMEOUT);
+        if turn.tools_off {
+            let agent = builder.build().map_err(crate::Error::AgentBuild)?;
+            return self.runner_for(agent).await;
+        }
         for tool in tools(&access, self.harness.model_info.accepts_images()) {
             builder = builder.tool(tool);
         }
@@ -826,6 +900,12 @@ impl CodeHelper {
             }
         }
         let agent = builder.build().map_err(crate::Error::AgentBuild)?;
+        self.runner_for(agent).await
+    }
+
+    /// A runner for `agent` on this session's conversation, made on first use.
+    async fn runner_for(&self, agent: adk_agent::LlmAgent) -> Result<Runner, crate::Error> {
+        let harness = &self.harness;
         let existing = self
             .sessions
             .get(GetRequest {
@@ -876,6 +956,9 @@ fn instruction(root: &str, turn: &CodeTurn) -> String {
     }
     if let Some(skills) = &turn.skills {
         let _ = write!(text, "\n\n{skills}");
+    }
+    if let Some(agents) = &turn.agents {
+        let _ = write!(text, "\n\n{agents}");
     }
     if turn.instructions.is_empty() {
         return text;

@@ -98,6 +98,20 @@ Loading instructions and creating a worktree are separate steps: Markdown is
 guidance, not a filesystem access control. See the linked guide for each tool's
 entry point and launch procedure.
 
+## Clean finished worktrees and branches
+
+When asked to clean, prune, or delete branches or worktrees, or to see which
+checkouts are finished, follow
+[clean-branches-worktrees](.agents/skills/clean-branches-worktrees/SKILL.md).
+Look through every worktree and every local branch of this repository. That
+skill is the only procedure. Remove a local checkout only when its pull request
+is merged, or every commit is already on the base branch, and it has no
+uncommitted work. Leave the checkout you are in, the primary checkout, `main`,
+open pull requests, and anything with uncommitted work. Do not remove a
+worktree or branch from memory, from `git branch --merged` alone, or to free a
+path for the task you are on. Point 6 above still forbids clearing unrelated
+work to make room. Do not start that cleanup during an unrelated task.
+
 ## Commands
 
 | Task                    | Command                     |
@@ -124,7 +138,8 @@ if it fails, say so and show the output.
 ## Commits, Gitmoji & Changelog rule (mandatory for all agents & contributors)
 
 - **Gitmoji commits:** Every commit message must start with a relevant gitmoji (e.g. `✨ feat(routing): …`, `🐛 fix(ui): …`, `📝 docs: …`).
-- **Mandatory `CHANGELOG.md` update:** Every commit that adds, changes, fixes, or removes functionality **must** update `CHANGELOG.md` under `## [Unreleased]` as part of the commit, and keep `README.md` in sync when user-facing capabilities or workflows change. Never push a commit to `main` without updating `CHANGELOG.md`.
+- **Mandatory changelog entry:** Every commit that adds, changes, fixes, or removes functionality **must** add its entry as part of the commit: a new `changelog.d/<topic>.md` file ([format](changelog.d/README.md); it never conflicts with other pull requests), or an edit under `## [Unreleased]` in `CHANGELOG.md`. Keep `README.md` in sync when user-facing capabilities or workflows change. Never push a commit to `main` without a changelog entry.
+- **Open pull requests with `cargo xtask pr`:** it refuses a branch without a changelog entry (`--skip-changelog` for docs/CI-only work), pushes, opens the pull request and turns on auto-merge, so it squash-merges itself when the required `CI` check passes. `--draft` for work in progress; prefer a draft pull request over `gh workflow run ci.yml` for a CI run, because pull request runs cancel their stale predecessors.
 - **Downloadable executables on a push to `main`:** A push to `main` that updates the downloadable executables bumps the semantic version in the root `Cargo.toml` above the version already published on the GitHub Release and Velopack feed. The same change moves the matching changelog notes under that version heading, so the changelog and the package version stay together. It builds the three release executables at that version: macOS `sovra` on `macos-15`, Windows `sovra.exe` on `windows-latest`, and Linux `sovra` on `ubuntu-24.04`, with `cargo build --release --locked --package sovra-app`. The package version is never the branch name `main`. The download site stays that GitHub Release and Velopack feed. Signing still skips when its secrets are absent. Installed apps find the new version on that feed by themselves ([Notifications and updates](docs/notifications.md)). A push to `main` that does not publish executables does not bump the version, and a version already on the feed is not published again.
 - **The version changes only in a release commit** made by `cargo xtask release`. When and how:
   [Versioning and releases](#versioning-and-releases-all-agents).
@@ -152,7 +167,7 @@ the only download for fifteen days while 173 commits waited. Every agent owns pr
   tip of `origin/main`, whose CI run is green
   (`gh run list --workflow ci.yml --branch main --limit 1`):
   1. `cargo xtask release` (it picks the number; `--dry-run` to look first)
-  2. `git add Cargo.toml Cargo.lock CHANGELOG.md`
+  2. `git add Cargo.toml Cargo.lock CHANGELOG.md changelog.d`
   3. `git commit -m "🔖 release: SovraHarness X.Y.Z"`
   4. `git push origin HEAD:main` (a fast-forward; never force)
 

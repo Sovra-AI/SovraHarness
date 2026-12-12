@@ -16,21 +16,9 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 501.0,
+        "x": 531.0,
         "y": 0.0,
         "width": 169.0,
-        "height": 33.0
-      }
-    },
-    {
-      "target": "35bbf3fe1309404d",
-      "label": "Notifications",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 670.0,
-        "y": 0.0,
-        "width": 22.0,
         "height": 33.0
       }
     },
@@ -40,7 +28,7 @@
       "bounds": {
         "x": 80.0,
         "y": 7.5,
-        "width": 421.0,
+        "width": 451.0,
         "height": 18.0
       }
     },
@@ -149,15 +137,15 @@
       }
     },
     {
-      "target": "809e3a370bfcdf86",
-      "label": "More: name, model, thinking, language, instructions and git",
+      "target": "8348c60b9e4275ef",
+      "label": "Review changes: every file that differs from the last commit",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
-        "x": 602.0,
+        "x": 585.0,
         "y": 42.0,
-        "width": 90.0,
+        "width": 107.0,
         "height": 36.0
       }
     },
@@ -174,12 +162,25 @@
       }
     },
     {
+      "target": "809e3a370bfcdf86",
+      "label": "More: name, model, thinking, language, instructions and git",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 64.0,
+        "y": 86.0,
+        "width": 90.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "01b384f7ba706d32",
       "label": "Run this project",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 64.0,
+        "x": 162.0,
         "y": 86.0,
         "width": 82.0,
         "height": 36.0
@@ -263,6 +264,18 @@
         "y": 155.0,
         "width": 186.0,
         "height": 39.0
+      }
+    },
+    {
+      "target": "09722dc61be9a791",
+      "label": "Start a new session from before this request",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 434.0,
+        "y": 156.5,
+        "width": 24.0,
+        "height": 36.0
       }
     },
     {
@@ -577,7 +590,7 @@
       }
     },
     {
-      "target": "eeec4d62ccf6b209",
+      "target": "46019dd6dac4de79",
       "label": "Describe your next code change",
       "role": "MultilineTextInput",
       "visible": true,
@@ -589,7 +602,7 @@
       }
     },
     {
-      "target": "8eaeb466b294c34a",
+      "target": "4f63cc5298f3ee75",
       "visible": true,
       "bounds": {
         "x": 89.0,
@@ -655,12 +668,24 @@
       }
     },
     {
+      "target": "be345616cae4683e",
+      "label": "Attach pictures or files",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 89.0,
+        "y": 513.0,
+        "width": 24.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "5e9a8337be502126",
       "label": "Ask first. Choose how much the helper asks before it acts",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 89.0,
+        "x": 117.0,
         "y": 513.0,
         "width": 126.0,
         "height": 36.0
@@ -672,9 +697,9 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 219.0,
+        "x": 247.0,
         "y": 513.0,
-        "width": 324.0,
+        "width": 296.0,
         "height": 36.0
       }
     },
@@ -760,11 +785,11 @@
       }
     }
   ],
-  "total": 66,
+  "total": 68,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
-  "revision": "46112183e48ae3d3",
-  "view": "1e666592efc12b02"
+  "revision": "008636280041befb",
+  "view": "9a05e2390fec0a72"
 }

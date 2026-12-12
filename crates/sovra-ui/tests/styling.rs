@@ -29,6 +29,8 @@ mod development;
 mod file_knowledge;
 #[path = "styling/help_hint.rs"]
 mod help_hint;
+#[path = "styling/history_skill_pill.rs"]
+mod history_skill_pill;
 #[path = "styling/knowledge_profile.rs"]
 mod knowledge_profile;
 #[path = "styling/memory_citations.rs"]
