@@ -22,3 +22,9 @@ for folder, (title, description) in EXAMPLES.items():
     }
     manifest = dict(api_version=3, title=title, description=description, entry="workspace/index.html", state_version=1, assets=assets)
     (package / "sovra-workspace.json").write_text(json.dumps(manifest, indent=2) + "\n")
+
+# The public starter contains this same tested workspace, not a second hand-maintained copy.
+template = ROOT.parent / "plugin-template"
+for name in ("index.html", "app.js", "styles.css"):
+    (template / "workspace" / name).write_bytes((ROOT / "stock-chart" / "workspace" / name).read_bytes())
+(template / "sovra-workspace.json").write_bytes((ROOT / "stock-chart" / "sovra-workspace.json").read_bytes())

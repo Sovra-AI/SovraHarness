@@ -30,6 +30,8 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ### Fixed
 
+- Keep the plugin starter’s interactive example synchronized with the tested bundled workspace.
+
 - Development workspace controls receive the root window’s GPUI bounds for visible-target checks.
 
 - Workspace session allocation uses the current atomic API on the pinned Rust toolchain.

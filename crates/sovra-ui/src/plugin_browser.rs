@@ -410,7 +410,7 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                                 move |shell, _, _, cx| {
                                     match &exit {
                                         WorkspaceExit::Switch(next) => {
-                                            shell.start_plugin_workspace(next.clone(), cx)
+                                            shell.start_plugin_workspace(next.clone(), cx);
                                         }
                                         WorkspaceExit::Back => shell.close_plugin_workspace(),
                                         WorkspaceExit::Reopen => {
