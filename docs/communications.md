@@ -5,20 +5,28 @@ who is answered and what stays private.
 
 ## Connect a messaging account
 
-For WhatsApp, open **Connections → Connect WhatsApp**. On your phone, open
-WhatsApp's **Linked devices → Link a device** and scan the QR code. If scanning
-is unavailable, use **Link with your phone number** and follow the displayed
-instructions. Wait for the desktop to show the linked account as online.
+WhatsApp and Telegram are the only messaging channels.
+
+For WhatsApp, open **Connections** and choose **Connect WhatsApp**. On your phone, open
+WhatsApp → Settings (or ⋮) → **Linked devices** → **Link a device** and scan the QR code.
+If you cannot scan, use **Can't scan? Link with your phone number**, enter the number,
+and choose **Get a code**. On the phone, choose “Link with phone number instead” and type
+the code shown here. Wait until the card says **Connected**. A dropped link says
+**Reconnecting…**; choose **Reconnect** when it asks you to try again.
 This uses a WhatsApp Web client adapter, not the WhatsApp Business API.
+**Unlink WhatsApp** removes the link.
 
-For Telegram, create a bot through `@BotFather` using `/newbot`, paste its token
-into the Telegram card, and choose **Connect Telegram**. Send the displayed
-six-digit code to that bot from your own Telegram account to become its owner.
-Keep the token and ownership code private. The bot is not a login to your normal
-Telegram user account.
+For Telegram, open the Telegram card on **Connections**. Create a bot through `@BotFather`
+using `/newbot`, paste its token, and choose **Connect Telegram**. Open that bot, press
+Start, and send the eight-digit code shown on the card. The code works for about ten
+minutes and a few tries; if it changes here, send the new one. Keep the token and the
+code private. The bot is not a login to your normal Telegram user account.
+**Disconnect Telegram** removes it.
 
-Review the automatic-reply settings before leaving a channel connected. Sovra
-must be running to answer. Use the connection's disconnect control to unlink it.
+WhatsApp starts by answering only your own chat (“Message yourself”). Telegram starts
+by answering only you, not other people who find the bot. Each card can turn automatic
+replies off, or allow other direct chats. Sovra must be running to answer. Groups are
+never answered. Messages that waited while the link was down are kept and not answered.
 
 ## Reading WhatsApp messages
 
@@ -34,8 +42,10 @@ lists, and newsletters are not stored.
 
 Ask Sovra to prepare a message with the recipient and exact text. Review the
 native card and choose **Send**, **Cancel**, or **Save**. A prepared draft is not
-a sent message. Check the resulting receipt; service acceptance does not prove
-that the recipient received or read it. Timed messages use [Schedules](schedules.md)
+a sent message. Check the resulting receipt. Acceptance by the service does not
+prove that the recipient received or read it. If their device later has the
+message, the card says **Delivered to their device**. That still does not mean
+they read it. Timed messages use [Schedules](schedules.md)
 and are authorized when the schedule is created.
 
 ## Tool and recipient rules
@@ -52,7 +62,8 @@ connection state and the bounded local recent-message snapshot. This is not a
 complete phone-history API. `find_people` looks through every saved person. A
 name or any part of a name matches (so "dad" finds Dad, and "Hall" finds Aiden
 Hall). Several words that match nobody fall back to the longest word, so "my
-dad" still finds Dad. Each match includes `person:<id>`. An empty question
+dad" still finds Dad. A family word that finds nobody tries its everyday
+relatives, so "father" finds a card saved as Dad. Each match includes `person:<id>`. An empty question
 returns how many people are saved and does not list everyone. The same phone
 number or the
 same email joins one person. A shared first name never does. After `WhatsApp` is
@@ -92,13 +103,20 @@ answered automatically.
 
 A confirmed timed WhatsApp or Telegram text is a schedule job with
 `send_channel`, `send_recipient`, and `send_text`. Consent is the create step
-(who, which app, exact wording, when). `send_recipient` is the international
-number starting with `+`, `me`, an exact chat id, a `WhatsApp` group id, or
-`person:<id>` from `find_people`, or a name that matches exactly one saved person
-(that name is stored as the person's id when the job is saved). If several
+(who, which app, exact wording, when). From chat, `send_recipient` is `me`,
+`person:<id>` from `find_people`, or a name that matches exactly one saved person.
+That name is stored as the person's id. A phone number, chat id, or group id is
+refused, because nothing reviews the message again when it is due. If several
 people match, the job is refused and their names are shown. A name that matches
 nobody is refused at create, after the whole saved list has been searched, so
-the job cannot fail only when it is due. `every 10 minutes for 1 hour` is one
+the job cannot fail only when it is due. Several exact messages use `send_texts`
+(from 2 to 100) instead of `send_text`. They take turns, one each time the job
+runs, then repeat. `send_texts_once` sends each once and then stops. Use `me` or
+`person:<id>` for those jobs: resolving a name keeps only the first message.
+A WhatsApp search job uses `search_query` and no `send_text`. One saved person
+gets one new finding each run. One stored group, named uniquely or by its exact
+id, gets one short summary. Telegram is not used for that search.
+`every 10 minutes for 1 hour` is one
 job that is due when it is saved, then every 10 minutes, and it does not send
 at 60 minutes or later. When that job fires, the runtime transmits on the same
 `send_text` path native Send uses. There is no fire-time review and no model
@@ -129,8 +147,9 @@ chat records Sending and transmits at once; its result carries
 `sent_without_review`, and the helper still checks `message_receipt`. A turn may
 skip review at most three times; later requests in that turn fall back to a normal
 review. Drafts the person opens from People always show the review. The same card
-then offers **Ask me first next time**, and Settings → WhatsApp lists these chats
-under **Sends without asking** with **Ask first** on each.
+then offers **Ask me first next time**. The WhatsApp card on **Connections** lists
+these chats, including Telegram, under **Sends without asking**, with **Ask first**
+on each.
 
 The runtime rechecks the conversation, ten-minute deadline, online status and
 exact linked session before consuming approval. It records Sending before IO;

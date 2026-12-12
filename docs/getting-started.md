@@ -71,15 +71,17 @@ different Linux setup.
 
 For a source checkout, follow [Native development](development.md) to install
 the build prerequisites and run `cargo xtask dev`. Installed builds can be
-launched normally. The interface starts in English; the sign-in screen and Settings include a language
-picker and **Text size** from 75–200%. Choosing Arabic switches the whole
-interface to a right-to-left layout.
+launched normally. The interface starts in English. On the sign-in screen,
+**English** and **العربية** switch the language; Arabic uses a right-to-left
+layout. Other languages, and **Text size** from 75–200%, are in **Settings**.
+**View → Zoom In**, **Zoom Out** and **Actual Size** change that same text size.
 
-On a fresh workspace, create a local account with your name, or choose
-**Continue as guest** and use Sovra without a name, email, or password. Email
-and password are optional and must be supplied together. Press Enter in the
-password box to sign in or finish creating the account. A name-only account can
-be reopened using its named sign-in button on this computer. A guest visit is
+On a fresh workspace the form is already set to create an account. Type your
+name and press **Create account & start**, or choose **Continue as guest** and
+use Sovra without a name, email, or password. Email and password are optional
+and must be supplied together. Press Enter in the password box to sign in or
+finish creating the account. A name-only account can be reopened with
+**Sign in to Sovra** and that name on this computer. A guest visit is
 remembered on the next launch until you sign out. Creating an account or
 signing in replaces that visit. A guest is not a second person for accepting or
 ending a company decision.
@@ -90,11 +92,12 @@ limits are documented in [development](development.md#sign-in-integration-status
 
 ## The guided tour
 
-The first time you sign in, a guided tour opens above each page and walks you
-through Sovra in 12 short steps: what Sovra is, giving it an AI, asking a
-question, **Skills**, **Knowledge**, **Connections**, the AI **Team**,
-**Schedules**, saved work (**Artifacts**), **Groups**, **Training** and **Settings**. Each step
-says what the page is for in everyday words and suggests one thing to try.
+The first time you sign in, on an empty Chat page, a guided tour opens above
+the page and walks you through Sovra in 14 short steps: what Sovra is, giving
+it an AI, asking a question, **Skills**, **Plugins**, **Knowledge**,
+**Connections**, the AI **Team**, **Code**, **Schedules**, saved work
+(**Artifacts**), **Groups**, **Training** and **Settings**. Each step says
+what the page is for in everyday words and suggests one thing to try.
 
 Step 2, *Give Sovra a brain*, offers two choices with numbered steps:
 
@@ -104,18 +107,25 @@ Step 2, *Give Sovra a brain*, offers two choices with numbered steps:
 - **Ollama** (free and private, runs on this computer): **Get Ollama** opens its
   download page; install it, then press **Set up Ollama** to pick a free model.
 
-If an AI already works, the step says so instead. **End tour** leaves at any
-point and is remembered; **Take a guided tour** in the menu, or **Take a tour**
-in Settings, replays it.
+If an AI already works, the step says so and asks you to press **Next**. If a
+service is connected but no AI is chosen, press **Pick your AI**, then **Use
+this model**. **End tour** leaves at any point and is remembered. Until you
+finish or skip it, **Take a guided tour** is at the bottom of the sidebar.
+After that, **Take a tour** in **Settings** is how you watch it again.
 
 ## Send your first message
 
-1. Open **Models** and connect an AI service. The guided path offers OpenRouter;
-   local servers and compatible services are also supported.
-2. Choose a chat model and wait for the saved selection to be confirmed.
-3. Open Chat and ask a simple question. A successful connection check alone
-   does not prove that the provider allows inference or has available credit.
-4. Open **Skills** to find capabilities in plain words and try an example.
+On an empty Chat, before an AI is ready, Sovra shows **First, connect an AI**.
+
+1. Press **Connect an AI**, or **Use a free AI on this computer**. You can also
+   open **Models**. The guided path offers OpenRouter; local servers and
+   compatible services are also supported.
+2. When a service is connected, press **Pick your AI**, choose a chat model,
+   then **Use this model**. If the model still needs a key, press **Add your key**.
+3. Ask a simple question in Chat. A successful connection check alone does not
+   prove that the provider allows inference or has available credit.
+4. Open **Skills** to find capabilities in plain words. **Try in chat** or
+   **Try the example** starts one.
 
 The [Models guide](models.md) explains keys, discovery, costs and capabilities.
 Install Ollama once; Sovra starts its local server when you test, refresh,

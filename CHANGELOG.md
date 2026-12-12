@@ -16,6 +16,12 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+### Documentation
+
+- Correct the guides so commands, labels, limits, and wired features match this
+  checkout, and label point-in-time audits as historical rather than a current
+  guarantee.
+
 ## [0.13.0] — 2026-12-12
 
 ### Added
