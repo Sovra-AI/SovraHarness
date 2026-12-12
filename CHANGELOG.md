@@ -16,6 +16,8 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- A recent unpaired Pi mentioned in chat no longer gets confused with a different paired Pi.
+
 ## [0.12.0] — 2026-12-11
 
 - **Find files by meaning without setting up a service.** Connected folders use Sovra's built-in local search helper in chat and Knowledge. Existing service choices remain, preparation progress stays visible, and duplicate copies no longer crowd out other results.

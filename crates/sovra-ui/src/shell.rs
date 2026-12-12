@@ -1561,7 +1561,8 @@ impl Shell {
                         service_id: Some(service_id),
                     });
                 }
-                sovra_core::code::entry::device_named(&message.text)
+                let text = message.text.to_lowercase();
+                sovra_core::code::entry::device_named(&text)
                     .map(|_| ChatPiReference { service_id: None })
             })
     }

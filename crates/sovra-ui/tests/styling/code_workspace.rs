@@ -3191,7 +3191,7 @@ fn a_new_project_on_the_pi_the_chat_was_about_opens_code_for_that_pi(cx: &mut Te
             assert_eq!(
                 window.find("code-carried-board").label(),
                 Some(
-                    "For your Raspberry Pi at sam@newer-pi.local. You can change this under More."
+                    "For your Raspberry Pi 5 at sam@newer-pi.local. You can change this under More."
                 )
             );
             assert_eq!(
