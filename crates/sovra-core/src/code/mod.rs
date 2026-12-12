@@ -332,6 +332,12 @@ pub enum CodeCommand {
     /// Looks for each engine's program on this computer. Answers with
     /// [`CodeEvent::EnginesFound`].
     FindEngines,
+    /// Installs an engine with its maker's own installer, because the person
+    /// pressed **Install**. Answers with [`CodeEvent::EngineInstall`], then looks
+    /// for every engine again.
+    InstallEngine {
+        engine: String,
+    },
     SaveDraft {
         session_id: String,
         draft: String,
@@ -678,6 +684,11 @@ pub enum CodeEvent {
     EnginesFound {
         engines: Vec<String>,
     },
+    /// Where installing an engine stands; `None` once it is installed.
+    EngineInstall {
+        engine: String,
+        install: Option<engine::EngineInstall>,
+    },
     DraftSaved {
         session_id: String,
         draft: String,
@@ -881,6 +892,8 @@ pub struct CodeState {
     pub board_access: BTreeMap<String, board_access::BoardAccess>,
     /// Engines whose program is on this computer; `None` until Sovra has looked.
     pub engines_found: Option<Vec<String>>,
+    /// Engines being installed, or whose install failed, by id.
+    pub engine_installs: BTreeMap<String, engine::EngineInstall>,
     /// The choices each session's engine offers for itself.
     pub engine_options: BTreeMap<String, Vec<engine::EngineOption>>,
     /// Messages typed while the helper works, by session.
@@ -1124,6 +1137,14 @@ impl CodeState {
             CodeEvent::EnginesFound { engines } => {
                 self.engines_found = Some(engines.clone());
             }
+            CodeEvent::EngineInstall { engine, install } => match install {
+                Some(install) => {
+                    self.engine_installs.insert(engine.clone(), install.clone());
+                }
+                None => {
+                    self.engine_installs.remove(engine);
+                }
+            },
             CodeEvent::DraftSaved { session_id, draft } => {
                 if let Some(session) = self.sessions.iter_mut().find(|s| s.id == *session_id) {
                     session.draft.clone_from(draft);

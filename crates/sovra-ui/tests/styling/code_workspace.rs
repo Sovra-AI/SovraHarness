@@ -3676,13 +3676,17 @@ fn another_helper_is_chosen_under_more_and_says_where_it_stands_at_every_size(
             reveal(window, "code-strip-scroll", "code-helper-hint", cx);
             assert_eq!(
                 window.find("code-helper-hint").label(),
-                Some("Grok isn't set up on this computer yet.")
+                Some(
+                    "Grok isn't on this computer yet. Sovra can install it with Grok's own installer."
+                )
             );
-            reveal(window, "code-strip-scroll", "code-helper-setup", cx);
+            // Grok installs itself, so Sovra offers to do it: one press, no chat.
+            reveal(window, "code-strip-scroll", "code-helper-install", cx);
             assert_eq!(
-                window.find("code-helper-setup").label(),
-                Some("Set up Grok")
+                window.find("code-helper-install").label(),
+                Some("Install Grok")
             );
+            assert!(window.try_find("code-helper-setup").is_none());
             // Sovra's model and thinking pickers are gone, not shown switched off.
             assert!(window.try_find("code-model").is_none());
             assert!(window.try_find("code-thinking-level").is_none());
@@ -3700,7 +3704,7 @@ fn another_helper_is_chosen_under_more_and_says_where_it_stands_at_every_size(
         );
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            assert!(window.try_find("code-helper-setup").is_none());
+            assert!(window.try_find("code-helper-install").is_none());
             reveal(window, "code-strip-scroll", "code-helper-hint", cx);
             assert!(
                 window
@@ -3791,6 +3795,167 @@ fn another_helper_is_chosen_under_more_and_says_where_it_stands_at_every_size(
             reveal(window, "code-strip-scroll", "code-model", cx);
             assert!(window.try_find("code-helper-hint").is_none());
             assert!(window.try_find("code-helper-choice-1").is_none());
+        })
+        .unwrap();
+    }
+}
+
+/// A helper that is not on this computer is installed with one press under More:
+/// the button says what it does, shows that it is working, says plainly when it
+/// failed and offers another try, and goes away once the helper is here. A helper
+/// that needs more than its own installer is set up in chat instead.
+#[gpui_kit::test]
+fn a_missing_helper_is_installed_with_one_press_at_every_size(cx: &mut TestAppContext) {
+    use sovra_core::code::engine::EngineInstall;
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (1280., 800., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        let s = session("install");
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: vec![s.clone()],
+                sandboxed: false,
+            },
+            cx,
+        );
+        assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+        deliver(&events, CodeEvent::Opened(s.clone()), cx);
+        let _ = take_files(&commands);
+        deliver(&events, CodeEvent::EnginesFound { engines: vec![] }, cx);
+        deliver(
+            &events,
+            CodeEvent::EngineChanged {
+                session_id: "install".into(),
+                engine: Some("opencode".into()),
+            },
+            cx,
+        );
+        // One press starts the install.
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-composer", "code-setup-chip", cx);
+            window.click("code-setup-chip", cx);
+            window.render_frame(cx);
+            reveal(window, "code-strip-scroll", "code-helper-install", cx);
+            assert_eq!(
+                window.find("code-helper-install").label(),
+                Some("Install OpenCode")
+            );
+            window.click("code-helper-install", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        assert_eq!(
+            take(&commands),
+            CodeCommand::InstallEngine {
+                engine: "opencode".into()
+            }
+        );
+        // While it works the button says so and cannot be pressed twice.
+        deliver(
+            &events,
+            CodeEvent::EngineInstall {
+                engine: "opencode".into(),
+                install: Some(EngineInstall::Installing),
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-strip-scroll", "code-helper-install", cx);
+            let button = window.find("code-helper-install");
+            assert_eq!(button.label(), Some("Installing…"));
+            assert_eq!(button.disabled(), Some(true));
+            reveal(window, "code-strip-scroll", "code-helper-hint", cx);
+            assert_eq!(
+                window.find("code-helper-hint").label(),
+                Some("Installing OpenCode with its own installer. This takes about a minute.")
+            );
+        })
+        .unwrap();
+        // A failure says why in the installer's words and offers another try.
+        deliver(
+            &events,
+            CodeEvent::EngineInstall {
+                engine: "opencode".into(),
+                install: Some(EngineInstall::Failed(
+                    "curl: (6) Could not resolve host".into(),
+                )),
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-strip-scroll", "code-helper-hint", cx);
+            assert_eq!(
+                window.find("code-helper-hint").label(),
+                Some("OpenCode couldn't be installed: curl: (6) Could not resolve host")
+            );
+            reveal(window, "code-strip-scroll", "code-helper-install", cx);
+            let button = window.find("code-helper-install");
+            assert_eq!(button.label(), Some("Try again"));
+            assert_ne!(button.disabled(), Some(true));
+        })
+        .unwrap();
+        // Installed: the button goes and the helper is ready for its first request.
+        deliver(
+            &events,
+            CodeEvent::EngineInstall {
+                engine: "opencode".into(),
+                install: None,
+            },
+            cx,
+        );
+        deliver(
+            &events,
+            CodeEvent::EnginesFound {
+                engines: vec!["opencode".into()],
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-helper-install").is_none());
+            reveal(window, "code-strip-scroll", "code-helper-hint", cx);
+            assert!(
+                window
+                    .find("code-helper-hint")
+                    .label()
+                    .is_some_and(|label| label.contains("after your first request"))
+            );
+        })
+        .unwrap();
+        // Claude starts through Node.js, which one installer cannot promise: it is
+        // set up in chat, with its own button.
+        deliver(
+            &events,
+            CodeEvent::EngineChanged {
+                session_id: "install".into(),
+                engine: Some("claude".into()),
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-strip-scroll", "code-helper-setup", cx);
+            assert_eq!(
+                window.find("code-helper-setup").label(),
+                Some("Set up Claude")
+            );
+            assert!(window.try_find("code-helper-install").is_none());
         })
         .unwrap();
     }

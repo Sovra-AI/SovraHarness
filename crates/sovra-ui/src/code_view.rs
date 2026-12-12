@@ -10,6 +10,7 @@ mod inbox;
 mod review;
 mod transcript;
 
+use sovra_core::code::engine::EngineInstall;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use gpui_kit::assets::IconName;
@@ -177,6 +178,8 @@ struct Snapshot {
     engines_found: Option<Vec<String>>,
     /// The active project's helper's own choices.
     engine_options: Vec<EngineOption>,
+    /// Where installing the active project's helper stands, if it is being installed.
+    engine_install: Option<EngineInstall>,
     /// The agents the active project offers, the default first.
     agents: Vec<sovra_core::code::agent_registry::AgentSummary>,
 }
@@ -751,6 +754,11 @@ impl CodeView {
                 .and_then(|s| state.draft_errors.get(&s.id))
                 .cloned(),
             engines_found: state.engines_found.clone(),
+            engine_install: active
+                .as_ref()
+                .and_then(|s| s.engine.as_ref())
+                .and_then(|engine| state.engine_installs.get(engine))
+                .cloned(),
             engine_options: active
                 .as_ref()
                 .and_then(|s| state.engine_options.get(&s.id))
@@ -1104,6 +1112,7 @@ impl CodeView {
             | CodeEvent::Attached { .. }
             | CodeEvent::EngineOptions { .. }
             | CodeEvent::EnginesFound { .. }
+            | CodeEvent::EngineInstall { .. }
             | CodeEvent::DeviceChanged { .. } => self.refresh.selection = true,
             CodeEvent::GoalChanged { .. }
             | CodeEvent::InstructionsLoaded { .. }
@@ -1204,6 +1213,17 @@ impl CodeView {
 
     /// Sends a turn command. These don't block the session controls: a turn runs
     /// while the developer keeps working, and its progress arrives as events.
+    /// Installs a helper with its maker's own installer, because the person named
+    /// it with the skill or pressed **Install**.
+    pub(crate) fn install_helper(&mut self, engine: &str, cx: &mut Context<Self>) {
+        self.dispatch(
+            CodeCommand::InstallEngine {
+                engine: engine.to_owned(),
+            },
+            cx,
+        );
+    }
+
     fn dispatch(&mut self, command: CodeCommand, cx: &mut Context<Self>) {
         if let Err(error) = cx.global::<RuntimeClient>().0.send(Command::Code(command)) {
             self.notice = Some(error.to_string());
@@ -1244,9 +1264,16 @@ impl CodeView {
                 .upgrade()
                 .and_then(|shell| shell.read(cx).state.code.engines_found.clone());
             if let Some(engine) = self.choose_helper(session, found.as_deref(), arguments, cx) {
-                let _ = self
-                    .shell
-                    .update(cx, |shell, cx| shell.set_up_helper(engine, cx));
+                if installs_itself(engine) {
+                    // Naming the helper is the yes: Sovra installs it now, and More
+                    // is open on how that is going.
+                    self.install_helper(engine, cx);
+                } else {
+                    // One that needs more than its own installer is set up in chat.
+                    let _ = self
+                        .shell
+                        .update(cx, |shell, cx| shell.set_up_helper(engine, cx));
+                }
             }
             if let Some(draft) = self.drafts.get(session_id) {
                 draft
@@ -2869,19 +2896,31 @@ impl CodeView {
                 .as_ref()
                 .is_some_and(|found| !found.iter().any(|id| id == engine.id));
             // One plain sentence on where this helper stands, and the one thing
-            // to press when it is not ready.
-            let words = if missing {
-                format!("{} isn't set up on this computer yet.", engine.name)
-            } else if self.engine_options.is_empty() {
-                format!(
+            // to press when it is not ready. A helper that installs itself is
+            // installed by Sovra with one press; no chat model is involved.
+            let installer = engine.installer_for(cfg!(windows));
+            let installing = matches!(snapshot.engine_install, Some(EngineInstall::Installing));
+            let words = match (&snapshot.engine_install, missing) {
+                (Some(EngineInstall::Installing), _) => format!(
+                    "Installing {} with its own installer. This takes about a minute.",
+                    engine.name
+                ),
+                (Some(EngineInstall::Failed(why)), true) => {
+                    format!("{} couldn't be installed: {why}", engine.name)
+                }
+                (_, true) if installer.is_some() => format!(
+                    "{0} isn't on this computer yet. Sovra can install it with {0}'s own installer.",
+                    engine.name
+                ),
+                (_, true) => format!("{} isn't set up on this computer yet.", engine.name),
+                (_, false) if self.engine_options.is_empty() => format!(
                     "{} brings its own model. Its choices appear here after your first request.",
                     engine.name
-                )
-            } else {
-                format!(
+                ),
+                (_, false) => format!(
                     "{} uses the sign-in you set up in it. Sovra's permission setting still decides what it may do.",
                     engine.name
-                )
+                ),
             };
             let mut hint = h_flex()
                 .id("code-helper-hint")
@@ -2903,7 +2942,25 @@ impl CodeView {
                         .text_color(t.text_secondary)
                         .child(words),
                 );
-            if missing {
+            if missing && let Some(command) = installer {
+                let failed = matches!(snapshot.engine_install, Some(EngineInstall::Failed(_)));
+                let label = if installing {
+                    "Installing…".to_owned()
+                } else if failed {
+                    "Try again".to_owned()
+                } else {
+                    format!("Install {}", engine.name)
+                };
+                hint = hint.child(
+                    design::primary_button("code-helper-install", label, cx)
+                        // The press is the yes: the button says exactly what runs.
+                        .tooltip(format!("Runs {}'s own installer: {command}", engine.name))
+                        .disabled(installing)
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.install_helper(engine.id, cx);
+                        })),
+                );
+            } else if missing {
                 hint = hint.child(
                     design::primary_button(
                         "code-helper-setup",
@@ -4294,6 +4351,13 @@ fn labelled(
                 .h(t.layout.control_height)
                 .child(control),
         )
+}
+
+/// Whether Sovra can install this helper itself on this computer, with its
+/// maker's own installer.
+pub(crate) fn installs_itself(engine: &str) -> bool {
+    sovra_core::code::engine::engine(engine)
+        .is_some_and(|engine| engine.installer_for(cfg!(windows)).is_some())
 }
 
 /// Whether the helper is working in `session_id` right now; who codes and how can
