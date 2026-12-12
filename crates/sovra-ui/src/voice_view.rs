@@ -456,6 +456,8 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
             .into_any_element();
     }
     let active = state.activity != VoiceActivity::Idle;
+    // On Plugins the glass card already shows the title, summary and On/Off pill.
+    // Chat keeps this panel's own title and surface.
     let mut panel = v_flex()
         .id(if plugin {
             "voice-plugin"
@@ -465,18 +467,23 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
         .test_support()
         .w_full()
         .min_w_0()
-        .gap(t.space.compact)
-        .p(t.space.small)
-        .sovra_surface(Surface::Subtle, cx)
-        .child(gpui_kit::div().sovra_text(TextRole::Body, cx).child(
-            if state.microphone_issue.is_some() {
-                "Microphone access"
-            } else if state.installed {
-                "Voice"
-            } else {
-                "Add Voice"
-            },
-        ));
+        .gap(t.space.compact);
+    if plugin {
+        panel = panel.pt(t.space.compact);
+    } else {
+        panel = panel
+            .p(t.space.small)
+            .sovra_surface(Surface::Subtle, cx)
+            .child(gpui_kit::div().sovra_text(TextRole::Body, cx).child(
+                if state.microphone_issue.is_some() {
+                    "Microphone access"
+                } else if state.installed {
+                    "Voice"
+                } else {
+                    "Add Voice"
+                },
+            ));
+    }
     let description = if let Some((received, total)) = state.download {
         match state.setup_stage {
             VoiceSetupStage::Downloading => format!(

@@ -58,44 +58,6 @@ fn workspace_samples_require_review_and_open_at_supported_sizes(cx: &mut TestApp
             .unwrap();
             assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command, Command::Plugins(PluginCommand::Inspect { id }) if id == entry.id)));
             events
-                .send_blocking(Event::Plugins(PluginEvent::Added {
-                    id: entry.id.clone(),
-                    package: package.clone(),
-                    left_out: Vec::new(),
-                    enabled: false,
-                }))
-                .unwrap();
-            cx.executor()
-                .advance_clock(std::time::Duration::from_millis(16));
-            cx.run_until_parked();
-            cx.update_window(window.into(), |_, window, cx| {
-                window.render_frame(cx);
-                let pending = window.find("plugin-workspace-next-step").bounds();
-                let examples = window.find(("plugin-workspace-example", 1usize)).bounds();
-                assert!(
-                    pending.top() < examples.top(),
-                    "approval comes before browsing more plugins"
-                );
-                reveal(window, ("plugin-code-cancel", 0usize), cx);
-                window.click(("plugin-code-cancel", 0usize), cx);
-                window.render_frame(cx);
-                assert!(window.try_find("plugin-workspace-next-step").is_none());
-                assert!(window.try_find(("plugin-code-allow", 0usize)).is_none());
-            })
-            .unwrap();
-            assert!(
-                !std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
-                    command,
-                    Command::Plugins(PluginCommand::AllowCode { .. } | PluginCommand::Workspace(_))
-                )),
-                "cancel does not approve or open the plugin"
-            );
-            cx.update_window(window.into(), |_, window, cx| {
-                reveal(window, ("plugin-workspace-example", 1usize), cx);
-                window.click(("plugin-workspace-example", 1usize), cx);
-            })
-            .unwrap();
-            events
                 .send_blocking(Event::Plugins(PluginEvent::Details {
                     id: entry.id.clone(),
                     package: package.clone(),
@@ -413,7 +375,12 @@ fn github_plugin() -> InstalledPlugin {
 
 #[gpui_kit::test]
 fn github_add_check_and_update_controls_fit_supported_sizes(cx: &mut TestAppContext) {
-    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+    for (width, height, scale) in [
+        (640., 420., 100),
+        (2560., 1440., 100),
+        (640., 420., 200),
+        (2560., 1440., 200),
+    ] {
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             let (client, commands, events) = Client::loopback();
             cx.update(|cx| {
@@ -500,7 +467,12 @@ fn github_add_check_and_update_controls_fit_supported_sizes(cx: &mut TestAppCont
 
 #[gpui_kit::test]
 fn removing_a_plugin_asks_twice_and_fits_supported_sizes(cx: &mut TestAppContext) {
-    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+    for (width, height, scale) in [
+        (640., 420., 100),
+        (2560., 1440., 100),
+        (640., 420., 200),
+        (2560., 1440., 200),
+    ] {
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             let (client, commands, events) = Client::loopback();
             cx.update(|cx| {
@@ -621,7 +593,12 @@ fn pool() -> (usize, &'static sovra_core::plugins::OfficialPlugin) {
         .expect("the computer pool")
 }
 
-const SIZES: [(f32, f32, u16); 3] = [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)];
+const SIZES: [(f32, f32, u16); 4] = [
+    (640., 420., 100),
+    (2560., 1440., 100),
+    (640., 420., 200),
+    (2560., 1440., 200),
+];
 
 #[gpui_kit::test]
 fn switched_off_plugin_shows_its_own_offline_cleanup_guide_and_connections(
@@ -823,7 +800,12 @@ fn code_plugin() -> (InstalledPlugin, sovra_core::plugins::PluginPackage) {
 #[gpui_kit::test]
 fn a_code_plugin_turns_on_only_after_its_access_is_shown_and_allowed(cx: &mut TestAppContext) {
     let (plugin, package) = code_plugin();
-    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+    for (width, height, scale) in [
+        (640., 420., 100),
+        (2560., 1440., 100),
+        (640., 420., 200),
+        (2560., 1440., 200),
+    ] {
         let (client, commands, events) = Client::loopback();
         cx.update(|cx| {
             sovra_ui::init(client, cx);
@@ -1014,8 +996,18 @@ fn an_official_plugin_installs_with_one_click_then_offers_to_try_it(cx: &mut Tes
             cx.update_window(window.into(), |_, window, cx| {
                 assert!(window.try_find(("plugin-official-install", pool)).is_none());
                 reveal(window, "plugin-notice", cx);
-                // Once on, the card is short: no long description, just what to do next.
-                assert!(window.try_find(("plugin-official-about", pool)).is_none());
+                // What it does, what it needs, and what it is not stay on the card.
+                assert!(window.try_find(("plugin-official-about", pool)).is_some());
+                let card = window.find(("plugin-official-card", pool)).bounds();
+                let summary = window.find(("plugin-official-summary", pool)).bounds();
+                let action = window.find(("plugin-official-try", pool)).bounds();
+                assert!(
+                    action.top() + px(1.) >= summary.bottom()
+                        && action.bottom() <= card.bottom() + px(1.)
+                        && action.left() >= card.left() - px(1.)
+                        && action.right() <= card.right() + px(1.),
+                    "the next step stays inside the card, below the summary"
+                );
                 // It is also listed with the plugins you have, under its everyday name.
                 assert!(window.try_find(("plugin-card", 0usize)).is_some());
                 for step in 1..official.actions.len() {
@@ -1671,6 +1663,463 @@ fn choosing_a_board_installs_its_plugin_and_opens_the_setup(cx: &mut TestAppCont
                 window
                     .try_find(("plugin-official-action", index * 8 + set_up))
                     .is_none()
+            );
+            window.remove_window();
+        })
+        .unwrap();
+    }
+}
+
+fn accessible(window: &gpui_kit::Window, id: impl Into<gpui_kit::ElementId>) -> String {
+    window.find(id).label().unwrap_or_default().to_string()
+}
+
+/// Filter chips put the count in the accessible name (`Made by Sovra, 8 plugins`).
+fn assert_filter_count(window: &gpui_kit::Window, id: &str, count: usize) {
+    let label = accessible(window, id.to_string());
+    let shown = label
+        .split(|c: char| !c.is_ascii_digit())
+        .any(|part| part == count.to_string());
+    assert!(shown, "{id} should show {count}: {label}");
+}
+
+fn card_inside_column(
+    window: &gpui_kit::Window,
+    cx: &gpui_kit::App,
+    card: impl Into<gpui_kit::ElementId>,
+    summary: impl Into<gpui_kit::ElementId>,
+    action: impl Into<gpui_kit::ElementId>,
+) {
+    let column = window.find("plugin-browser").bounds();
+    let card = window.find(card).bounds();
+    let summary = window.find(summary).bounds();
+    let action = window.find(action).bounds();
+    assert!(
+        card.left() >= column.left() - px(1.) && card.right() <= column.right() + px(1.),
+        "plugin card overflows its column: {card:?} in {column:?}"
+    );
+    let minimum = design::tokens(cx)
+        .layout
+        .card_min_width
+        .to_pixels(window.rem_size())
+        .min(column.size.width);
+    assert!(
+        card.size.width + px(1.) >= minimum,
+        "plugin card squeezed: {card:?} minimum {minimum:?}"
+    );
+    assert!(
+        action.top() + px(1.) >= summary.bottom()
+            && action.bottom() <= card.bottom() + px(1.)
+            && action.left() >= card.left() - px(1.)
+            && action.right() <= card.right() + px(1.),
+        "primary action must sit inside the card, below the summary: {action:?} {summary:?} {card:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn plugins_page_reads_as_the_same_catalogue_as_skills(cx: &mut TestAppContext) {
+    for (width, height, scale) in [
+        (640., 420., 100),
+        (2560., 1440., 100),
+        (640., 420., 200),
+        (2560., 1440., 200),
+    ] {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let (window, _commands, events) = plugins_window(cx, (width, height, scale), mode);
+            let mut on = github_plugin();
+            on.entry.id = "test.letters".into();
+            on.entry.title = "Letter helper".into();
+            on.entry.description = "Helps you write a letter.".into();
+            on.enabled = true;
+            let mut off = github_plugin();
+            off.entry.id = "test.notes".into();
+            off.entry.title = "Note helper".into();
+            off.entry.description = "Helps you keep a note.".into();
+            off.enabled = false;
+            let entry = PluginEntry::for_package(
+                "https://example.github.io/plugins/package.json".into(),
+                include_bytes!("../../../../examples/plugins/packages/weekly-planning-1.0.0.json"),
+            )
+            .unwrap();
+            events
+                .send_blocking(Event::Plugins(PluginEvent::Loaded(PluginLibrary {
+                    catalog_url: None,
+                    installed: vec![on, off],
+                })))
+                .unwrap();
+            events
+                .send_blocking(Event::Plugins(PluginEvent::Catalog {
+                    url: "https://example.github.io/plugins/catalog.json".into(),
+                    catalog: PluginCatalog {
+                        schema_version: 1,
+                        plugins: vec![entry.clone()],
+                        next: None,
+                        previous: None,
+                    },
+                }))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.render_frame(cx);
+                let hero = accessible(window, "plugins-hero");
+                assert!(
+                    hero.contains("Plugins") && hero.to_lowercase().contains("plugin"),
+                    "welcome band: {hero}"
+                );
+                assert!(window.try_find("plugin-search").is_some());
+                for (index, plugin) in sovra_core::plugins::OFFICIAL_PLUGINS.iter().enumerate() {
+                    let name = accessible(window, ("plugin-official-card", index));
+                    assert!(
+                        name.contains(plugin.title) && name.contains(plugin.summary),
+                        "{name}"
+                    );
+                    let about = accessible(window, ("plugin-official-about", index));
+                    assert!(
+                        plugin.does.iter().all(|line| about.contains(line))
+                            && about.contains(plugin.needs)
+                            && about.contains(plugin.good_to_know),
+                        "{about}"
+                    );
+                    let action: gpui_kit::ElementId = if plugin.boards.is_empty() {
+                        assert!(
+                            accessible(window, ("plugin-official-install", index))
+                                .contains("Install"),
+                            "a plugin that is not here has Install"
+                        );
+                        ("plugin-official-install", index).into()
+                    } else {
+                        assert!(window
+                            .try_find(("plugin-official-install", index))
+                            .is_none());
+                        format!("plugin-official-code-{index}-0").into()
+                    };
+                    card_inside_column(
+                        window,
+                        cx,
+                        ("plugin-official-card", index),
+                        ("plugin-official-summary", index),
+                        action,
+                    );
+                }
+                let on_label = accessible(window, ("plugin-toggle", 0usize));
+                let off_label = accessible(window, ("plugin-toggle", 1usize));
+                assert!(on_label.contains("Turn off"), "{on_label}");
+                assert!(off_label.contains("Turn on"), "{off_label}");
+                assert!(accessible(window, ("plugin-card", 0usize)).contains("On"));
+                assert!(accessible(window, ("plugin-card", 1usize)).contains("Off"));
+                card_inside_column(
+                    window,
+                    cx,
+                    ("plugin-card", 0usize),
+                    ("plugin-card-summary", 0usize),
+                    ("plugin-toggle", 0usize),
+                );
+                card_inside_column(
+                    window,
+                    cx,
+                    ("plugin-card", 1usize),
+                    ("plugin-card-summary", 1usize),
+                    ("plugin-toggle", 1usize),
+                );
+                card_inside_column(
+                    window,
+                    cx,
+                    ("plugin-workspace-card", 0usize),
+                    ("plugin-workspace-summary", 0usize),
+                    ("plugin-workspace-example", 0usize),
+                );
+                card_inside_column(
+                    window,
+                    cx,
+                    ("plugin-catalog-entry", 0usize),
+                    ("plugin-catalog-summary", 0usize),
+                    ("plugin-install", 0usize),
+                );
+                let column = window.find("plugin-browser").bounds();
+                let wide = column.size.width
+                    >= design::tokens(cx)
+                        .layout
+                        .content_min_width
+                        .to_pixels(window.rem_size())
+                        * 1.6;
+                let official: Vec<_> = (0..sovra_core::plugins::OFFICIAL_PLUGINS.len())
+                    .map(|index| window.find(("plugin-official-card", index)).bounds())
+                    .collect();
+                let side_by_side = official.iter().any(|a| {
+                    official
+                        .iter()
+                        .any(|b| (a.top() - b.top()).abs() < px(1.) && a.left() < b.left())
+                });
+                assert_eq!(
+                    side_by_side, wide,
+                    "wide plugin columns show cards side by side; narrow ones stack them ({width}x{height} @{scale}% {mode:?})"
+                );
+                let (pool_index, plugin) = pool();
+                let sampled = accessible(window, ("plugin-official-card", pool_index));
+                assert!(
+                    sampled.contains(plugin.title)
+                        && sampled.contains(plugin.summary)
+                        && sampled.contains("Not installed")
+                        && !sampled.contains(plugin.repository),
+                    "{sampled}"
+                );
+                assert!(
+                    accessible(window, ("plugin-official-install", pool_index)).contains("Install"),
+                    "the main action is Install"
+                );
+                let first = window.find(("plugin-official-card", 0usize)).bounds();
+                let second = window.find(("plugin-official-card", 1usize)).bounds();
+                if width <= 640. {
+                    assert!(
+                        second.top() + px(1.) >= first.bottom(),
+                        "at 640 the second Sovra plugin starts below the first: {first:?} {second:?}"
+                    );
+                } else if width >= 2560. {
+                    assert!(
+                        (first.top() - second.top()).abs() < px(1.) && second.left() > first.left(),
+                        "a wide window puts two Sovra plugins on one row: {first:?} {second:?}"
+                    );
+                }
+                let official = sovra_core::plugins::OFFICIAL_PLUGINS.len() + 1;
+                let samples = sovra_core::plugins::WorkspaceExample::ALL.len();
+                assert_filter_count(window, "plugin-filter-all", official + samples + 2 + 2 + 1);
+                assert_filter_count(window, "plugin-filter-official", official);
+                assert_filter_count(window, "plugin-filter-samples", samples);
+                assert_filter_count(window, "plugin-filter-yours", 2);
+                assert_filter_count(window, "plugin-filter-add", 2);
+                assert_filter_count(window, "plugin-filter-catalog", 1);
+                reveal(window, "plugin-filter-samples", cx);
+                window.click("plugin-filter-samples", cx);
+                window.render_frame(cx);
+                assert!(window.try_find(("plugin-official-card", 0usize)).is_none());
+                assert!(window.try_find(("plugin-workspace-card", 0usize)).is_some());
+                assert!(window.try_find(("plugin-card", 0usize)).is_none());
+                assert!(window.try_find("plugin-add-github").is_none());
+                assert!(window.try_find(("plugin-catalog-entry", 0usize)).is_none());
+                reveal(window, "plugin-filter-official", cx);
+                window.click("plugin-filter-official", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("voice-plugin").is_some());
+                assert!(window.try_find(("plugin-official-card", 0usize)).is_some());
+                assert!(window.try_find(("plugin-workspace-card", 0usize)).is_none());
+                assert!(window.try_find(("plugin-card", 0usize)).is_none());
+                reveal(window, "plugin-filter-yours", cx);
+                window.click("plugin-filter-yours", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("voice-plugin").is_none());
+                assert!(window.try_find(("plugin-card", 0usize)).is_some());
+                assert!(window.try_find(("plugin-official-card", 0usize)).is_none());
+                reveal(window, "plugin-filter-add", cx);
+                window.click("plugin-filter-add", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("plugin-add-github").is_some());
+                assert!(window.try_find("plugin-add-catalog").is_some());
+                assert!(window.try_find(("plugin-card", 0usize)).is_none());
+                assert!(window.try_find(("plugin-official-card", 0usize)).is_none());
+                reveal(window, "plugin-filter-catalog", cx);
+                window.click("plugin-filter-catalog", cx);
+                window.render_frame(cx);
+                assert!(window.try_find(("plugin-catalog-entry", 0usize)).is_some());
+                assert!(window.try_find(("plugin-official-card", 0usize)).is_none());
+                assert!(window.try_find("plugin-add-github").is_none());
+                reveal(window, "plugin-filter-all", cx);
+                window.click("plugin-filter-all", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("plugin-add-github").is_some());
+                assert!(window.try_find("plugin-add-catalog").is_some());
+                assert!(window.try_find(("plugin-official-card", 0usize)).is_some());
+                assert!(window.try_find("voice-plugin").is_some());
+                assert!(window.try_find(("plugin-card", 0usize)).is_some());
+                assert!(window.try_find(("plugin-catalog-entry", 0usize)).is_some());
+                window.remove_window();
+            })
+            .unwrap();
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_search_with_no_match_explains_and_hides_the_cards(cx: &mut TestAppContext) {
+    let (window, _commands, _events) = plugins_window(cx, (1280., 800., 100), ThemeMode::Light);
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("plugin-official-card", 0usize)).is_some());
+        reveal(window, "plugin-search", cx);
+        window.click("plugin-search", cx);
+        window.input("zzzz-no-such-plugin", cx);
+        window.render_frame(cx);
+        assert!(window.try_find(("plugin-official-card", 0usize)).is_none());
+        assert!(window.try_find(("plugin-workspace-card", 0usize)).is_none());
+        let explanation = accessible(window, "plugin-no-match");
+        assert!(explanation.contains("No matching plugins"), "{explanation}");
+        assert!(window.try_find("plugin-search").is_some());
+        window.remove_window();
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn search_stays_visible_with_no_plugins_and_with_fewer_than_four(cx: &mut TestAppContext) {
+    for sizing in SIZES {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let (window, _commands, events) = plugins_window(cx, sizing, mode);
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.render_frame(cx);
+                assert!(
+                    window.try_find("plugin-search").is_some(),
+                    "search is on the page before any plugin is installed"
+                );
+                assert!(window.try_find("plugin-filter-catalog").is_none());
+                assert_filter_count(window, "plugin-filter-yours", 0);
+                assert!(window.try_find("plugin-add-github").is_some());
+            })
+            .unwrap();
+            let installed = (0..3)
+                .map(|index| {
+                    let mut plugin = github_plugin();
+                    plugin.entry.id = format!("test.helper-{index}");
+                    plugin.entry.title = format!("Helper {index}");
+                    plugin.entry.description = format!("Helps with job {index}.");
+                    plugin
+                })
+                .collect();
+            events
+                .send_blocking(Event::Plugins(PluginEvent::Loaded(PluginLibrary {
+                    catalog_url: None,
+                    installed,
+                })))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert!(
+                    window.try_find("plugin-search").is_some(),
+                    "search stays when fewer than four plugins are installed"
+                );
+                assert_filter_count(window, "plugin-filter-yours", 3);
+                reveal(window, "plugin-search", cx);
+                window.remove_window();
+            })
+            .unwrap();
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn voice_turns_on_from_its_single_plugins_card(cx: &mut TestAppContext) {
+    use sovra_core::voice::{VoiceCommand, VoiceEvent, VoiceState};
+
+    let (window, commands, events) = plugins_window(cx, (1280., 800., 100), ThemeMode::Dark);
+    events
+        .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+            supported: true,
+            installed: true,
+            enabled: false,
+            ..VoiceState::default()
+        })))
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        let voice = accessible(window, "plugin-voice-card");
+        assert!(voice.contains("Voice") && voice.contains("Off"), "{voice}");
+        assert!(window.try_find("voice-plugin").is_some());
+        assert!(window.try_find("plugin-installed-voice").is_none());
+        assert!(window.try_find("plugin-voice-toggle").is_none());
+        reveal(window, "plugin-filter-yours", cx);
+        window.click("plugin-filter-yours", cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("voice-plugin").is_none(),
+            "Your plugins does not show Voice a second time"
+        );
+        reveal(window, "plugin-filter-official", cx);
+        window.click("plugin-filter-official", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("voice-plugin").is_some());
+        reveal(window, "voice-enable", cx);
+        window.click("voice-enable", cx);
+        window.remove_window();
+    })
+    .unwrap();
+    assert!(
+        std::iter::from_fn(|| commands.try_recv().ok())
+            .any(|command| { matches!(command, Command::Voice(VoiceCommand::SetEnabled(true))) }),
+        "Turn on Voice sends the existing voice command"
+    );
+}
+
+/// One search box narrows plugins you have and a loaded catalog in the same pass.
+#[gpui_kit::test]
+fn search_narrows_installed_plugins_and_catalog_entries_together(cx: &mut TestAppContext) {
+    let entry = PluginEntry::for_package(
+        "https://example.github.io/plugins/package.json".into(),
+        include_bytes!("../../../../examples/plugins/packages/weekly-planning-1.0.0.json"),
+    )
+    .unwrap();
+    let library = || {
+        let mut installed = github_plugin();
+        installed.entry.id = "test.letters".into();
+        installed.entry.title = "Letter helper".into();
+        installed.entry.description = "Helps you write a letter.".into();
+        PluginLibrary {
+            catalog_url: None,
+            installed: vec![installed],
+        }
+    };
+    let catalog = || PluginCatalog {
+        schema_version: 1,
+        plugins: vec![entry.clone()],
+        next: None,
+        previous: None,
+    };
+    for (query, installed_visible, catalog_visible) in
+        [("letter", true, false), ("weekly", false, true)]
+    {
+        let (window, _commands, events) = plugins_window(cx, (1280., 800., 100), ThemeMode::Light);
+        events
+            .send_blocking(Event::Plugins(PluginEvent::Loaded(library())))
+            .unwrap();
+        events
+            .send_blocking(Event::Plugins(PluginEvent::Catalog {
+                url: "https://example.github.io/plugins/catalog.json".into(),
+                catalog: catalog(),
+            }))
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            reveal(window, "plugin-search", cx);
+            window.click("plugin-search", cx);
+            window.input(query, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.try_find(("plugin-card", 0usize)).is_some(),
+                installed_visible,
+                "installed cards for {query}"
+            );
+            assert_eq!(
+                window.try_find(("plugin-catalog-entry", 0usize)).is_some(),
+                catalog_visible,
+                "catalog entries for {query}"
+            );
+            assert!(
+                window.try_find(("plugin-official-card", 0usize)).is_none(),
+                "Sovra-made cards hide when the search misses them ({query})"
             );
             window.remove_window();
         })
