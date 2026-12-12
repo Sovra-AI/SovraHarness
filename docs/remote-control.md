@@ -25,6 +25,17 @@ is nobody to let in. The flag is a JSON `true` in the owner-private
 `remote-control/keep-on.json`, beside the phone list; a missing or damaged file
 means off.
 
+Sleep ends no connection with an error the desktop could react to, and Iroh cannot
+detect a wake on macOS. So when the clocks show that the computer slept (a gap of
+more than 30 s between one-second ticks), the desktop closes its endpoints and
+opens new ones, with a fresh activation generation. Phones stay paired and
+reconnect with **Hello**; a pairing code open at the time is dropped. A stopped
+computer stays stopped. The new endpoint asks for the same IPv4 UDP port, because
+a phone with no relay or address lookup (`SOVRA_REMOTE_REACH=local`, or **Same
+Wi-Fi only**) knows only `ip:port`; if something else has taken it, any free port
+is used and such a phone has to be paired again. The port is not kept across app
+restarts.
+
 Phone control uses its own device key, endpoints, and authorization. It does not
 grant access through group membership or Development MCP. The ALPN is
 `sovra/remote-control/1`. `SOVRA_REMOTE_REACH=local` disables Internet discovery
