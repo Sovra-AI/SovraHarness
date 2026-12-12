@@ -18,25 +18,29 @@ source preview and external-browser behavior.
 Open **Plugins** in the menu on the left. The page is a catalogue, like Skills:
 a centred column, then a welcome band with the title, one plain sentence about
 what a plugin is, and a search box. The search stays on the page even when only
-a few plugins are installed. Filters under the band narrow the groups: plugins
-Sovra makes, samples, plugins you have, the ways to add one, or a catalog you
-loaded. Each filter shows how many are in that group.
+a few plugins are installed. Filters under the band are **All plugins**, **Made by Sovra**, **Samples**,
+**Your plugins**, **Add a plugin**, and, once a catalog is loaded, **This
+catalog**. Each filter shows how many are in that group.
 
 Each list opens with an icon, a heading, a one-line explanation, and a count.
 **Made by Sovra** (Voice is here once, not also under **Your plugins**),
-**Samples**, **Your plugins**, **Add a plugin**, and a loaded catalog are
-equal-width cards. The cards sit side by side when the column is wide and stack
-when it is narrow. **From GitHub** and **From a catalog** sit side by side in
-**Add a plugin** when the column is wide enough, and **Open the plugin template**
-sits under them.
+**Try a sample**, **Your plugins**, **Add a plugin**, and **Available from
+this catalog** are equal-width cards. An installed official plugin is listed
+again under **Your plugins**, under its everyday name. More than 20 installed
+plugins use **Previous plugins** and **More plugins**. The cards sit side by
+side when the column is wide and stack when it is narrow. **From GitHub** and
+**From a catalog** sit side by side in **Add a plugin** when the column is wide
+enough, and **Open the plugin template** sits under them.
 
 Each plugin card shows an icon, an everyday name, one sentence, a status (**Not
 added**, **On**, or **Off**), and one main button. An official card also keeps
 what the plugin does, what the person needs, and what it is not. Choosing a
 board, connecting a service, **What's included**, an update's changes, what
 code can reach, and the remove warning all open inside that card. The buttons
-are unchanged: **Install** or the board choice, **Turn on** / **Turn off**,
-**Check for update** for GitHub plugins, and **Remove** (asked twice).
+are **Install** or the board choice on an official card, **Turn on** /
+**Turn off**, **What's included**, **Open workspace** when the plugin has an
+interactive page, **Check for update** for a GitHub plugin or an included
+sample, and **Remove** (the button then says **Click again to remove**).
 
 With no plugins yet, **Your plugins** says **No plugins yet** and offers **Add
 the example plugin**, which adds the
@@ -71,9 +75,12 @@ of jargon.
 **Install** sends `PluginCommand::InstallOfficial`. The runtime refuses any ID
 that is not on the list, so this path can never be pointed at another address.
 If the plugin is not here yet, it is added exactly as **Add from GitHub** would add
-it (same checks, same limits, pinned to the newest commit) and saved switched on
-in the same step, so its skills are ready at once. If it is already here, it is
-only turned on; nothing is downloaded. The card then says **On** and
+it (same checks, same limits, pinned to the newest commit). An instructions-only
+package (API version 1) is saved switched on in the same step, so its skills are
+ready at once. A package with code or an interactive page is saved switched off.
+If it is already here, nothing is downloaded. An instructions-only package is
+turned on. One with code or a page is not: that button is refused until **Allow
+and turn on** on the installed card. When it is on, the card says **On** and
 lists **What you can do next**. For Computer pool these are **Set up the pool**,
 **Add another computer**, **Run a job** and **Check on the pool**. Each one opens
 chat with that skill and a request ready to send, so there is always an obvious
@@ -81,8 +88,8 @@ next step after setup. While that work is going, the reply shows a card: the
 setup steps, each computer and what it is busy with, or the job and the files
 it brought back. A computer that has stopped responding is shown as lost. The
 plugin card also says that the pool is separate from the **Training** page:
-Training has built-in small-model group runs and a separate local chat-model
-teaching route; the pool runs programs you choose on your computers. Official
+Training teaches Sovra's own small models with your group; the pool runs
+programs you choose, such as your own training scripts, on your computers. Official
 plugins stay in **Made by Sovra** once installed, with **Turn off**,
 **Check for update** and **Remove** on their cards.
 
@@ -119,12 +126,13 @@ the host on the connection, a *set up on this computer* skill, a *connect* skill
 one skill per everyday job, an *own server* skill and `uninstall-plugin`. The
 readiness decision is shared; it is not a Supabase-only branch.
 
-Turning on at install is the only difference from other GitHub plugins, and it
-never applies to code: an official plugin that brings
-[code](#plugins-with-code) is added switched off like any other, and its card's
-**Turn on** shows what the code can reach before **Allow and turn on**
-(`turns_on_at_install` in core). Official
-plugins are still instructions: they get no extra tools or permissions, and
+Turning on at install is the only difference from other GitHub plugins, and
+`turns_on_at_install` is true only for API version 1. An official plugin that
+brings [code](#plugins-with-code) or an interactive page is added switched off
+like any other. **Turn on** on its card under **Your plugins** shows what it
+can reach, and **Allow and turn on** is the only switch-on
+(`PluginCommand::AllowCode` with that package's checksum). Official
+plugins get no extra tools or permissions before that approval, and
 when one asks Sovra to run something on the computer (Computer pool installs
 and starts its program, for example), the normal
 [terminal approval card](terminal.md) asks first.
@@ -193,15 +201,18 @@ module that Sovra runs in a **sealed box**:
   addresses, over HTTPS. A listed name that points at this computer or your local
   network is refused.
 - Every tool call starts from a fresh copy and has a fixed budget of work
-  (about a few seconds), 64 MB of memory, and at most eight internet requests.
-  A tool that runs over is stopped and the helper is told why.
+  (about a few seconds of instructions), a 45-second limit, 64 MB of memory,
+  and at most eight internet requests. A tool that runs over is stopped and
+  the helper is told why. Sovra also stops waiting after 60 seconds.
 
 **Turn on** for a plugin with code first shows what it adds and what it can
 reach, in its card. Nothing runs until you choose **Allow and turn on**. The
 card shows a **Tools** label, and **What's included** lists each tool. An update
 that lets code run for the first time, or reach an address it could not reach
 before, says so in its list of changes and comes back switched off, so you
-approve the new access yourself. An update that only changes the code or its
+approve the new access yourself. The same happens when the update adds an
+interactive page, starts a new set of saved page data, or changes the plugins
+it requires. An update that only changes the code or its
 tools, with nothing new to reach, stays on: like browser extension permissions,
 the question is asked again when access widens, because the code can still
 reach only addresses its publisher already controlled and you already allowed.
@@ -269,8 +280,9 @@ plugin.wasm         the code: a WebAssembly module, at most 2 MB
 Unknown fields are refused. A repository with `sovra-plugin.json` but no root
 `plugin.wasm`, or a manifest or module that breaks these rules, is not added at
 all: code is never quietly dropped. A `plugin.wasm` without `sovra-plugin.json`
-is never downloaded. The package Sovra stores has `api_version` 2 and carries the
-module in base64 with its SHA-256; older Sovra versions refuse it. Catalog
+is never downloaded. The package Sovra stores has `api_version` 2 when it has code and no interactive
+page, and carries the module in base64 with its SHA-256; older Sovra versions
+refuse it. A package that also has an interactive page is API version 3. Catalog
 packages cannot carry code.
 
 The module's side, checked when the plugin is added and again before it runs:
@@ -282,20 +294,21 @@ The module's side, checked when the plugin is added and again before it runs:
   JSON reply: `{"text": "…"}` for the answer, or `{"error": "…"}` for a sentence
   the helper can pass on. Replies are at most 256 KB.
 - **Imports:** only from the module `sovra`. `log(ptr, len: i32)` writes a line
-  to Sovra's log (32 lines per call). With `network` addresses listed, also
+  to Sovra's log (32 lines per call, each at most 300 bytes). With `network` addresses listed, also
   `fetch(ptr, len: i32) -> i32`, which takes a JSON request (`url`, and
   optionally `method` GET/POST/PUT/PATCH/DELETE, `headers` and a text `body` up
   to 256 KB) and returns the length of the JSON reply, `{"status", "body"}` or
   `{"error"}`; then `take_reply(ptr: i32)` copies that reply into memory from
   `sovra_alloc`. Redirects are not followed, replies are cut off at 1 MB, and
-  headers such as `Host` and `Cookie` cannot be set. Requests ignore system proxy
-  settings, and an address that leads to this computer or the local network,
+  headers such as `Host` and `Cookie` cannot be set (at most 32 headers).
+  Requests ignore system proxy settings, use HTTPS on the default port only,
+  and an address that leads to this computer or the local network,
   including IPv6 forms that carry such an IPv4 address (NAT64, 6to4), is refused.
-  Requests stop when the 60-second call time runs out. Any other import, WASI
-  included, is refused.
-- **Limits per call:** 64 MB of memory, 10,000 function-table entries, one
-  instance, and a fixed instruction budget. A module that declares more cannot
-  start.
+  Each request stops after 15 seconds, or sooner if the call has less time left.
+  Any other import, WASI included, is refused.
+- **Limits per call:** 64 MB of memory, one memory, at most four tables,
+  10,000 function-table entries, one instance, and a fixed instruction budget.
+  A module that declares more cannot start.
 
 [`examples/code-plugin/src/lib.rs`](../examples/code-plugin/src/lib.rs) is a
 complete module in Rust, built for `wasm32-unknown-unknown`. The read-only
@@ -327,7 +340,8 @@ Sovra reads the newest commit on the repository's default branch and takes:
 - **Suggested connections:** servers in `.mcp.json` at the root and in the
   `mcpServers` object of `.claude-plugin/plugin.json` that have an HTTPS `url`.
   At most eight are kept. Servers that start a program (`command`) and plain
-  HTTP addresses are left out. **Set up connection** works as it does for
+  HTTP addresses are left out, except this computer's own addresses
+  (`localhost`, `127.0.0.1` and `::1`). **Set up connection** works as it does for
   catalog plugins.
 
 Each skill also keeps the **text files in its folder**: reference documents,
@@ -345,15 +359,18 @@ as `resource`). Files can only be read while the plugin is switched on.
 scripts included, except a `plugin.wasm` described by `sovra-plugin.json`, which
 runs only in the sealed box (see [Plugins with code](#plugins-with-code)). The
 title is `owner/repo`. The description comes from `plugin.json`, otherwise from
-`sovra-plugin.json`, otherwise from the repository's GitHub description.
+`sovra-plugin.json`, otherwise from `sovra-workspace.json`, otherwise from the
+repository's GitHub description.
 
 A repository is added **switched off**, like a catalog download, and is fixed
-to the commit it was read at. The plugin's card shows the first seven
-characters of that commit. **Check for update** reads the newest commit again.
+to the commit it was read at. The card says **From GitHub**, or **Made by
+Sovra** for an official plugin. It does not show the commit. **Check for update** reads the newest commit again.
 If the commit is the same, Sovra says it is up to date and downloads nothing
 else. Otherwise it lists each skill and connection that the newer commit adds,
-changes or removes, and any it would leave out. **Update** installs exactly what was listed, keeping the
-on/off choice; **Not now** keeps the installed copy. A repository that is
+changes or removes, and any it would leave out. **Update** installs exactly what was listed and keeps the
+on/off choice, unless the newer commit needs a fresh approval (new code or
+addresses, a new interactive page or page-data version, or a changed set of
+required plugins), in which case it comes back switched off. **Not now** keeps the installed copy. A repository that is
 already added cannot be added a second time; Sovra says so before asking GitHub
 for anything. Use **Check for update** instead.
 
@@ -367,8 +384,9 @@ Limits:
 
 - Public repositories only. Requests are not signed in, so GitHub allows about
   60 an hour from one computer. Adding a repository makes three of those
-  requests and an up-to-date check makes two; file contents are downloaded
-  from the commit's raw file addresses.
+  requests (the repository, its newest commit, then the file list). An
+  up-to-date check makes the first two; a newer commit adds the file list as
+  a third. File contents are downloaded from the commit's raw file addresses.
 - Up to 32 skills per repository (catalog packages stay at 16), 64 KB per
   `SKILL.md`, and 8 MB for the whole plugin with its files and code (catalog packages
   stay at 512 KB and cannot include files). Every skill also counts toward
@@ -432,7 +450,8 @@ GitHub repository, as described in [Plugins with code](#plugins-with-code).
 Installed packages and their on/off choices work offline after restart. Failed
 downloads, invalid packages and incompatible updates leave the installed version
 and its choice intact. Updates preserve the on/off choice, except that an update
-which gives a plugin's code something new to reach comes back switched off. There
+which gives code a new address, adds code or an interactive page, starts a new
+set of page data, or changes required plugins comes back switched off. There
 are no automatic updates. These API 1 catalog packages do not declare
 dependencies; GitHub plugins can install a pinned dependency set, as described
 in [Plugin dependencies](plugin-workspaces.md#required-plugins). To uninstall one, see
@@ -557,8 +576,9 @@ installed plugins remember their own originating catalog.
 
 Addresses must be HTTPS without embedded credentials, queries or fragments.
 HTTP loopback addresses are accepted for local development. Downloads reject
-redirects, have a 20-second total timeout, and enforce byte limits even when the
-server omits its content length. Publish direct JSON addresses.
+redirects. Connecting gives up after 10 seconds, a download that sends nothing
+gives up after 20 seconds, and any one download gives up after 10 minutes.
+Byte limits apply even when the server omits its content length. Publish direct JSON addresses.
 
 An update must retain the plugin ID and originating catalog URL. Downgrades and
 different bytes under an already-installed version are rejected. A checksum

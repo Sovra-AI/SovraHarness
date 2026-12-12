@@ -6,7 +6,10 @@ is separate: see [LICENSE](../LICENSE).
 
 ## Built-in search helper model
 
-The executable carries one model that is not a Cargo dependency:
+When `cargo xtask fetch-embedder` has written its assets, the executable carries
+one model that is not a Cargo dependency. A build without those files has no
+built-in search helper. A shipped build sets `SOVRA_REQUIRE_EMBEDDER` and stops
+if the model is missing. The model is
 [`minishlab/potion-retrieval-32M`](https://huggingface.co/minishlab/potion-retrieval-32M),
 published under the **MIT** licence (its model card at the pinned revision says
 `license: mit`). `cargo xtask fetch-embedder` downloads revision
@@ -32,9 +35,10 @@ all three inspected files match the corresponding archive members byte for byte.
 This corrects the metadata mismatch using the [cargo-deny clarification mechanism](https://embarkstudios.github.io/cargo-deny/checks/licenses/cfg.html#clarify);
 it does not expand the already permitted licenses, waive the Unicode obligation,
 change the confidence threshold or exclude a dependency. An upstream version or
-license-text change requires renewed review. A temporary configuration with an
-incorrect Unicode-file hash was also checked: it rejects the clarification and
-fails the license gate, as intended. SHA-256 fingerprints of raw files:
+license-text change requires renewed review. A file hash that does not match
+makes cargo-deny ignore this clarification and use the crate's declared
+expression instead. That expression is already allowed, so a wrong hash does
+not by itself fail the license gate. SHA-256 fingerprints of raw files:
 
 | File | SHA-256 |
 | --- | --- |
