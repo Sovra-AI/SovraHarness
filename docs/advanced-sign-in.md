@@ -93,3 +93,11 @@ these still need execution by the runtime test suite/full gate.
 
 `Release status: not due yet` was reported by the existing xtask executable,
 invoked from this worktree. The full `cargo xtask ci` gate has not passed.
+
+## Connection-detail guidance
+
+The Supabase project form follows the official [API key guide](https://supabase.com/docs/guides/getting-started/api-keys):
+copy the project URL and publishable key from the project's Connect dialog.
+Firebase fields use the names from [Firebase API key guidance](https://firebase.google.com/docs/projects/api-keys).
+Missing-field feedback names the selected provider's actual key or project ID;
+it does not ask project-account users for an OAuth client ID.

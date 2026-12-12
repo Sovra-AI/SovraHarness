@@ -42,7 +42,7 @@ impl SignInProvider {
     pub fn setup_hint(self) -> &'static str {
         match self {
             Self::SupabaseProject => {
-                "Copy your project URL and publishable key from Supabase → Project Settings → API. Sign in with an account registered in that project."
+                "Copy your project URL and publishable key from your Supabase project’s Connect dialog. Sign in with an account registered in that project."
             }
             Self::Firebase => {
                 "Copy the project ID and Web API Key from Firebase → Project settings. Your project must allow email and password sign-in. A tenant ID is optional."
@@ -155,7 +155,14 @@ impl SignInSetup {
         }
         let client = self.client_id.trim();
         if client.is_empty() {
-            return Err("Enter the application's public client ID.");
+            return Err(match self.provider {
+                SignInProvider::SupabaseProject => "Enter the project's publishable key.",
+                SignInProvider::Firebase => "Enter the Web API Key from Firebase Project settings.",
+                SignInProvider::Supabase
+                | SignInProvider::Google
+                | SignInProvider::Entra
+                | SignInProvider::Oidc => "Enter the application's public client ID.",
+            });
         }
         if !self.provider.is_project()
             && ["sb_secret_", "sb_publishable_", "eyJ", "AIza", "-----BEGIN"]
@@ -168,7 +175,14 @@ impl SignInSetup {
             return Err("Use a public project key, never an administrator or private key.");
         }
         if self.provider.needs_address() && self.address.trim().is_empty() {
-            return Err("Enter your project's URL or sign-in server address.");
+            return Err(match self.provider {
+                SignInProvider::Firebase => "Enter the project ID from Firebase Project settings.",
+                SignInProvider::Supabase | SignInProvider::SupabaseProject => {
+                    "Enter your Supabase project URL."
+                }
+                SignInProvider::Oidc => "Enter your organisation's sign-in server address.",
+                SignInProvider::Google | SignInProvider::Entra => "Enter the connection address.",
+            });
         }
         if self.provider == SignInProvider::Entra && self.tenant.trim().is_empty() {
             return Err("Enter the Directory (tenant) ID from Microsoft Entra.");
