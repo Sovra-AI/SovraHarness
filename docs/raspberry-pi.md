@@ -2,7 +2,11 @@
 
 To build for a Pi, open **Plugins** (or **Skills → Set up and use your Raspberry Pi**,
 which goes to the same place) and choose your board under **Which board do you have?**;
-see [Starting from a board](code-tab.md#starting-from-a-board). To chat with a Pi and its
+see [Starting from a board](code-tab.md#starting-from-a-board). That panel's optional
+**Which model is it?** lists every profile for the plugin (every non-Pico profile, or
+every Pico). The Code helper then gets that profile's pin guide. **Not sure** uses the
+Pi 5 guide for a Pi computer and the Pico 2 guide for a Pico. **Board pins** in Code
+always draws that family map, even after another profile is chosen. To chat with a Pi and its
 pins instead, open **Connections → MCP servers → Raspberry Pi** and choose your model. For a Pi computer, Sovra searches
 the local network for eight seconds; choose your computer name from the results
 or enter it yourself, add your account and password once, then press **Connect and chat**.
@@ -12,10 +16,12 @@ cable and install MicroPython for the exact board first. The saved Pi opens with
 one click on later visits. Missing access opens chat with a concrete setup error;
 a plugin being **Ready** does not claim the hardware answered.
 
-The chat's **GPIO pins** card belongs to that selected Pi. **Build a project** fills
-the coding shortcut; describe the project and send it. The in-app coding workflow
-uses Sovra's selected model, writes the source, saves it in the library, then
-automatically deploys it to this Pi. Other Pi plugins are excluded from this chat's
+The chat's **GPIO pins** card belongs to that selected Pi. **Build a project** opens
+Code for this board and carries what you have already typed. You choose where the
+project is saved before anything is written. **Deploy** there is the Code action in
+[Starting from a board](code-tab.md#starting-from-a-board), not this plugin's delivery.
+A `/coding` run in this chat still uses the selected model, writes the source, saves
+it in the library, then delivers it through this plugin. Other Pi plugins are excluded from this chat's
 tools, and the runtime also checks the target on each call.
 
 **Details** on the connection card contains lessons, health checks, tool switches,
@@ -25,9 +31,13 @@ keep them available for later.
 
 ## Building and deployment
 
+The limits below are this chat plugin's delivery. Code's **Deploy** asks the helper
+to copy and start the project over SSH or `mpremote`, and that request may install
+what the project needs. It is not this fixed bundle.
+
 Supported bundles are Python (`main.py`), Node (`main.js`) and static websites
 (`index.html`) on Pi computers, and MicroPython (`main.py`) on Pico. Files must be
-relative source paths, at most 64 files, 256 KB each and 2 MB overall. This does not
+relative source paths with no part starting with a dot, at most 64 files, 256 KB each and 2 MB overall. This does not
 install dependencies, compile framework projects or provision an operating system.
 Python/Node and any required libraries must already be installed on the Pi.
 
@@ -66,12 +76,14 @@ change the Pi selected for the conversation.
 
 - The 40-pin map covers newer classic Pis, Zero and keyboard models. Keyboard
   connectors are rotated; always locate the printed pin 1/40 markings.
-- Original Model A uses 26-pin P1. Original Model B shows revision 1 and revision
-  2 separately: pins 3/5/13 differ. P5 auxiliary pads are shown separately for
-  revision 2; the map does not assume their pins are fitted.
+- Original Model A uses 26-pin P1 and shows P5 pads separately. Original Model B
+  shows revision 1 and revision 2 separately: pins 3/5/13 differ. P5 auxiliary
+  pads are shown separately for revision 2; the map does not assume their pins are fitted.
 - All Pico versions show their 40 edge positions with USB at the top. There are
-  26 exposed GPIOs; power, analogue reference and control pins are distinct.
-- Compute Modules expose signals through a carrier. Its exact model, revision,
+  26 exposed GPIOs; GPIO 23–25 and 29 are not edge pins. Power, analogue reference
+  and control pins are distinct. A wireless board's own light uses `Pin('LED')`.
+- Compute Modules expose signals through a carrier. CM4IO and CM5IO have a 40-pin
+  header; CMIO, CMIO3 and custom carriers differ. Its exact model, revision,
   connectors and voltage configuration are needed before physical wiring or
   runnable GPIO code is suggested. No universal carrier map is invented.
 
@@ -114,7 +126,9 @@ Adding a plugin starts its tools; it does **not** establish a hardware connectio
   builds use the OS credential store; debug `cargo xtask dev` uses the existing
   owner-only development credential directory outside the checkout. Removing the
   connection also removes its saved sign-in; a storage failure is reported.
-  Enable remote access on the Pi first and install Python 3. Password-based pairing
+  Enable remote access on the Pi first and install Python 3. There is no shared
+  default account. A rejected sign-in names the account as well as the password.
+  Password-based pairing
   uses the bundled [russh SSH client](https://docs.rs/russh/0.65.4/russh/), so no
   separate SSH client is needed. Leave the password blank to reuse saved access or
   an existing trusted OpenSSH key connection. **Check Pi health** reads the actual
@@ -146,7 +160,6 @@ A broken saved credential or changed identity never silently falls back.
 
 ## Model coverage and sources
 
-Checked against Raspberry Pi's official documentation on **26 November 2026**.
 There are **39 selectable profiles**. RAM sizes, board revisions, regional
 keyboard layouts, radio options, storage capacities and desktop kits use their
 matching profile; they do not require duplicated plugins. Bare RP2040/RP2350
@@ -173,16 +186,15 @@ Selecting a profile covers these versions without an extra technical choice:
 
 | Profile | Included versions |
 | --- | --- |
-| Pi 1 A+ and Pi 1 B | 256MB and 512MB; all board revisions |
-| Pi 2 B | All processor/board revisions; Imager chooses a compatible system |
+| Pi 1 A+ | 256MB and 512MB |
+| Pi 1 B | All revisions; 256MB and 512MB; 26-pin header |
+| Pi 2 B | All revisions; Imager chooses a compatible system |
 | Pi 4 B | 1GB, 2GB, **3GB**, 4GB and 8GB |
 | Pi 5 | 1GB, 2GB, 4GB, 8GB and 16GB |
-| Pi Zero | Original and camera-connector revisions; W/WH and 2 W/2 WH have separate choices |
-| 400, 500, 500+ | Every regional keyboard layout, standalone unit and desktop kit |
-| Compute Module 4 and 4S | All 1/2/4/8GB memory and storage variants, plus CM4 temperature options; Lite is a separate choice |
-| Compute Module 5 | All 2/4/8/16GB memory, storage and wireless variants; Lite is a separate choice |
-| Compute Module 1, 3 and 3+ | All storage variants; available Lite versions have separate choices |
-| Compute Module Zero | 8/16GB storage and wireless options; Lite is separate; development boards use the fitted module's profile |
+| Pi Zero | All revisions. Zero W, Zero WH, Zero 2 W and Zero 2 WH are separate profiles. Zero 2 W's note also says it covers boards sold with fitted pins |
+| 400 and 500 | The unit and the desktop kit |
+| 500+ | Every regional keyboard layout, and desktop kits |
+| Compute Modules | The memory, storage and wireless options named in that profile's note. Lite is its own profile where the list has one. A development board uses the fitted module's profile |
 | Pico and Pico 2 | All eight wireless/header combinations have their own choices |
 
 Sources: [classic board variants](https://www.raspberrypi.com/documentation/computers/sbcs.html),

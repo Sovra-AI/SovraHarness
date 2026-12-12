@@ -54,7 +54,7 @@ unsupported binary format is **inspectable**, not automatically understood.
 | Family | Actual behavior |
 | --- | --- |
 | Text/source/config/markup | Content-first UTF-8, BOM-marked UTF-16/32, conservative BOM-less UTF-16, and detected legacy encodings. No extension allowlist or downloaded syntax grammar. Source whitespace and line endings are preserved. Legacy encoding guesses are labelled. |
-| PDF and documents | Xberg 1.5.4 with native PDF, Office, spreadsheets, email, HTML/XML, iWork, HWP, notebook and MDX features. Text-like formats without a specialized reader remain readable as source. |
+| PDF and documents | Xberg 1.5.5 with native PDF, Office, spreadsheets, email, HTML/XML, iWork, HWP, notebook and MDX features. Text-like formats without a specialized reader remain readable as source. |
 | ZIP and packaged files | Container signatures distinguish Office from generic archives even under a misleading name. Generic ZIP packages such as JAR/APK are traversed as member inventories. |
 | HWPX | Bounded ZIP/XML member reading with original XML text. Embedded media and page layout are not rendered. |
 | TAR, GZIP, XZ, LZMA, BZip2, Zstandard | Bounded in-memory decompression; GZIP/XZ/Zstandard include concatenated streams/frames. Zstandard skips metadata frames. BZip2 currently decodes the first stream and explicitly warns about later concatenated streams. |
@@ -96,8 +96,9 @@ unsupported binary format is **inspectable**, not automatically understood.
   purpose. Scanned PDFs are limited to 12 pages per attachment. One PDF render
   session is reused for its pages. Text PDFs and Office documents use text/tables;
   embedded pictures are not included, and that limitation appears on the attachment.
-- Across a turn, normalized media is capped at 20 MiB. Preparation concurrency is
-  two. Started synchronous codecs cannot be forcibly interrupted inside Rust;
+- Across a turn, normalized media is capped at 20 MiB. Two preparations run at
+  once. A seventeenth file still waiting to start is refused until one finishes.
+  Started synchronous codecs cannot be forcibly interrupted inside Rust;
   removing a pending attachment suppresses its completion and discards its result.
   These in-process budgets are not a process sandbox or a guarantee of a hard
   wall-clock timeout for every third-party parser.
@@ -193,17 +194,23 @@ the whole source in fixed buffers after the Unicode attempt fails; a long ASCII
 header is not taken as proof of UTF-8. Inference can be ambiguous, so check the
 saved-text preview when characters look wrong. Rich-document formats still use the bounded document readers
 and report unsupported or oversized content explicitly. Folder inclusion controls,
-inventory filters and saved-text previews are available in Knowledge → Files; further
-indexing work remains active. See [folder indexing](skills-and-file-knowledge.md).
+inventory filters and saved-text previews are in **Knowledge → Files**. See
+[folder indexing](skills-and-file-knowledge.md).
 
-Knowledge opens to Files. Use Add folders, Browse all files, or a folder's Browse
-files and Scan report actions. **Save this answer** on a search passage keeps the
-file, the lines, the wording, and the day (on your own clock) that version was read. A later edit of
-the file does not replace that saved wording. See
-[Save the wording you read](skills-and-file-knowledge.md#save-the-wording-you-read). Browsing and reports each open a focused view;
-Back to folders returns to the folder controls. Folder settings show three notice
-examples with a direct link to the full report. Memories and How it works remain
-available in the navigation above the scrolling content.
+Open **Knowledge**, then **Files**. **Search your knowledge** stays on the page.
+**Files**, **Relationships & categories**, **About you**, **People**, and **Guide**
+stay closed until opened. **Overview** closes them. Use **Add folders**, **Browse all
+files**, or a folder's **Browse files** and **Scan report**. **Search files** shows
+up to 20 saved passages. **Save this answer** keeps the file, the lines, the wording
+(at most 32,768 bytes), and the day (on your own clock) that version was read. The
+card stays under **Answers you saved**; saving that passage again keeps one card.
+A later edit of the file does not replace that saved wording. See
+[Save the wording you read](skills-and-file-knowledge.md#save-the-wording-you-read).
+Browsing and the scan report replace the folder list until **Back to folders**.
+Folder settings show up to three of the saved notice examples and **Open full scan
+report**. A folder card says whether automatic updates use native notifications
+plus a check every 15 minutes, or only that check. **Pause updates** and **Resume
+updates** change that preference; **Cancel** during a scan also pauses it.
 Folder summaries also flag notices while settings are closed. A completed scan
 with saved notices, skips or failures says to review notices and points to Scan
 report. This uses the presence of notices rather than treating the capped example
@@ -242,8 +249,11 @@ budgets remain independent. Queries remain bounded by the user's selected grants
 Document indexing now has its own text-only preparation mode. It does not inherit
 the attachment reader's 500-page/slide cutoff or rasterize a no-text PDF for a
 picture model. Short PDF text layers remain searchable; no-text PDFs retain
-metadata with OCR guidance. Media files retain metadata without allocating picture
-or recording payloads for the index. Its document budgets are independent of chat
+metadata with OCR guidance. Ordinary photos and recordings retain metadata without
+picture or recording payloads. A strictly two-tone PNG, BMP, TIFF, GIF, portable
+bitmap, or SVG — at most 4 MiB, 4,096 pixels a side, and 1,048,576 pixels — can be
+stored as a black-foreground mask (white and transparent count as background) for
+later measurement. Other colours are not reduced to a mask. Its document budgets are independent of chat
 attachments and are selectable per folder in **Folder settings → Document reading**:
 
 | Choice | Source file | Extracted text | Total unpacked content |
@@ -254,7 +264,8 @@ attachments and are selectable per folder in **Folder settings → Document read
 
 These are working budgets, not a promise that every codec accepts every document
 under those sizes. Codec-specific part limits, nesting, decompression ratios and
-window limits still apply. Peak memory can be several times source size. Existing
+window limits still apply. XZ and LZMA decoder memory stays at 64 MiB. A Zstandard
+window uses that folder's unpacked-content budget, not a fixed 64 MiB. Peak memory can be several times source size. Existing
 folders without a saved choice get Standard. Changing the budget refreshes that
 folder, and representation keys include the chosen budget so a more restrictive
 read cannot silently reuse a representation produced under a larger budget.

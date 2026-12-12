@@ -1,11 +1,13 @@
 # Sovra security assessment
 
-Source assessment — 12 December 2026.
+Historical source assessment — 12 December 2026. Not a current security guarantee.
 
 Baseline: version 0.12.1, commit `2c7e02682d8ff50c717a70494df1d59075ec3f8b`.
-This document is a source review, not a penetration-test certificate.
-Its findings apply to the recorded baseline; later changes are described in the
-[changelog](../CHANGELOG.md) and current feature guides. A documentation refresh
+This document is a source review of that baseline, not a penetration-test certificate.
+Its findings are not a promise about later commits. For behavior in this checkout, see
+[Security](../SECURITY.md), [Network access](network.md) and
+[Configuration and local data](configuration.md). Later product notes are in the
+[changelog](../CHANGELOG.md). A documentation refresh
 does not constitute a new security assessment.
 The assessment covers the major application trust boundaries; it does not
 prove every code path safe or establish compliance certification.

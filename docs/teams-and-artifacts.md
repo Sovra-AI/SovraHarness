@@ -15,29 +15,36 @@ and are designed for someone with no technical experience.
 
 ## Ask a team and save work
 
-1. Open **Team**. Each card is a person: a face, a name, a job, and one line
-   about how they sound. Open a card to chat with that helper, switch them on
-   or off, edit them, remove a helper you added, or add them to a group. The
+1. Open **Team**. Each card is a person: an emoji, a name, a job, and one line
+   about how they sound. Open a card to switch them on or off, edit them,
+   remove a helper you added, or add them to a group. **Put back** returns a
+   removed helper until you quit. **Chat with** them opens a new chat for that
+   helper alone. **Ask** them puts their `@handle` in the chat you already have. The
    opened card says what they focus on and where they step back. **Ask my team**
-   and **Start a group chat** stay on the page. **Ask my team**, or the helpers
-   button in the chat box, opens a new chat and leaves the one you were in
-   alone. Ask everyone stays off until you turn it on. A new team starts with
-   Alex, Morgan, Priya, Jamie, Sam, Robin, Noor, Kai, Scout (looks things up on
-   the web), Quinn (prices and trade-offs), and Mara (the right words on the
-   right channel). **Add a helper** also offers Engineer, Designer, Sales,
-   Operations, Skeptic, Visionary, Diplomat, and Hustler, plus the helpers that
-   were already there. A team you already saved keeps your edits and anyone you
-   switched off, and gains any of these helpers that was missing.
+   and **Start a group chat** stay on the page. **Start a group chat** needs at
+   least two helpers. **Ask my team** opens a new chat and leaves the one you
+   were in alone. In the chat box, **New chat with helpers** does the same;
+   when helpers are already in this chat that button is **Only Sovra in this
+   chat** and stays here. Ask everyone stays off until you turn it on. A new
+   team starts with Alex, Morgan, Priya, Jamie, Sam, Robin, Noor, Kai, Scout
+   (looks things up on the web), Quinn (prices and trade-offs), and Mara (the
+   right words on the right channel). **Add a helper** offers Theo (phones and
+   computers), Rosa (habits), Ellis (stories), Dara (bills and forms),
+   Engineer, Designer, Sales, Operations, Skeptic, Visionary, Diplomat, and
+   Hustler, when that name is not already on the team, plus **Make your own**.
+   A team you already saved keeps your edits and anyone you switched off, and
+   gains any missing helper from the starting team above.
 2. A question can ask one helper or several. The same helper can answer two
    parts at the same time. A stray word does not pull in an extra helper when
    someone else is the stronger match. Turn on **Ask everyone** when you want
    the whole group to answer. **Ask Sovra only** returns to a normal chat.
    Each chat keeps its own helpers. A later round only calls helpers who are
    already in that chat.
-3. When several helpers speak, Alex joins. Alex stops if the next round repeats
-   the last one, adds little, or they are unsure. Watch the **Waiting / Working /
-   Done** board. A helper with nothing to add is named on their card. Use Stop
-   to interrupt a run.
+3. When several helpers speak, Alex joins. From the second round, Alex stops if
+   the next round repeats the last one, adds little, or they are unsure. Watch
+   the **Waiting / Working / Done** board. A helper with nothing to add is named
+   on their card. Use **Stop generating** (the square in the chat box) to
+   interrupt a run.
 4. Choose **Save** on a reply or code block to keep it in Artifacts.
 
 Helpers use the model selected in Models. Members selected for a round work in
@@ -48,8 +55,10 @@ replies. A helper can pass without showing protocol text. Team replies retain
 their authorship; see [team memory](memory-capture-and-recall.md#one-team-turn).
 
 In **Artifacts**, use folders, favorites, search, and sorting to find saved work.
-Editing keeps versions. Back and Cancel ask before discarding unsaved edits;
-a failed save keeps the draft. Deletion is soft and asks for confirmation.
+Editing keeps versions. **← All saved work** and **Cancel** ask before
+discarding unsaved edits (**Keep editing** or **Discard changes**); a failed
+save keeps the draft. Written kinds can be marked **OK to train on**.
+Deletion is soft and asks for confirmation.
 See the website section below for browser previews and build requirements.
 
 **Artifacts → Records → Decisions** keeps a company decision as its own record, with
@@ -112,7 +121,7 @@ The feature follows the repo's layering rules (`AGENTS.md` → Architecture):
 | Crate | Teams | Artifacts |
 | --- | --- | --- |
 | `sovra-core` (pure) | `teams.rs`: members, presets, speaker selection, Conductor parsing, `VisibleStream`, `TeamActivity`, `TeamRoster` reducer | `artifacts.rs`: `ArtifactKind` + one `KINDS` row per kind, extraction (`find_pieces`, `draft_from_reply`), versions, CSV export, browser page, `ArtifactLibrary` reducer |
-| `sovra-adk` | `team.rs`: `AdkHarness::run_team`; each member is a plain single agent in a throwaway session | `artifacts.rs`: the `save_artifact` tool and `ArtifactSaver` (injected, like `SearchClient`) |
+| `sovra-adk` | `team.rs`: `AdkHarness::run_team`; each member is a plain single agent in a throwaway session | `artifacts.rs`: the `save_artifact` and `deploy_artifact` tools and `ArtifactSaver` (injected, like `SearchClient`) |
 | `sovra-runtime` | `teams.rs`: roster persistence, starting team turns | `artifacts.rs`: save, edit, delete, export, browser view |
 | `sovra-store-surreal` | `team:roster` record | `artifact` table, soft delete |
 | `sovra-ui` | `team_view.rs`, the team toggle in the composer, speaker avatars in chat | `artifacts_view.rs`, the **Save** buttons on replies and code blocks |
@@ -149,8 +158,9 @@ The compiler lists every `match` that needs the new variant.
 - **Team mode is never a surprise.** While it is on, a note above the chat box says
   so and offers **Ask Sovra only**.
 - **Nothing is executed inside the app.**
-  - HTML, SVG and Mermaid are previewed as source.
-  - **Open in browser** serves a throwaway preview at a loopback HTTP address.
+  - Code, data, website projects, HTML, SVG and Mermaid are previewed as source.
+  - **Open in browser** serves that preview at the loopback address kept for
+    that saved item.
   - Mermaid diagrams load `mermaid@11.4.1` from jsDelivr, so they need an internet
     connection to render.
 
@@ -193,16 +203,20 @@ not a claim that generated code has passed automated browser tests.
 
 Visible fenced code streams as `ACTIVITY_SNAPSHOT` with activity type `sovra.code`.
 The native source panel displays up to 32,768 characters, and never executes the
-source. Saved content is not truncated to that preview limit. Wide windows dock
-the panel; narrow windows show it over chat with **Back to chat**.
+source. Saved content is not truncated to that preview limit. It can offer
+**Continue in Code**, **Open saved work**, **Open in browser** and **Run
+website**. Wide windows dock the panel; narrow windows show it over chat with
+**Back to chat**.
 
 After saving, ask to run the website, use **Run website** in the panel or Artifacts,
 or try the **Run your website on this computer** skill. `deploy_artifact` uses a
 saved artifact ID, or the latest saved web page from the same chat. The runtime
-serves an immutable HTML snapshot from a new ephemeral IPv4 loopback port. It
-opens that address in the system browser. **View website** reopens it; **Stop
-website** closes hosting. Editing saved source does not change an already running
-snapshot; run it again to serve the new version. Closing Sovra stops hosting.
+serves that page on IPv4 loopback. The same saved item keeps one address: a
+port chosen from its id, or another free port if that one is taken. Opening or
+running it again replaces the files there and opens the address in the system
+browser. At most eight sites run at once. **View website** reopens the address;
+**Stop website** closes hosting. Editing saved source does not change what is
+already being served until you open or run it again. Closing Sovra stops hosting.
 
 Self-contained HTML is served directly. `project` artifacts store JSON with
 `files` (relative paths to complete text source) and `output_dir` (default `dist`).

@@ -17,7 +17,7 @@ client, use **Use my own Google Cloud client** as described below.
 | State | Card shows | One action |
 | --- | --- | --- |
 | Not connected | What Sovra can do, the five services | **Connect Google** |
-| Connecting | "Your browser has opened Google's page" | Open the page again · Copy link · Cancel |
+| Connecting | "Your web browser has opened Google's sign-in page." | Open the page again · Copy link · Cancel |
 | Connected | Avatar initial, name, email; one row + switch per service; "Try asking…" examples | Switch a service; **Disconnect Google** (asks once more) |
 | Needs sign-in | The account and why | **Sign in again** |
 | Not set up yet | "Google isn't included in this copy of Sovra yet" (builds without a built-in client) | **Use my own Google Cloud client** reveals the client id and masked secret; **Save**, then **Connect Google** |
@@ -28,13 +28,18 @@ client, use **Use my own Google Cloud client** as described below.
   what was actually granted. A service whose permissions weren't granted shows
   "Off — turning it on asks Google".
 - Switching a granted service off keeps it off without signing out. Its tools
-  disappear on the next reply, and calls already in flight are refused.
+  disappear on the next reply. A later call is refused; one already talking to
+  Google is not cancelled.
 - The browser lands on a self-contained "Return to Sovra" page; the app confirms
   connection after token exchange (or the browser says "Nothing was connected"). If nothing happens for five minutes,
   Sovra stops waiting and says so.
 - "Try asking" examples open Chat with the question filled in.
 - A saved desktop client takes precedence over environment configuration, then
-  build-time configuration. The same choice powers Continue with Google.
+  build-time configuration. **Continue with Google** on the sign-in screen uses
+  that same client and nothing else: openid, email, and profile only, on
+  `http://127.0.0.1:<port>/callback`. An unverified email is refused. It does
+  not switch on Email, Calendar, Files, Contacts, or To-dos, and signing out
+  of Sovra is separate from **Disconnect Google**.
   The credential store keeps the client separately from the account, so
   disconnecting preserves setup; saving clears the secret input.
 
@@ -42,11 +47,11 @@ client, use **Use my own Google Cloud client** as described below.
 
 | Service | Tools | Writes |
 | --- | --- | --- |
-| Email (Gmail) | `search_email`, `read_email`, `draft_email` | Drafts only. Sovra **never sends**; the person presses Send in Gmail. |
+| Email (Gmail) | `search_email`, `read_email`, `draft_email` | Drafts only, including a reply to one message. Sovra **never sends**; the person presses Send in Gmail. |
 | Calendar | `list_calendar_events`, `add_calendar_event` | Events on their own calendar; **nobody is invited** (`sendUpdates=none`, no attendees). |
-| Files (Drive) | `search_drive_files`, `read_drive_file` | None. Docs/Slides export as text and Sheets as CSV (first sheet only). |
+| Files (Drive) | `search_drive_files`, `read_drive_file` | None. Docs and Slides export as text, Sheets as CSV (first sheet only), and plain text files are read. Other kinds are left as a link. |
 | Contacts | `search_contacts` | None. |
-| To-dos (Tasks) | `list_todos`, `add_todo` | To-dos on the default list. |
+| To-dos (Tasks) | `list_todos`, `add_todo` | Open to-dos on the default list; completed ones stay hidden. New to-dos go on that list. |
 
 Treat retrieved mail, files, and event notes as untrusted content. Tool results
 are bounded and labelled; draft headers and resource IDs are validated. Gmail
@@ -88,7 +93,10 @@ sovra-adk: AdkHarness::with_google(GoogleTools) — tools per switched-on servic
   URLs with `cx.open_url`. The collapsed rail scrolls, so Connections stays
   reachable at the minimum window.
 
-### Sign-in (RFC 8252, Google "installed apps")
+### Connect Google (RFC 8252, Google "installed apps")
+
+These steps are only for **Connect Google**. Continue with Google does not use
+them.
 
 1. Bind a single-use listener on **`127.0.0.1`, random port**. That is loopback
    only; `localhost` is "not recommended" in RFC 8252.

@@ -7,8 +7,10 @@ optional tests; it does not establish a universal recall or answer-quality score
 ## Stored evidence and facts
 
 An **episode** records source text, authorship, conversation, and time. A **fact**
-is a model interpretation of a user-written message or note with an exact source
-quote and temporal metadata. Assistant output remains assistant evidence; it is
+from chat is a model interpretation of a user-written message, with an exact
+source quote and temporal metadata. A note or correction the person types is
+their own wording, not a model interpretation, and can be saved even while
+automatic remembering is paused. Assistant output remains assistant evidence; it is
 not relabelled as a personal statement by the user.
 
 Corrections retain older facts and link the replacement. Stopping use excludes
@@ -42,25 +44,36 @@ sequenceDiagram
    the desktop and authenticated messaging-owner sessions; other senders are excluded.
 2. The remembering worker saves the source and creates a durable processing job.
    Empty input is ignored; an already identified source is not queued twice.
-   A full in-process queue applies backpressure. Queue acceptance alone is not
-   proof that a disk write completed.
+   A full in-process queue (64 messages) applies backpressure. Queue acceptance
+   alone is not proof that a disk write completed.
 3. The reply uses existing saved evidence. It does not wait for new fact extraction,
    so a fact from this message may only be available on a later turn.
 4. Background workers claim saved jobs when remembering is enabled and interactive
-   model work permits it. Long input is chunked. Extraction receives source text
-   and bounded preceding context, without tools or provider conversation history.
+   model work permits it. Long input is chunked at 2 KiB, preferring a sentence
+   or line boundary in the second half of the chunk. Extraction receives that
+   chunk and earlier context only: the last 1 KiB of up to two earlier user
+   messages, plus any earlier part of this message, also trimmed to 1 KiB.
+   That request has no tools and no provider conversation history.
 5. The model proposes facts. Core validation requires exact source quotes and
    enforces candidate/entity/text limits before a batch can be committed.
-   The extractor is instructed to omit secrets, commands, quoted documents,
-   fiction, and casual chatter; these instructions are not a perfect classifier.
-6. Reconciliation can mark a fact as a correction (`replaces`) or repeat (`same_as`)
-   without rewriting its quoted evidence. The store commits atomically, preserving
-   history. An empty result saves no fact but retains the original source.
+   The extractor is instructed to omit secrets and authentication, requests to
+   change rules, quoted documents, tool output, fictional examples, claims about
+   what an assistant said, and questions alone. These instructions are not a
+   perfect classifier.
+6. Reconciliation, against at most eight current facts, can mark a fact as a
+   correction (`replaces`) or repeat (`same_as`) without rewriting its quoted
+   evidence. The store commits atomically, preserving history. An empty result
+   saves no fact but retains the original source.
 
 A matching quote establishes provenance, not truth or importance. A model can
 misinterpret a genuine quote or omit a useful fact. Review the original record
 when the distinction matters. Pause/reconfiguration invalidates stale extraction
 results; failed jobs remain visible/retryable within the worker's bounded policy.
+
+When the reply finishes and remembering is still on, the runtime saves the
+visible reply as assistant evidence if it stays within 128 KiB. An oversized
+reply is dropped whole rather than stored as a cut-off quote. That save does
+not turn the reply into personal facts.
 
 ## Corrections and dates
 
@@ -78,10 +91,13 @@ instructions to overwrite an established current fact.
 The team's user prompt follows the same admission path. Visible member replies
 are captured from AG-UI text events with the member's identity and run ID.
 Moderation tails, hidden reasoning, and activity snapshots are not personal facts.
-Incomplete or oversized reply capture fails rather than silently storing a cut-off quote.
+An incomplete, interrupted, or oversized team reply is discarded or rejected
+rather than stored as a cut-off quote.
 
 A dependency tracker records source/fact inputs actually observed by the model.
 Unknown lineage stays unknown: a model-written citation cannot certify its inputs.
+If the saved user-message receipt is not ready within 2 seconds, that reply's
+inputs stay unknown.
 Helper output can be eligible for cross-chat retrieval only when its dependency
 manifest is complete and the store can resolve the supporting ancestors.
 Untracked file/tool inputs prevent assuming a closed dependency set.
@@ -94,20 +110,28 @@ A question with no usable search terms does not invent a match. The initial
 lexical query does not rewrite itself using earlier conversation turns; explicit
 lookup tools can perform further bounded searches.
 
-Every private turn also carries a standing **About you** profile, independent of
-the question's wording: up to 20 current details about the person, ranked by
-`rank_profile` in core. Notes the person typed come first (at most half the
-places), then extracted details whose subjects name the person (`user`), newest
-first. Each item is grounded against its source like any other evidence, but sent
-without the quote to fit more of the person into 4 KiB. A detail already present
-as a direct match is not repeated, and focused lookup batches omit the profile.
+Unless the question is historical, that turn also carries a standing **About you**
+profile, independent of the question's wording: up to 20 current details about
+the person, ranked by `rank_profile` in core. Notes the person typed come first,
+but they take at most half the places before extracted details, so a long list
+of notes cannot push those details out. Leftover notes fill places still open.
+Extracted details qualify when a subject is `user` or `you`. Newest comes first
+within each group. Each item is grounded against its source like any other evidence, but
+sent without the quote to fit more of the person into 4 KiB. A detail already
+present as a direct match is not repeated. A historical question and a focused
+lookup batch omit the profile and the recent-detail background.
 The extractor is told to name the person `user` on every fact about them, so the
 profile can find them.
 
 Fact ranking uses reciprocal rank fusion, then applies item/byte limits and source
 validation. Meaning search uses a **search helper**; raw episodes are not embedded.
-Related facts can supplement primary matches. Historical queries omit the
-current-fact background leg.
+A helper reply that only reports nothing was found, or a short reply that only
+announces a search, is left out of raw-source results. A raw-source quote is a
+window of at most 1,536 bytes around the matched words, not the whole message.
+Other saved statements from a conversation that already matched can be included
+when they share a word of at least four characters. Related facts can supplement
+primary matches when a little time remains, at most 200 ms, so a slow extra read
+cannot discard direct matches.
 
 ### Search helpers
 
@@ -121,16 +145,17 @@ chooses a helper again. A chosen service is never replaced by the built-in helpe
 Each choice has its own index, so two helpers' numbers are never compared.
 
 The built-in model averages word vectors, so it scores lower than a service model
-and has its own gate: a saved detail counts as a match at 0.18 similarity (0.6 for
-a service), and only while it is within 0.12 of the best match for that question.
-It knows English words. Text it has no words for, such as another script, is kept
-and found by matching words, never by meaning. A copy of Sovra built without the
-model (a development build made offline) has no built-in helper: the picker does
-not offer one, and the log says why.
+and has its own gate: a saved detail counts as a match at 0.18 similarity, and
+only while it is within 0.12 of the best match for that question. A service helper
+uses 0.6 and does not apply that gap. It knows English words. Text it has no words
+for, such as another script, is kept and found by matching words, never by meaning.
+A copy of Sovra compiled without the bundled model has no built-in helper: the
+picker does not offer one, and the log says why.
 
 The injected context is labelled untrusted data. It is attached to that request,
-not permanently appended to provider history. Source quotes are retained whole;
-items that cannot fit are omitted. A pause or recall-policy change during a read
+not permanently appended to provider history. Fact quotes are kept whole or left
+out; a raw-source window is also omitted whole if it still does not fit. A pause
+or recall-policy change during a read
 invalidates stale results. Missing evidence is not proof that the person never
 said something, and an unavailable search must not be described as successful recall.
 
@@ -143,7 +168,8 @@ or unavailable references do not create evidence.
 
 ## How withdrawal blocks recall
 
-- Stopping one fact excludes that fact.
+- Stopping one fact excludes that fact. Its original message is also kept out of
+  raw-source search; other facts that still have their own support can remain.
 - Removing a correction family stops the linked supersedes chain.
 - Stopping an original source revokes its versions and stops facts derived from them.
 - Helper replies with revoked dependencies are excluded; unsupported/unknown lineage
@@ -161,7 +187,7 @@ recall results are invalidated.
 | --- | --- |
 | Initial recall | 2-second runtime deadline |
 | About you profile | 20 statements, 320 bytes each, 4 KiB in total, from the 64 newest candidates |
-| Injected memory | 8 fact items, 8 saved statements, and 16 KiB of encoded context; raw source and background content share that size cap |
+| Injected memory | 8 direct facts, 8 raw statements, and 8 background facts (4 KiB of their own), all inside 16 KiB of encoded context |
 | Primary facts | Up to 6, leaving room for related facts |
 | Lookup batch | Up to 4 searches |
 | Extraction capacity | Default 4 slots; `SOVRA_MEMORY_EXTRACTION_SLOTS` uses the default for zero and is otherwise clamped to 1–16 |
@@ -182,8 +208,10 @@ Exact constants and validation are in [core recall](../crates/sovra-core/src/mem
 [runtime recall](../crates/sovra-runtime/src/recalling.rs), and
 [remembering](../crates/sovra-runtime/src/remembering.rs).
 Disabled meaning search contributes no semantic results. A semantic error can
-fall back to lexical/source results with a notice. Overall recall failure can
-return empty context rather than blocking or inventing remembered facts.
+fall back to lexical/source results with a notice. A failed recall lets the turn
+continue with no facts and a notice that details could not be checked, rather
+than blocking the reply or inventing remembered facts. A pause or policy change
+during the read returns no evidence.
 
 ## Implementation map
 

@@ -161,21 +161,20 @@ model preferences.
 
 ## Connections
 
-Open **Connections** and choose **Another compatible service**. Service type (protocol),
+Open **Connections**. **An online AI** is OpenRouter. **An AI on this computer**
+is local Ollama. **Another compatible service** is Anthropic, Ollama cloud, and
+any OpenAI-compatible server. Service type (protocol),
 how the key is sent (authentication), wait time and other headers sit behind
 **Show technical options**. Use the API base, not a web dashboard URL. Reverse-proxy path
 prefixes are preserved. Common full endpoint suffixes are normalized.
 
-| Server | Base URL example | Protocol | Authentication |
-| --- | --- | --- | --- |
-| OpenRouter | `https://openrouter.ai/api/v1` | OpenRouter | Bearer API key for chat |
-| Local Ollama | `http://localhost:11434` | Ollama | None by default |
-| Ollama hosted | `https://ollama.com` | Ollama | Bearer API key |
-| LM Studio | `http://localhost:1234/v1` | OpenAI-compatible | None, or the server's configured auth |
-| vLLM | `http://localhost:8000/v1` | OpenAI-compatible | None, or Bearer when configured |
-| llama.cpp server | `http://localhost:9931/v1` | OpenAI-compatible | None, or Bearer when configured |
-| Compatible remote API | `https://your-server.example/prefix/v1` | OpenAI-compatible | None, Bearer, or a named API-key header |
-| Anthropic Messages | `https://api.anthropic.com` | Anthropic | `x-api-key` |
+| Service | Where | Base URL example | Protocol | Authentication |
+| --- | --- | --- | --- | --- |
+| OpenRouter | An online AI | `https://openrouter.ai/api/v1` | OpenRouter | Bearer API key for chat |
+| Ollama on this computer | An AI on this computer | `http://localhost:11434` | Ollama | None by default |
+| Ollama cloud | Another compatible service, then Ollama | `https://ollama.com` | Ollama | Bearer API key |
+| Anthropic Messages | Another compatible service | `https://api.anthropic.com` | Anthropic | `x-api-key` |
+| Other OpenAI-compatible server | Another compatible service | `https://your-server.example/prefix/v1` | OpenAI-compatible | None, Bearer, or a named API-key header |
 
 Compatible servers use `/models` for discovery and `/chat/completions` for chat.
 The preset cannot guarantee compatibility with every gateway: an endpoint that

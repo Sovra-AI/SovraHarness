@@ -27,7 +27,8 @@ waits for the ordinary artifact-save result and does not execute that copy.
 
 Install a plugin from **Plugins** and review its requested access. Its workspace
 appears automatically on **Skills** with **Open workspace** and a stable
-`/plugin-<identity>-workspace` shortcut. Both open the installed page directly;
+`/plugin-<identity-hash>-workspace` shortcut. The hash is the first 16 lowercase
+hex characters of SHA-256 of the plugin ID. Both open the installed page directly;
 no model, prompt or second installation is required. The plugin template includes
 a market workspace with fictional sample prices, candlesticks, indicators and notes.
 
@@ -75,9 +76,10 @@ rejected. The old catalog format remains API 1; it cannot download executable UI
 
 Only listed files are fetched, all at the same Git commit. There can be at most
 64 files, 512 KB per file and 2 MB together. Supported files are UTF-8 HTML,
-JavaScript, CSS, JSON, SVG and text. Paths start with `workspace/`; absolute paths,
-dot segments, hidden components, encoded separators, queries, fragments, Windows
-reserved names and symlinks are refused. A missing, oversized or changed file
+JavaScript (`.js` or `.mjs`), CSS, JSON, SVG and text. Paths start with
+`workspace/` and use only ASCII letters, digits, and `/`, `_`, `-` or `.`;
+absolute paths, dot segments, hidden components, encoded separators, queries,
+fragments, Windows reserved names and symlinks are refused. A missing, oversized or changed file
 fails the whole install. No scripts run while a package is being checked.
 
 Use external scripts and local stylesheets, as the examples do. Inline scripts,
@@ -108,9 +110,11 @@ Unreadable data is kept and reported, never replaced with an empty object.
 `callTool` calls tools declared by the approved package's WebAssembly module or
 explicitly allowed tools of its pinned, approved dependencies using `alias.tool`.
 It does not route through a model or expose arbitrary Sovra commands, unrelated
-plugins, an account credential store or filesystem paths. Arguments are a
-bounded JSON object; the tool is responsible for its domain-specific validation.
-Results are bounded to 64 KB. Any network access uses the existing checked HTTPS
+plugins, an account credential store or filesystem paths. Arguments are a JSON
+object no larger than 16 KB; the tool is responsible for its domain-specific
+validation. A successful call returns that tool's text, at most 64 KB. The
+module still answers with `{"text":"…"}` or `{"error":"…"}`; an error fails the
+call. Any network access uses the existing checked HTTPS
 host broker, with cancellation tied to the workspace. This bridge does not add
 authenticated stock feeds, broker orders or other account connectors.
 
@@ -130,8 +134,8 @@ that limit.
 
 The host supplies the current native colors as `--sovra-background`,
 `--sovra-foreground`, `--sovra-muted`, `--sovra-muted-foreground`, `--sovra-border`,
-`--sovra-primary`, `--sovra-primary-foreground`, `--sovra-chart-one` and
-`--sovra-chart-two`. It also sets root text size, color scheme and
+`--sovra-primary`, `--sovra-primary-foreground`, `--sovra-chart-one`,
+`--sovra-chart-two`, `--sovra-positive` and `--sovra-negative`. It also sets root text size, color scheme and
 `data-reduce-motion`, and dispatches `sovra-theme` on changes. Theme values come
 from the native design system, not an independent browser theme.
 
@@ -171,12 +175,12 @@ launching the AppImage. Browser state is ephemeral;
 durable workspace data belongs
 to the checked host bridge.
 
-The native view disables downloads, new windows, browser permission grants and
-navigation after its initial entry page. Use the native **Reopen** control for a
+The native view disables downloads, new windows, the clipboard, browser
+permission grants and navigation after its initial entry page. Use the native **Reopen** control for a
 fresh document and session; an in-page reload cannot reuse the old bridge.
 Every served asset receives a restrictive
-Content Security Policy, no-referrer and no-sniff headers. The host also removes
-worker and WebRTC constructors at document start. Browser security depends on the
+Content Security Policy, no-referrer and no-sniff headers. The host also removes worker and WebRTC constructors, and page storage
+(`localStorage`, `sessionStorage`, `indexedDB` and `caches`), at document start. Browser security depends on the
 installed system engine; header checks alone do not establish sandbox isolation.
 Native overlays, focus, input methods, accessibility, network denial and process
 recovery need real-platform verification in addition to headless tests. Outstanding
@@ -184,7 +188,7 @@ platform work is tracked only in the [roadmap](roadmap.md).
 
 ## Browser regression checks
 
-With Python Playwright 1.59.0 and Google Chrome already installed, run:
+With Python Playwright and Google Chrome already installed, run:
 
 ```sh
 python3 examples/plugin-workspaces/test_browser.py
@@ -195,8 +199,8 @@ bridge, and the production Content Security Policy. All requests are intercepted
 the test creates no server and uses no accounts or live prices. It exercises
 add/move/save/reopen, save failure and retry, delayed loading, accessible controls,
 keyboard focus after moving a task or changing the watchlist,
-compact, intermediate and wide panes, both themes, enlarged text, inert saved text and blocked
-network access. Its in-memory host replaces only the persistence boundary.
+compact, intermediate and wide panes, both themes, enlarged text, inert saved text, blocked
+network access, and practice orders that cancel, buy, reject an oversell and sell. Its in-memory host replaces only the persistence boundary.
 
 These checks complement `cargo xtask ci` and Development MCP verification. They
 do not verify Rust persistence, permission enforcement, native browser embedding,

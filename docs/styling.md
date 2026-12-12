@@ -30,9 +30,10 @@ alpha mask and would discard the brand colours. Do not add raster/logo variants.
   Use `design::primary_button` for the brand gradient and neutral shadow. GPUI owns
   hover/pressed/focus styling; do not register a second `.hover()` on its buttons.
 - Product surfaces: `SovraStyled::sovra_surface` provides `Canvas`, `Chrome`, `Glass`,
-  `Subtle`, `Matte` and `Elevated` recipes. Use subtle/matte for repeated rows; reserve
-  elevation for floating panels. Set spacing with `design::tokens(cx).space`.
-- Text: `sovra_text(TextRole::{Display,PageTitle,SectionTitle,Body,Caption}, cx)` sets
+  `Subtle`, `Matte`, `Elevated`, `UserBubble`, `HeroBanner` and `NavActive` recipes.
+  Use subtle/matte for repeated rows; reserve elevation for floating panels. Set
+  spacing with `design::tokens(cx).space`.
+- Text: `sovra_text(TextRole::{Display,PageTitle,SectionTitle,Body,Reading,Caption}, cx)` sets
   family, size, leading and weight together. Use `theme.foreground`,
   `tokens.text_secondary` or `theme.muted_foreground` for text. Use `theme.link` for
   text accents, not `theme.primary` (which is a fill).
@@ -85,9 +86,12 @@ operating system's accessibility settings.
 ## Checks
 
 `cargo xtask ci` includes `check-styles`, which rejects common raw colour constructors
-and hex literals outside `src/design/`, and extra/missing branding assets. Agent hooks
-also run this check. It is a lightweight source guard, not a complete Rust parser;
-review semantic choices and avoid bypassing it with aliases/strings.
+and hex literals outside `src/design/`, `Button::new` in views, `Checkbox::new` and
+`Select::new` that omit `.cursor_pointer()`, literal `px(` and `rems(` sizes (method
+calls such as `.px(token)`, a zero length, and code after `mod tests` are allowed),
+`viewport_size()` and `of_window(` outside `shell.rs`, and extra or missing branding
+assets. Agent hooks also run this check. It is a lightweight source guard, not a
+complete Rust parser; review semantic choices and avoid bypassing it with aliases/strings.
 
 UI tests exercise both modes, component/Base synchronization, gradient survival,
 text/control/focus contrast, reduced-motion tokens, pointer/keyboard appearance switching and bounds
@@ -103,9 +107,9 @@ design and accessibility principles:
 
 - [GPUI Kit theme guidance](https://gpui-kit.com/component/theme/): semantic colours,
   registered themes and renderable gradient tokens.
-- [GPUI Kit crate documentation](https://docs.rs/gpui-kit/0.8.0/gpui_kit/): use the
+- [GPUI Kit crate documentation](https://docs.rs/gpui-kit/0.8.1/gpui_kit/): use the
   umbrella dependency and its component/assets layers together.
-- [GPUI asset source](https://docs.rs/gpui-kit/0.8.0/gpui_kit/trait.AssetSource.html):
+- [GPUI asset source](https://docs.rs/gpui-kit/0.8.1/gpui_kit/trait.AssetSource.html):
   application-provided loading/listing. The bundled source is composed, not replaced.
 - [W3C text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html):
   4.5:1 normal text; used as a desktop readability benchmark, not a conformance claim.
@@ -123,9 +127,9 @@ and Shift+Enter inserts a newline. Each assistant
 message retains a `TextViewState`: incremental Markdown parsing preserves text
 selection and supports incomplete formatting while streaming. Code and tables
 scroll horizontally within the reading column; copy controls use native buttons.
-`stream_fade(true)` follows the component theme's motion policy and reduced-motion
-setting. Chunks are never artificially delayed; already available events are
-applied in bounded batches to avoid redundant UI updates.
+Sovra does not call `TextView::stream_fade`, so new words are not faded in.
+Streamed reply events wait one frame (8 ms) and then apply together, up to 1024
+queued events, instead of redrawing once per token.
 
 The pinned GPUI `ListState` owns variable-height virtualization and `FollowMode::Tail`.
 It follows additions and Markdown remeasurement until the user scrolls up, keeps
@@ -151,7 +155,7 @@ claims that a design system prescribes this exact palette or layout.
 | [Cloudscape: generative AI loading states](https://cloudscape.design/gen-ai/patterns/generative-ai-loading-states/) separates processing from generation and pairs indicators with readable status. | Keep the existing thinking/elapsed state, incremental answer, stop action and visible queued-message count. No invented percentage progress. |
 | [Carbon for AI](https://carbondesignsystem.com/guidelines/carbon-for-ai/) treats explainability as part of the workflow and makes detail available on demand. | Reasoning, model attribution, routing details and advanced connection fields remain discoverable without dominating the answer or setup. |
 | [Nielsen Norman Group: progressive disclosure](https://www.nngroup.com/articles/progressive-disclosure/) places common actions first while retaining secondary functionality. | State-aware model setup, one-line setting descriptions, collapsed technical settings and selected-thread actions. |
-| [W3C: contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html), [focus](https://www.w3.org/WAI/WCAG22/Understanding/focus-visible.html) and [target size](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html). | Test normal text at 4.5:1 and input/focus identification at 3:1 in both palettes. Native buttons provide keyboard operation. Compact controls are at least 28px high; navigation is 36px. These are desktop design benchmarks, not a web-conformance claim. |
+| [W3C: contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html), [focus](https://www.w3.org/WAI/WCAG22/Understanding/focus-visible.html) and [target size](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html). | Test normal text at 4.5:1 and input/focus identification at 3:1 in both palettes. Native buttons provide keyboard operation. Compact controls and navigation rows are at least 28px high in the 16px reference; standard controls are 36px (`layout.compact_control_height`, `layout.navigation_height`, `layout.control_height`). These are desktop design benchmarks, not a web-conformance claim. |
 
 ### Component intent
 
@@ -210,8 +214,8 @@ claims that a design system prescribes this exact palette or layout.
 
 ### Rust and GPUI implementation rules
 
-Verified against the installed pinned sources: `gpui-component-0.8.0/src/button/button.rs`,
-`src/theme/mod.rs`, and `gpui-pre-0.3.9/src/elements/div.rs`.
+Verified against the installed pinned sources: `gpui-component-0.8.1/src/button/button.rs`,
+`src/theme/mod.rs`, and `gpui-pre-0.3.10/src/elements/div.rs`.
 `Button` owns keyed focus, keyboard activation, accessibility, hover, selection
 and disabled behavior. A div with `Role::Button` alone does not implement those
 behaviors. Use a real button for cards that act as a single choice. Multi-line
