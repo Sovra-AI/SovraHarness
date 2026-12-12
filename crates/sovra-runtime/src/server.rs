@@ -36,6 +36,7 @@ impl ServerRuntime {
     ) -> Self {
         let (inbox, rx) = async_channel::unbounded();
         let actor = Actor {
+            handle: handle.clone(),
             repository,
             events,
             inbox: inbox.clone(),
@@ -68,6 +69,7 @@ impl Drop for ServerRuntime {
 }
 
 struct Actor {
+    handle: tokio::runtime::Handle,
     repository: Option<ModelRepository>,
     events: Sender<Event>,
     inbox: Sender<Input>,
@@ -219,7 +221,7 @@ impl Actor {
                     self.state.message = Some("Sending the stats you approved…".into());
                     let inbox = self.inbox.clone();
                     let generation = self.generation;
-                    self.pending = Some(tokio::spawn(async move {
+                    self.pending = Some(self.handle.spawn(async move {
                         let result = sovra_providers::server::send_stats(
                             &session,
                             &stats,
@@ -251,7 +253,7 @@ impl Actor {
         self.state.message = Some("Checking the access key…".into());
         let inbox = self.inbox.clone();
         let generation = self.generation;
-        self.pending = Some(tokio::spawn(async move {
+        self.pending = Some(self.handle.spawn(async move {
             let result = sovra_providers::server::sign_in(address, key).await;
             let _ = inbox.send(Input::SignedIn { generation, result }).await;
         }));

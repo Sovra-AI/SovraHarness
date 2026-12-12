@@ -81,9 +81,9 @@ impl AuthRuntime {
         };
         let task = handle.spawn(actor.run(rx));
         Self {
+            server,
             inbox,
             task,
-            server,
         }
     }
 

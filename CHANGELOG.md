@@ -18,7 +18,7 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ### Added
 
-- Prepare optional Alpha server sign-in and explicit stats sharing for future enterprise plugins, with protected access keys, a native counter preview and a documented workspace bridge. No server or automatic activity collection is bundled.
+- Prepare optional Alpha server sign-in and explicit stats sharing for future enterprise plugins, with protected access keys, owned cancellable requests, a native counter preview and a documented workspace bridge. No server or automatic activity collection is bundled.
 
 ### Changed
 
