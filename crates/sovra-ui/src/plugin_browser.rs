@@ -420,9 +420,10 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                             )
                             .on_click(cx.listener(
                                 move |shell, _, _, cx| {
-                                    match exit {
+                                    // A listener can run more than once, so it keeps `exit`.
+                                    match &exit {
                                         WorkspaceExit::Switch(next) => {
-                                            shell.start_plugin_workspace(next, cx);
+                                            shell.start_plugin_workspace(next.clone(), cx);
                                         }
                                         WorkspaceExit::Back => shell.close_plugin_workspace(),
                                         WorkspaceExit::Reopen => {
@@ -2030,9 +2031,7 @@ fn plugin_card(
                 })),
         );
     }
-    if plugin.github.is_some()
-        || sovra_core::plugins::WorkspaceExample::for_url(&plugin.entry.package_url).is_some()
-    {
+    if plugin.github.is_some() || WorkspaceExample::for_url(&plugin.entry.package_url).is_some() {
         let update_id = id.clone();
         actions = actions.child(
             design::button(("plugin-check-update", index), "Check for update", cx)
