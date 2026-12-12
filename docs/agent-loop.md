@@ -6,10 +6,12 @@ how the person sees each step while it happens.
 ## What the loop is
 
 Each built-in chat helper uses a **ReAct loop**: it reasons, calls a tool,
-reads the result ("the observation"), and repeats until it can answer. Modern
-models do this through native function calling, so Sovra never parses
-"Thought: / Action:" text. ADK (`adk-agent`'s `LlmAgent`) runs the loop. The
-rules and the progress log are pure, in `sovra-core/src/work.rs`.
+reads the result ("the observation"), and repeats until it can answer. Models
+do this through native function calling. Sovra does not parse
+"Thought: / Action:" scripts. If the whole reply is one JSON call, or one
+`<tool_call>` block, naming a tool that was offered, that text becomes the
+call. ADK (`adk-agent`'s `LlmAgent`) runs the loop. The rules and the progress
+log are pure, in `sovra-core/src/work.rs`.
 
 ```mermaid
 flowchart LR
@@ -26,36 +28,44 @@ flowchart LR
 ```
 
 The parent ("Sovra", `OrchestratorAgent`) delegates to specialist helpers
-through ADK `AgentTool`s. Independent helpers run **at the same time**
-(`parallelize_agent_delegations`, at most four at once, see
-`run_config`). A helper whose tools are all read-only and concurrency-safe uses
-ADK's `Auto` strategy, so its safe reads run together and ordered calls keep
-their order. Team members use the same rule.
+through ADK `AgentTool`s. Helper requests that the model makes next to each
+other run **at the same time** (`parallelize_agent_delegations`). A call that
+is not a helper stays in order, and it splits those batches. `run_config`
+lets at most four tool calls overlap, and cancelling the turn drops both the
+ones running and the ones still queued. A helper whose tools are all
+read-only and concurrency-safe uses ADK's `Auto` strategy: those safe reads
+run together first, then the other calls run one at a time in their order.
+Team members use the same rule. `Parallel`, which ignores those flags, is
+never selected.
 
-External coding helpers selected in **Code** run their own engines and
-authentication. The ADK limits below describe Sovra's built-in loops, not
-Claude Code, Codex, Grok or OpenCode processes. See [Choose who does the
-coding](code-tab.md#choose-who-does-the-coding).
+Sovra's own helper on the **Code** tab is the same kind of loop, with a step
+cap of 120. A helper it starts may ask for fewer steps, not more. External
+coding helpers selected in **Code** run their own engines and authentication.
+The limits below do not cover Claude Code, Codex, Grok or OpenCode processes.
+See [Choose who does the coding](code-tab.md#choose-who-does-the-coding).
 
-## Guard rails (every loop)
+## Guard rails
 
-`work_log::harden` applies the same limits to the parent, every specialist,
-every team member, every deep-research helper and the coding file-writing run:
+`work_log::harden` applies these limits to the parent, every specialist,
+every team member, every deep-research helper, the coding file-writing run
+and the Code tab's own helper. The step cap is chosen per loop. The circuit
+breaker and the repeat guard are the same on each of them.
 
 | Guard | Value | Why |
 | --- | --- | --- |
-| Step cap (`max_iterations`) | parent 25, helpers 25, team members 10 | ADK's default is 100 model calls. A hard cap guarantees the loop ends, and the person pays for every call on their own key. |
-| Circuit breaker | 3 consecutive failures | A broken connection should not consume every remaining step. The model is told the tool is switched off, so it can adapt. |
+| Step cap (`max_iterations`) | parent 25, helpers 25, team members 10, Code-tab helper 120 | ADK's default is 100 model calls. A hard cap guarantees the loop ends, and the person pays for every call on their own key. The Code tab allows 120 because a real change reads, edits and checks many times. |
+| Circuit breaker | 3 consecutive failures | A broken connection should not consume every remaining step. After that many failures the tool is temporarily disabled for the rest of that run, and the model is told so it can adapt. |
 | Repeat guard (`RepeatGuard`) | 3 identical calls per invocation | The most common runaway loop is the same call with the same arguments. The fourth identical call is refused with a message telling the model to use the earlier result or change course. Argument key order does not matter. |
-| Step-limit message | `STEP_LIMIT_MESSAGE` | Hitting the cap is not a crash. The person is told plainly that Sovra stopped to save their credit, and how to continue. |
-| Closing words (`ClosingReply`) | one follow-up, no tools | Some models finish a turn of tool calls without saying anything, leaving only tool cards. When a turn used tools and wrote nothing after them, Sovra asks once (`WRAP_UP_PROMPT`) for what happened and what to do next, in the same reply. |
-| Tool timeouts | terminal approval + command | A call that waits for the person's approval gets enough time. Other tools use ADK's default timeout. |
-| Quiet deadline | connection timeout, paused while asking | A turn is stopped only after it shows no progress for the whole connection timeout (`quiet_deadline`). While one of its terminal approval cards is waiting (`ApprovalWatch`), the clock does not run: the person deciding is not the AI going quiet. |
-| Cancellation | **Stop** → `Runner::interrupt` | Stopping drops running and queued helper work (`concurrency_tests`). |
+| Step-limit message | plain words, not a crash | A chat turn shows `STEP_LIMIT_MESSAGE`: Sovra stopped to save credit, and how to continue. The Code-tab helper then takes one step with its tools removed and says what is left. A chat request that was writing files keeps what it saved and says it may be unfinished. |
+| Closing words | one chat follow-up; Code may nudge | Some models finish a turn of tool calls without saying anything. When a chat turn used tools and wrote nothing after them, Sovra asks once (`WRAP_UP_PROMPT`), in the same reply, what happened and what to do next. That prompt says not to call tools; the tools stay available. On the Code tab, an empty reply or an open plan is asked to carry on, up to three times. |
+| Tool timeouts | one timeout for every tool on that agent | ADK's default is 300 seconds. When the parent includes the terminal tool, that shared timeout is long enough for an approval card and the longest command. The Code-tab helper always uses that longer timeout. Other helpers keep 300 seconds. |
+| Quiet deadline | chat, deep research and teams | Those turns stop only after no progress for the whole connection timeout (`quiet_deadline`). On a chat turn the clock pauses while a terminal approval card is waiting (`ApprovalWatch`). A team turn does not pause it. A chat request that writes files uses the connection timeout as a limit on the whole run, then interrupts. |
+| Cancellation | **Stop** → `InterruptSession` | Stopping calls `Runner::interrupt` and aborts the turn task. Running and queued helper work is dropped (`concurrency_tests`). |
 
 Tool errors are returned to the model as observations (ADK `{"error": …}`),
-never thrown away, so the model can recover. Calls with side effects are not
-retried automatically: a retried send or save could happen twice.
+never thrown away, so the model can recover. Sovra sets no retry budget, so a
+failed or timed-out call runs once. A send or save is not tried again on its
+own.
 
 ## Showing the work
 
@@ -90,12 +100,13 @@ meant for live, replaceable progress.
 ## Teams: a kanban board, members side by side
 
 A team turn ([Teams and artifacts](teams-and-artifacts.md)) runs in rounds. All
-members chosen for a round now **answer at the same time**. Each sees the
+members chosen for a round **answer at the same time**. Each sees the
 conversation as it stood when the round began, and their replies stream into
 separate messages together. The Conductor then reads every reply and decides
-whether another round helps. This is the parallel "sectioning" and
-orchestrator-workers pattern. Reply slots and AG-UI ids are handed out before the
-round starts, so the reply cap and every id are deterministic.
+whether another round helps. A moderated turn stops after 3 rounds or 8
+replies. A continue that only repeats the round hands back instead of starting
+another. Reply slots and AG-UI ids are handed out before the round starts, so
+the reply cap and every id are deterministic.
 
 The team card (`activityType: "sovra.team"`) is a kanban board with
 **Waiting / Working / Done** lanes (`TeamActivity::lanes`). Each member card
@@ -110,7 +121,10 @@ back when the turn ends.
 
 [Core work state](../crates/sovra-core/src/work.rs) defines activity records and
 limits. The ADK work-log adapter applies the guards and translates events; team
-execution lives in [team.rs](../crates/sovra-adk/src/team.rs).
+execution lives in [team.rs](../crates/sovra-adk/src/team.rs). A reply that is
+only a tool call is recovered in
+[text_tool_calls.rs](../crates/sovra-adk/src/text_tool_calls.rs). The Code tab's
+loop is [code_session.rs](../crates/sovra-adk/src/code_session.rs).
 Scripted-model tests cover repeated calls, iteration limits, helper concurrency,
 ordered tools, and team streaming. Headless UI tests check the docked work board
 at minimum/wide sizes and enlarged text. These tests do not establish a model's

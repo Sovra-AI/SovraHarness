@@ -50,6 +50,7 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 - Advanced sign-in remembers public connection setup without trusting it as a
   session, verifies saved sign-ins through the plugin and coordinates credential
   removal on sign-out. Late setup results preserve the current form draft.
+- **Plugins say what they do in everyday words.** Each plugin made by Sovra opens with the job it does for you, on its card and in the guides.
 
 ### Added
 
@@ -65,9 +66,17 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ### Fixed
 
+- Keep optional server setup below everyday Settings controls so appearance, language and connection controls remain easy to reach.
+
 - Preserve the chosen local identity when storage recovers, clear passwords from the login form after sign-in/sign-out, and explain name-only setup before asking for optional credentials.
 
-- Harden sign-in: redact passwords and OAuth proofs, require explicitly verified Google email, cap authentication responses while downloading, discard browser answers after choosing local sign-in, and report failed account/session saves, including when local storage is unavailable.
+- Harden sign-in: redact passwords and OAuth proofs, require explicitly verified Google email, cap authentication responses while downloading, discard browser answers after choosing local sign-in, and report failed account/session saves, including when local storage is unavailable. Failed signup does not leave an unsaved account in the local list.
+
+### Documentation
+
+- Correct the guides so commands, labels, limits, and wired features match this
+  checkout, and label point-in-time audits as historical rather than a current
+  guarantee.
 
 ## [0.13.0] — 2026-12-12
 

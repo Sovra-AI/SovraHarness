@@ -559,7 +559,11 @@ fn accounts_that_could_not_be_read_are_never_saved_over() {
     // A new account would be saved alone, so it is refused with a reason.
     create(&session, "", "", "Alex");
     let field = session.wait_for(|event| match event {
-        Event::Auth(AuthEvent::Failed { field, .. }) => Some(*field),
+        Event::Auth(AuthEvent::Failed { field, message })
+            if message.contains("saved sign-in details could not be opened") =>
+        {
+            Some(*field)
+        }
         _ => None,
     });
     assert_eq!(field, AuthField::General);

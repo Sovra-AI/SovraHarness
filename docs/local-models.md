@@ -1,38 +1,53 @@
 # Local model servers
 
-In **Connections → Another compatible service**, choose the program's preset.
-The address remains editable: use the port and API prefix shown by your server.
-Press **Check connection**, save, then choose an installed model in Models.
-If discovery is unavailable, add the server's exact model ID manually. Set Bearer authentication
-and enter its key if you enabled authentication in the server.
+Keys, catalogs and how a connection is stored are in [Models](models.md).
+This page is how a local server is started and which address each preset fills in.
+
+## Another compatible service
+
+Open **Connections**, choose **Another compatible service**, then **Add a compatible service**.
+Pick the program's preset. The address stays editable: use the port and API prefix
+the server shows. **Save**, then **Check connection**. In **Models**, open **Other services**
+and press **Use Model** on an installed chat model.
+
+Each local preset leaves authentication off. If that server requires a key, open
+**Show technical options**, set **How the key is sent** to **Bearer API key** or
+**x-api-key header**, and paste the key. OpenRouter and Anthropic on the same
+row set their own key mode; see [Models](models.md).
 
 ## Ollama
 
-Install [Ollama](https://docs.ollama.com/quickstart) once. Sovra checks its server
-before model requests and starts `ollama serve` if the selected local server is
-not running. **Check connection**, **Refresh** and **Download a model** also
-start it. Merely opening Sovra with an unused Ollama connection does not launch a server.
+Sovra already includes an **Ollama** connection at `http://localhost:11434`.
+Install [Ollama](https://docs.ollama.com/quickstart) once. When that connection is
+the chat model, or is chosen for another job, opening Sovra checks the server
+and starts `ollama serve` if nothing compatible is listening. **Save**,
+**Check connection**, **Refresh** in **Models**, **Download** and opening a
+model's details do the same. An Ollama connection that is not selected does not
+start a server just because Sovra opened.
+
+**Connections** → **An AI on this computer** → **Use an AI on this computer** →
+**Set up on this computer** opens **Models** on **On my computer** with the
+download form. **Download a model** opens that form. Type a name from the
+[Ollama library](https://ollama.com/library) and press **Download**. Sovra does
+not install Ollama, and it does not download weights until you press **Download**.
+A running server does not mean a model is installed or that the computer has
+enough memory to load it.
 
 Startup waits up to 30 seconds. A missing executable, a process that exits, a
-wrong service on the port, or an unresponsive server produces a specific error.
-Sovra never installs software or downloads a model unless you request a download.
-Use **Download a model** for missing models; a running server alone does not mean
-model weights are installed or that your computer has enough memory to load them.
-
-Automatic startup supports HTTP on `localhost`, literal IPv4 loopback or `::1`,
-including custom ports. Remote addresses, HTTPS and reverse-proxy paths remain
-externally managed. Sovra binds a new process to the selected loopback address
-and port. It finds Ollama on PATH or in common desktop installation locations.
-Existing services remain running when Sovra closes; processes started by Sovra
-are owned by its runtime and stop with the app.
+wrong service on the port, or a server that does not answer produces its own
+error. Automatic startup is only for plain HTTP on `localhost`, a loopback IPv4
+address, or `::1`, including a custom port. `localhost` is passed to Ollama as
+`127.0.0.1`. Remote addresses, HTTPS and a reverse-proxy path stay outside
+Sovra. Sovra looks for `ollama` on `PATH` and in common desktop install locations.
+A server that was already running stays running when Sovra closes. A server
+Sovra started stops with the app.
 
 ## Other programs
 
-Start the server and install/load a model in the chosen program first. These
-presets all use the shared OpenAI-compatible adapter (`GET /models` and
-`POST /chat/completions` relative to the API base). Replies stream by default,
-except for GPT4All. Automatic process startup is currently provided for Ollama. Other programs need their own model paths, GPU
-settings or desktop server switches.
+Start the server and load a model in that program first. These presets share one
+OpenAI-compatible adapter (`GET /models` and `POST /chat/completions` on the API
+base). Only Ollama is started for you. The other programs keep their own model
+paths, graphics settings and server switches.
 
 | Preset | Suggested API base | Official setup/API reference |
 | --- | --- | --- |
@@ -54,36 +69,38 @@ settings or desktop server switches.
 | Xinference | `http://localhost:9997/v1` | [Using Xinference](https://inference.readthedocs.io/en/latest/getting_started/using_xinference.html) |
 
 For TGI, the preset uses the documentation’s port-3000 example; match your own
-container port mapping and add the served model ID manually if needed. Docker
-Model Runner needs host TCP access enabled. Older Lemonade versions may use
-port 8000 and `/api/v1`; use the API base shown by your installed version.
+container port mapping. Docker Model Runner needs host TCP access enabled. Older
+Lemonade versions may use port 8000 and `/api/v1`; use the API base shown by
+your installed version.
 
-Use **Other OpenAI-compatible server** for additional implementations or proxies
-that expose the same chat protocol. Compatibility means chat transport and
-catalog discovery, not every server-specific feature. The GPT4All preset disables
-streaming because its current server accepts complete replies only, and uses
-the older `max_tokens` reply-limit field required by that server. Both settings
-are saved with the connection. You can
-change **Show the reply as it arrives** in technical options for any compatible
-connection. Older llama.cpp versions and Docker examples may use port 8080. Tool calling, images,
-structured output and embeddings depend on the model and server configuration;
-Sovra preserves unknown capabilities instead of inventing support. Configure tool
-parsers/chat templates in the server when needed. Program versions can change
-ports, so the running server's address is authoritative.
+**Other OpenAI-compatible server** is for another program or proxy that speaks
+the same chat protocol. That covers chat and the model list, not every
+server-specific feature. Local presets save `max_tokens` as the reply limit.
+GPT4All also turns streaming off, because that server returns a whole reply.
+Both are saved with the connection. Under **Show technical options** you can
+change **Show the reply as it arrives** and **Use max_tokens for the reply limit**.
+Older llama.cpp versions and Docker examples may use port 8080. Tool calling,
+images, structured output and embeddings depend on the model and the server.
+Sovra keeps only capabilities the server advertises. Set tool parsers and chat
+templates in the server when you need them. Program versions change ports, so
+the running server's address wins.
 
 ## Slow first replies
 
-Local presets start with a 600-second wait setting. Whole local chat turns allow
-at least ten minutes, including for saved connections with the old 60-second
-setting. The connection wait setting (5–600 seconds) also bounds catalog and
-other single HTTP requests. This gives
-cold model loading and helper calls time to finish. Stop still cancels a turn.
-If a model repeatedly fails, check available RAM/VRAM, use a smaller model, and
-check the server's own logs. Raising a timeout cannot fix a model that does not
-fit in memory. Close other demanding workloads or choose a smaller installed
-model when RAM, graphics memory or swap is exhausted.
+Local presets start with a 600-second **Wait time (seconds)**, under
+**Show technical options**. That number is how long a chat may stay quiet, not
+a limit on a turn that is still sending text, reasoning or helper steps. Each
+sign of progress starts the wait again. On `localhost`, a loopback IPv4 address
+or `::1`, chat allows at least 600 seconds of quiet time, even when an older
+connection saved 60 seconds. A remote address uses the saved wait as it is.
+The same 5–600 second setting limits catalog checks and other single requests
+to the server. **Stop generating** still cancels the turn. If a model keeps
+failing, check RAM and graphics memory, try a smaller model, and read the
+server's own logs. A longer wait does not make a model fit in memory. Close
+other heavy work or choose a smaller installed model when memory or swap is full.
 
-An **input budget** error is different from a startup or connection timeout.
-The question, saved context and enabled helpers must fit the model together.
-Try a fresh conversation, reduce unneeded helpers in Settings, or choose a model
-with a larger context. Changing the wait time does not increase context size.
+An input-budget error is not a quiet wait or a connection timeout. It means the
+request cannot fit the selected model's input budget. Shorten the question or
+attachments, turn off unneeded helpers, or choose a model with more room. The
+saved conversation is unchanged. Changing the wait time does not raise how much
+text the model can hold.

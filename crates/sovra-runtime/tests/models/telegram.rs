@@ -12,7 +12,7 @@ use sovra_core::connections::{
     TelegramStatus,
 };
 
-const TOKEN: &str = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw5";
+const TOKEN: &str = "1:notarealtelegrambottokenexample";
 const OWNER_CHAT: &str = "777";
 
 #[derive(Default)]

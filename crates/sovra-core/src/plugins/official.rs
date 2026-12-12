@@ -73,15 +73,15 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
     OfficialPlugin {
         repository: "Sovra-AI/sovra-raspberry-pi",
         title: "Raspberry Pi",
-        summary: "Build things for your Raspberry Pi or Pico, put them on the board with one click, and keep it healthy.",
+        summary: "Build things for your Raspberry Pi or Pico, put them on the board in one step, and keep the board healthy.",
         does: &[
-            "Finds your Pi on the network and signs in without a password",
-            "Writes programs for your exact board's pins, lights and sensors",
-            "Copies your project to the Pi or Pico and starts it when you press Deploy",
-            "Tests pins, parts and projects, and checks temperature, power and space",
+            "Finds your Pi on your home network and signs in without a password",
+            "Writes programs for your board's pins, lights and sensors",
+            "Copies your project onto the Pi or Pico and starts it for you",
+            "Tests pins and parts, and checks temperature, power and free space",
         ],
-        needs: "A Raspberry Pi on your network, or a Pico plugged in by USB. Sovra asks before it installs or runs anything on this computer or the board.",
-        good_to_know: "Choose your board below. Sovra shows the official first steps, asks for the Pi's password once, then opens a place to build your project and put it on the board.",
+        needs: "A Raspberry Pi on your home network, or a Pico plugged in with a data cable. Sovra asks before it changes this computer or the board.",
+        good_to_know: "Choose your board below. Sovra shows the first steps, asks for the Pi's password once, then opens a place to build your project and put it on the board.",
         actions: &[
             OfficialAction {
                 label: "Set up my Pi",
@@ -111,15 +111,15 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
     OfficialPlugin {
         repository: "Sovra-AI/sovra-beaglebone",
         title: "BeagleBone",
-        summary: "Build things for your BeagleBone Black or other BeagleBoard, put them on the board with one click, and keep it healthy.",
+        summary: "Build things for your BeagleBone Black or another BeagleBoard, put them on the board in one step, and keep the board healthy.",
         does: &[
-            "Finds your board over USB or your network and signs in without a password",
+            "Finds your board over a cable or your home network and signs in without a password",
             "Writes programs for the board's pins, lights and sensors",
-            "Copies your project to the board and starts it when you press Deploy",
-            "Checks temperature, memory, space and failing services",
+            "Copies your project onto the board and starts it for you",
+            "Checks temperature, memory, free space and anything that has stopped",
         ],
-        needs: "A BeagleBone Black or another BeagleBoard plugged in by USB or on your network. Sovra asks before it runs anything on the board.",
-        good_to_know: "Choose your board below. Sovra shows the official first steps, asks for the board's password once (temppwd on a new board), then opens a place to build your project and put it on the board.",
+        needs: "A BeagleBone Black or another BeagleBoard, plugged in or on your home network. Sovra asks before it runs anything on the board.",
+        good_to_know: "Choose your board below. Sovra shows the first steps, asks for the board's password once (a new board starts with temppwd), then opens a place to build and put your project on the board.",
         actions: &[
             OfficialAction {
                 label: "Set up my BeagleBone",
@@ -139,12 +139,12 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
     OfficialPlugin {
         repository: "Sovra-AI/sovra-microcontrollers",
         title: "Small boards",
-        summary: "Program an ESP32, ESP8266, Arduino or similar board plugged into this computer, and upload with one click.",
+        summary: "Program an ESP32, ESP8266, Arduino or similar small board plugged into this computer, and send your project to it in one step.",
         does: &[
-            "Finds the board and installs the tools to program it",
-            "Puts MicroPython on ESP boards when you want it",
-            "Writes programs for your exact board's pins and uploads them when you press Deploy",
-            "Fixes boards that won't show up, won't upload or keep restarting",
+            "Finds the board and installs what you need to program it",
+            "Adds the starter software an ESP board needs, when you want it",
+            "Writes programs for your board's pins and sends them to the board",
+            "Helps when a board will not show up, will not take a project, or keeps restarting",
         ],
         needs: "A board plugged in by USB with a data cable. Sovra asks before it installs anything or writes to the board.",
         good_to_know: "Choose your board below, plug it in, and start building. For a Raspberry Pi Pico, use the Raspberry Pi plugin.",
@@ -167,15 +167,15 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
     OfficialPlugin {
         repository: "Sovra-AI/sovra-compute-pool",
         title: "Computer pool",
-        summary: "Join the computers you already have into one big shared computer, and run large jobs such as training an AI model across all of them at once.",
+        summary: "Join the computers you already have into one shared computer, and run a large job such as teaching an AI model on all of them at once.",
         does: &[
             "Sets up a pool on this computer and shows you how to add your other computers",
             "Runs a job on whichever computers have room, including their graphics cards",
             "Shares files between the computers and brings the results back to you",
             "Shows what each computer in the pool is doing, and helps when something goes wrong",
         ],
-        needs: "Works with Linux computers on your network or over the internet. Sovra asks before it installs or runs anything on a computer.",
-        good_to_know: "This is separate from the Training page. Training teaches Sovra's own small models with your group; the pool runs programs you choose, such as your own training scripts, on your computers.",
+        needs: "Your other computers use Linux. This is not a normal Windows or Mac. They can be at home or on the internet. Sovra asks before it changes a computer.",
+        good_to_know: "This is separate from the Training page. Training teaches Sovra's own small models with your group. The pool runs programs you choose on your computers.",
         actions: &[
             OfficialAction {
                 label: "Set up the pool",
@@ -205,26 +205,26 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
     OfficialPlugin {
         repository: "Sovra-AI/sovra-supabase",
         title: "Supabase",
-        summary: "Run Supabase on your own computer, in Docker, with nothing in the cloud: a database, sign-in for your app's users, file storage and code that runs in the background.",
+        summary: "Run Supabase on your own computer so your app can sign people in, keep files, and do work in the background.",
         does: &[
-            "Installs Docker and Supabase on this computer and starts them, all stored on this computer",
-            "Sets up the tables your app keeps its information in, with privacy rules",
+            "Installs Supabase on this computer and starts it, with everything stored here",
+            "Sets up where your app keeps its information, with rules about who can see it",
             "Adds sign-in with email, Google, Apple or GitHub, and a profile for each person",
-            "Stores photos and files, runs code in the background, answers questions about your data",
-            "Checks it is healthy, keeps backups, and moves it to a server you own when the app goes live",
+            "Stores photos and files, does work in the background, and answers questions about your information",
+            "Checks it is healthy, keeps backups, and moves it to a computer you own",
         ],
-        needs: "Room for about 3 GB on this computer. Sovra asks before it installs or runs anything, and before anything that deletes data. No Supabase account is needed.",
+        needs: "Docker is a program on this computer that runs it. You need about 3 GB free. Sovra asks before it installs anything or deletes information. No account is needed.",
         good_to_know: "This is for the service behind an app you are building. Sovra's own memory and knowledge stay as they are and do not use Supabase.",
         actions: &[
             OfficialAction {
                 label: "Set it up here",
                 skill: "set-up-supabase-locally",
-                prompt: "Set up Supabase on this computer so my app has a database and sign-in that I control.",
+                prompt: "Set up Supabase on this computer so my app can save information and sign people in, and I stay in control.",
             },
             OfficialAction {
                 label: "Set up my tables",
                 skill: "set-up-my-database",
-                prompt: "Set up the tables my app needs in Supabase. I'll describe the app.",
+                prompt: "Set up where my app keeps its information in Supabase. I'll describe the app.",
             },
             OfficialAction {
                 label: "Add sign-in to my app",
@@ -258,8 +258,8 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
             "Lets it look things up in what Sovra remembers about you and your work",
             "Keeps Undo working, so anything it changes can be put back",
         ],
-        needs: "A Claude plan or a key from Anthropic. You sign in with Anthropic yourself; Sovra never sees or stores your password or key.",
-        good_to_know: "This runs Claude Code, Anthropic's own program, on this computer. Sovra's built-in helper stays. Choose between them under More in each Code project.",
+        needs: "A Claude plan from Anthropic. You sign in with Anthropic yourself. Sovra never sees or stores your password.",
+        good_to_know: "This runs Anthropic's own coding program on this computer. Sovra's built-in helper stays. Choose between them under More in each Code project.",
         actions: &[
             OfficialAction {
                 label: "Set up Claude",
@@ -291,8 +291,8 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
             "Lets it look things up in what Sovra remembers about you and your work",
             "Keeps Undo working, so anything it changes can be put back",
         ],
-        needs: "A ChatGPT plan or a key from OpenAI. You sign in with OpenAI yourself; Sovra never sees or stores your password or key.",
-        good_to_know: "This runs Codex, OpenAI's own program, on this computer. Sovra's built-in helper stays. Choose between them under More in each Code project.",
+        needs: "A ChatGPT plan from OpenAI. You sign in with OpenAI yourself. Sovra never sees or stores your password.",
+        good_to_know: "This runs OpenAI's own coding program on this computer. Sovra's built-in helper stays. Choose between them under More in each Code project.",
         actions: &[
             OfficialAction {
                 label: "Set up Codex",
@@ -324,8 +324,8 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
             "Lets it look things up in what Sovra remembers about you and your work",
             "Keeps Undo working, so anything it changes can be put back",
         ],
-        needs: "A Grok plan or a key from xAI. You sign in with xAI yourself; Sovra never sees or stores your password or key.",
-        good_to_know: "This runs Grok Build, xAI's own program, on this computer. Sovra's built-in helper stays. Choose between them under More in each Code project.",
+        needs: "A Grok plan from xAI. You sign in with xAI yourself. Sovra never sees or stores your password.",
+        good_to_know: "This runs xAI's own coding program on this computer. Sovra's built-in helper stays. Choose between them under More in each Code project.",
         actions: &[
             OfficialAction {
                 label: "Set up Grok",
@@ -357,7 +357,7 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
             "Lets it look things up in what Sovra remembers about you and your work",
             "Keeps Undo working, so anything it changes can be put back",
         ],
-        needs: "An account or a key for one of the AI services OpenCode works with. You connect it in OpenCode yourself; Sovra never sees or stores your password or key.",
+        needs: "An account with one of the AI services OpenCode can use. You connect that service yourself. Sovra never sees or stores your password.",
         good_to_know: "This runs OpenCode's own program on this computer. Sovra's built-in helper stays. Choose between them under More in each Code project.",
         actions: &[
             OfficialAction {
@@ -383,14 +383,14 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
     OfficialPlugin {
         repository: "Sovra-AI/sovra-trading-plugin",
         title: "Markets and practice trading",
-        summary: "Explore daily currency charts, import stock history and practise with sample money.",
+        summary: "Explore daily currency charts, bring in stock history and practise with sample money.",
         does: &[
-            "Loads daily currency rates automatically, with no account or key",
-            "Imports Yahoo stock history from a CSV you are entitled to use",
-            "Keeps your watchlist, notes and practice orders together across paired devices",
+            "Loads each day's currency rates on its own, with nothing to sign up for",
+            "Brings in Yahoo stock history from a spreadsheet file you are allowed to use",
+            "Keeps your watchlist, notes and practice orders on this computer and a linked phone",
         ],
-        needs: "An internet connection for currency rates. Keep this computer running to use the workspace from a paired phone.",
-        good_to_know: "Includes its currency-data and Yahoo-import helpers automatically. Currency rates are daily reference rates, not live trading quotes. Practice orders never reach a broker.",
+        needs: "You need the internet for currency rates. Leave this computer on to open the same page from a linked phone.",
+        good_to_know: "The helpers that load currency rates and stock history come with it. Rates are once-a-day guides, not live prices. Practice orders stay here and never go to a real broker.",
         actions: &[OfficialAction {
             label: "Open markets",
             skill: "workspace",
@@ -501,8 +501,10 @@ mod tests {
                 "{name} title"
             );
             assert!(
-                plugin.summary.ends_with('.') && plugin.summary.len() <= 200,
-                "{name} summary"
+                plugin.summary.ends_with('.')
+                    && plugin.summary.len() <= 200
+                    && plugin.summary.chars().filter(|c| *c == '.').count() == 1,
+                "{name} summary is one sentence"
             );
             assert!(
                 (2..=5).contains(&plugin.does.len()),
@@ -538,29 +540,55 @@ mod tests {
                 crate::mcp::check_service_address(connection.address)
                     .unwrap_or_else(|error| panic!("{name} connection address: {error:?}"));
             }
-            for jargon in ["agent", "persona", "repository", "CLI", "API", "cluster"] {
-                let copy = [
-                    plugin.title,
-                    plugin.summary,
-                    plugin.needs,
-                    plugin.good_to_know,
-                ]
-                .into_iter()
-                .chain(plugin.does.iter().copied())
-                .chain(
-                    plugin
-                        .actions
-                        .iter()
-                        .flat_map(|action| [action.label, action.prompt]),
-                );
-                for text in copy {
-                    assert!(
-                        !text.contains(jargon),
-                        "{name}: avoid “{jargon}” in “{text}”"
-                    );
+            let copy = [
+                ("title", plugin.title),
+                ("summary", plugin.summary),
+                ("needs", plugin.needs),
+                ("good to know", plugin.good_to_know),
+            ]
+            .into_iter()
+            .chain(
+                plugin
+                    .does
+                    .iter()
+                    .copied()
+                    .map(|line| ("what it does", line)),
+            )
+            .chain(
+                plugin
+                    .actions
+                    .iter()
+                    .flat_map(|action| [("button", action.label), ("chat request", action.prompt)]),
+            );
+            for (field, text) in copy {
+                assert_plain_words(name, field, text);
+                if field == "summary" {
+                    assert_no_docker_or_database(name, field, text);
                 }
+                if field == "needs" || field == "good to know" {
+                    assert_docker_is_explained(name, field, text);
+                }
+                assert_linux_is_explained(name, field, text);
             }
         }
+    }
+
+    #[test]
+    fn official_plugin_copy_is_short_plain_and_complete_in_the_guides() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for relative in ["README.md", "docs/plugins.md"] {
+            let path = root.join(relative);
+            let source = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+            assert_guide_plugin_table(relative, &source);
+        }
+        let voice = root.join("crates/sovra-ui/src/voice_view.rs");
+        let source = std::fs::read_to_string(&voice)
+            .unwrap_or_else(|error| panic!("read {}: {error}", voice.display()));
+        let sentence = voice_preinstall_sentence(&source);
+        assert_plain_words("Voice", "before it is added", &sentence);
+        assert_no_docker_or_database("Voice", "before it is added", &sentence);
+        assert_linux_is_explained("Voice", "before it is added", &sentence);
     }
 
     #[test]
@@ -605,5 +633,213 @@ mod tests {
         ] {
             assert!(require_official(other).is_err(), "{other}");
         }
+    }
+
+    /// Words a person should not have to know to understand a plugin card or guide row.
+    const BANNED_WORDS: &[&str] = &[
+        "deploy",
+        "micropython",
+        "mcp",
+        "ssh",
+        "cli",
+        "api",
+        "repository",
+        "cluster",
+        "agent",
+        "persona",
+        "claude code",
+        "grok build",
+        " a key",
+        "scripts",
+        "sealed box",
+    ];
+
+    fn assert_plain_words(owner: &str, field: &str, text: &str) {
+        let lower = text.to_lowercase();
+        for term in BANNED_WORDS {
+            assert!(
+                !lower.contains(term),
+                "{owner} {field} contains “{term}”: {text}"
+            );
+        }
+    }
+
+    fn assert_no_docker_or_database(owner: &str, field: &str, text: &str) {
+        let lower = text.to_lowercase();
+        for term in ["docker", "database"] {
+            assert!(
+                !lower.contains(term),
+                "{owner} {field} contains “{term}”: {text}"
+            );
+        }
+    }
+
+    fn assert_docker_is_explained(owner: &str, field: &str, text: &str) {
+        for sentence in sentences(text) {
+            let lower = sentence.to_lowercase();
+            if lower.contains("docker") {
+                assert!(
+                    lower.contains("program on this computer"),
+                    "{owner} {field} mentions Docker without saying it is a program on this computer: {sentence}"
+                );
+            }
+        }
+    }
+
+    fn assert_linux_is_explained(owner: &str, field: &str, text: &str) {
+        let lower = text.to_lowercase();
+        if lower.contains("linux") {
+            assert!(
+                lower.contains("not a normal windows or mac"),
+                "{owner} {field} mentions Linux without saying this is not a normal Windows or Mac: {text}"
+            );
+        }
+    }
+
+    fn sentences(text: &str) -> Vec<String> {
+        let mut sentences = Vec::new();
+        let mut current = String::new();
+        for character in text.chars() {
+            current.push(character);
+            if matches!(character, '.' | '!' | '?') {
+                let sentence = current.trim().to_string();
+                if !sentence.is_empty() {
+                    sentences.push(sentence);
+                }
+                current.clear();
+            }
+        }
+        let tail = current.trim().to_string();
+        if !tail.is_empty() {
+            sentences.push(tail);
+        }
+        sentences
+    }
+
+    fn visible_cell(cell: &str) -> String {
+        let mut out = String::new();
+        let mut rest = cell;
+        while let Some(start) = rest.find('[') {
+            out.push_str(&rest[..start]);
+            let after = &rest[start + 1..];
+            if let Some(text_end) = after.find("](")
+                && !after[..text_end].contains('\n')
+                && let Some(url_end) = after[text_end + 2..].find(')')
+            {
+                out.push_str(&after[..text_end]);
+                rest = &after[text_end + 2 + url_end + 1..];
+                continue;
+            }
+            out.push('[');
+            rest = &rest[start + 1..];
+        }
+        out.push_str(rest);
+        out.replace(['*', '`'], "")
+    }
+
+    fn markdown_tables(source: &str) -> Vec<Vec<Vec<String>>> {
+        let mut tables = Vec::new();
+        let mut current = Vec::new();
+        for line in source.lines() {
+            let trimmed = line.trim();
+            if let Some(cells) = table_row(trimmed) {
+                current.push(cells);
+            } else if !current.is_empty() {
+                tables.push(std::mem::take(&mut current));
+            }
+        }
+        if !current.is_empty() {
+            tables.push(current);
+        }
+        tables
+    }
+
+    fn table_row(line: &str) -> Option<Vec<String>> {
+        if !line.starts_with('|') {
+            return None;
+        }
+        let cells: Vec<String> = line
+            .trim_matches('|')
+            .split('|')
+            .map(|cell| cell.trim().to_string())
+            .collect();
+        let separator = cells.iter().all(|cell| {
+            !cell.is_empty()
+                && cell
+                    .chars()
+                    .all(|character| matches!(character, '-' | ':' | ' '))
+        });
+        (!separator).then_some(cells)
+    }
+
+    fn assert_guide_plugin_table(file: &str, source: &str) {
+        let titles: Vec<&str> = OFFICIAL_PLUGINS
+            .iter()
+            .map(|plugin| plugin.title)
+            .chain(std::iter::once("Voice"))
+            .collect();
+        let mut found = BTreeSet::new();
+        let mut tables = 0;
+        for table in markdown_tables(source) {
+            let names: Vec<String> = table
+                .iter()
+                .filter_map(|row| row.first())
+                .map(|cell| visible_cell(cell).trim().to_string())
+                .filter(|name| titles.contains(&name.as_str()))
+                .collect();
+            if names.is_empty() {
+                continue;
+            }
+            tables += 1;
+            for row in &table {
+                for cell in row {
+                    assert_plain_words(file, "table", cell);
+                    let shown = visible_cell(cell);
+                    assert_plain_words(file, "table", &shown);
+                    assert_no_docker_or_database(file, "table", &shown);
+                    assert_docker_is_explained(file, "table", &shown);
+                    assert_linux_is_explained(file, "table", &shown);
+                }
+            }
+            for name in names {
+                assert!(
+                    found.insert(name.clone()),
+                    "{file} lists {name} more than once"
+                );
+            }
+        }
+        assert!(tables > 0, "{file} has no plugin table");
+        for title in titles {
+            assert!(
+                found.contains(title),
+                "{file} plugin table is missing {title}"
+            );
+        }
+    }
+
+    /// The sentence on the Voice card before the person adds Voice.
+    fn voice_preinstall_sentence(source: &str) -> String {
+        let marker = "} else if !state.installed {";
+        let at = source
+            .find(marker)
+            .expect("Voice shows a sentence before it is added");
+        let rest = &source[at + marker.len()..];
+        let start = rest
+            .find('"')
+            .expect("the pre-install sentence is a string");
+        let bytes = rest.as_bytes();
+        let mut end = start + 1;
+        while end < bytes.len() {
+            if bytes[end] == b'\\' {
+                end += 2;
+                continue;
+            }
+            if bytes[end] == b'"' {
+                break;
+            }
+            end += 1;
+        }
+        assert!(end < bytes.len(), "the pre-install sentence is unfinished");
+        rest[start + 1..end].to_string()
     }
 }

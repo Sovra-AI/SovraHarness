@@ -26,8 +26,8 @@ automatically.
    If none of them answers, the joining computer shows **Still trying to
    reach them**, tries again every few seconds until the link runs out, and
    joins by itself when one of them answers. **Stop trying** ends it.
-   Same-room pairing asks both people to compare the pictures and digits, then
-   confirm they match.
+   Same-room pairing asks both people to compare the four pictures and the
+   numbers, then press **Yes, they match** on both screens.
 4. Use the **Getting started** list to invite someone, share a note, and make a
    second admin if appropriate.
 
@@ -44,6 +44,13 @@ codes allow one attempt within two minutes and are not kept.
 An invite needs the person's name, and joining needs a name for the computer;
 a missing name is asked for before anything is sent, and a join that fails
 does not use up the link.
+
+A link starts with `sovra://join/`. Letter case and spaces around it are
+ignored. A link made by a newer Sovra asks you to update this computer, instead
+of calling the link damaged. A link longer than 2,048 characters drops extra
+direct addresses, then the other admin computers, until it fits. If the names
+alone still do not fit, no link is made: shorten the group's name or your name
+and try again.
 
 A link is a key to your group for whoever holds it, until it is used,
 cancelled or seven days old. Send it privately, and cancel it if it went to
@@ -135,15 +142,16 @@ those stay on the relay. Either way the traffic is encrypted between the two
 computers; a relay passes it along and cannot read it. Each computer keeps one
 connection open to every other online computer and reuses it.
 
-A relayed connection is slow. Measured on 2026-11-23 through n0's public relay
-with no direct path, a note arrived in under a second and a 435 KB document in
-about twelve seconds; the relay passed roughly 46 KB a second and reports that
-it rate-limits. In one run of five the relayed connection dropped under that
-limit and the document arrived after 44 seconds, on the next catch-up. A direct
-connection has no such limit. The same run was repeated between two network
-namespaces on one machine, each leaving through a different home router: same
-times, and the connection stayed relayed because both routers share one public
-address.
+A relayed connection is slow. A relay passes only tens of kilobytes a second
+and can rate-limit. Through n0's public relay with no direct path, a note
+arrived in under a second and a 435 KB document (the letter used by the
+two-network check) in about twelve seconds, about 46 KB a second. In one run of
+five the relayed connection dropped and the document arrived after 44 seconds,
+on the next catch-up. A direct connection has no such limit. The same check,
+run between two network namespaces on one machine, each leaving through a
+different home router, took the same time and stayed relayed because both
+routers share one public address. These times are one measurement, not a
+promise.
 
 ## Several groups
 
@@ -181,14 +189,20 @@ documents of every group.
   a note is about.
 - In **Knowledge** or **Artifacts**, use the sharing action on the selected item.
   Review the audience. Others can use **Keep a copy** for shared artifacts.
-- On **Shared helpers**, review shared helper/skill instructions before using them.
-  **Add to my schedules** copies a shared schedule to this computer.
+- On **Shared helpers**, read the words first, then press **Use this helper**,
+  **Use this skill** or **Add to my schedules**. That makes a copy on this
+  computer. A shared helper never brings tools. A shared skill leaves any tools
+  it asks for behind, so this computer grants them. A shared schedule does not
+  run, and does not send messages, until it is copied.
 - **Smaller circles** lets admins choose a subset of members. The code calls these
   departments. Only members of that circle receive its new encrypted records.
 
 Sharing a newer version preserves its original audience. Offline computers receive
-changes on reconnect. **Stop sharing** and deletion use confirmation and wait for
-saved results. Copies already kept separately are not recalled by these actions.
+changes on reconnect. **Stop sharing with everyone** on a note, and **Stop sharing**
+on a shared helper, take effect at once. Deleting a note asks first (**Delete for
+everyone…**, then **Yes, delete it from every computer**). **Stop sharing** on a
+shared artifact asks for a second click. The list changes when the saved
+result comes back. Copies already kept separately are not recalled.
 Private chat history and files are not automatically copied to Shared notes.
 
 ## Ask the group or borrow an AI
@@ -206,8 +220,9 @@ embedding or indexing jobs. The relevant computers must be online.
 ## People, leaving, and history
 
 **People** lists members, roles, computers, and presence. A group of more than
-eight people gets a **Find a person** box. **Shared notes** gets a **Search the
-notes** box above eight notes and shows twenty at a time with **Show more**.
+eight people gets a **Find a person** box, and the list shows twenty people at
+a time (**Show N more**). **Shared notes** gets a **Search the notes** box above
+eight notes and shows twenty at a time the same way.
 The numbered steps on each page show while a group is getting started and
 fold behind **How do I use this page?** afterwards. Admins choose each
 person's role under their name (see [Who can do what](#who-can-do-what)) or
@@ -242,7 +257,7 @@ startup.
 | Piece | Where | What happens if it fails |
 | --- | --- | --- |
 | Device secret | Credential entry `group-device-key`, 32 raw bytes stored as hex | Groups are not started. Release builds use the OS keychain. A debug build launched with `SOVRA_DEV=1` (`cargo xtask dev`) uses `dev-credentials/` in app data, owner-only on Unix. |
-| Group record | `<app data>/groups/group.json` for the first group, `group-<32 hex digits>.json` beside it for each further one | A missing file is an empty record. A corrupt file is logged and that group does not start. The file of a group that was left is deleted. |
+| Group record | `<app data>/groups/group.json` for the first group, `group-<32 hex digits>.json` beside it for each further one | A missing file is an empty record. A file that cannot be read is logged and left unchanged: that group does not start, and nothing is written over it. Opening Groups or pressing **Check now** reads it again. The file of a group that was left is deleted. |
 | Outstanding invites | `invites` in `<app data>/groups/group.json`, each with its 128-bit secret, until used, cancelled or expired | The file is owner-only on Unix. Anyone who can read it can use an unused invite. Leaving the group removes them. Same-room codes stay in memory only. |
 | Own relay | `<app data>/groups/network.json` | Missing or unreadable means the standard relays. Re-checked when read. |
 | Reach | `SOVRA_GROUP_REACH` | `local` is direct connections only. `relay` never connects directly. Any other value, including unset, is Internet reach. Read at launch. See [configuration](configuration.md). |
@@ -255,8 +270,10 @@ or exposed to helper recall. If saving fails, the attempted share, new key grant
 and audit entry are rolled back and an error asks you to retry.
 
 `group.json` is rewritten as a whole. The mesh store writes
-`group.json.tmp` with mode `0600` on Unix, syncs it, then renames it over
-`group.json`, so a crash mid-write does not leave a half record. Copying
+`group.json.<process id>.<save number>.tmp` with mode `0600` on Unix, syncs it,
+then renames it over the record and syncs the folder, so a crash mid-write
+does not leave a half record. Each save uses its own temporary name, so two
+saves do not write the same unfinished file. Copying
 `groups/` without the credential entry does not move the computer's identity:
 the secret never sits in that JSON file.
 
@@ -285,7 +302,10 @@ network transport, and storage. Peer identities are device public keys.
 The membership fold resolves roles, removals, concurrent changes, and conflicting
 histories. Group, two-person, and department spaces have separate lane keys.
 Membership changes rotate keys for subsequent records. Key rotation does not
-retract plaintext or keys already held by a former member.
+retract plaintext or keys already held by a former member. A member can hand
+out a sealed copy of a key that does not open. Each computer keeps up to eight
+sealed copies of one key for itself (one from each computer that granted it)
+and tries them until one opens, so a bad copy does not hide an honest one.
 
 Shared evidence is attributed to its author and treated as untrusted data by
 helpers. Sharing does not grant terminal permission, arbitrary tools, or control
@@ -369,7 +389,10 @@ the short question cannot read it and answers "malformed"; it is then sent the
 full list, as before, and asked the short question again an hour later. Frames are
 deflated when both computers offer `sovra/group/2`; a computer that only knows
 `sovra/group/1` is still served plain JSON. An item already on its way to a
-computer is not sent to it a second time by a catch-up that starts meanwhile. Hole punching and relay fallback are iroh's, on the
+computer is not sent to it a second time by a catch-up that starts meanwhile.
+While that push is still going, the short catch-up question answers that the
+two computers differ, and the full exchange that follows leaves the item out.
+Hole punching and relay fallback are iroh's, on the
 Internet preset.
 
 Anyone who knows a computer's device key can connect to it (the key is in
@@ -386,9 +409,11 @@ what a connection can make this computer hold before it knows who is asking
 | A computer no group here knows (`PeerHandler::knows`) | Its requests are read one at a time and only up to 64 KiB, on the wire and unpacked. That is enough to ask to join, which is all such a computer may do. |
 
 One-way streams are left at iroh's default because iroh-gossip, on the same
-endpoint, uses them. A message of 256 KiB or more is deflated, inflated and
-parsed on the runtime's blocking threads (`GroupTransport::offload_with`), not
-on an async worker, so other group traffic does not wait behind it.
+endpoint, uses them. Deflating a message of 256 KiB or more, and unpacking a message that large
+(or a deflated frame of 64 KiB or more), runs on the runtime's blocking threads
+(`GroupTransport::offload_with`), not on an async worker, so other group
+traffic does not wait behind it. Smaller messages are still deflated when both
+computers offer `sovra/group/2`; they are packed on the task that sends them.
 
 There is no Sovra server in the path, and there is no promise that packets
 stay on the local network unless every participant was launched with `local`.
