@@ -327,8 +327,15 @@ async fn authenticated_phone_identity_and_multiple_bounded_exchanges() {
 /// sleep must come back where it was.
 #[tokio::test]
 async fn a_reopened_endpoint_keeps_its_port() {
-    let first = RemoteMesh::bind([39; 32], Reach::LocalOnly).await.unwrap();
-    let port = first.port().expect("an IPv4 socket");
+    // Outside the usual ephemeral range so another concurrently running test does
+    // not immediately claim the port after the first endpoint closes.
+    let port = (20_000_u16..=30_000)
+        .find(|port| std::net::UdpSocket::bind(("0.0.0.0", *port)).is_ok())
+        .expect("an available test port below the ephemeral range");
+    let first = RemoteMesh::bind_on([39; 32], Reach::LocalOnly, Some(port))
+        .await
+        .unwrap();
+    assert_eq!(first.port(), Some(port));
     first.close().await;
     drop(first);
     let again = RemoteMesh::bind_on([39; 32], Reach::LocalOnly, Some(port))
