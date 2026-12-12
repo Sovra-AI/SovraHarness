@@ -30,6 +30,7 @@ impl SkillsRuntime {
         store: Option<Arc<dyn SkillStore>>,
         plugin_services: crate::plugins::PluginServices,
         events: Sender<Event>,
+        host_commands: Sender<sovra_core::Command>,
         handle: &tokio::runtime::Handle,
     ) -> Self {
         let crate::plugins::PluginServices {
@@ -42,6 +43,7 @@ impl SkillsRuntime {
             plugins.clone(),
             Arc::clone(&code),
             events.clone(),
+            host_commands,
             handle,
         );
         let resources = (store.is_some() || plugins.is_some()).then(|| {

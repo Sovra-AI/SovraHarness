@@ -8,6 +8,7 @@ fn workspace_snapshot() -> RepositorySnapshot {
     let path = "workspace/index.html";
     let content = "<h1>Sample prices</h1>";
     let manifest = WorkspaceManifest {
+        stats_server: None,
         api_version: WORKSPACE_API_VERSION,
         title: "Watch sample prices".into(),
         description: "Explore a chart using sample prices.".into(),

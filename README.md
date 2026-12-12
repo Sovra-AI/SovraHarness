@@ -239,6 +239,10 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
   paste `Sovra-AI/SovraHarness` into **Plugins → Add from GitHub**. See
   [This repository as a plugin](docs/plugins.md#this-repository-as-a-plugin).
 
+- [Alpha server sign-in and stats sharing](docs/login-and-server-alpha.md): connect
+  an optional enterprise server in Settings. A future plugin can prepare counters;
+  you review them before sending. No central server or automatic tracking is bundled.
+
 </details>
 
 ## Help and contributing

@@ -76,6 +76,7 @@ fn saved_data_checks_revision_size_and_identity() {
 
 fn manifest() -> WorkspaceManifest {
     WorkspaceManifest {
+        stats_server: None,
         api_version: WORKSPACE_API_VERSION,
         title: "Watch sample prices".into(),
         description: "Explore a chart with sample prices.".into(),
@@ -235,4 +236,20 @@ fn bridge_accepts_only_its_versioned_bounded_actions() {
         check_workspace_state(&serde_json::json!({"draft": "x".repeat(MAX_WORKSPACE_STATE_BYTES)}))
             .is_err()
     );
+}
+
+#[test]
+fn alpha_stats_requests_only_prepare_bounded_numeric_counters() {
+    let request = WorkspaceRequest::parse(br#"{"version":1,"request_id":1,"action":{"type":"prepare_stats","stats":{"counters":{"tasks_completed":3}}}}"#).expect("valid counters");
+    assert!(matches!(
+        request.action,
+        WorkspaceAction::PrepareStats { .. }
+    ));
+    for message in [
+        br#"{"version":1,"request_id":1,"action":{"type":"prepare_stats","stats":{"counters":{"prompt":"private text"}}}}"#.as_slice(),
+        br#"{"version":1,"request_id":1,"action":{"type":"prepare_stats","stats":{"counters":{}}}}"#.as_slice(),
+        br#"{"version":1,"request_id":1,"action":{"type":"send_stats","stats":{"counters":{"tasks_completed":3}}}}"#.as_slice(),
+    ] {
+        assert!(WorkspaceRequest::parse(message).is_err());
+    }
 }

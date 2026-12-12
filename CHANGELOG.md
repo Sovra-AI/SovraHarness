@@ -21,6 +21,17 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 - Refresh training choices, recovery and privacy guidance; align setup, data,
   network, phone and contributor guides, and distinguish historical audits
   from current behavior.
+### Added
+
+- Prepare optional Alpha server sign-in and explicit stats sharing for future enterprise plugins, with protected access keys, a native counter preview and a documented workspace bridge. No server or automatic activity collection is bundled.
+
+### Changed
+
+- Require 15 characters for newly created password accounts while preserving existing password sign-in.
+
+### Fixed
+
+- Harden sign-in: redact passwords and OAuth proofs, require explicitly verified Google email, cap authentication responses while downloading, discard browser answers after choosing local sign-in, and report failed account/session saves.
 
 ## [0.13.0] — 2026-12-12
 

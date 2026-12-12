@@ -128,6 +128,7 @@ impl ModelsView {
                         })),
                     ),
             );
+        page = page.child(self.server_settings.clone());
         if let Some(error) = &self.state.error {
             page = page.child(caption(error.clone(), cx).text_color(cx.theme().danger));
         } else if let Some(notice) = &self.state.notice {

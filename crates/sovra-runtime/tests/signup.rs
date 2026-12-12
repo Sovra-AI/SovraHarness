@@ -16,11 +16,19 @@ use sovra_runtime::{Client, RuntimeServices};
 
 const WAIT: Duration = Duration::from_secs(60);
 
-struct AuthMemory(Mutex<Option<AuthRecords>>, std::sync::atomic::AtomicBool);
+struct AuthMemory(
+    Mutex<Option<AuthRecords>>,
+    std::sync::atomic::AtomicBool,
+    std::sync::atomic::AtomicBool,
+);
 
 impl AuthMemory {
     fn holding(records: Mutex<Option<AuthRecords>>) -> Self {
-        Self(records, std::sync::atomic::AtomicBool::new(false))
+        Self(
+            records,
+            std::sync::atomic::AtomicBool::new(false),
+            std::sync::atomic::AtomicBool::new(false),
+        )
     }
 
     /// Makes reading the saved accounts fail, as a busy store would.
@@ -122,6 +130,9 @@ impl MemoryStore for AuthMemory {
     }
 
     async fn save_auth(&self, records: &AuthRecords) -> Result<(), MemoryError> {
+        if self.2.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(MemoryError::Backend("disk full".into()));
+        }
         *self.0.lock().expect("auth store lock") = Some(records.clone());
         Ok(())
     }
@@ -308,7 +319,7 @@ fn signup_stores_the_typed_name_and_keeps_email_password_optional() {
     let store = Arc::new(AuthMemory::holding(Mutex::new(None)));
     let mut session = Session::start(store.clone());
 
-    create(&session, "sam@example.com", "longenough", "   ");
+    create(&session, "sam@example.com", "a longer passphrase", "   ");
     let (field, message) = session.wait_for(|event| match event {
         Event::Auth(AuthEvent::Failed { field, message }) => Some((*field, message.clone())),
         _ => None,
@@ -329,7 +340,7 @@ fn signup_stores_the_typed_name_and_keeps_email_password_optional() {
     assert_eq!(field, AuthField::Password);
     assert_eq!(store.accounts(), Vec::<AuthAccount>::new());
 
-    create(&session, "", "longenough", "Sam Rivera");
+    create(&session, "", "a longer passphrase", "Sam Rivera");
     let (field, _) = session.wait_for(|event| match event {
         Event::Auth(AuthEvent::Failed { field, message }) => Some((*field, message.clone())),
         _ => None,
@@ -371,7 +382,12 @@ fn signup_stores_the_typed_name_and_keeps_email_password_optional() {
     assert_eq!(name_only.password_phc, None);
     assert_ne!(name_only.full_name, "sam");
 
-    create(&session, "sam@example.com", "longenough", "Sam Rivera");
+    create(
+        &session,
+        "sam@example.com",
+        "a longer passphrase",
+        "Sam Rivera",
+    );
     let (email, name, new_account) = session.wait_for(|event| match event {
         Event::Auth(AuthEvent::SignedIn {
             session,
@@ -405,7 +421,7 @@ fn signup_stores_the_typed_name_and_keeps_email_password_optional() {
     });
     session.send(Command::Auth(AuthCommand::SignIn {
         email: "sam@example.com".into(),
-        password: "longenough".into(),
+        password: "a longer passphrase".into(),
     }));
     let (name, new_account) = session.wait_for(|event| match event {
         Event::Auth(AuthEvent::SignedIn {
@@ -562,4 +578,36 @@ fn accounts_that_could_not_be_read_are_never_saved_over() {
     let accounts = store.accounts();
     assert_eq!(accounts.len(), 2, "both accounts must be retained");
     assert_eq!(accounts[0], saved.accounts[0]);
+}
+
+#[test]
+fn a_failed_signup_save_reports_failure_and_can_be_retried() {
+    let store = Arc::new(AuthMemory::holding(Mutex::new(None)));
+    let mut session = Session::start(store.clone());
+    // A successful initial visit ensures the runtime has attached this store.
+    create(&session, "", "", "First profile");
+    session
+        .wait_for(|event| matches!(event, Event::Auth(AuthEvent::SignedIn { .. })).then_some(()));
+    session.send(Command::Auth(AuthCommand::SignOut));
+    session.wait_for(|event| matches!(event, Event::Auth(AuthEvent::SignedOut)).then_some(()));
+    store.2.store(true, std::sync::atomic::Ordering::SeqCst);
+    create(&session, "", "", "Second profile");
+    session.wait_for(|event| match event {
+        Event::Auth(AuthEvent::SignedIn { .. }) => {
+            panic!("a failed save must not report successful signup")
+        }
+        Event::Auth(AuthEvent::Failed { message, .. })
+            if message.contains("could not be saved") =>
+        {
+            Some(())
+        }
+        _ => None,
+    });
+    assert_eq!(store.accounts().len(), 1);
+    store.2.store(false, std::sync::atomic::Ordering::SeqCst);
+    create(&session, "", "", "Second profile");
+    session
+        .wait_for(|event| matches!(event, Event::Auth(AuthEvent::SignedIn { .. })).then_some(()));
+    assert_eq!(store.accounts().len(), 2);
+    session.shutdown();
 }

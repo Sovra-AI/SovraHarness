@@ -160,6 +160,10 @@ impl WorkspaceGrant {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceManifest {
+    /// Optional alpha stats destination. This suggests a server, never grants
+    /// network access or permission to send stats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats_server: Option<crate::server::ServerAddress>,
     pub api_version: u32,
     pub title: String,
     pub description: String,
@@ -341,6 +345,10 @@ pub struct WorkspaceRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WorkspaceAction {
+    /// Opens a native preview; no network IO or credential access for the plugin.
+    PrepareStats {
+        stats: crate::server::ServerStats,
+    },
     ReadState {},
     SaveState {
         expected_revision: u64,
@@ -366,6 +374,9 @@ impl WorkspaceRequest {
             ));
         }
         match &request.action {
+            WorkspaceAction::PrepareStats { stats } => {
+                stats.validate().map_err(|message| error(&message))?;
+            }
             WorkspaceAction::ReadState {} => {}
             WorkspaceAction::SaveState { value, .. } => check_workspace_state(value)?,
             WorkspaceAction::CallTool { name, arguments } => {

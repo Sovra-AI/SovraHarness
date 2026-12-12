@@ -130,7 +130,7 @@ impl std::fmt::Debug for SignInProof {
         formatter
             .debug_struct("SignInProof")
             .field("verifier", &"…")
-            .field("state", &self.state)
+            .field("state", &"…")
             .finish()
     }
 }
@@ -210,15 +210,52 @@ impl GoogleAuthFlow {
         let token = client
             .exchange_code(AuthorizationCode::new(code))
             .set_pkce_verifier(self.verifier)
-            .request_async(&http)
+            .request_async(&CappedOAuthClient(http.clone()))
             .await
-            .map_err(|error| AuthError::Google(error.to_string()))?;
+            .map_err(|_| {
+                AuthError::Google(
+                    "the authorization code could not be accepted. Try signing in again".into(),
+                )
+            })?;
         let identity = fetch_identity(&http, token.access_token().secret()).await?;
         Ok(GoogleIdentity {
             refresh_token: token.refresh_token().map(|t| t.secret().clone()),
             ..identity
         })
     }
+}
+
+struct CappedOAuthClient(reqwest::Client);
+
+impl<'c> oauth2::AsyncHttpClient<'c> for CappedOAuthClient {
+    type Error = AuthError;
+    type Future = std::pin::Pin<
+        Box<dyn Future<Output = Result<oauth2::HttpResponse, AuthError>> + Send + Sync + 'c>,
+    >;
+
+    fn call(&'c self, request: oauth2::HttpRequest) -> Self::Future {
+        Box::pin(capped_oauth_request(&self.0, request))
+    }
+}
+
+async fn capped_oauth_request(
+    http: &reqwest::Client,
+    request: oauth2::HttpRequest,
+) -> Result<oauth2::HttpResponse, AuthError> {
+    let failed = || AuthError::Google("the secure sign-in request failed".into());
+    let response = http
+        .execute(request.try_into().map_err(|_| failed())?)
+        .await
+        .map_err(|_| failed())?;
+    let status = response.status();
+    let headers = response.headers().clone();
+    let body = crate::online_storage::read_capped(response, MAX_USERINFO_BYTES)
+        .await
+        .map_err(|_| failed())?;
+    let mut response = oauth2::HttpResponse::new(body);
+    *response.status_mut() = status;
+    *response.headers_mut() = headers;
+    Ok(response)
 }
 
 fn auth_uri() -> Result<AuthUrl, AuthError> {
@@ -248,22 +285,22 @@ async fn fetch_identity(
             "Google did not confirm the account".into(),
         ));
     }
-    let bytes = response
-        .bytes()
+    let bytes = crate::online_storage::read_capped(response, MAX_USERINFO_BYTES)
         .await
-        .map_err(|_| AuthError::Google("the reply from Google was interrupted".into()))?;
-    if bytes.len() > MAX_USERINFO_BYTES {
-        return Err(AuthError::Google(
-            "the reply from Google was too large".into(),
-        ));
-    }
-    let info: UserInfo = serde_json::from_slice(&bytes)
+        .map_err(|_| {
+            AuthError::Google("the reply from Google was interrupted or too large".into())
+        })?;
+    parse_identity(&bytes)
+}
+
+fn parse_identity(bytes: &[u8]) -> Result<GoogleIdentity, AuthError> {
+    let info: UserInfo = serde_json::from_slice(bytes)
         .map_err(|_| AuthError::Google("the reply from Google was unreadable".into()))?;
     let email = info
         .email
         .filter(|email| !email.trim().is_empty())
         .ok_or_else(|| AuthError::Google("Google did not share an email address".into()))?;
-    if info.email_verified == Some(false) {
+    if info.email_verified != Some(true) {
         return Err(AuthError::Google(
             "this Google account's email address is not verified".into(),
         ));
@@ -283,6 +320,26 @@ async fn fetch_identity(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identity_requires_explicit_verified_email() {
+        for body in [
+            r#"{"email":"sam@example.com"}"#,
+            r#"{"email":"sam@example.com","email_verified":false}"#,
+            r#"{"email":"sam@example.com","email_verified":null}"#,
+        ] {
+            assert!(parse_identity(body.as_bytes()).is_err());
+        }
+        assert!(parse_identity(br#"{"email":"sam@example.com","email_verified":true}"#).is_ok());
+    }
+
+    #[test]
+    fn sign_in_proof_debug_hides_both_secrets() {
+        let proof = SignInProof::generate();
+        let debug = format!("{proof:?}");
+        assert!(!debug.contains(proof.verifier()));
+        assert!(!debug.contains(proof.state()));
+    }
 
     #[test]
     fn password_hash_roundtrip_rejects_wrong_and_corrupt_input() {

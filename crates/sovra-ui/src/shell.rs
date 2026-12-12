@@ -931,6 +931,11 @@ impl Shell {
                                 .team_view
                                 .update(cx, |view, cx| view.team_event(event, cx));
                         }
+                        if let sovra_core::Event::Auth(sovra_core::AuthEvent::Server(state)) = &event {
+                            shell.models.update(cx, |view, cx| {
+                                view.server_settings.update(cx, |view, cx| view.observed(state, cx));
+                            });
+                        }
                         if let sovra_core::Event::Auth(
                             sovra_core::AuthEvent::GoogleSignInStarted { auth_url },
                         ) = &event

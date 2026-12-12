@@ -114,8 +114,17 @@ Results are bounded to 64 KB. Any network access uses the existing checked HTTPS
 host broker, with cancellation tied to the workspace. This bridge does not add
 authenticated stock feeds, broker orders or other account connectors.
 
+### Optional enterprise stats (Alpha)
+
+`await sovra.prepareStats({ tasks_completed: 12 })` queues a native preview in
+Settings. The person signs in to their chosen server and explicitly chooses
+**Send stats**. No key is exposed to the plugin, and preparation performs no upload.
+An optional `stats_server` root URL in the workspace manifest suggests a destination.
+See the [alpha sign-in and stats contract](login-and-server-alpha.md) for limits,
+the server API and recovery behavior. No enterprise server is bundled or exercised.
+
 The wire envelope is version `1`, a positive `request_id`, and one `action`:
-`read_state`, `save_state` or `call_tool`. Identity and permission come from the
+`read_state`, `save_state`, `call_tool` or the alpha `prepare_stats`. Identity and permission come from the
 view that sent the request. A page cannot name another plugin or session in its
 message. Unknown fields and actions are refused. At most four sessions are open,
 one action runs per session, and at most two workspace tools execute concurrently.

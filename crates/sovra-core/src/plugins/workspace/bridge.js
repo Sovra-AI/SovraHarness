@@ -60,6 +60,7 @@
   }, writable: false, configurable: false });
   Object.defineProperty(window, "sovra", { value: Object.freeze({
     version: 1,
+    prepareStats: counters => request({ type: "prepare_stats", stats: { counters } }),
     readState: () => request({ type: "read_state" }),
     saveState: (value, expected_revision) => request({ type: "save_state", expected_revision, value }),
     callTool: (name, arguments_ = {}) => request({ type: "call_tool", name, arguments: arguments_ })

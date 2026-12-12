@@ -72,6 +72,7 @@ impl gpui_kit::EventEmitter<OpenGroups> for ModelsView {}
     reason = "independent view flags; a state enum would be artificial"
 )]
 pub struct ModelsView {
+    pub(crate) server_settings: Entity<crate::server_settings::ServerSettings>,
     pub(crate) state: ModelsState,
     pub(crate) home_open: bool,
     /// Measured from this pane by `design::width_probe`; starts single-pane.
@@ -332,6 +333,7 @@ impl ModelsView {
             ));
         }
         Self {
+            server_settings: cx.new(|cx| crate::server_settings::ServerSettings::new(window, cx)),
             state: ModelsState::default(),
             home_open: true,
             width_class: design::WidthClass::Compact,

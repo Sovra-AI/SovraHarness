@@ -71,6 +71,7 @@ impl Workspaces {
         store: Option<Arc<dyn PluginStore>>,
         code: Arc<super::code::CodeTools>,
         events: Sender<Event>,
+        host_commands: Sender<sovra_core::Command>,
         handle: &tokio::runtime::Handle,
     ) -> Self {
         let (commands, receiver) = async_channel::bounded(32);
@@ -86,6 +87,7 @@ impl Workspaces {
             Arc::clone(&leases),
             Arc::clone(&changes),
             Arc::clone(&next_session),
+            host_commands.clone(),
         );
         let task = handle.spawn(async move {
             let mut sessions = BTreeMap::<u64, Session>::new();
@@ -164,8 +166,9 @@ impl Workspaces {
                                 let version = current.state_version;
                                 let cancelled = current.cancelled.clone();
                                 let code = Arc::clone(&code);
+                                let host_commands = host_commands.clone();
                                 jobs.spawn(async move {
-                                    let result = act(store, code, grant, version, cancelled, request.action).await;
+                                    let result = act(store, code, grant, version, cancelled, request.action, host_commands).await;
                                     (session, request_id, result)
                                 });
                             }
@@ -338,6 +341,7 @@ async fn act(
     version: u32,
     cancelled: watch::Receiver<bool>,
     action: WorkspaceAction,
+    host_commands: Sender<sovra_core::Command>,
 ) -> Result<Value, String> {
     let store = store.ok_or("Plugin storage is unavailable in this session.")?;
     let checked_grant = grant.clone();
@@ -350,6 +354,22 @@ async fn act(
             return Err("This workspace is closed.".to_owned());
         }
         match action {
+            WorkspaceAction::PrepareStats { stats } => {
+                stats.validate()?;
+                let library = store.load().map_err(|error| error.to_string())?;
+                let installed = library.installed.iter().find(|plugin| plugin.entry.id == checked_grant.plugin_id)
+                    .ok_or("This plugin is no longer installed.")?;
+                let package = store.package(&installed.entry).map_err(|error| error.to_string())?;
+                let workspace = package.workspace.as_ref().ok_or("This plugin has no workspace.")?;
+                host_commands.try_send(sovra_core::Command::Auth(sovra_core::AuthCommand::Server(
+                    sovra_core::server::ServerCommand::PrepareStats {
+                        address: workspace.manifest.stats_server.clone(),
+                        source: package.title.clone(), stats,
+                    }
+                ))).map_err(|_| "The stats preview could not be opened. Try again.".to_owned())?;
+                Ok(Ok(serde_json::json!({"queued":true,"message":"Review the stats in Sovra Settings. Nothing has been sent."})))
+            }
+
             WorkspaceAction::ReadState {} => {
                 let data = store
                     .workspace_data(&checked_grant.plugin_id, version)
