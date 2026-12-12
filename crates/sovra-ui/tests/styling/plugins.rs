@@ -715,6 +715,45 @@ fn a_first_visit_offers_the_example_plugin_at_supported_sizes(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn the_sealed_box_is_explained_up_front_with_its_guide_one_click_away(cx: &mut TestAppContext) {
+    for sizing in SIZES {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let (window, commands, _events) = plugins_window(cx, sizing, mode);
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, "plugins-safety", cx);
+                let note = window.find("plugins-safety").bounds();
+                let search = window.find("plugin-search").bounds();
+                assert!(
+                    note.top() >= search.top(),
+                    "the promise sits in the page's welcome band, under the search"
+                );
+                reveal(window, "plugin-safety-guide", cx);
+                window.click("plugin-safety-guide", cx);
+                window.remove_window();
+            })
+            .unwrap();
+            assert_eq!(
+                cx.opened_url().as_deref(),
+                Some(sovra_core::plugins::PLUGIN_SAFETY_GUIDE),
+                "the button opens the sealed-box guide in the browser"
+            );
+            assert!(
+                !std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                    command,
+                    Command::Plugins(
+                        PluginCommand::SetEnabled { .. }
+                            | PluginCommand::AllowCode { .. }
+                            | PluginCommand::AddFromGitHub { .. }
+                            | PluginCommand::Remove { .. }
+                    )
+                )),
+                "reading about safety changes nothing"
+            );
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn whats_included_opens_inside_its_plugin_card_and_closes_without_a_command(
     cx: &mut TestAppContext,
 ) {
