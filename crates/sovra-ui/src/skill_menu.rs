@@ -369,6 +369,7 @@ impl Shell {
                     );
                 }
             }
+            SkillAction::AdvancedSignIn => self.open_advanced_signin(cx),
             SkillAction::Settings => self.select_tab(NavTab::Settings, cx),
             SkillAction::Groups(page) => {
                 self.select_tab(NavTab::Groups, cx);

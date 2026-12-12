@@ -261,3 +261,13 @@ It applies only to source on `main`. Files with `.ee.` in the name, or `.ee` in 
   <img src="crates/sovra-ui/assets/branding/sovra-logo.svg" alt="Sovra logo" width="56"><br>
   <sub>Your AI. Your computer. Your rules.</sub>
 </p>
+
+
+### Advanced sign-in development
+
+This branch adds an **Advanced sign-in** entry before login and **Skills → Connect
+my account** (`/sign-in`). It uses the separately maintained
+[Sovra authentication plugin](https://github.com/Sovra-AI/sovra-auth-plugin).
+The native integration is in development: bundled runtime delivery, direct project
+login adapters, session restoration and complete verification are not finished.
+See [implementation status](docs/advanced-sign-in.md) before testing this branch.

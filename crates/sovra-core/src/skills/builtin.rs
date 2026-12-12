@@ -190,6 +190,10 @@ impl Skill {
                 "Open Settings to let a coding assistant test Sovra while you improve it.".to_owned(),
                 "/development ".to_owned(),
             ),
+            "sign-in" => (
+                "Connect Sovra to the account my organisation manages with Supabase, Google or Microsoft.".to_owned(),
+                "/sign-in".to_owned(),
+            ),
             "settings" => (
                 "Opens Settings for appearance, text size, personal instructions, and optional Alpha server sign-in for an enterprise stats plugin."
                     .to_owned(),
@@ -632,6 +636,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Let a coding assistant use Sovra and check that new features work.",
             SkillAction::Settings,
             &["dev-mode"],
+        ),
+        action(
+            "sign-in",
+            "Connect my account",
+            "Open Advanced sign-in and connect to the service that manages your account.",
+            SkillAction::AdvancedSignIn,
+            &["advanced-sign-in"],
         ),
         action(
             "settings",

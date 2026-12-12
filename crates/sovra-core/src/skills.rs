@@ -63,6 +63,7 @@ pub enum SkillAction {
     ConnectService,
     RaspberryPi,
     Settings,
+    AdvancedSignIn,
     RemoteControl,
     /// Opens the Groups page on one of its pages.
     Groups(crate::group::GroupPage),

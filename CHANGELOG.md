@@ -18,6 +18,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ### Added
 
+- Begin native Advanced sign-in integration with provider-specific forms before
+  login, a Skills entry, bounded plugin process transport and cancellation. Bundled
+  runtime delivery, complete project-login adapters and verification remain in progress.
+
 - Prepare optional Alpha server sign-in and explicit stats sharing for future enterprise plugins, with protected access keys, owned cancellable requests, a native counter preview and a documented workspace bridge. No server or automatic activity collection is bundled.
 
 ### Changed

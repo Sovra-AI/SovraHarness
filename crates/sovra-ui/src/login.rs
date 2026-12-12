@@ -277,6 +277,12 @@ fn login_form(
                     ChromeKey::LoginGuestHint,
                 ))),
         )
+        .child(
+            design::button("login-advanced-btn", "Advanced sign-in", cx)
+                .w_full()
+                .disabled(busy)
+                .on_click(cx.listener(|shell, _, _, cx| shell.open_advanced_signin(cx))),
+        )
         // Only offered when this copy can sign in with Google; otherwise the button
         // would lead to an error about setup the person cannot do yet.
         .when(auth.google_ready, |form| {

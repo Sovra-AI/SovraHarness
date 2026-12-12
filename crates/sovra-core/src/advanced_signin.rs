@@ -1,0 +1,189 @@
+//! Public setup and progress for the independently packaged authentication plugin.
+//!
+//! Provider discovery, credentials and cryptographic verification belong to the
+//! trusted plugin runtime. These types never carry passwords or session tokens.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignInProvider {
+    #[default]
+    Supabase,
+    Google,
+    Entra,
+    Oidc,
+}
+
+impl SignInProvider {
+    pub const ALL: [Self; 4] = [Self::Supabase, Self::Google, Self::Entra, Self::Oidc];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Supabase => "Supabase OAuth server",
+            Self::Google => "Google or Google Workspace",
+            Self::Entra => "Microsoft Azure / Entra",
+            Self::Oidc => "Another sign-in server",
+        }
+    }
+
+    pub fn setup_hint(self) -> &'static str {
+        match self {
+            Self::Supabase => {
+                "Copy your project URL and public client ID from Authentication → OAuth Apps. Your project needs its OAuth server enabled."
+            }
+            Self::Google => {
+                "Copy the client ID from Google Cloud → Google Auth Platform → Clients. Choose a Desktop app registration."
+            }
+            Self::Entra => {
+                "Copy Application (client) ID and Directory (tenant) ID from Microsoft Entra → App registrations → Overview."
+            }
+            Self::Oidc => {
+                "Enter the sign-in server address and public client ID supplied by your organisation."
+            }
+        }
+    }
+
+    pub fn needs_address(self) -> bool {
+        matches!(self, Self::Supabase | Self::Oidc)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MicrosoftCloud {
+    #[default]
+    Public,
+    Government,
+    China,
+}
+
+impl MicrosoftCloud {
+    pub const ALL: [Self; 3] = [Self::Public, Self::Government, Self::China];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Public => "Microsoft public cloud",
+            Self::Government => "US Government",
+            Self::China => "China (21Vianet)",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignInSetup {
+    pub provider: SignInProvider,
+    pub client_id: String,
+    pub address: String,
+    pub tenant: String,
+    pub cloud: MicrosoftCloud,
+}
+
+impl std::fmt::Debug for SignInSetup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // A person might paste a secret into a public field by mistake.
+        f.debug_struct("SignInSetup")
+            .field("provider", &self.provider)
+            .finish_non_exhaustive()
+    }
+}
+
+impl SignInSetup {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        for value in [&self.client_id, &self.address, &self.tenant] {
+            if value.len() > 2048 || value.chars().any(char::is_control) {
+                return Err("A connection field is too long or contains unreadable characters.");
+            }
+        }
+        let client = self.client_id.trim();
+        if client.is_empty() {
+            return Err("Enter the application's public client ID.");
+        }
+        if ["sb_secret_", "sb_publishable_", "eyJ", "AIza", "-----BEGIN"]
+            .iter()
+            .any(|prefix| client.starts_with(prefix))
+        {
+            return Err("Use the public client ID, not an API key, token or private key.");
+        }
+        if self.provider.needs_address() && self.address.trim().is_empty() {
+            return Err("Enter your project's URL or sign-in server address.");
+        }
+        if self.provider == SignInProvider::Entra && self.tenant.trim().is_empty() {
+            return Err("Enter the Directory (tenant) ID from Microsoft Entra.");
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum SignInProgress {
+    Checking,
+    Browser { url: String },
+}
+
+impl std::fmt::Debug for SignInProgress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Checking => f.write_str("Checking"),
+            Self::Browser { .. } => f.write_str("Browser { … }"),
+        }
+    }
+}
+
+/// Public identity from the bundled trusted runtime, never from workspace JavaScript.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct VerifiedSignIn {
+    pub account_id: String,
+    pub issuer: String,
+    pub display_name: String,
+    pub email: Option<String>,
+    pub expires_at: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn public_setup_never_formats_pasted_credentials() {
+        let setup = SignInSetup {
+            client_id: "sb_secret_do-not-log".into(),
+            ..Default::default()
+        };
+        assert!(setup.validate().is_err());
+        assert!(!format!("{setup:?}").contains("do-not-log"));
+    }
+
+    #[test]
+    fn every_provider_has_plain_setup_guidance() {
+        for provider in SignInProvider::ALL {
+            assert!(!provider.label().is_empty());
+            assert!(
+                provider.setup_hint().contains("client ID")
+                    || provider.setup_hint().contains("client) ID")
+            );
+        }
+        for cloud in MicrosoftCloud::ALL {
+            assert!(!cloud.label().is_empty());
+        }
+    }
+
+    #[test]
+    fn only_relevant_fields_are_required() {
+        let mut setup = SignInSetup {
+            provider: SignInProvider::Google,
+            client_id: "registered".into(),
+            ..Default::default()
+        };
+        assert!(setup.validate().is_ok());
+        setup.provider = SignInProvider::Supabase;
+        assert!(setup.validate().is_err());
+        setup.address = "https://project.supabase.co".into();
+        assert!(setup.validate().is_ok());
+        setup.provider = SignInProvider::Entra;
+        assert!(setup.validate().is_err());
+        setup.tenant = "directory".into();
+        assert!(setup.validate().is_ok());
+    }
+}

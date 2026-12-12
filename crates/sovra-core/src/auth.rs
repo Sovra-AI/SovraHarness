@@ -22,6 +22,8 @@ pub enum AuthProvider {
     Password,
     /// Google Sign-In (OAuth 2.0 authorization code + PKCE, loopback redirect).
     Google,
+    /// Identity verified by the bundled authentication plugin.
+    Federated,
     /// A visit with no account. It is not a second person for a company decision.
     Guest,
 }
@@ -36,6 +38,7 @@ impl AuthProvider {
         match self {
             Self::Password => "Email & password",
             Self::Google => "Google",
+            Self::Federated => "Connected account",
             Self::Guest => "Guest",
         }
     }
@@ -383,6 +386,8 @@ pub fn constant_time_str_eq(a: &str, b: &str) -> bool {
 /// validates and never echoes passwords back.
 #[derive(Clone, PartialEq, Eq)]
 pub enum AuthCommand {
+    StartAdvancedSignIn(crate::advanced_signin::SignInSetup),
+    CancelAdvancedSignIn,
     Server(crate::server::ServerCommand),
     /// Load persisted accounts and restore a saved session.
     Load,
@@ -411,6 +416,8 @@ pub enum AuthCommand {
 impl std::fmt::Debug for AuthCommand {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::StartAdvancedSignIn(_) => f.write_str("StartAdvancedSignIn { … }"),
+            Self::CancelAdvancedSignIn => f.write_str("CancelAdvancedSignIn"),
             Self::Server(command) => f.debug_tuple("Server").field(command).finish(),
             Self::CreateAccount { .. } => f.write_str("CreateAccount { … }"),
             Self::SignIn { .. } => f.write_str("SignIn { … }"),
@@ -436,6 +443,7 @@ pub enum AuthField {
 /// A notification from the runtime about sign-in state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthEvent {
+    AdvancedSignInProgress(crate::advanced_signin::SignInProgress),
     Server(crate::server::ServerState),
     /// Public names and IDs only, restricted to accounts created without credentials.
     LocalProfiles(Vec<LocalProfile>),
@@ -484,6 +492,7 @@ pub enum AuthPhase {
 /// Sign-in state as the UI sees it. Pure; fold events with [`AuthState::apply`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AuthState {
+    pub advanced_progress: Option<crate::advanced_signin::SignInProgress>,
     pub server: crate::server::ServerState,
     pub phase: AuthPhase,
     pub error: Option<(AuthField, String)>,
@@ -500,6 +509,11 @@ impl AuthState {
 
     pub fn apply(&mut self, event: &AuthEvent) {
         match event {
+            AuthEvent::AdvancedSignInProgress(progress) => {
+                self.advanced_progress = Some(progress.clone());
+                self.error = None;
+                self.phase = AuthPhase::Submitting;
+            }
             AuthEvent::Server(state) => self.server.clone_from(state),
             AuthEvent::LocalProfiles(profiles) => self.local_profiles.clone_from(profiles),
             AuthEvent::Loaded {
@@ -516,6 +530,7 @@ impl AuthState {
                 };
             }
             AuthEvent::Submitting => {
+                self.advanced_progress = None;
                 self.error = None;
                 self.phase = AuthPhase::Submitting;
             }
@@ -543,10 +558,12 @@ impl AuthState {
                 }
             }
             AuthEvent::SignedOut => {
+                self.advanced_progress = None;
                 self.error = None;
                 self.phase = AuthPhase::SignedOut;
             }
             AuthEvent::Failed { field, message } => {
+                self.advanced_progress = None;
                 if !matches!(self.phase, AuthPhase::SignedIn(_)) {
                     self.phase = AuthPhase::SignedOut;
                 }

@@ -4,6 +4,7 @@
 //!
 //! The UI never sees tokio, and this crate never sees the UI.
 
+mod advanced_signin;
 mod ai_tiers;
 mod artifacts;
 mod auth;
@@ -371,6 +372,7 @@ pub fn start_with_auth(
             plugin_code: None,
             index,
             messaging,
+            auth_plugin: None,
             signin: google,
             google: None,
             github: None,
@@ -392,6 +394,8 @@ pub fn start_with_auth(
 /// Every adapter the composition root can hand the runtime; each is optional.
 #[derive(Default)]
 pub struct RuntimeServices {
+    /// Fixed bundled executable selected by the composition root, never a workspace.
+    pub auth_plugin: Option<std::path::PathBuf>,
     pub voice: Option<VoiceConfig>,
     pub code: Option<CodeConfig>,
     pub training: Option<TrainingConfig>,
@@ -524,6 +528,7 @@ async fn serve(
     ui_events: Sender<Event>,
 ) {
     let RuntimeServices {
+        auth_plugin,
         voice,
         code,
         training,
@@ -582,6 +587,7 @@ async fn serve(
         events.clone(),
         &handle,
     );
+    auth.configure_plugin(auth_plugin);
     let google = google::GoogleRuntime::start(google, events.clone(), &handle);
     let github = github::GitHubRuntime::start(github, events.clone(), &handle);
     let microsoft =
