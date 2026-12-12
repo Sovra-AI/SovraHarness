@@ -7,7 +7,7 @@
 //! conversation. Sovra's permission setting stays in charge: whenever the engine
 //! asks whether it may do something, Sovra's rules answer or the usual card asks.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -26,7 +26,9 @@ use sovra_core::code::{
     CallState, CheckContext, CodeAnswer, CodeEvent, Decision, PermissionMode, proposal,
 };
 use sovra_core::terminal::HostOs;
-use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::io::{
+    AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, AsyncWriteExt as _, BufReader,
+};
 use tokio::sync::oneshot;
 
 use super::events::Events;
@@ -129,6 +131,8 @@ pub(super) fn context(
 
 /// How long an installer may take before Sovra gives up on it.
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(600);
+/// Keep the installer's last output without allowing it to fill memory.
+const MAX_INSTALL_OUTPUT_BYTES: usize = 64 * 1024;
 
 /// Runs an engine's own installer in the person's home folder, as their login shell
 /// would. Nothing is typed into it. On failure returns the end of what it printed.
@@ -154,27 +158,67 @@ pub(super) async fn install(
         shell.current_dir(home);
     }
     crate::terminal::own_process_group(&mut shell);
-    let child = shell
+    let mut child = shell
         .spawn()
         .map_err(|error| format!("the installer couldn't start ({error})"))?;
     let _tree = crate::terminal::GroupGuard::new(child.id());
-    let output = match tokio::time::timeout(INSTALL_TIMEOUT, child.wait_with_output()).await {
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "the installer's output wasn't opened".to_owned())?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "the installer's error output wasn't opened".to_owned())?;
+    let output = async {
+        // Read both pipes while waiting, retaining only their bounded tails. Keeping
+        // draining after the limit prevents a verbose installer from blocking on a
+        // full pipe while its exit status is collected.
+        let (stdout, stderr, status) = tokio::join!(
+            read_output_tail(stdout),
+            read_output_tail(stderr),
+            child.wait(),
+        );
+        let status = status.map_err(|error| format!("the installer stopped ({error})"))?;
+        let stdout = stdout.map_err(|error| format!("couldn't read installer output ({error})"))?;
+        let stderr =
+            stderr.map_err(|error| format!("couldn't read installer error output ({error})"))?;
+        Ok::<_, String>((status, stdout, stderr))
+    };
+    let (status, stdout, stderr) = match tokio::time::timeout(INSTALL_TIMEOUT, output).await {
         Ok(Ok(output)) => output,
-        Ok(Err(error)) => return Err(format!("the installer stopped ({error})")),
+        Ok(Err(error)) => return Err(error),
         Err(_) => return Err("the installer took more than ten minutes".to_owned()),
     };
-    if output.status.success() {
+    if status.success() {
         return Ok(());
     }
     // What it printed as an error, from either pipe, is the best explanation there is.
     // Installers differ on which pipe they complain to, so both are read as one.
     let printed = format!(
         "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+        String::from_utf8_lossy(&stdout),
+        String::from_utf8_lossy(&stderr)
     );
     Err(sovra_core::code::engine::install_failure_words(&printed)
         .unwrap_or_else(|| "the installer ended without saying why".to_owned()))
+}
+
+/// Drains a child pipe while retaining only its last `MAX_INSTALL_OUTPUT_BYTES`.
+async fn read_output_tail(mut reader: impl AsyncRead + Unpin) -> std::io::Result<Vec<u8>> {
+    let mut output = VecDeque::with_capacity(MAX_INSTALL_OUTPUT_BYTES);
+    let mut buffer = [0; 4096];
+    loop {
+        let read = reader.read(&mut buffer).await?;
+        if read == 0 {
+            return Ok(output.into_iter().collect());
+        }
+        output.extend(&buffer[..read]);
+        let excess = output.len().saturating_sub(MAX_INSTALL_OUTPUT_BYTES);
+        if excess > 0 {
+            output.drain(..excess);
+        }
+    }
 }
 
 /// The pipes to one running engine. Dropping it stops the program and everything
@@ -189,7 +233,7 @@ struct Connection {
     /// listener they are dropped: a reopened conversation replays its history,
     /// which the Code page already shows.
     listener: Arc<Mutex<Option<async_channel::Sender<Incoming>>>>,
-    last_words: Arc<Mutex<std::collections::VecDeque<String>>>,
+    last_words: Arc<Mutex<VecDeque<String>>>,
     next_id: AtomicU64,
     tasks: Vec<tokio::task::JoinHandle<()>>,
     /// The program and everything it started; absent only in tests, which play
@@ -257,7 +301,7 @@ impl Connection {
     /// Speaks the protocol over a pair of pipes.
     fn over(
         mut stdin: impl tokio::io::AsyncWrite + Unpin + Send + 'static,
-        stdout: impl tokio::io::AsyncRead + Unpin + Send + 'static,
+        stdout: impl AsyncRead + Unpin + Send + 'static,
         spawner: &tokio::runtime::Handle,
     ) -> Self {
         let (outgoing, lines) = async_channel::unbounded::<String>();
