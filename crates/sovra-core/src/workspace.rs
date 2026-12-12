@@ -474,6 +474,10 @@ pub struct WorkspaceState {
     /// Who answers in the open chat. Each conversation keeps its own.
     pub room: crate::teams::TeamRoom,
     pub development: crate::development::DevelopmentState,
+    /// The bell's list, folded from [`Event::Notifications`].
+    pub notifications: crate::notifications::Inbox,
+    /// New versions of Sovra, folded from [`Event::Updates`].
+    pub updates: crate::updates::UpdateState,
     pub remote_control: crate::remote_control::RemoteState,
     /// AG-UI `subagentRunId` → the member it belongs to, for attributing messages.
     team_subagents: std::collections::BTreeMap<String, crate::agui::Speaker>,
@@ -560,6 +564,8 @@ impl WorkspaceState {
             terminal: crate::terminal::TerminalState::default(),
             room: crate::teams::TeamRoom::ordinary(),
             development: crate::development::DevelopmentState::default(),
+            notifications: crate::notifications::Inbox::default(),
+            updates: crate::updates::UpdateState::default(),
             remote_control: crate::remote_control::RemoteState::default(),
             team_subagents: std::collections::BTreeMap::new(),
             active_model_problem: None,
@@ -1329,6 +1335,22 @@ impl WorkspaceState {
                 self.development.apply(event);
                 None
             }
+            Event::Notifications(crate::notifications::NotificationEvent::Inbox(inbox)) => {
+                self.notifications = inbox.clone();
+                None
+            }
+            Event::Updates(event) => {
+                self.updates.apply(event);
+                None
+            }
+            // The running version, so "Sovra version" reads right before the
+            // updater says anything.
+            Event::Ready { version } => {
+                if self.updates.current.is_empty() {
+                    self.updates.current.clone_from(version);
+                }
+                None
+            }
             Event::Auth(auth_event) => {
                 self.apply_auth(auth_event);
                 None
@@ -1429,9 +1451,10 @@ impl WorkspaceState {
             | Event::KnowledgeMapped { .. }
             | Event::Explored { .. }
             | Event::FileIndex(_)
-            | Event::Ready { .. }
             | Event::Pong
             | Event::Stopped
+            // The window decides whether to show an alert; nothing to keep.
+            | Event::Notifications(crate::notifications::NotificationEvent::Alert(_))
             | Event::FilePrepared(_) => None,
             Event::Teams(team_event) => {
                 self.team.apply(team_event);

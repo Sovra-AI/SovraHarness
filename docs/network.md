@@ -33,6 +33,7 @@ additional destinations; it is not a network allowlist.
 | Hugging Face (`huggingface.co` and its download servers) | Only after **Download and teach** or **Download** under **Teach a real AI model** on Training | A one-time download of the chosen model's files from a fixed revision: about 271 MB (SmolLM2 135M), 726 MB (SmolLM2 360M) or 995 MB (Qwen2.5 0.5B). A paused or interrupted download asks only for the rest of a file. Every file is checked against its pinned size and SHA-256 before use. No text, messages or account details are sent. **Remove download** deletes the files. |
 | Plugin repositories and catalogs | Installing a plugin, loading a catalog or checking for updates | Public package metadata and files, including pinned dependencies when declared. Approved plugin tools may reach their declared network hosts. Interactive pages use the host bridge, not unrestricted browser networking. See [Plugins](plugins.md) and [Plugin workspaces](plugin-workspaces.md). |
 | Voice package on GitHub Releases | **Download Voice** | Pinned speech executables and model files from `k2-fsa/sherpa-onnx`, checked before use. Recording and speech processing run locally after setup. See [Voice](voice.md). |
+| Sovra update feed (`github.com/Sovra-AI/SovraHarness` releases) | An installed copy, quietly every few hours and when **Check for updates** is used | Version metadata and the new installer package. No chats, files or account details are sent. A copy built from source never contacts the feed. See [Notifications and updates](notifications.md). |
 | A selected search-helper service | After explicitly choosing a service for meaning search | Saved details or authorized folder passages and queries go to that service. **Built into Sovra** uses no service request. See [Meaning search](skills-and-file-knowledge.md#meaning-search). |
 | Remote MCP servers | Reconnecting configured services and calling enabled tools | Tool arguments and configured credentials. Disable or remove the service. Local MCP programs have their own network access. |
 | jsDelivr | Opening a Mermaid artifact in the browser | The browser downloads the Mermaid script. Review generated web content for its own external resources. |
@@ -71,5 +72,5 @@ computer-pool jobs while expecting local-only operation.
 These settings control known integration paths. They do not provide a global
 "offline mode" or prevent arbitrary commands or web content from networking.
 Verify traffic in your deployment environment before relying on isolation.
-The app has installer hooks but no in-app update-check flow. See the
-[roadmap](roadmap.md).
+An installed copy checks the Sovra update feed by itself. See
+[Notifications and updates](notifications.md). A copy built from source does not.

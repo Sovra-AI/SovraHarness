@@ -170,7 +170,7 @@ Say hello. Or open **Training** and press **Start training**.
 ## Good to know
 
 - An online service sees what you send it. An AI on this computer does not. [What goes over the network →](docs/network.md)
-- Sovra does not update itself yet. See the [changelog](CHANGELOG.md) and the [roadmap](docs/roadmap.md).
+- New versions download quietly. One click on the bell restarts Sovra. [Updates →](docs/notifications.md)
 
 ## Guides
 

@@ -136,6 +136,13 @@ pub struct LayoutTokens {
     pub team_dock_max_height: Rems,
     /// Voice setup and playback yield to the draft; extra controls scroll.
     pub composer_menu_width: Rems,
+    /// The bell's list: wide enough for a sentence, narrow like other apps' panels.
+    pub notification_panel_width: Rems,
+    pub notification_panel_max_height: Rems,
+    /// Room a pop-up panel leaves for the bar it opens from and its margins.
+    pub popover_reserve: Rems,
+    /// The unread count on the bell.
+    pub badge_size: Rems,
     pub composer_menu_max_height: Rems,
     pub composer_menu_compact_max_height: Rems,
     /// Tallest the guided tour card gets before it scrolls, so the page it
@@ -455,6 +462,10 @@ fn build_tokens(cx: &App) -> SovraTokens {
             kanban_lane_width: rem(144.),
             team_dock_max_height: rem(132.),
             composer_menu_width: rem(240.),
+            notification_panel_width: rem(360.),
+            notification_panel_max_height: rem(460.),
+            popover_reserve: rem(72.),
+            badge_size: rem(16.),
             composer_menu_max_height: rem(320.),
             composer_menu_compact_max_height: rem(144.),
             tour_card_max_height: rem(380.),

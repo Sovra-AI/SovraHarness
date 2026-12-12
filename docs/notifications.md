@@ -1,0 +1,135 @@
+# Notifications and updates
+
+Sovra tells people about a few things while they are doing something else: a new
+version that is ready, and a scheduled task that did not finish. They appear behind
+a small bell at the top right of the window, on paired phones, and, for important
+news while Sovra is in the background, as the computer's own notification. New
+versions download by themselves; one click restarts Sovra into them.
+
+## What a person sees
+
+- **The bell.** A Lucide bell at the far right of the top bar. A red count shows new
+  items (`9+` above nine). Click it for the list; closing the list marks what was
+  shown as read. Each item has an icon, a title, one sentence, how long ago it
+  happened ("5 min ago · 3 times"), at most one button and **Dismiss**. An empty list
+  says "You're all caught up". On Linux windows that the system frames (no title bar
+  of Sovra's own), the bell sits at the bottom right of the status bar instead.
+- **The Update pill.** Only while a downloaded version waits: a small **Update**
+  button beside the bell. One click restarts Sovra into the new version. If a helper
+  is still answering, the click opens the list first, which says so.
+- **Settings → Sovra version.** The version, what the updater is doing, **Check for
+  updates**, and **Restart to update** when a version is ready.
+- **Skills.** `/notifications` (**See what's new**) opens the list; `/update`
+  (**Update Sovra**) opens it and looks for a new version now.
+- **The computer's notification.** Only for high-priority items (a scheduled task
+  that failed) and a new version, only once per item, and only while Sovra's window
+  is not the one in front. Clicking it brings Sovra forward with the list open.
+
+## Rules, and why
+
+These follow published guidance and how widely used apps behave:
+
+| Rule | Where it comes from |
+| --- | --- |
+| Never interrupt: no dialog, no stolen focus; a small persistent indicator instead | Rogue Amoeba replaced its update dialog with a subtle "Update Available" indicator ([2026](https://weblog.rogueamoeba.com/2026/04/28/unobtrusive-update-notifications/)); a Joplin user's complaint about a focus-stealing update window ([forum](https://discourse.joplinapp.org/t/update-notifications-on-windows-desktop/45828)) |
+| The OS notification is a supplement, not the main signal | Sparkle's [gentle reminders](https://sparkle-project.org/documentation/gentle-reminders/) |
+| Download in the background, then offer a restart; a person who ignores it still updates on next launch | Velopack applies a downloaded update at the next start by default (`VelopackApp` `auto_apply`); browsers and chat apps do the same |
+| Remember what was already said; never nag about the same version | [Capgo](https://capgo.app/blog/app-update-notification/): keep the last prompted version so update logic is "idempotent instead of naggy" |
+| One item per thing; repeats update it and count | [Courier](https://www.courier.com/blog/how-to-reduce-notification-fatigue-7-proven-product-strategies-for-saas): batching is the biggest lever against fatigue; Apple HIG on not flooding Notification Center |
+| Priority tiers; only what matters is badged or shown by the system | Courier's [notification center practices](https://www.courier.com/guides/how-to-build-a-notification-center/chapter-3-best-practices-for-notification-centers); [Windows notification UX](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/app-notifications/app-notifications-ux-guidance) ("notifications should not be noisy") |
+| Mark read, dismiss, mark all; read items age out | Visa's [notification tray pattern](https://design.visa.com/patterns/notification-tray); Courier (archive read items after ~30 days) |
+| Same read state everywhere | Courier: sync read state across surfaces — phones read the same inbox |
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph runtime[sovra-runtime]
+    U[UpdatesRuntime] -->|Event::Updates| N
+    S[SchedulesRuntime] -->|Event::Schedule| N
+    N[NotificationsRuntime<br/>Deriver + Inbox] -->|every event, then Inbox / Alert| UI
+  end
+  App[sovra-app<br/>VelopackUpdater] -. AppUpdater port .-> U
+  UI[sovra-ui<br/>bell, pill, Settings] -->|Command::Notifications / Updates| runtime
+  N -->|watch| R[RemoteData]
+  R -->|data: notifications| Phone
+```
+
+- **Core** (`sovra-core/src/notifications.rs`, `updates.rs`) is pure and tested:
+  `Inbox` (keys, repeats, dismissals, at most 100 items, read ones kept 30 days),
+  `Deriver` (turns ordinary events into items), `CheckPolicy` (when to look), the
+  `AppUpdater` port and the plain-words `UpdateState::summary`.
+- **A feature notifies by emitting its usual events.** `NotificationsRuntime` sits in
+  front of the event stream: each event passes through unchanged, `Deriver` decides
+  whether it is news, and the inbox is saved (owner-only file
+  `notifications/inbox.json`), published to the window and to phones. To add a new
+  kind of notification, add a case to `Deriver::observe` and a test; do not send
+  notifications from features directly.
+- **Updates** (`sovra-runtime/src/updates.rs`) run on one worker, so checks,
+  downloads and installs never overlap. The first check waits 20 seconds after
+  start (skipped if one ran in the last hour), then every 6 hours plus a random
+  spread of up to 36 minutes, on a wall-clock tick so a laptop that slept still
+  checks when it wakes. Failures retry after 5 minutes, doubling up to 6 hours,
+  and say so in plain words without technical detail. A newer `X.Y.Z` is the only
+  thing ever offered; anything else counts as up to date.
+- **The installer** (`sovra-app/src/updater.rs`) is Velopack reading the GitHub
+  Release feed the [release workflow](releasing.md) publishes. Velopack checks each
+  package's hash. **Restart to update** starts Velopack's updater, which waits for
+  Sovra to quit; the window then closes the normal way (chats and settings saved)
+  and the updater installs and reopens Sovra. `apply_updates_and_restart` is not
+  used because it ends the process at once.
+- **A copy that cannot update itself** (built from source, never installed) says
+  so in Settings and in the list, and never contacts the feed.
+
+### How it is tested
+
+| What | Where |
+| --- | --- |
+| Inbox rules: one item per key, repeats counted, dismissals remembered, limits, ages | `sovra-core/src/notifications/tests.rs` |
+| When to check: 6 h + spread, retries, clock set back, startup grace; only newer `X.Y.Z` | `sovra-core/src/updates.rs` |
+| Updater worker: check → download → ready → install, earlier download adopted, failures in plain words, a dead button never left | `sovra-runtime/src/updates/tests.rs` |
+| Inbox saved privately, read back after a restart, one alert per news | `sovra-runtime/src/notifications.rs` |
+| **Velopack itself** against a throwaway install and a local feed of real packages: finds the new version, downloads and checks the hash, offers it again after a restart, hands it to the updater (`apply --waitPid <Sovra> --root <install>`, restart on), refuses a tampered package | `sovra-app/src/updater/tests.rs` |
+| **The whole path without the window**: the runtime with that updater turns a published version into one "Sovra X is ready" item with **Restart to update** and one alert; one Install command hands over and tells the window to close; the data folder is outside what the updater replaces and untouched | same file |
+| Data lives in the per-user data folder, never inside the app folder an update replaces | `sovra-app/src/main.rs` |
+| Bell, count, pill and list fit at 640×420, 2560×1440 and 200% in both themes; one click on **Update** sends Install; closing asks the runtime to save and stop first | `sovra-ui/tests/styling/notifications.rs` |
+| Phones: the `notifications` reply matches the published fixture | `sovra-core/src/remote_control/data.rs` |
+
+Velopack's own updater program (which swaps the app folder after Sovra quits and
+opens it again) is not run by these tests; it is Velopack's code, exercised by
+installing a package. Try that once per release with `SOVRA_UPDATE_FEED` below.
+
+### Trying an update before publishing
+
+`SOVRA_UPDATE_FEED` points an installed copy at another feed: a folder of
+`vpk pack` output or a URL. Install the older package, set the variable to the
+folder with the newer one, open Sovra, and use **Check for updates**. Sovra logs
+a warning whenever it uses a feed other than the published one.
+
+## Phones
+
+Phones read the same inbox with a `data` request of kind `notifications`
+([remote control](remote-control.md#record-reads-data)): the newest items, the
+unread count for the badge and the updater's state in the same words the window
+uses. The request and reply are pinned by
+[`notifications-request.json`](../crates/sovra-core/src/remote_control/fixtures/notifications-request.json)
+and
+[`notifications-response.json`](../crates/sovra-core/src/remote_control/fixtures/notifications-response.json).
+
+There is no push service: a phone asks when it opens and while it is connected
+(every minute is plenty), and shows the list with the computer's count. iOS can
+only wake a closed app through Apple's push servers, and Android without Google
+needs a UnifiedPush distributor ([UnifiedPush in Nextcloud Talk](https://nextcloud.com/blog/unifiedpush-android-nextcloud-talk/));
+both would send what Sovra has to say through someone else's server, so a phone
+learns news when it next connects. A phone never installs an update: installing
+closes the window it is watching, so it asks the person to restart Sovra on the
+computer.
+
+## Platform notes
+
+- **macOS** shows the computer's notification only for the installed app (the
+  `.pkg` in `/Applications`); `cargo xtask dev` builds post nothing. The first
+  one asks for permission.
+- **Windows** needs the app's identity to match its Start menu shortcut; Sovra
+  sets `velopack.SovraHarness`, the identity Velopack's installer gives it.
+- **Linux** needs a notification service (most desktops have one).

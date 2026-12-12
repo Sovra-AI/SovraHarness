@@ -188,7 +188,8 @@ release-builds the three executables — macOS `sovra` on `macos-15`, Windows
 `cargo build --release --locked --package sovra-app`, and publishes them on
 that existing feed. A matching `vX.Y.Z` tag runs the same workflow when the tag
 equals that package version. Signing is skipped when its secrets are absent.
-In-app update checks are not implemented. See the [roadmap](docs/roadmap.md).
+Installed copies find and offer the new version by themselves; see
+[Notifications and updates](docs/notifications.md).
 Do not bump the version on a push
 that does not publish executables, and do not publish the same version twice.
 

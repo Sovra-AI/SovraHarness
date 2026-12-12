@@ -134,7 +134,9 @@ unsafe code; this does not claim that third-party dependencies contain none.
 `VelopackApp::build().run()` handles installer hooks at the start of `main`.
 `cargo xtask dist` packages the host platform; GitHub Actions builds release
 assets for macOS, Windows, and Linux. Signing is conditional on configured secrets.
-In-app update checking is not implemented. Follow [Releasing](releasing.md).
+Installed copies update themselves through the `AppUpdater` port: Velopack in
+`sovra-app`, scheduling in `sovra-core::updates`, one worker in `sovra-runtime`
+([Notifications and updates](notifications.md)). Follow [Releasing](releasing.md).
 The open list is the [roadmap](roadmap.md).
 
 ## Checks and tests

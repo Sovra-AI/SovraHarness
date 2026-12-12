@@ -5,7 +5,9 @@ inspection, screenshots, and native input. A command-line reference client is
 included. The phone apps live in their own repositories,
 [SovraiOSNative](https://github.com/Sovra-AI/SovraiOSNative) and
 [SovraAndroid](https://github.com/Sovra-AI/SovraAndroid), and share one Rust
-transport crate; there is no push-notification service. This guide documents
+transport crate. There is no push-notification service: phones read the bell's
+list with a `notifications` data request while connected
+([Notifications and updates](notifications.md#phones)). This guide documents
 the desktop protocol they implement.
 
 ## Enable and stop access
@@ -270,10 +272,13 @@ new phone is being paired. `query.kind` is one of:
 | `messages` | `chat` (its id), `before`, `limit` (1–200, default 50) | `chat`, `title`, `messages`: `[{id, from: "you"\|"sovra", author, text, timestamp, at_ms}]` oldest first within the page, the newest page when `before` is absent; `total`; `before`: the position to ask for next for older ones, absent at the beginning |
 | `schedules` | none | `schedules`: `[{id, name, cadence, next, status: "active"\|"paused", last}]` in the Schedules page's own words; `time_zone` |
 | `skills` | none | `skills`: `[{name, title, description, argument_hint}]`, enabled ones only |
+| `notifications` | `limit` (1–200, default 50) | `notifications`: `[{key, kind: "update"\|"schedule"\|"general", priority: "low"\|"normal"\|"high", title, body, at_ms, read, count, action: {label, detail}\|null}]` newest first; `unread` (the bell's count: unread normal and high items); `total`; `update`: `{current, status, summary}` or null |
 
 A `messages` read for a chat this computer does not have returns `invalid_request`;
 ask for the chats again. A store that cannot be read returns `storage_unavailable`.
-The checked fixture is [`data-request.json`](../crates/sovra-core/src/remote_control/fixtures/data-request.json).
+The checked fixtures are [`data-request.json`](../crates/sovra-core/src/remote_control/fixtures/data-request.json),
+[`notifications-request.json`](../crates/sovra-core/src/remote_control/fixtures/notifications-request.json)
+and the reply [`notifications-response.json`](../crates/sovra-core/src/remote_control/fixtures/notifications-response.json).
 
 ## Code on a phone
 

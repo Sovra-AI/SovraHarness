@@ -370,6 +370,13 @@ impl Shell {
                 }
             }
             SkillAction::Settings => self.select_tab(NavTab::Settings, cx),
+            SkillAction::Notifications => self.open_notifications(cx),
+            SkillAction::Updates => {
+                self.open_notifications(cx);
+                if self.state.updates.can_check() {
+                    self.update_command(sovra_core::updates::UpdateCommand::CheckNow, cx);
+                }
+            }
             SkillAction::Groups(page) => {
                 self.select_tab(NavTab::Groups, cx);
                 self.models()

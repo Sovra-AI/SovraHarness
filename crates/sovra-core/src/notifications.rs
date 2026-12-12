@@ -1,0 +1,453 @@
+//! The notification inbox: the few things Sovra tells the person about while they
+//! are doing something else, behind the bell in the top bar and on paired phones.
+//!
+//! Rules that keep it calm (see `docs/notifications.md` for the research):
+//! - **One item per thing.** Each notification has a stable `key`. Posting the same
+//!   key again updates that item (and counts repeats) instead of adding another.
+//!   Posting exactly the same words again changes nothing, so a background check
+//!   that finds the same new version every few hours never nags.
+//! - **Dismissed means dismissed.** A dismissed item does not come back with the
+//!   same words; only something new about it does.
+//! - **The badge counts what matters.** Only unread items of normal or high
+//!   priority count; low-priority items wait quietly in the list.
+//! - **Bounded.** At most [`MAX_KEPT`] items, read ones fade after
+//!   [`READ_KEPT_MS`], so the list never grows without end.
+//!
+//! Pure: the runtime owns the inbox, saves it and passes the clock in.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use serde::{Deserialize, Serialize};
+
+use crate::Timestamp;
+use crate::protocol::Event;
+use crate::schedules::{RunOutcome, ScheduleEvent};
+use crate::updates::{UpdateEvent, UpdateStatus};
+
+/// Most items the inbox keeps.
+pub const MAX_KEPT: usize = 100;
+/// How long a read item stays: 30 days.
+pub const READ_KEPT_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+/// Dismissed words remembered so they do not return.
+const MAX_DISMISSED: usize = 200;
+const MAX_TITLE_CHARS: usize = 120;
+const MAX_BODY_CHARS: usize = 600;
+const MAX_KEY_BYTES: usize = 256;
+
+/// The key of the one "a new version is ready" item.
+pub const UPDATE_KEY: &str = "update";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Priority {
+    /// Listed, never counted on the badge, never shown outside Sovra.
+    Low,
+    /// Counted on the badge.
+    Normal,
+    /// Counted, and shown by the computer's own notifications.
+    High,
+}
+
+/// What the item is about; picks its icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationKind {
+    Update,
+    Schedule,
+    General,
+}
+
+/// The one button an item offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum NotificationAction {
+    /// Restart Sovra into the downloaded version.
+    InstallUpdate { version: String },
+    /// Open the Schedules page.
+    OpenSchedules,
+}
+
+impl NotificationAction {
+    /// The button's words.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::InstallUpdate { .. } => "Restart to update",
+            Self::OpenSchedules => "Open schedules",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notification {
+    /// Stable identity: posting this key again updates the same item.
+    pub key: String,
+    pub kind: NotificationKind,
+    pub priority: Priority,
+    pub title: String,
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<NotificationAction>,
+    /// When it was last posted or changed.
+    pub at: Timestamp,
+    #[serde(default)]
+    pub read: bool,
+    /// How many times this has happened; shown as "3 times" when above one.
+    #[serde(default = "one")]
+    pub count: u32,
+}
+
+fn one() -> u32 {
+    1
+}
+
+impl Notification {
+    /// A new, unread item.
+    pub fn new(
+        key: impl Into<String>,
+        kind: NotificationKind,
+        priority: Priority,
+        title: impl Into<String>,
+        body: impl Into<String>,
+        at: Timestamp,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            kind,
+            priority,
+            title: title.into(),
+            body: body.into(),
+            action: None,
+            at,
+            read: false,
+            count: 1,
+        }
+    }
+
+    #[must_use]
+    pub fn with_action(mut self, action: NotificationAction) -> Self {
+        self.action = Some(action);
+        self
+    }
+
+    /// Counts on the bell's badge.
+    pub fn badged(&self) -> bool {
+        !self.read && self.priority >= Priority::Normal
+    }
+
+    /// The words that make two posts "the same news".
+    fn fingerprint(&self) -> String {
+        format!("{}\u{1f}{}\u{1f}{}", self.key, self.title, self.body)
+    }
+
+    fn bounded(mut self) -> Self {
+        self.key = truncate_bytes(&self.key, MAX_KEY_BYTES);
+        self.title = truncate_chars(&self.title, MAX_TITLE_CHARS);
+        self.body = truncate_chars(&self.body, MAX_BODY_CHARS);
+        self
+    }
+}
+
+/// What a post did, so the runtime knows whether to tell the computer too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Posted {
+    /// Added, or an existing item changed: unread again and moved to the top.
+    Fresh,
+    /// The same words were already there, or were dismissed; nothing changed.
+    Unchanged,
+}
+
+/// The saved list, newest first.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Inbox {
+    items: Vec<Notification>,
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    dismissed: VecDeque<String>,
+}
+
+impl Inbox {
+    pub fn items(&self) -> &[Notification] {
+        &self.items
+    }
+
+    /// The number on the bell.
+    pub fn unread(&self) -> usize {
+        self.items.iter().filter(|item| item.badged()).count()
+    }
+
+    pub fn get(&self, key: &str) -> Option<&Notification> {
+        self.items.iter().find(|item| item.key == key)
+    }
+
+    pub fn post(&mut self, notification: Notification, now: Timestamp) -> Posted {
+        let mut notification = notification.bounded();
+        let fingerprint = notification.fingerprint();
+        if self.dismissed.contains(&fingerprint) {
+            return Posted::Unchanged;
+        }
+        if let Some(index) = self
+            .items
+            .iter()
+            .position(|item| item.key == notification.key)
+        {
+            let existing = self.items.remove(index);
+            if existing.fingerprint() == fingerprint && existing.action == notification.action {
+                self.items.insert(index, existing);
+                return Posted::Unchanged;
+            }
+            notification.count = existing.count.saturating_add(1);
+        }
+        self.items.insert(0, notification);
+        self.prune(now);
+        Posted::Fresh
+    }
+
+    /// Removes an item that is no longer true (an update that was installed).
+    /// Not a dismissal: the same words may come back.
+    pub fn retract(&mut self, key: &str) -> bool {
+        let before = self.items.len();
+        self.items.retain(|item| item.key != key);
+        before != self.items.len()
+    }
+
+    /// Applies a person's request. Returns whether anything changed.
+    pub fn apply(&mut self, command: &NotificationCommand, now: Timestamp) -> bool {
+        let changed = match command {
+            NotificationCommand::MarkRead { key } => self
+                .items
+                .iter_mut()
+                .find(|item| &item.key == key && !item.read)
+                .map(|item| item.read = true)
+                .is_some(),
+            NotificationCommand::MarkAllRead => {
+                let mut changed = false;
+                for item in self.items.iter_mut().filter(|item| !item.read) {
+                    item.read = true;
+                    changed = true;
+                }
+                changed
+            }
+            NotificationCommand::Dismiss { key } => {
+                match self.items.iter().position(|item| &item.key == key) {
+                    Some(index) => {
+                        let item = self.items.remove(index);
+                        self.remember_dismissed(item.fingerprint());
+                        true
+                    }
+                    None => false,
+                }
+            }
+            NotificationCommand::ClearAll => {
+                let items = std::mem::take(&mut self.items);
+                for item in &items {
+                    self.remember_dismissed(item.fingerprint());
+                }
+                !items.is_empty()
+            }
+        };
+        self.prune(now) || changed
+    }
+
+    fn remember_dismissed(&mut self, fingerprint: String) {
+        if !self.dismissed.contains(&fingerprint) {
+            self.dismissed.push_back(fingerprint);
+        }
+        while self.dismissed.len() > MAX_DISMISSED {
+            self.dismissed.pop_front();
+        }
+    }
+
+    /// Drops read items older than [`READ_KEPT_MS`] and the oldest beyond
+    /// [`MAX_KEPT`] (read ones first). Returns whether anything went.
+    pub fn prune(&mut self, now: Timestamp) -> bool {
+        let before = self.items.len();
+        self.items
+            .retain(|item| !item.read || now.0.saturating_sub(item.at.0) < READ_KEPT_MS);
+        while self.items.len() > MAX_KEPT {
+            let victim = self
+                .items
+                .iter()
+                .rposition(|item| item.read)
+                .unwrap_or(self.items.len() - 1);
+            self.items.remove(victim);
+        }
+        self.items.sort_by_key(|item| std::cmp::Reverse(item.at));
+        before != self.items.len()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotificationCommand {
+    MarkRead {
+        key: String,
+    },
+    MarkAllRead,
+    /// Removes the item; the same words never come back.
+    Dismiss {
+        key: String,
+    },
+    ClearAll,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotificationEvent {
+    /// The whole inbox after a change (at most [`MAX_KEPT`] items).
+    Inbox(Inbox),
+    /// Something new worth showing with the computer's own notifications. The UI
+    /// shows it only while Sovra's window is not the one in front.
+    Alert(Notification),
+}
+
+/// What an event means for the inbox.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Derived {
+    Post(Notification),
+    Retract(String),
+}
+
+/// Turns the runtime's ordinary events into notifications, so a feature tells the
+/// person something by emitting the events it already emits.
+#[derive(Debug, Default)]
+pub struct Deriver {
+    schedule_names: BTreeMap<String, String>,
+    seen_runs: BTreeSet<String>,
+    seeded: bool,
+}
+
+impl Deriver {
+    pub fn observe(&mut self, event: &Event, now: Timestamp) -> Vec<Derived> {
+        if let Event::Updates(UpdateEvent::State(state)) = event {
+            return match &state.status {
+                UpdateStatus::Ready { version } => vec![Derived::Post(
+                    Notification::new(
+                        UPDATE_KEY,
+                        NotificationKind::Update,
+                        Priority::Normal,
+                        format!("Sovra {version} is ready"),
+                        "Restart Sovra to start using the new version. \
+                         It takes a few seconds, and your chats and work stay as they are.",
+                        now,
+                    )
+                    .with_action(NotificationAction::InstallUpdate {
+                        version: version.clone(),
+                    }),
+                )],
+                // Running the newest version: an older "ready" item is no longer true.
+                UpdateStatus::UpToDate => vec![Derived::Retract(UPDATE_KEY.to_owned())],
+                UpdateStatus::Unavailable { .. }
+                | UpdateStatus::Idle
+                | UpdateStatus::Checking
+                | UpdateStatus::Downloading { .. }
+                | UpdateStatus::Installing { .. }
+                | UpdateStatus::Failed { .. } => Vec::new(),
+            };
+        }
+        if let Event::Schedule(ScheduleEvent::Snapshot {
+            schedules, runs, ..
+        }) = event
+        {
+            return self.schedules(schedules, runs, now);
+        }
+        Vec::new()
+    }
+
+    fn schedules(
+        &mut self,
+        schedules: &[crate::schedules::ScheduleItem],
+        runs: &[crate::schedules::ScheduleRun],
+        now: Timestamp,
+    ) -> Vec<Derived> {
+        for schedule in schedules {
+            self.schedule_names
+                .insert(schedule.id.clone(), schedule.name.clone());
+        }
+        let mut derived = Vec::new();
+        let mut finished = BTreeSet::new();
+        for run in runs {
+            let Some(outcome) = run.outcome.filter(|_| run.finished_at.is_some()) else {
+                continue;
+            };
+            finished.insert(run.id.clone());
+            if !self.seeded || self.seen_runs.contains(&run.id) {
+                continue;
+            }
+            let name = self
+                .schedule_names
+                .get(&run.schedule_id)
+                .map_or("A scheduled task", String::as_str);
+            let at = run.finished_at.unwrap_or(now);
+            match outcome {
+                RunOutcome::Failed => derived.push(Derived::Post(
+                    Notification::new(
+                        format!("schedule-failed:{}", run.schedule_id),
+                        NotificationKind::Schedule,
+                        Priority::High,
+                        format!("“{name}” didn’t finish"),
+                        run.error.clone().unwrap_or_else(|| {
+                            "Open Schedules to see what happened and try again.".to_owned()
+                        }),
+                        at,
+                    )
+                    .with_action(NotificationAction::OpenSchedules),
+                )),
+                RunOutcome::Succeeded => derived.push(Derived::Post(
+                    Notification::new(
+                        format!("schedule-done:{}", run.schedule_id),
+                        NotificationKind::Schedule,
+                        Priority::Low,
+                        format!("“{name}” finished"),
+                        "Its result is in your chats.",
+                        at,
+                    )
+                    .with_action(NotificationAction::OpenSchedules),
+                )),
+                RunOutcome::Skipped => {}
+            }
+        }
+        // Only runs still in the book need remembering, which keeps this bounded.
+        self.seen_runs = finished;
+        self.seeded = true;
+        derived
+    }
+}
+
+/// "just now", "5 min ago", "3 hours ago", "yesterday", "4 days ago": how long
+/// ago an item happened, in the words the list shows.
+pub fn when(now: Timestamp, at: Timestamp) -> String {
+    let minutes = now.0.saturating_sub(at.0).max(0) / 60_000;
+    let hours = minutes / 60;
+    let days = hours / 24;
+    match (minutes, hours, days) {
+        (0, _, _) => "just now".to_owned(),
+        (minutes, 0, _) => format!("{minutes} min ago"),
+        (_, 1, 0) => "1 hour ago".to_owned(),
+        (_, hours, 0) => format!("{hours} hours ago"),
+        (_, _, 1) => "yesterday".to_owned(),
+        (_, _, days) => format!("{days} days ago"),
+    }
+}
+
+/// Whether a fresh post should also appear as the computer's own notification.
+pub fn alerts(notification: &Notification) -> bool {
+    notification.priority == Priority::High || notification.kind == NotificationKind::Update
+}
+
+fn truncate_chars(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((cut, _)) => format!("{}…", &text[..cut]),
+        None => text.to_owned(),
+    }
+}
+
+fn truncate_bytes(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_owned();
+    }
+    let mut cut = max;
+    while !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    text[..cut].to_owned()
+}
+
+#[cfg(test)]
+mod tests;

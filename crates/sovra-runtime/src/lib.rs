@@ -39,6 +39,9 @@ mod memory_semantic;
 mod microsoft;
 mod model_priority;
 mod models;
+mod notifications;
+mod updates;
+pub use updates::UpdatesConfig;
 mod quiet_deadline;
 pub use local_models::LocalModelServers;
 mod recalling;
@@ -384,6 +387,8 @@ pub fn start_with_auth(
             schedules: None,
             groups: None,
             schedule_search: None,
+            notifications: None,
+            updates: None,
         },
     )
 }
@@ -440,6 +445,10 @@ pub struct RuntimeServices {
     /// Search used when a saved research job comes due. `None` uses the same
     /// built-in client as chat, so a test can stub this without replacing chat search.
     pub schedule_search: Option<SearchClient>,
+    /// Private folder for the notification list. `None` keeps it for this run only.
+    pub notifications: Option<std::path::PathBuf>,
+    /// Looking for and installing new versions. `None` says this copy can't update itself.
+    pub updates: Option<UpdatesConfig>,
 }
 
 impl std::fmt::Debug for RuntimeServices {
@@ -551,6 +560,8 @@ async fn serve(
         schedules: schedule_store,
         groups: group_services,
         schedule_search: schedule_search_override,
+        notifications: notifications_directory,
+        updates: updates_config,
     } = services;
     let channels = connections::Channels {
         whatsapp: messaging.whatsapp,
@@ -749,9 +760,21 @@ async fn serve(
         memory_configured = memory.is_some(),
         "runtime started"
     );
-    if events.send(Event::Ready { version }).await.is_err() {
+    if events
+        .send(Event::Ready {
+            version: version.clone(),
+        })
+        .await
+        .is_err()
+    {
         return;
     }
+    // After Ready, which stays the first event the window sees, and before the
+    // runtimes whose events become notifications (updates, schedules): everything
+    // started from here emits through the inbox, which picks out what to tell.
+    let (notifications, events) =
+        notifications::NotificationsRuntime::start(notifications_directory, events, &handle);
+    let updates = updates::UpdatesRuntime::start(updates_config, &version, events.clone(), &handle);
     let voice = voice::VoiceRuntime::start(voice, events.clone(), &handle);
     let mut remembering = memory.as_ref().map(|store| {
         remembering::RememberingRuntime::start(
@@ -799,6 +822,8 @@ async fn serve(
             memory: memory.clone(),
             skills: Arc::clone(&skills.catalog),
             schedules: Some(schedules.reader()),
+            notifications: Some(notifications.reader()),
+            updates: Some(updates.reader()),
             open_chat: Arc::clone(&open_chat),
             workspaces: Some(skills.workspaces.host.clone()),
         },
@@ -1048,6 +1073,8 @@ async fn serve(
                 connections.handle(command);
             }
             Command::RemoteControl(command) => remote_control.send(command),
+            Command::Notifications(command) => notifications.send(command),
+            Command::Updates(command) => updates.send(command),
             Command::Development(command) => {
                 if let Some(worker) = &development {
                     worker.send(command);

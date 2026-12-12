@@ -169,6 +169,8 @@ pub struct ModelsView {
     pub(crate) connections: sovra_core::connections::ConnectionsState,
     pub(crate) whatsapp_form: crate::connections_view::WhatsAppForm,
     pub(crate) development: sovra_core::development::DevelopmentState,
+    /// New versions of Sovra, for Settings' "Sovra version" section.
+    pub(crate) updates: sovra_core::updates::UpdateState,
     pub(crate) remote_control: sovra_core::remote_control::RemoteState,
     pub(crate) remote_only: bool,
     pub(crate) remote_revoked_generation: Option<sovra_core::group::DeviceId>,
@@ -399,6 +401,7 @@ impl ModelsView {
             connections: sovra_core::connections::ConnectionsState::default(),
             whatsapp_form,
             development: sovra_core::development::DevelopmentState::default(),
+            updates: sovra_core::updates::UpdateState::default(),
             remote_control: sovra_core::remote_control::RemoteState::default(),
             remote_only: false,
             remote_revoked_generation: None,
