@@ -605,7 +605,6 @@ async fn a_full_table_makes_room_by_dropping_an_unpaired_phone() {
     assert_eq!(closed.iter().filter(|closed| **closed).count(), 1);
 }
 
-#[test]
 /// Regression: joining a VPN while awake left phone access off every relay until Sovra
 /// was restarted, so a phone away from home had to be forgotten and paired again.
 #[tokio::test]
