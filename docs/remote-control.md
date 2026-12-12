@@ -36,6 +36,18 @@ Wi-Fi only**) knows only `ip:port`; if something else has taken it, any free por
 is used and such a phone has to be paired again. The port is not kept across app
 restarts.
 
+A change of network while awake can do the same without a sleep. On macOS, joining
+or leaving a VPN left every endpoint off its relay for good: Iroh kept asking the
+old network's name servers, its fallback to public ones was blocked by the VPN, and
+nothing failed loudly. So the desktop also watches whether any endpoint is connected
+to its relay (`RemoteEndpoint::online`). After 45 s with none, it closes the
+endpoints and opens new ones in the same way, which read the network as it is now.
+It does not do this while a phone is connected (that phone is working, perhaps on
+the same network with no Internet) or while a pairing code is showing (a restart
+would drop it). With no Internet at all a restart cannot help, so the wait doubles
+each time, up to 10 minutes, and returns to 45 s once a relay connects. Endpoints
+that are reachable on the same network only are not watched.
+
 Phone control uses its own device key, endpoints, and authorization. It does not
 grant access through group membership or Development MCP. The ALPN is
 `sovra/remote-control/1`. `SOVRA_REMOTE_REACH=local` disables Internet discovery

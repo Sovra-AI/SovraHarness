@@ -14,6 +14,8 @@ struct Endpoint {
     sender: Sender<Box<dyn RemoteHandshake>>,
     closed: AtomicBool,
     addrs: Vec<String>,
+    /// What `online` answers; `None` until a test says otherwise.
+    online: std::sync::Mutex<Option<bool>>,
 }
 
 #[derive(Debug)]
@@ -64,6 +66,9 @@ impl Phone {
 
 #[async_trait::async_trait]
 impl RemoteEndpoint for Endpoint {
+    fn online(&self) -> Option<bool> {
+        *self.online.lock().unwrap()
+    }
     fn address(&self) -> PeerAddress {
         PeerAddress {
             device: DeviceId([7; 32]),
@@ -161,6 +166,7 @@ impl Fixture {
                         sender,
                         closed: AtomicBool::new(false),
                         addrs,
+                        online: std::sync::Mutex::new(None),
                     });
                     output
                         .send(endpoint.clone())
@@ -590,6 +596,81 @@ async fn waking_from_sleep_reopens_phone_access_and_keeps_phones_paired() {
     let (now, wall) = actor.last_tick;
     actor.restart_after_sleep(now + second, wall + night).await;
     assert_eq!(actor.state.generation, None, "Stop holds through sleep");
+    assert!(endpoints.try_recv().is_err());
+}
+
+/// Regression: joining a VPN while awake left phone access off every relay until Sovra
+/// was restarted, so a phone away from home had to be forgotten and paired again.
+#[tokio::test]
+async fn phone_access_cut_off_from_every_relay_is_opened_afresh() {
+    let fixture = Fixture::new();
+    let (config, endpoints) = fixture.config();
+    let (events, _published) = async_channel::unbounded();
+    let mut actor = Actor::new(Some(config), events, RemoteData::none()).await;
+    actor.policy = RemoteAccess::restore(
+        vec![sovra_core::remote_control::PairedPhone {
+            device: DeviceId([1; 32]),
+            name: "My phone".into(),
+        }],
+        false,
+    )
+    .unwrap();
+    actor.command(RemoteCommand::Start).await;
+    let first = endpoints.recv().await.unwrap();
+    let generation = actor.state.generation;
+    let start = Instant::now();
+    let just_under = FIRST_CUT_OFF_RESTART - Duration::from_secs(1);
+
+    // Reachable on this network only: nothing to watch, however long it lasts.
+    actor.restart_when_cut_off(start).await;
+    actor.restart_when_cut_off(start + Duration::from_hours(1)).await;
+    assert!(!first.closed.load(Ordering::SeqCst));
+
+    // A relay blip that heals by itself is left alone.
+    *first.online.lock().unwrap() = Some(false);
+    actor.restart_when_cut_off(start).await;
+    actor.restart_when_cut_off(start + just_under).await;
+    *first.online.lock().unwrap() = Some(true);
+    actor.restart_when_cut_off(start + FIRST_CUT_OFF_RESTART).await;
+    assert!(!first.closed.load(Ordering::SeqCst), "back by itself");
+
+    // Cut off for good: opened afresh, the phone still paired.
+    *first.online.lock().unwrap() = Some(false);
+    let lost = start + Duration::from_mins(5);
+    actor.restart_when_cut_off(lost).await;
+    actor.restart_when_cut_off(lost + just_under).await;
+    assert!(!first.closed.load(Ordering::SeqCst), "not yet");
+    actor.restart_when_cut_off(lost + FIRST_CUT_OFF_RESTART).await;
+    assert!(first.closed.load(Ordering::SeqCst));
+    let second = endpoints.try_recv().expect("a fresh endpoint is opened");
+    assert!(actor.state.generation.is_some());
+    assert_ne!(actor.state.generation, generation);
+    assert_eq!(actor.policy.phones().len(), 1);
+
+    // No Internet at all: the next restart waits twice as long.
+    *second.online.lock().unwrap() = Some(false);
+    let again = lost + Duration::from_mins(5);
+    actor.restart_when_cut_off(again).await;
+    actor.restart_when_cut_off(again + FIRST_CUT_OFF_RESTART).await;
+    assert!(!second.closed.load(Ordering::SeqCst), "the wait has grown");
+    actor.restart_when_cut_off(again + FIRST_CUT_OFF_RESTART * 2).await;
+    assert!(second.closed.load(Ordering::SeqCst));
+    let third = endpoints.try_recv().expect("opened afresh again");
+
+    // A pairing code on screen is never dropped by this.
+    *third.online.lock().unwrap() = Some(false);
+    actor.command(RemoteCommand::PairAnother).await;
+    assert!(actor.state.invitation.is_some());
+    let pairing = again + Duration::from_hours(1);
+    actor.restart_when_cut_off(pairing).await;
+    actor.restart_when_cut_off(pairing + MAX_CUT_OFF_RESTART).await;
+    assert!(!third.closed.load(Ordering::SeqCst));
+    assert!(actor.state.invitation.is_some());
+
+    // Stop holds: nothing is opened for a stopped computer.
+    actor.command(RemoteCommand::Stop).await;
+    actor.restart_when_cut_off(pairing + Duration::from_hours(2)).await;
+    assert_eq!(actor.state.generation, None);
     assert!(endpoints.try_recv().is_err());
 }
 
