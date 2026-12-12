@@ -105,11 +105,8 @@ Invite your family or team with a link. Tell them once. Everyone's Sovra knows.
 
 One click teaches Sovra something new. Its code stays in a sealed box, and Sovra asks first.
 
-**Markets and practice trading** automatically installs its data helpers with one
-permissions review. Open it from **Skills** on your computer or paired iOS and Android phones.
-
-Currency charts, Yahoo stock imports, notes and practice trades share your saved
-work. Find offline examples in **Plugins** or `/workspaces`.
+Install **Markets and practice trading** from **Plugins**; helpers install automatically.
+**Skills** opens its sandbox on desktop or paired iOS/Android phones, sharing saved work.
 
 <p align="center">
   <img src="docs/assets/readme/app-plugins.png" alt="Sovra's Plugins page listing plugins made by Sovra, starting with Raspberry Pi and BeagleBone" width="100%">
@@ -117,7 +114,7 @@ work. Find offline examples in **Plugins** or `/workspaces`.
 
 Made by Sovra: [Raspberry Pi](https://github.com/Sovra-AI/sovra-raspberry-pi) · [BeagleBone](https://github.com/Sovra-AI/sovra-beaglebone) · [Small boards](https://github.com/Sovra-AI/sovra-microcontrollers) · [Computer pool](https://github.com/Sovra-AI/sovra-compute-pool) · [Voice](docs/voice.md) · [Supabase](https://github.com/Sovra-AI/sovra-supabase)
 
-[Workspaces →](docs/plugin-workspaces.md) · [How plugins work →](docs/plugins.md) · [Make your own →](https://github.com/Sovra-AI/sovra-plugin-template)
+[Plugin sandboxes →](docs/plugin-workspaces.md) · [How plugins work →](docs/plugins.md) · [Make your own →](https://github.com/Sovra-AI/sovra-plugin-template)
 
 <p align="center">
   <img src="docs/assets/readme/icon-train.svg" alt="Train your own AI" width="48">
