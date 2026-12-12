@@ -1,5 +1,5 @@
-//! Documentation guardrails: required architecture diagrams and relative links
-//! across repository Markdown, including nested guides and contribution files.
+//! Documentation guardrails: required architecture diagrams, relative links and
+//! the README sales-page shape across repository Markdown.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,6 +28,35 @@ const README_MERMAID_NEEDLES: &[&str] = &[
     "RunPrompt",
 ];
 
+/// Visible words on the open README, outside the collapsed developer disclosure.
+const SALES_WORD_CAP: usize = 520;
+/// One caption, paragraph or list item on that open page.
+const SALES_PROSE_CAP: usize = 32;
+/// One cell in a visible comparison or feature table.
+const SALES_CELL_CAP: usize = 12;
+
+/// Screenshots, icons, headlines, download buttons and installer names the
+/// sales page keeps. Presence is checked in the README source.
+const SALES_ASSETS: &[&str] = &[
+    "docs/assets/readme/app-chat.png",
+    "docs/assets/readme/app-groups.png",
+    "docs/assets/readme/app-plugins.png",
+    "docs/assets/readme/app-training.png",
+    "docs/assets/readme/app-skills.png",
+    "docs/assets/readme/icon-yours.svg",
+    "docs/assets/readme/icon-share.svg",
+    "docs/assets/readme/icon-plugins.svg",
+    "docs/assets/readme/icon-train.svg",
+    "docs/assets/readme/headline-dark.svg",
+    "docs/assets/readme/headline-light.svg",
+    "docs/assets/readme/download-macos.svg",
+    "docs/assets/readme/download-windows.svg",
+    "docs/assets/readme/download-linux.svg",
+    "SovraHarness-osx-Setup.pkg",
+    "SovraHarness-win-Setup.exe",
+    "SovraHarness.AppImage",
+];
+
 /// Folders whose Markdown is read, all the way down, besides the checkout's own
 /// top level. `packaging`, `examples` and `skills` hold READMEs and shipped skills
 /// that point into `docs/`; the plugin template is mirrored to a public repository.
@@ -52,6 +81,7 @@ pub(crate) fn check(root: &Path) -> anyhow::Result<()> {
             errors.push(error.to_string());
         }
     }
+    let mut sales_note = String::new();
     match read(root.join("README.md")) {
         Ok(source) => {
             if let Err(error) = require_readme_mermaid_needles(&source) {
@@ -59,6 +89,17 @@ pub(crate) fn check(root: &Path) -> anyhow::Result<()> {
             }
             if let Err(error) = require_readme_logo(root, &source) {
                 errors.push(error.to_string());
+            }
+            match require_readme_sales_shape(&source) {
+                Ok(shape) => {
+                    sales_note = format!(
+                        "; README sales page {} words, longest prose {}, longest cell {}",
+                        shape.total_words(),
+                        shape.max_prose(),
+                        shape.max_cell()
+                    );
+                }
+                Err(error) => errors.push(error.to_string()),
             }
         }
         Err(error) => errors.push(error.to_string()),
@@ -82,7 +123,7 @@ pub(crate) fn check(root: &Path) -> anyhow::Result<()> {
     }
     let doc_count = documents.len();
     println!(
-        "check-docs: required architecture diagrams present; {doc_count} repository Markdown files have resolving relative links; README logo {README_LOGO} has an accessible name"
+        "check-docs: required architecture diagrams present; {doc_count} repository Markdown files have resolving relative links; README logo {README_LOGO} has an accessible name{sales_note}"
     );
     Ok(())
 }
@@ -205,6 +246,442 @@ fn mermaid_blocks(source: &str) -> Vec<String> {
         }
     }
     blocks
+}
+
+struct SalesBlock {
+    kind: &'static str,
+    words: usize,
+    text: String,
+}
+
+struct SalesShape {
+    blocks: Vec<SalesBlock>,
+}
+
+impl SalesShape {
+    fn total_words(&self) -> usize {
+        self.blocks.iter().map(|block| block.words).sum()
+    }
+
+    fn max_prose(&self) -> usize {
+        self.max_kind(&["paragraph", "list-item"])
+    }
+
+    fn max_cell(&self) -> usize {
+        self.max_kind(&["table-cell"])
+    }
+
+    fn max_kind(&self, kinds: &[&str]) -> usize {
+        self.blocks
+            .iter()
+            .filter(|block| kinds.contains(&block.kind))
+            .map(|block| block.words)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Same numbers the sales-page log records, from this one definition.
+    #[cfg(test)]
+    fn report(&self) -> String {
+        let mut lines = vec![
+            format!("total_words={}", self.total_words()),
+            format!("max_paragraph_or_list={}", self.max_prose()),
+            format!("max_table_cell={}", self.max_cell()),
+        ];
+        for asset in SALES_ASSETS {
+            lines.push((*asset).to_string());
+        }
+        lines.push(README_LOGO.to_string());
+        for block in &self.blocks {
+            lines.push(format!("{} {} | {}", block.kind, block.words, block.text));
+        }
+        lines.join("\n")
+    }
+}
+
+fn require_readme_sales_shape(source: &str) -> anyhow::Result<SalesShape> {
+    let mut errors = Vec::new();
+    if let Err(error) = require_img_alts(source) {
+        errors.push(error.to_string());
+    }
+    errors.extend(missing_sales_assets(source));
+    if let Err(error) = require_developer_details(source) {
+        errors.push(error.to_string());
+    }
+    let shape = sales_shape(source);
+    if shape.total_words() > SALES_WORD_CAP {
+        errors.push(format!(
+            "README.md visible sales page has {} words (max {SALES_WORD_CAP})",
+            shape.total_words()
+        ));
+    }
+    for block in &shape.blocks {
+        let cap = match block.kind {
+            "paragraph" | "list-item" => Some(SALES_PROSE_CAP),
+            "table-cell" => Some(SALES_CELL_CAP),
+            _ => None,
+        };
+        if let Some(cap) = cap
+            && block.words > cap
+        {
+            errors.push(format!(
+                "README.md visible {} has {} words (max {cap}): {}",
+                block.kind, block.words, block.text
+            ));
+        }
+    }
+    if !errors.is_empty() {
+        bail!("{}", errors.join("\n"));
+    }
+    Ok(shape)
+}
+
+fn require_img_alts(source: &str) -> anyhow::Result<()> {
+    let mut rest = source;
+    while let Some(start) = rest.find("<img") {
+        let tag_at = &rest[start..];
+        let end = tag_at.find('>').map_or(tag_at.len(), |index| index + 1);
+        let alt = html_attr(&tag_at[..end], "alt").unwrap_or_default();
+        if alt.trim().is_empty() {
+            bail!("README.md image <img> needs a non-empty accessible name (alt)");
+        }
+        rest = &rest[start + end..];
+    }
+    Ok(())
+}
+
+fn missing_sales_assets(source: &str) -> Vec<String> {
+    SALES_ASSETS
+        .iter()
+        .filter(|asset| !source.contains(*asset))
+        .map(|asset| format!("README.md sales page is missing `{asset}`"))
+        .collect()
+}
+
+fn require_developer_details(source: &str) -> anyhow::Result<()> {
+    let mut rest = source;
+    while let Some(span) = next_element_at(rest, "details") {
+        let inner = &rest[span.inner_start..span.inner_end];
+        let setup = inner.find("cargo xtask setup");
+        let dev = inner.find("cargo xtask dev");
+        if let (Some(setup_at), Some(dev_at)) = (setup, dev)
+            && setup_at < dev_at
+            && inner.contains("```mermaid")
+        {
+            return Ok(());
+        }
+        rest = &rest[span.after..];
+    }
+    bail!(
+        "README.md needs a collapsed <details> with `cargo xtask setup` before `cargo xtask dev` and a mermaid diagram"
+    )
+}
+
+fn sales_shape(source: &str) -> SalesShape {
+    let without_details = strip_details_bodies(source);
+    let visible = strip_fences(&without_details);
+    SalesShape {
+        blocks: sales_blocks(&visible),
+    }
+}
+
+/// The disclosure body is hidden while collapsed. Its summary stays visible.
+fn strip_details_bodies(source: &str) -> String {
+    let mut out = String::new();
+    let mut rest = source;
+    while let Some(span) = next_element_at(rest, "details") {
+        out.push_str(&rest[..span.start]);
+        let inner = &rest[span.inner_start..span.inner_end];
+        if let Some(summary) = element_inner(inner, "summary") {
+            out.push_str(summary);
+            out.push('\n');
+        }
+        rest = &rest[span.after..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn strip_fences(source: &str) -> String {
+    let mut out = String::new();
+    let mut in_fence = false;
+    for line in source.lines() {
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+            out.push('\n');
+            continue;
+        }
+        if !in_fence {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
+#[derive(Clone, Copy)]
+struct ElementSpan {
+    start: usize,
+    inner_start: usize,
+    inner_end: usize,
+    after: usize,
+}
+
+fn element_inner<'a>(source: &'a str, name: &str) -> Option<&'a str> {
+    let span = next_element_at(source, name)?;
+    Some(&source[span.inner_start..span.inner_end])
+}
+
+fn next_element_at(source: &str, name: &str) -> Option<ElementSpan> {
+    let start = find_open_tag(source, name)?;
+    let after_name = start + 1 + name.len();
+    let open_rel = source[after_name..].find('>')?;
+    let inner_start = after_name + open_rel + 1;
+    let close = format!("</{name}>");
+    let close_rel = source[inner_start..].find(&close)?;
+    let inner_end = inner_start + close_rel;
+    Some(ElementSpan {
+        start,
+        inner_start,
+        inner_end,
+        after: inner_end + close.len(),
+    })
+}
+
+fn find_open_tag(source: &str, name: &str) -> Option<usize> {
+    let needle = format!("<{name}");
+    let mut offset = 0;
+    while let Some(found) = source[offset..].find(&needle) {
+        let absolute = offset + found;
+        let after = absolute + needle.len();
+        let boundary_ok = source[after..]
+            .chars()
+            .next()
+            .is_none_or(|character| !character.is_ascii_alphanumeric());
+        if boundary_ok {
+            return Some(absolute);
+        }
+        offset = after;
+    }
+    None
+}
+
+fn sales_blocks(visible: &str) -> Vec<SalesBlock> {
+    let mut blocks = Vec::new();
+    let mut loose = String::new();
+    let mut rest = visible;
+    while let Some((name, span)) = earliest_element(rest) {
+        loose.push_str(&rest[..span.start]);
+        flush_loose(&mut loose, &mut blocks);
+        let kind = if name == "p" {
+            "paragraph"
+        } else {
+            "table-cell"
+        };
+        let inner = rest[span.inner_start..span.inner_end].to_string();
+        push_block(&mut blocks, kind, &inner);
+        rest = &rest[span.after..];
+    }
+    loose.push_str(rest);
+    flush_loose(&mut loose, &mut blocks);
+    blocks
+}
+
+fn earliest_element(source: &str) -> Option<(&'static str, ElementSpan)> {
+    let mut best: Option<(&str, ElementSpan)> = None;
+    for name in ["td", "th", "p"] {
+        if let Some(span) = next_element_at(source, name) {
+            let closer = best
+                .as_ref()
+                .is_none_or(|(_, current)| span.start < current.start);
+            if closer {
+                best = Some((name, span));
+            }
+        }
+    }
+    best
+}
+
+fn flush_loose(loose: &mut String, blocks: &mut Vec<SalesBlock>) {
+    if loose.is_empty() {
+        return;
+    }
+    blocks.extend(loose_blocks(loose));
+    loose.clear();
+}
+
+fn loose_blocks(source: &str) -> Vec<SalesBlock> {
+    let mut blocks = Vec::new();
+    let mut paragraph = Vec::new();
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            flush_paragraph(&mut paragraph, &mut blocks);
+            continue;
+        }
+        if let Some(text) = heading_text(trimmed) {
+            flush_paragraph(&mut paragraph, &mut blocks);
+            push_block(&mut blocks, "heading", text);
+            continue;
+        }
+        if let Some(cells) = markdown_cells(trimmed) {
+            flush_paragraph(&mut paragraph, &mut blocks);
+            for cell in cells {
+                push_block(&mut blocks, "table-cell", &cell);
+            }
+            continue;
+        }
+        if let Some(item) = list_marker_body(trimmed) {
+            flush_paragraph(&mut paragraph, &mut blocks);
+            push_block(&mut blocks, "list-item", &item);
+            continue;
+        }
+        paragraph.push(trimmed.to_string());
+    }
+    flush_paragraph(&mut paragraph, &mut blocks);
+    blocks
+}
+
+fn flush_paragraph(paragraph: &mut Vec<String>, blocks: &mut Vec<SalesBlock>) {
+    if paragraph.is_empty() {
+        return;
+    }
+    let text = paragraph.join(" ");
+    paragraph.clear();
+    push_block(blocks, "paragraph", &text);
+}
+
+fn heading_text(line: &str) -> Option<&str> {
+    let hashes = line
+        .chars()
+        .take_while(|character| *character == '#')
+        .count();
+    if !(1..=6).contains(&hashes) {
+        return None;
+    }
+    line.get(hashes..)?.strip_prefix(' ').map(str::trim)
+}
+
+fn markdown_cells(line: &str) -> Option<Vec<String>> {
+    let trimmed = line.trim();
+    if !trimmed.starts_with('|') {
+        return None;
+    }
+    let cells: Vec<String> = trimmed
+        .trim_matches('|')
+        .split('|')
+        .map(|cell| cell.trim().to_string())
+        .collect();
+    if cells.iter().all(|cell| is_separator_cell(cell)) {
+        return Some(Vec::new());
+    }
+    Some(cells)
+}
+
+fn is_separator_cell(cell: &str) -> bool {
+    !cell.is_empty()
+        && cell
+            .chars()
+            .all(|character| matches!(character, '-' | ':' | ' '))
+}
+
+fn list_marker_body(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if let Some(body) = trimmed
+        .strip_prefix("- ")
+        .or_else(|| trimmed.strip_prefix("* "))
+        .or_else(|| trimmed.strip_prefix("+ "))
+    {
+        return Some(body.to_string());
+    }
+    let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
+    if digits == 0 {
+        return None;
+    }
+    trimmed[digits..]
+        .strip_prefix(". ")
+        .or_else(|| trimmed[digits..].strip_prefix(") "))
+        .map(ToString::to_string)
+}
+
+fn push_block(blocks: &mut Vec<SalesBlock>, kind: &'static str, raw: &str) {
+    let words = rendered_words(raw);
+    if words.is_empty() {
+        return;
+    }
+    blocks.push(SalesBlock {
+        kind,
+        words: words.len(),
+        text: words.join(" "),
+    });
+}
+
+/// Link text counts. Image alt text, tags, fences and decorative marks do not.
+fn rendered_words(raw: &str) -> Vec<String> {
+    let linked = markdown_links_to_text(raw);
+    let text = strip_html_tags(&linked);
+    let decoded = decode_basic_entities(&text).replace(['`', '*'], "");
+    decoded
+        .split_whitespace()
+        .filter(|token| token.chars().any(char::is_alphanumeric))
+        .map(ToString::to_string)
+        .collect()
+}
+
+fn markdown_links_to_text(input: &str) -> String {
+    let mut out = String::new();
+    let mut rest = input;
+    while let Some(start) = rest.find('[') {
+        let after = &rest[start + 1..];
+        if let Some(rel_bracket) = after.find("](") {
+            let text = &after[..rel_bracket];
+            let after_url = &after[rel_bracket + 2..];
+            if !text.contains('\n')
+                && let Some(rel_paren) = after_url.find(')')
+            {
+                let image = start > 0 && rest.as_bytes()[start - 1] == b'!';
+                let prefix_end = if image { start - 1 } else { start };
+                out.push_str(&rest[..prefix_end]);
+                if !image {
+                    out.push_str(text);
+                }
+                rest = &after_url[rel_paren + 1..];
+                continue;
+            }
+        }
+        out.push_str(&rest[..=start]);
+        rest = &rest[start + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn strip_html_tags(input: &str) -> String {
+    let mut out = String::new();
+    let mut chars = input.chars();
+    while let Some(character) = chars.next() {
+        if character == '<' {
+            for next in chars.by_ref() {
+                if next == '>' {
+                    break;
+                }
+            }
+            out.push(' ');
+            continue;
+        }
+        out.push(character);
+    }
+    out
+}
+
+fn decode_basic_entities(input: &str) -> String {
+    input
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&#39;", "'")
+        .replace("&quot;", "\"")
 }
 
 fn check_links(root: &Path, file: &Path) -> anyhow::Result<()> {
@@ -365,9 +842,7 @@ mod tests {
         let mermaid = "```mermaid\nflowchart TB\n  app[\"sovra-app\"] --> ui[\"sovra-ui\"]\n  ui --> runtime[\"sovra-runtime\"]\n  runtime --> core[\"sovra-core\"]\n  ui -->|Command RunPrompt| runtime\n  runtime -->|Event| ui\n```\n";
         fs::write(
             root.join("README.md"),
-            format!(
-                "<img src=\"crates/sovra-ui/assets/branding/sovra-logo.svg\" alt=\"Sovra logo\">\n\n# App\n\n{mermaid}\nSee [architecture](docs/architecture.md).\n"
-            ),
+            passing_sales_readme("See [architecture](docs/architecture.md).\n", mermaid),
         )
         .unwrap();
         fs::write(
@@ -567,5 +1042,233 @@ mod tests {
             fs::write(root.join(generated).join("README.md"), "[gone](gone.md)\n").unwrap();
         }
         check(&root).expect("other people's Markdown in build output is not ours to check");
+    }
+
+    fn passing_sales_readme(extra: &str, mermaid: &str) -> String {
+        use std::fmt::Write as _;
+        let mut images = String::new();
+        for asset in SALES_ASSETS {
+            // Installer names are bare filenames. Picture paths contain a slash.
+            if !asset.contains('/') {
+                continue;
+            }
+            writeln!(images, "<img src=\"{asset}\" alt=\"{asset}\">").unwrap();
+        }
+        format!(
+            "<img src=\"{README_LOGO}\" alt=\"Sovra logo\">\n\n{images}\n\
+             <a href=\"https://example.com/SovraHarness-osx-Setup.pkg\">mac</a>\n\
+             <a href=\"https://example.com/SovraHarness-win-Setup.exe\">windows</a>\n\
+             <a href=\"https://example.com/SovraHarness.AppImage\">linux</a>\n\n\
+             {extra}\n\
+             <details>\n<summary>For developers</summary>\n\n\
+             cargo xtask setup\n\ncargo xtask dev\n\n{mermaid}</details>\n"
+        )
+    }
+
+    fn words(count: usize) -> String {
+        (1..=count)
+            .map(|index| format!("w{index}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn minimal_mermaid() -> &'static str {
+        "```mermaid\nflowchart TB\n  app[\"sovra-app\"] --> ui[\"sovra-ui\"]\n  ui --> runtime[\"sovra-runtime\"]\n  runtime --> core[\"sovra-core\"]\n  ui -->|Command RunPrompt| runtime\n  runtime -->|Event| ui\n```\n"
+    }
+
+    #[test]
+    fn shipped_readme_sales_page_meets_the_word_caps() {
+        let source =
+            fs::read_to_string(workspace_root().join("README.md")).expect("shipped README");
+        let shape = require_readme_sales_shape(&source).expect("sales shape");
+        assert!(
+            shape.total_words() <= SALES_WORD_CAP,
+            "visible words {}",
+            shape.total_words()
+        );
+        assert!(
+            shape.max_prose() <= SALES_PROSE_CAP,
+            "longest prose {}",
+            shape.max_prose()
+        );
+        assert!(
+            shape.max_cell() <= SALES_CELL_CAP,
+            "longest cell {}",
+            shape.max_cell()
+        );
+        let report = shape.report();
+        assert!(
+            report.contains("docs/assets/readme/app-chat.png"),
+            "{report}"
+        );
+        assert!(report.contains("SovraHarness-osx-Setup.pkg"), "{report}");
+        assert!(report.contains(README_LOGO), "{report}");
+        eprintln!("{report}");
+    }
+
+    #[test]
+    fn sales_page_over_the_prose_cap_fails_check() {
+        let root = scratch();
+        write_minimal_graphs(&root);
+        fs::write(
+            root.join("README.md"),
+            passing_sales_readme(&format!("<p>{}</p>\n", words(33)), minimal_mermaid()),
+        )
+        .unwrap();
+        let error = check(&root).expect_err("a 33-word paragraph must fail");
+        assert!(
+            error.to_string().contains("33 words") && error.to_string().contains("max 32"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn sales_page_over_the_list_cap_fails_check() {
+        let root = scratch();
+        write_minimal_graphs(&root);
+        fs::write(
+            root.join("README.md"),
+            passing_sales_readme(&format!("- {}\n", words(33)), minimal_mermaid()),
+        )
+        .unwrap();
+        let error = check(&root).expect_err("a 33-word list item must fail");
+        assert!(error.to_string().contains("list-item"), "{error:#}");
+    }
+
+    #[test]
+    fn sales_page_over_the_cell_cap_fails_check() {
+        let root = scratch();
+        write_minimal_graphs(&root);
+        fs::write(
+            root.join("README.md"),
+            passing_sales_readme(
+                &format!("<table><tr><td>{}</td></tr></table>\n", words(13)),
+                minimal_mermaid(),
+            ),
+        )
+        .unwrap();
+        let error = check(&root).expect_err("a 13-word cell must fail");
+        assert!(
+            error.to_string().contains("table-cell") && error.to_string().contains("max 12"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn sales_page_over_the_total_cap_fails_check() {
+        let root = scratch();
+        write_minimal_graphs(&root);
+        let chunk = format!("<p>{}</p>\n", words(32));
+        fs::write(
+            root.join("README.md"),
+            passing_sales_readme(&chunk.repeat(20), minimal_mermaid()),
+        )
+        .unwrap();
+        let error = check(&root).expect_err("more than 520 visible words must fail");
+        assert!(error.to_string().contains("max 520"), "{error:#}");
+    }
+
+    #[test]
+    fn sales_page_missing_screenshot_or_installer_fails_check() {
+        let root = scratch();
+        write_minimal_graphs(&root);
+        let readme = passing_sales_readme("", minimal_mermaid()).replace(
+            "docs/assets/readme/app-groups.png",
+            "docs/assets/readme/app-missing.png",
+        );
+        fs::write(root.join("README.md"), &readme).unwrap();
+        let error = check(&root).expect_err("a missing screenshot must fail");
+        assert!(error.to_string().contains("app-groups.png"), "{error:#}");
+        let readme = passing_sales_readme("", minimal_mermaid()).replace(
+            "SovraHarness-osx-Setup.pkg",
+            "SovraHarness-osx-Setup.missing",
+        );
+        fs::write(root.join("README.md"), readme).unwrap();
+        let error = check(&root).expect_err("a missing installer must fail");
+        assert!(
+            error.to_string().contains("SovraHarness-osx-Setup.pkg"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn sales_page_empty_image_alt_fails_check() {
+        let root = scratch();
+        write_minimal_graphs(&root);
+        let readme = passing_sales_readme(
+            "<img src=\"docs/assets/readme/app-chat.png\" alt=\"\">\n",
+            minimal_mermaid(),
+        );
+        fs::write(root.join("README.md"), readme).unwrap();
+        let error = check(&root).expect_err("an empty image alt must fail");
+        assert!(error.to_string().contains("accessible name"), "{error:#}");
+    }
+
+    #[test]
+    fn developer_details_body_does_not_count_toward_the_sales_caps() {
+        let essay = words(40);
+        let readme = passing_sales_readme(
+            &format!("<details><summary>Notes</summary><p>{essay}</p></details>\n"),
+            minimal_mermaid(),
+        );
+        let shape = sales_shape(&readme);
+        assert!(
+            shape.max_prose() <= SALES_PROSE_CAP,
+            "details body was counted: {}",
+            shape.report()
+        );
+        assert!(
+            !shape.report().contains("w40"),
+            "details body leaked into the sales page:\n{}",
+            shape.report()
+        );
+        check_shape_accepts_short_page(&readme);
+    }
+
+    fn check_shape_accepts_short_page(readme: &str) {
+        require_readme_sales_shape(readme).expect("short page");
+    }
+
+    #[test]
+    fn image_alt_is_not_counted_and_link_text_is() {
+        let alt = words(40);
+        let readme = passing_sales_readme(
+            &format!(
+                "<p><img src=\"docs/assets/readme/app-chat.png\" alt=\"{alt}\">Hello</p>\n\
+                 <p>[two words](https://example.com/alpha/beta/gamma)</p>\n"
+            ),
+            minimal_mermaid(),
+        );
+        let shape = sales_shape(&readme);
+        let report = shape.report();
+        assert!(report.contains("paragraph 1 | Hello"), "{report}");
+        assert!(report.contains("paragraph 2 | two words"), "{report}");
+        assert!(!report.contains("w40"), "{report}");
+        assert!(!report.contains("example.com"), "{report}");
+    }
+
+    #[test]
+    fn picture_element_is_not_parsed_as_a_paragraph_tag() {
+        let readme = passing_sales_readme(
+            "<p><picture><source srcset=\"docs/assets/readme/headline-dark.svg\"><img src=\"docs/assets/readme/headline-light.svg\" alt=\"Headline\"></picture></p>\n<p>Hello there friend</p>\n",
+            minimal_mermaid(),
+        );
+        let shape = sales_shape(&readme);
+        assert!(
+            shape
+                .blocks
+                .iter()
+                .any(|block| block.text == "Hello there friend"),
+            "{}",
+            shape.report()
+        );
+        assert!(
+            shape
+                .blocks
+                .iter()
+                .all(|block| block.words <= SALES_PROSE_CAP),
+            "{}",
+            shape.report()
+        );
     }
 }
