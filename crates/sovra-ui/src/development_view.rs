@@ -48,6 +48,24 @@ fn target_id(element: &ElementSnapshot, generation: &str) -> String {
     format!("{generation}:{:?}", element.path())
 }
 
+/// Observation keeps the full layout box even when an ancestor clips it. Never
+/// click the hidden centre of a partially visible button: another control may
+/// occupy that position outside its scrolling pane.
+fn observed_bounds(
+    element: &ElementSnapshot,
+    elements: &[ElementSnapshot],
+    viewport: gpui_kit::Bounds<gpui_kit::Pixels>,
+) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+    elements
+        .iter()
+        .filter(|parent| {
+            parent.path().len() < element.path().len() && element.path().starts_with(parent.path())
+        })
+        .fold(element.bounds().intersect(&viewport), |bounds, parent| {
+            bounds.intersect(&parent.bounds())
+        })
+}
+
 fn target(window: &Window, id: &str, generation: &str) -> Result<ElementSnapshot, String> {
     let mut matches = window
         .elements()
@@ -194,7 +212,15 @@ pub(crate) fn execute(
         }
         UiRequest::Click { target: id } => {
             let element = target(window, &id, generation)?;
-            let position = element.bounds().intersect(&viewport).center();
+            let bounds = observed_bounds(&element, &window.elements(), viewport);
+            if bounds.size.width <= gpui_kit::Pixels::default()
+                || bounds.size.height <= gpui_kit::Pixels::default()
+            {
+                return Err(
+                    "Target is clipped by its pane; scroll it into view and inspect again.".into(),
+                );
+            }
+            let position = bounds.center();
             window.pointer_move(position, None, cx);
             window.pointer_down(position, MouseButton::Left, cx);
             window.pointer_up(position, MouseButton::Left, cx);
@@ -231,7 +257,16 @@ pub(crate) fn execute(
         }
         UiRequest::Scroll { target: id, lines } => {
             let element = target(window, &id, generation)?;
-            let position = element.bounds().intersect(&viewport).center();
+            let bounds = observed_bounds(&element, &window.elements(), viewport);
+            if bounds.size.width <= gpui_kit::Pixels::default()
+                || bounds.size.height <= gpui_kit::Pixels::default()
+            {
+                return Err(
+                    "Target is clipped by its pane; inspect its visible scrolling container."
+                        .into(),
+                );
+            }
+            let position = bounds.center();
             window.dispatch_event(
                 ScrollEvent {
                     position,

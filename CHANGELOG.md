@@ -30,6 +30,12 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ### Fixed
 
+- Allow an explicitly requested GitHub CI run to execute the complete xtask gate,
+  retaining the separate Linux tests for multicast unavailable on hosted macOS.
+
+- Development and phone UI input stays inside a control's observed parent panes,
+  so enlarged navigation cannot click a different control beneath a clipped button.
+
 - **Your phone can reconnect after the computer has been asleep.** When the computer
   wakes, Sovra now restarts phone access by itself. Your phone stays paired, so you
   should no longer need to forget it and pair it again.
