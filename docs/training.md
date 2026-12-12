@@ -60,7 +60,7 @@ training until you turn it on.
 | Where | The switch |
 | --- | --- |
 | **Knowledge → Files** | On each folder's card. The folder's current files are used, not older versions or removed files. |
-| **Saved work** | On an open piece of written work: documents, checklists, tables, code and notes. Pictures, web pages, diagrams, data and projects do not have it. A marked piece shows **OK to train on** on its card. |
+| **Saved work** | On an open piece of written work: documents, checklists, tables, code and notes. Pictures, web pages, diagrams, data and website projects do not have it. A marked piece shows **OK to train on** on its card. |
 | **Knowledge → About you** | One switch for all your current saved details. Stopped or replaced details are never used. |
 
 Then, under **What should it learn?**, choose **Use what I marked**. The page
@@ -184,8 +184,9 @@ to **Your models** marked as coming from that person and computer.
 - Receiving does not depend on **Help the group train**. Every current member
   of the group receives finished models.
 - A computer that was switched off gets the model later. Each computer asks the
-  others for new models when Sovra starts, when the Training page opens, and
-  about every 30 seconds for computers it has heard from recently.
+  others for new models when Sovra starts, when the Training page opens, about
+  every 30 seconds for computers it has heard from recently, and about every
+  two minutes for the rest.
 - The owner's **Your models** shows **On N of M computers in your group**,
   names the computers it has still to arrive on, and remembers this across
   restarts.
@@ -213,8 +214,8 @@ stat tiles and a sample.
 | **Round** x of y | One round reads a handful of short stretches from different places in the text and folds what was learned into the model. The preset decides how many rounds there are. |
 | **Speed** | Letters a second: how many next-letter guesses this computer learns from each second. |
 | **Time left** | Worked out from the measured speed, and rounded. It says **Measuring…** until a speed is known. Before you start, each preset shows a rough guess for this computer. |
-| **Loss** | How surprised the model is by the text it is learning from. Lower is better. An untrained model starts near 5.5, which is a blind guess among all 256 possible bytes. The page also says it in words, for example "Narrowed each next letter down to about 10 choices." |
-| **Check loss** | The same measure on the end of your text, which is kept back and never learned from (10% unless you change it). It shows whether the model has learned the style or only memorised the text. |
+| **Loss** | How surprised the model is by the text it is learning from. Lower is better. An untrained model starts near 5.5, which is a blind guess among all 256 possible bytes, and the page says **Still guessing at random.** The page also says it in words, for example "Narrowed each next letter down to about 10 choices." |
+| **Check loss** | The same measure on the end of your text, which is kept back and never learned from (10% unless you change it). It shows whether the model has learned the style or only memorised the text. The tile says **Off** when nothing is kept back, and **Not measured yet** until the first check. |
 | **Helpers** | Group computers helping right now and the rounds they have given, or **This computer only**. |
 | **What it writes right now** | A short piece of text the model wrote at the last check, so you can read the improvement. |
 
@@ -242,9 +243,11 @@ restored with the saved run.
 
 The facts are read on this computer through the operating system. Nothing is
 run and nothing is sent anywhere, including to your group. A fact that cannot
-be read shows **Not known**, and then only **Starter** and **Small** count as
-comfortable. Each starting point is marked as recommended, comfortable or
-likely to be slow on this computer.
+be read shows **Not known**. A processor name that cannot be read shows
+**Unknown processor**. Only when total memory or the thread count cannot be
+read do just **Starter** and **Small** count as comfortable. Each starting
+point is marked **Recommended for this computer.**, **Comfortable on this
+computer.** or **Likely to be slow on this computer.**
 
 The suggested starting point favours seeing a result soon: **Small** on most
 computers, **Medium** when training uses a graphics card or there are at least
@@ -292,19 +295,21 @@ works. A model can look back only as far as its **reach**.
 
 | Starting point | What it learns | Size | Reach | Model file | Comfortable with | Group can help train it |
 | --- | --- | --- | --- | --- | --- | --- |
-| **Starter** | Which letters follow which. Learns in seconds. | 65,536 values | 1 byte | 0.25 MiB | Any computer | Yes |
-| **Small** | Words and short phrases. A good first real try. | 137,216 values | 64 bytes | 0.5 MiB | 2 threads, 1 GiB | Yes |
-| **Medium** | Sentences and style. A group makes it quicker. | 875,520 values | 128 bytes | 3.3 MiB | 4 threads, 2 GiB | Yes |
-| **Large** | Longer passages. Slow without a graphics card. | 2,817,280 values | 256 bytes | 10.7 MiB | 8 threads, 4 GiB | No, this computer only |
+| **Starter** | Which letters follow which. Learns in seconds. | 65,536 values | 1 byte | 0.3 MB | 1 thread, 256 MiB | Yes |
+| **Small** | Words and short phrases. A good first real try. | 137,216 values | 64 bytes | 0.5 MB | 2 threads, 1 GiB | Yes |
+| **Medium** | Sentences and style. A group makes it quicker. | 875,520 values | 128 bytes | 3.3 MB | 4 threads, 2 GiB | Yes |
+| **Large** | Longer passages. Slow without a graphics card. | 2,817,280 values | 256 bytes | 10.7 MB | 8 threads, 4 GiB | No, this computer only |
 
 **Starter** is a table of letter pairs. **Small**, **Medium** and **Large** are
 small transformers (the same kind of design as large language models, at a
 tiny fraction of the size): 2, 4 and 6 layers, 64, 128 and 192 wide.
 
-Below the built-in sizes, the card lists every model in **Your models**,
-including ones you received, each with a **Continue this** button. Training
-continues that model with the text you choose and keeps its size. The result
-is saved as a new model; the one you started from is not changed.
+Below the built-in sizes, the card lists models in **Your models**,
+including ones you received, each with a **Continue this** button. The first
+three are shown; **Show all N models** opens the rest, and **Show fewer**
+closes that list again. Training continues that model with the text you choose
+and keeps its size. The result is saved as a new model; the one you started
+from is not changed.
 
 ## How thorough?
 
@@ -542,8 +547,9 @@ changed so they cannot pose as the layout.
 Only a small helper on top of the AI model learns; the AI model's own values
 never change. The helper adds a small correction beside every layer (16 extra
 directions per layer). Half of each correction is fixed from a seed and the
-other half learns, which halves the work and the memory and gives exactly the
-same helper on every computer. The finished helper is a small file:
+other half learns, which halves the work and the memory. The fixed half is the
+same on every computer; the finished helper is not, because only the learning
+half is saved. The finished helper is a small file:
 
 | AI model | Helper values | Taught model file |
 | --- | --- | --- |
@@ -552,7 +558,8 @@ same helper on every computer. The finished helper is a small file:
 | Most capable | 4.9 million | about 19 MB |
 
 Your text is cut into passages of about 640 bytes. Each becomes a short
-lesson: a question asking it to continue the passage, answered by the passage.
+lesson: one of three plain questions about the passage's opening words,
+answered by the passage. The model learns from the answer, not the question.
 Every tenth passage is kept back to measure the model before and after, up to
 24 check passages. With two to nine passages, the last one is kept back; a
 single passage has no separate check text. A lower score alone does not prove
@@ -759,7 +766,9 @@ your text. A small model that has read a short text many times can learn it
 by heart, and anyone who has the model can then make it write that text back
 out, a beginning at a time.
 
-So every model trained here is checked when it is made. Sovra gives it up to
+So every model trained here is checked when it is made. One saved before that
+check existed says **Privacy check: not measured for this model, which was
+made before Sovra checked.** Sovra gives it up to
 32 beginnings taken from the text it learned, each 32 letters long, lets it
 write the next 64 letters as it most wants to, and compares that with what you
 really wrote. A short text, the easiest to learn by heart, still gets a full
@@ -810,7 +819,7 @@ temporary file and a rename, so a crash leaves the previous file intact.
 
 | File | Contents |
 | --- | --- |
-| `run-<id>.train` | One run: **the full chosen text**, the model, the optimizer's state, the best version so far and the settings. Small is about 3.3 MB, Medium 21 MB, Large 67 MB, plus the text. Runs saved by 0.6.0 still open. |
+| `run-<id>.train` | One run: **the full chosen text**, the model, the optimizer's state, the best version so far and the settings. Without that best copy, Small is about 3.3 MB, Medium 21 MB and Large 67 MB, plus the text; keeping the best version adds about another 0.5 MB, 3.3 MB or 10.7 MB. Runs saved by 0.6.0 still open. |
 | `run-<id>.notes.json` | That run's chart history, sample, and whether it was stopped and saved to Your models |
 | `latest.json` | The name of the most recent run |
 | `models/<id>.model` | One model: a 64-byte description followed by the values. It does not contain the training text. The file name is the fingerprint of its content, so every copy in the group is provably the same file. |

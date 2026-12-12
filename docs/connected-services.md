@@ -33,13 +33,16 @@ is nothing to review. Developers can also point any MCP client at it as a test s
 Connected services give the assistant tools from outside Sovra through the
 [Model Context Protocol](https://modelcontextprotocol.io). A person can add as many
 as they like (up to `MAX_SERVICES`, 100) and manage each one from its own card in
-**Connections → A service you already use**.
+**Connections → Extra tools → MCP servers**.
+
+Google, Microsoft 365 and GitHub are separate cards under **Your accounts**.
+They are not MCP servers. See [Account connections](#account-connections).
 
 ## Kinds of service
 
 | Kind | Transport | How it signs in | Where its secrets live |
 | ---- | --------- | --------------- | ---------------------- |
-| Web address | Streamable HTTP (hand-written client in `sovra-runtime/src/mcp.rs`) | OAuth 2.1 + PKCE with discovery and dynamic registration, or a static secret, or saved headers | Keychain (`SecretKind::Access`, `Static`, `Settings`) |
+| Web address | Streamable HTTP (hand-written client in `sovra-runtime/src/mcp.rs`) | OAuth authorization code with PKCE: discovery, a saved client, a hosted client-metadata document, or dynamic registration. If none of those fit, the card asks for **Sign-in name** and an optional **Password**. Or a static secret, or saved headers. This listener is in the MCP actor, not `sovra-oauth`. | Keychain (`SecretKind::Access`, `Client`, `Metadata`, `Static`, `Settings`) |
 | Program on this computer | stdio, via the `rmcp` client (`sovra-runtime/src/mcp/programs.rs`) | Environment variables, per the MCP spec | Keychain (`SecretKind::Settings`) |
 
 The table describes installed/release storage. Debug `SOVRA_DEV=1` uses the
@@ -50,8 +53,8 @@ the credential store for the program or exact web address they were saved for.
 
 ## Adding
 
-- **Web address**: name, address and optional secret. `https`, or `http` for
-  `localhost` only.
+- **Web address**: name, address and optional secret. `https`, or `http` only
+  for this computer (`localhost`, `127.0.0.1` or `::1`).
 - **Program**: the command line exactly as instructions give it. `sovra-core` parses
   it with the terminal tool's shell reader (`terminal::analyse`), so quotes work. It
   refuses chains, pipes, redirects and `$(…)`, because programs are started directly,
@@ -81,6 +84,7 @@ approval. So a new program arrives as `McpPhase::NeedsApproval`. Its card shows:
 - the private-setting names and the folder it starts in;
 - plain notes from `program_notes`, warnings first:
   - "Downloads a program from the internet and runs it" (`npx`, `uvx`, `docker run`, …);
+  - "Starts a container on this computer" (`docker`, `podman`);
   - "Runs a shell command…";
   - "Asks for administrator rights";
   - "Runs on this computer with the same access to your files as you".
@@ -136,6 +140,18 @@ automatically on later launches. Any change to those asks again.
 | Program tasks | `crates/sovra-runtime/src/mcp/programs.rs` |
 | Tool exposure to the model | `crates/sovra-adk/src/remote_tools.rs` |
 | Screen | `crates/sovra-ui/src/service_connect_view.rs` |
+
+## Account connections
+
+These are the signed-in accounts on **Connections → Your accounts**. Each has
+its own card. None of them is an MCP server, and none of them is added with
+**Add MCP server**.
+
+| Card | Button | Sign-in | What you can switch on |
+| ---- | ------ | ------- | ---------------------- |
+| Google | **Connect Google** | Browser sign-in through `sovra-oauth` (PKCE, listener on `127.0.0.1`) | Email, Calendar, Files, Contacts, To-dos. [Google](google.md) |
+| Microsoft 365 | **Connect Microsoft 365** | Same `sovra-oauth` listener; the return address you save is `http://localhost` | Outlook email, Outlook calendar, OneDrive files, Outlook contacts, Microsoft To Do, OneNote, SharePoint, Teams chats, Teams channels, Planner. [Microsoft 365](microsoft-365.md) |
+| GitHub | **Connect GitHub** | GitHub's device code, or a key you paste. It does not use `sovra-oauth`. | One connection for repositories, issues and pull requests. [GitHub](github.md) |
 
 ## Limits
 

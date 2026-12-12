@@ -1,7 +1,9 @@
 # Performance
 
 How to measure Sovra's speed, find what is slow, and keep it fast. Measure before
-and after every change; an optimisation without a number is a guess.
+and after every change; an optimisation without a number is a guess. Figures
+already written on this page belong to the run described beside them. They are
+not a guarantee for the current tree; use the commands to measure it.
 
 ## Benchmarks
 
@@ -13,8 +15,11 @@ apply to Divan. On the shared development Mac, queue benchmark builds and
 runs as described in [Native development](development.md#shared-development-mac).
 
 ```sh
-cargo bench -p sovra-core --bench search          # all search benchmarks
-cargo bench -p sovra-core --bench search -- models # only names containing "models"
+cargo bench -p sovra-core --bench search          # Divan: all search benchmarks
+cargo bench -p sovra-core --bench search -- models # Divan names containing "models"
+cargo bench -p sovra-core --bench code_hot_paths  # Criterion
+cargo bench -p sovra-core --bench code_cpu_time   # Criterion
+cargo bench -p sovra-files --bench project_io     # Criterion; not sovra-core
 ```
 
 `crates/sovra-core/benches/search.rs` times the searches that run on every
@@ -155,8 +160,8 @@ The JSON fixture was a 13,510,583-byte array of 73,000 synthetic project records
 one record per line, with unique hexadecimal identifiers, two labels and a numeric
 value. Three runs per build timed the complete single-file test process, including
 opening and closing a new index. The optimized median fell from 10.18 s to 1.30 s.
-The standard development profile used in `HarnessRun` went from **69.13 s to
-2.53 s** on the same JSON workload. Its 10,000-file medians across three more
+The standard development profile, with those `opt-level` overrides omitted, went
+from **69.13 s to 2.53 s** on the same JSON workload. Its 10,000-file medians across three more
 runs per build were **6.05 s to 4.56 s** fresh, **2.34 s to 1.37 s** unchanged,
 and **2.35 s to 1.41 s** with 1% edited. User-selected folders vary in file types,
 size, permissions, cache state and existing index size.

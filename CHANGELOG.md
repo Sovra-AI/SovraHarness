@@ -32,6 +32,12 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 - Harden sign-in: redact passwords and OAuth proofs, require explicitly verified Google email, cap authentication responses while downloading, discard browser answers after choosing local sign-in, and report failed account/session saves, including when local storage is unavailable. Failed signup does not leave an unsaved account in the local list.
 
+### Documentation
+
+- Correct the guides so commands, labels, limits, and wired features match this
+  checkout, and label point-in-time audits as historical rather than a current
+  guarantee.
+
 ## [0.13.0] — 2026-12-12
 
 ### Added
