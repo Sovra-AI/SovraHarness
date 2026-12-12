@@ -9,6 +9,11 @@ use sha2::{Digest as _, Sha256};
 use crate::skills::{EXAMPLE_METADATA_KEY, Skill, SkillCatalog, SkillError, SkillKind, valid_name};
 
 mod code;
+mod dependencies;
+pub use dependencies::{
+    DEPENDENCIES_MANIFEST_PATH, DependencyManifest, MAX_DEPENDENCY_PACKAGES, PluginDependency,
+    dependency_order,
+};
 mod github;
 mod local_host;
 mod official;
@@ -126,6 +131,8 @@ pub struct PluginService {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PluginPackage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependencies: Option<DependencyManifest>,
     pub schema_version: u32,
     pub title: String,
     pub description: String,
@@ -536,6 +543,17 @@ pub fn skill_command_prefix(id: &str) -> String {
 impl PluginPackage {
     fn validate(&self, entry: &PluginEntry) -> Result<(), SkillError> {
         let github = github::is_github_package_url(&entry.package_url);
+        if let Some(dependencies) = &self.dependencies {
+            dependencies.validate()?;
+            if !github
+                || dependencies.version != self.version
+                || (!dependencies.dependencies.is_empty() && self.api_version == 1)
+            {
+                return Err(error(
+                    "Dependencies must belong to a versioned GitHub plugin.",
+                ));
+            }
+        }
         let example = WorkspaceExample::for_url(&entry.package_url).is_some();
         // Version 1 is skills and connections; version 2 adds code, which only a
         // GitHub repository can bring.

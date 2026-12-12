@@ -56,10 +56,24 @@ fn observed_bounds(
     elements: &[ElementSnapshot],
     viewport: gpui_kit::Bounds<gpui_kit::Pixels>,
 ) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+    // Pickers paint their popup outside the button and its layout ancestors.
+    // Only ancestors inside that popup constrain its controls.
+    let popup = elements
+        .iter()
+        .filter(|parent| {
+            parent.expanded() == Some(true)
+                && parent.path().len() < element.path().len()
+                && element.path().starts_with(parent.path())
+        })
+        .map(|parent| parent.path().len())
+        .max()
+        .unwrap_or(0);
     elements
         .iter()
         .filter(|parent| {
-            parent.path().len() < element.path().len() && element.path().starts_with(parent.path())
+            parent.path().len() > popup
+                && parent.path().len() < element.path().len()
+                && element.path().starts_with(parent.path())
         })
         .fold(element.bounds().intersect(&viewport), |bounds, parent| {
             bounds.intersect(&parent.bounds())

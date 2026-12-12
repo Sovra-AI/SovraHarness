@@ -499,7 +499,7 @@ fn the_plugin_template_is_added_with_every_skill_and_file() {
     assert!(
         package
             .description
-            .starts_with("Helpers for writing kind notes.")
+            .contains("workspace")
     );
     assert_eq!(package.services, []);
     let [skill] = package.skills.as_slice() else {

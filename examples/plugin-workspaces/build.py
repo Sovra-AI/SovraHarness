@@ -10,12 +10,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 EXAMPLES = {
-    "stock-chart": ("Watch sample prices", "Explore sample price charts, keep a watchlist and save your notes."),
+    "stock-chart": ("Trading workspace", "Explore charts, mark price levels and practise trading with sample money. Your watchlist and notes follow you to your phone."),
     "project-board": ("Plan a small project", "Keep a simple project board with tasks you can move from planned to done."),
 }
 for folder, (title, description) in EXAMPLES.items():
     package = ROOT / folder
-    (package / "workspace" / "styles.css").write_bytes((ROOT / "shared.css").read_bytes())
+    styles = (ROOT / "shared.css").read_bytes()
+    if folder == "stock-chart":
+        styles += (ROOT / "market.css").read_bytes()
+    (package / "workspace" / "styles.css").write_bytes(styles)
     assets = {
         f"workspace/{name}": hashlib.sha256((package / "workspace" / name).read_bytes()).hexdigest()
         for name in ("index.html", "app.js", "styles.css")

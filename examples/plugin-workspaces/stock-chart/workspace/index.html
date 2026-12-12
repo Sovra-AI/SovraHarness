@@ -1,28 +1,43 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Watch sample prices</title><link rel="stylesheet" href="styles.css"><script src="app.js" defer></script></head>
-<body><main class="market-workspace">
-  <div class="row"><h1>Market workspace</h1><span class="badge">Sample data · works offline</span></div>
-  <p class="muted">Explore candlesticks, compare a watchlist and keep your notes together. These fictional companies and prices are sample data, not live quotes.</p>
-  <p id="status" role="status">Loading your saved workspace…</p>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Trading workspace</title><link rel="stylesheet" href="styles.css"><script src="app.js" defer></script></head>
+<body class="market-body"><main class="market-workspace" data-panel="chart">
+  <header class="market-header"><h1>Sovra Market</h1><span class="badge">Practice · sample prices</span><p id="status" role="status">Loading your saved workspace…</p><button id="save">Save now</button></header>
   <p id="error" role="alert"></p>
-  <div class="row">
-    <label>Company<select id="symbol"><option value="ACORN">Acorn</option><option value="HARBOR">Harbor</option><option value="MEADOW">Meadow</option></select></label>
-    <label>Timeframe<select id="range"><option value="7">One week</option><option value="30">One month</option><option value="90">Three months</option></select></label>
-    <button id="watch">Add to watchlist</button>
+  <nav class="market-tabs" aria-label="Workspace sections"><button data-panel="chart" aria-pressed="true">Chart</button><button data-panel="watchlist" aria-pressed="false">Watchlist &amp; notes</button><button data-panel="practice" aria-pressed="false">Practice</button></nav>
+  <div class="market-toolbar" aria-label="Chart settings">
+    <label>Company<select id="symbol"><option value="ACORN">ACORN · Acorn</option><option value="HARBOR">HARBOR · Harbor</option><option value="MEADOW">MEADOW · Meadow</option></select></label>
+    <label>Timeframe<select id="range"><option value="7">1 week</option><option value="30">1 month</option><option value="90">3 months</option></select></label>
+    <label class="indicator"><input id="average" type="checkbox"> Moving average</label><label class="indicator"><input id="volume" type="checkbox" checked> Volume</label>
+    <button id="watch" aria-label="Add to watchlist" title="Add this company to your watchlist">☆ Watch</button>
   </div>
-  <div class="layout market-layout">
-    <section class="panel" aria-label="Sample price chart"><h2 id="chart-title">Acorn</h2><div class="price" id="price"></div>
-      <div class="row chart-tools" aria-label="Chart tools">
-        <label><span><input id="average" type="checkbox"> Moving average</span></label>
-        <label><span><input id="volume" type="checkbox" checked> Volume</span></label>
-        <button id="zoom-in" aria-label="Zoom in on chart">＋</button><button id="zoom-out" aria-label="Zoom out on chart">−</button>
-        <button id="chart-reset">Reset chart</button>
-      </div>
+  <div class="market-grid">
+    <div class="drawing-tools" role="group" aria-label="Chart tools">
+      <button id="chart-focus" aria-label="Inspect chart prices" title="Inspect prices">⌖</button>
+      <button id="mark-price" aria-label="Mark selected price" title="Mark the selected candle’s closing price">─</button>
+      <button id="undo-mark" aria-label="Remove last price mark" title="Remove last price mark">↶</button>
+      <button id="zoom-in" aria-label="Zoom in on chart" title="Zoom in">＋</button><button id="zoom-out" aria-label="Zoom out on chart" title="Zoom out">−</button>
+      <button id="chart-reset" aria-label="Reset chart" title="Reset chart">↺</button>
+    </div>
+    <section class="market-chart" aria-label="Price chart">
+      <div class="quote-header"><h2 id="chart-title">Acorn</h2><span id="price" class="price"></span><span id="price-change"></span><span class="muted">1D · Sample market</span></div>
       <p id="candle-detail" class="quote-detail" aria-live="polite"></p>
       <svg id="chart" class="chart" viewBox="0 0 800 380" tabindex="0" role="img" aria-labelledby="chart-title chart-description"><desc id="chart-description"></desc></svg>
-      <p class="muted chart-hint">Touch or point to a candle for its prices. Use the left and right arrow keys while the chart is focused.</p><details><summary>Price history</summary><h2>Recent sample prices</h2><div class="table-scroll"><table><thead><tr><th scope="col">Date</th><th scope="col">Open</th><th scope="col">High</th><th scope="col">Low</th><th scope="col">Close</th></tr></thead><tbody id="prices"></tbody></table></div></details>
+      <div class="chart-footer"><span>Daily candles · Jan–Mar 2026</span><span>USD · Sample data</span></div>
+      <p class="chart-hint muted">Point or touch to inspect. Arrow keys move between candles; “Mark selected price” adds a level.</p>
+      <details><summary>Price history</summary><div class="table-scroll"><table><thead><tr><th scope="col">Date</th><th scope="col">Open</th><th scope="col">High</th><th scope="col">Low</th><th scope="col">Close</th></tr></thead><tbody id="prices"></tbody></table></div></details>
     </section>
-    <aside class="panel"><h2>My watchlist</h2><p id="empty-watch" class="muted">Choose a company above, then add it here.</p><ul id="watchlist"></ul><label>My notes<textarea disabled id="notes" maxlength="12000" placeholder="What would I like to understand about this chart?"></textarea></label><p><button id="save" class="primary">Save now</button></p><p class="muted">Changes save to your paired computer and open on your other devices. Keep the computer running to save.</p></aside>
+    <aside class="market-watchlist" aria-label="Watchlist and notes">
+      <h2>Watchlist</h2><div class="watchlist-heading"><span>Company</span><span>Last / change</span></div><p id="empty-watch" class="muted">Choose a company, then select ☆ Watch.</p><ul id="watchlist"></ul>
+      <div class="market-notes"><label>My notes<textarea disabled id="notes" maxlength="12000" placeholder="Your observations and trading plan…"></textarea></label><p class="muted">Saved with this workspace. Open the same Skill on your phone to continue.</p></div>
+      <details><summary>About this workspace</summary><p class="muted">These companies and prices are fictional. Practice orders use sample money and never reach a broker. Your chart, marks, notes and practice trades save to your paired computer. Keep it running while saving from a phone.</p></details>
+    </aside>
+    <section class="practice-panel" aria-label="Practice trading">
+      <div class="practice-heading"><h2>Practice trading</h2><span class="badge">Sample money</span><p id="account" class="muted"></p></div>
+      <div id="order-entry" class="order-entry"><label>Action<select id="order-side"><option value="buy">Buy</option><option value="sell">Sell</option></select></label><label>Shares<input id="order-quantity" type="text" inputmode="numeric" maxlength="5" value="1"></label><p id="order-quote"></p><button id="review-order" class="primary">Review practice order</button></div>
+      <div id="order-review" class="order-review" hidden><h3>Review practice order</h3><p id="order-summary"></p><div class="row"><button id="confirm-order" class="primary">Confirm practice order</button><button id="cancel-order">Cancel</button></div></div>
+      <p id="order-status" role="status">Start with $100,000 in sample money. Nothing is bought or sold for real.</p>
+      <div class="table-scroll"><table><caption>Practice order history</caption><thead><tr><th scope="col">Company</th><th scope="col">Action</th><th scope="col">Shares</th><th scope="col">Price</th><th scope="col">Total</th></tr></thead><tbody id="orders"></tbody></table></div><p id="empty-orders" class="muted">Your first practice order will appear here.</p>
+    </section>
   </div>
 </main></body></html>

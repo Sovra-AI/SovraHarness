@@ -23,14 +23,14 @@ impl WorkspaceExample {
 
     pub fn url(self) -> &'static str {
         match self {
-            Self::StockChart => "sovra-example://stock-chart/1.1.1",
+            Self::StockChart => "sovra-example://stock-chart/1.2.0",
             Self::ProjectBoard => "sovra-example://project-board/1.0.2",
         }
     }
 
     pub fn version(self) -> &'static str {
         match self {
-            Self::StockChart => "1.1.1",
+            Self::StockChart => "1.2.0",
             Self::ProjectBoard => "1.0.2",
         }
     }
@@ -48,7 +48,9 @@ impl WorkspaceExample {
                 || match example {
                     Self::StockChart => matches!(
                         url,
-                        "sovra-example://stock-chart/1.0.0" | "sovra-example://stock-chart/1.1.0"
+                        "sovra-example://stock-chart/1.0.0"
+                            | "sovra-example://stock-chart/1.1.0"
+                            | "sovra-example://stock-chart/1.1.1"
                     ),
                     Self::ProjectBoard => matches!(
                         url,
@@ -108,6 +110,7 @@ impl WorkspaceExample {
         };
         let manifest = WorkspaceManifest::parse(manifest)?;
         let package = PluginPackage {
+            dependencies: None,
             schema_version: 1,
             title: manifest.title.clone(),
             description: manifest.description.clone(),

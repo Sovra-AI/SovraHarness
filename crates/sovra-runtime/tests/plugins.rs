@@ -19,6 +19,8 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 const PACKAGE: &[u8] =
     include_bytes!("../../../examples/plugins/packages/weekly-planning-1.0.0.json");
 
+#[path = "plugins/dependencies.rs"]
+mod dependencies;
 #[path = "plugins/workspaces.rs"]
 mod workspaces;
 

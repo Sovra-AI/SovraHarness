@@ -370,9 +370,11 @@ impl WorkspaceRequest {
             WorkspaceAction::SaveState { value, .. } => check_workspace_state(value)?,
             WorkspaceAction::CallTool { name, arguments } => {
                 if name.is_empty()
-                    || name.len() > 48
+                    || name.len() > 69
                     || !name.bytes().all(|byte| {
-                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
+                        byte.is_ascii_lowercase()
+                            || byte.is_ascii_digit()
+                            || matches!(byte, b'_' | b'.' | b'-')
                     })
                     || !arguments.is_object()
                     || serde_json::to_vec(arguments).map_or(true, |bytes| bytes.len() > 16 * 1024)

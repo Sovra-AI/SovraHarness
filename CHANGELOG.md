@@ -18,6 +18,16 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ### Added
 
+- Install a workspace and its exact-version provider dependencies together, review combined permissions once, and prevent shared dependencies from being removed or silently upgraded.
+- Offer the separate Sovra trading plugin in Plugins, with automatic daily currency data and Yahoo historical imports. The offline chart example now includes a chart-first layout, price marks and a practice account.
+
+### Fixed
+
+- Keep popup search controls usable through Development MCP while clipping navigation clicks to their visible pane. Update the template regression for its workspace description.
+
+
+### Added
+
 - Installed plugin workspaces register a directly usable skill on Skills and a stable
   slash shortcut, keeping chat drafts intact. The plugin template includes a working
   interactive market example rather than requiring separate setup.

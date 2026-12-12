@@ -17,6 +17,7 @@ const ALREADY_ADDED: &str =
     "This repository is already added. Choose Check for update to get its newer changes.";
 
 pub(crate) mod code;
+mod dependencies;
 mod examples;
 mod github;
 pub(crate) mod workspace;
@@ -206,6 +207,7 @@ struct Download {
     /// The update lets code run for the first time or reach somewhere new, so it
     /// is installed switched off and the person turns it on again themselves.
     requires_approval: bool,
+    required: Vec<Download>,
 }
 
 /// Turns a one-click official install into the command that carries it out: adding
@@ -329,10 +331,11 @@ pub(crate) async fn handle(
                 github: None,
                 // Catalog packages cannot carry code.
                 requires_approval: false,
+                required: Vec::new(),
             });
         }
         PluginCommand::AddFromGitHub { address } => {
-            let repository = GitHubRepository::parse(address)?;
+            let (repository, revision) = GitHubRepository::parse_install(address)?;
             // Refused before reading GitHub: a repository can be megabytes of files,
             // and its unsigned requests count against GitHub's hourly limit. The save
             // step checks again in case it was added meanwhile.
@@ -349,7 +352,13 @@ pub(crate) async fn handle(
                 return Err(SkillError(ALREADY_ADDED.into()));
             }
             let reader = github::Reader::new(&session.hosts)?;
-            let head = reader.head(&repository).await?;
+            let head = match revision {
+                Some(commit) => github::Head {
+                    commit,
+                    description: None,
+                },
+                None => reader.head(&repository).await?,
+            };
             let github::Snapshot {
                 entry,
                 bytes,
@@ -369,6 +378,7 @@ pub(crate) async fn handle(
                 github: Some(pin),
                 // Added switched off anyway.
                 requires_approval: false,
+                required: Vec::new(),
             });
         }
         PluginCommand::CheckForUpdate { id } => {
@@ -406,6 +416,7 @@ pub(crate) async fn handle(
                         catalog_url: example.url().into(),
                         github: None,
                         requires_approval: changes.needs_approval(),
+                        required: Vec::new(),
                     },
                 ));
                 return Ok((
@@ -445,6 +456,7 @@ pub(crate) async fn handle(
                     catalog_url: installed.catalog_url,
                     github: Some(pin),
                     requires_approval: changes.needs_approval(),
+                    required: Vec::new(),
                 },
             ));
             return Ok((
@@ -477,6 +489,20 @@ pub(crate) async fn handle(
             unreachable!("resolve_official replaced it with an add or a turn-on")
         }
     }
+    // Resolve inert packages before persisting or asking for activation. Updates
+    // retain this exact staged closure until the person accepts them.
+    if let Some(download) = &mut downloaded
+        && !matches!(command, PluginCommand::ApplyUpdate { .. })
+    {
+        download.required =
+            dependencies::resolve(download, Arc::clone(&store), &session.hosts).await?;
+    }
+    if matches!(command, PluginCommand::CheckForUpdate { .. })
+        && let Some((_, download)) = &mut session.pending
+    {
+        download.required =
+            dependencies::resolve(download, Arc::clone(&store), &session.hosts).await?;
+    }
     let adding = matches!(&command, PluginCommand::AddFromGitHub { .. });
     let updating = matches!(&command, PluginCommand::ApplyUpdate { .. });
     let removing = match &command {
@@ -501,6 +527,9 @@ pub(crate) async fn handle(
         let mut library = store.load()?;
         let mut details = None;
         let mut required_plugin = None;
+        if let PluginCommand::ApplyUpdate { id } = &command {
+            dependencies::protect_dependents(id, &library, store.as_ref())?;
+        }
         match command {
             PluginCommand::Browse { url } => library.catalog_url = Some(url),
             PluginCommand::Install { .. }
@@ -512,7 +541,15 @@ pub(crate) async fn handle(
                     catalog_url,
                     github,
                     requires_approval,
+                    required,
                 } = downloaded.expect("installs download and verify their package first");
+                for dependency in required {
+                    if library.installed.iter().any(|plugin| plugin.entry.id == dependency.entry.id) {
+                        return Err(SkillError("A required plugin changed during installation. Try again.".into()));
+                    }
+                    store.cache(&dependency.entry, &dependency.bytes)?;
+                    library.installed.push(InstalledPlugin { entry: dependency.entry, catalog_url: dependency.catalog_url, github: dependency.github, enabled: false });
+                }
                 let switched_on = adding && enable_on_add && turns_on_at_install(&entry);
                 let mut plugin = InstalledPlugin {
                     entry,
@@ -541,18 +578,26 @@ pub(crate) async fn handle(
                 }
                 library.validate()?;
                 store.cache(&plugin.entry, &bytes)?;
+                dependencies::closure(&plugin.entry.id, &library, store.as_ref())?;
             }
             PluginCommand::SetEnabled { id, enabled } => {
+                if !enabled { dependencies::protect_dependents(&id, &library, store.as_ref())?; }
                 library.set_enabled(&id, enabled)?;
+                if enabled { dependencies::require_enabled(&id, &library, store.as_ref())?; }
                 if enabled {
                     required_plugin = Some(id);
                 }
             }
             PluginCommand::AllowCode { id, package_sha256 } => {
+                let closure = dependencies::closure(&id, &library, store.as_ref())?;
                 library.allow_code(&id, &package_sha256)?;
+                for plugin in &mut library.installed {
+                    if closure.contains(&plugin.entry.id) { plugin.enabled = true; }
+                }
                 required_plugin = Some(id);
             }
             PluginCommand::Remove { id } => {
+                dependencies::protect_dependents(&id, &library, store.as_ref())?;
                 let index = library
                     .installed
                     .iter()
@@ -582,6 +627,9 @@ pub(crate) async fn handle(
             }
         }
         library.validate()?;
+        if required_plugin.is_some() {
+            listing(skills.as_deref(), &library, Some(store.as_ref()), Admission::ValidateAll)?;
+        }
         let admission = required_plugin
             .as_deref()
             .map_or(Admission::Recover, Admission::ValidatePlugin);

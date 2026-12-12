@@ -53,7 +53,7 @@ fn installed_workspace() -> (Arc<Store>, String) {
     (store, id)
 }
 
-async fn open(client: &Client, id: &str) -> u64 {
+pub(super) async fn open(client: &Client, id: &str) -> u64 {
     client
         .send(Command::Plugins(PluginCommand::Workspace(
             WorkspaceCommand::Open {
@@ -79,7 +79,7 @@ async fn open(client: &Client, id: &str) -> u64 {
     .expect("workspace opened event returned a session")
 }
 
-async fn action(
+pub(super) async fn action(
     client: &Client,
     session: u64,
     request_id: u32,

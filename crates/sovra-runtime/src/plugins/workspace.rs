@@ -317,6 +317,8 @@ async fn open(
             package_sha256: installed.entry.sha256.clone(),
         };
         grant.check(&library).map_err(|error| error.to_string())?;
+        super::dependencies::require_enabled(&grant.plugin_id, &library, store.as_ref())
+            .map_err(|error| error.to_string())?;
         let package = store
             .package(&installed.entry)
             .map_err(|error| error.to_string())?;
@@ -372,7 +374,48 @@ async fn act(
                     .map(Ok)
                     .map_err(|_| "Workspace data could not be returned.".into())
             }
-            WorkspaceAction::CallTool { name, arguments } => Ok(Err((name, arguments))),
+            WorkspaceAction::CallTool { name, arguments } => {
+                let library = store.load().map_err(|error| error.to_string())?;
+                super::dependencies::require_enabled(
+                    &checked_grant.plugin_id,
+                    &library,
+                    store.as_ref(),
+                )
+                .map_err(|error| error.to_string())?;
+                let mut target = checked_grant.clone();
+                let mut tool = name.clone();
+                if let Some((alias, requested)) = name.split_once('.') {
+                    let parent = library
+                        .installed
+                        .iter()
+                        .find(|plugin| plugin.entry.id == checked_grant.plugin_id)
+                        .ok_or("The workspace is no longer installed.")?;
+                    let package = store
+                        .package(&parent.entry)
+                        .map_err(|error| error.to_string())?;
+                    let dependency = package
+                        .dependencies
+                        .iter()
+                        .flat_map(|manifest| &manifest.dependencies)
+                        .find(|dependency| {
+                            dependency.name == alias
+                                && dependency.tools.iter().any(|tool| tool == requested)
+                        })
+                        .ok_or("This workspace cannot call that dependency tool.")?;
+                    let id = dependency.repository.plugin_id();
+                    let child = library
+                        .installed
+                        .iter()
+                        .find(|plugin| plugin.enabled && plugin.entry.id == id)
+                        .ok_or("The required plugin is not enabled.")?;
+                    target = WorkspaceGrant {
+                        plugin_id: id,
+                        package_sha256: child.entry.sha256.clone(),
+                    };
+                    tool = requested.into();
+                }
+                Ok(Err((target, tool, arguments)))
+            }
         }
     })
     .await
@@ -381,8 +424,8 @@ async fn act(
     })??;
     match tool {
         Ok(value) => Ok(value),
-        Err((name, arguments)) => code
-            .call_workspace(&grant, name, arguments, cancelled)
+        Err((target, name, arguments)) => code
+            .call_workspace(&target, name, arguments, cancelled)
             .await
             .map(Value::String),
     }

@@ -1733,6 +1733,14 @@ fn approval(
             )
         },
     );
+    if let Some(manifest) = package.and_then(|package| package.dependencies.as_ref()) {
+        for dependency in &manifest.dependencies {
+            spoken.push_str(&format!(
+                " Includes required plugin: {}",
+                dependency.permission_summary()
+            ));
+        }
+    }
     if workspace.is_some() {
         spoken.push_str(" Opens an interactive workspace and saves its own data on this computer.");
     }
@@ -1774,6 +1782,15 @@ fn approval(
         panel = panel.child(tool_row(&workspace.manifest.title, &workspace.manifest.description, cx))
             .child(div().w_full().min_w_0().whitespace_normal().sovra_text(TextRole::Caption, cx)
                 .child("Opens an interactive workspace. It can save its own data on this computer. Internet access is limited to the tools listed above; it cannot read your accounts or other workspaces."));
+    }
+    if let Some(manifest) = package.and_then(|package| package.dependencies.as_ref()) {
+        for dependency in &manifest.dependencies {
+            panel = panel.child(tool_row(
+                "Included automatically",
+                &dependency.permission_summary(),
+                cx,
+            ));
+        }
     }
     let allow_id = id.to_owned();
     let allow_sha256 = package_sha256.to_owned();
@@ -2075,6 +2092,9 @@ fn update_review(
         ("No longer contacts", &changes.code.network_removed),
     ] {
         lines.extend(names.iter().map(|name| format!("{label}: {name}")));
+    }
+    if changes.dependencies_changed {
+        lines.push("Its required plugins have changed. Review the combined permissions before turning it on again.".into());
     }
     let code = &changes.code;
     if code.code_added {

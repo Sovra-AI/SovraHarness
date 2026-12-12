@@ -200,3 +200,24 @@ network access. Its in-memory host replaces only the persistence boundary.
 These checks complement `cargo xtask ci` and Development MCP verification. They
 do not verify Rust persistence, permission enforcement, native browser embedding,
 WebKit/WebView2 behavior, platform keyboard routing or native overlay ordering.
+
+## Required plugins
+
+A GitHub plugin can include `sovra-dependencies.json` with `schema_version: 1`, its
+semantic `version`, and a `dependencies` array. Each dependency declares a unique
+`name`, a `repository` object (`owner`, `name`), exact `version`, immutable 40-character
+`commit`, complete `network` host budget (including descendants), and its `tools`.
+The workspace calls a declared tool with `sovra.callTool("name.tool", arguments)`.
+
+The host resolves at most 16 packages and 32 MB together, validates the complete
+graph, pins each dependency to its commit, and saves the installed library once.
+A download, cycle, missing tool, permissions mismatch or version conflict leaves
+the installed library unchanged. Packages start off; one exact-package review
+enables the complete closure. An existing dependency at a different version is
+reported as a conflict, never silently replaced. Remove its dependents before
+changing it. Removing a workspace keeps reusable dependencies and saved data.
+
+The [trading plugin](https://github.com/Sovra-AI/sovra-trading-plugin) demonstrates
+this contract with separate currency and Yahoo import providers. Currency rates
+are daily reference data; stock CSVs are historical imports. Neither is labelled
+as live brokerage data, and practice orders never leave the workspace.

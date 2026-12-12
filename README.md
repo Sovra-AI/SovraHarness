@@ -131,7 +131,7 @@ Sovra server in the middle.
 Plugins teach Sovra new things. Install one with a single click, add any from
 GitHub, or make your own.
 
-Plugins can also open interactive workspaces inside Sovra. Try the included
+Plugins can also open interactive workspaces inside Sovra. **Markets and practice trading** installs its currency-data and Yahoo-import plugins automatically, with one combined permissions review. It provides daily currency reference charts, historical stock imports and a practice account—no broker connection. Try the included
 TradingView-style sample chart or project board from **Plugins**, or type `/workspaces`.
 An installed workspace adds an **Open workspace** skill automatically. Use the same
 skill on paired native iOS and Android phones, with the same saved data and no second
