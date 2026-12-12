@@ -189,6 +189,24 @@ pub fn dependency_order(
     Ok(order)
 }
 
+/// Dependencies advance only to a newer semantic version. Repairing identical
+/// package bytes is harmless, but a changed commit cannot reuse an old version.
+pub fn check_dependency_upgrade(
+    old: &super::InstalledPlugin,
+    new: &super::InstalledPlugin,
+) -> Result<(), SkillError> {
+    if old.entry == new.entry && old.github == new.github && old.catalog_url == new.catalog_url {
+        return Ok(());
+    }
+    super::check_replacement(old, new)?;
+    if super::version_parts(&new.entry.version) <= super::version_parts(&old.entry.version) {
+        return Err(error(
+            "A required plugin has a conflicting version. Its publisher must provide a newer version; nothing was changed.",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

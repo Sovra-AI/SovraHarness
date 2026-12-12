@@ -12,7 +12,7 @@ mod code;
 mod dependencies;
 pub use dependencies::{
     DEPENDENCIES_MANIFEST_PATH, DependencyManifest, MAX_DEPENDENCY_PACKAGES, PluginDependency,
-    dependency_order,
+    check_dependency_upgrade, dependency_order,
 };
 mod github;
 mod local_host;

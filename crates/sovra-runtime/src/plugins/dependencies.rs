@@ -28,14 +28,13 @@ pub(super) async fn resolve(
     let snapshot_store = Arc::clone(&store);
     let installed = tokio::task::spawn_blocking(move || {
         let library = snapshot_store.load()?;
-        library
-            .installed
-            .into_iter()
-            .map(|plugin| {
-                let package = snapshot_store.package(&plugin.entry)?;
-                Ok((plugin.entry.id.clone(), (plugin, package)))
-            })
-            .collect::<Result<BTreeMap<_, _>, SkillError>>()
+        Ok::<_, SkillError>(
+            library
+                .installed
+                .into_iter()
+                .map(|plugin| (plugin.entry.id.clone(), plugin))
+                .collect::<BTreeMap<_, _>>(),
+        )
     })
     .await
     .map_err(|_| SkillError("The dependency reader stopped. Try again.".into()))??;
@@ -58,11 +57,28 @@ pub(super) async fn resolve(
                 "This plugin requires too many other plugins (maximum 16 together).".into(),
             ));
         }
-        let package = if let Some((plugin, package)) = installed.get(&id) {
-            let commit = plugin.github.as_ref().map_or("", |pin| pin.commit.as_str());
-            dependency.check_package(package, commit)?;
-            pins.insert(id.clone(), commit.into());
-            package.clone()
+        let matching = if let Some(plugin) = installed.get(&id).filter(|plugin| {
+            plugin.entry.version == dependency.version
+                && plugin
+                    .github
+                    .as_ref()
+                    .is_some_and(|pin| pin.commit == dependency.commit)
+        }) {
+            let store = Arc::clone(&store);
+            let entry = plugin.entry.clone();
+            let commit = dependency.commit.clone();
+            tokio::task::spawn_blocking(move || {
+                store.package(&entry).ok().map(|package| (package, commit))
+            })
+            .await
+            .map_err(|_| SkillError("The dependency reader stopped. Try again.".into()))?
+        } else {
+            None
+        };
+        let package = if let Some((package, commit)) = matching {
+            dependency.check_package(&package, &commit)?;
+            pins.insert(id.clone(), commit);
+            package
         } else {
             let snapshot = reader
                 .snapshot(
@@ -102,7 +118,15 @@ pub(super) async fn resolve(
         packages.insert(id, package);
     }
     dependency_order(&root.entry.id, &packages)?;
-    Ok(downloads)
+    let checked_store = Arc::clone(&store);
+    let root_id = root.entry.id.clone();
+    tokio::task::spawn_blocking(move || {
+        let library = checked_store.load()?;
+        check_replacements(&root_id, &downloads, &library, checked_store.as_ref())?;
+        Ok(downloads)
+    })
+    .await
+    .map_err(|_| SkillError("The dependency reader stopped. Try again.".into()))?
 }
 
 /// Revalidates persisted identities and permissions before enabling any member.
@@ -201,6 +225,57 @@ pub(super) fn require_enabled(
                 "A required plugin is switched off. Review and enable the workspace from Plugins."
                     .into(),
             ));
+        }
+    }
+    Ok(())
+}
+
+/// A closure upgrade cannot break another workspace's immutable requirements.
+/// Rechecked at commit because another command can run after the update preview.
+pub(super) fn check_replacements(
+    root: &str,
+    downloads: &[Download],
+    library: &PluginLibrary,
+    store: &dyn PluginStore,
+) -> Result<(), SkillError> {
+    for download in downloads {
+        if let Some(existing) = library
+            .installed
+            .iter()
+            .find(|plugin| plugin.entry.id == download.entry.id)
+        {
+            let next = sovra_core::plugins::InstalledPlugin {
+                entry: download.entry.clone(),
+                catalog_url: download.catalog_url.clone(),
+                github: download.github.clone(),
+                enabled: false,
+            };
+            sovra_core::plugins::check_dependency_upgrade(existing, &next)?;
+        }
+    }
+    for parent in &library.installed {
+        if parent.entry.id == root
+            || downloads
+                .iter()
+                .any(|download| download.entry.id == parent.entry.id)
+        {
+            continue;
+        }
+        let Ok(package) = store.package(&parent.entry) else {
+            continue;
+        };
+        for dependency in package
+            .dependencies
+            .iter()
+            .flat_map(|manifest| &manifest.dependencies)
+        {
+            if let Some(download) = downloads
+                .iter()
+                .find(|download| download.entry.id == dependency.repository.plugin_id())
+            {
+                dependency.check_package(&download.entry.verify_package(&download.bytes)?, download.github.as_ref().map_or("", |pin| pin.commit.as_str()))
+                    .map_err(|_| SkillError(format!("{} still needs a different version of {}. Update those plugins together before trying again. Nothing was changed.", parent.entry.title, dependency.repository.name)))?;
+            }
         }
     }
     Ok(())

@@ -202,3 +202,179 @@ async fn a_missing_pinned_dependency_leaves_the_installed_library_untouched() {
         "failed resolution caches no partial install"
     );
 }
+
+fn updated_fixture(routes: &mut BTreeMap<String, Vec<u8>>) {
+    let old = routes.clone();
+    for (path, mut bytes) in old {
+        if path.contains(&format!("/chart/{SECOND}/"))
+            || path.contains(&format!("/chart/git/trees/{SECOND}"))
+        {
+            if path.ends_with("sovra-dependencies.json") {
+                let mut manifest: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                manifest["version"] = "1.1.0".into();
+                manifest["dependencies"][0]["version"] = "1.1.0".into();
+                manifest["dependencies"][0]["commit"] = SECOND.into();
+                bytes = serde_json::to_vec(&manifest).unwrap();
+            }
+            routes.insert(path.replace(SECOND, THIRD), bytes);
+        }
+    }
+    routes.insert(
+        "/api/repos/owner/chart/commits/main".into(),
+        THIRD.as_bytes().to_vec(),
+    );
+    code_commit(routes, SECOND, &[]);
+    let path = format!("/api/repos/owner/dates/git/trees/{SECOND}?recursive=1");
+    let mut tree: serde_json::Value = serde_json::from_slice(&routes[&path]).unwrap();
+    tree["tree"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"path":"sovra-dependencies.json","type":"blob","size":100}));
+    routes.insert(path, serde_json::to_vec(&tree).unwrap());
+    routes.insert(
+        format!("/raw/owner/dates/{SECOND}/sovra-dependencies.json"),
+        br#"{"schema_version":1,"version":"1.1.0","dependencies":[]}"#.to_vec(),
+    );
+}
+
+#[tokio::test]
+async fn update_stages_a_provider_upgrade_then_applies_without_network_and_requires_review() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let root = format!("http://{}", listener.local_addr().unwrap());
+    let mut initial = BTreeMap::new();
+    fixture(&mut initial, FIRST);
+    let routes = Arc::new(Mutex::new(initial));
+    serve_github(listener, routes.clone(), Arc::default());
+    let store = Arc::new(Store::default());
+    let client = github_client(store.clone(), &root);
+    until(&client, |event| matches!(event, PluginEvent::Loaded(_))).await;
+    client
+        .send(Command::Plugins(PluginCommand::AddFromGitHub {
+            address: "owner/chart".into(),
+        }))
+        .unwrap();
+    until(&client, |event| matches!(event, PluginEvent::Added { .. })).await;
+    let id = "io.github.owner.chart";
+    let before = store.load().unwrap();
+    updated_fixture(&mut routes.lock().unwrap());
+    client
+        .send(Command::Plugins(PluginCommand::CheckForUpdate {
+            id: id.into(),
+        }))
+        .unwrap();
+    let preview = until(&client, |event| {
+        matches!(
+            event,
+            PluginEvent::UpdateReady { .. } | PluginEvent::Error(_)
+        )
+    })
+    .await;
+    assert!(
+        matches!(preview.last(), Some(Event::Plugins(PluginEvent::UpdateReady { changes, .. })) if changes.needs_approval()),
+        "{preview:?}"
+    );
+    assert_eq!(
+        store.load().unwrap(),
+        before,
+        "preview does not mutate installed packages"
+    );
+    // A second workspace installed after preview still pins the old provider.
+    // Apply must recheck it, rather than breaking that workspace silently.
+    let parent = before
+        .installed
+        .iter()
+        .find(|plugin| plugin.entry.id == id)
+        .unwrap();
+    let mut shared = store.package(&parent.entry).unwrap();
+    let repository = sovra_core::plugins::GitHubRepository::parse("owner/other").unwrap();
+    shared.id = repository.plugin_id();
+    shared.title = "Other workspace".into();
+    let bytes = serde_json::to_vec(&shared).unwrap();
+    let entry = PluginEntry::for_package(format!("{}/tree/{SECOND}", repository.web_url()), &bytes)
+        .unwrap();
+    store.cache(&entry, &bytes).unwrap();
+    let mut with_other = before.clone();
+    with_other
+        .installed
+        .push(sovra_core::plugins::InstalledPlugin {
+            entry,
+            catalog_url: repository.web_url(),
+            enabled: false,
+            github: Some(sovra_core::plugins::GitHubPin {
+                repository,
+                commit: SECOND.into(),
+            }),
+        });
+    store.save(&with_other).unwrap();
+    client
+        .send(Command::Plugins(PluginCommand::ApplyUpdate {
+            id: id.into(),
+        }))
+        .unwrap();
+    until(&client, |event| matches!(event, PluginEvent::Error(_))).await;
+    assert_eq!(
+        store.load().unwrap(),
+        with_other,
+        "a new dependent vetoes the whole staged upgrade"
+    );
+    client
+        .send(Command::Plugins(PluginCommand::Remove {
+            id: "io.github.owner.other".into(),
+        }))
+        .unwrap();
+    until(&client, |event| {
+        matches!(event, PluginEvent::Removed { .. })
+    })
+    .await;
+    client
+        .send(Command::Plugins(PluginCommand::CheckForUpdate {
+            id: id.into(),
+        }))
+        .unwrap();
+    until(&client, |event| {
+        matches!(event, PluginEvent::UpdateReady { .. })
+    })
+    .await;
+    routes.lock().unwrap().clear();
+    client
+        .send(Command::Plugins(PluginCommand::ApplyUpdate {
+            id: id.into(),
+        }))
+        .unwrap();
+    let applied = until(&client, |event| {
+        matches!(event, PluginEvent::Loaded(_) | PluginEvent::Error(_))
+    })
+    .await;
+    assert!(
+        matches!(applied.last(), Some(Event::Plugins(PluginEvent::Loaded(_)))),
+        "{applied:?}"
+    );
+    let library = store.load().unwrap();
+    assert_eq!(library.installed.len(), 2);
+    assert!(
+        library
+            .installed
+            .iter()
+            .all(|plugin| plugin.entry.version == "1.1.0" && !plugin.enabled)
+    );
+    let plugin = library
+        .installed
+        .iter()
+        .find(|plugin| plugin.entry.id == id)
+        .unwrap();
+    client
+        .send(Command::Plugins(PluginCommand::AllowCode {
+            id: id.into(),
+            package_sha256: plugin.entry.sha256.clone(),
+        }))
+        .unwrap();
+    until(&client, |event| matches!(event, PluginEvent::Loaded(_))).await;
+    assert!(
+        store
+            .load()
+            .unwrap()
+            .installed
+            .iter()
+            .all(|plugin| plugin.enabled)
+    );
+}

@@ -23,6 +23,8 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ### Fixed
 
+- Stage dependency upgrades before update review, commit them together without further downloads, protect other dependents, and keep unrelated damaged plugins from blocking activation.
+
 - Keep popup search controls usable through Development MCP while clipping navigation clicks to their visible pane. Update the template regression for its workspace description.
 
 

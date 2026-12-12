@@ -213,9 +213,10 @@ The host resolves at most 16 packages and 32 MB together, validates the complete
 graph, pins each dependency to its commit, and saves the installed library once.
 A download, cycle, missing tool, permissions mismatch or version conflict leaves
 the installed library unchanged. Packages start off; one exact-package review
-enables the complete closure. An existing dependency at a different version is
-reported as a conflict, never silently replaced. Remove its dependents before
-changing it. Removing a workspace keeps reusable dependencies and saved data.
+enables the complete closure. A parent update can advance a provider to a newer semantic version in the
+same reviewed transaction. If another installed workspace still pins the older
+provider, the host reports a conflict and keeps both unchanged. Direct provider
+updates cannot bypass their dependents. Removing a workspace keeps reusable dependencies and saved data.
 
 The [trading plugin](https://github.com/Sovra-AI/sovra-trading-plugin) demonstrates
 this contract with separate currency and Yahoo import providers. Currency rates

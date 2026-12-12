@@ -496,11 +496,7 @@ fn the_plugin_template_is_added_with_every_skill_and_file() {
     let package = &check.package;
     assert_eq!(package.title, "Sovra-AI/sovra-plugin-template");
     assert_eq!(package.id, "io.github.sovra-ai.sovra-plugin-template");
-    assert!(
-        package
-            .description
-            .contains("workspace")
-    );
+    assert!(package.description.contains("workspace"));
     assert_eq!(package.services, []);
     let [skill] = package.skills.as_slice() else {
         panic!("one example skill: {:?}", package.skills);
