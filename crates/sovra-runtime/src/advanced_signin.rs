@@ -234,22 +234,21 @@ pub(crate) async fn execute(
     request.fill(0);
     let result = {
         let forward_code = async {
-            if let Some(receiver) = verification {
-                if let Ok(code) = receiver.recv().await {
-                    if code.len() != 6 || !code.bytes().all(|byte| byte.is_ascii_digit()) {
-                        return Err("Enter the six-digit code from your authenticator app.".into());
-                    }
-                    let mut message = serde_json::to_vec(
-                        &serde_json::json!({"operation": "verify", "code": code}),
-                    )
-                    .map_err(|_| "The verification code could not be prepared.")?;
-                    message.push(b'\n');
-                    stdin
-                        .write_all(&message)
-                        .await
-                        .map_err(|_| "Verification stopped. Sign in again.")?;
-                    message.fill(0);
+            if let Some(receiver) = verification
+                && let Ok(code) = receiver.recv().await
+            {
+                if code.len() != 6 || !code.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return Err("Enter the six-digit code from your authenticator app.".into());
                 }
+                let mut message =
+                    serde_json::to_vec(&serde_json::json!({"operation": "verify", "code": code}))
+                        .map_err(|_| "The verification code could not be prepared.")?;
+                message.push(b'\n');
+                stdin
+                    .write_all(&message)
+                    .await
+                    .map_err(|_| "Verification stopped. Sign in again.")?;
+                message.fill(0);
             }
             std::future::pending::<Result<Outcome, String>>().await
         };

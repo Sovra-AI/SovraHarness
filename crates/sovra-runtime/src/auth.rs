@@ -217,7 +217,6 @@ impl Actor {
                     self.advanced_cancel = None;
                     self.advanced_outcome(setup, outcome).await;
                 }
-                Input::AdvancedProgress { .. } | Input::AdvancedOutcome { .. } => {}
                 Input::Store(store) => {
                     self.store = store;
                     self.load().await;
@@ -248,7 +247,9 @@ impl Actor {
                 Input::GoogleOutcome { attempt, outcome } if attempt == self.attempt => {
                     self.google_outcome(*outcome).await;
                 }
-                Input::GoogleOutcome { .. } => {}
+                Input::AdvancedProgress { .. }
+                | Input::AdvancedOutcome { .. }
+                | Input::GoogleOutcome { .. } => {}
             }
         }
         self.stop_browser_wait();
@@ -327,7 +328,7 @@ impl Actor {
         match command {
             AuthCommand::StartAdvancedSignIn(setup) => {
                 self.start_advanced(setup, crate::advanced_signin::Operation::Login, None)
-                    .await
+                    .await;
             }
             AuthCommand::ForgetAdvancedSignIn(setup) => {
                 if self.active_setup.as_ref() == Some(&setup) {
@@ -341,7 +342,7 @@ impl Actor {
             }
             AuthCommand::RestoreAdvancedSignIn(setup) => {
                 self.start_advanced(setup, crate::advanced_signin::Operation::Status, None)
-                    .await
+                    .await;
             }
             AuthCommand::StartProjectSignIn { setup, credentials } => {
                 self.start_advanced(

@@ -16,6 +16,9 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- Simplify stale sign-in result handling and verification forwarding to satisfy
+  the strict runtime lint gate without changing cancellation or MFA behavior.
+
 - Stage authentication as a nested macOS app bundle and locate its executable
   inside Contents/MacOS. Keep build metadata outside the signed bundle.
 
