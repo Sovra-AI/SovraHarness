@@ -460,8 +460,10 @@ way from chat. Type `/code` on its own for an empty start.
 Everyday words work too: "I want to start a new coding project", "let's code",
 "program my Arduino" or "take me to the coding page". Sovra reads the last few messages,
 so "start a new project on it" right after talking about your Raspberry Pi is a project
-for that Pi. The Start page says which board, and the project opens set up for it, at
-the paired Pi's own address when the chat is about one. Talk that only mentions code
+for that Pi. If you have discussed more than one Pi, Sovra uses the most recently
+discussed one in the recent conversation. The Start page says which board, and the
+project opens set up for it, at the paired Pi's own address when the chat is about one.
+Talk that only mentions code
 ("how do I start a project?") stays in chat. If the chat helper understands you want to
 make software in words Sovra did not catch, its reply has an **Open in Code** button
 that takes the same path. A Pi chat card's **Build a project** does the same, carrying

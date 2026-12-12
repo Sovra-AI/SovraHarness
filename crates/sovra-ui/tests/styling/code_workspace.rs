@@ -3094,14 +3094,31 @@ fn a_new_project_on_the_pi_the_chat_was_about_opens_code_for_that_pi(cx: &mut Te
         let mut thread = sovra_core::ChatThread::new("pi-chat", sovra_core::Timestamp(1));
         thread.messages.push(sovra_core::ChatMessage::user(
             "u1",
-            "Can you see my Raspberry Pi?",
+            "Can you see my Raspberry Pi 4?",
             "Earlier",
         ));
         thread.messages.push(sovra_core::ChatMessage::assistant(
             "a1",
-            "Yes, I can see it. It's online at pi@raspberrypi.local.",
+            "Yes, your Raspberry Pi 4 is online at ada@older-pi.local.",
             "Earlier",
-            vec![],
+            vec![sovra_core::AgUiWidget::RaspberryPi {
+                service_id: "older-pi".into(),
+                board_id: "pi-4-b".into(),
+            }],
+        ));
+        thread.messages.push(sovra_core::ChatMessage::user(
+            "u2",
+            "I also have a Raspberry Pi 5.",
+            "Earlier",
+        ));
+        thread.messages.push(sovra_core::ChatMessage::assistant(
+            "a2",
+            "Your Raspberry Pi 5 is online at sam@newer-pi.local.",
+            "Earlier",
+            vec![sovra_core::AgUiWidget::RaspberryPi {
+                service_id: "newer-pi".into(),
+                board_id: "pi-5".into(),
+            }],
         ));
         events
             .send_blocking(Event::ChatHistoryLoaded {
@@ -3110,6 +3127,19 @@ fn a_new_project_on_the_pi_the_chat_was_about_opens_code_for_that_pi(cx: &mut Te
             .expect("the shell still receives events");
         settle(cx);
         cx.update(|cx| shell.update(cx, |shell, cx| shell.select_thread("pi-chat", cx)));
+        settle(cx);
+        events
+            .send_blocking(Event::Mcp(sovra_core::mcp::McpEvent::Loaded(
+                sovra_core::mcp::McpState {
+                    services: vec![
+                        paired_pi_service("older-pi", "pi-4-b", "older-pi.local", "ada"),
+                        paired_pi_service("newer-pi", "pi-5", "newer-pi.local", "sam"),
+                    ],
+                    notice: None,
+                    local_services: Vec::new(),
+                },
+            )))
+            .expect("the shell still receives services");
         settle(cx);
         type_in_chat(
             &shell,
@@ -3120,7 +3150,7 @@ fn a_new_project_on_the_pi_the_chat_was_about_opens_code_for_that_pi(cx: &mut Te
         cx.update(|cx| {
             assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Code);
             // Nothing was sent to the chat helper.
-            assert_eq!(shell.read(cx).workspace().messages.len(), 2);
+            assert_eq!(shell.read(cx).workspace().messages.len(), 4);
         });
         assert_eq!(
             take(&commands),
@@ -3161,7 +3191,7 @@ fn a_new_project_on_the_pi_the_chat_was_about_opens_code_for_that_pi(cx: &mut Te
             assert_eq!(
                 window.find("code-carried-board").label(),
                 Some(
-                    "For your Raspberry Pi at pi@raspberrypi.local. You can change this under More."
+                    "For your Raspberry Pi at sam@newer-pi.local. You can change this under More."
                 )
             );
             assert_eq!(
@@ -3193,8 +3223,8 @@ fn a_new_project_on_the_pi_the_chat_was_about_opens_code_for_that_pi(cx: &mut Te
                 session_id: "n".into(),
                 device: Some(sovra_core::code::DeviceTarget {
                     model: "raspberry-pi".into(),
-                    address: "pi@raspberrypi.local".into(),
-                    board: None,
+                    address: "sam@newer-pi.local".into(),
+                    board: Some("pi-5".into()),
                 }),
             }
         );
@@ -3202,6 +3232,31 @@ fn a_new_project_on_the_pi_the_chat_was_about_opens_code_for_that_pi(cx: &mut Te
             .filter(|command| matches!(command, Command::Code(CodeCommand::Send { .. })))
             .collect();
         assert_eq!(rest.len(), 0, "{rest:?}");
+    }
+}
+
+fn paired_pi_service(
+    id: &str,
+    board_id: &str,
+    host: &str,
+    user: &str,
+) -> sovra_core::mcp::McpService {
+    let setup = sovra_core::raspberry_pi::PiSetup {
+        board_id: board_id.into(),
+        host: host.into(),
+        user: user.into(),
+    };
+    sovra_core::mcp::McpService {
+        id: id.into(),
+        name: id.into(),
+        phase: sovra_core::mcp::McpPhase::Connected,
+        transport: sovra_core::mcp::McpTransport::Program {
+            command: "sovra".into(),
+            args: setup.arguments().expect("test Pi setup is valid"),
+            env_names: Vec::new(),
+            working_dir: None,
+        },
+        ..sovra_core::mcp::McpService::default()
     }
 }
 

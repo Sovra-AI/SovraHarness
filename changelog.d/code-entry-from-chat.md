@@ -3,7 +3,8 @@
   Arduino" and "take me to the coding page" now open Code. So does "start a new project
   on it" just after the chat talked about your Raspberry Pi; before, that stayed in
   chat. Code still asks where to save first, and the new project is set up for that
-  board: the Pi this chat is about, or your only paired one, with its real address.
+  board: the most recently discussed Pi in the recent conversation, or your only
+  paired one, with its real address.
   Talk that only mentions code ("I used a Mac to build them both", "how do I start a
   project?") stays in chat. When the chat helper understands you want to make software
   in words Sovra didn't catch, its reply gets an **Open in Code** button. `/code` words

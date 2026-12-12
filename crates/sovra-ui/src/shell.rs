@@ -1518,16 +1518,35 @@ impl Shell {
         );
     }
 
-    /// The Pi this chat is about: the one its Pi card names.
+    /// The recent Pi card this chat is about. A later board mention without a card
+    /// leaves its paired service unclear, so do not bind to an older device.
     pub(crate) fn chat_pi_service(&self) -> Option<String> {
-        self.state
+        let skip = self
+            .state
             .messages
+            .len()
+            .saturating_sub(sovra_core::code::entry::EARLIER_MESSAGES);
+        self.state.messages[skip..]
             .iter()
-            .flat_map(|message| &message.widgets)
-            .find_map(|widget| match widget {
-                sovra_core::AgUiWidget::RaspberryPi { service_id, .. } => Some(service_id.clone()),
-                _ => None,
+            .rev()
+            .find_map(|message| {
+                if let Some(service_id) =
+                    message
+                        .widgets
+                        .iter()
+                        .rev()
+                        .find_map(|widget| match widget {
+                            sovra_core::AgUiWidget::RaspberryPi { service_id, .. } => {
+                                Some(service_id.clone())
+                            }
+                            _ => None,
+                        })
+                {
+                    return Some(Some(service_id));
+                }
+                sovra_core::code::entry::device_named(&message.text).map(|_| None)
             })
+            .flatten()
     }
 
     /// Every paired Pi, by its service id.
