@@ -30,6 +30,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ### Fixed
 
+- **Your phone can reconnect after the computer has been asleep.** When the computer
+  wakes, Sovra now restarts phone access by itself. Your phone stays paired, so you
+  should no longer need to forget it and pair it again.
+
 - Give the revised sample chart and project board new patch versions so earlier
   installations can receive the WebKit fixes without replacing immutable package versions.
 
