@@ -2563,19 +2563,20 @@ fn update_review(
         );
     for line in lines {
         let required = line.starts_with("Its required plugins");
-        let mut row = div()
+        let row = div()
             .w_full()
             .min_w_0()
             .whitespace_normal()
             .sovra_text(TextRole::Caption, cx)
             .child(line);
-        if required {
-            row = row
-                .id("plugin-update-dependencies")
+        review = review.child(if required {
+            row.id("plugin-update-dependencies")
                 .test_support()
-                .aria_label("Its required plugins have changed. Review the combined permissions before turning it on again.");
-        }
-        review = review.child(row);
+                .aria_label("Its required plugins have changed. Review the combined permissions before turning it on again.")
+                .into_any_element()
+        } else {
+            row.into_any_element()
+        });
     }
     let apply_id = id.to_owned();
     review.child(
