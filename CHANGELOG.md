@@ -18,6 +18,8 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ### Added
 
+- Document Sovra’s security controls, trust boundaries, limitations and improvement priorities in a source-backed assessment.
+
 - Install a workspace and its exact-version provider dependencies together, review combined permissions once, and prevent shared dependencies from being removed or silently upgraded.
 - Offer the separate Sovra trading plugin in Plugins, with automatic daily currency data and Yahoo historical imports. The offline chart example now includes a chart-first layout, price marks and a practice account.
 

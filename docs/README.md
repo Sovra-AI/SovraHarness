@@ -52,6 +52,8 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 
 ## Understand the implementation
 
+- [Security assessment](security-assessment.md): source-backed controls, limitations and improvement priorities for version 0.12.1.
+
 - [Architecture](architecture.md): crate boundaries and the Command/Event protocol.
 - [Agent loop](agent-loop.md): delegation, limits, and streamed progress.
 - [OpenCode implementation audit](opencode-implementation-audit.md): source-backed comparison with the sibling OpenCode checkout, missing capabilities, defects and verification results.

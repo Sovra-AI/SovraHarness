@@ -1,0 +1,440 @@
+# Sovra security assessment
+
+Source assessment — 12 December 2026.
+
+Baseline: version 0.12.1, commit `2c7e02682d8ff50c717a70494df1d59075ec3f8b`.
+This document is a source review, not a penetration-test certificate.
+The assessment covers the major application trust boundaries; it does not
+prove every code path safe or establish compliance certification.
+
+**Overall judgment: substantial defensive engineering, with uneven protection across capabilities.**
+Sovra has credible controls for production credential storage, native OAuth,
+plugin isolation and authenticated control sessions. These are implemented
+mechanisms, not just policy statements. Nevertheless, the inspected version
+should be treated as a powerful desktop assistant operating with its user's
+trust. It is not established here as a hardened environment for hostile code,
+compromised plugins with allowed network access, or highly sensitive unattended
+work. An overall numeric score would hide the difference between its stronger
+plugin boundary and ordinary approved native command execution.
+
+For routine personal work on a protected computer, with trusted providers,
+limited integrations and careful approvals, the design has useful defenses.
+For confidential organizational data, first address remote HTTP configurations,
+platform file-permission assurance, signing assurance and external-tool scope.
+For arbitrary untrusted repositories or native tools, use an independently
+isolated environment with restricted credentials. This is a qualitative source
+assessment, not a comparative benchmark against other assistants.
+
+Assets considered are credentials, conversations, indexed documents, artifacts,
+training data/models, account permissions, device keys and command authority.
+Threats include malicious remote content, plugin publishers, network observers,
+unpaired peers, compromised paired devices and local processes. A compromised
+OS or same-user malware can bypass many application protections; no claim of
+resistance to those threats is made. Provider retention, cloud account security,
+relay operation and installed-binary provenance require evidence outside this
+checkout. All findings below apply to the pinned baseline, not unreviewed later
+branches or every published binary.
+
+**WebAssembly plugin isolation has meaningful enforced limits.**
+The implementation rejects imports other than the explicitly linked Sovra functions,
+provides no WASI interface, creates a fresh store per invocation, and limits linear
+memory to 64 MiB, tables to four with 10,000 entries each, and instances to one.
+Input and output are each capped at 256 KiB. Fuel accounting limits executed
+instructions; resumable tool execution additionally checks a 45-second elapsed-time
+budget between fuel slices. These controls reduce direct filesystem/process access
+and resource exhaustion by plugin code. They do not establish the safety of data
+sent to an allowed network destination.
+
+Evidence: [interpreter implementation](../crates/sovra-wasm/src/lib.rs), especially
+`WasmCodeEngine::load`, `LoadedCode::call`, `WasmCode::run`, and `link`.
+
+A timing qualification follows from the call order: module startup and guest allocation
+execute before `run` starts its elapsed-time clock. They receive fuel limits but
+are outside that clock's coverage. Host network calls also require their own
+runtime deadline. A single hard wall-clock guarantee for the entire invocation
+must therefore be verified at the runtime boundary before being claimed.
+
+**Credential protection: a sound production default with a deliberate development exception.**
+The composition root selects `OsCredentialStore` unless both debug assertions
+and `SOVRA_DEV=1` are present. Release builds therefore do not select plaintext
+files through that flag. The production store uses the keyring library and
+returns generic credential errors; the inspected path does not silently fall
+back to disk when the keychain fails. Oversized credentials use a split-entry
+adapter. Its implementation bounds part counts and returns an empty credential
+for missing parts or mismatched total length. Writes replace numbered parts
+before the header; this is not a transactional keychain update. In particular,
+length checks alone do not detect every mixed old/new value after a partial
+rewrite of an existing split secret. Use fault-injection tests before claiming
+atomic token rotation. Evidence: [split storage](../crates/sovra-providers/src/storage/split.rs).
+
+Development credentials are plaintext. On Unix, writes tighten the directory
+to 0700 and the file to 0600, including existing files. These permissions reduce
+access by other operating-system users; they do not protect against a process
+already running as the same user. The shown implementation has no equivalent
+explicit Windows ACL adjustment. Development stores should therefore contain
+separate, limited test credentials. File reads follow ordinary filesystem
+semantics, so this store is not a defense against a hostile local account.
+
+Environment-provided model keys are only used for the recognized built-in
+connection IDs, provider kinds and exact default endpoint URLs. This reduces
+the risk of forwarding an environment key to an edited destination.
+Evidence: [credential selection](../crates/sovra-app/src/main.rs),
+[storage and endpoint binding](../crates/sovra-providers/src/storage.rs).
+Keychain storage protects persisted credentials; it does not imply encryption
+of conversations, attachments or every application setting.
+
+**Native OAuth: good protocol building blocks.**
+The shared callback listener binds IPv4 loopback on an ephemeral port. State
+and PKCE verifier each use 32 bytes from the operating-system random source;
+the challenge uses SHA-256 and URL-safe base64. Debug formatting excludes the
+verifier and authorization URL. Request and header sizes, socket read time,
+overall wait time and cancellation are bounded. The callback parser checks the
+expected state before returning a grant. This reduces callback forgery and
+intercepted authorization-code reuse. Duplicate state/code/error parameters are
+also rejected. Google token exchange uses fixed HTTPS endpoints and refreshes
+under a serialized lock; token freshness considers monotonic and wall clocks.
+Microsoft persists a returned replacement refresh token before caching the new
+access token. These controls reduce concurrency and stale-session mistakes;
+they do not make vault persistence atomic across multiple keychain entries.
+Sources: [Google token lifecycle](../crates/sovra-google/src/oauth.rs),
+[Google session locking](../crates/sovra-google/src/lib.rs),
+[Microsoft session persistence](../crates/sovra-microsoft/src/lib.rs).
+Evidence: [native OAuth implementation](../crates/sovra-oauth/src/lib.rs).
+
+**Coding permissions: useful application checks, with a significant trust boundary.**
+Rules use the last matching configured rule. Saved approvals can resolve an
+ask but cannot override a configured deny. Plan mode refuses edit actions
+before rule evaluation. Parsed command reads and directory changes are checked
+separately, so a command approval cannot automatically erase those requirements.
+These are valuable controls against accidental or model-selected actions.
+
+The inspected runtime passes `sandboxed: false` and refuses selection of Bypass
+mode without an active OS sandbox. Do not interpret the existence of sandbox
+fields or the WebAssembly plugin sandbox as proof that ordinary coding commands
+are contained by an OS sandbox. Once an ordinary command is approved, its
+program's behavior is a separate trust decision; command-text analysis cannot
+establish all effects of arbitrary executables or scripts. Auto mode should not
+be described as providing the same isolation as plugin WebAssembly.
+Evidence: [permission decisions](../crates/sovra-core/src/code/permissions.rs),
+[runtime mode selection and shell blocks](../crates/sovra-runtime/src/code.rs).
+The native tool dispatcher evaluates the request actions, refuses deny results,
+and waits for an answer on ask decisions. It rechecks for a configured deny
+after the approval wait. This supports the native-path claim;
+it is not proof that external helper engines enforce identical policy.
+Evidence: [tool dispatcher](../crates/sovra-runtime/src/code/turn.rs).
+
+**Development control: authenticated local access with platform qualifications.**
+The endpoint binds only to IPv4 loopback, uses a fresh 256-bit random token and
+activation generation, and validates a bounded newline-delimited request before
+dispatch. Authentication compares all bytes after checking length. A private
+endpoint descriptor and an OS-held owner lock coordinate discovery; stale
+endpoint cleanup avoids sending an old token to a subsequently reused port.
+The composition root explicitly starts development access off in release builds,
+even if a development preference was retained. These are strong defaults for a
+powerful interface that can inspect and operate the UI.
+
+The shared private-storage helper rejects symlinks at the checked file/directory
+and enforces owner-only permission bits on Unix. Its non-Unix permission check
+is a no-op: equivalent Windows ACL enforcement is not demonstrated here.
+This is a hardening gap requiring platform validation, not evidence that every
+Windows install is exposed. Inherited user-profile ACLs may protect it, but
+that environmental protection must be verified. Same-user malware remains
+outside what filesystem permissions and a local bearer token can reliably stop.
+Evidence: [endpoint](../crates/sovra-runtime/src/development/endpoint.rs),
+[private storage](../crates/sovra-runtime/src/private_storage.rs),
+[startup policy](../crates/sovra-app/src/main.rs).
+
+**Phone control: layered authorization and replay defenses.**
+The runtime ties requests to the transport-reported peer and live activation.
+The session guard requires the exact activation, connection session and next
+sequence, refusing repeats, gaps and old sessions. It renews after 4096 requests
+rather than retaining an unbounded replay ledger. UI mutations require an
+observation revision; data queries share the sequence counter. Invalid requests
+consume their admitted sequence, avoiding ambiguous reuse after rejection.
+
+Connection handling caps live connections at 16, applies handshake/read/reply
+deadlines, and closes a connection after three pairing/authorization refusals.
+The actor separates paired and unpaired request budgets and rechecks authorization
+for pending UI replies. These controls address several common remote-control
+failure modes. Their presence does not establish that every rendered secret is
+redacted or that every UI target is safe; see the UI observation limits below.
+
+Pairing is a continuing trust grant. The runtime can restore listening for a
+remembered phone after launch. During a new pairing invitation, UI controls pause,
+but authorized record reads continue. A user must therefore distinguish stopping
+control, forgetting a phone, and simply closing a pairing card. A compromised
+paired phone is a materially different threat from an unauthenticated network
+peer. The transport uses iroh endpoints restricted to the remote-control ALPN,
+obtains peer identity from the established connection, and bounds request and
+response reads. Pairing storage takes an owner lock and rejects a damaged
+allowlist instead of enabling access. Evidence:
+[remote transport](../crates/sovra-mesh/src/remote.rs),
+[pairing storage](../crates/sovra-runtime/src/remote_control/storage.rs).
+Evidence: [remote actor](../crates/sovra-runtime/src/remote_control.rs),
+[connection worker](../crates/sovra-runtime/src/remote_control/worker.rs),
+[session validation and regression tests](../crates/sovra-core/src/remote_control/session.rs).
+The tests cited here were inspected, not executed during this review yet.
+
+**Plugin network boundary and timeout qualification.**
+The inspected plugin HTTP client requires HTTPS, refuses redirects, disables
+system proxies and installs a dedicated public-address DNS resolver. It sets a
+15-second request timeout and 10-second connection timeout. Workspace calls bind
+the grant to the installed package checksum and declared tool, permit only two
+concurrent workspace tools, and retain the semaphore permit inside the blocking
+worker. Those are substantive restrictions beyond model instructions.
+
+The runtime waits at most 60 seconds for the blocking plugin call and gives its
+network gate that deadline. Timing out the join does not itself terminate an
+already-running blocking worker. Combined with the earlier interpreter finding,
+this means the user-facing timeout should not be presented as proof of immediate
+CPU termination during module initialization or allocation. Fuel still bounds
+those phases. A targeted regression should exercise a costly start function and
+allocator, verify eventual worker completion, and measure the actual deadline.
+Evidence: [plugin runtime](../crates/sovra-runtime/src/plugins/code.rs).
+
+**Data at rest and logs: local storage is not an encryption guarantee.**
+The memory adapter opens an embedded SurrealKV directory by default. Its inspected
+configuration/opening path does not configure application-level encryption.
+Credential protection must therefore not be generalized to the memory database.
+The adapter also has a remote URL variant whose comment explicitly says
+remote authentication is not wired; this is not evidence that the desktop
+exposes a database server. It is a reason not to treat that adapter option as a
+production-ready authenticated remote store.
+Evidence: [store configuration](../crates/sovra-store-surreal/src/lib.rs).
+
+Logging retains at most 14 daily files and defaults to info in release builds,
+with more verbose development logging and a `RUST_LOG` override. The logging
+initializer does not itself implement a universal secret-redaction filter or
+explicit owner-only file permissions. Individual call sites must avoid sensitive
+fields. Plugin debug logging can contain guest-supplied text, so logs deserve
+review before sharing. File-count retention is not a strict byte budget or a
+promise that a record disappears exactly fourteen days later.
+Evidence: [logging setup](../crates/sovra-app/src/logging.rs),
+[plugin log host function](../crates/sovra-wasm/src/lib.rs).
+
+**Model endpoints: configurable HTTP is a confidentiality risk.**
+`validate_connection` accepts HTTP as well as HTTPS without limiting HTTP to
+loopback. It rejects credentials embedded in URLs and validates header values,
+which helps prevent accidental URL-secret storage and header injection. But a
+remote plain-HTTP endpoint can expose prompts and authentication material to
+network observers. This is a concrete accepted configuration, not a demonstrated
+attack against a default HTTPS provider. Recommend requiring HTTPS for remote
+endpoints, with an explicit, narrowly scoped local-development exception.
+Evidence: [model connection validation](../crates/sovra-providers/src/connection.rs).
+
+**Connected services: do not generalize the plugin network sandbox.**
+The MCP HTTP client refuses redirects and sets request/connect deadlines.
+Sign-in URL validation rejects unsafe schemes, embedded credentials, and many
+literal/local-name private destinations. However, the inspected validator
+classifies ordinary dotted DNS names as public without resolving them, and the
+shared MCP client shown here does not install the plugin's public-address DNS
+resolver. A domain resolving to a private address therefore needs a dedicated
+end-to-end test before claiming DNS-rebinding-resistant SSRF protection for
+this path. TLS remains a separate constraint on any practical exploit.
+Evidence: [MCP endpoint policy](../crates/sovra-runtime/src/mcp/endpoints.rs),
+[MCP client](../crates/sovra-runtime/src/mcp.rs).
+Local MCP programs launch as child processes with kill-on-drop; that lifecycle
+control is not a WebAssembly or operating-system sandbox. Their publisher and
+executable require trust. Evidence: [program transport](../crates/sovra-runtime/src/mcp/programs.rs).
+
+**Supply chain and releases: useful gates with accepted residual risk.**
+Workspace code forbids unsafe Rust. This does not forbid unsafe implementation
+inside dependencies or native libraries. `deny.toml` rejects unknown registries,
+unknown Git sources, wildcard versions and yanked dependencies, while retaining
+explicit advisory exceptions with stated rationales. Those rationales are
+repository assertions requiring periodic revalidation against the release
+platform graphs and reachable inputs; a passing deny gate does not mean zero
+known advisories. No advisory exploitability determination is made here solely
+from an ignore entry.
+Evidence: [workspace lints](../Cargo.toml), [dependency policy](../deny.toml),
+[CI gate](../.github/workflows/ci.yml).
+
+The release workflow conditionally signs/notarizes when signing secrets are
+available. It can skip signing when they are absent. The workflow alone cannot
+prove that a particular downloaded installer is signed: verify the actual
+published artifact, platform signature and release provenance. Making signing
+mandatory for production publication would strengthen distribution assurance.
+Evidence: [release workflow](../.github/workflows/release.yml).
+
+**AI-specific threat model.**
+A malicious document, repository instruction, retrieved fact or tool response
+can influence the model to request an inappropriate action. Model instructions
+are not an authorization boundary; deterministic permission checks, limited
+credentials and isolation determine the consequence. Retrieval and fine-tuning
+do not eliminate this class of risk. This review must assess each tool's actual
+authorization path rather than assume that a careful system prompt protects it.
+See [OWASP prompt-injection guidance](https://genai.owasp.org/llmrisk/llm01-prompt-injection/).
+The loopback/PKCE OAuth design discussed above uses building blocks described in
+[RFC 8252](https://www.rfc-editor.org/rfc/rfc8252); this is not a claim of complete
+protocol conformance across every provider.
+
+**Files and model downloads: bounded parsing and integrity checks help.**
+The attachment reader bounds encoded bytes, extracted text, media counts and
+image allocations/dimensions. Archive traversal operates in memory; member
+names do not become extraction paths. A shared expanded-byte budget limits
+nested extraction, and ordinary attachment traversal caps entry counts. Indexed
+reading uses different budgets, so attachment limits must not be advertised as
+universal indexing limits. Parser dependencies remain an attack surface even
+when the surrounding Rust code is safe.
+Evidence: [file reader](../crates/sovra-files/src/lib.rs),
+[archive traversal](../crates/sovra-files/src/archives.rs).
+
+Training model downloads carry pinned byte counts and SHA-256 values into the
+shared downloader, which verifies the digest before finalizing the file.
+The later readiness check verifies the revision marker and sizes, rather than
+rehashing all contents. Download integrity therefore does not establish ongoing
+protection from a same-user attacker modifying a cached file without changing
+its size. Training on private records can also carry information into the
+resulting model; model files and training datasets deserve the same access and
+sharing controls as their sources.
+Evidence: [verified downloader](../crates/sovra-runtime/src/download.rs),
+[training model readiness](../crates/sovra-runtime/src/training/tune/download.rs).
+
+**Messaging: approvals have explicit exceptions.**
+Messaging access binds callers to a session and turn. Channel-originated sessions
+are refused the generic messaging accessor, reducing a direct route from inbound
+messages to arbitrary outbound messaging tools. Read results explicitly label
+message content untrusted. The send actor distinguishes not-sent, unconfirmed,
+and refused outcomes; an ambiguous lost send is not blindly repeated.
+
+A trusted recipient can receive a limited number of sends per turn without
+review; UI-prepared drafts still require review. Confirmed scheduled jobs also
+send without a new review at execution time. Thus “every message requires a
+fresh confirmation” would be inaccurate. Trusting a chat and scheduling a send
+are security-relevant grants, especially when external message text enters
+model context. The recipient's service and devices also hold their own copies;
+local deletion cannot revoke a delivered message.
+Evidence: [messaging authorization and delivery](../crates/sovra-runtime/src/connections/messaging.rs).
+
+**Groups: content encryption with explicit history-sharing semantics.**
+The mesh cipher uses AES-256-GCM with random 96-bit nonces for lane content,
+and binds authenticated data to group/lane/key/author context supplied by core.
+Device-key sealing uses ephemeral X25519 agreement with a domain-separated
+SHA-256 derivation, rejects all-zero shared secrets, and excludes secret material
+from Debug output. These are substantive cryptographic controls; this review
+has not independently audited the protocol or established forward secrecy.
+Evidence: [mesh cipher](../crates/sovra-mesh/src/cipher.rs).
+
+Core's lane-key policy retires keys held by removed computers for new content.
+Removal cannot erase information or keys already delivered. New members can
+receive older keys and read history, which is a deliberate sharing policy users
+must understand before admitting someone. Contributor-only access uses separate
+keys for submitted content rather than receiving readers' group keys. Review
+membership changes as data-access grants, not just collaboration settings.
+Evidence: [lane-key policy](../crates/sovra-core/src/group/lane_keys.rs).
+
+**UI observation, voice and connected accounts.**
+Development inspection omits native input values to avoid disclosing passwords
+or keys through accessibility values. Screenshots use the rendered window image,
+so visible sensitive text remains visible to an authorized viewer. Omitting
+input values is not screenshot redaction. Evidence:
+[UI control implementation](../crates/sovra-ui/src/development_view.rs).
+
+GitHub's configured device-flow scopes are `repo read:org`, which represent a
+broad repository/account trust grant; a narrow pasted token should be preferred
+where it can satisfy the task. Google and Microsoft build requests from selected
+services and track returned grants, but individual service scope breadth still
+matters. Token storage cannot reduce privileges already granted by the provider.
+Evidence: [GitHub scopes](../crates/sovra-core/src/github.rs),
+[Google adapter](../crates/sovra-google/src/lib.rs),
+[Microsoft adapter](../crates/sovra-microsoft/src/lib.rs).
+
+Online-storage documentation explicitly permits some private-network HTTP
+services and warns that network observers can read passwords. It describes
+separate permission to save and confirmation before replacement. Treat those
+as capability-specific rules, not a universal guarantee against accidental
+sharing. Native voice is another distinct trust boundary: its documented
+speech executable receives read-aloud text as a process argument, visible to
+software with process-list access. Its local processing helps avoid sending
+raw audio to a speech provider, while subsequently sent transcripts still go
+to the selected chat model. These points are documented behavior, not live
+verification in this review. Sources: [online storage](online-storage.md),
+[voice privacy](voice.md).
+
+**Priorities for improvement and verification.**
+
+| Priority | Finding or risk | Recommended action | Evidence needed to close |
+| --- | --- | --- | --- |
+| High when used remotely | Plain HTTP model endpoints accepted | Require HTTPS outside an explicit local exception | Validation and credential-transmission regression tests |
+| High for hostile code | Ordinary coding/MCP programs are trusted native processes | Provide real OS isolation or clearly scope execution to trusted projects | Platform escape and denied-access tests |
+| High for release assurance | Signing can be skipped | Require production signatures and verify actual installers | Signature/notarization results for every platform artifact |
+| Medium, exposure-dependent | Windows private-file ACL enforcement not demonstrated | Enforce or validate owner-only ACLs | Tests under a second local account |
+| Medium, needs reproduction | MCP sign-in URL checks do not demonstrate DNS pinning | Apply resolved-address policy to metadata-driven requests | DNS rebinding/private-target tests |
+| Medium, availability | Plugin timeout does not terminate a blocking worker immediately | Cover startup/allocation in bounded execution policy | Measured adversarial startup/allocator tests |
+| Medium, confidentiality | Logs, cached models and local data depend on host protections | Document retention; enforce permissions; consider encryption and integrity rechecks | Filesystem and log-content tests |
+| Ongoing | Dependencies include explicit advisory exceptions | Revalidate reachability and remove exceptions as fixes become usable | Current platform dependency graphs and advisory review |
+
+The priorities describe deployment consequences, not CVSS scores or confirmed
+remote exploits. The Windows, DNS and timeout items need targeted validation
+before making stronger exploitability claims. Keep development access off when
+unneeded, forget lost phones, review trusted recipients and scheduled sends,
+use limited service credentials, and protect the host and its backups. Those
+steps reduce exposure without implying they repair the implementation gaps.
+
+**Project files and plugin provenance.**
+Native project-file operations use a cap-std directory capability for reads and
+writes, with bounded search and snapshot sizes. This is a useful path boundary
+for those APIs, distinct from an approved shell program's ambient access.
+Rewind snapshots also retain old content, including potentially sensitive files;
+a reversible edit is not secure erasure. Evidence:
+[project file adapter](../crates/sovra-files/src/project.rs).
+
+Plugin package parsing verifies the exact downloaded bytes against the catalog
+SHA-256 and binds code approval to the installed package checksum. This prevents
+an unchanged approval from silently describing different bytes. A checksum
+provided by the same publisher as the package does not authenticate an honest
+publisher: a compromised catalog can publish both malicious bytes and their
+correct digest. Repository revision pinning helps reproducibility, while the
+chosen repository remains a trust decision. Evidence:
+[plugin validation](../crates/sovra-core/src/plugins.rs),
+[plugin distribution contract](plugins.md).
+
+**Generated websites: source viewing, browser execution and builds differ.**
+The native source view does not execute generated JavaScript. Static hosting
+serves an in-memory snapshot on loopback and validates the Host header against
+its own localhost address/port. Browser previews can nevertheless execute
+JavaScript and make outbound requests. Treat opening generated content as a
+trust decision rather than assuming that loopback hosting makes its behavior
+safe.
+
+Framework projects also introduce native build execution. The project runner
+requires terminal access and invokes npm installation and the project's build
+command through the terminal executor. `--ignore-scripts` reduces automatic
+package lifecycle execution; explicitly invoking `npm run build` still runs
+the selected build script. This is outside the WebAssembly plugin sandbox.
+Evidence: [static hosting](../crates/sovra-runtime/src/artifacts/hosting.rs),
+[framework builds](../crates/sovra-runtime/src/artifacts/project.rs),
+[website behavior](teams-and-artifacts.md).
+
+**Where sensitive information crosses a boundary.**
+
+| Activity | Boundary | Practical implication |
+| --- | --- | --- |
+| Send to a hosted model | Computer → selected provider | Relevant prompt/context leaves the computer; provider policy matters |
+| Use a local model | App → configured local server | Avoids a hosted inference destination, but other enabled tools may still use the network |
+| Call a connected tool | App → external service or local process | Its credentials and implementation define additional access |
+| Enable plugin network access | WebAssembly → approved destinations | Sandboxing does not prevent disclosure to a destination deliberately allowed |
+| Pair a phone | Desktop → authenticated device | Device trust includes authorized observations and record reads |
+| Share group content | Local records → authorized member devices | Previously received data cannot be recalled by removing membership |
+| Train or export a model | Source records → model artifact | Treat resulting artifacts as potentially sensitive |
+| Open/build a website | Source → browser or native build tools | Browser requests and native build scripts have different permissions |
+
+**Review coverage and evidence limits.**
+The source review covered credential selection/storage, native OAuth, native
+coding permissions and project IO, WebAssembly execution and networking,
+MCP endpoints/processes, development and phone control, local memory/logging,
+file parsing, downloads/training caches, messaging, group encryption, provider
+connections, dependency policy and release configuration. Voice and online
+storage include explicitly identified documentation-based observations.
+
+No live exploitation, provider-account mutation, binary signature verification,
+cross-platform ACL test, cryptographic protocol audit or exhaustive dependency
+reachability analysis was performed. No app was launched for this documentation
+change. Existing regression tests were inspected as implementation evidence;
+they are not reported as passed without execution. The recommended validation
+items are follow-up engineering work, not proof of currently exploitable flaws.
+
+Verification: local source links resolve and `git diff --check` passed.
+The full repository CI suite was not run for this documentation-only assessment:
+the shared machine lacked sufficient free disk to start the queued check.
+No test pass, live security validation or release-status verdict is claimed.
