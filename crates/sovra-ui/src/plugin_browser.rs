@@ -615,9 +615,8 @@ impl PluginFilter {
             Self::All => IconName::LayoutDashboard,
             Self::Official => IconName::Puzzle,
             Self::Samples => IconName::Sparkles,
-            Self::Yours => IconName::LibraryBig,
+            Self::Yours | Self::Catalog => IconName::LibraryBig,
             Self::Add => IconName::Plus,
-            Self::Catalog => IconName::LibraryBig,
         }
     }
 
