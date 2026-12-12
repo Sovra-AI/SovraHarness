@@ -623,7 +623,9 @@ async fn phone_access_cut_off_from_every_relay_is_opened_afresh() {
 
     // Reachable on this network only: nothing to watch, however long it lasts.
     actor.restart_when_cut_off(start).await;
-    actor.restart_when_cut_off(start + Duration::from_hours(1)).await;
+    actor
+        .restart_when_cut_off(start + Duration::from_hours(1))
+        .await;
     assert!(!first.closed.load(Ordering::SeqCst));
 
     // A relay blip that heals by itself is left alone.
@@ -631,7 +633,9 @@ async fn phone_access_cut_off_from_every_relay_is_opened_afresh() {
     actor.restart_when_cut_off(start).await;
     actor.restart_when_cut_off(start + just_under).await;
     *first.online.lock().unwrap() = Some(true);
-    actor.restart_when_cut_off(start + FIRST_CUT_OFF_RESTART).await;
+    actor
+        .restart_when_cut_off(start + FIRST_CUT_OFF_RESTART)
+        .await;
     assert!(!first.closed.load(Ordering::SeqCst), "back by itself");
 
     // Cut off for good: opened afresh, the phone still paired.
@@ -640,7 +644,9 @@ async fn phone_access_cut_off_from_every_relay_is_opened_afresh() {
     actor.restart_when_cut_off(lost).await;
     actor.restart_when_cut_off(lost + just_under).await;
     assert!(!first.closed.load(Ordering::SeqCst), "not yet");
-    actor.restart_when_cut_off(lost + FIRST_CUT_OFF_RESTART).await;
+    actor
+        .restart_when_cut_off(lost + FIRST_CUT_OFF_RESTART)
+        .await;
     assert!(first.closed.load(Ordering::SeqCst));
     let second = endpoints.try_recv().expect("a fresh endpoint is opened");
     assert!(actor.state.generation.is_some());
@@ -651,9 +657,13 @@ async fn phone_access_cut_off_from_every_relay_is_opened_afresh() {
     *second.online.lock().unwrap() = Some(false);
     let again = lost + Duration::from_mins(5);
     actor.restart_when_cut_off(again).await;
-    actor.restart_when_cut_off(again + FIRST_CUT_OFF_RESTART).await;
+    actor
+        .restart_when_cut_off(again + FIRST_CUT_OFF_RESTART)
+        .await;
     assert!(!second.closed.load(Ordering::SeqCst), "the wait has grown");
-    actor.restart_when_cut_off(again + FIRST_CUT_OFF_RESTART * 2).await;
+    actor
+        .restart_when_cut_off(again + FIRST_CUT_OFF_RESTART * 2)
+        .await;
     assert!(second.closed.load(Ordering::SeqCst));
     let third = endpoints.try_recv().expect("opened afresh again");
 
@@ -663,13 +673,17 @@ async fn phone_access_cut_off_from_every_relay_is_opened_afresh() {
     assert!(actor.state.invitation.is_some());
     let pairing = again + Duration::from_hours(1);
     actor.restart_when_cut_off(pairing).await;
-    actor.restart_when_cut_off(pairing + MAX_CUT_OFF_RESTART).await;
+    actor
+        .restart_when_cut_off(pairing + MAX_CUT_OFF_RESTART)
+        .await;
     assert!(!third.closed.load(Ordering::SeqCst));
     assert!(actor.state.invitation.is_some());
 
     // Stop holds: nothing is opened for a stopped computer.
     actor.command(RemoteCommand::Stop).await;
-    actor.restart_when_cut_off(pairing + Duration::from_hours(2)).await;
+    actor
+        .restart_when_cut_off(pairing + Duration::from_hours(2))
+        .await;
     assert_eq!(actor.state.generation, None);
     assert!(endpoints.try_recv().is_err());
 }

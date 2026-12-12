@@ -479,7 +479,10 @@ impl Actor {
     /// Left alone while a phone is connected (it is working, perhaps on this network
     /// with no Internet) and while a pairing code is showing (a restart would drop it).
     async fn restart_when_cut_off(&mut self, now: Instant) {
-        let online = self.endpoint.as_ref().and_then(|endpoint| endpoint.online());
+        let online = self
+            .endpoint
+            .as_ref()
+            .and_then(|endpoint| endpoint.online());
         match online {
             Some(false) => {}
             Some(true) => {
