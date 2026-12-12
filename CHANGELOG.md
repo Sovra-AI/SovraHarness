@@ -16,6 +16,11 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- Add native Supabase project and Firebase/Identity Platform sign-in forms with
+  provider-specific field hints, private password submission, masked TOTP input
+  and password clearing after submission or a provider change. Verification must
+  finish before a project session is accepted.
+
 - Stage the authentication plugin into development bundles and installers from
   a pinned public source commit with a checked SHA-256 digest and frozen-runtime
   smoke test; installed users do not need Python or a plugin-store account.

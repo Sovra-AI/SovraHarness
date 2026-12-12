@@ -79,6 +79,7 @@ impl AuthRuntime {
             plugin_path: None,
             active_setup: None,
             advanced_cancel: None,
+            advanced_verification: None,
             advanced_tasks: Vec::new(),
             store: None,
             google,
@@ -126,6 +127,7 @@ impl AuthRuntime {
                     | AuthCommand::StartGoogleSignIn
                     | AuthCommand::StartAdvancedSignIn(_)
                     | AuthCommand::RestoreAdvancedSignIn(_)
+                    | AuthCommand::StartProjectSignIn { .. }
             ) {
                 self.server
                     .handle(sovra_core::server::ServerCommand::SignOut);
@@ -162,6 +164,7 @@ struct Actor {
     plugin_path: Option<std::path::PathBuf>,
     active_setup: Option<sovra_core::advanced_signin::SignInSetup>,
     advanced_cancel: Option<tokio::sync::oneshot::Sender<()>>,
+    advanced_verification: Option<Sender<String>>,
     advanced_tasks: Vec<tokio::task::JoinHandle<()>>,
     handle: tokio::runtime::Handle,
     store: Option<Arc<dyn MemoryStore>>,
@@ -305,6 +308,8 @@ impl Actor {
             | AuthCommand::StartGoogleSignIn => true,
             AuthCommand::StartAdvancedSignIn(_)
             | AuthCommand::RestoreAdvancedSignIn(_)
+            | AuthCommand::StartProjectSignIn { .. }
+            | AuthCommand::VerifyAdvancedSignIn { .. }
             | AuthCommand::CancelAdvancedSignIn
             | AuthCommand::Server(_)
             | AuthCommand::Load
@@ -319,12 +324,31 @@ impl Actor {
         }
         match command {
             AuthCommand::StartAdvancedSignIn(setup) => {
-                self.start_advanced(setup, crate::advanced_signin::Operation::Login)
+                self.start_advanced(setup, crate::advanced_signin::Operation::Login, None)
                     .await
             }
             AuthCommand::RestoreAdvancedSignIn(setup) => {
-                self.start_advanced(setup, crate::advanced_signin::Operation::Status)
+                self.start_advanced(setup, crate::advanced_signin::Operation::Status, None)
                     .await
+            }
+            AuthCommand::StartProjectSignIn { setup, credentials } => {
+                self.start_advanced(
+                    setup,
+                    crate::advanced_signin::Operation::Login,
+                    Some(credentials),
+                )
+                .await;
+            }
+            AuthCommand::VerifyAdvancedSignIn { code } => {
+                if code.len() != 6 || !code.bytes().all(|byte| byte.is_ascii_digit()) {
+                    self.fail(
+                        AuthField::General,
+                        "Enter the six-digit code from your authenticator app.".into(),
+                    )
+                    .await;
+                } else if let Some(sender) = self.advanced_verification.take() {
+                    let _ = sender.try_send(code);
+                }
             }
             AuthCommand::CancelAdvancedSignIn => {
                 self.stop_browser_wait();
@@ -385,7 +409,7 @@ impl Actor {
                 }
                 self.emit_local_profiles().await;
                 if let Some(setup) = connected {
-                    self.start_advanced(setup, crate::advanced_signin::Operation::Logout)
+                    self.start_advanced(setup, crate::advanced_signin::Operation::Logout, None)
                         .await;
                 }
             }
@@ -419,6 +443,7 @@ impl Actor {
         &mut self,
         setup: sovra_core::advanced_signin::SignInSetup,
         operation: crate::advanced_signin::Operation,
+        credentials: Option<sovra_core::advanced_signin::SignInCredentials>,
     ) {
         self.stop_browser_wait();
         if let Err(message) = setup.validate() {
@@ -442,6 +467,8 @@ impl Actor {
         let attempt = self.attempt;
         let (cancel, cancelled) = tokio::sync::oneshot::channel();
         self.advanced_cancel = Some(cancel);
+        let (verification, codes) = async_channel::bounded(1);
+        self.advanced_verification = Some(verification);
         let (progress, updates) = async_channel::bounded(8);
         let inbox = self.inbox.clone();
         self.advanced_tasks.push(self.handle.spawn(async move {
@@ -449,6 +476,8 @@ impl Actor {
                 &path,
                 Some(&setup),
                 operation,
+                credentials.as_ref(),
+                Some(codes),
                 progress,
                 cancelled,
             );
@@ -530,6 +559,8 @@ impl Actor {
                 &path,
                 None,
                 crate::advanced_signin::Operation::Saved,
+                None,
+                None,
                 progress,
                 cancelled,
             )
@@ -810,6 +841,7 @@ impl Actor {
     }
 
     fn stop_browser_wait(&mut self) {
+        self.advanced_verification = None;
         if let Some(cancel) = self.advanced_cancel.take() {
             let _ = cancel.send(());
         }

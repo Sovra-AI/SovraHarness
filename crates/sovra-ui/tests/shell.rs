@@ -3349,3 +3349,89 @@ fn advanced_signin_is_available_before_login_and_preserves_failed_setup(cx: &mut
         }
     }
 }
+
+#[gpui_kit::test]
+fn advanced_project_signin_waits_for_verification_and_clears_password(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(640.), px(420.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        Root::new(shell, window, cx)
+    });
+    events
+        .send_blocking(Event::Auth(sovra_core::AuthEvent::Loaded {
+            session: None,
+            has_accounts: false,
+            google_ready: false,
+        }))
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal_login_control(window, "login-advanced-btn", cx);
+        window.click("login-advanced-btn", cx);
+        reveal_signin_control(
+            window,
+            "advanced-sign-in-screen",
+            "advanced-provider-firebase",
+            cx,
+        );
+        window.click("advanced-provider-firebase", cx);
+        for (id, value) in [
+            ("advanced-address", "example-project"),
+            (
+                "advanced-client-id",
+                "AIzaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            ),
+            ("advanced-email", "sam@example.com"),
+            ("advanced-password", "test-only-password"),
+        ] {
+            reveal_signin_control(window, "advanced-sign-in-screen", id, cx);
+            window.click(id, cx);
+            window.input(value, cx);
+        }
+        reveal_signin_control(window, "advanced-sign-in-screen", "advanced-connect", cx);
+        window.click("advanced-connect", cx);
+        reveal_signin_control(window, "advanced-sign-in-screen", "advanced-password", cx);
+        assert!(
+            window
+                .find("advanced-password")
+                .value()
+                .unwrap_or_default()
+                .is_empty()
+        );
+    })
+    .unwrap();
+    assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command,
+        Command::Auth(sovra_core::AuthCommand::StartProjectSignIn { setup, credentials })
+        if setup.provider == sovra_core::advanced_signin::SignInProvider::Firebase
+            && credentials.email == "sam@example.com" && credentials.password == "test-only-password"
+    )));
+    events
+        .send_blocking(Event::Auth(sovra_core::AuthEvent::AdvancedSignInProgress(
+            sovra_core::advanced_signin::SignInProgress::VerificationRequired,
+        )))
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        assert!(window.try_find("advanced-sign-in-screen").is_some());
+        reveal_signin_control(
+            window,
+            "advanced-sign-in-screen",
+            "advanced-verification-code",
+            cx,
+        );
+        window.click("advanced-verification-code", cx);
+        window.input("123456", cx);
+        reveal_signin_control(window, "advanced-sign-in-screen", "advanced-verify", cx);
+        window.click("advanced-verify", cx);
+        window.remove_window();
+    })
+    .unwrap();
+    assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command,
+        Command::Auth(sovra_core::AuthCommand::VerifyAdvancedSignIn { code }) if code == "123456"
+    )));
+}

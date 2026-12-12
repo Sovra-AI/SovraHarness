@@ -6,7 +6,7 @@ use std::{path::Path, process::Stdio, time::Duration};
 
 use async_channel::Sender;
 use serde::Deserialize;
-use sovra_core::advanced_signin::{SignInProgress, SignInSetup, VerifiedSignIn};
+use sovra_core::advanced_signin::{SignInCredentials, SignInProgress, SignInSetup, VerifiedSignIn};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 const MAX_FRAME: usize = 16 * 1024;
@@ -23,6 +23,7 @@ struct Frame {
 #[serde(tag = "event", rename_all = "snake_case")]
 enum HostEvent {
     Checking,
+    VerificationRequired { method: String },
     Browser { url: String },
     SignedIn { principal: VerifiedSignIn },
     SignedOut { signed_out: bool, message: String },
@@ -85,6 +86,11 @@ fn parse_frame(bytes: &[u8]) -> Result<HostEvent, String> {
                 setup.validate().map_err(str::to_owned)?;
             }
         }
+        HostEvent::VerificationRequired { method } => {
+            if method != "totp" {
+                return Err("This verification method needs a newer Sovra version.".into());
+            }
+        }
         HostEvent::Checking => {}
     }
     Ok(frame.event)
@@ -135,6 +141,10 @@ async fn receive(
                         .send(SignInProgress::Browser { url })
                         .await
                         .map_err(|_| "Sign-in was cancelled.")?,
+                    HostEvent::VerificationRequired { .. } => progress
+                        .send(SignInProgress::VerificationRequired)
+                        .await
+                        .map_err(|_| "Sign-in was cancelled.")?,
                     HostEvent::SignedIn { principal } => return Ok(Outcome::SignedIn(principal)),
                     HostEvent::SignedOut { message, .. } => return Ok(Outcome::SignedOut(message)),
                     HostEvent::SavedSetup { setup } => return Ok(Outcome::SavedSetup(setup)),
@@ -155,11 +165,21 @@ pub(crate) async fn execute(
     executable: &Path,
     setup: Option<&SignInSetup>,
     operation: Operation,
+    credentials: Option<&SignInCredentials>,
+    verification: Option<async_channel::Receiver<String>>,
     progress: Sender<SignInProgress>,
     cancel: tokio::sync::oneshot::Receiver<()>,
 ) -> Result<Outcome, String> {
     if let Some(setup) = setup {
         setup.validate().map_err(str::to_owned)?;
+    }
+    if let Some(credentials) = credentials {
+        credentials.validate().map_err(str::to_owned)?;
+        if !matches!(operation, Operation::Login)
+            || !setup.is_some_and(|setup| setup.provider.is_project())
+        {
+            return Err("This operation does not accept an account password.".into());
+        }
     }
     if !executable.is_absolute() {
         return Err("The bundled sign-in plugin could not be located. Reinstall Sovra.".into());
@@ -180,10 +200,14 @@ pub(crate) async fn execute(
         .stdout
         .take()
         .ok_or("The sign-in response channel could not open.")?;
-    let mut request = serde_json::to_vec(
-        &serde_json::json!({"version": 1, "operation": operation, "setup": setup}),
-    )
-    .map_err(|_| "The connection details could not be prepared.")?;
+    let mut value = serde_json::json!({"version": 1, "operation": operation, "setup": setup});
+    if let Some(credentials) = credentials {
+        value["credentials"] = serde_json::to_value(credentials)
+            .map_err(|_| "The sign-in details could not be prepared.")?;
+    }
+    let mut request =
+        serde_json::to_vec(&value).map_err(|_| "The connection details could not be prepared.")?;
+    drop(value);
     if request.len() >= MAX_FRAME {
         return Err("The connection details are too long.".into());
     }
@@ -192,10 +216,34 @@ pub(crate) async fn execute(
         .write_all(&request)
         .await
         .map_err(|_| "The sign-in plugin did not accept the request.")?;
-    let result = tokio::select! {
-        result = receive(&mut stdout, &progress) => result,
-        _ = cancel => Err("Sign-in was cancelled.".into()),
-        () = tokio::time::sleep(Duration::from_secs(330)) => Err("Sign-in timed out. Try again.".into()),
+    request.fill(0);
+    let result = {
+        let forward_code = async {
+            if let Some(receiver) = verification {
+                if let Ok(code) = receiver.recv().await {
+                    if code.len() != 6 || !code.bytes().all(|byte| byte.is_ascii_digit()) {
+                        return Err("Enter the six-digit code from your authenticator app.".into());
+                    }
+                    let mut message = serde_json::to_vec(
+                        &serde_json::json!({"operation": "verify", "code": code}),
+                    )
+                    .map_err(|_| "The verification code could not be prepared.")?;
+                    message.push(b'\n');
+                    stdin
+                        .write_all(&message)
+                        .await
+                        .map_err(|_| "Verification stopped. Sign in again.")?;
+                    message.fill(0);
+                }
+            }
+            std::future::pending::<Result<Outcome, String>>().await
+        };
+        tokio::select! {
+            result = receive(&mut stdout, &progress) => result,
+            result = forward_code => result,
+            _ = cancel => Err("Sign-in was cancelled.".into()),
+            () = tokio::time::sleep(Duration::from_secs(330)) => Err("Sign-in timed out. Try again.".into()),
+        }
     };
     if result.is_err() {
         let _ = stdin.write_all(b"cancel\n").await;

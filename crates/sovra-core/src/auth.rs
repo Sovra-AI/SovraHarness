@@ -388,6 +388,13 @@ pub fn constant_time_str_eq(a: &str, b: &str) -> bool {
 pub enum AuthCommand {
     StartAdvancedSignIn(crate::advanced_signin::SignInSetup),
     RestoreAdvancedSignIn(crate::advanced_signin::SignInSetup),
+    StartProjectSignIn {
+        setup: crate::advanced_signin::SignInSetup,
+        credentials: crate::advanced_signin::SignInCredentials,
+    },
+    VerifyAdvancedSignIn {
+        code: String,
+    },
     CancelAdvancedSignIn,
     Server(crate::server::ServerCommand),
     /// Load persisted accounts and restore a saved session.
@@ -417,6 +424,8 @@ pub enum AuthCommand {
 impl std::fmt::Debug for AuthCommand {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::StartProjectSignIn { .. } => f.write_str("StartProjectSignIn { … }"),
+            Self::VerifyAdvancedSignIn { .. } => f.write_str("VerifyAdvancedSignIn { … }"),
             Self::RestoreAdvancedSignIn(_) => f.write_str("RestoreAdvancedSignIn { … }"),
             Self::StartAdvancedSignIn(_) => f.write_str("StartAdvancedSignIn { … }"),
             Self::CancelAdvancedSignIn => f.write_str("CancelAdvancedSignIn"),

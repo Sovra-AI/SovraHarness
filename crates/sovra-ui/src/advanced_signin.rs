@@ -22,6 +22,11 @@ pub(crate) struct AdvancedSignIn {
     address: Entity<InputState>,
     client: Entity<InputState>,
     tenant: Entity<InputState>,
+    email: Entity<InputState>,
+    password: Entity<InputState>,
+    code: Entity<InputState>,
+    awaiting_code: bool,
+    wipe_credentials: bool,
     busy: bool,
     message: String,
 }
@@ -37,6 +42,11 @@ impl AdvancedSignIn {
             address: cx.new(|cx| InputState::new(window, cx).placeholder("https://your-project.supabase.co")),
             client: cx.new(|cx| InputState::new(window, cx).placeholder("Public client ID from your app registration")),
             tenant: cx.new(|cx| InputState::new(window, cx).placeholder("Directory (tenant) ID")),
+            email: cx.new(|cx| InputState::new(window, cx).placeholder("you@example.com")),
+            password: cx.new(|cx| InputState::new(window, cx).placeholder("Your project account password").masked(true)),
+            code: cx.new(|cx| InputState::new(window, cx).placeholder("Six-digit verification code").masked(true)),
+            awaiting_code: false,
+            wipe_credentials: false,
             busy: false,
             message: "Choose where your account is managed. Your password stays on that service's sign-in page.".into(),
         }
@@ -47,10 +57,20 @@ impl AdvancedSignIn {
     }
 
     pub(crate) fn observed(&mut self, event: &AuthEvent, cx: &mut Context<Self>) {
+        if matches!(
+            event,
+            AuthEvent::Failed { .. }
+                | AuthEvent::SignedOut
+                | AuthEvent::SignedIn { .. }
+                | AuthEvent::AdvancedSignedOut { .. }
+        ) {
+            self.awaiting_code = false;
+            self.wipe_credentials = true;
+        }
         match event {
             AuthEvent::AdvancedSetup(Some(setup)) if !self.opened => {
                 self.pending_setup = Some(setup.clone());
-                self.message = "Your connection details are ready. Choose Use saved sign-in to check your account, or sign in again in your browser.".into();
+                self.message = "Your connection details are ready. Choose Use saved sign-in to check your account, or choose Connect and sign in.".into();
             }
             AuthEvent::AdvancedSignedOut { message } => {
                 self.busy = false;
@@ -58,8 +78,10 @@ impl AdvancedSignIn {
             }
             AuthEvent::AdvancedSignInProgress(progress) => {
                 self.busy = true;
+                self.awaiting_code = matches!(progress, SignInProgress::VerificationRequired);
                 self.message = match progress {
                     SignInProgress::Checking => "Checking your connection…",
+                    SignInProgress::VerificationRequired => "Enter the six-digit code from your authenticator app to finish signing in.",
                     SignInProgress::Browser { .. } => "Finish signing in in your browser. This screen will update when your account is verified.",
                 }.into();
             }
@@ -84,7 +106,42 @@ impl AdvancedSignIn {
         cx.notify();
     }
 
-    fn submit(&mut self, restore: bool, cx: &mut Context<Self>) {
+    fn update_hints(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (address, client, tenant) = match self.provider {
+            SignInProvider::Firebase => (
+                "your-project-id",
+                "Web API Key from Firebase Project settings",
+                "Optional Identity Platform tenant ID",
+            ),
+            SignInProvider::SupabaseProject => {
+                ("https://your-project.supabase.co", "sb_publishable_…", "")
+            }
+            SignInProvider::Supabase => (
+                "https://your-project.supabase.co",
+                "Public client ID from OAuth Apps",
+                "",
+            ),
+            SignInProvider::Google => (
+                "",
+                "Desktop app client ID ending in .apps.googleusercontent.com",
+                "",
+            ),
+            SignInProvider::Entra => ("", "Application (client) ID", "Directory (tenant) ID"),
+            SignInProvider::Oidc => (
+                "https://sign-in.your-organisation.example",
+                "Public client ID supplied by your organisation",
+                "",
+            ),
+        };
+        self.address
+            .update(cx, |input, cx| input.set_placeholder(address, window, cx));
+        self.client
+            .update(cx, |input, cx| input.set_placeholder(client, window, cx));
+        self.tenant
+            .update(cx, |input, cx| input.set_placeholder(tenant, window, cx));
+    }
+
+    fn submit(&mut self, restore: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
@@ -103,6 +160,14 @@ impl AdvancedSignIn {
             .0
             .send(Command::Auth(if restore {
                 AuthCommand::RestoreAdvancedSignIn(setup)
+            } else if self.provider.is_project() {
+                AuthCommand::StartProjectSignIn {
+                    setup,
+                    credentials: sovra_core::advanced_signin::SignInCredentials {
+                        email: self.email.read(cx).value().to_string(),
+                        password: self.password.read(cx).value().to_string(),
+                    },
+                }
             } else {
                 AuthCommand::StartAdvancedSignIn(setup)
             }))
@@ -111,7 +176,29 @@ impl AdvancedSignIn {
             self.message = "Sovra could not start sign-in. Please restart and try again.".into();
         } else {
             self.busy = true;
+            self.password
+                .update(cx, |input, cx| input.set_value("", window, cx));
             self.message = "Checking your connection…".into();
+        }
+        cx.notify();
+    }
+
+    fn verify_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let code = self.code.read(cx).value().to_string();
+        if code.len() != 6 || !code.bytes().all(|byte| byte.is_ascii_digit()) {
+            self.message = "Enter the six-digit code from your authenticator app.".into();
+        } else if cx
+            .global::<RuntimeClient>()
+            .0
+            .send(Command::Auth(AuthCommand::VerifyAdvancedSignIn { code }))
+            .is_err()
+        {
+            self.message = "Verification could not start. Cancel and try again.".into();
+        } else {
+            self.code
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            self.awaiting_code = false;
+            self.message = "Checking your verification code…".into();
         }
         cx.notify();
     }
@@ -119,6 +206,13 @@ impl AdvancedSignIn {
 
 impl Render for AdvancedSignIn {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.wipe_credentials {
+            self.password
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            self.code
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            self.wipe_credentials = false;
+        }
         if let Some(setup) = self.pending_setup.take() {
             self.provider = setup.provider;
             self.cloud = setup.cloud;
@@ -132,16 +226,30 @@ impl Render for AdvancedSignIn {
             self.tenant.update(cx, |input, cx| {
                 input.set_value(setup.tenant.clone(), window, cx)
             });
+            self.update_hints(window, cx);
         }
         let t = design::tokens(cx);
         let mut choices = h_flex().w_full().flex_wrap().gap(t.space.small);
-        for (index, provider) in SignInProvider::ALL.into_iter().enumerate() {
+        for provider in SignInProvider::ALL {
+            let id = match provider {
+                SignInProvider::Supabase => "advanced-provider-supabase-oauth",
+                SignInProvider::SupabaseProject => "advanced-provider-supabase-project",
+                SignInProvider::Firebase => "advanced-provider-firebase",
+                SignInProvider::Google => "advanced-provider-google",
+                SignInProvider::Entra => "advanced-provider-entra",
+                SignInProvider::Oidc => "advanced-provider-oidc",
+            };
             choices = choices.child(
-                design::button(("advanced-provider", index), provider.label(), cx)
+                design::button(id, provider.label(), cx)
                     .selected(self.provider == provider)
                     .disabled(self.busy)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         this.provider = provider;
+                        this.update_hints(window, cx);
+                        this.password
+                            .update(cx, |input, cx| input.set_value("", window, cx));
+                        this.code
+                            .update(cx, |input, cx| input.set_value("", window, cx));
                         this.message = provider.setup_hint().into();
                         cx.notify();
                     })),
@@ -163,7 +271,12 @@ impl Render for AdvancedSignIn {
             .child(choices)
             .child(design::paragraph(self.provider.setup_hint()));
         if self.provider.needs_address() {
-            let label = if self.provider == SignInProvider::Supabase {
+            let label = if self.provider == SignInProvider::Firebase {
+                "Project ID"
+            } else if matches!(
+                self.provider,
+                SignInProvider::Supabase | SignInProvider::SupabaseProject
+            ) {
                 "Project URL"
             } else {
                 "Sign-in server address"
@@ -176,25 +289,37 @@ impl Render for AdvancedSignIn {
                     .w_full(),
             );
         }
-        form = form
-            .child(design::paragraph("Application (public client) ID"))
-            .child(
-                Input::new(&self.client)
-                    .id("advanced-client-id")
-                    .aria_label("Application public client ID")
+        let client_label = match self.provider {
+            SignInProvider::Firebase => "Web API Key",
+            SignInProvider::SupabaseProject => "Publishable key (or legacy anon key)",
+            SignInProvider::Supabase
+            | SignInProvider::Google
+            | SignInProvider::Entra
+            | SignInProvider::Oidc => "Application (public client) ID",
+        };
+        form = form.child(design::paragraph(client_label)).child(
+            Input::new(&self.client)
+                .id("advanced-client-id")
+                .aria_label(client_label)
+                .disabled(self.busy)
+                .w_full(),
+        );
+        if matches!(
+            self.provider,
+            SignInProvider::Entra | SignInProvider::Firebase
+        ) {
+            let tenant_label = if self.provider == SignInProvider::Firebase {
+                "Tenant ID (optional)"
+            } else {
+                "Directory (tenant) ID"
+            };
+            form = form.child(design::paragraph(tenant_label)).child(
+                Input::new(&self.tenant)
+                    .id("advanced-tenant-id")
+                    .aria_label(tenant_label)
                     .disabled(self.busy)
                     .w_full(),
             );
-        if self.provider == SignInProvider::Entra {
-            form = form
-                .child(design::paragraph("Directory (tenant) ID"))
-                .child(
-                    Input::new(&self.tenant)
-                        .id("advanced-tenant-id")
-                        .aria_label("Directory tenant ID")
-                        .disabled(self.busy)
-                        .w_full(),
-                );
             let mut clouds = h_flex().flex_wrap().gap(t.space.small);
             for (index, cloud) in MicrosoftCloud::ALL.into_iter().enumerate() {
                 clouds = clouds.child(
@@ -207,8 +332,43 @@ impl Render for AdvancedSignIn {
                         })),
                 );
             }
-            form = form.child(clouds);
+            if self.provider == SignInProvider::Entra {
+                form = form.child(clouds);
+            }
         }
+        if self.provider.is_project() {
+            form = form.child(design::paragraph("Account email"))
+                .child(Input::new(&self.email).id("advanced-email").aria_label("Project account email").disabled(self.busy).w_full())
+                .child(design::paragraph("Account password"))
+                .child(Input::new(&self.password).id("advanced-password").aria_label("Project account password").mask_toggle().disabled(self.busy).w_full())
+                .child(design::paragraph("Your password is sent only to this project's sign-in service. Use an existing account. Administrator keys and service-account files do not belong here."));
+        } else {
+            form = form.child(design::paragraph("Use a public desktop app registration. Your password stays on that service's sign-in page."));
+        }
+        form = form.child(
+            design::paragraph(self.message.clone())
+                .id("advanced-sign-in-status")
+                .test_support(),
+        );
+        if self.awaiting_code {
+            form = form
+                .child(design::paragraph("Verification code"))
+                .child(
+                    Input::new(&self.code)
+                        .id("advanced-verification-code")
+                        .aria_label("Authenticator verification code")
+                        .w_full(),
+                )
+                .child(
+                    design::primary_button("advanced-verify", "Verify and sign in", cx)
+                        .on_click(cx.listener(|this, _, window, cx| this.verify_code(window, cx))),
+                );
+        }
+        form = form.child(
+            design::primary_button("advanced-connect", "Connect and sign in", cx)
+                .disabled(self.busy)
+                .on_click(cx.listener(|this, _, window, cx| this.submit(false, window, cx))),
+        );
         form = form.child(design::paragraph("Use a public desktop app registration. API keys, database passwords and administrator keys do not belong here."))
             .child(design::paragraph(self.message.clone()).id("advanced-sign-in-status").test_support())
             .child(design::primary_button("advanced-connect", "Connect and sign in", cx).disabled(self.busy)
@@ -216,7 +376,7 @@ impl Render for AdvancedSignIn {
         form = form.child(
             design::button("advanced-use-saved", "Use saved sign-in", cx)
                 .disabled(self.busy)
-                .on_click(cx.listener(|this, _, _, cx| this.submit(true, cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.submit(true, window, cx))),
         );
         if self.busy {
             form = form.child(

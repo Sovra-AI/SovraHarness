@@ -14,9 +14,11 @@ Its current integration branch is `feat/advanced-sign-in` (protocol version 1).
   discovery, browser callback, signature verification and OS credential storage.
 - The host accepts only HTTPS browser destinations and bounded public identities;
   old attempt results are ignored after cancellation or switching login methods.
-- Provider forms currently cover Supabase OAuth server, Google account login,
-  Microsoft Entra workforce clouds and generic OIDC. They do not claim direct
-  Firebase/Identity Platform or ordinary Supabase project-user login yet.
+- Provider forms cover Supabase project accounts and OAuth server, Firebase /
+  Identity Platform, Google account login, Microsoft Entra workforce clouds and
+  generic OIDC. Direct project forms use private password input and a separate
+  TOTP step; submitted passwords and codes are cleared from the controls.
+  These newest native paths are not yet proven by compilation or a live app.
 
 ## Required before completion
 
@@ -24,8 +26,9 @@ Its current integration branch is `feat/advanced-sign-in` (protocol version 1).
   installers on every OS, including macOS code signing. Source staging is wired
   into `xtask dev`, `xtask dist` and the release packaging workflow, but those
   installed journeys have not passed yet.
-- Finish project-user adapters, including MFA and safe recovery, using the
-  provider-specific research recorded in the plugin repository.
+- Verify project-user adapters and native TOTP completion with real configured
+  test projects. Phone MFA, CAPTCHA, passkeys and account recovery still need
+  provider-specific flows; unsupported verification must fail without a session.
 - Complete lifecycle regressions for coordinated logout, saved public setup and
   verified session restoration. The source paths now exist; persisted public
   identity alone never restores access. Removing cached credentials after an app
@@ -41,8 +44,8 @@ The shared Mac initially had only 3.2 GiB free. After space recovered, queued
 passed. The native headless journey test is queued behind other agents' jobs.
 The full gate and live Development MCP journey have not passed yet.
 
-Plugin commit `1ecf76e` adds saved public setup and direct project authentication
-adapters; its local suite passes 98 tests. Windows and Linux frozen companions
+Plugin commit `9861900` adds saved public setup, direct project authentication
+adapters and private native MFA input; its local suite passes 104 tests. Windows and Linux frozen companions
 passed at the preceding packaging commit, while macOS jobs remained queued.
 These checks do not establish a working installed native sign-in journey.
 
@@ -59,3 +62,19 @@ source and staging boundaries without network access or a heavy build.
 An existing unrecognized bundle directory is preserved. A bundle for an older
 pinned commit must be removed as owned task build output before rebuilding;
 shared targets and other agents' output must not be deleted.
+
+## First-screen journey and limits
+
+The plugin is bundled before sign-in. On the first screen, people can continue on
+this computer or choose Advanced sign-in. They select a service, copy its public
+connection details, and use either that provider's browser or the project's
+account/password form. MFA remains a visibly incomplete step until verified.
+Failed requests preserve connection details; private passwords and codes are
+cleared. Saved connection details are prefilled only before editing starts.
+
+A project owner still needs to enable the authentication method and provide the
+public project or desktop-client configuration. Copying a cloud subscription name
+or privileged administrator key cannot replace that setup. The basic local path
+needs neither cloud registration nor an account. Kubernetes exec credentials and
+workload identities remain separate, audience-bound integrations in the plugin;
+a project identity does not automatically grant cloud-management permissions.

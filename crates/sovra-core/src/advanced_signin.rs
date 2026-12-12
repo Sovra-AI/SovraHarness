@@ -1,7 +1,8 @@
 //! Public setup and progress for the independently packaged authentication plugin.
 //!
 //! Provider discovery, credentials and cryptographic verification belong to the
-//! trusted plugin runtime. These types never carry passwords or session tokens.
+//! trusted plugin runtime. Only the explicitly redacted native credentials type
+//! carries a password; public setup and identity types never contain session tokens.
 
 use serde::{Deserialize, Serialize};
 
@@ -10,17 +11,28 @@ use serde::{Deserialize, Serialize};
 pub enum SignInProvider {
     #[default]
     Supabase,
+    SupabaseProject,
+    Firebase,
     Google,
     Entra,
     Oidc,
 }
 
 impl SignInProvider {
-    pub const ALL: [Self; 4] = [Self::Supabase, Self::Google, Self::Entra, Self::Oidc];
+    pub const ALL: [Self; 6] = [
+        Self::SupabaseProject,
+        Self::Firebase,
+        Self::Supabase,
+        Self::Google,
+        Self::Entra,
+        Self::Oidc,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Supabase => "Supabase OAuth server",
+            Self::SupabaseProject => "Supabase project",
+            Self::Firebase => "Google Firebase / Identity Platform",
             Self::Google => "Google or Google Workspace",
             Self::Entra => "Microsoft Azure / Entra",
             Self::Oidc => "Another sign-in server",
@@ -29,6 +41,12 @@ impl SignInProvider {
 
     pub fn setup_hint(self) -> &'static str {
         match self {
+            Self::SupabaseProject => {
+                "Copy your project URL and publishable key from Supabase → Project Settings → API. Sign in with an account registered in that project."
+            }
+            Self::Firebase => {
+                "Copy the project ID and Web API Key from Firebase → Project settings. Your project must allow email and password sign-in. A tenant ID is optional."
+            }
             Self::Supabase => {
                 "Copy your project URL and public client ID from Authentication → OAuth Apps. Your project needs its OAuth server enabled."
             }
@@ -44,8 +62,15 @@ impl SignInProvider {
         }
     }
 
+    pub fn is_project(self) -> bool {
+        matches!(self, Self::SupabaseProject | Self::Firebase)
+    }
+
     pub fn needs_address(self) -> bool {
-        matches!(self, Self::Supabase | Self::Oidc)
+        matches!(
+            self,
+            Self::Supabase | Self::SupabaseProject | Self::Firebase | Self::Oidc
+        )
     }
 }
 
@@ -132,11 +157,15 @@ impl SignInSetup {
         if client.is_empty() {
             return Err("Enter the application's public client ID.");
         }
-        if ["sb_secret_", "sb_publishable_", "eyJ", "AIza", "-----BEGIN"]
-            .iter()
-            .any(|prefix| client.starts_with(prefix))
+        if !self.provider.is_project()
+            && ["sb_secret_", "sb_publishable_", "eyJ", "AIza", "-----BEGIN"]
+                .iter()
+                .any(|prefix| client.starts_with(prefix))
         {
             return Err("Use the public client ID, not an API key, token or private key.");
+        }
+        if client.starts_with("sb_secret_") || client.contains("-----BEGIN") {
+            return Err("Use a public project key, never an administrator or private key.");
         }
         if self.provider.needs_address() && self.address.trim().is_empty() {
             return Err("Enter your project's URL or sign-in server address.");
@@ -152,14 +181,47 @@ impl SignInSetup {
 pub enum SignInProgress {
     Checking,
     Browser { url: String },
+    VerificationRequired,
 }
 
 impl std::fmt::Debug for SignInProgress {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Checking => f.write_str("Checking"),
+            Self::VerificationRequired => f.write_str("VerificationRequired"),
             Self::Browser { .. } => f.write_str("Browser { … }"),
         }
+    }
+}
+
+/// Credentials travel only through the trusted native sign-in channel.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct SignInCredentials {
+    pub email: String,
+    pub password: String,
+}
+
+impl SignInCredentials {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if !(3..=254).contains(&self.email.len())
+            || !self.email.contains('@')
+            || self
+                .email
+                .chars()
+                .any(|value| value.is_whitespace() || value.is_control())
+        {
+            return Err("Enter your project account's email address.");
+        }
+        if self.password.is_empty() || self.password.len() > 4096 {
+            return Err("Enter your project account's password.");
+        }
+        Ok(())
+    }
+}
+
+impl std::fmt::Debug for SignInCredentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SignInCredentials { … }")
     }
 }
 
@@ -178,6 +240,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn native_credentials_are_bounded_and_redacted() {
+        let mut credentials = SignInCredentials {
+            email: "sam@example.com".into(),
+            password: "private-test-password".into(),
+        };
+        assert!(credentials.validate().is_ok());
+        assert!(!format!("{credentials:?}").contains("private-test-password"));
+        credentials.password.clear();
+        assert!(credentials.validate().is_err());
+    }
+
+    #[test]
     fn public_setup_never_formats_pasted_credentials() {
         let setup = SignInSetup {
             client_id: "sb_secret_do-not-log".into(),
@@ -192,7 +266,8 @@ mod tests {
         for provider in SignInProvider::ALL {
             assert!(!provider.label().is_empty());
             assert!(
-                provider.setup_hint().contains("client ID")
+                provider.is_project()
+                    || provider.setup_hint().contains("client ID")
                     || provider.setup_hint().contains("client) ID")
             );
         }

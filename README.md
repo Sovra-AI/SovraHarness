@@ -275,3 +275,7 @@ See [implementation status](docs/advanced-sign-in.md) before testing this branch
 Advanced sign-in development now includes saved public connection details and
 explicit provider verification when reusing a sign-in. See
 [the remaining delivery and verification work](docs/advanced-sign-in.md).
+
+The advanced sign-in branch also includes direct Supabase project and Firebase /
+Identity Platform account forms, including authenticator-code verification. These
+new native paths still require compiled and live-app verification before release.
