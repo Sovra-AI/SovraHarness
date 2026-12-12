@@ -16,11 +16,6 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
-### Documentation
-
-- Refresh training choices, recovery and privacy guidance; align setup, data,
-  network, phone and contributor guides, and distinguish historical audits
-  from current behavior.
 ### Added
 
 - Prepare optional Alpha server sign-in and explicit stats sharing for future enterprise plugins, with protected access keys, a native counter preview and a documented workspace bridge. No server or automatic activity collection is bundled.
@@ -129,6 +124,23 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   home until Sovra was restarted, and the phone looked as if it had to be forgotten and
   paired again. Sovra now notices that it has lost its way to phones and restarts phone
   access by itself. Your phone stays paired.
+
+### Changed
+
+- **The Plugins page reads like the Skills catalogue.** A welcome band holds the
+  title, one sentence about plugins, and a search that stays on the page even
+  when only a few plugins are installed. Filters narrow the page to plugins
+  Sovra makes, samples, plugins you have, ways to add one, or a catalog you
+  loaded, and each filter shows how many are in that group. Each plugin is an
+  equal-width card with a plain status (On, Off, or not added) and one main
+  button. What a plugin does, and any choice you still have to make, stay on
+  its card.
+
+### Documentation
+
+- Refresh training choices, recovery and privacy guidance; align setup, data,
+  network, phone and contributor guides, and distinguish historical audits
+  from current behavior.
 
 ## [0.12.1] — 2026-12-12
 
