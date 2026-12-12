@@ -50,7 +50,11 @@ fn package(version: &str) -> Vec<u8> {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::new(), |mut out, byte| {
+        let _ = write!(out, "{byte:02x}");
+        out
+    })
 }
 
 /// Publishes `versions` into `feed` the way the release workflow does: the
@@ -190,7 +194,7 @@ fn a_published_version_is_found_downloaded_checked_and_handed_to_the_updater() {
         )
     );
     // It replaces only the install folder.
-    assert_eq!(after(&arguments, "--root"), Some(root.clone()));
+    assert_eq!(after(&arguments, "--root"), Some(root));
 }
 
 #[test]
