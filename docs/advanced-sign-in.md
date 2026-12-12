@@ -18,7 +18,8 @@ Its current integration branch is `feat/advanced-sign-in` (protocol version 1).
   Identity Platform, Google account login, Microsoft Entra workforce clouds and
   generic OIDC. Direct project forms use private password input and a separate
   TOTP step; submitted passwords and codes are cleared from the controls.
-  These newest native paths are not yet proven by compilation or a live app.
+  These paths pass the two focused native headless UI tests; live app and real
+  provider verification remain outstanding.
 
 ## Required before completion
 
@@ -33,7 +34,7 @@ Its current integration branch is `feat/advanced-sign-in` (protocol version 1).
 - Complete lifecycle regressions for coordinated logout, saved public setup and
   verified session restoration. The source paths now exist; persisted public
   identity alone never restores access. Removing cached credentials after an app
-  restart now has a confirmed form action, awaiting the queued UI retest.
+  restart has a confirmed form action covered by the passing UI regression.
 - Review request/frame parsing, process ownership and cancellation with actual
   subprocess tests, including failed startup and unexpected termination.
 - Run `cargo xtask ci`, headless UI/runtime regressions and Development MCP tests.
@@ -42,7 +43,7 @@ Its current integration branch is `feat/advanced-sign-in` (protocol version 1).
 
 The shared Mac initially had only 3.2 GiB free. After space recovered, queued
 `cargo check --locked -p sovra-core --lib` and `cargo check --locked -p sovra-ui --lib`
-passed. The native headless journey test is queued behind other agents' jobs.
+passed. Both native headless journey tests now pass.
 The full gate and live Development MCP journey have not passed yet.
 
 Plugin commit `62fab95` requests Entra refresh permission and retains the fix
@@ -85,12 +86,13 @@ a project identity does not automatically grant cloud-management permissions.
 
 ## Latest native verification
 
-The first queued UI compilation failed on a duplicate Connect control retaining
-an old callback signature. That block was removed. A queued rerun selects both
-advanced sign-in tests, including project MFA, password clearing, recovery and
-confirmed credential removal. Internal subprocess regressions also cover
-nonzero exit after a valid identity frame, cancellation cleanup and MFA input;
-these still need execution by the runtime test suite/full gate.
+`cargo test --locked -p sovra-ui --test shell advanced_` passes both tests on
+native commit `ba755d54` (later commits change companion pins/docs only). Coverage
+includes pre-login discovery, failed-setup preservation, both themes and window
+sizes, project MFA, password clearing, recovery and confirmed credential removal.
+Internal subprocess regressions cover nonzero exit after a valid identity frame,
+cancellation cleanup and MFA input; their focused runtime run is queued.
+The full native gate, installed packaging and live Development MCP remain unverified.
 
 `Release status: not due yet` was reported by the existing xtask executable,
 invoked from this worktree. The full `cargo xtask ci` gate has not passed.
