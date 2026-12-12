@@ -550,7 +550,13 @@ impl Actor {
                 self.session_selected = true;
                 self.active_setup = Some(setup);
                 self.records.session = Some(session.clone());
-                self.save().await;
+                if !self.save().await {
+                    self.active_setup = None;
+                    self.records.session = None;
+                    self.loaded = false;
+                    self.fail(AuthField::General, "Your sign-in details could not be saved on this computer. Check that it has free space, then choose Use saved sign-in to try again.".into()).await;
+                    return;
+                }
                 self.emit(AuthEvent::SignedIn {
                     session,
                     new_account: false,
@@ -998,6 +1004,64 @@ mod tests {
         assert!(
             matches!(event, Event::Auth(AuthEvent::Failed { message, .. }) if message.contains("bundled sign-in plugin"))
         );
+        runtime.stop().await;
+    }
+
+    #[tokio::test]
+    async fn advanced_signin_requires_local_session_persistence() {
+        let (output, events) = async_channel::unbounded();
+        let mut runtime =
+            AuthRuntime::start(None, None, None, output, &tokio::runtime::Handle::current());
+        runtime.attach_store(None);
+        runtime
+            .inbox
+            .send(Input::AdvancedOutcome {
+                attempt: 0,
+                setup: sovra_core::advanced_signin::SignInSetup::default(),
+                outcome: Ok(crate::advanced_signin::Outcome::SignedIn(
+                    sovra_core::advanced_signin::VerifiedSignIn {
+                        account_id: "a".repeat(64),
+                        issuer: "https://accounts.example.com".into(),
+                        display_name: "Test account".into(),
+                        email: None,
+                        expires_at: crate::now().0 / 1000 + 300,
+                    },
+                )),
+            })
+            .await
+            .expect("actor inbox");
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match events.recv().await.expect("event") {
+                    Event::Auth(AuthEvent::SignedIn { .. }) => {
+                        panic!("an unsaved session must not open the workspace")
+                    }
+                    Event::Auth(AuthEvent::Failed { message, .. }) => {
+                        assert!(message.contains("could not be saved"));
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("bounded sign-in failure");
+        runtime.handle(AuthCommand::Load);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Event::Auth(AuthEvent::Loaded { session, .. }) =
+                    events.recv().await.expect("event")
+                {
+                    assert!(
+                        session.is_none(),
+                        "failed persistence leaves no active identity"
+                    );
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("bounded state reload");
         runtime.stop().await;
     }
 
