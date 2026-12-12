@@ -1,11 +1,6 @@
 # OpenCode implementation progress and performance
 
-The [audit](opencode-implementation-audit.md) is the reference baseline. This ledger tracks the full requested implementation, including missing product surfaces; an item is complete only after its acceptance scenarios pass. Partial fixes do not close a finding.
-
-This ledger preserves the implementation and verification record of its dated
-batches. A failed check below describes that batch, not the current `main` CI
-result. The later [feature comparison](opencode-feature-parity.md) records its
-own baseline; [Code](code-tab.md) describes the current user workflow.
+**Historical record of the batches dated below (through 2026-12-02).** Not the current finding status or CI result. The [audit](opencode-implementation-audit.md) is the reference baseline. This ledger records that requested implementation, including missing product surfaces; a batch closed an item only after its acceptance scenarios passed. Partial fixes did not close a finding. A failed check below describes that batch. The later [feature comparison](opencode-feature-parity.md) records its own baseline; [Code](code-tab.md) describes the current user workflow.
 
 ## Verification contract
 

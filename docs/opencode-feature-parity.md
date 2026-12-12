@@ -1,8 +1,12 @@
 # OpenCode feature parity
 
+Historical record of a past comparison (Sovra `main` at `2cd60d4`, 2026-12-08).
+It is not a promise of the current build. For the current user workflow, read
+[Code](code-tab.md).
+
 A baseline-specific comparison of OpenCode features with Sovra's **Code** tab.
-For the current user workflow, read [Code](code-tab.md); the statuses below are
-the recorded comparison, not a fresh verification of every subsequent commit. The
+The statuses below are that recorded comparison, not a fresh verification of
+every subsequent commit. The
 [audit](opencode-implementation-audit.md) records defects with evidence and the
 [progress ledger](opencode-implementation-progress.md) tracks their fixes; this page is the
 feature checklist the [parity plan](superpowers/plans/2026-12-08-opencode-parity-plan.md)
@@ -167,7 +171,7 @@ detection; those are therefore not parity requirements.
 
 | Feature | Sovra | Status |
 | --- | --- | --- |
-| Many providers via catalogue | OpenRouter, Anthropic, OpenAI-compatible, Ollama, Gemini | Partial (M02) |
+| Many providers via catalogue | OpenRouter, Anthropic, OpenAI-compatible, Ollama. Gemini is not its own catalogue connection | Partial (M02) |
 | Reasoning variants | thinking level per project | Done (native) |
 | Retry schedule and countdown | yes | Done |
 | Usage/cost accounting | tokens in/out/cache/reasoning per turn, cost from catalogue prices, context %; status bar and `/usage` | Done (M03) |
@@ -195,7 +199,7 @@ detection; those are therefore not parity requirements.
 | Skills (folders, `SKILL.md`, `@skill`) | yes, plus the Skills page | Done |
 | OpenCode npm plugins and hooks | Sovra's own plugin system | Upstream-only (E02) |
 | `opencode run` flags (`-m`, `--agent`, `-s`, `--fork`, `--title`, `-f`, `--format json`) | `--code-headless` with all of them (`--file` for `-f`; JSON lines always) | Done (U02) |
-| Server API, SSE, SDK, ACP | none | Upstream-only (E01, E06) |
+| Server API, SSE, SDK, ACP | ACP client for an external coding engine; no Code HTTP server, SSE feed or SDK | Partial (E01, E06): not upstream's server |
 | File watcher (live reload of config, agents, commands, skills) | reread before each request | Done (native) |
 | Session full-text search | none | Missing |
 | `opencode stats` | none | Missing (M03) |
@@ -203,8 +207,7 @@ detection; those are therefore not parity requirements.
 
 ## Summary
 
-Done or native-equivalent today: the core edit/read/search/shell/web tools, permissions,
+Done or native-equivalent at that baseline: the core edit/read/search/shell/web tools, permissions,
 configuration layers, instructions, skills, formatters, snapshots, git, goals and saved
-sessions, and typing while the helper works. The largest gaps for a person coding in
-Sovra are, in order of effect: an interactive terminal, background helpers that report
+sessions, and typing while the helper works. The largest gaps recorded then were, in order of effect: an interactive terminal, background helpers that report
 later, and MCP resources and prompts.

@@ -6,11 +6,15 @@ read the [Training guide](training.md).
 
 ## Integrated group audit
 
-The desktop records group sharing and federated memory access in a signed,
-hash-chained history. Group synchronization replicates checked copies, detects
-conflicting histories, and uses signed checkpoints and peer witnessing.
-**Groups → History** shows **History on this computer**. See [Groups](groups.md)
-for the visible controls and limits.
+The desktop records group sharing and federated memory reads in a signed,
+hash-chained history. The ledger stores BLAKE3 hashes, not the words.
+Group synchronization replicates checked copies, detects conflicting
+histories, and uses signed checkpoints and peer witnessing.
+**Groups → More → History** lists those records, newest first. The page title
+is **History**. Its headline is the record count and fingerprint (or that
+nothing is recorded yet), plus a witness line and a warning when another
+computer shows two histories. There is no fixed heading **History on this
+computer**. See [Groups](groups.md) for the visible controls and limits.
 
 Implementation: [audit rules](../crates/sovra-core/src/swarm/audit.rs),
 [mesh adapter](../crates/sovra-mesh/src), and
@@ -24,19 +28,25 @@ Implementation: [audit rules](../crates/sovra-core/src/swarm/audit.rs),
 | `swarm::ledger` and `swarm::merkle` | Signed ledger entries, Merkle roots, checkpoints, witnesses, and residency/model lineage folds |
 | `swarm::egress` | Approvals bound to exact content hashes, checked and released once |
 | `swarm::learn::galore` | Low-rank gradient projection and optimizer state |
-| `swarm::learn::scaffold` | Local objective interface and control-variate training rules |
+| `swarm::learn::scaffold` | The `Objective` port (`dimension`, `loss`, `gradient`) and control-variate training rules |
+| `swarm::learn::linalg` | Row-major matrices for projections, aggregation and tests |
 | `swarm::learn::privacy` | Discrete-Gaussian noise and zCDP accounting |
 | `swarm::learn::secagg` | Masked aggregation and dropout handling |
 | `swarm::learn::round` | Round planning, contributions, aggregation, and ledger events |
 | `swarm::learn::scavenger` | Bounded independent work leases, token-weighted age-gated Adam merges, a settable step size, validated optimizer checkpoints in a compact binary form |
 | `training` (core) | The Training product's pure domain: plans and presets, model shapes and the model file, metrics, hardware facts, the model library, group messages and the engine ports |
 | `sovra-train::BurnTrainingEngine` | The `TrainingEngine` port: the Starter table and byte-level transformers, work packets, text writing, the saved-run format and the hardware probe |
-| `sovra-train::ByteLanguageModel` | Burn next-byte cross-entropy/autodiff `Objective` used by library tests |
-| `sovra-train::LinearModel` | Burn autodiff for a linear model with squared-error loss |
+| `sovra-train::ByteLanguageModel` | `Objective` for the Starter table: next-byte cross-entropy on Burn's processor autodiff. A batch is 2 to 4,097 bytes. Library tests only |
+| `sovra-train::LinearModel` | `Objective` for `y = w·x + b` with mean squared error, on the same processor autodiff backend. Library tests only |
 
 Source: [core modules](../crates/sovra-core/src/swarm/mod.rs),
 [learning modules](../crates/sovra-core/src/swarm/learn/mod.rs), and
 [training adapter](../crates/sovra-train/src/lib.rs).
+Product runs do not call `Objective`. `BurnTrainingEngine` implements
+`TrainingEngine` and trains the Starter table and the transformers through
+`net`, then merges with `GridSyncer`. Library tests drive SCAFFOLD, and a
+private round with noise, secure aggregation and egress sign-off, on these
+`Objective`s.
 The training adapter selects its devices explicitly and never reads
 `BURN_DEVICE`. Burn's pure-Rust processor backend (`flex`) is always there.
 The `gpu` feature, which `sovra-app` enables, adds Burn's wgpu backend:
@@ -47,7 +57,10 @@ on the Small shape. The card is used for transformers only when it is at
 least 1.5 times faster; the Starter table stays on the processor. A panic
 inside a step on the card (out of memory, a lost device) is caught, the card
 is retired for the rest of the process, and the same step runs on the
-processor. `BurnTrainingEngine::processor()` never opens a card and is what
+processor. If the card returns an error and the processor then succeeds at
+that step, the card is retired too. If the processor fails as well, the card
+stays. Dropping the owner's session releases card memory the engine kept for
+reuse. `BurnTrainingEngine::processor()` never opens a card and is what
 every test uses. The composition root links the adapter into `sovra-app`
 through the core `TrainingEngine` port; the runtime and UI have no Burn
 dependency.
@@ -104,21 +117,35 @@ group-capable row and asserts the bound. Large does not fit and chunked work
 transfer is not built, so Large trains on one computer. That work is on the
 [roadmap](roadmap.md).
 
+A finished transformer can also be written as GGUF version 3 (`gpt2`, one
+token per byte) for Ollama, llama.cpp and LM Studio. The Starter table has
+no GGUF form. Values are copied, not retrained. llama.cpp's GELU is an
+approximation of the one used in training, and a model whose output offsets
+are not all zero needs a reader that understands them (Ollama 0.40.15 or
+newer). Core only writes the bytes; the runtime hands the file to Ollama or
+uploads the model file, the GGUF and a short description to a saved bucket.
+
 ### Plans, presets and settings
 
 `TrainingPlan` holds the name, `TrainingBase` (`Fresh(BaseModel)` or
-`Continue(ModelId)`), `TrainingSource` (`Sample`, `Text`, `File(PathBuf)`), an
-optional preset, `TrainingSettings` and `with_group`. Settings are whole
-numbers (thousandths or millionths) so plans compare exactly.
-`TrainingSettings::validate(architecture)` bounds every field and names the
-first one out of range; `TrainingSettings::recommended(preset, architecture,
-text_len, hardware)` fills a preset. The ranges and recommended values are
-tabled once, in the [Training guide](training.md#advanced-reference).
+`Continue(ModelId)`), `TrainingSource` (`Sample`, `Text`, `File(PathBuf)`,
+`Knowledge`), an optional preset, `TrainingSettings` and `with_group`.
+Settings are whole numbers (thousandths or millionths) so plans compare
+exactly. `TrainingSettings::validate(architecture)` bounds every field and
+names the first one out of range; `TrainingSettings::recommended(preset,
+architecture, text_len, hardware)` fills a preset. The ranges and recommended
+values are tabled once, in the [Training guide](training.md#advanced-reference).
 
-Core validates a file source by name only. The runtime reads it on a blocking
-task (regular file, bounded read, UTF-8, byte-order mark removed) and never
-puts text in the published state: `TrainingState.plan` is a
-`TrainingPlanSummary` with the source kind, byte count and file name.
+Core checks a file source by name and extension (`.txt` or `.md`) and does
+not read it. The runtime reads it on a blocking task (regular file, bounded
+read, UTF-8, byte-order mark removed). `Knowledge` is the folders, saved work
+and About you details marked OK to train on, read when the run starts.
+`assemble` mixes those pieces into one text inside the text budget. The
+published state never holds the text: `TrainingState.plan` is a
+`TrainingPlanSummary` with the source kind, byte count and file name, and
+`TrainingState.knowledge` is counts and source names only. The same snapshot
+also carries the model trial, copy outlets, a pool-set folder and the separate
+real-model teaching state.
 
 ### Rounds, the merge engine and the two optimizers
 
@@ -175,7 +202,10 @@ Every `check_every` rounds, on round 1 and on the last round, the session
 measures the loss on the held-back tail (`check_split`, never issued in a
 packet) and writes sample text. `stop_when_stalled` ends the run when the best
 check loss is that many rounds old. Evaluation and writing use no autodiff
-graph, and text writing does not use Burn at all.
+graph, and text writing does not use Burn at all. Writing keeps each layer's
+keys and values and drops any next byte that is less than a twentieth as
+likely as the likeliest one, before temperature is applied. A temperature of
+zero always takes the likeliest byte.
 
 ### Saved runs
 
@@ -245,8 +275,10 @@ Authorisation has three layers:
    reply.
 2. **Owner grant.** `TrainingState.sharing = Some(group)` is set only by
    `Start(plan)` with `plan.with_group`, in memory. It is cleared by
-   `StopSharing`, finishing, a failed run, or a change of group, and it is
-   never saved or restored. `Status`, `Work` and `Submit` are served only while
+   `StopSharing`, finishing, a failed run, a change of group, or starting to
+   help another computer's run, and it is never saved or restored. A paused
+   run that is still shared blocks automatic helping, because helping would
+   clear that grant. `Status`, `Work` and `Submit` are served only while
    `sharing == Some(group)`, the phase is `Running` and both computers are
    still members; the check is repeated after the save and before an
    assignment leaves. The owner never runs work a peer supplies.
@@ -272,13 +304,17 @@ byte-identical; it never pauses the run. Outstanding leases are abandoned when
 they pass `lease_seconds`, when the helper leaves the group, when sharing ends
 and on finish, and that text interval is issued again. A helper that takes
 three packets without one accepted result is answered `Unavailable` for 30
-seconds. Requests wait at most 5 seconds for small messages and 60 seconds for
-work, results and model parts.
+seconds. The asking computer waits at most 5 seconds for status, offers,
+announce and received, and 60 seconds for work, a result or a model part. The
+owner answers status, offers, model parts, received and announce within 15
+seconds, and holds work and results for at most 50 seconds so the current
+round and its save can finish.
 
 **Automatic helping.** Each 250 ms tick the helper's actor may start a scout
 when the permission is on, **Stop helping** has not latched it off, this
-computer is not training, sharing, trying a model or answering chat, and it is
-in a group. The scout sends `Status` to group computers, four at a time, every
+computer is not training, sharing, helping, trying a model, teaching a real
+model or answering chat, no training slice is in flight, and it is in a
+group. The scout sends `Status` to group computers, four at a time, every
 3 seconds for computers seen online and every tenth look to all of them, and
 stops at the first `Running`. Conditions are checked again before the first
 packet. A peer that cannot decode the request (0.5.0 answers `Malformed`) is

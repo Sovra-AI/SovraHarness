@@ -16,8 +16,9 @@ no rules for a market, licence or industry.
 Each has a card on **Skills**. Dated answers are saved on Your folders with
 **Save this answer**; see [Skills and file knowledge](skills-and-file-knowledge.md).
 
-Nothing on this page is sent, filed or shared. A record exists once a person
-chooses **Save**, and a plan counts only after a second person accepts it.
+Nothing on this page is sent, filed or shared. A record is kept when **Save
+outside party**, **Save piece of work**, **Save pack** or **Save plan**
+succeeds. A plan counts only after a second person accepts it.
 
 ## What every record has
 
@@ -29,7 +30,9 @@ chooses **Save**, and a plan counts only after a second person accepts it.
 - **Who and when.** Each version records the signed-in account that saved it and
   the time, on this computer's clock with its offset.
 - **A copy.** **Copy record and history** puts a dated, readable copy of every
-  version on the clipboard.
+  version on the clipboard. A pack uses **Copy this pack** for the same copy.
+- **The first heading.** Its wording is required on every kind. Later headings
+  may stay empty and then read **Nothing written yet**.
 - **Stale pages cannot overwrite.** If someone else saved the record after you
   opened it, your save is refused and your fields stay on the form.
 
@@ -48,7 +51,8 @@ tool or service. The headings are always the same:
 6. What has gone wrong
 
 Only the first is required; an empty heading reads **Nothing written yet**. Write
-**When it expires** as `YYYY-MM-DD`, or leave it empty when there is no end date.
+**When it expires** as `YYYY-MM-DD`, a real day from 1970 to 9999, or leave it
+empty when there is no end date.
 At the start of that day on your own clock the page reads **Expired — look at
 this page again**. Sovra does not send a reminder or watch the outside party
 itself; it shows what you wrote and the date you gave.
@@ -63,6 +67,10 @@ we agreed**. It also keeps four lists, one entry on each line:
 - **The other side**
 - **People on this work**
 - **Promises that limit other work**
+
+**What this work is** and at least one line under **Who we act for** are
+required. Each list holds at most 64 lines, and at most 64 accounts can open
+one piece of work.
 
 ### The wall
 
@@ -96,19 +104,20 @@ When anything is found, nothing is saved. The page lists each clash. For work yo
 are not on it says only that there is a clash and whom to ask; that work's name
 and the wording of its promises stay inside it. Choose **Save this work anyway**
 to go ahead, or **Go back to the form**. The saved version keeps what the check
-said: how many pieces of work were read and each clash the person saw.
+said: how many other open pieces of work were read and each clash the person saw.
 
 Sovra matches names as you wrote them, ignoring capital letters and punctuation.
 `Acme, Ltd.` and `acme ltd` are one name. `Acme Limited` is a different one, so
 write names the same way each time. A promise matches a name only as whole words.
 Sovra does not judge whether a match is a problem; that is a person's call.
-Closed work is not checked. The check reads up to 5,000 pieces of work.
+Closed work is not compared. More than 5,000 pieces of work on this computer,
+closed ones included, refuses the check; it does not read past that.
 
 ## Packs
 
-A pack is one saved record to hand to a customer, a board, an insurer or an
-auditor. First open **Record settings** and name this computer; a pack will not
-save without that.
+A pack is one saved record to hand to a customer, a board, an insurer, an
+auditor or someone else. First open **Record settings** and name this computer;
+a pack will not save without that.
 
 Choose **New pack**, say what it is about and who it is for, and write under your
 company's headings. Then tick what it shows:
@@ -120,14 +129,15 @@ company's headings. Then tick what it shows:
 - **Saved answers.** Each keeps the file, the lines, the wording and the day that
   version was read. A later edit of the file does not change the pack.
 
-The pack is saved with what each of those said on that day, the name of the
-computer, and the language of record. **Copy this pack** puts the whole pack on
-the clipboard as text, ready to paste into a document or a message.
+Tick at least one decision, outside party or saved answer. The pack is saved
+with what each of those said on that day, the name of the computer, and the
+language of record. **Copy this pack** puts the whole pack on the clipboard as
+text, ready to paste into a document or a message.
 
 Every time a pack is opened, Sovra reads each decision and outside party again
-and says whether it is unchanged, has changed, is no longer live, or has lost
-earlier versions. That is how a pack shows that the history it relied on is
-still kept.
+and says whether it is unchanged, has changed, is no longer live, has lost
+earlier versions, or could not be found on this computer. That is how a pack
+shows that the history it relied on is still kept.
 
 The model is recorded for decisions started with **Record a decision** under a
 chat reply from this version on. Decisions started that way earlier say the
@@ -148,11 +158,14 @@ accounts.
 
 A plan cannot drift from what the company does:
 
-- When a decision or outside party it is tied to is edited, ended, expired or no
-  longer accepted, the open plan reads **Needs another look** and names which.
+- When a decision or outside party it is tied to is edited, ended, expired, no
+  longer accepted, missing, or has lost earlier versions, the open plan reads
+  **Needs another look** and names which.
 - A plan in that state cannot be accepted. Open what changed, then choose **Save
   a new version** of the plan so it records what it sees now.
-- On its date the plan reads **Review due — look at this plan again**.
+- On its date the plan reads **Review due — look at this plan again**. It cannot
+  be accepted until a new version gives a later date. Its date is a real day
+  from 1970 to 9999.
 
 Sovra checks the ties and the date. It does not test whether the steps work or
 start a plan when something happens.
@@ -171,8 +184,8 @@ when it was saved, so a later change does not rewrite earlier records. A pack
 form opened before the headings changed is refused; open the form again.
 
 Sovra does not translate. A person writes both wordings. A second language needs
-a language of record first. Decision records and saved answers keep the single
-wording they were written or read in.
+a language of record first, and the two must differ. Decision records and saved
+answers keep the single wording they were written or read in.
 
 Settings need your own account; a guest cannot change them.
 
@@ -185,7 +198,8 @@ Settings need your own account; a guest cannot change them.
   another look** appears when a plan or pack is opened, which is when its ties
   are read again.
 - A form offers the first 100 decisions and the first 100 outside parties to tie
-  to, and the saved answers already loaded on Your folders.
+  to, and the saved answers already loaded on Your folders. A tie already saved
+  stays on the form even when it is past those first 100.
 - A record ties to at most 32 records and quotes at most 32 saved answers.
 - Acceptance records the signed-in local account. It is not a digital signature.
 
