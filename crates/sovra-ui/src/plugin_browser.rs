@@ -461,7 +461,7 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                             .flex_1()
                             .whitespace_normal()
                             .sovra_text(TextRole::SectionTitle, cx)
-                            .child(shell.plugins.state.title(&id)),
+                            .child(view.read(cx).title().to_owned()),
                     )
                     .child(
                         design::button("plugin-workspace-reopen", "Reopen", cx).on_click(
@@ -2141,10 +2141,8 @@ fn approval(
     );
     if let Some(manifest) = package.and_then(|package| package.dependencies.as_ref()) {
         for dependency in &manifest.dependencies {
-            spoken.push_str(&format!(
-                " Includes required plugin: {}",
-                dependency.permission_summary()
-            ));
+            spoken.push_str(" Includes required plugin: ");
+            spoken.push_str(&dependency.permission_summary());
         }
     }
     if workspace.is_some() {
