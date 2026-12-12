@@ -105,6 +105,12 @@ enum SavedPage {
     Records,
 }
 
+/// A recent Pi reference either has a matching card or is only a text mention.
+/// The latter must not fall back to a different paired Pi.
+pub(crate) struct ChatPiReference {
+    service_id: Option<String>,
+}
+
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent view flags; a state enum would be artificial"
@@ -1467,18 +1473,25 @@ impl Shell {
     pub(crate) fn route_project(
         &mut self,
         project: sovra_core::code::entry::NewProject,
-        chat_pi: Option<String>,
+        chat_pi: Option<ChatPiReference>,
         cx: &mut Context<Self>,
     ) {
         let device = project.device.map(|model| {
             let paired = self.paired_pis(cx);
-            let bound = chat_pi.and_then(|service_id| {
-                paired
-                    .iter()
-                    .find(|(id, _)| *id == service_id)
-                    .map(|(_, setup)| setup.clone())
-            });
-            let setups: Vec<_> = paired.into_iter().map(|(_, setup)| setup).collect();
+            let bound = chat_pi
+                .as_ref()
+                .and_then(|reference| reference.service_id.as_ref())
+                .and_then(|service_id| {
+                    paired
+                        .iter()
+                        .find(|(id, _)| id == service_id)
+                        .map(|(_, setup)| setup.clone())
+                });
+            let setups: Vec<_> = if chat_pi.is_none() {
+                paired.into_iter().map(|(_, setup)| setup).collect()
+            } else {
+                Vec::new()
+            };
             sovra_core::code::entry::device_target(model, bound.as_ref(), &setups)
         });
         let request = project.request.unwrap_or_default();
@@ -1513,14 +1526,16 @@ impl Shell {
         }
         self.route_project(
             sovra_core::code::entry::NewProject::new(request, model),
-            Some(service_id.to_owned()),
+            Some(ChatPiReference {
+                service_id: Some(service_id.to_owned()),
+            }),
             cx,
         );
     }
 
-    /// The recent Pi card this chat is about. A later board mention without a card
-    /// leaves its paired service unclear, so do not bind to an older device.
-    pub(crate) fn chat_pi_service(&self) -> Option<String> {
+    /// The recent Pi this chat is about. A text-only board mention without a card
+    /// leaves its paired service unclear, so do not bind to a different device.
+    pub(crate) fn chat_pi_reference(&self) -> Option<ChatPiReference> {
         let skip = self
             .state
             .messages
@@ -1542,11 +1557,13 @@ impl Shell {
                             _ => None,
                         })
                 {
-                    return Some(Some(service_id));
+                    return Some(ChatPiReference {
+                        service_id: Some(service_id),
+                    });
                 }
-                sovra_core::code::entry::device_named(&message.text).map(|_| None)
+                sovra_core::code::entry::device_named(&message.text)
+                    .map(|_| ChatPiReference { service_id: None })
             })
-            .flatten()
     }
 
     /// Every paired Pi, by its service id.
@@ -2011,7 +2028,7 @@ impl Shell {
                     return;
                 }
                 Some(sovra_core::code::entry::CodeEntry::NewProject(project)) => {
-                    let chat_pi = self.chat_pi_service();
+                    let chat_pi = self.chat_pi_reference();
                     self.route_project(project, chat_pi, cx);
                     return;
                 }

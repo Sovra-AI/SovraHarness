@@ -3235,6 +3235,133 @@ fn a_new_project_on_the_pi_the_chat_was_about_opens_code_for_that_pi(cx: &mut Te
     }
 }
 
+/// A text-only mention of an unpaired Pi must not fall back to the only paired
+/// Pi and send new work to the wrong computer.
+#[gpui_kit::test]
+fn an_unpaired_pi_mentioned_in_chat_does_not_bind_the_only_other_paired_pi(
+    cx: &mut TestAppContext,
+) {
+    const SUGGESTED: &str = "/home/me/Sovra Projects/raspberry-pi-project";
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell_entity = None;
+    let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        shell_entity = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    let shell = shell_entity.unwrap();
+    load_skills(&events, cx);
+    let mut thread = sovra_core::ChatThread::new("pi-chat", sovra_core::Timestamp(1));
+    thread.messages.push(sovra_core::ChatMessage::user(
+        "u1",
+        "Can you see my Raspberry Pi 4?",
+        "Earlier",
+    ));
+    thread.messages.push(sovra_core::ChatMessage::assistant(
+        "a1",
+        "Yes, your Raspberry Pi 4 is online at ada@older-pi.local.",
+        "Earlier",
+        vec![sovra_core::AgUiWidget::RaspberryPi {
+            service_id: "older-pi".into(),
+            board_id: "pi-4-b".into(),
+        }],
+    ));
+    thread.messages.push(sovra_core::ChatMessage::user(
+        "u2",
+        "I also have a Raspberry Pi 5.",
+        "Earlier",
+    ));
+    thread.messages.push(sovra_core::ChatMessage::assistant(
+        "a2",
+        "Your Raspberry Pi 5 is not paired with this computer.",
+        "Earlier",
+    ));
+    events
+        .send_blocking(Event::ChatHistoryLoaded {
+            threads: vec![thread],
+        })
+        .expect("the shell still receives events");
+    settle(cx);
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.select_thread("pi-chat", cx)));
+    settle(cx);
+    events
+        .send_blocking(Event::Mcp(sovra_core::mcp::McpEvent::Loaded(
+            sovra_core::mcp::McpState {
+                services: vec![paired_pi_service(
+                    "older-pi",
+                    "pi-4-b",
+                    "older-pi.local",
+                    "ada",
+                )],
+                notice: None,
+                local_services: Vec::new(),
+            },
+        )))
+        .expect("the shell still receives services");
+    settle(cx);
+
+    type_in_chat(
+        &shell,
+        window.into(),
+        "I want to start a new project on it",
+        cx,
+    );
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Code));
+    assert_eq!(
+        take(&commands),
+        CodeCommand::SuggestFolder {
+            name: "raspberry-pi-project".into(),
+        }
+    );
+    assert_eq!(take(&commands), CodeCommand::Load);
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: Vec::new(),
+            sandboxed: false,
+        },
+        cx,
+    );
+    deliver(
+        &events,
+        CodeEvent::FolderSuggested {
+            name: "raspberry-pi-project".into(),
+            folder: SUGGESTED.into(),
+        },
+        cx,
+    );
+    let _ = take_files(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        reveal(window, "code-workspace-scroll", "code-start-here", cx);
+        window.click("code-start-here", cx);
+    })
+    .unwrap();
+    settle(cx);
+    assert_eq!(
+        take(&commands),
+        CodeCommand::Open {
+            folder: SUGGESTED.into(),
+        }
+    );
+    deliver(&events, CodeEvent::Opened(session("unpaired")), cx);
+    cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    settle(cx);
+    assert_eq!(
+        take(&commands),
+        CodeCommand::SetDevice {
+            session_id: "unpaired".into(),
+            device: Some(sovra_core::code::DeviceTarget {
+                model: "raspberry-pi".into(),
+                address: "pi@raspberrypi.local".into(),
+                board: None,
+            }),
+        }
+    );
+}
+
 fn paired_pi_service(
     id: &str,
     board_id: &str,

@@ -463,6 +463,8 @@ so "start a new project on it" right after talking about your Raspberry Pi is a 
 for that Pi. If you have discussed more than one Pi, Sovra uses the most recently
 discussed one in the recent conversation. The Start page says which board, and the
 project opens set up for it, at the paired Pi's own address when the chat is about one.
+If the chat named a Pi without showing its paired card, Sovra does not guess by sending
+the project to a different paired Pi; choose the intended board under **More**.
 Talk that only mentions code
 ("how do I start a project?") stays in chat. If the chat helper understands you want to
 make software in words Sovra did not catch, its reply has an **Open in Code** button

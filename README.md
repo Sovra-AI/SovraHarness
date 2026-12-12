@@ -103,6 +103,8 @@ and description and loaded when a task matches; write `@skill-name` to use one d
 [Code workspace roadmap](docs/superpowers/plans/2026-11-27-code-tab-roadmap.md).
 From chat, say "let's code" to open Code, or say "start a new project on it" just
 after discussing a Raspberry Pi to carry that board into Code with its paired address.
+If the chat names a Pi without a matching paired card, Sovra leaves the address for you
+to choose under **More** instead of guessing another Pi.
 If Sovra understands that you want to build software but does not catch the details,
 the chat reply offers **Open in Code**. A Pi card's **Build a project** button opens
 the same place.
