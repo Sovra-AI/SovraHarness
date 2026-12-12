@@ -22,9 +22,10 @@ use sovra_runtime::Client;
 
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 
+mod development;
+
 const SCHEME: &str = "sovra-workspace";
-const BRIDGE: &str = include_str!("plugin_workspace/bridge.js");
-const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox allow-scripts; webrtc 'block'";
+use sovra_core::plugins::{WORKSPACE_BRIDGE as BRIDGE, WORKSPACE_POLICY as POLICY};
 
 enum NativeEvent {
     Loaded,
@@ -74,6 +75,8 @@ pub(crate) struct WorkspaceView {
     ipc: Rc<Cell<IpcState>>,
     visible: bool,
     loaded: bool,
+    development_focus: bool,
+    development_origin: (f32, f32),
     problem: Option<String>,
     theme: Option<serde_json::Value>,
     saved_data: Option<serde_json::Value>,
@@ -87,6 +90,10 @@ pub(crate) struct WorkspaceView {
 }
 
 impl WorkspaceView {
+    pub(crate) fn title(&self) -> &str {
+        &self.package.manifest.title
+    }
+
     pub(crate) fn new(
         session: u64,
         package: Arc<PluginWorkspace>,
@@ -156,6 +163,8 @@ impl WorkspaceView {
             ipc: Rc::new(Cell::new(IpcState::Ready)),
             visible: true,
             loaded: false,
+            development_focus: false,
+            development_origin: (0., 0.),
             problem: None,
             theme: None,
             saved_data: None,
@@ -303,6 +312,7 @@ impl WorkspaceView {
     }
 
     fn place(&mut self, bounds: Bounds<Pixels>, window: &mut Window) {
+        self.development_origin = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
         let bounds = wry::Rect {
             position: wry::dpi::LogicalPosition::new(
                 f64::from(f32::from(bounds.origin.x)),
@@ -396,6 +406,8 @@ impl WorkspaceView {
             .with_bounds(bounds)
             .with_visible(self.visible)
             .with_url(&entry_url);
+        #[cfg(debug_assertions)]
+        let builder = builder.with_initialization_script(development::SCRIPT);
         #[cfg(target_os = "macos")]
         let builder = {
             use wry::WebViewBuilderExtDarwin as _;
@@ -441,6 +453,7 @@ impl Render for WorkspaceView {
             .sovra_surface(Surface::Canvas, cx)
             .child(
                 design::button("plugin-workspace-save-copy", "Save a copy", cx)
+                    .self_start()
                     .disabled(self.saved_data.is_none() || self.pending_copy.is_some())
                     .accessibility_label("Save the last saved workspace data to your saved work")
                     .on_click(cx.listener(|view, _, _, cx| view.save_copy(cx))),

@@ -5,9 +5,12 @@ and after every change; an optimisation without a number is a guess.
 
 ## Benchmarks
 
-Benchmarks use [Divan](https://docs.rs/divan): attribute-based, quick to compile, and
-it scales each sample until timer noise is negligible. They live in each crate's
+The search benchmarks use [Divan](https://docs.rs/divan); Code hot paths,
+CPU timing, schedules and project IO use Criterion. They live in each crate's
 `benches/` and build with the optimised `bench` profile (it inherits `release`).
+Choose flags for that benchmark's harness: Criterion baseline flags do not
+apply to Divan. On the shared development Mac, queue benchmark builds and
+runs as described in [Native development](development.md#shared-development-mac).
 
 ```sh
 cargo bench -p sovra-core --bench search          # all search benchmarks
@@ -22,8 +25,8 @@ too noisy to gate on, but `cargo xtask ci` still compiles and lints them.
 
 When adding a benchmark:
 
-- Build inputs outside the timed closure, and pass them through `divan::black_box`
-  so the optimiser cannot skip the work.
+- Build inputs outside the timed closure and use the harness's black-box
+  convention so the optimiser cannot skip the work.
 - Use realistic data sizes and text (long descriptions, whole conversations), not
   tiny fixtures; the costs that matter grow with the data.
 - Keep the pure logic in `sovra-core` so it can be benchmarked without a window or

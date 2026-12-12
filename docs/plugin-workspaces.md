@@ -23,6 +23,25 @@ currently approved package. Save unfinished changes inside the page first.
 **Save a copy** puts the workspace's last saved data in saved work as JSON. It
 waits for the ordinary artifact-save result and does not execute that copy.
 
+## Install once, open from Skills
+
+Install a plugin from **Plugins** and review its requested access. Its workspace
+appears automatically on **Skills** with **Open workspace** and a stable
+`/plugin-<identity>-workspace` shortcut. Both open the installed page directly;
+no model, prompt or second installation is required. The plugin template includes
+a market workspace with fictional sample prices, candlesticks, indicators and notes.
+
+Paired native iOS and Android phones list the same skill and render the same verified
+HTML, CSS and JavaScript locally. Saves and approved tool calls remain on the paired
+computer, which must be running with phone access enabled. The phone never receives
+credentials or arbitrary host commands. Read and save use the same state revision as
+the desktop, so simultaneous views cannot silently overwrite each other.
+
+Leaving or reopening asks before discarding unsaved fields. A disconnected phone
+keeps its visible draft and does not replay writes. Reconnect and explicitly reopen
+when ready to load the last saved copy. Updating, disabling or removing the plugin,
+revoking phone access or closing its connection invalidates the phone's workspace.
+
 ## Publisher contract: API 3
 
 Put `sovra-workspace.json` at the repository root. The workspace can stand alone;
@@ -86,9 +105,10 @@ conflict leaves both the newer saved value and the current onscreen draft intact
 the page must explain it and preserve the draft. Writes are private and atomic.
 Unreadable data is kept and reported, never replaced with an empty object.
 
-`callTool` calls only tools declared by the same approved package's WebAssembly
-module. It does not route through a model or expose arbitrary Sovra commands,
-other plugins, an account credential store or filesystem paths. Arguments are a
+`callTool` calls tools declared by the approved package's WebAssembly module or
+explicitly allowed tools of its pinned, approved dependencies using `alias.tool`.
+It does not route through a model or expose arbitrary Sovra commands, unrelated
+plugins, an account credential store or filesystem paths. Arguments are a
 bounded JSON object; the tool is responsible for its domain-specific validation.
 Results are bounded to 64 KB. Any network access uses the existing checked HTTPS
 host broker, with cancellation tied to the workspace. This bridge does not add
@@ -181,3 +201,25 @@ network access. Its in-memory host replaces only the persistence boundary.
 These checks complement `cargo xtask ci` and Development MCP verification. They
 do not verify Rust persistence, permission enforcement, native browser embedding,
 WebKit/WebView2 behavior, platform keyboard routing or native overlay ordering.
+
+## Required plugins
+
+A GitHub plugin can include `sovra-dependencies.json` with `schema_version: 1`, its
+semantic `version`, and a `dependencies` array. Each dependency declares a unique
+`name`, a `repository` object (`owner`, `name`), exact `version`, immutable 40-character
+`commit`, complete `network` host budget (including descendants), and its `tools`.
+The workspace calls a declared tool with `sovra.callTool("name.tool", arguments)`.
+
+The host resolves at most 16 packages and 32 MB together, validates the complete
+graph, pins each dependency to its commit, and saves the installed library once.
+A download, cycle, missing tool, permissions mismatch or version conflict leaves
+the installed library unchanged. Packages start off; one exact-package review
+enables the complete closure. A parent update can advance a provider to a newer semantic version in the
+same reviewed transaction. If another installed workspace still pins the older
+provider, the host reports a conflict and keeps both unchanged. Direct provider
+updates cannot bypass their dependents. Removing a workspace keeps reusable dependencies and saved data.
+
+The [trading plugin](https://github.com/Sovra-AI/sovra-trading-plugin) demonstrates
+this contract with separate currency and Yahoo import providers. Currency rates
+are daily reference data; stock CSVs are historical imports. Neither is labelled
+as live brokerage data, and practice orders never leave the workspace.

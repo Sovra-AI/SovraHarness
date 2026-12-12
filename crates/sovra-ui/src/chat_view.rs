@@ -1288,6 +1288,14 @@ fn render_assistant_segment(
         .rposition(|message| message.role == MessageRole::User)
         .unwrap_or(0);
     let mut content = v_flex().flex_1().min_w_0().gap(t.space.small);
+    if first && answering && msg.text.len() >= 800 {
+        content = content.child(h_flex().w_full().child(crate::voice_view::read_button_at(
+            &msg.id,
+            index,
+            "voice-read-message-top",
+            cx,
+        )));
+    }
     if first && let Some(speaker) = &msg.speaker {
         content = content.child(
             div()

@@ -3071,6 +3071,357 @@ fn a_build_request_in_chat_moves_to_code_and_starts_in_the_chosen_folder(cx: &mu
     }
 }
 
+/// The conversation that once stayed in chat: the chat had just found the Pi, and
+/// "a new project on it" now goes to Code, asks where to save it, and opens it
+/// set up for that Pi, waiting to be told what to make.
+#[gpui_kit::test]
+fn a_new_project_on_the_pi_the_chat_was_about_opens_code_for_that_pi(cx: &mut TestAppContext) {
+    const SUGGESTED: &str = "/home/me/Sovra Projects/raspberry-pi-project";
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let mut shell_entity = None;
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| Shell::new(0, window, cx));
+            shell_entity = Some(shell.clone());
+            Root::new(shell, window, cx)
+        });
+        let shell = shell_entity.unwrap();
+        load_skills(&events, cx);
+        let mut thread = sovra_core::ChatThread::new("pi-chat", sovra_core::Timestamp(1));
+        thread.messages.push(sovra_core::ChatMessage::user(
+            "u1",
+            "Can you see my Raspberry Pi 4?",
+            "Earlier",
+        ));
+        thread.messages.push(sovra_core::ChatMessage::assistant(
+            "a1",
+            "Yes, your Raspberry Pi 4 is online at ada@older-pi.local.",
+            "Earlier",
+            vec![sovra_core::AgUiWidget::RaspberryPi {
+                service_id: "older-pi".into(),
+                board_id: "pi-4-b".into(),
+            }],
+        ));
+        thread.messages.push(sovra_core::ChatMessage::user(
+            "u2",
+            "I also have a Raspberry Pi 5.",
+            "Earlier",
+        ));
+        thread.messages.push(sovra_core::ChatMessage::assistant(
+            "a2",
+            "Your Raspberry Pi 5 is online at sam@newer-pi.local.",
+            "Earlier",
+            vec![sovra_core::AgUiWidget::RaspberryPi {
+                service_id: "newer-pi".into(),
+                board_id: "pi-5".into(),
+            }],
+        ));
+        events
+            .send_blocking(Event::ChatHistoryLoaded {
+                threads: vec![thread],
+            })
+            .expect("the shell still receives events");
+        settle(cx);
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.select_thread("pi-chat", cx)));
+        settle(cx);
+        events
+            .send_blocking(Event::Mcp(sovra_core::mcp::McpEvent::Loaded(
+                sovra_core::mcp::McpState {
+                    services: vec![
+                        paired_pi_service("older-pi", "pi-4-b", "older-pi.local", "ada"),
+                        paired_pi_service("newer-pi", "pi-5", "newer-pi.local", "sam"),
+                    ],
+                    notice: None,
+                    local_services: Vec::new(),
+                },
+            )))
+            .expect("the shell still receives services");
+        settle(cx);
+        type_in_chat(
+            &shell,
+            window.into(),
+            "I want to start a new project on it",
+            cx,
+        );
+        cx.update(|cx| {
+            assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Code);
+            // Nothing was sent to the chat helper.
+            assert_eq!(shell.read(cx).workspace().messages.len(), 4);
+        });
+        assert_eq!(
+            take(&commands),
+            CodeCommand::SuggestFolder {
+                name: "raspberry-pi-project".into(),
+            }
+        );
+        assert_eq!(take(&commands), CodeCommand::Load);
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: Vec::new(),
+                sandboxed: false,
+            },
+            cx,
+        );
+        deliver(
+            &events,
+            CodeEvent::FolderSuggested {
+                name: "raspberry-pi-project".into(),
+                folder: SUGGESTED.into(),
+            },
+            cx,
+        );
+        let _ = take_files(&commands);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            // The big title wraps taller than a minimum window at 200% text, so it is
+            // read, not scrolled into full view; the page scrolls past it.
+            for id in ["code-carried", "code-carried-board", "code-start-here"] {
+                reveal(window, "code-workspace-scroll", id, cx);
+            }
+            assert_eq!(
+                window.find("code-start-title").label(),
+                Some("Where should this be saved?")
+            );
+            // It says which board, and that the helper waits to be told what to make.
+            assert_eq!(
+                window.find("code-carried-board").label(),
+                Some(
+                    "For your Raspberry Pi 5 at sam@newer-pi.local. You can change this under More."
+                )
+            );
+            assert_eq!(
+                window.find("code-carried").label(),
+                Some(sovra_core::code::readout::WAITING_TO_BEGIN)
+            );
+            let pane = window.find("code-workspace-scroll").bounds();
+            let board = window.find("code-carried-board").bounds();
+            assert!(
+                board.left() >= pane.left() - px(1.) && board.right() <= pane.right() + px(1.),
+                "{width}@{scale}: the board line exceeds its pane: {board:?} vs {pane:?}"
+            );
+            window.click("code-start-here", cx);
+        })
+        .unwrap();
+        settle(cx);
+        assert!(matches!(
+            take(&commands),
+            CodeCommand::Open { folder } if folder == SUGGESTED
+        ));
+        deliver(&events, CodeEvent::Opened(session("n")), cx);
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        settle(cx);
+        // The new project is for the Pi; there is no request to send yet.
+        assert_eq!(
+            take(&commands),
+            CodeCommand::SetDevice {
+                session_id: "n".into(),
+                device: Some(sovra_core::code::DeviceTarget {
+                    model: "raspberry-pi".into(),
+                    address: "sam@newer-pi.local".into(),
+                    board: Some("pi-5".into()),
+                }),
+            }
+        );
+        let rest: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
+            .filter(|command| matches!(command, Command::Code(CodeCommand::Send { .. })))
+            .collect();
+        assert_eq!(rest.len(), 0, "{rest:?}");
+    }
+}
+
+/// A text-only mention of an unpaired Pi must not fall back to the only paired
+/// Pi and send new work to the wrong computer.
+#[gpui_kit::test]
+fn an_unpaired_pi_mentioned_in_chat_does_not_bind_the_only_other_paired_pi(
+    cx: &mut TestAppContext,
+) {
+    const SUGGESTED: &str = "/home/me/Sovra Projects/raspberry-pi-project";
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell_entity = None;
+    let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        shell_entity = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    let shell = shell_entity.unwrap();
+    load_skills(&events, cx);
+    let mut thread = sovra_core::ChatThread::new("pi-chat", sovra_core::Timestamp(1));
+    thread.messages.push(sovra_core::ChatMessage::user(
+        "u1",
+        "Can you see my Raspberry Pi 4?",
+        "Earlier",
+    ));
+    thread.messages.push(sovra_core::ChatMessage::assistant(
+        "a1",
+        "Yes, your Raspberry Pi 4 is online at ada@older-pi.local.",
+        "Earlier",
+        vec![sovra_core::AgUiWidget::RaspberryPi {
+            service_id: "older-pi".into(),
+            board_id: "pi-4-b".into(),
+        }],
+    ));
+    thread.messages.push(sovra_core::ChatMessage::user(
+        "u2",
+        "I also have a Raspberry Pi 5.",
+        "Earlier",
+    ));
+    thread.messages.push(sovra_core::ChatMessage::assistant(
+        "a2",
+        "Your Raspberry Pi 5 is not paired with this computer.",
+        "Earlier",
+        Vec::new(),
+    ));
+    events
+        .send_blocking(Event::ChatHistoryLoaded {
+            threads: vec![thread],
+        })
+        .expect("the shell still receives events");
+    settle(cx);
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.select_thread("pi-chat", cx)));
+    settle(cx);
+    events
+        .send_blocking(Event::Mcp(sovra_core::mcp::McpEvent::Loaded(
+            sovra_core::mcp::McpState {
+                services: vec![paired_pi_service(
+                    "older-pi",
+                    "pi-4-b",
+                    "older-pi.local",
+                    "ada",
+                )],
+                notice: None,
+                local_services: Vec::new(),
+            },
+        )))
+        .expect("the shell still receives services");
+    settle(cx);
+
+    type_in_chat(
+        &shell,
+        window.into(),
+        "I want to start a new project on it",
+        cx,
+    );
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Code));
+    assert_eq!(
+        take(&commands),
+        CodeCommand::SuggestFolder {
+            name: "raspberry-pi-project".into(),
+        }
+    );
+    assert_eq!(take(&commands), CodeCommand::Load);
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: Vec::new(),
+            sandboxed: false,
+        },
+        cx,
+    );
+    deliver(
+        &events,
+        CodeEvent::FolderSuggested {
+            name: "raspberry-pi-project".into(),
+            folder: SUGGESTED.into(),
+        },
+        cx,
+    );
+    let _ = take_files(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        reveal(window, "code-workspace-scroll", "code-start-here", cx);
+        window.click("code-start-here", cx);
+    })
+    .unwrap();
+    settle(cx);
+    assert_eq!(
+        take(&commands),
+        CodeCommand::Open {
+            folder: SUGGESTED.into(),
+        }
+    );
+    deliver(&events, CodeEvent::Opened(session("unpaired")), cx);
+    cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    settle(cx);
+    assert_eq!(
+        take(&commands),
+        CodeCommand::SetDevice {
+            session_id: "unpaired".into(),
+            device: Some(sovra_core::code::DeviceTarget {
+                model: "raspberry-pi".into(),
+                address: "pi@raspberrypi.local".into(),
+                board: None,
+            }),
+        }
+    );
+}
+
+fn paired_pi_service(
+    id: &str,
+    board_id: &str,
+    host: &str,
+    user: &str,
+) -> sovra_core::mcp::McpService {
+    let setup = sovra_core::raspberry_pi::PiSetup {
+        board_id: board_id.into(),
+        host: host.into(),
+        user: user.into(),
+    };
+    sovra_core::mcp::McpService {
+        id: id.into(),
+        name: id.into(),
+        phase: sovra_core::mcp::McpPhase::Connected,
+        transport: sovra_core::mcp::McpTransport::Program {
+            command: "sovra".into(),
+            args: setup.arguments().expect("test Pi setup is valid"),
+            env_names: Vec::new(),
+            working_dir: None,
+        },
+        ..sovra_core::mcp::McpService::default()
+    }
+}
+
+/// Talk that only mentions code stays a chat; asking to go there opens Code.
+#[gpui_kit::test]
+fn talk_about_code_stays_in_chat_and_asking_for_the_coding_page_opens_it(cx: &mut TestAppContext) {
+    let (client, _commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell_entity = None;
+    let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        shell_entity = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    let shell = shell_entity.unwrap();
+    load_skills(&events, cx);
+    type_in_chat(
+        &shell,
+        window.into(),
+        "I have a native app built for both phones. I used a mac to build them both",
+        cx,
+    );
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat));
+    type_in_chat(&shell, window.into(), "Take me to the coding page", cx);
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Code));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        // Nothing carried: the plain Start page.
+        assert!(window.try_find("code-carried").is_none());
+        assert_eq!(
+            window.find("code-start-title").label(),
+            Some("What do you want to build?")
+        );
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 fn slash_code_starts_empty_and_a_request_can_keep_working_in_the_open_project(
     cx: &mut TestAppContext,
@@ -3676,13 +4027,17 @@ fn another_helper_is_chosen_under_more_and_says_where_it_stands_at_every_size(
             reveal(window, "code-strip-scroll", "code-helper-hint", cx);
             assert_eq!(
                 window.find("code-helper-hint").label(),
-                Some("Grok isn't set up on this computer yet.")
+                Some(
+                    "Grok isn't on this computer yet. Sovra can install it with Grok's own installer."
+                )
             );
-            reveal(window, "code-strip-scroll", "code-helper-setup", cx);
+            // Grok installs itself, so Sovra offers to do it: one press, no chat.
+            reveal(window, "code-strip-scroll", "code-helper-install", cx);
             assert_eq!(
-                window.find("code-helper-setup").label(),
-                Some("Set up Grok")
+                window.find("code-helper-install").label(),
+                Some("Install Grok")
             );
+            assert!(window.try_find("code-helper-setup").is_none());
             // Sovra's model and thinking pickers are gone, not shown switched off.
             assert!(window.try_find("code-model").is_none());
             assert!(window.try_find("code-thinking-level").is_none());
@@ -3700,7 +4055,7 @@ fn another_helper_is_chosen_under_more_and_says_where_it_stands_at_every_size(
         );
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            assert!(window.try_find("code-helper-setup").is_none());
+            assert!(window.try_find("code-helper-install").is_none());
             reveal(window, "code-strip-scroll", "code-helper-hint", cx);
             assert!(
                 window
@@ -3791,6 +4146,167 @@ fn another_helper_is_chosen_under_more_and_says_where_it_stands_at_every_size(
             reveal(window, "code-strip-scroll", "code-model", cx);
             assert!(window.try_find("code-helper-hint").is_none());
             assert!(window.try_find("code-helper-choice-1").is_none());
+        })
+        .unwrap();
+    }
+}
+
+/// A helper that is not on this computer is installed with one press under More:
+/// the button says what it does, shows that it is working, says plainly when it
+/// failed and offers another try, and goes away once the helper is here. A helper
+/// that needs more than its own installer is set up in chat instead.
+#[gpui_kit::test]
+fn a_missing_helper_is_installed_with_one_press_at_every_size(cx: &mut TestAppContext) {
+    use sovra_core::code::engine::EngineInstall;
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (1280., 800., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        let s = session("install");
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: vec![s.clone()],
+                sandboxed: false,
+            },
+            cx,
+        );
+        assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+        deliver(&events, CodeEvent::Opened(s.clone()), cx);
+        let _ = take_files(&commands);
+        deliver(&events, CodeEvent::EnginesFound { engines: vec![] }, cx);
+        deliver(
+            &events,
+            CodeEvent::EngineChanged {
+                session_id: "install".into(),
+                engine: Some("opencode".into()),
+            },
+            cx,
+        );
+        // One press starts the install.
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-composer", "code-setup-chip", cx);
+            window.click("code-setup-chip", cx);
+            window.render_frame(cx);
+            reveal(window, "code-strip-scroll", "code-helper-install", cx);
+            assert_eq!(
+                window.find("code-helper-install").label(),
+                Some("Install OpenCode")
+            );
+            window.click("code-helper-install", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        assert_eq!(
+            take(&commands),
+            CodeCommand::InstallEngine {
+                engine: "opencode".into()
+            }
+        );
+        // While it works the button says so and cannot be pressed twice.
+        deliver(
+            &events,
+            CodeEvent::EngineInstall {
+                engine: "opencode".into(),
+                install: Some(EngineInstall::Installing),
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-strip-scroll", "code-helper-install", cx);
+            let button = window.find("code-helper-install");
+            assert_eq!(button.label(), Some("Installing…"));
+            assert_eq!(button.disabled(), Some(true));
+            reveal(window, "code-strip-scroll", "code-helper-hint", cx);
+            assert_eq!(
+                window.find("code-helper-hint").label(),
+                Some("Installing OpenCode with its own installer. This takes about a minute.")
+            );
+        })
+        .unwrap();
+        // A failure says why in the installer's words and offers another try.
+        deliver(
+            &events,
+            CodeEvent::EngineInstall {
+                engine: "opencode".into(),
+                install: Some(EngineInstall::Failed(
+                    "curl: (6) Could not resolve host".into(),
+                )),
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-strip-scroll", "code-helper-hint", cx);
+            assert_eq!(
+                window.find("code-helper-hint").label(),
+                Some("OpenCode couldn't be installed: curl: (6) Could not resolve host")
+            );
+            reveal(window, "code-strip-scroll", "code-helper-install", cx);
+            let button = window.find("code-helper-install");
+            assert_eq!(button.label(), Some("Try again"));
+            assert_ne!(button.disabled(), Some(true));
+        })
+        .unwrap();
+        // Installed: the button goes and the helper is ready for its first request.
+        deliver(
+            &events,
+            CodeEvent::EngineInstall {
+                engine: "opencode".into(),
+                install: None,
+            },
+            cx,
+        );
+        deliver(
+            &events,
+            CodeEvent::EnginesFound {
+                engines: vec!["opencode".into()],
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-helper-install").is_none());
+            reveal(window, "code-strip-scroll", "code-helper-hint", cx);
+            assert!(
+                window
+                    .find("code-helper-hint")
+                    .label()
+                    .is_some_and(|label| label.contains("after your first request"))
+            );
+        })
+        .unwrap();
+        // Claude starts through Node.js, which one installer cannot promise: it is
+        // set up in chat, with its own button.
+        deliver(
+            &events,
+            CodeEvent::EngineChanged {
+                session_id: "install".into(),
+                engine: Some("claude".into()),
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-strip-scroll", "code-helper-setup", cx);
+            assert_eq!(
+                window.find("code-helper-setup").label(),
+                Some("Set up Claude")
+            );
+            assert!(window.try_find("code-helper-install").is_none());
         })
         .unwrap();
     }

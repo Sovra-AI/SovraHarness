@@ -8,6 +8,11 @@ up to 32 places, each from a different service or the same one. Sovra lists,
 finds and reads files there, and saves new files only in places where you
 turn saving on.
 
+The bucket under **Training → Send finished models** is a separate setting
+for uploading small trained models. Linking a place here does not configure
+training backups, and training backups do not provide general file browsing
+or restore. See [Training backups](training.md#back-up-to-your-own-storage-bucket).
+
 ## Services
 
 | Kind | Services on the form | What you paste |

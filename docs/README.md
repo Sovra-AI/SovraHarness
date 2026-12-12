@@ -1,7 +1,7 @@
 # Documentation
 
 SovraHarness is a native desktop workspace for AI chat, files, memory, shared
-work, and training your own small AI across your group's computers. These guides describe the
+work, coding, plugins and local model training. These guides describe the
 current checkout. For a released version, read
 the documentation at that release's tag. Start with the [project README](../README.md)
 for installation and the [changelog](../CHANGELOG.md) for release history.
@@ -9,7 +9,7 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 ## Start here
 
 - [Getting started](getting-started.md): launch Sovra, connect a model, and send a first message.
-- [Train your own small AI](training.md): teach a model from your own text in one app, let your group's computers help, watch it learn, and have the finished model delivered to everyone in the group.
+- [Training](training.md): choose between a small model from scratch, a taught chat model, and prepared text for a computer pool. Start with the sample, then choose what to share.
 - [Models](models.md): choose a provider, check credentials, and change your chat model.
 - [Local model servers](local-models.md): automatic Ollama startup, alternative-server presets, official API references and troubleshooting.
 - [Configuration and local data](configuration.md): settings, environment variables, data paths, and troubleshooting.
@@ -27,9 +27,12 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 | Run prompts or send messages later | [Schedules](schedules.md) |
 | See what's new and keep Sovra up to date | [Notifications and updates](notifications.md) |
 | Share selected work across computers | [Groups](groups.md) |
-| Train your own small AI, alone or with your group | [Training](training.md) |
+| Train a small model with your group or teach a chat model locally | [Training](training.md) |
 | Connect WhatsApp or Telegram | [Messaging](communications.md) |
 | Use Gmail drafts, Calendar, Drive, Contacts, or Tasks | [Google](google.md) |
+| Connect Outlook, OneDrive and other Microsoft services | [Microsoft 365](microsoft-365.md) |
+| Dictate a draft or listen to a message | [Voice](voice.md) |
+| Pair a phone and control this computer | [Phone access](remote-control.md#enable-and-stop-access) |
 | Let a helper change code in a project folder | [Code tab](code-tab.md) |
 | Work with repositories and issues | [GitHub](github.md) |
 | Link S3 buckets, Azure containers or WebDAV file servers | [Online storage](online-storage.md) |
@@ -47,19 +50,21 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 - [Development MCP](development-mcp.md): inspect and operate the native app for testing.
 - [Styling](styling.md): native tokens, accessibility, and responsive layout.
 - [Releasing](releasing.md): packaging, signing, and release verification.
-- [Microsoft 365 integration](microsoft-365.md): connect your own account with a four-step guide, troubleshooting and service permissions.
 - [Memory evaluation](agent-memory.md) and [retrieval benchmarks](knowledge-benchmark.md): optional measurement tools and what their results mean.
 - [Documentation maintenance](documentation.md): writing and checking these guides.
 
 ## Understand the implementation
 
+- [Security assessment](security-assessment.md): source-backed controls, limitations and improvement priorities for version 0.12.1.
+
 - [Architecture](architecture.md): crate boundaries and the Command/Event protocol.
 - [Agent loop](agent-loop.md): delegation, limits, and streamed progress.
-- [OpenCode implementation audit](opencode-implementation-audit.md): source-backed comparison with the sibling OpenCode checkout, missing capabilities, defects and verification results.
+- [OpenCode feature parity](opencode-feature-parity.md): feature comparison and native equivalents, with its recorded baseline.
+- [OpenCode implementation audit](opencode-implementation-audit.md): historical source-backed findings and acceptance scenarios from the recorded audit baseline.
 - [OpenCode implementation progress](opencode-implementation-progress.md): finding-by-finding implementation status, benchmark coverage and validation evidence.
 - [Memory capture and recall](memory-capture-and-recall.md): evidence, extraction, retrieval, and withdrawal.
 - [File understanding](file-ontology.md): classification and bounded folder scanning.
-- [Phone control protocol](remote-control.md): desktop transport and reference client; phone apps live in separate repositories linked from the project README.
+- [Phone control protocol](remote-control.md): desktop transport and reference client; phone app repositories and pairing steps are linked in the guide.
 - [Swarm internals](swarm.md): how training works inside: the model shapes, work packets and merge rules, saved-file formats, group messages, model delivery and tests.
 - [Network access](network.md): configured destinations and local-operation limits.
 - [Dependency license evidence](dependency-licenses.md): version-specific clarification.

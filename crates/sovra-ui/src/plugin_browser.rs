@@ -5,7 +5,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, Sizable as _,
+    Disableable as _, Icon, Selectable as _, Sizable as _,
     button::ButtonVariants as _,
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -31,7 +31,7 @@ use crate::{
     RuntimeClient,
     design::{self, SovraStyled as _, Surface, TextRole},
     shell::Shell,
-    skill_library::tile,
+    skill_library::{columns, grid, tile},
 };
 
 const INSTALLED_PAGE_SIZE: usize = 20;
@@ -40,10 +40,11 @@ const OFFICIAL_ACTION_SLOTS: usize = 8;
 mod board_setup;
 mod cleanup;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum WorkspaceExit {
     Back,
     Reopen,
+    Switch(String),
 }
 
 pub(crate) struct PluginBrowser {
@@ -65,9 +66,10 @@ pub(crate) struct PluginBrowser {
     confirm_code: Option<String>,
     /// The official plugin whose **Install** is running, so only its button says so.
     installing: Option<String>,
-    /// The page column's width, so the two ways of adding sit side by side only
-    /// when both fit.
+    /// The page column's width, so cards sit side by side only when that column is wide.
     width_class: design::WidthClass,
+    /// Which catalogue group the chips are showing. All shows every group.
+    filter: PluginFilter,
     /// The board whose setup panel is open (a `code::DEVICE_MODELS` id).
     board: Option<&'static str>,
     board_address: Entity<InputState>,
@@ -134,6 +136,7 @@ impl PluginBrowser {
             confirm_code: None,
             installing: None,
             width_class: design::WidthClass::Compact,
+            filter: PluginFilter::All,
             board: None,
             board_address: cx
                 .new(|cx| InputState::new(window, cx).placeholder("pi@raspberrypi.local")),
@@ -153,6 +156,20 @@ impl PluginBrowser {
 }
 
 impl Shell {
+    pub(crate) fn development_workspace(
+        &self,
+    ) -> Option<Entity<crate::plugin_workspace::WorkspaceView>> {
+        (self.state.active_tab == sovra_core::NavTab::Plugins
+            && self.plugins.workspace_exit.is_none())
+        .then(|| {
+            self.plugins
+                .workspace
+                .as_ref()
+                .map(|(_, view)| view.clone())
+        })
+        .flatten()
+    }
+
     pub(crate) fn close_plugin_workspace(&mut self) {
         self.plugins.workspace = None;
         self.plugins.workspace_opening = None;
@@ -166,6 +183,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         match event {
+            PluginEvent::Added {
+                id,
+                package,
+                enabled: false,
+                ..
+            } if package.workspace.is_some() => {
+                self.plugins.open_after_approval = Some(id.clone());
+                self.plugins.confirm_code = Some(id.clone());
+                self.plugins.scroll.set_offset(gpui_kit::Point::default());
+            }
             PluginEvent::Added { id, .. } | PluginEvent::Details { id, .. } => {
                 if self.plugins.open_after_approval.as_ref() == Some(id) {
                     self.plugins.confirm_code = Some(id.clone());
@@ -193,6 +220,18 @@ impl Shell {
     }
 
     pub(crate) fn open_plugin_workspace(&mut self, id: String, cx: &mut Context<Self>) {
+        if let Some((current, _)) = &self.plugins.workspace {
+            if *current != id {
+                self.plugins.workspace_exit = Some(WorkspaceExit::Switch(id));
+            }
+            self.select_tab(sovra_core::NavTab::Plugins, cx);
+            cx.notify();
+            return;
+        }
+        self.start_plugin_workspace(id, cx);
+    }
+
+    fn start_plugin_workspace(&mut self, id: String, cx: &mut Context<Self>) {
         self.plugins.workspace = None;
         self.plugins.workspace_exit = None;
         self.plugins.next_workspace_open = self.plugins.next_workspace_open.saturating_add(1);
@@ -334,7 +373,7 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
     if let Some((id, view)) = &shell.plugins.workspace {
         let id = id.clone();
-        if let Some(exit) = shell.plugins.workspace_exit {
+        if let Some(exit) = shell.plugins.workspace_exit.clone() {
             // Give the confirmation the pane while retaining the browser entity
             // and its draft. Its actions must fit even at 200% in a short window.
             return v_flex()
@@ -372,7 +411,8 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         .child(
                             design::button(
                                 "plugin-workspace-confirm-exit",
-                                match exit {
+                                match &exit {
+                                    WorkspaceExit::Switch(_) => "Open other workspace",
                                     WorkspaceExit::Back => "Close workspace",
                                     WorkspaceExit::Reopen => "Reopen workspace",
                                 },
@@ -380,10 +420,14 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                             )
                             .on_click(cx.listener(
                                 move |shell, _, _, cx| {
-                                    match exit {
+                                    // A listener can run more than once, so it keeps `exit`.
+                                    match &exit {
+                                        WorkspaceExit::Switch(next) => {
+                                            shell.start_plugin_workspace(next.clone(), cx);
+                                        }
                                         WorkspaceExit::Back => shell.close_plugin_workspace(),
                                         WorkspaceExit::Reopen => {
-                                            shell.open_plugin_workspace(id.clone(), cx);
+                                            shell.start_plugin_workspace(id.clone(), cx);
                                         }
                                     }
                                     cx.notify();
@@ -418,7 +462,7 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                             .flex_1()
                             .whitespace_normal()
                             .sovra_text(TextRole::SectionTitle, cx)
-                            .child(shell.plugins.state.title(&id)),
+                            .child(view.read(cx).title().to_owned()),
                     )
                     .child(
                         design::button("plugin-workspace-reopen", "Reopen", cx).on_click(
@@ -481,19 +525,296 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .child(design::width_probe(cx, |shell: &mut Shell| {
                     &mut shell.plugins.width_class
                 }))
-                .child(design::page_header(
-                    "Plugins",
-                    "A plugin adds ready-made skills or tools to Sovra. Choose what to add and when to turn it on. Plugins you add yourself stay off until you turn them on.",
-                    cx,
-                ))
+                .child(welcome(shell, cx))
+                .child(filters(shell, cx))
                 .children(notice(&shell.plugins.state, cx))
-                .child(workspace_examples(shell, cx))
-                .child(official_section(shell, cx))
-                .child(installed_section(shell, cx))
-                .child(add_section(shell, cx))
-                .children(catalog_section(shell, cx)),
+                .children(pending_workspace(shell, cx))
+                .children(catalogue(shell, cx)),
         )
         .into_any_element()
+}
+
+/// Title, one sentence about a plugin, and the search. The same band as Skills.
+fn welcome(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    v_flex()
+        .id("plugins-hero")
+        .test_support()
+        .aria_label("Plugins. A plugin adds ready-made skills or tools. You choose what to add, and plugins you add yourself stay off until you turn them on.")
+        .w_full()
+        .min_w_0()
+        .gap(t.space.medium)
+        .p(t.space.large)
+        .sovra_surface(Surface::HeroBanner, cx)
+        .rounded(t.radius.panel)
+        .child(design::page_header(
+            "Plugins",
+            "A plugin adds ready-made skills or tools. You choose what to add, and plugins you add yourself stay off until you turn them on.",
+            cx,
+        ))
+        .child(
+            div().w_full().max_w(t.layout.reading_width).child(
+                Input::new(&shell.plugins.search)
+                    .id("plugin-search")
+                    .aria_label("Find a plugin on this page by name or words")
+                    .prefix(
+                        Icon::new(IconName::Search)
+                            .small()
+                            .text_color(t.text_secondary),
+                    )
+                    .cleanable(true),
+            ),
+        )
+}
+
+/// Which catalogue group a chip shows. All shows every group that has something in it.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum PluginFilter {
+    #[default]
+    All,
+    Official,
+    Samples,
+    Yours,
+    Add,
+    Catalog,
+}
+
+impl PluginFilter {
+    const GROUPS: [Self; 5] = [
+        Self::All,
+        Self::Official,
+        Self::Samples,
+        Self::Yours,
+        Self::Add,
+    ];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::All => "plugin-filter-all",
+            Self::Official => "plugin-filter-official",
+            Self::Samples => "plugin-filter-samples",
+            Self::Yours => "plugin-filter-yours",
+            Self::Add => "plugin-filter-add",
+            Self::Catalog => "plugin-filter-catalog",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "All plugins",
+            Self::Official => "Made by Sovra",
+            Self::Samples => "Samples",
+            Self::Yours => "Your plugins",
+            Self::Add => "Add a plugin",
+            Self::Catalog => "This catalog",
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            Self::All => IconName::LayoutDashboard,
+            Self::Official => IconName::Puzzle,
+            Self::Samples => IconName::Sparkles,
+            Self::Yours | Self::Catalog => IconName::LibraryBig,
+            Self::Add => IconName::Plus,
+        }
+    }
+
+    fn count(self, counts: &GroupCounts) -> usize {
+        match self {
+            Self::All => counts.total(),
+            Self::Official => counts.official,
+            Self::Samples => counts.samples,
+            Self::Yours => counts.yours,
+            Self::Add => counts.add,
+            Self::Catalog => counts.catalog.unwrap_or(0),
+        }
+    }
+}
+
+/// How many cards each group would show for the current search.
+#[derive(Clone, Copy)]
+struct GroupCounts {
+    official: usize,
+    samples: usize,
+    yours: usize,
+    add: usize,
+    /// `None` when no catalog is loaded, so the chip stays off the page.
+    catalog: Option<usize>,
+}
+
+impl GroupCounts {
+    fn of(shell: &Shell, query: &str) -> Self {
+        let official = usize::from(voice_matches(query))
+            + OFFICIAL_PLUGINS
+                .iter()
+                .filter(|plugin| official_matches(plugin, query))
+                .count();
+        let samples = WorkspaceExample::ALL
+            .into_iter()
+            .filter(|example| {
+                hits(
+                    query,
+                    &[example.title(), example_summary(*example), example.id()],
+                )
+            })
+            .count();
+        let yours = shell
+            .plugins
+            .state
+            .library
+            .installed
+            .iter()
+            .filter(|plugin| matches(&plugin.entry, query))
+            .count();
+        let catalog = shell.plugins.state.catalog.as_ref().map(|catalog| {
+            catalog
+                .plugins
+                .iter()
+                .filter(|entry| matches(entry, query))
+                .count()
+        });
+        Self {
+            official,
+            samples,
+            yours,
+            add: if add_matches(query) { 2 } else { 0 },
+            catalog,
+        }
+    }
+
+    fn total(&self) -> usize {
+        self.official + self.samples + self.yours + self.add + self.catalog.unwrap_or(0)
+    }
+}
+
+/// A catalog chip with no catalog open reads as All, so a chip is always selected.
+fn shown_filter(shell: &Shell) -> PluginFilter {
+    if shell.plugins.filter == PluginFilter::Catalog && shell.plugins.state.catalog.is_none() {
+        PluginFilter::All
+    } else {
+        shell.plugins.filter
+    }
+}
+
+/// The example offer is the empty library, not a plugin, so it is not in the counts.
+fn offers_example(shell: &Shell, query: &str) -> bool {
+    query.is_empty() && shell.plugins.state.library.installed.is_empty()
+}
+
+/// Words about adding a plugin keep the two add cards. Anything else hides them.
+fn add_matches(query: &str) -> bool {
+    hits(
+        query,
+        &[
+            "add a plugin",
+            "github repository",
+            "plugin catalog",
+            "plugin template",
+        ],
+    )
+}
+
+/// The same pill row as Skills. Each chip names one group and how many it holds.
+fn filters(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    let counts = GroupCounts::of(shell, &search_query(shell, cx));
+    let selected = shown_filter(shell);
+    let mut chips = PluginFilter::GROUPS.to_vec();
+    if counts.catalog.is_some() {
+        chips.push(PluginFilter::Catalog);
+    }
+    h_flex()
+        .id("plugin-filters")
+        .test_support()
+        .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .gap(t.space.compact)
+        .children(chips.into_iter().map(|filter| {
+            let count = filter.count(&counts);
+            let label = filter.label();
+            let chip = design::button(filter.id(), format!("{label} · {count}"), cx)
+                .small()
+                .icon(filter.icon())
+                .rounded(t.radius.pill)
+                .px(t.space.small)
+                .selected(selected == filter)
+                .accessibility_label(format!("{label}, {count} plugins"));
+            let chip = if selected == filter {
+                chip.primary()
+            } else {
+                chip.ghost().border_1().border_color(t.material_border)
+            };
+            chip.on_click(cx.listener(move |shell, _, _, cx| {
+                shell.plugins.filter = filter;
+                shell.plugins.installed_page = 0;
+                cx.notify();
+            }))
+        }))
+}
+
+/// The plugin waiting for workspace approval, above the catalogue so it stays put
+/// when a filter hides the group it would otherwise sit in.
+fn pending_workspace(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    let id = shell.plugins.open_after_approval.as_ref()?;
+    let plugin = shell
+        .plugins
+        .state
+        .library
+        .installed
+        .iter()
+        .find(|plugin| &plugin.entry.id == id)?;
+    Some(
+        v_flex()
+            .id("plugin-workspace-next-step")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .child(plugin_card(0, plugin, shell, cx))
+            .into_any_element(),
+    )
+}
+
+/// The lists under the filters. One chip shows that group. No matches is one
+/// explanation, not a blank page.
+fn catalogue(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    let query = search_query(shell, cx);
+    let filter = shown_filter(shell);
+    let counts = GroupCounts::of(shell, &query);
+    let example = offers_example(shell, &query);
+    let visible = match filter {
+        PluginFilter::All => counts.total() + usize::from(example && counts.yours == 0),
+        PluginFilter::Official => counts.official,
+        PluginFilter::Samples => counts.samples,
+        PluginFilter::Yours => counts.yours + usize::from(example),
+        PluginFilter::Add => counts.add,
+        PluginFilter::Catalog => counts.catalog.unwrap_or(0),
+    };
+    if visible == 0 {
+        return vec![no_match(cx).into_any_element()];
+    }
+    let mut sections = Vec::new();
+    let show = |group: PluginFilter| filter == PluginFilter::All || filter == group;
+    if show(PluginFilter::Official) && counts.official > 0 {
+        sections.push(official_section(shell, cx));
+    }
+    if show(PluginFilter::Samples) && counts.samples > 0 {
+        sections.push(workspace_examples(shell, cx));
+    }
+    if show(PluginFilter::Yours) && (counts.yours > 0 || example) {
+        sections.push(installed_section(shell, cx));
+    }
+    if show(PluginFilter::Add) && counts.add > 0 {
+        sections.push(add_section(shell, cx).into_any_element());
+    }
+    if show(PluginFilter::Catalog)
+        && counts.catalog.unwrap_or(0) > 0
+        && let Some(catalog) = catalog_section(shell, cx)
+    {
+        sections.push(catalog);
+    }
+    sections
 }
 
 /// What just happened, or what went wrong. Hidden when there is nothing to say.
@@ -539,76 +860,215 @@ fn notice(state: &PluginState, cx: &Context<Shell>) -> Option<impl IntoElement +
     )
 }
 
-/// A section title with an optional count and a one-line explanation.
-fn workspace_examples(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+/// Samples included with Sovra, as the same equal-width cards as the other lists.
+fn workspace_examples(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
-    let mut section = v_flex().w_full().min_w_0().gap(t.space.small)
-        .child(heading("Try an interactive workspace", None, "These samples are included with Sovra. They use no account, internet connection or AI model.", cx));
-    let mut actions = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
-    for (index, example) in WorkspaceExample::ALL.into_iter().enumerate() {
-        let installed = shell
-            .plugins
-            .state
-            .library
-            .installed
-            .iter()
-            .find(|plugin| plugin.entry.id == example.id());
-        let enabled = installed.is_some_and(|plugin| plugin.enabled);
-        let exists = installed.is_some();
-        actions = actions.child(
-            design::button(("plugin-workspace-example", index), example.title(), cx)
-                .disabled(shell.plugins.state.busy)
-                .accessibility_label(format!("Try {}", example.title()))
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    if enabled {
-                        shell.open_plugin_workspace(example.id().into(), cx);
-                    } else {
-                        shell.plugins.open_after_approval = Some(example.id().into());
-                        shell.plugin_command(
-                            if exists {
-                                PluginCommand::Inspect {
-                                    id: example.id().into(),
-                                }
-                            } else {
-                                PluginCommand::InstallExample(example)
-                            },
-                            cx,
-                        );
-                    }
-                })),
-        );
+    let query = search_query(shell, cx);
+    let tone = t.tiles.categories[0];
+    let examples: Vec<_> = WorkspaceExample::ALL
+        .into_iter()
+        .enumerate()
+        .filter(|(_, example)| {
+            hits(
+                &query,
+                &[example.title(), example_summary(*example), example.id()],
+            )
+        })
+        .collect();
+    if examples.is_empty() {
+        return v_flex().into_any_element();
     }
-    section = section.child(actions);
-    section
-}
-
-fn heading(title: &str, count: Option<usize>, blurb: &str, cx: &Context<Shell>) -> Div {
-    let t = design::tokens(cx);
+    let count = examples.len();
+    let cards = examples
+        .into_iter()
+        .map(|(index, example)| workspace_card(index, example, shell, cx).into_any_element())
+        .collect();
     v_flex()
+        .id("plugin-workspaces")
+        .test_support()
         .w_full()
         .min_w_0()
-        .gap(t.space.compact)
+        .gap(t.space.medium)
+        .child(heading(
+            IconName::Sparkles,
+            tone,
+            "Try a sample",
+            Some(count),
+            "These samples are included with Sovra. They use no account, internet connection or AI model.",
+            cx,
+        ))
+        .child(grid(cards, columns(shell.plugins.width_class), cx))
+        .into_any_element()
+}
+
+fn example_summary(example: WorkspaceExample) -> &'static str {
+    match example {
+        WorkspaceExample::StockChart => "Look at a sample price chart. It stays on this computer.",
+        WorkspaceExample::ProjectBoard => {
+            "Look at a sample project board. It stays on this computer."
+        }
+    }
+}
+
+fn workspace_card(
+    index: usize,
+    example: WorkspaceExample,
+    shell: &Shell,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    let installed = shell
+        .plugins
+        .state
+        .library
+        .installed
+        .iter()
+        .find(|plugin| plugin.entry.id == example.id());
+    let enabled = installed.is_some_and(|plugin| plugin.enabled);
+    let exists = installed.is_some();
+    let summary = example_summary(example);
+    let status = match (exists, enabled) {
+        (false, _) => "Not added",
+        (true, true) => "On",
+        (true, false) => "Off",
+    };
+    let action = if enabled { "Open" } else { "Try it" };
+    let tone = t.tiles.categories[0];
+    card(cx)
+        .id(("plugin-workspace-card", index))
+        .test_support()
+        .aria_label(format!("{}, {status}. {summary}", example.title()))
+        .hover(|style| style.border_color(t.material_border_strong))
+        .child(card_title(
+            example.title(),
+            IconName::Sparkles,
+            tone,
+            status,
+            cx,
+        ))
+        .child(summary_line(
+            ("plugin-workspace-summary", index),
+            summary,
+            cx,
+        ))
+        .child(div().flex_1())
         .child(
-            h_flex()
+            h_flex().flex_wrap().pt(t.space.compact).child(
+                design::primary_button(("plugin-workspace-example", index), action, cx)
+                    .small()
+                    .disabled(shell.plugins.state.busy)
+                    .accessibility_label(format!("Try {}", example.title()))
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        if enabled {
+                            shell.open_plugin_workspace(example.id().into(), cx);
+                        } else {
+                            shell.plugins.scroll.set_offset(gpui_kit::Point::default());
+                            shell.plugins.open_after_approval = Some(example.id().into());
+                            shell.plugin_command(
+                                if exists {
+                                    PluginCommand::Inspect {
+                                        id: example.id().into(),
+                                    }
+                                } else {
+                                    PluginCommand::InstallExample(example)
+                                },
+                                cx,
+                            );
+                        }
+                    })),
+            ),
+        )
+}
+
+/// A section title: an icon tile, a heading, a one-line blurb, and a count for a list.
+fn heading(
+    icon: IconName,
+    tone: design::TileTone,
+    title: &str,
+    count: Option<usize>,
+    blurb: &str,
+    cx: &Context<Shell>,
+) -> Div {
+    let t = design::tokens(cx);
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .gap(t.space.small)
+        .child(tile(icon, tone, cx))
+        .child(
+            v_flex()
                 .min_w_0()
-                .items_center()
-                .gap(t.space.small)
+                .flex_1()
+                .child(
+                    h_flex()
+                        .min_w_0()
+                        .items_center()
+                        .gap(t.space.small)
+                        .child(
+                            div()
+                                .sovra_text(TextRole::SectionTitle, cx)
+                                .child(title.to_owned()),
+                        )
+                        .children(count.map(|count| pill(count.to_string(), tone, cx))),
+                )
                 .child(
                     div()
-                        .sovra_text(TextRole::SectionTitle, cx)
-                        .child(title.to_owned()),
-                )
-                .children(count.map(|count| pill(count.to_string(), t.tiles.neutral, cx))),
+                        .min_w_0()
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(blurb.to_owned()),
+                ),
         )
+}
+
+fn card_title(
+    title: &str,
+    icon: IconName,
+    tone: design::TileTone,
+    status: &str,
+    cx: &Context<Shell>,
+) -> Div {
+    let t = design::tokens(cx);
+    let status_tone = if status == "On" {
+        t.tiles.categories[2]
+    } else {
+        t.tiles.neutral
+    };
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .gap(t.space.small)
+        .child(tile(icon, tone, cx))
         .child(
             div()
-                .w_full()
                 .min_w_0()
+                .flex_1()
                 .whitespace_normal()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child(blurb.to_owned()),
+                .sovra_text(TextRole::SectionTitle, cx)
+                .child(title.to_owned()),
         )
+        .child(pill(status, status_tone, cx))
+}
+
+fn summary_line(
+    id: impl Into<gpui_kit::ElementId>,
+    text: impl Into<SharedString>,
+    cx: &Context<Shell>,
+) -> AnyElement {
+    let t = design::tokens(cx);
+    div()
+        .id(id.into())
+        .test_support()
+        .w_full()
+        .min_w_0()
+        .whitespace_normal()
+        .sovra_text(TextRole::Body, cx)
+        .text_color(t.text_secondary)
+        .child(text.into())
+        .into_any_element()
 }
 
 fn pill(text: impl Into<SharedString>, tone: design::TileTone, cx: &Context<Shell>) -> Div {
@@ -739,25 +1199,72 @@ fn official_icon(plugin: &OfficialPlugin) -> IconName {
 }
 
 /// Plugins Sovra makes and keeps working, each installed and turned on with one click.
-fn official_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+fn official_section(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
-    let mut section = v_flex()
+    let query = search_query(shell, cx);
+    let tone = t.tiles.categories[4];
+    let mut cards: Vec<AnyElement> = Vec::new();
+    if voice_matches(&query) {
+        cards.push(voice_card(shell, cx).into_any_element());
+    }
+    let shown: Vec<_> = OFFICIAL_PLUGINS
+        .iter()
+        .enumerate()
+        .filter(|(_, plugin)| official_matches(plugin, &query))
+        .collect();
+    for (index, plugin) in &shown {
+        cards.push(official_card(*index, plugin, shell, cx).into_any_element());
+    }
+    if cards.is_empty() {
+        return v_flex().into_any_element();
+    }
+    v_flex()
         .id("plugin-official")
         .test_support()
         .w_full()
         .min_w_0()
         .gap(t.space.medium)
         .child(heading(
+            IconName::Puzzle,
+            tone,
             "Made by Sovra",
-            None,
+            Some(cards.len()),
             "Ready-made plugins from the Sovra team. One click installs everything and turns it on.",
             cx,
-        ));
-    section = section.child(crate::voice_view::panel(shell, true, cx));
-    for (index, plugin) in OFFICIAL_PLUGINS.iter().enumerate() {
-        section = section.child(official_card(index, plugin, shell, cx));
+        ))
+        .child(grid(cards, columns(shell.plugins.width_class), cx))
+        .into_any_element()
+}
+
+/// Voice stays in Made by Sovra, once, in the same card chrome as the other plugins.
+fn voice_card(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    let status = voice_face(shell);
+    let summary = "Speak instead of typing, and hear messages read aloud.";
+    card(cx)
+        .id("plugin-voice-card")
+        .test_support()
+        .aria_label(format!("Voice. {status}. {summary}"))
+        .child(card_title(
+            "Voice",
+            IconName::Mic,
+            t.tiles.categories[4],
+            status,
+            cx,
+        ))
+        .child(summary_line("plugin-voice-summary", summary, cx))
+        .child(crate::voice_view::panel(shell, true, cx))
+}
+
+fn voice_face(shell: &Shell) -> &'static str {
+    let state = &shell.voice.state;
+    if !state.installed {
+        "Not added"
+    } else if state.enabled {
+        "On"
+    } else {
+        "Off"
     }
-    section
 }
 
 fn official_card(
@@ -781,13 +1288,19 @@ fn official_card(
     let title = plugin.title;
 
     let status = match (installed.is_some(), enabled) {
-        (true, true) => Some(pill("Installed · On", t.tiles.categories[2], cx)),
-        (true, false) => Some(pill("Installed · Off", t.tiles.neutral, cx)),
-        (false, _) => None,
+        (true, true) => "On",
+        (true, false) => "Off",
+        (false, _) => "Not added",
     };
     let mut does = v_flex()
         .id(("plugin-official-about", index))
         .test_support()
+        .aria_label(format!(
+            "What it does. {} Needs: {} Not this: {}",
+            plugin.does.join(" "),
+            plugin.needs,
+            plugin.good_to_know
+        ))
         .w_full()
         .min_w_0()
         .gap(t.space.compact)
@@ -1110,94 +1623,160 @@ fn official_card(
         steps = steps.child(caption("What you can do next", cx));
     }
     let actions = steps.child(actions.child(learn));
-    // The long description is for deciding whether you want a plugin; once it is on,
-    // the board choice or the next steps say it all.
-    let describe = !enabled;
 
     card(cx)
         .id(("plugin-official-card", index))
         .test_support()
-        .aria_label(format!(
-            "{title}, made by Sovra, {}. {}",
-            match (installed.is_some(), enabled) {
-                (true, true) => "installed and on",
-                (true, false) => "installed and off",
-                (false, _) => "not installed",
-            },
-            plugin.summary
-        ))
+        .aria_label(format!("{title}. {status}. {}", plugin.summary))
         .hover(|style| style.border_color(t.material_border_strong))
-        .child(
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .flex_wrap()
-                .items_center()
-                .gap(t.space.small)
-                .child(tile(official_icon(plugin), t.tiles.categories[4], cx))
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .whitespace_normal()
-                        .sovra_text(TextRole::SectionTitle, cx)
-                        .child(title),
-                )
-                .child(pill("Made by Sovra", t.tiles.categories[1], cx))
-                .children(status),
-        )
-        .child(
+        .child(card_title(
+            title,
+            official_icon(plugin),
+            t.tiles.categories[4],
+            status,
+            cx,
+        ))
+        .child(summary_line(
+            ("plugin-official-summary", index),
+            plugin.summary,
+            cx,
+        ))
+        .child(does)
+        .children([plugin.needs, plugin.good_to_know].into_iter().map(|note| {
             div()
                 .w_full()
                 .min_w_0()
-                .max_w(t.layout.reading_width)
                 .whitespace_normal()
-                .sovra_text(TextRole::Body, cx)
-                .child(plugin.summary),
-        )
-        .children(describe.then_some(does))
-        .children(
-            [plugin.needs, plugin.good_to_know]
-                .into_iter()
-                .filter(|_| describe)
-                .map(|note| {
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .max_w(t.layout.reading_width)
-                        .whitespace_normal()
-                        .sovra_text(TextRole::Caption, cx)
-                        .text_color(t.text_secondary)
-                        .child(note)
-                }),
-        )
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(t.text_secondary)
+                .child(note)
+        }))
+        .child(div().flex_1())
         .child(actions)
+}
+
+fn search_query(shell: &Shell, cx: &gpui_kit::App) -> String {
+    shell.plugins.search.read(cx).value().trim().to_lowercase()
+}
+
+fn hits(query: &str, parts: &[&str]) -> bool {
+    query.is_empty() || parts.iter().any(|text| text.to_lowercase().contains(query))
+}
+
+fn official_matches(plugin: &OfficialPlugin, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let id = plugin.id();
+    let mut parts = vec![
+        plugin.title,
+        plugin.summary,
+        plugin.needs,
+        plugin.good_to_know,
+        plugin.repository,
+        id.as_str(),
+    ];
+    parts.extend(plugin.does.iter().copied());
+    hits(query, &parts)
+}
+
+/// Voice is part of Made by Sovra. A search keeps it when the words are about speaking.
+fn voice_matches(query: &str) -> bool {
+    const WORDS: [&str; 6] = ["voice", "speak", "microphone", "aloud", "whisper", "kokoro"];
+    query.is_empty()
+        || WORDS
+            .iter()
+            .any(|word| query.split_whitespace().any(|part| part == *word))
 }
 
 fn matches(entry: &PluginEntry, query: &str) -> bool {
     // An empty search box keeps everything and reads nothing.
-    if query.is_empty() {
-        return true;
-    }
-    [&entry.title, &entry.description, &entry.id]
-        .iter()
-        .any(|text| text.to_lowercase().contains(query))
+    hits(query, &[&entry.title, &entry.description, &entry.id])
 }
 
-fn installed_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+fn no_match(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    v_flex()
+        .id("plugin-no-match")
+        .test_support()
+        // The heading is a child, so the empty state names itself for the same
+        // check the page uses: a search with no hits is an explanation, not a blank.
+        .aria_label("No matching plugins. Try a simpler word, or clear the search box to see every plugin on this page.")
+        .w_full()
+        .items_center()
+        .p(t.space.section)
+        .gap(t.space.small)
+        .sovra_surface(Surface::Subtle, cx)
+        .child(tile(IconName::Search, t.tiles.neutral, cx))
+        .child(
+            div()
+                .sovra_text(TextRole::SectionTitle, cx)
+                .child("No matching plugins"),
+        )
+        .child(
+            div()
+                .text_center()
+                .sovra_text(TextRole::Body, cx)
+                .text_color(t.text_secondary)
+                .child(
+                    "Try a simpler word, or clear the search box to see every plugin on this page.",
+                ),
+        )
+}
+
+fn installed_section(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
     let browser = &shell.plugins;
     let state = &browser.state;
-    let total = state.library.installed.len() + usize::from(shell.voice.state.installed);
-    let query = browser.search.read(cx).value().trim().to_lowercase();
+    let query = search_query(shell, cx);
+    // The card waiting for approval is drawn above the catalogue, so it is not
+    // repeated here and the later cards keep the next index.
+    let pending = browser.open_after_approval.as_ref().filter(|id| {
+        state
+            .library
+            .installed
+            .iter()
+            .any(|plugin| &plugin.entry.id == *id)
+    });
     let installed: Vec<_> = state
         .library
         .installed
         .iter()
-        .filter(|plugin| matches(&plugin.entry, &query))
+        .filter(|plugin| matches(&plugin.entry, &query) && pending != Some(&plugin.entry.id))
         .collect();
+    if installed.is_empty() {
+        if query.is_empty() && state.library.installed.is_empty() && pending.is_none() {
+            return v_flex()
+                .id("plugin-installed")
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.medium)
+                .child(heading(
+                    IconName::LibraryBig,
+                    t.tiles.categories[5],
+                    "Your plugins",
+                    Some(0),
+                    "Turn a plugin on to let Sovra use its skills. Its skills then appear on the Skills page.",
+                    cx,
+                ))
+                .child(empty_state(state.busy, cx))
+                .into_any_element();
+        }
+        return v_flex().into_any_element();
+    }
     let last_page = installed.len().saturating_sub(1) / INSTALLED_PAGE_SIZE;
     let page = browser.installed_page.min(last_page);
+    let cards = installed
+        .iter()
+        .skip(page * INSTALLED_PAGE_SIZE)
+        .take(INSTALLED_PAGE_SIZE)
+        .enumerate()
+        .map(|(index, plugin)| {
+            let index = index + usize::from(pending.is_some());
+            plugin_card(index, plugin, shell, cx).into_any_element()
+        })
+        .collect();
     let mut section = v_flex()
         .id("plugin-installed")
         .test_support()
@@ -1205,93 +1784,14 @@ fn installed_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
         .min_w_0()
         .gap(t.space.medium)
         .child(heading(
+            IconName::LibraryBig,
+            t.tiles.categories[5],
             "Your plugins",
-            Some(total),
+            Some(installed.len()),
             "Turn a plugin on to let Sovra use its skills. Its skills then appear on the Skills page.",
             cx,
-        ));
-    // Worth searching only once the list is longer than a glance.
-    if total > 3 || state.catalog.is_some() {
-        section = section.child(
-            div().w_full().max_w(t.layout.reading_width).child(
-                Input::new(&browser.search)
-                    .id("plugin-search")
-                    .aria_label("Find a plugin on this page by name or words"),
-            ),
-        );
-    }
-    if total == 0 {
-        return section.child(empty_state(state.busy, cx));
-    }
-    let voice_matches = shell.voice.state.installed
-        && (query.is_empty()
-            || "voice speak microphone read aloud whisper kokoro".contains(&query));
-    if voice_matches {
-        let enabled = shell.voice.state.enabled;
-        section = section.child(
-            h_flex()
-                .id("plugin-installed-voice")
-                .test_support()
-                .w_full()
-                .min_w_0()
-                .flex_wrap()
-                .gap(t.space.small)
-                .child(
-                    div()
-                        .min_w_0()
-                        .sovra_text(TextRole::Body, cx)
-                        .child(if enabled {
-                            "Voice · On · Made by Sovra"
-                        } else {
-                            "Voice · Off · Made by Sovra"
-                        }),
-                )
-                .child(
-                    design::button(
-                        "plugin-voice-toggle",
-                        if enabled {
-                            "Turn off Voice"
-                        } else {
-                            "Turn on Voice"
-                        },
-                        cx,
-                    )
-                    .disabled(shell.voice.state.can_retry)
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.voice_command(
-                            sovra_core::voice::VoiceCommand::SetEnabled(!enabled),
-                            cx,
-                        );
-                    })),
-                )
-                .child(
-                    design::button("plugin-voice-manage", "Voice settings above", cx)
-                        .ghost()
-                        .on_click(cx.listener(|shell, _, _, cx| {
-                            shell.plugins.scroll.set_offset(gpui_kit::Point::default());
-                            cx.notify();
-                        })),
-                ),
-        );
-    }
-    if installed.is_empty() && !voice_matches {
-        section = section.child(
-            div()
-                .id("plugin-no-match")
-                .test_support()
-                .sovra_text(TextRole::Body, cx)
-                .text_color(t.text_secondary)
-                .child("None of your plugins match. Clear the search box to see them all."),
-        );
-    }
-    for (index, plugin) in installed
-        .iter()
-        .skip(page * INSTALLED_PAGE_SIZE)
-        .take(INSTALLED_PAGE_SIZE)
-        .enumerate()
-    {
-        section = section.child(plugin_card(index, plugin, shell, cx));
-    }
+        ))
+        .child(grid(cards, columns(shell.plugins.width_class), cx));
     if last_page > 0 {
         section = section.child(
             h_flex()
@@ -1315,56 +1815,45 @@ fn installed_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                 ),
         );
     }
-    section
+    section.into_any_element()
 }
 
-/// First visit: say what a plugin is and offer one safe plugin to try.
+/// First visit: say what to do next and offer one safe plugin to try.
 fn empty_state(busy: bool, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    card(cx)
+    v_flex()
         .id("plugin-empty")
         .test_support()
+        .w_full()
+        .items_center()
+        .p(t.space.section)
+        .gap(t.space.small)
+        .sovra_surface(Surface::Subtle, cx)
+        .child(tile(IconName::Puzzle, t.tiles.categories[0], cx))
         .child(
-            h_flex()
-                .min_w_0()
-                .items_center()
-                .gap(t.space.small)
-                .child(tile(IconName::Puzzle, t.tiles.categories[0], cx))
-                .child(
-                    div()
-                        .min_w_0()
-                        .sovra_text(TextRole::SectionTitle, cx)
-                        .child("No plugins yet"),
-                ),
+            div()
+                .sovra_text(TextRole::SectionTitle, cx)
+                .child("No plugins yet"),
         )
         .child(
             div()
-                .w_full()
-                .min_w_0()
-                .max_w(t.layout.reading_width)
-                .whitespace_normal()
+                .text_center()
                 .sovra_text(TextRole::Body, cx)
                 .text_color(t.text_secondary)
-                .child("Try the example plugin to see how plugins work. It adds one skill that helps you write a thank-you note. You can remove it again at any time."),
+                .child("Add the example plugin to see how one works. It adds a skill that helps you write a thank-you note, and you can remove it again."),
         )
         .child(
-            h_flex()
-                .flex_wrap()
-                .gap(t.space.small)
-                .pt(t.space.compact)
-                .child(
-                    design::primary_button("plugin-add-example", "Add the example plugin", cx)
-                        .icon(IconName::Sparkles)
-                        .disabled(busy)
-                        .on_click(cx.listener(|shell, _, _, cx| {
-                            shell.plugin_command(
-                                PluginCommand::AddFromGitHub {
-                                    address: PLUGIN_TEMPLATE.into(),
-                                },
-                                cx,
-                            );
-                        })),
-                ),
+            design::primary_button("plugin-add-example", "Add the example plugin", cx)
+                .icon(IconName::Sparkles)
+                .disabled(busy)
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.plugin_command(
+                        PluginCommand::AddFromGitHub {
+                            address: PLUGIN_TEMPLATE.into(),
+                        },
+                        cx,
+                    );
+                })),
         )
 }
 
@@ -1397,10 +1886,11 @@ fn plugin_card(
     } else {
         (IconName::LibraryBig, t.tiles.categories[5])
     };
-    let status = if enabled {
-        pill("On", t.tiles.categories[2], cx)
+    let status = if enabled { "On" } else { "Off" };
+    let summary = if plugin.entry.description.trim().is_empty() {
+        source(plugin)
     } else {
-        pill("Off", t.tiles.neutral, cx)
+        plugin.entry.description.clone()
     };
 
     let toggle_id = id.clone();
@@ -1540,7 +2030,7 @@ fn plugin_card(
                 })),
         );
     }
-    if plugin.github.is_some() {
+    if plugin.github.is_some() || WorkspaceExample::for_url(&plugin.entry.package_url).is_some() {
         let update_id = id.clone();
         actions = actions.child(
             design::button(("plugin-check-update", index), "Check for update", cx)
@@ -1562,54 +2052,20 @@ fn plugin_card(
     let mut card = card(cx)
         .id(("plugin-card", index))
         .test_support()
-        .aria_label(format!(
-            "{title}, {}. {}",
-            if enabled { "on" } else { "off" },
-            source(plugin)
-        ))
+        .aria_label(format!("{title}. {status}. {summary}. {}", source(plugin)))
         .hover(|style| style.border_color(t.material_border_strong))
-        .child(
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .items_center()
-                .gap(t.space.small)
-                .child(tile(icon, tone, cx))
-                .child(
-                    v_flex()
-                        .min_w_0()
-                        .flex_1()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .whitespace_normal()
-                                .sovra_text(TextRole::SectionTitle, cx)
-                                .child(title.clone()),
-                        )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .whitespace_normal()
-                                .sovra_text(TextRole::Caption, cx)
-                                .text_color(t.text_secondary)
-                                .child(source(plugin)),
-                        ),
-                )
-                .children(has_code.then(|| pill("Tools", t.tiles.categories[4], cx)))
-                .child(status),
-        );
-    if !plugin.entry.description.trim().is_empty() {
-        card = card.child(
+        .child(card_title(&title, icon, tone, status, cx))
+        .children((!plugin.entry.description.trim().is_empty()).then(|| {
             div()
                 .w_full()
                 .min_w_0()
                 .whitespace_normal()
-                .sovra_text(TextRole::Body, cx)
+                .sovra_text(TextRole::Caption, cx)
                 .text_color(t.text_secondary)
-                .child(plugin.entry.description.clone()),
-        );
-    }
-    card = card.child(actions);
+                .child(source(plugin))
+        }))
+        .child(summary_line(("plugin-card-summary", index), summary, cx))
+        .child(div().flex_1());
     if confirming {
         card = card.child(
             div()
@@ -1643,7 +2099,7 @@ fn plugin_card(
     if let Some(changes) = update {
         card = card.child(update_review(&id, &title, changes, enabled, busy, cx));
     }
-    card
+    card.child(actions)
 }
 
 /// The question before a plugin's code may run: what it adds and what it can reach.
@@ -1662,7 +2118,13 @@ fn approval(
     let workspace = package.and_then(|package| package.workspace.as_ref());
     // Read in full by screen readers: the question, what it can reach and its tools.
     let mut spoken = code.map_or_else(
-        || format!("Allow {title} to run its own code? Checking what it can do."),
+        || {
+            if workspace.is_some() {
+                format!("Allow {title} to open its interactive workspace?")
+            } else {
+                format!("Allow {title} to run its own code? Checking what it can do.")
+            }
+        },
         |code| {
             format!(
                 "Allow {title} to run its own code? {} Tools: {}.",
@@ -1675,6 +2137,12 @@ fn approval(
             )
         },
     );
+    if let Some(manifest) = package.and_then(|package| package.dependencies.as_ref()) {
+        for dependency in &manifest.dependencies {
+            spoken.push_str(" Includes required plugin: ");
+            spoken.push_str(&dependency.permission_summary());
+        }
+    }
     if workspace.is_some() {
         spoken.push_str(" Opens an interactive workspace and saves its own data on this computer.");
     }
@@ -1716,6 +2184,17 @@ fn approval(
         panel = panel.child(tool_row(&workspace.manifest.title, &workspace.manifest.description, cx))
             .child(div().w_full().min_w_0().whitespace_normal().sovra_text(TextRole::Caption, cx)
                 .child("Opens an interactive workspace. It can save its own data on this computer. Internet access is limited to the tools listed above; it cannot read your accounts or other workspaces."));
+    }
+    if let Some(manifest) = package.and_then(|package| package.dependencies.as_ref()) {
+        for (slot, dependency) in manifest.dependencies.iter().enumerate() {
+            let summary = dependency.permission_summary();
+            panel = panel.child(
+                tool_row("Included automatically", &summary, cx)
+                    .id(("plugin-required-plugin", slot))
+                    .test_support()
+                    .aria_label(format!("Included automatically. {summary}")),
+            );
+        }
     }
     let allow_id = id.to_owned();
     let allow_sha256 = package_sha256.to_owned();
@@ -2018,6 +2497,9 @@ fn update_review(
     ] {
         lines.extend(names.iter().map(|name| format!("{label}: {name}")));
     }
+    if changes.dependencies_changed {
+        lines.push("Its required plugins have changed. Review the combined permissions before turning it on again.".into());
+    }
     let code = &changes.code;
     if code.code_added {
         lines.push("It now brings its own code, which runs in a sealed box.".into());
@@ -2076,14 +2558,21 @@ fn update_review(
                 .child("A newer version is ready"),
         );
     for line in lines {
-        review = review.child(
-            div()
-                .w_full()
-                .min_w_0()
-                .whitespace_normal()
-                .sovra_text(TextRole::Caption, cx)
-                .child(line),
-        );
+        let required = line.starts_with("Its required plugins");
+        let row = div()
+            .w_full()
+            .min_w_0()
+            .whitespace_normal()
+            .sovra_text(TextRole::Caption, cx)
+            .child(line);
+        review = review.child(if required {
+            row.id("plugin-update-dependencies")
+                .test_support()
+                .aria_label("Its required plugins have changed. Review the combined permissions before turning it on again.")
+                .into_any_element()
+        } else {
+            row.into_any_element()
+        });
     }
     let apply_id = id.to_owned();
     review.child(
@@ -2216,37 +2705,11 @@ fn add_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use
                     "Last used: {url}. Leave the box empty to load it again."
                 ))
         }));
-    let side_by_side = browser.width_class.fits_detail_pane();
-    let ways = if side_by_side {
-        h_flex()
-            .w_full()
-            .min_w_0()
-            .items_stretch()
-            .gap(t.space.medium)
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .flex_basis(relative(0.))
-                    .min_w_0()
-                    .child(github),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .flex_basis(relative(0.))
-                    .min_w_0()
-                    .child(catalog),
-            )
-    } else {
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .gap(t.space.medium)
-            .child(github)
-            .child(catalog)
-    };
+    let ways = grid(
+        vec![github.into_any_element(), catalog.into_any_element()],
+        columns(browser.width_class),
+        cx,
+    );
     v_flex()
         .id("plugin-add")
         .test_support()
@@ -2254,8 +2717,10 @@ fn add_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use
         .min_w_0()
         .gap(t.space.medium)
         .child(heading(
+            IconName::Plus,
+            t.tiles.categories[1],
             "Add a plugin",
-            None,
+            Some(2),
             "Only add plugins from people you trust. Nothing in a plugin is run on your computer.",
             cx,
         ))
@@ -2300,6 +2765,9 @@ fn catalog_section(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
         .iter()
         .filter(|entry| matches(entry, &query))
         .collect();
+    if entries.is_empty() {
+        return None;
+    }
     let mut section = v_flex()
         .id("plugin-catalog")
         .test_support()
@@ -2307,6 +2775,8 @@ fn catalog_section(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
         .min_w_0()
         .gap(t.space.medium)
         .child(heading(
+            IconName::LibraryBig,
+            t.tiles.categories[5],
             "Available from this catalog",
             Some(entries.len()),
             "Adding a plugin downloads it switched off. Turn it on in Your plugins.",
@@ -2318,6 +2788,8 @@ fn catalog_section(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
         .iter()
         .map(|plugin| (plugin.entry.id.as_str(), plugin))
         .collect();
+    let tone = t.tiles.categories[0];
+    let mut cards = Vec::new();
     for (index, entry) in entries.into_iter().enumerate() {
         let installed = mine.get(entry.id.as_str()).copied();
         let same = installed.is_some_and(|plugin| plugin.entry.sha256 == entry.sha256);
@@ -2332,52 +2804,35 @@ fn catalog_section(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
         } else {
             "Add"
         };
+        let status = match installed {
+            Some(plugin) if plugin.enabled => "On",
+            Some(_) => "Off",
+            None => "Not added",
+        };
         let action = if same || !compatible {
             design::button(("plugin-install", index), label, cx)
         } else {
             design::primary_button(("plugin-install", index), label, cx)
         };
-        section = section.child(
+        cards.push(
             card(cx)
                 .id(("plugin-catalog-entry", index))
                 .test_support()
-                .child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .items_center()
-                        .gap(t.space.small)
-                        .child(tile(IconName::Puzzle, t.tiles.categories[0], cx))
-                        .child(
-                            v_flex()
-                                .min_w_0()
-                                .flex_1()
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .whitespace_normal()
-                                        .sovra_text(TextRole::SectionTitle, cx)
-                                        .child(entry.title.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .sovra_text(TextRole::Caption, cx)
-                                        .text_color(t.text_secondary)
-                                        .child(format!("Version {}", entry.version)),
-                                ),
-                        )
-                        .children(same.then(|| pill("Added", t.tiles.categories[2], cx))),
-                )
+                .aria_label(format!("{}. {status}. {}", entry.title, entry.description))
+                .child(card_title(&entry.title, IconName::Puzzle, tone, status, cx))
                 .child(
                     div()
-                        .w_full()
                         .min_w_0()
-                        .whitespace_normal()
-                        .sovra_text(TextRole::Body, cx)
+                        .sovra_text(TextRole::Caption, cx)
                         .text_color(t.text_secondary)
-                        .child(entry.description.clone()),
+                        .child(format!("Version {}", entry.version)),
                 )
+                .child(summary_line(
+                    ("plugin-catalog-summary", index),
+                    entry.description.clone(),
+                    cx,
+                ))
+                .child(div().flex_1())
                 .child(
                     action
                         .small()
@@ -2388,8 +2843,12 @@ fn catalog_section(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
                         .on_click(cx.listener(move |shell, _, _, cx| {
                             shell.plugin_command(PluginCommand::Install { id: id.clone() }, cx);
                         })),
-                ),
+                )
+                .into_any_element(),
         );
+    }
+    if !cards.is_empty() {
+        section = section.child(grid(cards, columns(browser.width_class), cx));
     }
     section = section.child(
         h_flex()

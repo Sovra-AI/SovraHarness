@@ -631,7 +631,7 @@ fn remote_transport(key: DeviceKeySource) -> sovra_runtime::RemoteEndpointFactor
                 .collect()
         })
         .unwrap_or_default();
-    Arc::new(move || {
+    Arc::new(move |preserve| {
         let relays = relays.clone();
         let key = key.clone();
         Box::pin(async move {
@@ -641,12 +641,25 @@ fn remote_transport(key: DeviceKeySource) -> sovra_runtime::RemoteEndpointFactor
                         .to_owned(),
                 );
             };
+            // `preserve` is the address a phone saved. After sleep the listener must
+            // still be dialable there: same key, same relay, same direct ports.
             let endpoint = if local {
-                sovra_mesh::RemoteMesh::bind(secret, sovra_mesh::Reach::LocalOnly).await
+                sovra_mesh::RemoteMesh::bind_keeping(
+                    secret,
+                    sovra_mesh::Reach::LocalOnly,
+                    preserve.as_ref(),
+                )
+                .await
             } else if !relays.is_empty() {
-                sovra_mesh::RemoteMesh::bind_pinned(secret, &relays).await
+                sovra_mesh::RemoteMesh::bind_pinned_keeping(secret, &relays, preserve.as_ref())
+                    .await
             } else {
-                sovra_mesh::RemoteMesh::bind(secret, sovra_mesh::Reach::Internet).await
+                sovra_mesh::RemoteMesh::bind_keeping(
+                    secret,
+                    sovra_mesh::Reach::Internet,
+                    preserve.as_ref(),
+                )
+                .await
             };
             endpoint
                 .map(|endpoint| {

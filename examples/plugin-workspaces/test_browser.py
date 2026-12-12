@@ -18,8 +18,8 @@ from playwright.async_api import async_playwright, expect
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = ROOT / "examples/plugin-workspaces"
 VIEW = ROOT / "crates/sovra-ui/src/plugin_workspace.rs"
-BRIDGE = (VIEW.parent / "plugin_workspace/bridge.js").read_text()
-POLICY = re.search(r'const POLICY: &str = "([^"]+)";', VIEW.read_text()).group(1)
+BRIDGE = (ROOT / "crates/sovra-core/src/plugins/workspace/bridge.js").read_text()
+POLICY = re.search(r'pub const WORKSPACE_POLICY: &str = "([^"]+)";', (ROOT / "crates/sovra-core/src/plugins/workspace.rs").read_text()).group(1)
 ORIGIN = "http://sovra-workspace.s17/"
 
 
@@ -67,7 +67,7 @@ async def open_example(browser, name, host, width=640, height=420, font=16, dark
     await context.add_init_script(
         "window.ipc = { postMessage(message) { "
         "window.__testHost(message).then(reply => window.__sovraReceive(reply)); } };\n"
-        + BRIDGE
+        + BRIDGE + "\n" + (ROOT / "crates/sovra-ui/src/plugin_workspace/development.js").read_text()
     )
     package = EXAMPLES / name
     manifest = json.loads((package / "sovra-workspace.json").read_text())
@@ -151,10 +151,16 @@ async def board_journey(browser):
         await context.close()
 
 
+async def market_panel(page, name):
+    button = page.locator(".market-tabs").get_by_role("button", name=name, exact=True)
+    if await button.is_visible():
+        await button.click()
+
+
 async def chart_journey(browser):
     host = Host({"notes": "Previously saved notes"})
     host.read_gate.clear()
-    context, page, errors, unexpected = await open_example(browser, "stock-chart", host)
+    context, page, errors, unexpected = await open_example(browser, "stock-chart", host, width=1400, height=900)
     try:
         await expect(page.get_by_label("My notes", exact=True)).to_be_disabled()
         host.read_gate.set()
@@ -172,23 +178,35 @@ async def chart_journey(browser):
         await expect(page.get_by_role("button", name="Add to watchlist")).to_be_focused()
         await page.keyboard.press("Enter")
         await assert_saved(page)
-        await page.get_by_role("combobox", name="Show", exact=True).select_option("7")
+        await page.get_by_role("combobox", name="Timeframe", exact=True).select_option("7")
         await assert_saved(page)
-        await page.locator("summary").click()
-        await page.get_by_label("Show the seven-day average").check()
+        await page.get_by_text("Price history", exact=True).click()
+        await page.get_by_label("Moving average").check()
         await assert_saved(page)
-        await expect(page.locator("#chart path")).to_have_count(2)
+        await expect(page.locator("#chart .moving-average")).to_have_count(1)
         await expect(page.locator("#prices tr")).to_have_count(7)
+        await expect(page.locator("#chart .candle")).to_have_count(7)
+        await expect(page.locator("#chart .volume-bar")).to_have_count(7)
+        await page.locator("#chart").focus()
+        await page.keyboard.press("Home")
+        await expect(page.locator("#candle-detail")).to_contain_text("2026-03-25")
+        await page.keyboard.press("ArrowRight")
+        await expect(page.locator("#candle-detail")).to_contain_text("2026-03-26")
+        await page.get_by_label("Volume", exact=True).uncheck()
+        await assert_saved(page)
+        await expect(page.locator("#chart .volume-bar")).to_have_count(0)
+        await page.get_by_label("Volume", exact=True).check()
+        await assert_saved(page)
         await page.get_by_label("My notes", exact=True).fill("Remember this observation")
         host.fail_next_save = True
-        await page.get_by_role("button", name="Save notes").click()
+        await page.get_by_role("button", name="Save now").click()
         await expect(page.locator("#error")).to_contain_text("Test save failed")
         await expect(page.get_by_label("My notes", exact=True)).to_have_value("Remember this observation")
-        await page.get_by_role("button", name="Save notes").click()
+        await page.get_by_role("button", name="Save now").click()
         await assert_saved(page)
         assert host.value == {
             "symbol": "HARBOR", "range": 7, "watchlist": ["HARBOR"],
-            "notes": "Remember this observation", "average": True,
+            "notes": "Remember this observation", "average": True, "volume": True, "marks": [], "orders": [],
         }
         assert not errors, errors
         assert not unexpected, unexpected
@@ -198,13 +216,56 @@ async def chart_journey(browser):
     context, page, errors, _ = await open_example(browser, "stock-chart", host)
     try:
         await assert_ready(page)
+        await market_panel(page, "Watchlist & notes")
         await expect(page.get_by_label("My notes", exact=True)).to_have_value("Remember this observation")
         await expect(page.locator("#watchlist")).to_contain_text("Harbor")
-        await expect(page.locator("#chart path")).to_have_count(2)
+        await expect(page.locator("#chart .moving-average")).to_have_count(1)
         assert not errors, errors
     finally:
         await context.close()
 
+
+
+async def practice_journey(browser):
+    host = Host()
+    context, page, errors, _ = await open_example(browser, "stock-chart", host, width=390, height=844)
+    try:
+        await assert_ready(page)
+        await page.get_by_role("button", name="Mark selected price", exact=True).click()
+        await assert_saved(page)
+        assert len(host.value["marks"]) == 1
+        await market_panel(page, "Practice")
+        await page.get_by_label("Shares", exact=True).fill("2")
+        await page.get_by_role("button", name="Review practice order", exact=True).click()
+        await page.get_by_role("button", name="Cancel", exact=True).click()
+        assert host.value["orders"] == []
+        await page.get_by_role("button", name="Review practice order", exact=True).click()
+        await page.get_by_role("button", name="Confirm practice order", exact=True).click()
+        await assert_saved(page)
+        assert len(host.value["orders"]) == 1
+        assert host.value["orders"][0]["quantity"] == 2
+        await page.get_by_role("combobox", name=re.compile("^Action")).select_option("sell")
+        await page.get_by_label("Shares", exact=True).fill("3")
+        await page.get_by_role("button", name="Review practice order", exact=True).click()
+        await expect(page.locator("#order-status")).to_contain_text("You hold 2")
+        assert len(host.value["orders"]) == 1
+        await page.get_by_label("Shares", exact=True).fill("2")
+        await page.get_by_role("button", name="Review practice order", exact=True).click()
+        await page.get_by_role("button", name="Confirm practice order", exact=True).click()
+        await assert_saved(page)
+        assert len(host.value["orders"]) == 2
+        await expect(page.locator("#account")).to_contain_text("Cash $100,000.00")
+        assert not errors, errors
+    finally:
+        await context.close()
+    context, page, errors, _ = await open_example(browser, "stock-chart", host)
+    try:
+        await assert_ready(page)
+        await market_panel(page, "Practice")
+        await expect(page.locator("#orders tr")).to_have_count(2)
+        assert not errors, errors
+    finally:
+        await context.close()
 
 async def responsive_examples(browser):
     for name in ("project-board", "stock-chart"):
@@ -224,7 +285,7 @@ async def responsive_examples(browser):
                         await page.get_by_role("button", name="Add task", exact=True).click()
                         await assert_saved(page)
                     else:
-                        await page.locator("summary").click()
+                        await page.get_by_text("Price history", exact=True).click()
                     dimensions = await page.evaluate(
                         "({ width: innerWidth, content: document.documentElement.scrollWidth })"
                     )
@@ -253,11 +314,16 @@ async def browser_boundary(browser):
                 immutable: Object.isFrozen(window.sovra),
                 worker: typeof Worker,
                 peer: typeof RTCPeerConnection,
+                privateStorage: ['indexedDB', 'webkitIndexedDB', 'localStorage',
+                    'sessionStorage', 'caches', 'openDatabase'].every(name =>
+                    window[name] === undefined &&
+                    Object.getOwnPropertyDescriptor(window, name).configurable === false),
             };
         }""")
         assert result == {
             "fetched": False, "stored": False, "injected": False,
             "immutable": True, "worker": "undefined", "peer": "undefined",
+            "privateStorage": True,
         }, result
         assert not unexpected, unexpected
         assert not errors, errors
@@ -298,14 +364,48 @@ async def moving_task_stays_visible(browser):
         await context.close()
 
 
+async def development_controls(browser):
+    host = Host()
+    context, page, errors, unexpected = await open_example(browser, "stock-chart", host, width=1200, height=1100)
+    async def call(request):
+        return await page.evaluate("request => __sovraDevelopment(request, 'test:workspace:1')", request)
+    try:
+        await assert_ready(page)
+        first = await call({"action": "inspect"})
+        assert first["ok"], first
+        notes = next(row for row in first["value"]["elements"] if row["label"] == "My notes")
+        await call({"action": "inspect"})
+        assert not (await call({"action": "click", "target": notes["target"]}))["ok"], "old observations must be refused"
+        fresh = await call({"action": "inspect"})
+        notes = next(row for row in fresh["value"]["elements"] if row["label"] == "My notes")
+        assert (await call({"action": "click", "target": notes["target"]}))["ok"]
+        assert (await call({"action": "type", "text": "MCP workspace note"}))["ok"]
+        await assert_saved(page)
+        assert host.value["notes"] == "MCP workspace note"
+        result = await call({"action": "inspect"})
+        assert "MCP workspace note" not in json.dumps(result), "input values are omitted"
+        assert not (await call({"action": "evaluate", "script": "window.bad=true"}))["ok"]
+        await page.evaluate("() => { const field = document.createElement('input'); field.type='password'; field.setAttribute('aria-label','Secret test field'); field.value='never disclose'; document.body.append(field); }")
+        result = await call({"action": "inspect"})
+        assert "never disclose" not in json.dumps(result)
+        assert not errors, errors
+        assert not unexpected, unexpected
+    finally:
+        await context.close()
+
+
 async def main():
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(channel="chrome", headless=True)
         try:
+            await development_controls(browser)
+            print("PASS: bounded Development controls use current targets, type into real fields and omit input values")
             await board_journey(browser)
             print("PASS: board add, move, save failure, retry and reopen")
             await chart_journey(browser)
             print("PASS: chart loading, controls, notes, save failure and reopen")
+            await practice_journey(browser)
+            print("PASS: practice cancellation, buy, oversell rejection, sell and reopen; chart marks persist")
             await responsive_examples(browser)
             print("PASS: both examples at compact/intermediate/wide sizes, 100–200% text, both themes")
             await browser_boundary(browser)

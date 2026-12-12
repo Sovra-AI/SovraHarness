@@ -38,6 +38,7 @@ pub(crate) struct ExplorerView {
     _enter: gpui_kit::Subscription,
     options: Options,
     results_folded: bool,
+    analysis_open: bool,
     language: Language,
     window_seconds: u32,
     sequence: u64,
@@ -51,7 +52,8 @@ pub(crate) struct ExplorerView {
 impl ExplorerView {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
         let query = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Search files, saved details and artifacts…")
+            InputState::new(window, cx)
+                .placeholder("Find something — for example, my CV or a travel receipt")
         });
         let settings = cx.new(|cx| {
             InputState::new(window, cx)
@@ -68,6 +70,7 @@ impl ExplorerView {
             _enter: enter,
             options: Options::Closed,
             results_folded: false,
+            analysis_open: false,
             language: Language::English,
             window_seconds: 86_400,
             sequence: 0,
@@ -91,7 +94,7 @@ impl ExplorerView {
                 match result {
                     Ok(report) => {
                         self.notice = if report.readings.is_empty() {
-                            "No matching wording found.".into()
+                            "No matching information found. Try another description or check your connected folders.".into()
                         } else {
                             String::new()
                         };
@@ -161,7 +164,7 @@ impl Shell {
             options.validate().map_err(str::to_owned)?;
             let query = view.query.read(cx).value().trim().to_owned();
             if query.is_empty() {
-                return Err("Enter a name or words from a source.".into());
+                return Err("Describe what you want to find.".into());
             }
             cx.global::<RuntimeClient>()
                 .0
@@ -208,8 +211,19 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                 .flex_wrap()
                 .gap(t.space.small)
                 .child(
-                    design::primary_button("explore-submit", "Search sources", cx)
+                    design::primary_button("explore-submit", "Search", cx)
                         .on_click(cx.listener(|shell, _, _, cx| shell.explore_sources(cx))),
+                )
+                .child(
+                    design::button("knowledge-add-folders", "Add folders", cx)
+                        .icon(IconName::FolderOpen)
+                        .on_click(cx.listener(|shell, _, window, cx| {
+                            shell.select_knowledge_section(
+                                crate::knowledge_view::KnowledgeSection::Files,
+                                cx,
+                            );
+                            shell.choose_index_folder(window, cx);
+                        })),
                 )
                 .child(
                     design::button("explore-settings", "Search options", cx)
@@ -229,6 +243,27 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                         })),
                 ),
         );
+    column = column.child(
+        div()
+            .id("knowledge-folder-status")
+            .test_support()
+            .aria_label(shell.file_index.state.capture_summary())
+            .min_w_0()
+            .sovra_text(TextRole::Caption, cx)
+            .child(shell.file_index.state.capture_summary()),
+    );
+    if let Some(progress) = shell.file_index.state.meaning_summary() {
+        column = column.child(
+            div()
+                .id("knowledge-meaning-status")
+                .test_support()
+                .role(gpui_kit::Role::Status)
+                .aria_label(progress.clone())
+                .min_w_0()
+                .sovra_text(TextRole::Caption, cx)
+                .child(progress),
+        );
+    }
     if view.options != Options::Closed {
         let mut languages = h_flex().flex_wrap().gap(t.space.compact);
         for (index, language) in [
@@ -367,6 +402,25 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
             );
         }
         if !result.readings.is_empty() {
+            column = column.child(
+                design::button(
+                    "explore-analysis",
+                    if view.analysis_open {
+                        "Hide analysis"
+                    } else {
+                        "Show connections and analysis"
+                    },
+                    cx,
+                )
+                .ghost()
+                .self_start()
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.explorer.analysis_open = !shell.explorer.analysis_open;
+                    cx.notify();
+                })),
+            );
+        }
+        if view.analysis_open && !result.readings.is_empty() {
             column = column.child(map::render(
                 &view.map,
                 result,
@@ -375,7 +429,10 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
             ));
         }
         for (i, reading) in result.readings.iter().enumerate() {
-            if !view.map.list && view.map.selected.map(|line| line.reading) != Some(i) {
+            if view.analysis_open
+                && !view.map.list
+                && view.map.selected.map(|line| line.reading) != Some(i)
+            {
                 continue;
             }
             let excerpt = &reading.excerpt;
@@ -390,6 +447,8 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                 .gap(t.space.compact)
                 .child(
                     div()
+                        .min_w_0()
+                        .truncate()
                         .sovra_text(TextRole::SectionTitle, cx)
                         .child(excerpt.title.clone()),
                 )
@@ -398,7 +457,22 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                         .sovra_text(TextRole::Caption, cx)
                         .child(excerpt.provenance.clone()),
                 );
-            for f in &reading.analysis.findings {
+            if !view.analysis_open {
+                let preview: String = excerpt.wording.chars().take(240).collect();
+                card = card.child(
+                    div()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Body, cx)
+                        .child(preview),
+                );
+            }
+            for f in reading
+                .analysis
+                .findings
+                .iter()
+                .filter(|_| view.analysis_open)
+            {
                 let first = excerpt.first_line.saturating_add(f.from.saturating_sub(1));
                 let last = excerpt.first_line.saturating_add(f.to.saturating_sub(1));
                 card = card.child(div().sovra_text(TextRole::Body, cx).child(format!(
@@ -448,7 +522,7 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                 Citation::Artifact { id, .. } => {
                     let id = id.clone();
                     card = card.child(
-                        design::button(("explore-artifact", i), "Open artifact", cx).on_click(
+                        design::button(("explore-artifact", i), "Open saved work", cx).on_click(
                             cx.listener(move |shell, _, _, cx| shell.open_artifact(&id, cx)),
                         ),
                     );

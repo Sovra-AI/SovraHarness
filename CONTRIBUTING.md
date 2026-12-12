@@ -118,6 +118,12 @@ plain-English title, description, and example prompt.
 | Changelog   | Ubuntu        | A `changelog.d/` entry or `CHANGELOG.md` edit (pull requests only) |
 | **CI**      | Ubuntu        | Aggregator — required check for branch protection |
 
+Documentation-only pull requests keep Lint (including documentation checks and
+Clippy), Workflows and the CI aggregator, but skip Test, Nearby and Compile.
+The change detector treats Markdown, `docs/`, `LICENSES/` and `.github/` changes
+as documentation-only, except `.github/workflows/ci.yml`. Pushes to `main`,
+manual runs and release validation run the platform jobs too.
+
 A new push on a pull request cancels the previous run for that PR, and a newer
 manual run (`gh workflow run ci.yml --ref <branch>`) cancels the older one for
 the same branch. Pushes to `main` and the Release workflow's CI are never

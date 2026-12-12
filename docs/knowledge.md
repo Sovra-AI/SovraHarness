@@ -1,7 +1,11 @@
 # Reviewing what Sovra knows
 
-Open **Knowledge** and use **Search your knowledge** to find wording across
-files, saved personal details, and artifacts. Below search, **Files** shows
+Open **Knowledge** and use **Search your knowledge** to find information across
+files, saved personal details, and saved work. Folder search combines matching
+words with meaning search using the helper built into Sovra; no service setup is
+needed. **Add folders** is beside search, with a short folder-status summary.
+Results show the source and a short excerpt. **Show connections and analysis**
+opens the optional evidence map and measurements. Below search, **Files** shows
 folder activity, **Relationships & categories** shows how things in your files
 connect and what kind each file is, **About you** opens saved personal details, and **People** lists
 contacts. **Guide** explains how Sovra remembers. Expand the sections you need
@@ -47,7 +51,7 @@ A citation is a navigation aid, not proof that a reply is correct.
 
 ## Open the knowledge map
 
-Choose **Knowledge → Open knowledge map**. The coloured collection buttons control
+Choose **Knowledge → Relationships & categories → Open knowledge map**. The coloured collection buttons control
 files, findings, relationships, personal records, saved work, people and visible
 group spaces independently. The map opens without a search. Folder, category and
 finding totals describe the index. The point and connection counts above the
@@ -78,14 +82,13 @@ and [Cytoscape’s rendering guidance](https://js.cytoscape.org/#performance).
 
 ## Explore your sources
 
-The **Evidence map** shows how many excerpts and shared connections the search
+After searching, **Show connections and analysis → Evidence map** shows how many excerpts and shared connections the search
 returned. Choose an equivalent measurement or a linked identifier path, then
 select a source to see its original line, date and findings. **All matching
 sources** includes excerpts without a shared connection. **Source list** opens
 the full set of result cards. Equal quantities can come from separate events.
 
-Open **Knowledge** or use `/explore-knowledge`. Enter a term from your
-sources and choose **Search sources**. For example, if a file says “Juniper weighs
+Open **Knowledge** or use `/explore-knowledge`. Describe what you want to find and choose **Search**. For example, if a file says “Juniper weighs
 0.5 kg”, your note says “My Juniper weighed 500 g”, and an artifact contains the
 same reading, search for **Juniper**. The result names the sources that agree.
 **Read source wording** shows the text used for each calculation. You can also

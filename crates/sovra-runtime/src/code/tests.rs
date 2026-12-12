@@ -64,6 +64,7 @@ fn is_git(event: &CodeEvent) -> bool {
             | CodeEvent::SlashCommandsLoaded { .. }
             | CodeEvent::AgentsListed { .. }
             | CodeEvent::EnginesFound { .. }
+            | CodeEvent::EngineInstall { .. }
     )
 }
 

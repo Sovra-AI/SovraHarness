@@ -2,6 +2,11 @@
 
 The [audit](opencode-implementation-audit.md) is the reference baseline. This ledger tracks the full requested implementation, including missing product surfaces; an item is complete only after its acceptance scenarios pass. Partial fixes do not close a finding.
 
+This ledger preserves the implementation and verification record of its dated
+batches. A failed check below describes that batch, not the current `main` CI
+result. The later [feature comparison](opencode-feature-parity.md) records its
+own baseline; [Code](code-tab.md) describes the current user workflow.
+
 ## Verification contract
 
 - Keep authorization checks, cancellation, confinement and expected-content writes when introducing concurrency.

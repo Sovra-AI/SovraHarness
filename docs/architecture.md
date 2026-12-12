@@ -58,6 +58,16 @@ normal, build, and test edges. Add crates for a real boundary or dependency set.
 Configuration is read in `sovra-app` and passed down. Core defines async port
 traits where needed but does not own an async runtime or perform IO.
 
+## Training boundaries
+
+The Training page uses two engine ports. `TrainingEngine` runs built-in
+byte-level models through `sovra-train`, including eligible group work packets.
+`TuneEngine` uses `sovra-tune` to teach an add-on to a downloaded chat model and
+write local replies. It does not join the group-training protocol. Both are
+orchestrated by the runtime and remain separate from the selected chat provider.
+See [Training](training.md) for the user journeys and [Swarm internals](swarm.md)
+for the small-model merge and delivery rules.
+
 ## UI and runtime protocol
 
 The UI sends `sovra_core::Command` values and receives `sovra_core::Event` values

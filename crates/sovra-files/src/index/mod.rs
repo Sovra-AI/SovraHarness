@@ -52,7 +52,7 @@ fn entry_type(entry: &cap_std::fs::DirEntry) -> std::io::Result<cap_std::fs::Fil
     }
 }
 
-const SCHEMA_VERSION: i64 = 16;
+const SCHEMA_VERSION: i64 = 17;
 
 /// Removing a folder rebuilds the search indexes once when the folder holds at least
 /// one part in this many of all indexed passages; below that, row-by-row is cheaper.
@@ -243,6 +243,10 @@ impl LocalFileIndex {
             }
             if current < 16 {
                 tx.execute_batch(include_str!("automatic_v16.sql"))
+                    .map_err(|e| db_error(&e))?;
+            }
+            if current < 17 {
+                tx.execute_batch(include_str!("semantic_v17.sql"))
                     .map_err(|e| db_error(&e))?;
             }
             tx.commit().map_err(|e| db_error(&e))?;
@@ -675,6 +679,43 @@ impl FileIndex for LocalFileIndex {
         }
     }
 
+    fn read_distinct(&self, references: &[PassageRef]) -> Result<Vec<IndexPassage>, IndexError> {
+        let db = self.connect()?;
+        let sql = format!(
+            "{PASSAGES} WHERE f.root_id=?1 AND f.id=?2 AND v.id=?3 AND vc.ordinal=?4 AND f.available=1 AND f.current_version=v.id"
+        );
+        let mut statement = db.prepare(&sql).map_err(|error| db_error(&error))?;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut passages = Vec::new();
+        for reference in references {
+            let found = statement
+                .query_row(
+                    params![
+                        reference.root_id,
+                        reference.file_id,
+                        reference.version_id,
+                        reference.ordinal
+                    ],
+                    |row| Ok((passage(row)?, row.get::<_, String>(12)?)),
+                )
+                .optional()
+                .map_err(|error| db_error(&error))?;
+            if let Some((passage, digest)) = found {
+                // Two different extraction budgets may cut the same file into
+                // different passages. Keep those distinct, with current grants.
+                if seen.insert((
+                    digest,
+                    passage.start_line,
+                    passage.end_line,
+                    sovra_core::file_index::passage_wording(&passage.text).to_owned(),
+                )) {
+                    passages.push(passage);
+                }
+            }
+        }
+        Ok(passages)
+    }
+
     /// One connection and one compiled statement for the whole list, instead of
     /// opening the database once per passage.
     fn read_many(&self, references: &[PassageRef]) -> Vec<Result<IndexPassage, IndexError>> {
@@ -722,7 +763,7 @@ impl FileIndex for LocalFileIndex {
     }
 }
 
-const PASSAGES: &str = "SELECT f.root_id,f.id,v.id,vc.ordinal,f.path,c.body,vc.start_line,vc.end_line,v.mime,v.note,v.observed,v.modified FROM index_files f JOIN index_versions v ON v.file_id=f.id JOIN index_version_chunks vc ON vc.version_id=v.id JOIN index_chunks c ON c.id=vc.chunk_id";
+const PASSAGES: &str = "SELECT f.root_id,f.id,v.id,vc.ordinal,f.path,c.body,vc.start_line,vc.end_line,v.mime,v.note,v.observed,v.modified,v.digest FROM index_files f JOIN index_versions v ON v.file_id=f.id JOIN index_version_chunks vc ON vc.version_id=v.id JOIN index_chunks c ON c.id=vc.chunk_id";
 
 fn passage(row: &rusqlite::Row<'_>) -> rusqlite::Result<IndexPassage> {
     Ok(IndexPassage {

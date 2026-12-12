@@ -15,23 +15,35 @@ source preview and external-browser behavior.
 
 ## The Plugins page
 
-Open **Plugins** in the menu on the left. **Your plugins** lists each plugin
-as a card: where it came from, its version, an **On** or **Off** label, and its
-buttons (**Turn on**/**Turn off**, **What's included**, **Check for update** for
-GitHub plugins, and **Remove**). **What's included**, an update's list of
-changes, and the remove warning open inside that plugin's card. A search box
-appears once there are more than three plugins or a catalog is loaded.
+Open **Plugins** in the menu on the left. The page is a catalogue, like Skills:
+a centred column, then a welcome band with the title, one plain sentence about
+what a plugin is, and a search box. The search stays on the page even when only
+a few plugins are installed. Filters under the band narrow the groups: plugins
+Sovra makes, samples, plugins you have, the ways to add one, or a catalog you
+loaded. Each filter shows how many are in that group.
 
-**Made by Sovra** comes first: the official plugins, each as a card saying what
-it does, what it needs, and an **Install** button. See
-[Official plugins](#official-plugins).
+Each list opens with an icon, a heading, a one-line explanation, and a count.
+**Made by Sovra** (Voice is here once, not also under **Your plugins**),
+**Samples**, **Your plugins**, **Add a plugin**, and a loaded catalog are
+equal-width cards. The cards sit side by side when the column is wide and stack
+when it is narrow. **From GitHub** and **From a catalog** sit side by side in
+**Add a plugin** when the column is wide enough, and **Open the plugin template**
+sits under them.
 
-With no plugins yet, the page offers **Add the example plugin**, which adds the
+Each plugin card shows an icon, an everyday name, one sentence, a status (**Not
+added**, **On**, or **Off**), and one main button. An official card also keeps
+what the plugin does, what the person needs, and what it is not. Choosing a
+board, connecting a service, **What's included**, an update's changes, what
+code can reach, and the remove warning all open inside that card. The buttons
+are unchanged: **Install** or the board choice, **Turn on** / **Turn off**,
+**Check for update** for GitHub plugins, and **Remove** (asked twice).
+
+With no plugins yet, **Your plugins** says **No plugins yet** and offers **Add
+the example plugin**, which adds the
 [plugin template](https://github.com/Sovra-AI/sovra-plugin-template) from GitHub
-(switched off, like any other). **Add a plugin** has a card for each way in,
-**From GitHub** and **From a catalog**, side by side when the page is wide
-enough, and **Open the plugin template** for making your own. Messages about
-the last action appear at the top of the page; problems are shown as warnings.
+(switched off, like any other). A search with no matches says so and hides the
+cards that do not match. Messages about the last action stay on the page;
+problems are shown as warnings.
 
 ## Official plugins
 
@@ -53,6 +65,7 @@ of jargon.
 | Codex | [Sovra-AI/sovra-codex](https://github.com/Sovra-AI/sovra-codex) | Lets Codex, OpenAI's coding helper, do the coding in Code projects: installs it, signs you in with OpenAI, checks it works |
 | Grok | [Sovra-AI/sovra-grok](https://github.com/Sovra-AI/sovra-grok) | Lets Grok, xAI's coding helper, do the coding in Code projects: installs it, signs you in with xAI, checks it works |
 | OpenCode | [Sovra-AI/sovra-opencode](https://github.com/Sovra-AI/sovra-opencode) | Lets OpenCode, an open coding helper that works with many AI services, do the coding in Code projects: installs it, connects an AI service, checks it works |
+| Markets and practice trading | [Sovra-AI/sovra-trading-plugin](https://github.com/Sovra-AI/sovra-trading-plugin) | Shows daily currency rates, imports stock history from a Yahoo CSV you are entitled to use, and keeps watchlists, notes and practice orders across paired devices. Its currency and import helpers install with it; practice orders never go to a broker. |
 | Supabase | [Sovra-AI/sovra-supabase](https://github.com/Sovra-AI/sovra-supabase) | Runs Supabase on this computer in Docker (installs Docker and the Supabase tool, starts it, connects), then sets up tables with privacy rules, adds sign-in to apps, stores files, runs code in the background, checks on it, and moves it to a server the person owns |
 
 **Install** sends `PluginCommand::InstallOfficial`. The runtime refuses any ID
@@ -60,7 +73,7 @@ that is not on the list, so this path can never be pointed at another address.
 If the plugin is not here yet, it is added exactly as **Add from GitHub** would add
 it (same checks, same limits, pinned to the newest commit) and saved switched on
 in the same step, so its skills are ready at once. If it is already here, it is
-only turned on; nothing is downloaded. The card then says **Installed · On** and
+only turned on; nothing is downloaded. The card then says **On** and
 lists **What you can do next**. For Computer pool these are **Set up the pool**,
 **Add another computer**, **Run a job** and **Check on the pool**. Each one opens
 chat with that skill and a request ready to send, so there is always an obvious
@@ -68,10 +81,10 @@ next step after setup. While that work is going, the reply shows a card: the
 setup steps, each computer and what it is busy with, or the job and the files
 it brought back. A computer that has stopped responding is shown as lost. The
 plugin card also says that the pool is separate from the **Training** page:
-Training teaches Sovra's own small models with your group, and the pool runs
-programs you choose on your computers. It also appears under **Your plugins**
-with its everyday name,
-where **Turn off**, **Check for update** and **Remove** work as for any plugin.
+Training has built-in small-model group runs and a separate local chat-model
+teaching route; the pool runs programs you choose on your computers. Official
+plugins stay in **Made by Sovra** once installed, with **Turn off**,
+**Check for update** and **Remove** on their cards.
 
 An official plugin that works through a service names it
 (`OfficialPlugin::connection`): a program on this computer at a local address, or an
@@ -420,7 +433,9 @@ Installed packages and their on/off choices work offline after restart. Failed
 downloads, invalid packages and incompatible updates leave the installed version
 and its choice intact. Updates preserve the on/off choice, except that an update
 which gives a plugin's code something new to reach comes back switched off. There
-are no automatic updates or dependency downloads. To uninstall one, see
+are no automatic updates. These API 1 catalog packages do not declare
+dependencies; GitHub plugins can install a pinned dependency set, as described
+in [Plugin dependencies](plugin-workspaces.md#required-plugins). To uninstall one, see
 [Remove a plugin](#remove-a-plugin).
 
 ## Publisher contract: version 1

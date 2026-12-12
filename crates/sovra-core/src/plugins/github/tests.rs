@@ -818,3 +818,22 @@ fn files_belong_to_the_deepest_skill_folder_and_same_named_skills_are_reported()
         plan.left_out
     );
 }
+
+#[test]
+fn installs_accept_only_immutable_optional_revisions() {
+    let (repository, commit) = GitHubRepository::parse_install(&format!(
+        "https://github.com/owner/plugin/tree/{}",
+        "a".repeat(40)
+    ))
+    .unwrap();
+    assert_eq!(repository.name, "plugin");
+    assert_eq!(commit, Some("a".repeat(40)));
+    assert!(GitHubRepository::parse_install("owner/plugin/tree/main").is_err());
+    assert!(GitHubRepository::parse_install("owner/plugin/tree/abcdef0").is_err());
+    assert!(
+        GitHubRepository::parse_install("owner/plugin")
+            .unwrap()
+            .1
+            .is_none()
+    );
+}

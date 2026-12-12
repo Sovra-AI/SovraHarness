@@ -9,6 +9,11 @@ use sha2::{Digest as _, Sha256};
 use crate::skills::{EXAMPLE_METADATA_KEY, Skill, SkillCatalog, SkillError, SkillKind, valid_name};
 
 mod code;
+mod dependencies;
+pub use dependencies::{
+    DEPENDENCIES_MANIFEST_PATH, DependencyManifest, MAX_DEPENDENCY_PACKAGES, PluginDependency,
+    check_dependency_upgrade, dependency_order,
+};
 mod github;
 mod local_host;
 mod official;
@@ -38,10 +43,10 @@ pub use official::{
 pub use workspace::{
     MAX_WORKSPACE_ASSET_BYTES, MAX_WORKSPACE_ASSETS, MAX_WORKSPACE_BYTES,
     MAX_WORKSPACE_MESSAGE_BYTES, MAX_WORKSPACE_STATE_BYTES, PluginWorkspace, WORKSPACE_API_VERSION,
-    WORKSPACE_MANIFEST_PATH, WorkspaceAction, WorkspaceChanges, WorkspaceCommand, WorkspaceData,
-    WorkspaceEvent, WorkspaceExample, WorkspaceGrant, WorkspaceManifest, WorkspaceOutcome,
-    WorkspaceReply, WorkspaceRequest, check_workspace_state, workspace_asset_type,
-    workspace_data_file,
+    WORKSPACE_BRIDGE, WORKSPACE_MANIFEST_PATH, WORKSPACE_POLICY, WorkspaceAction, WorkspaceChanges,
+    WorkspaceCommand, WorkspaceData, WorkspaceEvent, WorkspaceExample, WorkspaceGrant,
+    WorkspaceManifest, WorkspaceOutcome, WorkspaceReply, WorkspaceRequest, check_workspace_state,
+    workspace_asset_type, workspace_data_file,
 };
 
 pub const MAX_CATALOG_BYTES: usize = 256 * 1024;
@@ -126,6 +131,8 @@ pub struct PluginService {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PluginPackage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependencies: Option<DependencyManifest>,
     pub schema_version: u32,
     pub title: String,
     pub description: String,
@@ -480,7 +487,7 @@ impl PluginEntry {
         if let Some(example) = WorkspaceExample::for_url(&self.package_url) {
             if self.id != example.id()
                 || self.api_version != WORKSPACE_API_VERSION
-                || self.version != "1.0.0"
+                || self.package_url.rsplit('/').next() != Some(self.version.as_str())
             {
                 return Err(error("The sample workspace has an invalid identity."));
             }
@@ -536,6 +543,17 @@ pub fn skill_command_prefix(id: &str) -> String {
 impl PluginPackage {
     fn validate(&self, entry: &PluginEntry) -> Result<(), SkillError> {
         let github = github::is_github_package_url(&entry.package_url);
+        if let Some(dependencies) = &self.dependencies {
+            dependencies.validate()?;
+            if !github
+                || dependencies.version != self.version
+                || (!dependencies.dependencies.is_empty() && self.api_version == 1)
+            {
+                return Err(error(
+                    "Dependencies must belong to a versioned GitHub plugin.",
+                ));
+            }
+        }
         let example = WorkspaceExample::for_url(&entry.package_url).is_some();
         // Version 1 is skills and connections; version 2 adds code, which only a
         // GitHub repository can bring.
@@ -622,7 +640,8 @@ impl PluginPackage {
     }
 
     pub fn skills(&self, enabled: bool) -> Vec<Skill> {
-        self.skills
+        let mut skills: Vec<Skill> = self
+            .skills
             .iter()
             .map(|skill| Skill {
                 name: self.skill_command(skill),
@@ -649,7 +668,36 @@ impl PluginPackage {
                         ),
                 ),
             })
-            .collect()
+            .collect();
+        if let Some(workspace) = &self.workspace {
+            skills.push(Skill {
+                name: format!("{}workspace", skill_command_prefix(&self.id)),
+                title: workspace.manifest.title.clone(),
+                description: workspace.manifest.description.clone(),
+                instructions: String::new(),
+                category: "Workspace".into(),
+                aliases: Vec::new(),
+                kind: SkillKind::Workspace {
+                    plugin_id: self.id.clone(),
+                },
+                tools: Vec::new(),
+                argument_hint: String::new(),
+                requires_input: false,
+                enabled,
+                auto_apply: false,
+                builtin: false,
+                license: None,
+                compatibility: None,
+                metadata: BTreeMap::from([
+                    (PLUGIN_METADATA_KEY.into(), self.id.clone()),
+                    (
+                        EXAMPLE_METADATA_KEY.into(),
+                        format!("Open {}", workspace.manifest.title),
+                    ),
+                ]),
+            });
+        }
+        skills
     }
 }
 
@@ -773,7 +821,7 @@ fn version_parts(value: &str) -> Option<[u32; 3]> {
     ])
 }
 
-fn valid_plugin_id(value: &str) -> bool {
+pub(crate) fn valid_plugin_id(value: &str) -> bool {
     value.len() <= 128 && value.split('.').count() >= 3 && value.split('.').all(valid_name)
 }
 

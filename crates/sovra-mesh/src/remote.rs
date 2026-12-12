@@ -8,7 +8,11 @@
 //! all of them at once, and a phone, which dials through every relay, gets in by whichever
 //! one its network allows. Nothing extra is hosted; iroh then punches a direct path as usual.
 
-use std::{str::FromStr as _, sync::Arc};
+use std::{
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    str::FromStr as _,
+    sync::Arc,
+};
 
 use iroh::{
     Endpoint, EndpointAddr, RelayMap, RelayMode, RelayUrl, SecretKey, TransportAddr, Watcher as _,
@@ -59,20 +63,42 @@ pub struct RemoteMesh {
 
 impl RemoteMesh {
     pub async fn bind(secret: [u8; 32], reach: Reach) -> Result<Self, MeshError> {
+        Self::bind_keeping(secret, reach, None).await
+    }
+
+    /// Opens phone access again after the computer wakes.
+    ///
+    /// `preserve` is the address a phone already saved. The secret is this computer's
+    /// device key, so the identity does not change, and the listener binds the same
+    /// direct ports and still answers on that relay. A new port would leave a phone
+    /// that is on the same Wi-Fi, with no relay, dialling an address nothing serves.
+    pub async fn bind_keeping(
+        secret: [u8; 32],
+        reach: Reach,
+        preserve: Option<&PeerAddress>,
+    ) -> Result<Self, MeshError> {
         match reach {
-            Reach::LocalOnly => {
-                let endpoint = Self::open(secret, Endpoint::builder(presets::Minimal)).await?;
-                Ok(Self {
-                    endpoints: vec![endpoint],
-                    relays: Vec::new(),
-                })
-            }
+            Reach::LocalOnly => Self::open_local(secret, preserve).await,
             // Relay-only reach is a Groups diagnostic; phone control already prefers relays.
             Reach::Internet | Reach::RelayOnly => {
-                let relays = iroh::defaults::prod::default_relay_map().urls::<Vec<RelayUrl>>();
-                Self::on_relays_within(secret, relays, RELAY_WAIT).await
+                let mut relays = iroh::defaults::prod::default_relay_map().urls::<Vec<RelayUrl>>();
+                remember_relay(&mut relays, preserve);
+                Self::on_relays_within(secret, relays, RELAY_WAIT, preserve).await
             }
         }
+    }
+
+    async fn open_local(
+        secret: [u8; 32],
+        preserve: Option<&PeerAddress>,
+    ) -> Result<Self, MeshError> {
+        let sockets = listen_sockets(preserve);
+        let endpoint =
+            Self::open_keeping(secret, &sockets, || Endpoint::builder(presets::Minimal)).await?;
+        Ok(Self {
+            endpoints: vec![endpoint],
+            relays: Vec::new(),
+        })
     }
 
     /// Opens an endpoint per relay, then waits for the first relay to connect for whatever
@@ -82,9 +108,10 @@ impl RemoteMesh {
         secret: [u8; 32],
         relays: Vec<RelayUrl>,
         allowance: std::time::Duration,
+        preserve: Option<&PeerAddress>,
     ) -> Result<Self, MeshError> {
         let started = std::time::Instant::now();
-        let mesh = Self::on_relays(secret, relays).await?;
+        let mesh = Self::on_relays(secret, relays, preserve).await?;
         let left = allowance.saturating_sub(started.elapsed());
         let _ = n0_future::time::timeout(left, mesh.any_online()).await;
         Ok(mesh)
@@ -97,42 +124,52 @@ impl RemoteMesh {
         secret: [u8; 32],
         relays: &[impl AsRef<str>],
     ) -> Result<Self, MeshError> {
-        let relays = relays
+        Self::bind_pinned_keeping(secret, relays, None).await
+    }
+
+    /// Same as [`Self::bind_pinned`], and the relay and direct ports in `preserve`
+    /// stay dialable for a phone that already saved them.
+    pub async fn bind_pinned_keeping(
+        secret: [u8; 32],
+        relays: &[impl AsRef<str>],
+        preserve: Option<&PeerAddress>,
+    ) -> Result<Self, MeshError> {
+        let mut relays = relays
             .iter()
             .map(|relay| RelayUrl::from_str(relay.as_ref()))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| MeshError::Bind(error.to_string()))?;
+        remember_relay(&mut relays, preserve);
         if relays.is_empty() {
             return Err(MeshError::Bind("no relay to pin phone control to".into()));
         }
-        Self::on_relays(secret, relays).await
+        Self::on_relays(secret, relays, preserve).await
     }
 
     /// One endpoint per relay. Each has exactly one relay in its map, so no two endpoints
     /// share one: a relay keeps a single connection per key and would make two of them take
     /// turns replacing each other.
-    async fn on_relays(secret: [u8; 32], relays: Vec<RelayUrl>) -> Result<Self, MeshError> {
+    async fn on_relays(
+        secret: [u8; 32],
+        relays: Vec<RelayUrl>,
+        preserve: Option<&PeerAddress>,
+    ) -> Result<Self, MeshError> {
         // All at once: each start-up (socket, port mapping, network check) takes a moment,
-        // and one after another they add up on a busy computer.
+        // and one after another they add up on a busy computer. Only the first endpoint
+        // keeps the direct ports a phone already saved; the others are relay stand-ins
+        // and each needs its own socket.
+        let saved_ports = listen_sockets(preserve);
         let opened = n0_future::join_all(relays.iter().enumerate().map(|(index, relay)| {
-            let mut builder = Endpoint::builder(presets::N0)
-                .relay_mode(RelayMode::Custom(RelayMap::from_iter([relay.clone()])))
-                .clear_address_lookup();
-            if index == 0 {
-                // One address record per key, not one per relay. iroh's own publisher
-                // puts only the relay in it; this computer's record also carries its direct
-                // addresses, including the port its router mapped for it, so a phone that
-                // can reach it directly dials it without any relay in the way. The record
-                // is readable only by someone who already holds this key from a pairing
-                // code, which also carried the same addresses. Each endpoint keeps its own
-                // router port mapping: whichever carries the phone's connection punches
-                // the direct path.
-                builder = builder
-                    .address_lookup(PkarrPublisher::n0_dns().addr_filter(AddrFilter::unfiltered()))
-                    .address_lookup(PkarrResolver::n0_dns())
-                    .address_lookup(DnsAddressLookup::n0_dns());
+            let relay = relay.clone();
+            let sockets = if index == 0 {
+                saved_ports.clone()
+            } else {
+                Vec::new()
+            };
+            async move {
+                Self::open_keeping(secret, &sockets, move || Self::relay_builder(index, &relay))
+                    .await
             }
-            Self::open(secret, builder)
         }))
         .await;
         let mut endpoints = Vec::with_capacity(opened.len());
@@ -151,10 +188,81 @@ impl RemoteMesh {
         Ok(Self { endpoints, relays })
     }
 
-    async fn open(secret: [u8; 32], builder: endpoint::Builder) -> Result<Endpoint, MeshError> {
+    /// The first endpoint publishes the address record. The others are stand-ins on
+    /// the remaining relays: same key, one relay each, so two endpoints never share one.
+    fn relay_builder(index: usize, relay: &RelayUrl) -> endpoint::Builder {
+        let mut builder = Endpoint::builder(presets::N0)
+            .relay_mode(RelayMode::Custom(RelayMap::from_iter([relay.clone()])))
+            .clear_address_lookup();
+        if index == 0 {
+            // One address record per key, not one per relay. iroh's own publisher
+            // puts only the relay in it; this computer's record also carries its direct
+            // addresses, including the port its router mapped for it, so a phone that
+            // can reach it directly dials it without any relay in the way. The record
+            // is readable only by someone who already holds this key from a pairing
+            // code, which also carried the same addresses. Each endpoint keeps its own
+            // router port mapping: whichever carries the phone's connection punches
+            // the direct path.
+            builder = builder
+                .address_lookup(PkarrPublisher::n0_dns().addr_filter(AddrFilter::unfiltered()))
+                .address_lookup(PkarrResolver::n0_dns())
+                .address_lookup(DnsAddressLookup::n0_dns());
+        }
+        builder
+    }
+
+    /// Binds `sockets` when a phone already has them. The port can still be held for
+    /// a moment by the listener that just closed, so a preserved port is tried again.
+    async fn open_keeping(
+        secret: [u8; 32],
+        sockets: &[SocketAddr],
+        mut builder: impl FnMut() -> endpoint::Builder,
+    ) -> Result<Endpoint, MeshError> {
+        let exact = Self::open_attempts(secret, sockets, &mut builder).await;
+        if exact.is_ok() || sockets.is_empty() {
+            return exact;
+        }
+        // The saved IP may have gone (a VPN, a dock). The port is what the phone
+        // dials; listening on every interface at that port still accepts it.
+        let fallback = unspecified_sockets(sockets);
+        if fallback == sockets {
+            return exact;
+        }
+        match Self::open_attempts(secret, &fallback, &mut builder).await {
+            Ok(endpoint) => Ok(endpoint),
+            Err(_) => exact,
+        }
+    }
+
+    async fn open_attempts(
+        secret: [u8; 32],
+        sockets: &[SocketAddr],
+        builder: &mut impl FnMut() -> endpoint::Builder,
+    ) -> Result<Endpoint, MeshError> {
+        let attempts = if sockets.is_empty() { 1 } else { 20 };
+        let mut last = None;
+        for attempt in 0..attempts {
+            match Self::open(secret, builder(), sockets).await {
+                Ok(endpoint) => return Ok(endpoint),
+                Err(error) => {
+                    last = Some(error);
+                    if attempt + 1 < attempts {
+                        n0_future::time::sleep(std::time::Duration::from_millis(25)).await;
+                    }
+                }
+            }
+        }
+        Err(last.expect("a bind attempt was made"))
+    }
+
+    async fn open(
+        secret: [u8; 32],
+        builder: endpoint::Builder,
+        sockets: &[SocketAddr],
+    ) -> Result<Endpoint, MeshError> {
         let idle =
             IdleTimeout::try_from(IDLE).map_err(|error| MeshError::Bind(error.to_string()))?;
-        builder
+        let mut builder = builder
             .secret_key(SecretKey::from_bytes(&secret))
             .alpns(vec![REMOTE_ALPN.to_vec()])
             .transport_config(
@@ -166,7 +274,24 @@ impl RemoteMesh {
                     .keep_alive_interval(KEEP_ALIVE)
                     .max_idle_timeout(Some(idle))
                     .build(),
-            )
+            );
+        if !sockets.is_empty() {
+            builder = builder.clear_ip_transports();
+            for socket in sockets {
+                builder = match *socket {
+                    SocketAddr::V4(addr) => builder
+                        .bind_addr(addr)
+                        .map_err(|error| MeshError::Bind(error.to_string()))?,
+                    SocketAddr::V6(addr) => builder
+                        .bind_addr_with_opts(
+                            addr,
+                            endpoint::BindOpts::default().set_is_required(false),
+                        )
+                        .map_err(|error| MeshError::Bind(error.to_string()))?,
+                };
+            }
+        }
+        builder
             .bind()
             .await
             .map_err(|error| MeshError::Bind(error.to_string()))
@@ -258,6 +383,10 @@ fn connection(
 
 #[async_trait::async_trait]
 impl RemoteEndpoint for RemoteMesh {
+    fn online(&self) -> Option<bool> {
+        (!self.relays.is_empty()).then(|| self.connected_relay().is_some())
+    }
+
     fn address(&self) -> PeerAddress {
         let mut address = peer_address(self.primary());
         // Name a relay this computer is on; before any connects, the first configured one.
@@ -367,6 +496,98 @@ impl RemoteReply for Reply {
             return Err(TransportError::Closed);
         }
         Ok(())
+    }
+}
+
+/// One wildcard socket per address family, on the port this computer was actually
+/// bound to.
+///
+/// The address a phone saved names the LAN socket and, once iroh has mapped a
+/// port, that mapped port too. Both are IPv4, so binding each one is a second
+/// default route and iroh refuses it (`DuplicateDefaultAddr`). The mapped port
+/// is not a socket here. Listening on `0.0.0.0` (and `[::]` when a local IPv6
+/// port was saved) at the local port still accepts the address the phone dials.
+fn listen_sockets(preserve: Option<&PeerAddress>) -> Vec<SocketAddr> {
+    let Some(address) = preserve else {
+        return Vec::new();
+    };
+    let mut parsed = Vec::new();
+    for text in &address.addrs {
+        let Ok(socket) = text.parse::<SocketAddr>() else {
+            continue;
+        };
+        if socket.port() == 0 || parsed.contains(&socket) {
+            continue;
+        }
+        parsed.push(socket);
+    }
+    let mut sockets = Vec::new();
+    if let Some(port) = local_port(&parsed, true) {
+        sockets.push(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port));
+    }
+    if let Some(port) = local_port(&parsed, false) {
+        sockets.push(SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), port));
+    }
+    sockets
+}
+
+/// The port of a local bind in this family. A public address is the router's
+/// mapped port, so it loses to a private, link-local, or loopback one.
+fn local_port(sockets: &[SocketAddr], ipv4: bool) -> Option<u16> {
+    let same: Vec<&SocketAddr> = sockets
+        .iter()
+        .filter(|socket| socket.is_ipv4() == ipv4)
+        .collect();
+    same.iter()
+        .find(|socket| is_local_bind(socket.ip()))
+        .or_else(|| same.first())
+        .map(|socket| socket.port())
+}
+
+fn is_local_bind(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified()
+        }
+        IpAddr::V6(ip) => {
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_unicast_link_local()
+                || (ip.segments()[0] & 0xfe00) == 0xfc00
+        }
+    }
+}
+
+/// Same ports, on every interface, for when the saved IP is no longer assigned.
+fn unspecified_sockets(sockets: &[SocketAddr]) -> Vec<SocketAddr> {
+    let mut fallback = Vec::new();
+    for socket in sockets {
+        let unspecified = SocketAddr::new(
+            if socket.is_ipv4() {
+                IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+            } else {
+                IpAddr::V6(Ipv6Addr::UNSPECIFIED)
+            },
+            socket.port(),
+        );
+        if !fallback.contains(&unspecified) {
+            fallback.push(unspecified);
+        }
+    }
+    fallback
+}
+
+/// A phone dials the relay it saved. Keep answering there even if this computer's
+/// relay list has since changed.
+fn remember_relay(relays: &mut Vec<RelayUrl>, preserve: Option<&PeerAddress>) {
+    let Some(text) = preserve.and_then(|address| address.relay.as_deref()) else {
+        return;
+    };
+    let Ok(relay) = RelayUrl::from_str(text) else {
+        return;
+    };
+    if !relays.contains(&relay) {
+        relays.insert(0, relay);
     }
 }
 

@@ -24,7 +24,7 @@ const PARALLEL_DOWNLOADS: usize = 6;
 
 pub(super) struct Head {
     pub(super) commit: String,
-    description: Option<String>,
+    pub(super) description: Option<String>,
 }
 
 #[derive(Deserialize)]

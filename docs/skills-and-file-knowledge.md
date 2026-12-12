@@ -33,6 +33,16 @@ computer when you ask. Other source is saved as code. If nothing was written,
 Sovra says so and does not claim the work was saved. A question about what
 code means stays a normal answer. `/coding` still works and is not required.
 
+## Use knowledge for training
+
+Reading or searching a folder does not authorize training on it. Turn on
+**OK to train on** for the folders, written saved work or About you details you
+want to use, then open **Training → Use what I marked**. The
+`/train-on-marked` skill opens that flow. The marks are read again when a run
+starts. Both small-model training and local chat-model teaching can use this
+text; sharing a small-model run with the group also shares pieces of it.
+See [Training from marked knowledge](training.md#train-from-what-you-marked).
+
 ## Add reusable instructions
 
 1. Choose **Add your own** on Skills.
@@ -163,11 +173,28 @@ observations.
 
 ## Meaning search
 
-Meaning search is optional per folder. Choose an embedding model explicitly;
-adding a folder or selecting a chat model does not authorize bulk embedding.
-The implemented transports are Ollama `/api/embed` and compatible `/embeddings`.
-Approval is bound to the model and connection destination. Editing that destination
-requires choosing again. Requests can send file text to that endpoint and incur costs.
+Connected folders prepare meaning search automatically with the helper built into
+Sovra, entirely on this computer. It works alongside matching words in chat,
+`/search-files`, and Knowledge search. It knows English best. Preparation runs in
+small background batches; progress and unread-file notices describe actual coverage.
+Repeated copies of the same file contribute each passage once. Separate documents
+remain distinct even when they share wording. The built-in helper excludes
+low-similarity results using its own match gate. Local preparation is not limited
+by the service index's 20,000-passage cap.
+
+A chosen service remains selected. **Turn off search by meaning** is remembered
+across restarts. Older indexes did not record an off choice separately from an
+unconfigured folder; folders without a saved service adopt the local helper when
+upgrading. The local model's contract ID is stored with its vectors, and changing
+the bundled model rebuilds them. Folder removal revokes access and deletes its
+search data.
+
+**Change search helper** offers the built-in helper and configured services.
+Choosing a service explicitly authorizes sending this folder's extracted passages
+and future questions to that destination. The supported transports are Ollama
+`/api/embed` and compatible `/embeddings`; requests may incur costs. Editing the
+service destination requires choosing again. Adding a folder never authorizes
+sending its bulk contents to an external search service.
 
 Lexical search remains available independently. Vector search checks current
 versions and grants, scans eligible vectors within its bounded deadline, and does
