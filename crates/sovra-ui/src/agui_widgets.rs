@@ -147,7 +147,7 @@ fn render_code_offer(
                 .small()
                 .icon(Icon::new(IconName::Code))
                 .on_click(cx.listener(move |shell, _, _, cx| {
-                    let chat_pi = shell.chat_pi_service();
+                    let chat_pi = shell.chat_pi_reference();
                     shell.route_project(project.clone(), chat_pi, cx);
                 })),
         )

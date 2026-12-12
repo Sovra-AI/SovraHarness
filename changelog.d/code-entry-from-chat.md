@@ -11,4 +11,5 @@
   project?") stays in chat. When the chat helper understands you want to make software
   in words Sovra didn't catch, its reply gets an **Open in Code** button. `/code` words
   and the Pi card's **Build a project** button take the same path; the button used to
-  write code in chat instead.
+  write code in chat instead. These paths use the same recent-board rules and never
+  guess a different paired Pi when the chat names an unpaired one.

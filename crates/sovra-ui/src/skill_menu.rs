@@ -271,7 +271,7 @@ impl Shell {
                     let earlier = self.earlier_for_code_entry();
                     let earlier: Vec<&str> = earlier.iter().map(String::as_str).collect();
                     let project = sovra_core::code::entry::shortcut_project(&request, &earlier);
-                    let chat_pi = self.chat_pi_service();
+                    let chat_pi = self.chat_pi_reference();
                     self.route_project(project, chat_pi, cx);
                 }
             }
