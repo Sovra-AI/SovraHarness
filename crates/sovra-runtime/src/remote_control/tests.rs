@@ -619,7 +619,7 @@ async fn phone_access_cut_off_from_every_relay_is_opened_afresh() {
     let first = endpoints.recv().await.unwrap();
     let generation = actor.state.generation;
     let start = Instant::now();
-    let just_under = FIRST_CUT_OFF_RESTART - Duration::from_secs(1);
+    let just_under = FIRST_CUT_OFF_RESTART.saturating_sub(Duration::from_secs(1));
 
     // Reachable on this network only: nothing to watch, however long it lasts.
     actor.restart_when_cut_off(start).await;
