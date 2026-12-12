@@ -105,9 +105,10 @@ conflict leaves both the newer saved value and the current onscreen draft intact
 the page must explain it and preserve the draft. Writes are private and atomic.
 Unreadable data is kept and reported, never replaced with an empty object.
 
-`callTool` calls only tools declared by the same approved package's WebAssembly
-module. It does not route through a model or expose arbitrary Sovra commands,
-other plugins, an account credential store or filesystem paths. Arguments are a
+`callTool` calls tools declared by the approved package's WebAssembly module or
+explicitly allowed tools of its pinned, approved dependencies using `alias.tool`.
+It does not route through a model or expose arbitrary Sovra commands, unrelated
+plugins, an account credential store or filesystem paths. Arguments are a
 bounded JSON object; the tool is responsible for its domain-specific validation.
 Results are bounded to 64 KB. Any network access uses the existing checked HTTPS
 host broker, with cancellation tied to the workspace. This bridge does not add
