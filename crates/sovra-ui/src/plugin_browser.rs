@@ -40,10 +40,11 @@ const OFFICIAL_ACTION_SLOTS: usize = 8;
 mod board_setup;
 mod cleanup;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum WorkspaceExit {
     Back,
     Reopen,
+    Switch(String),
 }
 
 pub(crate) struct PluginBrowser {
@@ -153,6 +154,20 @@ impl PluginBrowser {
 }
 
 impl Shell {
+    pub(crate) fn development_workspace(
+        &self,
+    ) -> Option<Entity<crate::plugin_workspace::WorkspaceView>> {
+        (self.state.active_tab == sovra_core::NavTab::Plugins
+            && self.plugins.workspace_exit.is_none())
+        .then(|| {
+            self.plugins
+                .workspace
+                .as_ref()
+                .map(|(_, view)| view.clone())
+        })
+        .flatten()
+    }
+
     pub(crate) fn close_plugin_workspace(&mut self) {
         self.plugins.workspace = None;
         self.plugins.workspace_opening = None;
@@ -166,6 +181,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         match event {
+            PluginEvent::Added {
+                id,
+                package,
+                enabled: false,
+                ..
+            } if package.workspace.is_some() => {
+                self.plugins.open_after_approval = Some(id.clone());
+                self.plugins.confirm_code = Some(id.clone());
+                self.plugins.scroll.set_offset(gpui_kit::Point::default());
+            }
             PluginEvent::Added { id, .. } | PluginEvent::Details { id, .. } => {
                 if self.plugins.open_after_approval.as_ref() == Some(id) {
                     self.plugins.confirm_code = Some(id.clone());
@@ -193,6 +218,18 @@ impl Shell {
     }
 
     pub(crate) fn open_plugin_workspace(&mut self, id: String, cx: &mut Context<Self>) {
+        if let Some((current, _)) = &self.plugins.workspace {
+            if *current != id {
+                self.plugins.workspace_exit = Some(WorkspaceExit::Switch(id));
+            }
+            self.select_tab(sovra_core::NavTab::Plugins, cx);
+            cx.notify();
+            return;
+        }
+        self.start_plugin_workspace(id, cx);
+    }
+
+    fn start_plugin_workspace(&mut self, id: String, cx: &mut Context<Self>) {
         self.plugins.workspace = None;
         self.plugins.workspace_exit = None;
         self.plugins.next_workspace_open = self.plugins.next_workspace_open.saturating_add(1);
@@ -334,7 +371,7 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
     if let Some((id, view)) = &shell.plugins.workspace {
         let id = id.clone();
-        if let Some(exit) = shell.plugins.workspace_exit {
+        if let Some(exit) = shell.plugins.workspace_exit.clone() {
             // Give the confirmation the pane while retaining the browser entity
             // and its draft. Its actions must fit even at 200% in a short window.
             return v_flex()
@@ -372,7 +409,8 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         .child(
                             design::button(
                                 "plugin-workspace-confirm-exit",
-                                match exit {
+                                match &exit {
+                                    WorkspaceExit::Switch(_) => "Open other workspace",
                                     WorkspaceExit::Back => "Close workspace",
                                     WorkspaceExit::Reopen => "Reopen workspace",
                                 },
@@ -380,10 +418,13 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                             )
                             .on_click(cx.listener(
                                 move |shell, _, _, cx| {
-                                    match exit {
+                                    match &exit {
+                                        WorkspaceExit::Switch(next) => {
+                                            shell.start_plugin_workspace(next.clone(), cx);
+                                        }
                                         WorkspaceExit::Back => shell.close_plugin_workspace(),
                                         WorkspaceExit::Reopen => {
-                                            shell.open_plugin_workspace(id.clone(), cx);
+                                            shell.start_plugin_workspace(id.clone(), cx);
                                         }
                                     }
                                     cx.notify();
@@ -487,6 +528,12 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                     cx,
                 ))
                 .children(notice(&shell.plugins.state, cx))
+                .children(shell.plugins.open_after_approval.as_ref().and_then(|id| {
+                    shell.plugins.state.library.installed.iter().find(|plugin| &plugin.entry.id == id)
+                }).map(|plugin| {
+                    v_flex().id("plugin-workspace-next-step").test_support().w_full().min_w_0()
+                        .child(plugin_card(0, plugin, shell, cx))
+                }))
                 .child(workspace_examples(shell, cx))
                 .child(official_section(shell, cx))
                 .child(installed_section(shell, cx))
@@ -563,6 +610,7 @@ fn workspace_examples(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElemen
                     if enabled {
                         shell.open_plugin_workspace(example.id().into(), cx);
                     } else {
+                        shell.plugins.scroll.set_offset(gpui_kit::Point::default());
                         shell.plugins.open_after_approval = Some(example.id().into());
                         shell.plugin_command(
                             if exists {
@@ -1194,7 +1242,10 @@ fn installed_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
         .library
         .installed
         .iter()
-        .filter(|plugin| matches(&plugin.entry, &query))
+        .filter(|plugin| {
+            matches(&plugin.entry, &query)
+                && browser.open_after_approval.as_ref() != Some(&plugin.entry.id)
+        })
         .collect();
     let last_page = installed.len().saturating_sub(1) / INSTALLED_PAGE_SIZE;
     let page = browser.installed_page.min(last_page);
@@ -1274,7 +1325,7 @@ fn installed_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                 ),
         );
     }
-    if installed.is_empty() && !voice_matches {
+    if installed.is_empty() && !voice_matches && browser.open_after_approval.is_none() {
         section = section.child(
             div()
                 .id("plugin-no-match")
@@ -1290,6 +1341,7 @@ fn installed_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
         .take(INSTALLED_PAGE_SIZE)
         .enumerate()
     {
+        let index = index + usize::from(browser.open_after_approval.is_some());
         section = section.child(plugin_card(index, plugin, shell, cx));
     }
     if last_page > 0 {
@@ -1540,7 +1592,7 @@ fn plugin_card(
                 })),
         );
     }
-    if plugin.github.is_some() {
+    if plugin.github.is_some() || WorkspaceExample::for_url(&plugin.entry.package_url).is_some() {
         let update_id = id.clone();
         actions = actions.child(
             design::button(("plugin-check-update", index), "Check for update", cx)
@@ -1662,7 +1714,13 @@ fn approval(
     let workspace = package.and_then(|package| package.workspace.as_ref());
     // Read in full by screen readers: the question, what it can reach and its tools.
     let mut spoken = code.map_or_else(
-        || format!("Allow {title} to run its own code? Checking what it can do."),
+        || {
+            if workspace.is_some() {
+                format!("Allow {title} to open its interactive workspace?")
+            } else {
+                format!("Allow {title} to run its own code? Checking what it can do.")
+            }
+        },
         |code| {
             format!(
                 "Allow {title} to run its own code? {} Tools: {}.",
@@ -1675,6 +1733,14 @@ fn approval(
             )
         },
     );
+    if let Some(manifest) = package.and_then(|package| package.dependencies.as_ref()) {
+        for dependency in &manifest.dependencies {
+            spoken.push_str(&format!(
+                " Includes required plugin: {}",
+                dependency.permission_summary()
+            ));
+        }
+    }
     if workspace.is_some() {
         spoken.push_str(" Opens an interactive workspace and saves its own data on this computer.");
     }
@@ -1716,6 +1782,15 @@ fn approval(
         panel = panel.child(tool_row(&workspace.manifest.title, &workspace.manifest.description, cx))
             .child(div().w_full().min_w_0().whitespace_normal().sovra_text(TextRole::Caption, cx)
                 .child("Opens an interactive workspace. It can save its own data on this computer. Internet access is limited to the tools listed above; it cannot read your accounts or other workspaces."));
+    }
+    if let Some(manifest) = package.and_then(|package| package.dependencies.as_ref()) {
+        for dependency in &manifest.dependencies {
+            panel = panel.child(tool_row(
+                "Included automatically",
+                &dependency.permission_summary(),
+                cx,
+            ));
+        }
     }
     let allow_id = id.to_owned();
     let allow_sha256 = package_sha256.to_owned();
@@ -2017,6 +2092,9 @@ fn update_review(
         ("No longer contacts", &changes.code.network_removed),
     ] {
         lines.extend(names.iter().map(|name| format!("{label}: {name}")));
+    }
+    if changes.dependencies_changed {
+        lines.push("Its required plugins have changed. Review the combined permissions before turning it on again.".into());
     }
     let code = &changes.code;
     if code.code_added {

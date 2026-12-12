@@ -171,7 +171,7 @@ are **outcome unknown**, never automatically replayed. After a timeout, reconnec
 or stale revision, inspect again. Read operations may retry. A version mismatch
 offers an update instruction, not silent downgrade.
 
-Enforced protocol limits: 32 KiB request frames, 8 MiB response
+Enforced protocol limits: 256 KiB request frames (UI text retains its 4 KiB limit), 8 MiB response
 frames, 5 MiB PNGs, 1000 observed controls, 4096-byte text, 100 scroll lines,
 16 connections, 8 pending UI calls, 5-second transport deadlines (a reply gets 20 more
 seconds per MiB it carries, so a window snapshot still reaches a phone on a slow relay) and 3-second UI
@@ -389,3 +389,19 @@ external public relays. They exercise relay transport, not mobile operating-syst
 or cellular handover. The reference client API lives in
 [`remote_reference.rs`](../crates/sovra-runtime/src/remote_reference.rs); its stdio
 wrapper is in [`stdio.rs`](../crates/sovra-runtime/src/remote_reference/stdio.rs).
+
+## Paired plugin workspaces
+
+`workspace` shares the connection's `generation`, `session` and monotonic `sequence`
+with `control` and `data`. `request.action` is `open` (`plugin_id`), `inspect`
+(`workspace`), `message` (`workspace`, `revision`, `message`) or `close` (`workspace`).
+Open returns an owned workspace number, verified package, package hash and the host
+bridge. A phone can inspect or message only its own lease. Every message consumes a
+fresh inspection revision and a monotonic browser request ID. Writes never replay
+after an unknown result. Plugin changes and connection revocation cancel the lease.
+
+Workspace messages retain the 64 KiB state limit; the outer frame allows JSON
+escaping. Workspace operations have a 65-second runtime deadline, within the
+67-second worker and 70-second phone reply waits. Other controls keep their short
+request deadlines. Assets remain bounded to 64 files, 512 KiB each and 2 MiB total.
+The final encoded reply is also subject to the 8 MiB transport limit.

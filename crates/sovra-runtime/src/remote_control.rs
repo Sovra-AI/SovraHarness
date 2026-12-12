@@ -137,6 +137,7 @@ pub(crate) struct RemoteData {
     pub(crate) skills: Arc<tokio::sync::RwLock<Arc<SkillCatalog>>>,
     pub(crate) schedules: Option<ScheduleReader>,
     pub(crate) open_chat: OpenChat,
+    pub(crate) workspaces: Option<crate::plugins::workspace::WorkspaceHost>,
 }
 
 impl RemoteData {
@@ -148,6 +149,7 @@ impl RemoteData {
             skills: Arc::new(tokio::sync::RwLock::new(Arc::new(SkillCatalog::default()))),
             schedules: None,
             open_chat: Arc::default(),
+            workspaces: None,
         }
     }
 
@@ -278,6 +280,7 @@ struct Controller {
     phone: DeviceId,
     session: DeviceId,
     guard: SessionGuard,
+    workspace: Option<crate::plugins::workspace::PhoneWorkspace>,
 }
 
 struct Pending {
@@ -759,6 +762,13 @@ impl Actor {
     }
 
     fn clear_controller(&mut self) {
+        if let Some(workspace) = self
+            .controller
+            .as_ref()
+            .and_then(|owner| owner.workspace.as_ref())
+        {
+            workspace.close();
+        }
         self.controller = None;
         self.state.connected_phone = None;
         self.state.session = None;
@@ -888,8 +898,74 @@ impl Actor {
                 self.data(id, peer, &request, reply);
                 return;
             }
+            RemoteOperation::Workspace { .. } => {
+                self.workspace(id, peer, &request, reply);
+                return;
+            }
         };
         let _ = reply.send(response);
+    }
+
+    fn workspace(
+        &mut self,
+        id: u64,
+        peer: DeviceId,
+        envelope: &RemoteRequest,
+        reply: oneshot::Sender<RemoteResponse>,
+    ) {
+        let RemoteOperation::Workspace { generation, .. } = &envelope.operation else {
+            return;
+        };
+        if let Err(error) = self.policy.authorize(envelope.version, peer, &generation.0) {
+            let _ = reply.send(access_failure(error));
+            return;
+        }
+        let Some(owner) = self
+            .controller
+            .as_mut()
+            .filter(|owner| owner.connection == id && owner.phone == peer)
+        else {
+            let _ = reply.send(failure(
+                ErrorCode::StaleSession,
+                "Reconnect before opening a workspace.",
+            ));
+            return;
+        };
+        let request = match owner.guard.admit_workspace(envelope) {
+            Ok(request) => request.clone(),
+            Err(code) => {
+                let _ = reply.send(failure(
+                    code,
+                    "Inspect the workspace before sending another action.",
+                ));
+                return;
+            }
+        };
+        if self.state.invitation.is_some() || self.queries.len() >= MAX_QUERIES {
+            let _ = reply.send(failure(
+                ErrorCode::Busy,
+                "Phone workspaces pause while pairing or while Sovra is busy.",
+            ));
+            return;
+        }
+        let Some(workspace) = owner.workspace.clone() else {
+            let _ = reply.send(failure(
+                ErrorCode::StorageUnavailable,
+                "Plugin workspaces are unavailable in this session.",
+            ));
+            return;
+        };
+        self.queries.spawn(async move {
+            let response = match tokio::time::timeout(Duration::from_secs(65), workspace.call(request)).await {
+                Ok(Ok(value)) => RemoteResponse::Result { value },
+                Ok(Err((code, message))) => failure(code, &message),
+                Err(_) => {
+                    workspace.close();
+                    failure(ErrorCode::OutcomeUnknown, "This workspace action did not finish. Reconnect and reopen before changing anything; your draft is still on the phone.")
+                }
+            };
+            let _ = reply.send(response);
+        });
     }
 
     /// A record read: the same phone, session and sequence checks as a control, then
@@ -975,6 +1051,11 @@ impl Actor {
             phone: peer,
             session,
             guard: SessionGuard::new(generation, session),
+            workspace: self
+                .data
+                .workspaces
+                .as_ref()
+                .map(crate::plugins::workspace::WorkspaceHost::phone),
         });
         self.state.connected_phone = Some(peer);
         self.state.session = Some(session);

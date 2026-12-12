@@ -15,6 +15,7 @@ pub use observation::observation_revision;
 pub use state::{RemoteCommand, RemoteEvent, RemoteFailure, RemoteState};
 mod transport;
 mod wire;
+mod workspace;
 pub use session::{MAX_SESSION_REQUESTS, SessionGuard};
 pub use transport::{
     IncomingRequest, RemoteConnection, RemoteEndpoint, RemoteHandshake, RemoteReply,
@@ -23,6 +24,7 @@ pub use wire::{
     ErrorCode, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, PairingTicket, RemoteOperation,
     RemoteRequest, RemoteResponse, WireError,
 };
+pub use workspace::WorkspaceOperation;
 
 pub const REMOTE_ALPN: &[u8] = b"sovra/remote-control/1";
 pub const PROTOCOL_VERSION: u16 = 1;

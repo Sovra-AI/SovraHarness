@@ -1113,15 +1113,10 @@ impl Shell {
                                 && shell.models.read(cx).development.accepts(&generation)
                         });
                         if allowed && deadline > std::time::Instant::now() {
-                            crate::development_view::execute(
-                                request,
-                                &generation,
-                                gpui_kit::Bounds::new(
-                                    gpui_kit::Point::default(),
-                                    window.viewport_size(),
-                                ),
-                                window,
-                                cx,
+                            let workspace = this.upgrade().and_then(|shell| shell.read(cx).development_workspace());
+                            crate::development_view::execute_with_workspace(
+                                request, &generation, workspace,
+                                gpui_kit::Bounds::new(gpui_kit::Point::default(), window.viewport_size()), window, cx,
                             )
                         } else {
                             Err("Development access was revoked or the request expired.".into())
@@ -1950,6 +1945,12 @@ impl Shell {
         let text = self.composer_input.read(cx).value().to_string();
         match self.skills.resolve(&text) {
             Ok(Some(invocation)) => {
+                if let sovra_core::skills::SkillKind::Workspace { plugin_id } =
+                    &invocation.skill.kind
+                {
+                    self.open_plugin_workspace(plugin_id.clone(), cx);
+                    return;
+                }
                 if let sovra_core::skills::SkillKind::Action(action) = invocation.skill.kind {
                     self.run_skill_action(action, invocation.arguments, window, cx);
                     return;

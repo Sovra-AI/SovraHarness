@@ -193,6 +193,12 @@ sets that flag. Keep test data and credentials outside the checkout. See
 | `cargo nextest run -p <crate>` | Test one crate |
 | `cargo bench -p sovra-core --bench search` | Time the search hot paths; see [Performance](performance.md) |
 
+When the owner approves moving the full gate off a resource-constrained development
+machine, dispatch `ci.yml` with `full_gate=true` on the task branch. Its macOS job runs
+`cargo xtask ci` with the existing `macos-ci` test profile; the companion Linux job
+runs the multicast tests that hosted macOS cannot run. Native Development MCP
+verification still happens on the running app.
+
 For UI behavior changes, inspect and exercise the native app using Development
 MCP as required by [AGENTS.md](../AGENTS.md). Headless tests complement that check.
 A local pass does not prove macOS/Windows/Linux installer behavior; CI and release

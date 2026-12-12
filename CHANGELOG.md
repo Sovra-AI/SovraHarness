@@ -16,6 +16,57 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+### Added
+
+- Install a workspace and its exact-version provider dependencies together, review combined permissions once, and prevent shared dependencies from being removed or silently upgraded.
+- Offer the separate Sovra trading plugin in Plugins, with automatic daily currency data and Yahoo historical imports. The offline chart example now includes a chart-first layout, price marks and a practice account.
+
+### Fixed
+
+- Repair a damaged cached plugin only from freshly verified identical package bytes, without changing its approval or saved data.
+
+- Stage dependency upgrades before update review, commit them together without further downloads, protect other dependents, and keep unrelated damaged plugins from blocking activation.
+
+- Keep popup search controls usable through Development MCP while clipping navigation clicks to their visible pane. Update the template regression for its workspace description.
+
+
+### Added
+
+- Installed plugin workspaces register a directly usable skill on Skills and a stable
+  slash shortcut, keeping chat drafts intact. The plugin template includes a working
+  interactive market example rather than requiring separate setup.
+- Paired native iOS and Android apps can open verified plugin assets locally and use
+  the computer's approved tools and saved data. Phone workspace actions require fresh
+  observations, reject replay and stale saves, and stop when access or plugin approval changes.
+- The offline market example now offers candlesticks, volume, a moving average,
+  timeframe controls, keyboard and touch inspection, a watchlist and saved notes.
+  Its fictional sample prices are clearly labelled.
+
+### Fixed
+
+- Allow an explicitly requested GitHub CI run to execute the complete xtask gate,
+  retaining the separate Linux tests for multicast unavailable on hosted macOS.
+
+- Development and phone UI input stays inside a control's observed parent panes,
+  so enlarged navigation cannot click a different control beneath a clipped button.
+
+
+- Give the revised sample chart and project board new patch versions so earlier
+  installations can receive the WebKit fixes without replacing immutable package versions.
+
+- Newly installed workspaces put approval before the plugin catalogue; cancelling keeps
+  them off. Development inspection keeps the native window drawing and remains usable
+  while a workspace opens. Example controls retain usable heights in WebKit, and
+  browser storage stays behind the shared workspace save mechanism on every host.
+
+- Keep the plugin starter’s interactive example synchronized with the tested bundled workspace.
+
+- Development workspace controls receive the root window’s GPUI bounds for visible-target checks.
+
+- Workspace session allocation uses the current atomic API on the pinned Rust toolchain.
+
+- Opening another workspace asks before discarding the current workspace's unsaved draft.
+
 - A recent unpaired Pi mentioned in chat no longer gets confused with a different paired Pi.
 
 - **Code: Sovra installs a missing helper itself.** Typing `/coding-helper OpenCode`

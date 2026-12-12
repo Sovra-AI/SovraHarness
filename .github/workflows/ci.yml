@@ -23,6 +23,10 @@ on:
   merge_group:
   workflow_dispatch:
     inputs:
+      full_gate:
+        description: Run cargo xtask ci on macOS, with nearby tests on Linux
+        type: boolean
+        default: false
       revision:
         description: Optional release tag or commit to validate
         type: string
@@ -134,6 +138,10 @@ jobs:
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-nextest@0.9.149
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        if: inputs.full_gate == true
+        with:
+          tool: cargo-deny@0.20.2,cargo-shear@1.14.0
       # The search-helper model is not in the repository. With it, sovra-embed's
       # tests compare the model with its reference; without it they are not
       # compiled and everything else still runs, so a download that fails is
@@ -144,6 +152,12 @@ jobs:
       # Same-room code tests run in the nearby job: macOS 15 blocks the runner's
       # local-network multicast (.config/nextest.toml says why).
       - run: cargo nextest run --workspace --locked --no-tests pass --profile macos-ci
+        if: inputs.full_gate != true
+      - name: Full xtask gate
+        if: inputs.full_gate == true
+        env:
+          NEXTEST_PROFILE: macos-ci
+        run: cargo xtask ci
 
   nearby:
     name: Nearby (Linux)

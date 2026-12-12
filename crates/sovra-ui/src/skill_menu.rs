@@ -110,6 +110,10 @@ impl Shell {
         let Some(skill) = self.skills.find(name).filter(|skill| skill.enabled) else {
             return;
         };
+        if let SkillKind::Workspace { plugin_id } = &skill.kind {
+            self.open_plugin_workspace(plugin_id.clone(), cx);
+            return;
+        }
         if skill.kind == SkillKind::Procedure {
             self.state.set_room(sovra_core::teams::TeamRoom::ordinary());
         }
@@ -789,6 +793,40 @@ mod tests {
                 Command::RunPrompt { .. } | Command::RunWithFiles { .. }
             ))
         );
+    }
+
+    #[gpui_kit::test]
+    fn workspace_skill_opens_directly_and_keeps_the_composer_draft(cx: &mut TestAppContext) {
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (entry, bytes) = sovra_core::plugins::WorkspaceExample::StockChart
+            .package()
+            .unwrap();
+        let skills = entry.verify_package(&bytes).unwrap().skills(true);
+        let name = skills[0].name.clone();
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.skills = sovra_core::skills::SkillCatalog::new(skills).unwrap();
+                shell
+                    .composer_input
+                    .update(cx, |input, cx| input.set_value("Keep my draft", window, cx));
+                shell.stage_skill(&name, "", window, cx);
+            });
+            assert_eq!(
+                shell.read(cx).composer_input.read(cx).value().as_ref(),
+                "Keep my draft"
+            );
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Plugins);
+        })
+        .unwrap();
+        let sent = sent(&commands);
+        assert!(sent.iter().any(|command| matches!(command,
+            Command::Plugins(sovra_core::plugins::PluginCommand::Workspace(sovra_core::plugins::WorkspaceCommand::Open { plugin_id, .. })) if plugin_id == &entry.id)));
+        assert!(!sent.iter().any(|command| matches!(
+            command,
+            Command::RunPrompt { .. } | Command::RunWithFiles { .. }
+        )));
     }
 
     #[gpui_kit::test]
