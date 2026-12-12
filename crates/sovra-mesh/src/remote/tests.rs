@@ -18,7 +18,7 @@ async fn remote_protocol_crosses_a_public_relay_with_direct_networking_disabled(
             .unwrap();
         desktop.any_online().await;
         phone.online().await;
-        assert_eq!(phone.bound_sockets(), [] as [std::net::SocketAddr; 0]);
+        assert_eq!(phone.bound_sockets(), [] as [SocketAddr; 0]);
         // What an older phone build does: dial only the relay named in the pairing code,
         // which is the first one this computer is connected to.
         let (server, raw) = tokio::join!(
@@ -323,6 +323,39 @@ async fn authenticated_phone_identity_and_multiple_bounded_exchanges() {
     phone.close().await;
 }
 
+/// A phone without a relay only knows `ip:port`, so access that restarts after
+/// sleep must come back where it was.
+#[tokio::test]
+async fn a_reopened_endpoint_keeps_its_port() {
+    // Outside the usual ephemeral range so another concurrently running test does
+    // not immediately claim the port after the first endpoint closes.
+    let port = (20_000_u16..=30_000)
+        .find(|port| std::net::UdpSocket::bind(("0.0.0.0", *port)).is_ok())
+        .expect("an available test port below the ephemeral range");
+    let first = RemoteMesh::bind_on([39; 32], Reach::LocalOnly, Some(port))
+        .await
+        .unwrap();
+    assert_eq!(first.port(), Some(port));
+    first.close().await;
+    drop(first);
+    let again = RemoteMesh::bind_on([39; 32], Reach::LocalOnly, Some(port))
+        .await
+        .unwrap();
+    assert_eq!(again.port(), Some(port));
+    again.close().await;
+}
+
+#[tokio::test]
+async fn a_port_taken_meanwhile_does_not_stop_phone_access() {
+    let other = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    let port = other.local_addr().unwrap().port();
+    let mesh = RemoteMesh::bind_on([40; 32], Reach::LocalOnly, Some(port))
+        .await
+        .unwrap();
+    assert!(mesh.port().is_some_and(|bound| bound != port));
+    mesh.close().await;
+}
+
 #[tokio::test]
 async fn wrong_protocol_never_becomes_a_remote_connection() {
     let desktop = RemoteMesh::bind([33; 32], Reach::LocalOnly).await.unwrap();
@@ -410,7 +443,7 @@ async fn starting_with_no_relay_in_reach_stays_inside_its_allowance() {
         .collect();
     let allowance = Duration::from_millis(1500);
     let started = std::time::Instant::now();
-    let mesh = RemoteMesh::on_relays_within([71; 32], relays, allowance)
+    let mesh = RemoteMesh::on_relays_within([71; 32], relays, allowance, None)
         .await
         .unwrap();
     // Opening the endpoints comes out of the allowance; it is not added on top.

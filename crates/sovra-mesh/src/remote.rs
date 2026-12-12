@@ -8,7 +8,11 @@
 //! all of them at once, and a phone, which dials through every relay, gets in by whichever
 //! one its network allows. Nothing extra is hosted; iroh then punches a direct path as usual.
 
-use std::{str::FromStr as _, sync::Arc};
+use std::{
+    net::{Ipv4Addr, SocketAddr},
+    str::FromStr as _,
+    sync::Arc,
+};
 
 use iroh::{
     Endpoint, EndpointAddr, RelayMap, RelayMode, RelayUrl, SecretKey, TransportAddr, Watcher as _,
@@ -59,9 +63,35 @@ pub struct RemoteMesh {
 
 impl RemoteMesh {
     pub async fn bind(secret: [u8; 32], reach: Reach) -> Result<Self, MeshError> {
+        Self::bind_on(secret, reach, None).await
+    }
+
+    /// Like `bind`, on the UDP port an earlier endpoint had (see `port`). A phone with
+    /// no relay or address lookup knows only `ip:port`, so reopening on another port
+    /// would lose it. Takes any free port if that one has been taken meanwhile.
+    pub async fn bind_on(
+        secret: [u8; 32],
+        reach: Reach,
+        port: Option<u16>,
+    ) -> Result<Self, MeshError> {
+        if port.is_some() {
+            match Self::bind_exactly(secret, reach, port).await {
+                Ok(mesh) => return Ok(mesh),
+                Err(error) => tracing::warn!(%error, "earlier phone port unavailable"),
+            }
+        }
+        Self::bind_exactly(secret, reach, None).await
+    }
+
+    async fn bind_exactly(
+        secret: [u8; 32],
+        reach: Reach,
+        port: Option<u16>,
+    ) -> Result<Self, MeshError> {
         match reach {
             Reach::LocalOnly => {
-                let endpoint = Self::open(secret, Endpoint::builder(presets::Minimal)).await?;
+                let builder = Endpoint::builder(presets::Minimal);
+                let endpoint = Self::open(secret, on_port(builder, port)?).await?;
                 Ok(Self {
                     endpoints: vec![endpoint],
                     relays: Vec::new(),
@@ -70,7 +100,7 @@ impl RemoteMesh {
             // Relay-only reach is a Groups diagnostic; phone control already prefers relays.
             Reach::Internet | Reach::RelayOnly => {
                 let relays = iroh::defaults::prod::default_relay_map().urls::<Vec<RelayUrl>>();
-                Self::on_relays_within(secret, relays, RELAY_WAIT).await
+                Self::on_relays_within(secret, relays, RELAY_WAIT, port).await
             }
         }
     }
@@ -82,9 +112,10 @@ impl RemoteMesh {
         secret: [u8; 32],
         relays: Vec<RelayUrl>,
         allowance: std::time::Duration,
+        port: Option<u16>,
     ) -> Result<Self, MeshError> {
         let started = std::time::Instant::now();
-        let mesh = Self::on_relays(secret, relays).await?;
+        let mesh = Self::on_relays(secret, relays, port).await?;
         let left = allowance.saturating_sub(started.elapsed());
         let _ = n0_future::time::timeout(left, mesh.any_online()).await;
         Ok(mesh)
@@ -97,6 +128,15 @@ impl RemoteMesh {
         secret: [u8; 32],
         relays: &[impl AsRef<str>],
     ) -> Result<Self, MeshError> {
+        Self::bind_pinned_on(secret, relays, None).await
+    }
+
+    /// Like `bind_pinned`, preferring an earlier endpoint's port as `bind_on` does.
+    pub async fn bind_pinned_on(
+        secret: [u8; 32],
+        relays: &[impl AsRef<str>],
+        port: Option<u16>,
+    ) -> Result<Self, MeshError> {
         let relays = relays
             .iter()
             .map(|relay| RelayUrl::from_str(relay.as_ref()))
@@ -105,13 +145,32 @@ impl RemoteMesh {
         if relays.is_empty() {
             return Err(MeshError::Bind("no relay to pin phone control to".into()));
         }
-        Self::on_relays(secret, relays).await
+        if port.is_some() {
+            match Self::on_relays(secret, relays.clone(), port).await {
+                Ok(mesh) => return Ok(mesh),
+                Err(error) => tracing::warn!(%error, "earlier phone port unavailable"),
+            }
+        }
+        Self::on_relays(secret, relays, None).await
+    }
+
+    /// The IPv4 UDP port phones dial directly.
+    pub fn port(&self) -> Option<u16> {
+        self.primary()
+            .bound_sockets()
+            .into_iter()
+            .find(SocketAddr::is_ipv4)
+            .map(|address| address.port())
     }
 
     /// One endpoint per relay. Each has exactly one relay in its map, so no two endpoints
     /// share one: a relay keeps a single connection per key and would make two of them take
     /// turns replacing each other.
-    async fn on_relays(secret: [u8; 32], relays: Vec<RelayUrl>) -> Result<Self, MeshError> {
+    async fn on_relays(
+        secret: [u8; 32],
+        relays: Vec<RelayUrl>,
+        port: Option<u16>,
+    ) -> Result<Self, MeshError> {
         // All at once: each start-up (socket, port mapping, network check) takes a moment,
         // and one after another they add up on a busy computer.
         let opened = n0_future::join_all(relays.iter().enumerate().map(|(index, relay)| {
@@ -132,7 +191,9 @@ impl RemoteMesh {
                     .address_lookup(PkarrResolver::n0_dns())
                     .address_lookup(DnsAddressLookup::n0_dns());
             }
-            Self::open(secret, builder)
+            // The first endpoint supplies the direct addresses, so it keeps the port.
+            let builder = on_port(builder, port.filter(|_| index == 0));
+            async move { Self::open(secret, builder?).await }
         }))
         .await;
         let mut endpoints = Vec::with_capacity(opened.len());
@@ -210,6 +271,16 @@ impl RemoteMesh {
             }
         }
         Ok(EndpointAddr::from_parts(target.id, addrs))
+    }
+}
+
+/// Asks for a particular IPv4 port; without one the system picks.
+fn on_port(builder: endpoint::Builder, port: Option<u16>) -> Result<endpoint::Builder, MeshError> {
+    match port {
+        Some(port) => builder
+            .bind_addr(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)))
+            .map_err(|error| MeshError::Bind(error.to_string())),
+        None => Ok(builder),
     }
 }
 

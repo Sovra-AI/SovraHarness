@@ -11,6 +11,7 @@ mod google_client;
 use std::io::Write as _;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
 
 use anyhow::Context as _;
 use sovra_core::{AgentConfig, MemoryStore};
@@ -610,9 +611,13 @@ fn remote_transport(key: DeviceKeySource) -> sovra_runtime::RemoteEndpointFactor
                 .collect()
         })
         .unwrap_or_default();
+    // The port phones last reached, asked for again when access restarts (after
+    // sleep, say). Zero until the first start.
+    let port = Arc::new(AtomicU16::new(0));
     Arc::new(move || {
         let relays = relays.clone();
         let key = key.clone();
+        let port = port.clone();
         Box::pin(async move {
             let Some(secret) = key() else {
                 return Err(
@@ -620,15 +625,17 @@ fn remote_transport(key: DeviceKeySource) -> sovra_runtime::RemoteEndpointFactor
                         .to_owned(),
                 );
             };
+            let wanted = Some(port.load(Ordering::Relaxed)).filter(|port| *port != 0);
             let endpoint = if local {
-                sovra_mesh::RemoteMesh::bind(secret, sovra_mesh::Reach::LocalOnly).await
+                sovra_mesh::RemoteMesh::bind_on(secret, sovra_mesh::Reach::LocalOnly, wanted).await
             } else if !relays.is_empty() {
-                sovra_mesh::RemoteMesh::bind_pinned(secret, &relays).await
+                sovra_mesh::RemoteMesh::bind_pinned_on(secret, &relays, wanted).await
             } else {
-                sovra_mesh::RemoteMesh::bind(secret, sovra_mesh::Reach::Internet).await
+                sovra_mesh::RemoteMesh::bind_on(secret, sovra_mesh::Reach::Internet, wanted).await
             };
             endpoint
                 .map(|endpoint| {
+                    port.store(endpoint.port().unwrap_or(0), Ordering::Relaxed);
                     Arc::new(endpoint) as Arc<dyn sovra_core::remote_control::RemoteEndpoint>
                 })
                 .map_err(|error| error.to_string())
