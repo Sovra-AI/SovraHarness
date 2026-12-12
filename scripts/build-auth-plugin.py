@@ -16,8 +16,8 @@ import tarfile
 import tempfile
 import urllib.request
 
-COMMIT = "5c9b9e3ceb284c724f11cd755928a4368fde558d"
-DIGEST = "05af1d056fc4343846269fed27fe0b0dbc1670838ed5297d424f28e00e20b146"
+COMMIT = "7ac8c3de55013f0b2b30257cb7a48dd03e159e01"
+DIGEST = "33e8209a1e25245dc7d4452a3815779d79bee40cfb211cd99ed12b3a7bc6292a"
 ARCHIVE_ROOT = "sovra-auth-plugin-" + COMMIT
 SOURCE = "https://codeload.github.com/Sovra-AI/sovra-auth-plugin/tar.gz/" + COMMIT
 MARKER = ".sovra-auth-build.json"

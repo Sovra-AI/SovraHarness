@@ -243,6 +243,10 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
   an optional enterprise server in Settings. A future plugin can prepare counters;
   you review them before sending. No central server or automatic tracking is bundled.
 
+Advanced sign-in is in development. It connects existing services through the
+[authentication plugin](https://github.com/Sovra-AI/sovra-auth-plugin).
+See [verification status](docs/advanced-sign-in.md).
+
 </details>
 
 ## Help and contributing
@@ -261,25 +265,3 @@ It applies only to source on `main`. Files with `.ee.` in the name, or `.ee` in 
   <img src="crates/sovra-ui/assets/branding/sovra-logo.svg" alt="Sovra logo" width="56"><br>
   <sub>Your AI. Your computer. Your rules.</sub>
 </p>
-
-
-### Advanced sign-in development
-
-This branch adds an **Advanced sign-in** entry before login and **Skills → Connect
-my account** (`/sign-in`). It uses the separately maintained
-[Sovra authentication plugin](https://github.com/Sovra-AI/sovra-auth-plugin).
-The native integration is in development: bundled runtime delivery, direct project
-login adapters, session restoration and complete verification are not finished.
-See [implementation status](docs/advanced-sign-in.md) before testing this branch.
-
-Advanced sign-in development now includes saved public connection details and
-explicit provider verification when reusing a sign-in. See
-[the remaining delivery and verification work](docs/advanced-sign-in.md).
-
-The advanced sign-in branch also includes direct Supabase project and Firebase /
-Identity Platform account forms, including authenticator-code verification. These
-new native paths still require compiled and live-app verification before release.
-
-Project sign-in includes a password-reset email action and confirmed removal of
-saved credentials. These controls remain on the advanced sign-in form so recovery
-does not require a working session. Native verification remains in progress.

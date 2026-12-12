@@ -13,6 +13,13 @@ use gpui_kit::{
 use sovra_core::advanced_signin::{MicrosoftCloud, SignInProgress, SignInProvider, SignInSetup};
 use sovra_core::{AuthCommand, AuthEvent, Command};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SignInStage {
+    Idle,
+    Working,
+    Verification,
+}
+
 pub(crate) struct AdvancedSignIn {
     provider: SignInProvider,
     profile_name: String,
@@ -25,10 +32,9 @@ pub(crate) struct AdvancedSignIn {
     email: Entity<InputState>,
     password: Entity<InputState>,
     code: Entity<InputState>,
-    awaiting_code: bool,
+    stage: SignInStage,
     confirm_forget: Option<SignInSetup>,
     wipe_credentials: bool,
-    busy: bool,
     message: String,
 }
 
@@ -46,10 +52,9 @@ impl AdvancedSignIn {
             email: cx.new(|cx| InputState::new(window, cx).placeholder("you@example.com")),
             password: cx.new(|cx| InputState::new(window, cx).placeholder("Your project account password").masked(true)),
             code: cx.new(|cx| InputState::new(window, cx).placeholder("Six-digit verification code").masked(true)),
-            awaiting_code: false,
+            stage: SignInStage::Idle,
             confirm_forget: None,
             wipe_credentials: false,
-            busy: false,
             message: "Choose where your account is managed. Your password stays on that service's sign-in page.".into(),
         }
     }
@@ -66,7 +71,6 @@ impl AdvancedSignIn {
                 | AuthEvent::SignedIn { .. }
                 | AuthEvent::AdvancedSignedOut { .. }
         ) {
-            self.awaiting_code = false;
             self.wipe_credentials = true;
         }
         match event {
@@ -76,27 +80,30 @@ impl AdvancedSignIn {
             }
             AuthEvent::AdvancedSignedOut { message }
             | AuthEvent::AdvancedRecoverySent { message } => {
-                self.busy = false;
+                self.stage = SignInStage::Idle;
                 self.message.clone_from(message);
             }
             AuthEvent::AdvancedSignInProgress(progress) => {
-                self.busy = true;
-                self.awaiting_code = matches!(progress, SignInProgress::VerificationRequired);
+                self.stage = if matches!(progress, SignInProgress::VerificationRequired) {
+                    SignInStage::Verification
+                } else {
+                    SignInStage::Working
+                };
                 self.message = match progress {
                     SignInProgress::Checking => "Checking your connection…",
                     SignInProgress::VerificationRequired => "Enter the six-digit code from your authenticator app to finish signing in.",
                     SignInProgress::Browser { .. } => "Finish signing in in your browser. This screen will update when your account is verified.",
                 }.into();
             }
-            AuthEvent::Failed { message, .. } if self.busy => {
-                self.busy = false;
+            AuthEvent::Failed { message, .. } if self.stage != SignInStage::Idle => {
+                self.stage = SignInStage::Idle;
                 self.message.clone_from(message);
             }
             AuthEvent::SignedOut => {
-                self.busy = false;
+                self.stage = SignInStage::Idle;
                 self.message = "Sign-in stopped. Your connection details are still here.".into();
             }
-            AuthEvent::SignedIn { .. } => self.busy = false,
+            AuthEvent::SignedIn { .. } => self.stage = SignInStage::Idle,
             AuthEvent::AdvancedSetup(_)
             | AuthEvent::Server(_)
             | AuthEvent::LocalProfiles(_)
@@ -156,7 +163,7 @@ impl AdvancedSignIn {
     }
 
     fn forget(&mut self, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.stage != SignInStage::Idle {
             return;
         }
         let setup = self.connection_setup(cx);
@@ -179,14 +186,14 @@ impl AdvancedSignIn {
             self.message = "The saved sign-in could not be removed. Try again.".into();
         } else {
             self.confirm_forget = None;
-            self.busy = true;
+            self.stage = SignInStage::Working;
             self.message = "Removing this connection's saved sign-in…".into();
         }
         cx.notify();
     }
 
     fn recover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.stage != SignInStage::Idle {
             return;
         }
         let setup = self.connection_setup(cx);
@@ -205,14 +212,14 @@ impl AdvancedSignIn {
         } else {
             self.password
                 .update(cx, |input, cx| input.set_value("", window, cx));
-            self.busy = true;
+            self.stage = SignInStage::Working;
             self.message = "Requesting a password reset email from your service…".into();
         }
         cx.notify();
     }
 
     fn submit(&mut self, restore: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.stage != SignInStage::Idle {
             return;
         }
         let setup = self.connection_setup(cx);
@@ -238,7 +245,7 @@ impl AdvancedSignIn {
         {
             self.message = "Sovra could not start sign-in. Please restart and try again.".into();
         } else {
-            self.busy = true;
+            self.stage = SignInStage::Working;
             self.password
                 .update(cx, |input, cx| input.set_value("", window, cx));
             self.message = "Checking your connection…".into();
@@ -260,7 +267,7 @@ impl AdvancedSignIn {
         } else {
             self.code
                 .update(cx, |input, cx| input.set_value("", window, cx));
-            self.awaiting_code = false;
+            self.stage = SignInStage::Working;
             self.message = "Checking your verification code…".into();
         }
         cx.notify();
@@ -305,7 +312,7 @@ impl Render for AdvancedSignIn {
             choices = choices.child(
                 design::button(id, provider.label(), cx)
                     .selected(self.provider == provider)
-                    .disabled(self.busy)
+                    .disabled(self.stage != SignInStage::Idle)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.provider = provider;
                         this.update_hints(window, cx);
@@ -348,7 +355,7 @@ impl Render for AdvancedSignIn {
                 Input::new(&self.address)
                     .id("advanced-address")
                     .aria_label(label)
-                    .disabled(self.busy)
+                    .disabled(self.stage != SignInStage::Idle)
                     .w_full(),
             );
         }
@@ -364,7 +371,7 @@ impl Render for AdvancedSignIn {
             Input::new(&self.client)
                 .id("advanced-client-id")
                 .aria_label(client_label)
-                .disabled(self.busy)
+                .disabled(self.stage != SignInStage::Idle)
                 .w_full(),
         );
         if matches!(
@@ -380,7 +387,7 @@ impl Render for AdvancedSignIn {
                 Input::new(&self.tenant)
                     .id("advanced-tenant-id")
                     .aria_label(tenant_label)
-                    .disabled(self.busy)
+                    .disabled(self.stage != SignInStage::Idle)
                     .w_full(),
             );
             let mut clouds = h_flex().flex_wrap().gap(t.space.small);
@@ -388,7 +395,7 @@ impl Render for AdvancedSignIn {
                 clouds = clouds.child(
                     design::button(("advanced-cloud", index), cloud.label(), cx)
                         .selected(self.cloud == cloud)
-                        .disabled(self.busy)
+                        .disabled(self.stage != SignInStage::Idle)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.cloud = cloud;
                             cx.notify();
@@ -401,9 +408,9 @@ impl Render for AdvancedSignIn {
         }
         if self.provider.is_project() {
             form = form.child(design::paragraph("Account email"))
-                .child(Input::new(&self.email).id("advanced-email").aria_label("Project account email").disabled(self.busy).w_full())
+                .child(Input::new(&self.email).id("advanced-email").aria_label("Project account email").disabled(self.stage != SignInStage::Idle).w_full())
                 .child(design::paragraph("Account password"))
-                .child(Input::new(&self.password).id("advanced-password").aria_label("Project account password").mask_toggle().disabled(self.busy).w_full())
+                .child(Input::new(&self.password).id("advanced-password").aria_label("Project account password").mask_toggle().disabled(self.stage != SignInStage::Idle).w_full())
                 .child(design::paragraph("Your password is sent only to this project's sign-in service. Use an existing account. Administrator keys and service-account files do not belong here."));
         } else {
             form = form.child(design::paragraph("Use a public desktop app registration. Your password stays on that service's sign-in page."));
@@ -416,11 +423,11 @@ impl Render for AdvancedSignIn {
         if self.provider.is_project() {
             form = form.child(
                 design::button("advanced-recover", "Send password reset email", cx)
-                    .disabled(self.busy)
+                    .disabled(self.stage != SignInStage::Idle)
                     .on_click(cx.listener(|this, _, window, cx| this.recover(window, cx))),
             );
         }
-        if self.awaiting_code {
+        if self.stage == SignInStage::Verification {
             form = form
                 .child(design::paragraph("Verification code"))
                 .child(
@@ -436,31 +443,31 @@ impl Render for AdvancedSignIn {
         }
         form = form.child(
             design::primary_button("advanced-connect", "Connect and sign in", cx)
-                .disabled(self.busy)
+                .disabled(self.stage != SignInStage::Idle)
                 .on_click(cx.listener(|this, _, window, cx| this.submit(false, window, cx))),
         );
         form = form.child(
             design::button("advanced-use-saved", "Use saved sign-in", cx)
-                .disabled(self.busy)
+                .disabled(self.stage != SignInStage::Idle)
                 .on_click(cx.listener(|this, _, window, cx| this.submit(true, window, cx))),
         );
         if self.confirm_forget.is_some() {
             form = form.child(design::paragraph("Remove this connection's saved sign-in from this computer? You will need to sign in again. Your files are kept."))
-                .child(design::button("advanced-forget-confirm", "Remove sign-in", cx).disabled(self.busy)
+                .child(design::button("advanced-forget-confirm", "Remove sign-in", cx).disabled(self.stage != SignInStage::Idle)
                     .on_click(cx.listener(|this, _, _, cx| this.forget(cx))))
-                .child(design::button("advanced-forget-cancel", "Keep sign-in", cx).disabled(self.busy)
+                .child(design::button("advanced-forget-cancel", "Keep sign-in", cx).disabled(self.stage != SignInStage::Idle)
                     .on_click(cx.listener(|this, _, _, cx| { this.confirm_forget = None; cx.notify(); })));
         } else {
             form = form.child(
                 design::button("advanced-forget", "Remove saved sign-in…", cx)
-                    .disabled(self.busy)
+                    .disabled(self.stage != SignInStage::Idle)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.confirm_forget = Some(this.connection_setup(cx));
                         cx.notify();
                     })),
             );
         }
-        if self.busy {
+        if self.stage != SignInStage::Idle {
             form = form.child(
                 design::button("advanced-cancel", "Cancel sign-in", cx).on_click(cx.listener(
                     |_, _, _, cx| {

@@ -27,8 +27,9 @@ Its current integration branch is `feat/advanced-sign-in` (protocol version 1).
   into `xtask dev`, `xtask dist` and the release packaging workflow, but those
   installed journeys have not passed yet.
 - Verify project-user adapters and native TOTP completion with real configured
-  test projects. Phone MFA, CAPTCHA, passkeys and account recovery still need
-  provider-specific flows; unsupported verification must fail without a session.
+  test projects. Phone MFA, CAPTCHA and passkeys still need provider-specific flows;
+  unsupported verification must fail without a session. Password reset email
+  requests use the provider's configured recovery page, which needs live testing.
 - Complete lifecycle regressions for coordinated logout, saved public setup and
   verified session restoration. The source paths now exist; persisted public
   identity alone never restores access. Removing cached credentials after an app
@@ -44,9 +45,10 @@ The shared Mac initially had only 3.2 GiB free. After space recovered, queued
 passed. The native headless journey test is queued behind other agents' jobs.
 The full gate and live Development MCP journey have not passed yet.
 
-Plugin commit `5c9b9e3` adds provider-managed recovery and safe error guidance;
-its local suite passes 119 tests. The preceding `9861900` commit passed runtime
-and frozen-companion CI on macOS, Windows and Linux. The newer commit is running
+Plugin commit `7ac8c3d` prevents cancelled attempts from deleting a newer saved
+sign-in; its local suite passes 121 tests. The preceding `5c9b9e3` commit adds
+provider-managed recovery and safe error guidance and passed runtime and
+frozen-companion CI on macOS, Windows and Linux. The newer commit is running
 its independent CI.
 These checks do not establish a working installed native sign-in journey.
 

@@ -536,13 +536,8 @@ impl AuthState {
     pub fn apply(&mut self, event: &AuthEvent) {
         match event {
             AuthEvent::AdvancedSetup(_) => {}
-            AuthEvent::AdvancedRecoverySent { message } => {
-                self.phase = AuthPhase::SignedOut;
-                self.error = None;
-                self.advanced_progress = None;
-                self.notice = Some(message.clone());
-            }
-            AuthEvent::AdvancedSignedOut { message } => {
+            AuthEvent::AdvancedRecoverySent { message }
+            | AuthEvent::AdvancedSignedOut { message } => {
                 self.phase = AuthPhase::SignedOut;
                 self.error = None;
                 self.advanced_progress = None;

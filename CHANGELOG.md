@@ -16,6 +16,11 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- Represent advanced sign-in progress with one form stage so working and MFA
+  controls cannot enter conflicting states; keep the README status concise.
+  Pin the authentication companion fix that preserves a newer saved sign-in
+  when an older attempt is cancelled.
+
 - Add project password-reset email requests and confirmed removal of a saved
   sign-in before login. Bind removal confirmation to the reviewed connection,
   and keep recovery separate from authentication.
