@@ -16,9 +16,21 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 531.0,
+        "x": 501.0,
         "y": 0.0,
         "width": 169.0,
+        "height": 33.0
+      }
+    },
+    {
+      "target": "35bbf3fe1309404d",
+      "label": "Notifications",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 670.0,
+        "y": 0.0,
+        "width": 22.0,
         "height": 33.0
       }
     },
@@ -785,7 +797,7 @@
       }
     }
   ],
-  "total": 68,
+  "total": 69,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",

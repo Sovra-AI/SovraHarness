@@ -81,6 +81,24 @@ flowchart LR
 - **A copy that cannot update itself** (built from source, never installed) says
   so in Settings and in the list, and never contacts the feed.
 
+### How it is tested
+
+| What | Where |
+| --- | --- |
+| Inbox rules: one item per key, repeats counted, dismissals remembered, limits, ages | `sovra-core/src/notifications/tests.rs` |
+| When to check: 6 h + spread, retries, clock set back, startup grace; only newer `X.Y.Z` | `sovra-core/src/updates.rs` |
+| Updater worker: check → download → ready → install, earlier download adopted, failures in plain words, a dead button never left | `sovra-runtime/src/updates/tests.rs` |
+| Inbox saved privately, read back after a restart, one alert per news | `sovra-runtime/src/notifications.rs` |
+| **Velopack itself** against a throwaway install and a local feed of real packages: finds the new version, downloads and checks the hash, offers it again after a restart, hands it to the updater (`apply --waitPid <Sovra> --root <install>`, restart on), refuses a tampered package | `sovra-app/src/updater/tests.rs` |
+| **The whole path without the window**: the runtime with that updater turns a published version into one "Sovra X is ready" item with **Restart to update** and one alert; one Install command hands over and tells the window to close; the data folder is outside what the updater replaces and untouched | same file |
+| Data lives in the per-user data folder, never inside the app folder an update replaces | `sovra-app/src/main.rs` |
+| Bell, count, pill and list fit at 640×420, 2560×1440 and 200% in both themes; one click on **Update** sends Install; closing asks the runtime to save and stop first | `sovra-ui/tests/styling/notifications.rs` |
+| Phones: the `notifications` reply matches the published fixture | `sovra-core/src/remote_control/data.rs` |
+
+Velopack's own updater program (which swaps the app folder after Sovra quits and
+opens it again) is not run by these tests; it is Velopack's code, exercised by
+installing a package. Try that once per release with `SOVRA_UPDATE_FEED` below.
+
 ### Trying an update before publishing
 
 `SOVRA_UPDATE_FEED` points an installed copy at another feed: a folder of
