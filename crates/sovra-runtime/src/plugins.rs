@@ -207,7 +207,7 @@ struct Download {
     /// The update lets code run for the first time or reach somewhere new, so it
     /// is installed switched off and the person turns it on again themselves.
     requires_approval: bool,
-    required: Vec<Download>,
+    required: Vec<Self>,
 }
 
 /// Turns a one-click official install into the command that carries it out: adding

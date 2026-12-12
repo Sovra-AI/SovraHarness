@@ -7,11 +7,16 @@ fn fixture(routes: &mut BTreeMap<String, Vec<u8>>, dependency_commit: &str) {
     code_commit(routes, FIRST, &[]);
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/plugin-workspaces/project-board");
-    let manifest = std::fs::read(root.join("sovra-workspace.json")).unwrap();
-    let parsed = sovra_core::plugins::WorkspaceManifest::parse(&manifest).unwrap();
+    let manifest = std::fs::read(root.join("sovra-workspace.json"))
+        .expect("valid workspace dependency fixture");
+    let parsed = sovra_core::plugins::WorkspaceManifest::parse(&manifest)
+        .expect("valid workspace dependency fixture");
     let mut files = BTreeMap::from([("sovra-workspace.json".to_owned(), manifest)]);
     for path in parsed.assets.keys() {
-        files.insert(path.clone(), std::fs::read(root.join(path)).unwrap());
+        files.insert(
+            path.clone(),
+            std::fs::read(root.join(path)).expect("valid workspace dependency fixture"),
+        );
     }
     files.insert(
         "sovra-dependencies.json".into(),
@@ -22,7 +27,7 @@ fn fixture(routes: &mut BTreeMap<String, Vec<u8>>, dependency_commit: &str) {
                 "tools": ["days_between", "weekday", "add_days"]
             }]
         }))
-        .unwrap(),
+        .expect("valid workspace dependency fixture"),
     );
     routes.insert(
         "/api/repos/owner/chart".into(),
@@ -32,7 +37,7 @@ fn fixture(routes: &mut BTreeMap<String, Vec<u8>>, dependency_commit: &str) {
         "/api/repos/owner/chart/commits/main".into(),
         SECOND.as_bytes().to_vec(),
     );
-    routes.insert(format!("/api/repos/owner/chart/git/trees/{SECOND}?recursive=1"), serde_json::to_vec(&serde_json::json!({"tree": files.iter().map(|(path, bytes)| serde_json::json!({"path": path, "type": "blob", "size": bytes.len()})).collect::<Vec<_>>()})).unwrap());
+    routes.insert(format!("/api/repos/owner/chart/git/trees/{SECOND}?recursive=1"), serde_json::to_vec(&serde_json::json!({"tree": files.iter().map(|(path, bytes)| serde_json::json!({"path": path, "type": "blob", "size": bytes.len()})).collect::<Vec<_>>()})).expect("valid workspace dependency fixture"));
     for (path, bytes) in files {
         routes.insert(format!("/raw/owner/chart/{SECOND}/{path}"), bytes);
     }
@@ -92,7 +97,7 @@ async fn dependencies_install_together_run_only_after_review_and_keep_shared_dat
     let parent = library
         .installed
         .iter()
-        .find(|plugin| plugin.entry.id.ends_with(".chart"))
+        .find(|plugin| plugin.entry.id == "io.github.owner.chart")
         .unwrap();
     let id = parent.entry.id.clone();
     client
@@ -181,6 +186,93 @@ async fn dependencies_install_together_run_only_after_review_and_keep_shared_dat
 }
 
 #[tokio::test]
+async fn an_unrelated_damaged_package_does_not_block_dependency_install_or_approval() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let root = format!("http://{}", listener.local_addr().unwrap());
+    let mut routes = BTreeMap::new();
+    fixture(&mut routes, FIRST);
+    serve_github(listener, Arc::new(Mutex::new(routes)), Arc::default());
+    let store = Arc::new(Store::default());
+    let damaged =
+        PluginEntry::for_package("https://example.com/package.json".into(), PACKAGE).unwrap();
+    store
+        .library
+        .lock()
+        .unwrap()
+        .installed
+        .push(sovra_core::plugins::InstalledPlugin {
+            entry: damaged.clone(),
+            catalog_url: "https://example.com/catalog.json".into(),
+            enabled: true,
+            github: None,
+        });
+    let client = sovra_runtime::start_with_services(
+        "damaged-unrelated-dependency-test",
+        AgentConfig::default(),
+        RuntimeServices {
+            plugins: Some(store.clone()),
+            plugin_code: Some(Arc::new(CountingEngine::default())),
+            plugin_hosts: sovra_core::plugins::GitHubHosts {
+                api: format!("{root}/api"),
+                raw: format!("{root}/raw"),
+            },
+            ..RuntimeServices::default()
+        },
+    )
+    .unwrap();
+    until(&client, |event| matches!(event, PluginEvent::Loaded(_))).await;
+    client
+        .send(Command::Plugins(PluginCommand::AddFromGitHub {
+            address: "owner/chart".into(),
+        }))
+        .unwrap();
+    let events = until(&client, |event| {
+        matches!(event, PluginEvent::Added { .. } | PluginEvent::Error(_))
+    })
+    .await;
+    assert!(
+        matches!(
+            events.last(),
+            Some(Event::Plugins(PluginEvent::Added { .. }))
+        ),
+        "{events:?}"
+    );
+    let library = store.load().unwrap();
+    let parent = library
+        .installed
+        .iter()
+        .find(|plugin| plugin.entry.id == "io.github.owner.chart")
+        .unwrap();
+    client
+        .send(Command::Plugins(PluginCommand::AllowCode {
+            id: parent.entry.id.clone(),
+            package_sha256: parent.entry.sha256.clone(),
+        }))
+        .unwrap();
+    let events = until(&client, |event| {
+        matches!(event, PluginEvent::Loaded(_) | PluginEvent::Error(_))
+    })
+    .await;
+    assert!(
+        matches!(events.last(), Some(Event::Plugins(PluginEvent::Loaded(_)))),
+        "{events:?}"
+    );
+    let library = store.load().unwrap();
+    assert_eq!(library.installed.len(), 3);
+    assert!(
+        library
+            .installed
+            .iter()
+            .filter(|plugin| plugin.entry.id != damaged.id)
+            .all(|plugin| plugin.enabled)
+    );
+    assert!(
+        store.package(&damaged).is_err(),
+        "unrelated missing bytes were not changed"
+    );
+}
+
+#[tokio::test]
 async fn a_missing_pinned_dependency_leaves_the_installed_library_untouched() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let root = format!("http://{}", listener.local_addr().unwrap());
@@ -196,7 +288,7 @@ async fn a_missing_pinned_dependency_leaves_the_installed_library_untouched() {
         }))
         .unwrap();
     until(&client, |event| matches!(event, PluginEvent::Error(_))).await;
-    assert!(store.load().unwrap().installed.is_empty());
+    assert_eq!(store.load().unwrap().installed.len(), 0);
     assert!(
         store.packages.lock().unwrap().is_empty(),
         "failed resolution caches no partial install"
@@ -210,11 +302,12 @@ fn updated_fixture(routes: &mut BTreeMap<String, Vec<u8>>) {
             || path.contains(&format!("/chart/git/trees/{SECOND}"))
         {
             if path.ends_with("sovra-dependencies.json") {
-                let mut manifest: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                let mut manifest: serde_json::Value =
+                    serde_json::from_slice(&bytes).expect("valid updated dependency fixture");
                 manifest["version"] = "1.1.0".into();
                 manifest["dependencies"][0]["version"] = "1.1.0".into();
                 manifest["dependencies"][0]["commit"] = SECOND.into();
-                bytes = serde_json::to_vec(&manifest).unwrap();
+                bytes = serde_json::to_vec(&manifest).expect("valid updated dependency fixture");
             }
             routes.insert(path.replace(SECOND, THIRD), bytes);
         }
@@ -225,12 +318,16 @@ fn updated_fixture(routes: &mut BTreeMap<String, Vec<u8>>) {
     );
     code_commit(routes, SECOND, &[]);
     let path = format!("/api/repos/owner/dates/git/trees/{SECOND}?recursive=1");
-    let mut tree: serde_json::Value = serde_json::from_slice(&routes[&path]).unwrap();
+    let mut tree: serde_json::Value =
+        serde_json::from_slice(&routes[&path]).expect("valid updated dependency fixture");
     tree["tree"]
         .as_array_mut()
-        .unwrap()
+        .expect("valid updated dependency fixture")
         .push(serde_json::json!({"path":"sovra-dependencies.json","type":"blob","size":100}));
-    routes.insert(path, serde_json::to_vec(&tree).unwrap());
+    routes.insert(
+        path,
+        serde_json::to_vec(&tree).expect("valid updated dependency fixture"),
+    );
     routes.insert(
         format!("/raw/owner/dates/{SECOND}/sovra-dependencies.json"),
         br#"{"schema_version":1,"version":"1.1.0","dependencies":[]}"#.to_vec(),

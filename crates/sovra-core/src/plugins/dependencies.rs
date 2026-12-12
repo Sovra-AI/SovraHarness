@@ -152,11 +152,6 @@ pub fn dependency_order(
     root: &str,
     packages: &BTreeMap<String, PluginPackage>,
 ) -> Result<Vec<String>, SkillError> {
-    if packages.len() > MAX_DEPENDENCY_PACKAGES {
-        return Err(error(
-            "This plugin requires too many other plugins (maximum 16 together).",
-        ));
-    }
     fn visit(
         id: &str,
         packages: &BTreeMap<String, PluginPackage>,
@@ -183,6 +178,11 @@ pub fn dependency_order(
         active.remove(id);
         done.push(id.into());
         Ok(())
+    }
+    if packages.len() > MAX_DEPENDENCY_PACKAGES {
+        return Err(error(
+            "This plugin requires too many other plugins (maximum 16 together).",
+        ));
     }
     let mut order = Vec::new();
     visit(root, packages, &mut BTreeSet::new(), &mut order)?;

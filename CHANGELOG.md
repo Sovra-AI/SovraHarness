@@ -27,6 +27,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ### Fixed
 
+- Give an open sandbox its friendly workspace title and a compact Save a copy action; explain the shared desktop and phone sandbox journey in the README.
+
+- Verify that unrelated damaged packages cannot block installation or approval of a workspace's required plugins, and keep its introductory guidance concise.
+
 - Repair a damaged cached plugin only from freshly verified identical package bytes, without changing its approval or saved data.
 
 - Stage dependency upgrades before update review, commit them together without further downloads, protect other dependents, and keep unrelated damaged plugins from blocking activation.

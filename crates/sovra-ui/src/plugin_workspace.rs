@@ -90,6 +90,10 @@ pub(crate) struct WorkspaceView {
 }
 
 impl WorkspaceView {
+    pub(crate) fn title(&self) -> &str {
+        &self.package.manifest.title
+    }
+
     pub(crate) fn new(
         session: u64,
         package: Arc<PluginWorkspace>,
@@ -449,6 +453,7 @@ impl Render for WorkspaceView {
             .sovra_surface(Surface::Canvas, cx)
             .child(
                 design::button("plugin-workspace-save-copy", "Save a copy", cx)
+                    .self_start()
                     .disabled(self.saved_data.is_none() || self.pending_copy.is_some())
                     .accessibility_label("Save the last saved workspace data to your saved work")
                     .on_click(cx.listener(|view, _, _, cx| view.save_copy(cx))),
