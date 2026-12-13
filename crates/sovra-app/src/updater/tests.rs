@@ -896,7 +896,7 @@ fn appimage_launcher_pid(appimage: &Path) -> u32 {
         {
             return id;
         }
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::yield_now();
     }
     panic!("one Install did not launch {}", appimage.display());
 }
@@ -941,7 +941,7 @@ fn launcher_pid_in_ps(needle: &[u8], pid: &[u8]) -> Option<u32> {
 
 fn launcher_pid_from_ps_line(line: &[u8], needle: &[u8], pid: &[u8]) -> Option<u32> {
     let line = line.trim_ascii_start();
-    let split = line.iter().position(|byte| byte.is_ascii_whitespace())?;
+    let split = line.iter().position(u8::is_ascii_whitespace)?;
     let (id, command) = line.split_at(split);
     let id = std::str::from_utf8(id).ok()?.parse().ok()?;
     command_is_launcher(command, needle, pid).then_some(id)
