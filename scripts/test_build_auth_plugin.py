@@ -76,14 +76,6 @@ class BundleTests(unittest.TestCase):
             self.assertNotEqual(marker, bundle.build_marker(other))
 
 
-    def test_nested_companion_metadata_stays_outside_host_code_directory(self):
-        with patch.object(bundle.sys, "platform", "darwin"):
-            host = Path("target/dev/Sovra Development.app")
-            companion = host / "Contents/MacOS/sovra-auth.app"
-            marker = bundle.build_marker(companion)
-            self.assertFalse(marker.is_relative_to(host))
-            other = Path("target/dev/Other.app/Contents/MacOS/sovra-auth.app")
-            self.assertNotEqual(marker, bundle.build_marker(other))
 
 
 if __name__ == "__main__":

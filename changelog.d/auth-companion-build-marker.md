@@ -1,1 +1,0 @@
-- **Advanced sign-in can launch in the macOS development app.** Keep the bundled sign-in helper's build records outside the signed host app so macOS does not mistake them for unsigned executable code.
