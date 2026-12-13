@@ -71,7 +71,8 @@ other app process or workspace was stopped or edited.
 - The parallel PR merge run found an upstream sign-in discovery test that only
   selected a slash suggestion instead of sending it. The test-only correction
   from `d8ec0ace` is included; it asserts selection, then uses the Send button.
-  The combined branch's PR checks are pending after that correction.
+  Checks for the combined branch are recorded on
+  [PR #99](https://github.com/Sovra-AI/SovraHarness/pull/99).
 - The full gate reported: `Release status: not due yet`.
 
 ## Teardown
