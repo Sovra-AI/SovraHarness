@@ -3428,6 +3428,19 @@ impl Shell {
                     }
                 };
 
+                // The Allow card sits above the page only, so the sidebar keeps its
+                // full height and every page stays one click away while it waits.
+                let center = match crate::github_card::render_approvals(&self.state.github, cx) {
+                    Some(card) => v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .h_full()
+                        .child(card)
+                        .child(h_flex().flex_1().min_h_0().w_full().child(center))
+                        .into_any_element(),
+                    None => center,
+                };
                 let sidebar_collapsed = self.history_compact || self.state.history_collapsed;
                 let mut body = h_flex()
                     .id("sovra-main-workspace")
@@ -3496,7 +3509,6 @@ impl Shell {
                         self.history_compact,
                         cx,
                     ))
-                    .children(crate::github_card::render_approvals(&self.state.github, cx))
                     .child(body)
                     .into_any_element()
             }
