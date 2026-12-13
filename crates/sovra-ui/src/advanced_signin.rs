@@ -41,21 +41,31 @@ pub(crate) struct AdvancedSignIn {
 impl AdvancedSignIn {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
-            provider: SignInProvider::default(),
+            provider: SignInProvider::SupabaseProject,
             profile_name: "work".into(),
             opened: false,
             pending_setup: None,
             cloud: MicrosoftCloud::default(),
-            address: cx.new(|cx| InputState::new(window, cx).placeholder("https://your-project.supabase.co")),
-            client: cx.new(|cx| InputState::new(window, cx).placeholder("Public client ID from your app registration")),
+            address: cx.new(|cx| {
+                InputState::new(window, cx).placeholder("https://your-project.supabase.co")
+            }),
+            client: cx.new(|cx| InputState::new(window, cx).placeholder("sb_publishable_…")),
             tenant: cx.new(|cx| InputState::new(window, cx).placeholder("Directory (tenant) ID")),
             email: cx.new(|cx| InputState::new(window, cx).placeholder("you@example.com")),
-            password: cx.new(|cx| InputState::new(window, cx).placeholder("Your project account password").masked(true)),
-            code: cx.new(|cx| InputState::new(window, cx).placeholder("Six-digit verification code").masked(true)),
+            password: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("Your project account password")
+                    .masked(true)
+            }),
+            code: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("Six-digit verification code")
+                    .masked(true)
+            }),
             stage: SignInStage::Idle,
             confirm_forget: None,
             wipe_credentials: false,
-            message: "Choose where your account is managed. Your password stays on that service's sign-in page.".into(),
+            message: SignInProvider::SupabaseProject.setup_hint().into(),
         }
     }
 
