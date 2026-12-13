@@ -1,19 +1,26 @@
 # Notifications and updates
 
 Sovra tells people about a few things while they are doing something else: a new
-version that is ready, and a scheduled task that did not finish. They appear behind
-a small bell at the top right of the window, on paired phones, and, for important
-news while Sovra is in the background, as the computer's own notification. New
-versions download by themselves; one click restarts Sovra into them.
+version as soon as it is released, and a scheduled task that did not finish. They
+appear behind a small bell at the top right of the window, on paired phones, and,
+for important news while Sovra is in the background, as the computer's own
+notification. One click installs the new version. If it is still downloading, that
+click waits for the check to finish, then restarts Sovra into it. Chats and
+settings live outside the folder the installer replaces.
 
 ## What a person sees
 
 - **The bell.** A Lucide bell at the far right of the top bar. A red count shows new
   items (`9+` above nine). Click it for the list; closing the list marks what was
   shown as read. Each item has an icon, a title, one sentence, how long ago it
-  happened ("5 min ago · 3 times"), at most one button and **Dismiss**. An empty list
-  says "You're all caught up". On Linux windows that the system frames (no title bar
-  of Sovra's own), the bell sits at the bottom right of the status bar instead.
+  happened ("5 min ago · 3 times"), at most one button and **Dismiss**. A newer
+  version is one item, "A new version of Sovra is released", naming that version,
+  from the moment it is known and while it downloads. The same finding updates that
+  item; it does not add another. **Restart to update** is its one control. An empty
+  list says "You're all caught up". On Linux windows that the system frames (no
+  title bar of Sovra's own), the bell sits at the bottom right of the status bar
+  instead. A failed check is said in plain words under the list and does not leave
+  that install control behind.
 - **The Update pill.** Only while a downloaded version waits: a small **Update**
   button beside the bell. One click restarts Sovra into the new version. If a helper
   is still answering, the click opens the list first, which says so.
@@ -78,8 +85,16 @@ flowchart LR
   Sovra to quit; the window then closes the normal way (chats and settings saved)
   and the updater installs and reopens Sovra. `apply_updates_and_restart` is not
   used because it ends the process at once.
-- **A copy that cannot update itself** (built from source, never installed) says
-  so in Settings and in the list, and never contacts the feed.
+- **A source or dev build** is not a Velopack install, but it still reads the feed.
+  A newer `X.Y.Z` is one item in the bell as soon as it is known, including while
+  it downloads, with one **Restart to update** button. That click installs into
+  Sovra's own app folder (`~/.local/lib/sovra` on Linux), not into the data folder,
+  then reopens Sovra on the same chats and settings. The published Linux package
+  is `lib/app/SovraHarness.AppImage` and does not contain `UpdateNix`. That click
+  extracts the AppImage into the app folder, starts it after this Sovra has quit,
+  and leaves the data folder alone. A package that does carry Velopack's updater
+  still hands off to that updater. A package whose hash does not match is not
+  installed, and the button goes away.
 
 ### How it is tested
 
@@ -90,7 +105,7 @@ flowchart LR
 | Updater worker: check → download → ready → install, earlier download adopted, failures in plain words, a dead button never left | `sovra-runtime/src/updates/tests.rs` |
 | Inbox saved privately, read back after a restart, one alert per news | `sovra-runtime/src/notifications.rs` |
 | **Velopack itself** against a throwaway install and a local feed of real packages: finds the new version, downloads and checks the hash, offers it again after a restart, hands it to the updater (`apply --waitPid <Sovra> --root <install>`, restart on), refuses a tampered package | `sovra-app/src/updater/tests.rs` |
-| **The whole path without the window**: the runtime with that updater turns a published version into one "Sovra X is ready" item with **Restart to update** and one alert; one Install command hands over and tells the window to close; the data folder is outside what the updater replaces and untouched | same file |
+| **The whole path without the window**: the runtime with that updater turns a published version into one "a new version of Sovra is released" item, naming that version, with **Restart to update**, while the download is still in progress and again when it is ready, and one alert; one Install command checks the package, asks the updater to wait for this process and apply with restart, and leaves the data folder untouched. A tampered hash is refused with no install handoff and no install control. The same path with no install root still posts that one item. A package laid out like the published Linux feed (`SovraHarness.nuspec` plus `lib/app/SovraHarness.AppImage`, no `UpdateNix`, larger than the updater-binary cap) is extracted beside the data folder and launched after this process quits, and the data folder is unchanged | same file |
 | Data lives in the per-user data folder, never inside the app folder an update replaces | `sovra-app/src/main.rs` |
 | Bell, count, pill and list fit at 640×420, 2560×1440 and 200% in both themes; one click on **Update** sends Install; closing asks the runtime to save and stop first | `sovra-ui/tests/styling/notifications.rs` |
 | Phones: the `notifications` reply matches the published fixture | `sovra-core/src/remote_control/data.rs` |

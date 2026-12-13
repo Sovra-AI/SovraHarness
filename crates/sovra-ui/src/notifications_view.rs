@@ -394,14 +394,20 @@ fn row(
         let installing = matches!(shell.state.updates.status, UpdateStatus::Installing { .. });
         let label = action.label();
         let button = match &action {
-            NotificationAction::InstallUpdate { .. } => design::primary_button(
-                gpui_kit::SharedString::from(format!("notification-action-{index}")),
-                label,
-                cx,
-            )
-            .small()
-            .loading(installing)
-            .disabled(installing || shell.state.updates.ready_version().is_none()),
+            NotificationAction::InstallUpdate { version } => {
+                // Enabled while that version is downloading and once it is checked.
+                // A failed check retracts the item; this also refuses a click that
+                // would claim a package which is not the one being installed.
+                let offered = shell.state.updates.installable_version() == Some(version.as_str());
+                design::primary_button(
+                    gpui_kit::SharedString::from(format!("notification-action-{index}")),
+                    label,
+                    cx,
+                )
+                .small()
+                .loading(installing)
+                .disabled(installing || !offered)
+            }
             NotificationAction::OpenSchedules => design::button(
                 gpui_kit::SharedString::from(format!("notification-action-{index}")),
                 label,
