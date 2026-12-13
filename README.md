@@ -35,7 +35,7 @@
 </p>
 
 <p align="center">
-  <sub>A real chat, answered by a free AI on this computer.</sub>
+  <sub>A free AI answering locally.</sub>
 </p>
 
 <br>
@@ -45,7 +45,7 @@
     <td width="25%" align="center" valign="top">
       <a href="#its-yours"><img src="docs/assets/readme/icon-yours.svg" alt="It's yours" width="48"></a><br>
       <b>It's yours</b><br>
-      <sub>Runs on your computer. No account, no sign-up.</sub>
+      <sub>Use Sovra without signing up.</sub>
     </td>
     <td width="25%" align="center" valign="top">
       <a href="#share-what-you-know"><img src="docs/assets/readme/icon-share.svg" alt="Share what you know" width="48"></a><br>
