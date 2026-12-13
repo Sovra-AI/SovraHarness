@@ -4,6 +4,59 @@ This branch builds on the alpha login implementation at `b15765d0`. Authenticati
 remains in the public template-derived `Sovra-AI/sovra-auth-plugin` repository.
 Its current integration branch is `feat/advanced-sign-in` (protocol version 1).
 
+## Notes — current work, status and next steps
+
+Updated 13 December 2026. Work is saved on `feat/advanced-sign-in-20261213`
+in [PR #94](https://github.com/Sovra-AI/SovraHarness/pull/94).
+The latest code commit before this notes update is `d8ec0ace`.
+
+**What I am working on:** a clear first-screen Advanced sign-in flow, also
+discoverable through Skills and `/sign-in`, backed by the separate authentication
+plugin. It supports project accounts and browser identity providers while keeping
+local single-user use available without a cloud account.
+
+**Where it is at:**
+
+- The [public authentication plugin](https://github.com/Sovra-AI/sovra-auth-plugin)
+  is published on `main`. Its 121 tests and macOS/Windows/Linux companion builds,
+  workspace checks and container checks passed before publication.
+- This native branch includes provider forms, the Supabase project default,
+  password/MFA handling, recovery, saved sign-in, cancellation, credential removal
+  and the macOS packaging metadata fix. Earlier full-gate results are below.
+- Related [PR #99](https://github.com/Sovra-AI/SovraHarness/pull/99), branch
+  `test/supabase-native-20261213`, owns the additional one-click local Supabase
+  startup. Its recorded native journey started Docker/Supabase, connected 14 MCP
+  tools, rejected a wrong password, accepted the correct account, and removed
+  credentials on sign-out. The test app, account and settings were cleaned up.
+- PR #99's [full gate at e621dace](https://github.com/Sovra-AI/SovraHarness/actions/runs/49078594009)
+  passed: 3,661 tests, 32 configured skips. This is evidence for that revision,
+  not every later combined revision.
+- The latest [combined CI run](https://github.com/Sovra-AI/SovraHarness/actions/runs/49086280521)
+  failed the Skills-entry regression. The slash-selection sequence was corrected
+  in `d8ec0ace`; the remaining assertion expects an example button that this card
+  intentionally does not render. PR #94's own green status skipped its macOS
+  Test job, so it does not establish that this regression passes.
+
+**What is left:**
+
+1. Correct the Skills regression to cover the actual primary card button and both
+   slash names, assert that the redundant example button is absent, and rerun the
+   test and final combined validation. Do not change the product just to satisfy
+   the incorrect test assumption.
+2. Complete review/integration of PR #99's separate local-startup changes; they
+   are not all included in this feature branch.
+3. Verify Google/Entra and other configured deployments, including applicable MFA
+   and recovery policies. Public test project/tenant/client IDs are still needed;
+   passwords, tokens and administrator keys must stay out of these notes.
+4. Finish installed-package checks on supported operating systems, including
+   production macOS signing/notarization where configured. A development launch
+   and standalone helper tests do not prove those installed journeys.
+
+Local disk pressure is still a build constraint; queue heavy work and preserve
+other sessions' files. Last verified release line: `Release status: not due yet`.
+Keep this native work on its feature branch for review until the remaining work
+is verified. The plugin's public publication is already complete.
+
 ## Implemented source paths
 
 - First-screen Advanced sign-in opens a native provider form without installing a
