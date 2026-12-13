@@ -16,6 +16,8 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+## [0.14.0] — 2026-12-13
+
 - **Plugins say what they do in everyday words.** Each plugin made by Sovra opens with the job it does for you, on its card and in the guides.
 
 ### Added
@@ -4599,7 +4601,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.11.0...v0.12.0
