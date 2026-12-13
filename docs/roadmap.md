@@ -30,6 +30,31 @@ From [Training](training.md) and [Swarm internals](swarm.md).
 
 ## Files, plugins, and connections
 
+### Local Supabase and Advanced sign-in
+
+The local Docker startup and sign-in control passed. Evidence and branch history
+are in the [handoff](local-supabase-handoff.md); these are the remaining items.
+
+- **Finish integration verification.** Check the full gate and installer run for
+  PR #94 revision `f8b4332`, resolve any failures, then finish review and main
+  integration. Earlier green runs do not prove this latest revision passed.
+  Prepare publication through the normal release process after integration.
+- **Verify local startup on Windows and Linux.** Repeat the actual plugin button
+  journey from stopped Docker through a healthy local stack and connected MCP
+  tools. Installer startup checks and Linux authentication against a manually
+  provisioned local stack do not establish one-click Docker startup on these OSes.
+- **Verify external accounts and signed distribution.** Complete Google consent
+  with a test account and live Entra/Firebase journeys with applicable recovery
+  and MFA. Developer ID signing and notarization still need real credentials.
+  These are broader Advanced sign-in/distribution checks, separate from the
+  passing local Supabase control. Phone MFA, CAPTCHA and passkeys need their
+  provider-specific flows; unsupported verification must not grant a session.
+- **Build the follow-on enterprise statistics plugin.** The local Supabase
+  foundation is ready for development; an enterprise statistics plugin is not
+  delivered by this work. Define its events, tenant/access model, retention and
+  reports, then implement its schema, plugin controls and end-to-end tests.
+  Use the local plugin-managed system as the default development control.
+
 - **Plugin workspace platform verification and Wayland embedding.** The native
   child-view adapter supports macOS, Windows and Linux X11. Verify focus, input
   methods, accessibility, overlay ordering, network denial and process recovery on
