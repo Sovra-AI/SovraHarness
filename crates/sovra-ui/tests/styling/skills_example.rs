@@ -305,3 +305,51 @@ fn workspace_skill_and_shortcut_open_the_same_examples_without_granting_access(
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn local_supabase_skill_buttons_and_shortcuts_start_the_plugin(cx: &mut TestAppContext) {
+    use sovra_core::{Command, plugins::PluginCommand};
+    let skill = builtin_skills()
+        .into_iter()
+        .find(|skill| skill.name == "start-supabase")
+        .unwrap();
+    for entry in [
+        "skill-use",
+        "skill-try-example",
+        "/start-supabase",
+        "/local-supabase",
+    ] {
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| sovra_ui::init(client, cx));
+        let mut shell = None;
+        let window = cx.open_window(size(px(1280.), px(1000.)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.unwrap();
+        while commands.try_recv().is_ok() {}
+        cx.update_window(window.into(), |_, window, cx| {
+            if entry.starts_with('/') {
+                shell.update(cx, |shell, cx| {
+                    shell.fill_composer_draft(entry, window, cx);
+                    shell.submit_composer(window, cx);
+                    shell.submit_composer(window, cx);
+                });
+            } else {
+                shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
+                window.render_frame(cx);
+                window.click("skill-search", cx);
+                window.input("start-supabase", cx);
+                window.render_frame(cx);
+                let index = card_index(window, &skill);
+                window.click((entry, index), cx);
+            }
+            assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Plugins);
+            assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command|
+                matches!(command, Command::Plugins(PluginCommand::InstallOfficial { id })
+                    if sovra_core::plugins::official_plugin(&id).is_some_and(|plugin| plugin.repository == "Sovra-AI/sovra-supabase"))));
+            window.remove_window();
+        }).unwrap();
+    }
+}

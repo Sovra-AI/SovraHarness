@@ -1101,7 +1101,7 @@ fn an_official_plugin_installs_with_one_click_then_offers_to_try_it(cx: &mut Tes
     }
 }
 
-/// The official plugin that works through an online service (Supabase), and its
+/// The official plugin that works through a local Docker service (Supabase), and its
 /// place on the page.
 fn with_connection() -> (usize, &'static sovra_core::plugins::OfficialPlugin) {
     sovra_core::plugins::OFFICIAL_PLUGINS
@@ -1187,6 +1187,14 @@ fn an_official_plugin_with_a_service_offers_connect_first_then_says_connected(
         })
         .unwrap();
 
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, ("plugin-official-install", index), cx);
+            window.click(("plugin-official-install", index), cx);
+        })
+        .unwrap();
+        assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command|
+            matches!(command, Command::Plugins(PluginCommand::InstallOfficial { id }) if id == official.id())));
+
         let (plugin, package) = installed_official(index, true);
         events
             .send_blocking(Event::Plugins(PluginEvent::Loaded(PluginLibrary {
@@ -1211,6 +1219,10 @@ fn an_official_plugin_with_a_service_offers_connect_first_then_says_connected(
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(16));
         cx.run_until_parked();
+        assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command|
+            matches!(command, Command::Mcp(sovra_core::mcp::McpCommand::Connect { name, address, secret: None })
+                if name == connection.name && address == connection.address)),
+            "The initial click connects after installation without another form");
         cx.update_window(window.into(), |_, window, cx| {
             // Once on, connecting the account is the first step, before the next steps.
             reveal(window, ("plugin-official-connect", index), cx);
@@ -1218,17 +1230,9 @@ fn an_official_plugin_with_a_service_offers_connect_first_then_says_connected(
             window.click(("plugin-official-connect", index), cx);
             assert_eq!(
                 shell.read(cx).workspace().active_tab,
-                sovra_core::NavTab::Connections,
-                "Connect opens the Connections page"
+                sovra_core::NavTab::Plugins,
+                "Starting a local service stays on its plugin card"
             );
-        })
-        .unwrap();
-        while commands.try_recv().is_ok() {}
-        cx.update_window(window.into(), |_, window, cx| {
-            // The form is filled in: one press of Connect asks for exactly this service.
-            reveal_in(window, "connections-scroll", "mcp-connect", cx);
-            assert_ne!(window.find("mcp-connect").disabled(), Some(true));
-            window.click("mcp-connect", cx);
         })
         .unwrap();
         assert!(
@@ -1305,7 +1309,7 @@ fn an_official_plugin_with_a_service_offers_connect_first_then_says_connected(
             window.click(("plugin-official-try", index), cx);
             assert_eq!(
                 shell.read(cx).workspace().active_tab,
-                sovra_core::NavTab::Chat
+                sovra_core::NavTab::Plugins
             );
             window.remove_window();
         })
@@ -1857,10 +1861,18 @@ fn plugins_page_reads_as_the_same_catalogue_as_skills(cx: &mut TestAppContext) {
                         "{about}"
                     );
                     let action: gpui_kit::ElementId = if plugin.boards.is_empty() {
+                        let label = if plugin
+                            .connection
+                            .is_some_and(|connection| connection.host.is_some())
+                        {
+                            "Start on this computer"
+                        } else {
+                            "Install"
+                        };
                         assert!(
                             accessible(window, ("plugin-official-install", index))
-                                .contains("Install"),
-                            "a plugin that is not here has Install"
+                                .contains(label),
+                            "a new plugin offers its initial action: {label}"
                         );
                         ("plugin-official-install", index).into()
                     } else {

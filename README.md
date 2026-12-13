@@ -121,6 +121,8 @@ Invite your family or team with a link. Tell them once. Everyone's Sovra knows.
 | [OpenCode](https://github.com/Sovra-AI/sovra-opencode) | Writes your projects. |
 | [Markets and practice trading](https://github.com/Sovra-AI/sovra-trading-plugin) | Charts and sample money. |
 
+Supabase: **Start on this computer**.
+
 [Plugin sandboxes →](docs/plugin-workspaces.md) · [How plugins work →](docs/plugins.md) · [Make your own →](https://github.com/Sovra-AI/sovra-plugin-template)
 
 <p align="center">
