@@ -16190,11 +16190,13 @@ dependencies = [
  "sovra-ui",
  "sovra-wasm",
  "sovra-whatsapp",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
  "velopack",
+ "zip 9.9.0",
 ]
 
 [[package]]

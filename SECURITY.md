@@ -47,13 +47,14 @@ backport policy.
   (licenses, advisories) in CI.
 - `unsafe` is forbidden across the workspace.
 - The Rust toolchain is pinned (`rust-toolchain.toml`); the release workflow
-  packages with Velopack. An official macOS or Windows installer is uploaded
-  only after its signature check passes. If the signing secret is missing or
-  the check fails, that platform's installer is not uploaded. This repository
-  has no Linux code-signing secret, so the official Linux installer is not
-  uploaded. A local `cargo xtask dist` package is not a published installer.
-  Automatic update checks are not implemented in the app. See the
-  [roadmap](docs/roadmap.md).
+  packages with Velopack and signs when signing credentials are configured.
+  Official macOS and Windows installers are uploaded only after their signature
+  checks pass. If a signing secret is missing or the check fails, that platform's
+  installer is not uploaded. This repository has no Linux code-signing secret, so
+  the official Linux installer is not uploaded. A local `cargo xtask dist` package
+  is not a published installer. Installed copies check the published GitHub
+  Release feed every few hours; Velopack verifies each package's hash before
+  applying it after Sovra closes ([Notifications and updates](docs/notifications.md)).
 
 ## Data and execution boundaries
 

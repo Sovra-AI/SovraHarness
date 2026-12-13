@@ -124,6 +124,8 @@ pub struct Shell {
     inspector_docked: bool,
     /// The window is short for its text size: the composer leaves out its tips.
     pub(crate) short_window: bool,
+    /// The window's (width, height) in rems, for pop-up panels that must fit inside it.
+    pub(crate) window_rems: (f32, f32),
     code_panel_open: bool,
     pub(crate) composer_input: Entity<TextareaState>,
     /// What was typed but not sent in conversations other than the open one, so
@@ -144,6 +146,7 @@ pub struct Shell {
     pub(crate) skill_library: crate::skill_library::SkillLibrary,
     pub(crate) plugins: crate::plugin_browser::PluginBrowser,
     pub(crate) voice: crate::voice_view::VoiceUi,
+    pub(crate) notifications_ui: crate::notifications_view::NotificationsUi,
     pub(crate) knowledge_map: crate::knowledge_map::MapView,
     pub(crate) explorer: crate::knowledge_explorer::ExplorerView,
     pub(crate) file_index: crate::file_index_view::FileIndexView,
@@ -528,12 +531,36 @@ impl Shell {
                         _ => None,
                     })
                     .collect::<Vec<_>>();
+                // News for the computer's own notifications, and an installer
+                // waiting for Sovra to close; both need the window, after the batch.
+                let alerts = batch
+                    .iter()
+                    .filter_map(|event| match event {
+                        sovra_core::Event::Notifications(
+                            sovra_core::notifications::NotificationEvent::Alert(alert),
+                        ) => Some(alert.clone()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                let quit_to_install = batch.iter().any(|event| {
+                    matches!(
+                        event,
+                        sovra_core::Event::Updates(
+                            sovra_core::updates::UpdateEvent::QuitToInstall { .. }
+                        )
+                    )
+                });
+                let clear_login_password = batch.iter().any(|event| {
+                    matches!(
+                        event,
+                        sovra_core::Event::Auth(
+                            sovra_core::AuthEvent::SignedIn { .. }
+                                | sovra_core::AuthEvent::SignedOut
+                        )
+                    )
+                });
                 // Words of a reply still being written change the conversation
                 // and nothing else the window shows.
-                let clear_login_password = batch.iter().any(|event| matches!(
-                    event,
-                    sovra_core::Event::Auth(sovra_core::AuthEvent::SignedIn { .. } | sovra_core::AuthEvent::SignedOut)
-                ));
                 let only_streamed_words = batch.iter().all(streams_reply_words);
                 let applied = this.update(cx, |shell, cx| {
                     // The first words of a conversation take the welcome block
@@ -697,6 +724,20 @@ impl Shell {
                             shell.models.update(cx, |models, cx| {
                                 models.development.apply(event);
                                 cx.notify();
+                            });
+                        }
+                        if let sovra_core::Event::Updates(event) = &event {
+                            shell.models.update(cx, |models, cx| {
+                                models.updates.apply(event);
+                                cx.notify();
+                            });
+                        }
+                        if let sovra_core::Event::Ready { version } = &event {
+                            shell.models.update(cx, |models, cx| {
+                                if models.updates.current.is_empty() {
+                                    models.updates.current.clone_from(version);
+                                    cx.notify();
+                                }
                             });
                         }
                         if let sovra_core::Event::Models(event) = &event {
@@ -1039,14 +1080,30 @@ impl Shell {
                 if applied.is_err() {
                     break; // view dropped
                 }
+                for alert in &alerts {
+                    let shell = this.clone();
+                    let _ = development_window.update(cx, |_, window, cx| {
+                        crate::notifications_view::alert(shell, alert, window, cx);
+                    });
+                }
                 if clear_login_password {
                     let _ = development_window.update(cx, |_, window, cx| {
                         if let Some(shell) = this.upgrade() {
-                            shell.read(cx).login_password_input.clone().update(cx, |input, cx| {
-                                input.set_value("", window, cx);
-                            });
+                            shell
+                                .read(cx)
+                                .login_password_input
+                                .clone()
+                                .update(cx, |input, cx| {
+                                    input.set_value("", window, cx);
+                                });
                         }
                     });
+                }
+                if quit_to_install {
+                    // Close the normal way so chats and settings are saved; the
+                    // installer is waiting for this process to end.
+                    tracing::info!("closing so the update can install");
+                    cx.update(|cx| cx.quit());
                 }
                 for event in remote_requests {
                     let sovra_core::remote_control::RemoteEvent::UiRequest {
@@ -1258,6 +1315,7 @@ impl Shell {
             history_overlay_open: false,
             inspector_docked: design::WidthClass::of_window(window).fits_side_pane(),
             short_window: design::is_short_window(window),
+            window_rems: design::window_room(window),
             code_panel_open: true,
             composer_input,
             text_drafts: std::collections::HashMap::new(),
@@ -1271,6 +1329,7 @@ impl Shell {
             skill_library,
             plugins,
             voice: crate::voice_view::VoiceUi::default(),
+            notifications_ui: crate::notifications_view::NotificationsUi::default(),
             knowledge_map: crate::knowledge_map::MapView::new(window, cx),
             explorer,
             file_index,
@@ -2960,6 +3019,7 @@ impl Render for Shell {
         }
         self.inspector_docked = design::WidthClass::of_window(window).fits_side_pane();
         self.short_window = design::is_short_window(window);
+        self.window_rems = design::window_room(window);
         if self.history_compact != compact {
             self.history_compact = compact;
             self.history_overlay_open = false;
@@ -2975,6 +3035,13 @@ impl Render for Shell {
             || self.state.development.enabled
             || self.state.remote_control.generation.is_some())
         .then(|| self.render_title_bar(cx));
+        // Linux windows framed by the system have no bar of ours: the bell and the
+        // update pill move to the bottom right instead, so they are always there.
+        let status_bell = title_bar.is_none().then(|| {
+            let pill = crate::notifications_view::update_pill(self, cx);
+            let bell = crate::notifications_view::bell(self, gpui_kit::Anchor::BottomRight, cx);
+            pill.into_iter().chain(std::iter::once(bell))
+        });
         v_flex()
             .id("sovra-shell")
             .track_focus(&self.focus_handle)
@@ -3033,6 +3100,7 @@ impl Render for Shell {
                             .items_center()
                             .gap(t.space.small)
                             .children(connection)
+                            .children(status_bell.into_iter().flatten())
                             .child(
                                 div()
                                     .id("status-model")
@@ -3191,6 +3259,13 @@ impl Shell {
                         shell.select_tab(NavTab::Settings, cx);
                     }))
             }))
+            .children(crate::notifications_view::update_pill(self, cx))
+            // Far right, where people look for it in other apps.
+            .child(crate::notifications_view::bell(
+                self,
+                gpui_kit::Anchor::TopRight,
+                cx,
+            ))
     }
 
     /// The shell is the window's root, so it alone sizes top-level panes from the

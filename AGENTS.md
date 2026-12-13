@@ -5,7 +5,7 @@ files in each crate add crate-specific rules; the closest file wins. Reasoning a
 `docs/architecture.md`.
 
 Native Rust desktop app (a local LLM agent harness). GPUI via `gpui-kit` for UI, tokio for
-async, Velopack for installers and update feeds (in-app update checks are not wired; open work is only `docs/roadmap.md`). Rust 1.99.1 (pinned), edition 2024.
+async, Velopack for installers, update feeds and in-app updates (`docs/notifications.md`; open work is only `docs/roadmap.md`). Rust 1.99.1 (pinned), edition 2024.
 
 ## Product philosophy: effortless for people with no technical knowledge
 
@@ -142,7 +142,7 @@ if it fails, say so and show the output.
 - **Docs stay true to the code:** The same change updates every guide that describes the behavior, and deletes sentences that describe what the code no longer does. Follow [keep-docs-current](.agents/skills/keep-docs-current/SKILL.md). A changelog line alone is not enough.
 - **Open pull requests with `cargo xtask pr`:** it refuses a branch without a changelog entry (`--skip-changelog` for docs/CI-only work), pushes, opens the pull request and turns on auto-merge, so it squash-merges itself when the required `CI` check passes. `--draft` for work in progress; prefer a draft pull request over `gh workflow run ci.yml` for a CI run, because pull request runs cancel their stale predecessors.
 - **Number every pull request:** The title starts with its GitHub number, for example `#96 🔒 fix(security): …`, as soon as the pull request exists. `gh pr create` prints the number; set the title with `gh pr edit` before you report the link. A local branch or worktree is not a pull request. It does not appear on GitHub until it is pushed and a numbered pull request is opened.
-- **Downloadable executables on a push to `main`:** A push to `main` that updates the downloadable executables bumps the semantic version in the root `Cargo.toml` above the version already published on the GitHub Release and Velopack feed. The same change moves the matching changelog notes under that version heading, so the changelog and the package version stay together. It builds the signed release executables at that version: macOS `sovra` on `macos-15` and Windows `sovra.exe` on `windows-latest`, with `cargo build --release --locked --package sovra-app`. The package version is never the branch name `main`. The download site stays that GitHub Release and Velopack feed. A platform whose signing secret is missing, or whose signature check fails, does not upload its official installer, and the platforms that passed are still uploaded. Linux has no code-signing secret, so its official installer is not built or uploaded. In-app update checking is not added. A push to `main` that does not publish executables does not bump the version, and a version already on the feed is not published again.
+- **Downloadable executables on a push to `main`:** A push to `main` that updates the downloadable executables bumps the semantic version in the root `Cargo.toml` above the version already published on the GitHub Release and Velopack feed. The same change moves the matching changelog notes under that version heading, so the changelog and the package version stay together. It builds the three release executables at that version: macOS `sovra` on `macos-15`, Windows `sovra.exe` on `windows-latest`, and Linux `sovra` on `ubuntu-24.04`, with `cargo build --release --locked --package sovra-app`. The package version is never the branch name `main`. The download site stays that GitHub Release and Velopack feed. Signing still skips when its secrets are absent. Installed apps find the new version on that feed by themselves ([Notifications and updates](docs/notifications.md)). A push to `main` that does not publish executables does not bump the version, and a version already on the feed is not published again.
 - **The version changes only in a release commit** made by `cargo xtask release`. When and how:
   [Versioning and releases](#versioning-and-releases-all-agents).
 
@@ -176,8 +176,9 @@ Policy, reasons and sources: [`docs/releasing.md`](docs/releasing.md). Changes o
 reach nobody until a release is cut, and nothing breaks when nobody cuts one: 0.9.0 stayed
 the only download for fifteen days while 173 commits waited. Every agent owns preventing that.
 
-- **The version names a prepared or released version.** `version` in the root `Cargo.toml` changes only in
-  a release commit. Ordinary commits never touch it; they add to `## [Unreleased]`.
+- **The version names a prepared or released version.** The version changes only in a `cargo xtask release` commit
+  (`version` in the root `Cargo.toml`, and the lockfile with it). Ordinary commits never touch it.
+  User-facing notes stay under `## [Unreleased]` or in `changelog.d` until that release commit.
 - **Check on every task.** `cargo xtask ci` ends with a `Release status` block (or run
   `cargo xtask release-status`; it needs no network). Quote its first line in your final
   report. **DUE** means changes have waited 7 days, **OVERDUE** 14 days. When it says either,
@@ -187,8 +188,7 @@ the only download for fifteen days while 173 commits waited. Every agent owns pr
   `main`; otherwise hand it over ready to push ([Worktree first](#worktree-first-every-coding-environment):
   never merge into `main` silently). Say which version, or why you could not.
 - **Release sooner when it matters.** A fix for something broken in the published download
-  goes out the same day. A finished feature may go as soon as `main` is green. At most one
-  release a day; never bump when nothing is under **Unreleased**.
+  goes out the same day. A finished feature may go as soon as `main` is green. At most one release per UTC day; never bump when nothing is under **Unreleased**.
 - **One command, its own commit.** In a worktree on its own branch (`release/X.Y.Z`) at the
   tip of `origin/main`, whose CI run is green
   (`gh run list --workflow ci.yml --branch main --limit 1`):
@@ -197,15 +197,16 @@ the only download for fifteen days while 173 commits waited. Every agent owns pr
   3. `git commit -m "🔖 release: SovraHarness X.Y.Z"`
   4. `git push origin HEAD:main` (a fast-forward; never force)
 
-  Step 4 builds and publishes the installers whose signature check passed. Never edit the version by
-  hand, and never mix a release with other changes.
-- **Which number:** any new feature, removal or changed behaviour → minor (`0.9.0 → 0.10.0`);
-  only fixes → patch (`0.9.0 → 0.9.1`). `1.0.0` and every major version is the owner's
-  decision: never choose it yourself.
+  Step 4 builds and publishes installers for three platforms. Never edit the version by
+  hand, and never mix a release with other changes. Never republish a version, and do not let a
+  pull request lower the workspace version below `origin/main`.
+- **Which number:** a new feature, removal, or behavior change is a minor bump and fixes-only is a patch
+  (`0.9.0 → 0.10.0` for a feature, removal or changed behaviour; `0.9.0 → 0.9.1` for fixes only).
+  `1.0.0` and every major version is the owner's decision: never choose it yourself.
 - **`main` is red?** Fix that first. The Release workflow reruns CI on the release commit and
   publishes nothing from a failing one, after hours of building.
 - **A version is published once.** Never republish or reuse a version, move or delete a `v*`
-  tag, or change a published release's files. Do not assume GitHub immutability is configured. A bad release is
+  tag, or change a published release's files. A changelog heading is not publication. Do not assume GitHub immutability is configured. A bad release is
   fixed by the next patch release.
 - `cargo xtask check-release` (in `cargo xtask ci`) fails when `Cargo.toml`, `Cargo.lock` and
   the newest version in `CHANGELOG.md` disagree. Offline status is advisory, not proof

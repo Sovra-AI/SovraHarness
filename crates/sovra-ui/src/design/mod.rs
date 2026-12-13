@@ -22,8 +22,8 @@ use sovra_core::models::{ChromeKey, UiLanguage};
 
 pub use paragraph::paragraph;
 pub use responsive::{
-    WidthClass, initial_window_bounds, interface_scale, is_short_window, set_interface_scale,
-    width_probe,
+    WidthClass, fit_within, initial_window_bounds, interface_scale, is_short_window,
+    set_interface_scale, width_probe, window_room,
 };
 pub use spinner::{spinner, status_icon, with_status_icon};
 pub use styles::{

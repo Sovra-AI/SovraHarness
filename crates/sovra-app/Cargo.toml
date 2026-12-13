@@ -47,6 +47,9 @@ async-channel = { workspace = true }
 async-trait = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+# The update tests build real Velopack packages and a throwaway install.
+tempfile = { workspace = true }
+zip = { workspace = true }
 # The two-computer test waits on runtime events with a deadline; the app itself never
 # names tokio (the runtime owns it).
 tokio = { workspace = true }
