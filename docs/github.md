@@ -86,7 +86,10 @@ on the model's word:
    repository, and facts such as the file, branch, commit note and the first
    lines of the new text.
 2. The card appears above every page (`github_card::render_approvals`) with
-   **Allow**, **Don't allow** and **Look on GitHub first**.
+   **Allow**, **Don't allow** and **Look on GitHub first** right under its
+   heading. It takes at most half the window's height and scrolls inside that,
+   so the buttons and the rest of the app stay reachable. A short window shows
+   only the heading and buttons; **Look on GitHub first** shows the rest.
 3. Only **Allow** lets the call go ahead. **Don't allow**, ten minutes without an
    answer, a disconnect, or the reply being stopped all end it, and the model is
    told plainly that nothing changed. The card goes away in every case.

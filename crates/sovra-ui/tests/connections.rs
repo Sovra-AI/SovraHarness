@@ -797,6 +797,13 @@ fn github_allow_card_answers_only_on_the_persons_click(cx: &mut TestAppContext) 
                     window.find("github-approval-action").label(),
                     Some("Sovra would like to: Change the file README.md")
                 );
+                // A tall window shows what will change; a short one keeps just the
+                // heading and buttons, and Look on GitHub first shows the rest.
+                assert_eq!(
+                    window.try_find("github-approval-details").is_some(),
+                    height >= 800.,
+                    "details at {width}x{height} {scale}%"
+                );
                 for id in [
                     "github-approval-allow",
                     "github-approval-deny",
@@ -832,6 +839,7 @@ fn github_allow_card_answers_only_on_the_persons_click(cx: &mut TestAppContext) 
                 nav::click_in_sidebar(window, "nav-connections", cx);
                 window.render_frame(cx);
                 assert!(window.find("github-approval").visible());
+                reveal_in_card(window, "github-approval-allow", cx);
                 window.click("github-approval-allow", cx);
             })
             .unwrap();

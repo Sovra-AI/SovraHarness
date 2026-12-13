@@ -527,7 +527,14 @@ fn connected(
 
 /// The Allow cards for GitHub changes that matter, shown above every page so the
 /// person sees them wherever they are. Nothing happens until they press Allow.
-pub(crate) fn render_approvals(github: &GitHubConnection, cx: &App) -> Option<AnyElement> {
+///
+/// `short` (a window with little height) leaves the facts out of the card: the
+/// heading says what will happen and **Look on GitHub first** shows the rest.
+pub(crate) fn render_approvals(
+    github: &GitHubConnection,
+    short: bool,
+    cx: &App,
+) -> Option<AnyElement> {
     let first = github.asking.first()?;
     let t = design::tokens(cx);
     let waiting = github.asking.len();
@@ -536,11 +543,11 @@ pub(crate) fn render_approvals(github: &GitHubConnection, cx: &App) -> Option<An
             .id("github-approvals")
             .test_support()
             .w_full()
-            // Shrinks and scrolls in a short window, so the buttons stay reachable
-            // whatever the size; the page below gets the rest.
+            // Takes at most part of the height and scrolls inside it, so its
+            // buttons stay reachable and the sidebar and page stay usable.
             .flex_shrink_1()
             .min_h_0()
-            .max_h(t.layout.approval_card_max_height)
+            .max_h(gpui_kit::relative(t.layout.approval_card_share))
             .overflow_y_scroll()
             .px(t.space.medium)
             .pt(t.space.small)
@@ -549,13 +556,18 @@ pub(crate) fn render_approvals(github: &GitHubConnection, cx: &App) -> Option<An
                     .w_full()
                     .max_w(t.layout.reading_width)
                     .mx_auto()
-                    .child(approval_card(first, waiting, cx)),
+                    .child(approval_card(first, waiting, short, cx)),
             )
             .into_any_element(),
     )
 }
 
-fn approval_card(card: &GitHubApproval, waiting: usize, cx: &App) -> impl IntoElement + use<> {
+fn approval_card(
+    card: &GitHubApproval,
+    waiting: usize,
+    short: bool,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let id = card.id;
     let heading = format!("Sovra would like to: {}", card.action);
@@ -639,7 +651,7 @@ fn approval_card(card: &GitHubApproval, waiting: usize, cx: &App) -> impl IntoEl
                         .on_click(move |_, _, cx| cx.open_url(&url)),
                 ),
         )
-        .child(
+        .children((!short).then(|| {
             v_flex()
                 .id("github-approval-details")
                 .test_support()
@@ -654,8 +666,8 @@ fn approval_card(card: &GitHubApproval, waiting: usize, cx: &App) -> impl IntoEl
                         .sovra_text(TextRole::Caption, cx)
                         .text_color(t.text_secondary)
                         .child(APPROVAL_NOTE),
-                ),
-        )
+                )
+        }))
         .children((waiting > 1).then(|| {
             div()
                 .id("github-approval-more")

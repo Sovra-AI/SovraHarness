@@ -148,9 +148,9 @@ pub struct LayoutTokens {
     /// Tallest the guided tour card gets before it scrolls, so the page it
     /// explains stays in view even in the smallest window.
     pub tour_card_max_height: Rems,
-    /// Tallest an Allow card gets before it scrolls, so the page below it
-    /// stays in view on a large screen.
-    pub approval_card_max_height: Rems,
+    /// The most of the window's height an Allow card may take, so the sidebar
+    /// and the page stay usable in the smallest window while it waits.
+    pub approval_card_share: f32,
     /// Thickness of one segment in the tour's progress bar.
     pub tour_progress: Rems,
     /// Side of a QR code shown for a phone to scan; large enough for a camera at arm's length.
@@ -472,7 +472,7 @@ fn build_tokens(cx: &App) -> SovraTokens {
             composer_menu_max_height: rem(320.),
             composer_menu_compact_max_height: rem(144.),
             tour_card_max_height: rem(380.),
-            approval_card_max_height: rem(360.),
+            approval_card_share: 0.5,
             tour_progress: rem(4.),
             scan_code: rem(272.),
             card_max_width: rem(560.),
