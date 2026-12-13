@@ -152,7 +152,7 @@ Train a small model from scratch, or download a chat model to teach locally. Pic
   <tr>
     <td width="33%" valign="top"><b>Helpers</b><br>A team for the bigger jobs.</td>
     <td width="33%" valign="top"><b>Schedules</b><br>Every Monday at 9, send the headlines.</td>
-    <td width="33%" valign="top"><b>Connections</b><br><a href="docs/google.md">Google</a>, Microsoft, GitHub, WhatsApp, Telegram.</td>
+    <td width="33%" valign="top"><b>Connections</b><br>Google, Microsoft, GitHub, WhatsApp, Telegram.</td>
   </tr>
 </table>
 
@@ -176,6 +176,7 @@ Say hello, or press **Start training**.
 
 ## Good to know
 
+- Google: [Connect services →](docs/google.md)
 - An online service sees what you send it. An AI on this computer does not. [What goes over the network →](docs/network.md)
 - New versions download quietly. One click on the bell restarts Sovra. [Updates →](docs/notifications.md)
 
