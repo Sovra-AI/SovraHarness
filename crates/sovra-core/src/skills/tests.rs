@@ -481,3 +481,27 @@ fn voice_actions_resolve_arguments_aliases_and_disabled_state() {
             .is_err()
     );
 }
+
+#[test]
+fn local_supabase_shortcuts_resolve_to_the_same_start_action() {
+    let catalog = SkillCatalog::new(builtin_skills()).unwrap();
+    for name in ["start-supabase", "local-supabase"] {
+        let invocation = catalog.resolve(&format!("/{name}")).unwrap().unwrap();
+        assert_eq!(
+            invocation.skill.kind,
+            SkillKind::Action(SkillAction::LocalSupabase)
+        );
+    }
+    let mut skills = builtin_skills();
+    skills
+        .iter_mut()
+        .find(|skill| skill.name == "start-supabase")
+        .unwrap()
+        .enabled = false;
+    assert!(
+        SkillCatalog::new(skills)
+            .unwrap()
+            .resolve("/start-supabase")
+            .is_err()
+    );
+}

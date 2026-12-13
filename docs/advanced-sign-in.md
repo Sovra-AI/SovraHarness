@@ -126,3 +126,15 @@ standalone protocol smoke tests and signing inside a test host bundle with
 strict recursive signature verification. Installed-app verification remains
 outstanding; an ad-hoc signature is not proof of Developer ID signing or
 notarization.
+
+## Local Docker verification
+
+The temporary local Docker control passed native Development MCP login, wrong-password
+rejection and sign-out; the stored account matched the disposable Supabase user.
+See [the control report](supabase-login-control-test.md) for the scope and pending
+one-click startup verification. No hosted Supabase project was used.
+
+The companion is now pinned to `1856122`, whose 128 tests and cross-platform CI
+pass. Supabase project accounts accept HTTP only at literal `127.0.0.1` or `::1`
+addresses so the plugin's normal local Docker deployment needs no custom TLS
+certificate. Remote projects still require HTTPS; redirects remain disabled.

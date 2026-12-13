@@ -272,3 +272,7 @@ It applies only to source on `main`. Files with `.ee.` in the name, or `.ee` in 
   <img src="crates/sovra-ui/assets/branding/sovra-logo.svg" alt="Sovra logo" width="56"><br>
   <sub>Your AI. Your computer. Your rules.</sub>
 </p>
+
+Supabase can run locally from **Plugins → Supabase → Start on this computer**
+or `/start-supabase` in Skills. Sovra starts Docker and Supabase and connects
+automatically; the database and sign-in service stay on this computer.

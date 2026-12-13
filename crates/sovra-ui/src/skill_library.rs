@@ -1217,7 +1217,13 @@ fn card(
     let coding_draft = (skill.name == sovra_core::CODING_SKILL).then(|| skill.composer_draft());
     let show_example = coding_draft.is_none()
         && (!example_arguments.trim().is_empty()
-            || skill.kind == SkillKind::Action(sovra_core::skills::SkillAction::Plugins));
+            || matches!(
+                skill.kind,
+                SkillKind::Action(
+                    sovra_core::skills::SkillAction::Plugins
+                        | sovra_core::skills::SkillAction::LocalSupabase
+                )
+            ));
     let mut visible = format!(
         "{}\n{}\n{}",
         copy.friendly_title, copy.summary, copy.example_display
@@ -1228,6 +1234,8 @@ fn card(
 
     let primary_cta_label = if matches!(skill.kind, SkillKind::Workspace { .. }) {
         "Open workspace"
+    } else if skill.name == "start-supabase" {
+        "Start Supabase"
     } else if skill.name == "raspberry-pi" {
         "Open now"
     } else {
@@ -1324,6 +1332,15 @@ fn card(
                         shell.fill_composer_draft(draft, window, cx);
                         return;
                     }
+                    if run_name == "start-supabase" {
+                        shell.run_skill_action(
+                            sovra_core::skills::SkillAction::LocalSupabase,
+                            "",
+                            window,
+                            cx,
+                        );
+                        return;
+                    }
                     if run_name == "raspberry-pi" {
                         shell.run_skill_action(
                             sovra_core::skills::SkillAction::RaspberryPi,
@@ -1353,6 +1370,13 @@ fn card(
                     if example_name == "plugins" {
                         shell.run_skill_action(
                             sovra_core::skills::SkillAction::Plugins,
+                            "",
+                            window,
+                            cx,
+                        );
+                    } else if example_name == "start-supabase" {
+                        shell.run_skill_action(
+                            sovra_core::skills::SkillAction::LocalSupabase,
                             "",
                             window,
                             cx,

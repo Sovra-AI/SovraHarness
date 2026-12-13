@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 bzip2-rs = { workspace = true }
+flate2 = { workspace = true }
 tar = { workspace = true }
 # Free disk space before a model download.
 fs2 = { workspace = true }

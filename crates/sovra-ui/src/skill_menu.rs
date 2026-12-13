@@ -358,6 +358,19 @@ impl Shell {
                 );
             }
             // One way to set up a board: the Raspberry Pi's own choice on Plugins.
+            SkillAction::LocalSupabase => {
+                if !arguments.trim().is_empty() {
+                    self.skill_menu.notice = Some("Use /start-supabase by itself to start the local service. Then choose what to do on its Plugins card.".into());
+                    cx.notify();
+                    return;
+                }
+                if let Some(plugin) = sovra_core::plugins::OFFICIAL_PLUGINS
+                    .iter()
+                    .find(|plugin| plugin.repository == "Sovra-AI/sovra-supabase")
+                {
+                    self.start_local_plugin(plugin, window, cx);
+                }
+            }
             SkillAction::RaspberryPi => self.show_board("raspberry-pi", window, cx),
             SkillAction::RemoteControl => {
                 if !crate::remote_control_view::is_remote_input(cx) {

@@ -72,6 +72,7 @@ impl Skill {
             "departments" => "Keep each department's knowledge to itself",
             "connect-service" => "Add an MCP server (extra tools)",
             "raspberry-pi" => "Set up and use your Raspberry Pi",
+            "start-supabase" => "Start a database and sign-in on this computer",
             "web-search" => "Search the live web",
             "save-artifact" => "Save work to your library",
             "deploy-website" => "Run your website on this computer",
@@ -291,6 +292,7 @@ impl Skill {
                 "Opens what Sovra remembers. Open a detail, like “Mum's dentist is Dr Patel”, press Share, check the words, and everyone's helpers in your group can use it.".to_owned(),
                 "/share-memory ".to_owned(),
             ),
+            "start-supabase" => ("Start Supabase here so my app can keep information and let people sign in.".into(), "/start-supabase".into()),
             "raspberry-pi" => ("Connect my Raspberry Pi, show its pins, and help me build a project that runs on it.".into(), "/raspberry-pi".into()),
             "connect-service" => sample_pair(
                 "connect-service",
@@ -818,6 +820,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Give Sovra extra tools by adding an MCP server: paste its web address, the command from its instructions, or its setup. Try the built-in sample if you're new.",
             SkillAction::ConnectService,
             &["mcp", "service"],
+        ),
+        action(
+            "start-supabase",
+            "Start Supabase on this computer",
+            "Start the Supabase plugin in local Docker and connect Sovra automatically. Keep your app's database, sign-in and files on this computer. The first download takes a few minutes.",
+            SkillAction::LocalSupabase,
+            &["local-supabase"],
         ),
         action(
             "raspberry-pi",
