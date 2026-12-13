@@ -95,9 +95,12 @@ flowchart LR
 | Bell, count, pill and list fit at 640×420, 2560×1440 and 200% in both themes; one click on **Update** sends Install; closing asks the runtime to save and stop first | `sovra-ui/tests/styling/notifications.rs` |
 | Phones: the `notifications` reply matches the published fixture | `sovra-core/src/remote_control/data.rs` |
 
-Velopack's own updater program (which swaps the app folder after Sovra quits and
-opens it again) is not run by these tests; it is Velopack's code, exercised by
-installing a package. Try that once per release with `SOVRA_UPDATE_FEED` below.
+| **A real update on a throwaway Mac**: `vpk` packages of Sovra (installed A, published A+1 to a local feed); the bell's ready item and the Update pill appear; one click through Development mode closes Sovra, Velopack's own updater swaps the app to A+1 and opens it again; the person's file and memory store are intact and the ready item is gone | [`update-rehearsal.yml`](../.github/workflows/update-rehearsal.yml) running [`update_rehearsal.py`](../.github/scripts/update_rehearsal.py) |
+
+The rehearsal runs only on CI machines: Velopack reopens the app through
+`open`, which uses the account's real home, so on a person's own Mac it would
+open their real data. On your own Mac, try a release with `SOVRA_UPDATE_FEED`
+below and an installed copy you can spare.
 
 ### Trying an update before publishing
 

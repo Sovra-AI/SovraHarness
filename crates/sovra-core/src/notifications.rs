@@ -331,11 +331,14 @@ impl Deriver {
                         version: version.clone(),
                     }),
                 )],
-                // Running the newest version: an older "ready" item is no longer true.
-                UpdateStatus::UpToDate => vec![Derived::Retract(UPDATE_KEY.to_owned())],
-                UpdateStatus::Unavailable { .. }
-                | UpdateStatus::Idle
-                | UpdateStatus::Checking
+                // A "ready" item is no longer true when this copy runs the newest
+                // version, when it starts with nothing waiting to install (the update
+                // was just installed, so the item would offer a dead button until the
+                // next check, hours away), or when it cannot update at all.
+                UpdateStatus::UpToDate | UpdateStatus::Idle | UpdateStatus::Unavailable { .. } => {
+                    vec![Derived::Retract(UPDATE_KEY.to_owned())]
+                }
+                UpdateStatus::Checking
                 | UpdateStatus::Downloading { .. }
                 | UpdateStatus::Installing { .. }
                 | UpdateStatus::Failed { .. } => Vec::new(),

@@ -199,6 +199,39 @@ fn a_ready_update_is_one_item_with_one_button_and_goes_once_installed() {
     );
 }
 
+#[test]
+fn after_the_update_installs_the_ready_item_goes_at_once() {
+    // Restarted into the new version: nothing waits to install, so the updater
+    // starts Idle. The old item must not offer a dead button until the next check.
+    let mut deriver = Deriver::default();
+    let mut inbox = Inbox::default();
+    let ready = update(UpdateStatus::Ready {
+        version: "0.11.0".into(),
+    });
+    if let [Derived::Post(item)] = deriver.observe(&ready, Timestamp(1)).as_slice() {
+        inbox.post(item.clone(), Timestamp(1));
+    }
+    assert!(inbox.get(UPDATE_KEY).is_some());
+    let restarted = Deriver::default().observe(&update(UpdateStatus::Idle), Timestamp(2));
+    assert_eq!(restarted, vec![Derived::Retract(UPDATE_KEY.into())]);
+    for derived in restarted {
+        if let Derived::Retract(key) = derived {
+            inbox.retract(&key);
+        }
+    }
+    assert!(inbox.get(UPDATE_KEY).is_none());
+    // A copy that cannot update never keeps one either.
+    assert_eq!(
+        Deriver::default().observe(
+            &update(UpdateStatus::Unavailable {
+                reason: "Built from source.".into()
+            }),
+            Timestamp(3)
+        ),
+        vec![Derived::Retract(UPDATE_KEY.into())]
+    );
+}
+
 fn schedule(id: &str, name: &str) -> ScheduleItem {
     ScheduleItem {
         id: id.into(),
