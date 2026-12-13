@@ -8,7 +8,7 @@ Its current integration branch is `feat/advanced-sign-in` (protocol version 1).
 
 Updated 13 December 2026. Work is saved on `feat/advanced-sign-in-20261213`
 in [PR #94](https://github.com/Sovra-AI/SovraHarness/pull/94).
-The latest code commit before this notes update is `d8ec0ace`.
+The latest test correction incorporates `352108eb` from the related test branch.
 
 **What I am working on:** a clear first-screen Advanced sign-in flow, also
 discoverable through Skills and `/sign-in`, backed by the separate authentication
@@ -34,15 +34,16 @@ local single-user use available without a cloud account.
 - The latest [combined CI run](https://github.com/Sovra-AI/SovraHarness/actions/runs/49086280521)
   failed the Skills-entry regression. The slash-selection sequence was corrected
   in `d8ec0ace`; the remaining assertion expects an example button that this card
-  intentionally does not render. PR #94's own green status skipped its macOS
+  intentionally does not render. That assumption is now corrected: the test
+  asserts the example button is absent and uses the actual primary card button.
+  Execution of the corrected test is still pending. PR #94's earlier green status skipped its macOS
   Test job, so it does not establish that this regression passes.
 
 **What is left:**
 
-1. Correct the Skills regression to cover the actual primary card button and both
-   slash names, assert that the redundant example button is absent, and rerun the
-   test and final combined validation. Do not change the product just to satisfy
-   the incorrect test assumption.
+1. Run the corrected Skills regression and final combined validation. The test
+   now covers the actual primary card button and both slash names and asserts
+   that the redundant example button is absent. No product change was needed.
 2. Complete review/integration of PR #99's separate local-startup changes; they
    are not all included in this feature branch.
 3. Verify Google/Entra and other configured deployments, including applicable MFA
