@@ -18,8 +18,8 @@ Its current integration branch is `feat/advanced-sign-in` (protocol version 1).
   Identity Platform, Google account login, Microsoft Entra workforce clouds and
   generic OIDC. Direct project forms use private password input and a separate
   TOTP step; submitted passwords and codes are cleared from the controls.
-  These paths pass the two focused native headless UI tests; live app and real
-  provider verification remain outstanding.
+  These paths pass native headless UI tests. A live local Supabase journey also
+  passed; other configured provider deployments remain unverified.
 
 ## Required before completion
 
@@ -35,16 +35,14 @@ Its current integration branch is `feat/advanced-sign-in` (protocol version 1).
   verified session restoration. The source paths now exist; persisted public
   identity alone never restores access. Removing cached credentials after an app
   restart has a confirmed form action covered by the passing UI regression.
-- Review request/frame parsing, process ownership and cancellation with actual
-  subprocess tests, including failed startup and unexpected termination.
-- Run `cargo xtask ci`, headless UI/runtime regressions and Development MCP tests.
-  Rustfmt success is not evidence of compilation or a working native journey.
+- Finish the installed journeys and remaining provider-specific Development MCP
+  checks. The full gate and subprocess regressions have passed as recorded below.
 - Verify actual provider deployments separately from local protocol fixtures.
 
 The shared Mac initially had only 3.2 GiB free. After space recovered, queued
 `cargo check --locked -p sovra-core --lib` and `cargo check --locked -p sovra-ui --lib`
 passed. Both native headless journey tests now pass.
-The full gate and live Development MCP journey have not passed yet.
+The full gate and a live local Supabase Development MCP journey now pass.
 
 Plugin commit `67ecd5e` includes Entra refresh permission, provider-managed
 recovery, safe error guidance and cancellation cleanup that preserves a newer
@@ -60,7 +58,8 @@ public plugin commit before extracting or building it. It rejects archive links
 and paths outside the expected root, installs locked dependencies with build tool
 uv, builds the standalone runtime and smoke-tests local mode before staging the
 whole `sovra-auth/` directory on Windows/Linux or `sovra-auth.app` on macOS.
-Build bookkeeping stays outside the signed macOS bundle. Python and uv are
+Build bookkeeping stays outside both the helper and host macOS app bundles.
+Five boundary tests cover this layout and source validation. Python and uv are
 build-time prerequisites only.
 `python3 -m unittest discover -s scripts -p test_build_auth_plugin.py` checks the
 source and staging boundaries without network access or a heavy build.
@@ -87,20 +86,29 @@ a project identity does not automatically grant cloud-management permissions.
 
 ## Latest native verification
 
-`cargo test --locked -p sovra-ui --test shell advanced_` passes both tests on
-native commit `ba755d54`. Later changes include companion packaging, persistence
-failure handling and lint corrections; the latest complete native suite remains
-outstanding. Coverage
-includes pre-login discovery, failed-setup preservation, both themes and window
-sizes, project MFA, password clearing, recovery and confirmed credential removal.
-Internal subprocess regressions cover nonzero exit after a valid identity frame,
-cancellation cleanup and MFA input; all five focused protocol tests passed on
-`187f9f91`. A broader runtime rerun includes a new regression ensuring failed
-local persistence never reports a successful sign-in; that run is queued.
-The full native gate, installed packaging and live Development MCP remain unverified.
+The [full `cargo xtask ci` run](https://github.com/Sovra-AI/SovraHarness/actions/runs/49057196320)
+passed on `de5f5b95`: 3,618 tests passed and 32 were skipped by the configured
+macOS profile, with the separate Linux Nearby job passing. It reported
+`Release status: not due yet`. After synchronizing main, [PR CI](https://github.com/Sovra-AI/SovraHarness/actions/runs/49072180762)
+passed on `3e901682`: 3,655 tests passed and 32 were skipped.
 
-`Release status: not due yet` was reported by the existing xtask executable,
-invoked from this worktree. The full `cargo xtask ci` gate has not passed.
+Coverage includes both native headless journeys, all five protocol/subprocess
+tests, missing-plugin rejection and refusal to report sign-in when local session
+persistence fails. The UI journeys cover pre-login discovery, failed-setup
+preservation, both themes and window sizes, project MFA, password clearing,
+recovery and confirmed credential removal.
+
+The [separate Supabase control task](https://github.com/Sovra-AI/SovraHarness/pull/99)
+recorded a live Development MCP journey based on `de5f5b95`: wrong-password
+rejection, successful sign-in to an actual local Supabase deployment, arrival in
+the workspace with the matching credential-store principal, sign-out removing
+credentials, and rejection of subsequent saved-session restoration. Test account,
+app process and temporary settings were cleaned up. This proves the local
+Supabase path, not every cloud deployment or installed package.
+
+That journey exposed build metadata inside the host's `Contents/MacOS` directory.
+The isolated fix now keeps metadata beside the host app; all five builder tests
+pass. Its related one-click local-service startup work remains in PR #99.
 
 ## Connection-detail guidance
 

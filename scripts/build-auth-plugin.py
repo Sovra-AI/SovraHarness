@@ -55,8 +55,14 @@ def bundle_name():
 
 
 def build_marker(bundle):
-    # Keep build bookkeeping outside the signed app's sealed contents.
-    return (bundle.parent if sys.platform == "darwin" else bundle) / MARKER
+    if sys.platform != "darwin":
+        return bundle / MARKER
+    # Contents/MacOS is reserved for signed code, including when this companion
+    # is nested in the host. Keep bookkeeping beside that host, not inside it.
+    for parent in bundle.parents:
+        if parent.suffix == ".app":
+            return parent.with_name(f".{parent.name}{MARKER}")
+    return bundle.parent / MARKER
 
 
 def stage(destination):
