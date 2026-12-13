@@ -465,7 +465,7 @@ jobs:
                 if (-not (Test-Path -LiteralPath $setup)) { exit 1 }
                 $sig = Get-AuthenticodeSignature -LiteralPath $setup
                 if ($sig.Status -ne "Valid") { exit 1 }
-POWERSHELL
+          POWERSHELL
               then
                 verified=1
               else
