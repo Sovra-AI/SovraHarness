@@ -121,6 +121,8 @@ Invite your family or team with a link. Tell them once. Everyone's Sovra knows.
 | [OpenCode](https://github.com/Sovra-AI/sovra-opencode) | Writes your projects. |
 | [Markets and practice trading](https://github.com/Sovra-AI/sovra-trading-plugin) | Charts and sample money. |
 
+Supabase: **Start on this computer**.
+
 [Plugin sandboxes →](docs/plugin-workspaces.md) · [How plugins work →](docs/plugins.md) · [Make your own →](https://github.com/Sovra-AI/sovra-plugin-template)
 
 <p align="center">
@@ -272,7 +274,3 @@ It applies only to source on `main`. Files with `.ee.` in the name, or `.ee` in 
   <img src="crates/sovra-ui/assets/branding/sovra-logo.svg" alt="Sovra logo" width="56"><br>
   <sub>Your AI. Your computer. Your rules.</sub>
 </p>
-
-Supabase can run locally from **Plugins → Supabase → Start on this computer**
-or `/start-supabase` in Skills. Sovra starts Docker and Supabase and connects
-automatically; the database and sign-in service stay on this computer.

@@ -4,7 +4,11 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use sovra_core::plugins::sha256_hex;
+use sha2::{Digest as _, Sha256};
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    crate::download::hex(&Sha256::digest(bytes))
+}
 
 const VERSION: &str = "3.6.0";
 const DOWNLOAD_LIMIT: usize = 100 * 1024 * 1024;
