@@ -65,6 +65,14 @@ pub fn validate_connection(connection: &ModelConnection) -> Result<ModelConnecti
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
         return Err(ModelError("Use an HTTP or HTTPS server URL.".into()));
     }
+    // Prompts and API keys travel to this server. Plain HTTP is only acceptable
+    // when the server is on this computer; anywhere else the traffic can be read.
+    if url.scheme() == "http" && !loopback_host(&url) {
+        return Err(ModelError(
+            "Use https for a server that is not on this computer. A plain http address is only accepted for localhost."
+                .into(),
+        ));
+    }
     if !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
@@ -153,6 +161,12 @@ pub fn validate_connection(connection: &ModelConnection) -> Result<ModelConnecti
         })?;
     }
     Ok(connection)
+}
+
+/// Same loopback rule as online storage, so a model and a storage place agree.
+fn loopback_host(url: &Url) -> bool {
+    url.host()
+        .is_some_and(|host| sovra_core::storage::host_is_this_computer(&host))
 }
 
 pub fn endpoint(connection: &ModelConnection, suffix: &str) -> String {
@@ -311,5 +325,43 @@ mod tests {
             c.base_url = invalid.into();
             assert!(validate_connection(&c).is_err());
         }
+    }
+
+    #[test]
+    fn plain_http_is_only_accepted_for_this_computer() {
+        let mut connection = ModelConnection::new("local", ProviderKind::Ollama);
+        for allowed in [
+            "http://localhost:11434",
+            "http://localhost.:11434",
+            "http://models.localhost:11434",
+            "http://127.0.0.1:11434",
+            "http://127.1.2.3:11434",
+            "http://[::1]:11434",
+            "http://[::ffff:127.0.0.1]:11434",
+        ] {
+            connection.base_url = allowed.into();
+            assert!(
+                validate_connection(&connection).is_ok(),
+                "{allowed} is on this computer"
+            );
+        }
+        for refused in [
+            "http://remote.example:11434",
+            "http://localhost.example:11434",
+            "http://192.168.1.2:11434",
+            "http://10.0.0.8:11434",
+            "http://169.254.1.1:11434",
+            "http://[fe80::1]:11434",
+            "http://user:secret@127.0.0.1:11434",
+        ] {
+            connection.base_url = refused.into();
+            assert!(
+                validate_connection(&connection).is_err(),
+                "{refused} must be refused"
+            );
+        }
+        connection.kind = ProviderKind::OpenAiCompatible;
+        connection.base_url = "https://proxy.example/v1".into();
+        assert!(validate_connection(&connection).is_ok());
     }
 }

@@ -15,21 +15,20 @@ fetch the newest installer from
 | --- | --- |
 | Mac with an Apple chip | `SovraHarness-osx-Setup.pkg` |
 | Windows, 64-bit | `SovraHarness-win-Setup.exe` |
-| Linux, 64-bit | `SovraHarness.AppImage` |
+| Linux, 64-bit | Not in the signed download. `SovraHarness.AppImage` is not published until it can be signed. |
 
 On Windows, setup checks for Microsoft Edge WebView2, which displays plugin
 workspaces, and the Visual C++ runtime. It can install either when needed. Keep
-Internet access available during setup. For Linux, complete the one-time setup
-below before opening the AppImage.
+Internet access available during setup. The Linux installer is not on the
+release; the notes below are for a file you already have.
 
-Whether an installer is signed depends on the credentials available for that
-build, so your computer may ask you to confirm before opening it; check the
-release's notes. Sovra does not check for updates by itself: come back to the
+macOS and Windows installers on the release are signed. The Linux installer is
+not published, because this project has no Linux signing secret. Sovra does not check for updates by itself: come back to the
 releases page for a newer version (see the [roadmap](roadmap.md)).
 
 ### Linux: Ubuntu 24.04 setup
 
-The current Linux download is for 64-bit Intel/AMD computers. It needs some
+A future signed Linux download is for 64-bit Intel/AMD computers. It needs some
 system libraries installed separately, including WebKitGTK 4.1 for plugin
 workspaces. Without them, the AppImage may fail before any window appears.
 
@@ -47,7 +46,7 @@ workspaces. Without them, the AppImage may fail before any window appears.
      mesa-vulkan-drivers
    ```
 
-3. Download `SovraHarness.AppImage` from
+3. When a signed `SovraHarness.AppImage` is published, download it from
    [GitHub Releases](https://github.com/Sovra-AI/SovraHarness/releases). If it is
    in your **Downloads** folder, make it executable and open it:
 

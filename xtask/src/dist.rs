@@ -378,8 +378,8 @@ mod tests {
         // One list of what a complete release carries, read by the job that decides
         // whether to build and by the job that publishes, so they cannot disagree.
         let required = workflow
-            .find("RELEASE_ASSETS: >-\n    sovra-macos sovra.exe sovra-linux\n")
-            .expect("the release lists macOS sovra, Windows sovra.exe, and Linux sovra");
+            .find("RELEASE_ASSETS: >-\n    sovra-macos sovra.exe\n")
+            .expect("the release lists macOS sovra and Windows sovra.exe");
         assert_eq!(
             workflow
                 .matches("read -r -a required <<< \"${RELEASE_ASSETS//@VERSION@/$version}\"")
@@ -391,7 +391,7 @@ mod tests {
             .find("--json assets")
             .expect("publishing looks at release assets");
         let skip_when_complete = workflow
-            .find("already has the macOS, Windows, and Linux executables")
+            .find("already has the macOS and Windows executables")
             .expect("a complete release is not published again");
         let exit_ok = workflow[skip_when_complete..]
             .find("exit 0")
@@ -427,7 +427,13 @@ mod tests {
             assert!(rename < upload, "asset is named before upload: {copy}");
         }
         assert!(workflow[upload..].contains("--clobber named/*"));
-        assert!(workflow.contains("for channel in osx win linux"));
+        let decide = workflow
+            .find("sh .github/scripts/verified-channels.sh dist")
+            .expect("publish asks the signature script which channels may upload");
+        assert!(
+            decide < upload,
+            "a channel is chosen from its signature marker before upload"
+        );
         let missing = workflow
             .find("Release $tag is missing")
             .expect("a missing release asset fails the publish step");
@@ -439,10 +445,8 @@ mod tests {
         for asset in [
             "SovraHarness-osx-Setup.pkg",
             "SovraHarness-win-Setup.exe",
-            "SovraHarness.AppImage",
             "releases.osx.json",
             "releases.win.json",
-            "releases.linux.json",
         ] {
             assert!(workflow[required..assets_check].contains(asset));
         }
@@ -492,5 +496,74 @@ mod tests {
             assert!(workflow.contains(line), "missing {line}");
         }
         assert!(!workflow.contains(".apps.googleusercontent.com"));
+    }
+
+    /// The script the publish job runs. A missing marker skips that platform
+    /// and still lists the platforms that have one.
+    #[test]
+    fn a_missing_signature_skips_that_platform_and_still_uploads_the_others() {
+        let root = crate::root().expect("workspace root");
+        let script = root.join(".github/scripts/verified-channels.sh");
+        let workflow = std::fs::read_to_string(root.join(".github/workflows/release.yml"))
+            .expect("release workflow");
+        let linux = workflow
+            .find("name: Linux official installers are not signed")
+            .expect("linux has its own step");
+        let next = workflow[linux..]
+            .find("\n      - ")
+            .expect("linux step ends")
+            + linux;
+        assert!(
+            !workflow[linux..next].contains("exit 1"),
+            "a missing Linux signing secret must not fail the package job"
+        );
+        assert!(workflow.contains("hashFiles('target/dist/signature-verified') != ''"));
+        assert!(
+            !workflow.contains("if [[ ! -f \"dist/dist-$channel/signature-verified\" ]]; then"),
+            "one missing marker must not reject the other platforms"
+        );
+        let publish = workflow
+            .find("sh .github/scripts/verified-channels.sh dist")
+            .expect("publish runs the script");
+        let upload = workflow.find("gh release upload").expect("upload");
+        assert!(publish < upload);
+
+        let dir =
+            std::env::temp_dir().join(format!("sovra-verified-channels-{}", std::process::id()));
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).expect("clean previous directory");
+        }
+        for channel in ["osx", "win", "linux"] {
+            std::fs::create_dir_all(dir.join(format!("dist-{channel}"))).expect("channel dir");
+        }
+        let run = |root: &Path| {
+            let output = Command::new("sh")
+                .arg(&script)
+                .arg(root)
+                .output()
+                .expect("run verified-channels.sh");
+            (
+                output.status.code().expect("script exited"),
+                String::from_utf8(output.stdout).expect("script stdout"),
+            )
+        };
+        std::fs::write(dir.join("dist-osx/signature-verified"), b"verified\n").expect("osx");
+        std::fs::write(dir.join("dist-win/signature-verified"), b"verified\n").expect("win");
+        let (code, stdout) = run(&dir);
+        assert_eq!(code, 0, "signed platforms still upload");
+        assert_eq!(stdout, "osx\nwin\n");
+        assert!(!stdout.contains("linux"));
+
+        std::fs::remove_file(dir.join("dist-osx/signature-verified")).expect("drop osx");
+        std::fs::remove_file(dir.join("dist-win/signature-verified")).expect("drop win");
+        let (code, stdout) = run(&dir);
+        assert_ne!(code, 0, "no verified platform uploads nothing");
+        assert_eq!(stdout, "");
+
+        std::fs::write(dir.join("dist-linux/signature-verified"), b"verified\n").expect("linux");
+        let (code, stdout) = run(&dir);
+        assert_eq!(code, 0);
+        assert_eq!(stdout, "linux\n");
+        std::fs::remove_dir_all(&dir).expect("remove test directory");
     }
 }

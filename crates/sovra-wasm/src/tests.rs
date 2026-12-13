@@ -25,6 +25,14 @@ fn network() -> Arc<FakeNetwork> {
     Arc::new(FakeNetwork::default())
 }
 
+struct RestoreClock;
+
+impl Drop for RestoreClock {
+    fn drop(&mut self) {
+        TEST_CLOCK.with(|slot| *slot.borrow_mut() = None);
+    }
+}
+
 /// A bump allocator and memory every test module shares.
 const PRELUDE: &str = r#"
     (memory (export "memory") 1)
@@ -52,6 +60,49 @@ const ECHO: &str = r#"
     (func (export "sovra_call") (param i32 i32 i32 i32) (result i64)
       (call $pack (local.get 2) (local.get 3)))
 "#;
+
+/// Startup (module start and guest allocation) shares the call's time budget.
+/// The fuel-slice loop is not reached: the answer would have been "ready".
+#[test]
+fn plugin_deadline_includes_startup_before_the_fuel_loop() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let request = r#"{"url":"https://api.example/start","method":"GET","headers":{},"body":""}"#;
+    // Wat strings use `\"`. The length below is the decoded JSON, which is what
+    // the start function hands to fetch.
+    let escaped = request.replace('"', "\\\"");
+    let ready = r#"{\"text\":\"ready\"}"#;
+    let bytes = module(
+        r#"(import "sovra" "fetch" (func $fetch (param i32 i32) (result i32)))"#,
+        &format!(
+            r#"(data (i32.const 200) "{escaped}")
+               (func $start (drop (call $fetch (i32.const 200) (i32.const {len}))))
+               (start $start)
+               (data (i32.const 64) "{ready}")
+               (func (export "sovra_call") (param i32 i32 i32 i32) (result i64)
+                 (call $pack (i32.const 64) (i32.const 16)))"#,
+            len = request.len(),
+        ),
+    );
+    let host = network();
+    let started = std::time::Instant::now();
+    let ticks = AtomicUsize::new(0);
+    let _restore = RestoreClock;
+    TEST_CLOCK.with(|slot| {
+        *slot.borrow_mut() = Some(Box::new(move || {
+            let tick = ticks.fetch_add(1, Ordering::SeqCst);
+            if tick < 2 {
+                started
+            } else {
+                started + std::time::Duration::from_secs(120)
+            }
+        }));
+    });
+    let outcome = load(&bytes, true).call("ready", &json!({}), host.clone() as _);
+    let error = outcome.expect_err("startup past the budget is not a success");
+    assert!(error.contains("took too long"), "{error}");
+    assert_eq!(host.asked.lock().expect("test lock").len(), 1);
+}
 
 #[test]
 fn a_tool_call_hands_over_its_arguments_and_returns_the_text() {

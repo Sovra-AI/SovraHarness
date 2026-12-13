@@ -14,6 +14,7 @@ mod sigv4;
 mod summaries;
 mod transport;
 pub use destination::ResolvedModel;
+mod owner_dacl;
 mod storage;
 pub use embeddings::HttpEmbedder;
 pub use online_storage::HttpStorage;
@@ -29,6 +30,8 @@ pub use catalog::{
     test_connection, verify_key,
 };
 pub use connection::{endpoint, model_turn_timeout, ollama_bind_address, validate_connection};
+#[cfg(windows)]
+pub use owner_dacl::{apply_owner_only_dacl, require_owner_only_dacl};
 pub use storage::{
     CredentialStore, FileCredentialStore, ModelRepository, OsCredentialStore, SavedModels,
 };

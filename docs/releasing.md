@@ -43,11 +43,13 @@ explicitly uses the checkout's `target/`, even if `CARGO_TARGET_DIR` is set.
 | Linux | `.AppImage` | ARM64, x86-64 |
 
 These mappings are not proof that every architecture has been release-tested.
-A version bump on `main`, or a matching `vX.Y.Z` tag, packages macOS `sovra` on
-`macos-15`, Windows `sovra.exe` on `windows-latest`, and Linux `sovra` on
-`ubuntu-24.04`, with `cargo build --release --locked --package sovra-app`.
-That workflow does not provide the full local architecture matrix. Build each
-installer on its target OS.
+A version bump on `main`, or a matching `vX.Y.Z` tag, builds macOS `sovra` on
+`macos-15` and Windows `sovra.exe` on `windows-latest` with
+`cargo build --release --locked --package sovra-app`, then uploads a platform
+only after its signature check. Linux stays in the local packaging table, but
+the official release does not upload it: this repository has no Linux signing
+secret. That workflow does not provide the full local architecture matrix.
+Build each installer on its target OS.
 
 ### Windows runtime prerequisite
 
@@ -227,18 +229,22 @@ set, so a release without that model fails instead of shipping. `cargo xtask dis
 does the same locally. The model adds about 32 MB to each executable.
 
 The workflow builds with the lockfile (`cargo build --release --locked --package sovra-app`)
-on `macos-15` (`sovra`), `windows-latest` (`sovra.exe`), and `ubuntu-24.04`
-(`sovra`), packages each platform, then uploads the three channels into a draft. Once every executable, installer,
-feed, and full update package is attached, it publishes the GitHub Release.
-Its page shows that version's section of the changelog. The website uses that public
-release directly. Signing still skips when its secrets are absent. In-app update
-checking is not implemented. See the [roadmap](roadmap.md).
+on `macos-15` (`sovra`) and `windows-latest` (`sovra.exe`). It packages those
+platforms, checks the installer signature, and only then uploads that platform.
+`ubuntu-24.04` does not upload an official installer: this repository has no
+Linux code-signing secret, and that gap does not stop the signed platforms.
+A missing macOS or Windows secret, or a signature check that fails, skips that
+platform's upload and still uploads the platforms whose check passed. The
+GitHub Release becomes public only when every required asset (the signed macOS
+and Windows files) is present, and each of those came from a verified signature.
+An unsigned installer is not added. A release that is already public is not
+rewritten. In-app update checking is not implemented. See the [roadmap](roadmap.md).
 
 ## Signing
 
-Signing is conditional: jobs skip it when their configured signing secret is
-absent. A successful packaging job therefore does not establish that the
-installer is signed or notarized.
+Official installers are uploaded only after the signature check passes. A
+missing signing secret skips that platform's upload and does not block the
+platforms that passed. A successful packaging command is not enough on its own.
 
 - macOS uses the build and installer certificates, P12/keychain passwords,
   Apple ID/app-specific password/team, and signing identity named in the workflow.

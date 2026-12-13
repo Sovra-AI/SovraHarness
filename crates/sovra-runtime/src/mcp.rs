@@ -1850,15 +1850,15 @@ impl Actor {
     }
 
     async fn register_dynamically(&mut self, id: &str, endpoint: String) {
-        if self
-            .address_of(id)
-            .is_none_or(|address| endpoints::check_sign_in_url(&endpoint, &address).is_none())
-        {
+        let Some(service) = self.address_of(id) else {
+            return self.fail(id, ConnectFailure::SignIn).await;
+        };
+        if endpoints::check_sign_in_url(&endpoint, &service).is_none() {
             return self.fail(id, ConnectFailure::SignIn).await;
         }
         let http = self.http.clone();
         self.connect_step(id, async move {
-            Step::Registered(register(&http, &endpoint).await)
+            Step::Registered(register(&http, &service, &endpoint).await)
         });
     }
 
@@ -1910,11 +1910,20 @@ impl Actor {
         };
         let proof = SignInProof::generate();
         let challenge = s256_challenge(proof.verifier());
-        // This address is handed to the browser, so it is checked once more here:
-        // nothing but a secure web page may ever be opened.
-        let Some(mut authorize) =
-            endpoints::check_sign_in_url(&server.authorization_endpoint, &resource)
-        else {
+        // Resolve a host name before the browser sees it. The page opens only
+        // when every answer is an address this service is allowed to use.
+        let answers = if let Some(name) =
+            endpoints::public_dns_name(&server.authorization_endpoint, &resource)
+        {
+            resolve_sign_in_host(&name).await
+        } else {
+            None
+        };
+        let Some(mut authorize) = endpoints::page_for_browser(
+            &server.authorization_endpoint,
+            &resource,
+            answers.as_deref(),
+        ) else {
             return self.fail(id, ConnectFailure::SignIn).await;
         };
         {
@@ -1953,9 +1962,12 @@ impl Actor {
         // services must keep working meanwhile.
         let waiter = self.handle.spawn(async move {
             // A service that redirects straight back (no page to show) finishes at once.
-            let driven = get_reply(&http, &auth_url).await.ok().and_then(|reply| {
-                callback_from_redirect(reply.location.as_deref(), &pending.redirect)
-            });
+            let driven = get_reply(&http, &pending.resource, &auth_url)
+                .await
+                .ok()
+                .and_then(|reply| {
+                    callback_from_redirect(reply.location.as_deref(), &pending.redirect)
+                });
             let outcome = match driven {
                 Some(callback) => Ok(callback),
                 None => tokio::time::timeout(
@@ -2861,7 +2873,7 @@ async fn find_sign_in(
         tracing::warn!(%service_id, "refused the sign-in address a service named");
         return Err(ConnectFailure::SignIn);
     };
-    let metadata = get_text(http, &metadata_url).await?;
+    let metadata = get_text(http, address, &metadata_url).await?;
     let Some(server) = parse_authorization_server(&metadata)
         .filter(|server| sign_in_endpoints_ok(server, address))
     else {
@@ -2881,13 +2893,13 @@ async fn discover(
         if endpoints::check_sign_in_url(&url, address).is_none() {
             return Err(ConnectFailure::SignIn);
         }
-        let body = get_text(http, &url).await?;
+        let body = get_text(http, address, &url).await?;
         return parse_protected_resource(&body)
             .map(Some)
             .ok_or(ConnectFailure::SignIn);
     }
     for url in protected_resource_well_known_urls(address) {
-        if let Ok(body) = get_text(http, &url).await
+        if let Ok(body) = get_text(http, address, &url).await
             && let Some(resource) = parse_protected_resource(&body)
         {
             return Ok(Some(resource));
@@ -2896,8 +2908,12 @@ async fn discover(
     Ok(None)
 }
 
-async fn get_text(http: &reqwest::Client, url: &str) -> Result<String, ConnectFailure> {
-    let reply = get_reply(http, url).await?;
+async fn get_text(
+    http: &reqwest::Client,
+    service: &str,
+    url: &str,
+) -> Result<String, ConnectFailure> {
+    let reply = get_reply(http, service, url).await?;
     if (200..300).contains(&reply.status) {
         Ok(reply.body)
     } else {
@@ -2907,7 +2923,11 @@ async fn get_text(http: &reqwest::Client, url: &str) -> Result<String, ConnectFa
 
 /// Opens the door the sign-in page will come back to and introduces Sovra to
 /// the sign-in service (`endpoint` is already checked).
-async fn register(http: &reqwest::Client, endpoint: &str) -> Result<Registration, ConnectFailure> {
+async fn register(
+    http: &reqwest::Client,
+    service: &str,
+    endpoint: &str,
+) -> Result<Registration, ConnectFailure> {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .map_err(|_| ConnectFailure::SignIn)?;
@@ -2918,8 +2938,10 @@ async fn register(http: &reqwest::Client, endpoint: &str) -> Result<Registration
     let redirect = format!("http://127.0.0.1:{port}/callback");
     let document = dynamic_registration_document(&redirect);
     let payload = serde_json::to_string(&document).map_err(|_| ConnectFailure::Unreachable)?;
-    let response = http
-        .post(endpoint)
+    let fetch = sign_in_client(http, service, endpoint).await?;
+    let response = fetch
+        .client
+        .post(&fetch.url)
         .header("Content-Type", "application/json")
         .header("Accept", "application/json")
         .body(payload)
@@ -2955,8 +2977,12 @@ async fn exchange_code(
     let body = form_body(&pairs);
     // The code, its proof and the client secret go only to a checked address.
     let token_endpoint = endpoints::check_sign_in_url(&server.token_endpoint, &pending.resource)?;
-    let reply = http
-        .post(token_endpoint)
+    let fetch = sign_in_client(http, &pending.resource, token_endpoint.as_str())
+        .await
+        .ok()?;
+    let reply = fetch
+        .client
+        .post(&fetch.url)
         .header("Content-Type", "application/x-www-form-urlencoded")
         .header("Accept", "application/json")
         .body(body)
@@ -2980,9 +3006,55 @@ async fn exchange_code(
         .map(str::to_owned)
 }
 
-async fn get_reply(http: &reqwest::Client, url: &str) -> Result<Reply, ConnectFailure> {
-    let response = http
-        .get(url)
+async fn resolve_sign_in_host(name: &str) -> Option<Vec<std::net::IpAddr>> {
+    let mut found = Vec::new();
+    for address in tokio::net::lookup_host((name, 0)).await.ok()? {
+        let ip = address.ip();
+        if !found.contains(&ip) {
+            found.push(ip);
+        }
+    }
+    if found.is_empty() { None } else { Some(found) }
+}
+
+struct PinnedFetch {
+    client: reqwest::Client,
+    /// The address that was classified. The request uses this, not a later string.
+    url: String,
+}
+
+async fn sign_in_client(
+    shared: &reqwest::Client,
+    service: &str,
+    url: &str,
+) -> Result<PinnedFetch, ConnectFailure> {
+    let answers = if let Some(name) = endpoints::public_dns_name(url, service) {
+        Some(
+            resolve_sign_in_host(&name)
+                .await
+                .ok_or(ConnectFailure::SignIn)?,
+        )
+    } else {
+        None
+    };
+    let prepared = endpoints::prepare_sign_in(url, service, answers.as_deref())
+        .ok_or(ConnectFailure::SignIn)?;
+    let url = prepared.url().to_string();
+    let client = prepared
+        .open(shared, CONNECT_TIMEOUT, REQUEST_TIMEOUT)
+        .client;
+    Ok(PinnedFetch { client, url })
+}
+
+async fn get_reply(
+    http: &reqwest::Client,
+    service: &str,
+    url: &str,
+) -> Result<Reply, ConnectFailure> {
+    let fetch = sign_in_client(http, service, url).await?;
+    let response = fetch
+        .client
+        .get(&fetch.url)
         .header("Accept", "application/json")
         .send()
         .await

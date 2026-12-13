@@ -93,10 +93,12 @@ impl CodeTools {
             let _permit = permit;
             plugin.code.call(&tool, &arguments, gate)
         });
-        let result = tokio::time::timeout(CALL_TIMEOUT, task)
-            .await
-            .map_err(|_| "The workspace tool took too long. Try again.")?
-            .map_err(|_| TOOL_FAILED_TEXT)??;
+        let result = finish_blocking_call(
+            task,
+            CALL_TIMEOUT,
+            "The workspace tool took too long. Try again.",
+        )
+        .await?;
         if *cancelled.borrow() {
             return Err("This workspace is closed.".into());
         }
@@ -275,15 +277,33 @@ impl RemoteToolCaller for ToolRouter {
         let title = plugin.title.clone();
         let (tool, arguments) = (request.tool, request.arguments);
         let task = tokio::task::spawn_blocking(move || plugin.code.call(&tool, &arguments, gate));
-        let text = tokio::time::timeout(CALL_TIMEOUT, task)
-            .await
-            .map_err(|_| "The plugin took too long to answer.".to_owned())?
-            .map_err(|_| TOOL_FAILED_TEXT.to_owned())??;
+        let text =
+            finish_blocking_call(task, CALL_TIMEOUT, "The plugin took too long to answer.").await?;
         Ok(RemoteOutput {
             service_name: title,
             text,
             widget: None,
         })
+    }
+}
+
+/// Waits for a plugin call. When the deadline wins, the caller gets the timeout
+/// and the task is aborted. A result that shows up later is not reported as
+/// success, and dropping the join is not what leaves the task running.
+async fn finish_blocking_call(
+    task: tokio::task::JoinHandle<Result<String, String>>,
+    timeout: Duration,
+    too_slow: &str,
+) -> Result<String, String> {
+    let mut task = task;
+    match tokio::time::timeout(timeout, &mut task).await {
+        Ok(Ok(Ok(text))) => Ok(text),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(TOOL_FAILED_TEXT.to_owned()),
+        Err(_elapsed) => {
+            task.abort();
+            Err(too_slow.to_owned())
+        }
     }
 }
 
@@ -774,5 +794,29 @@ mod tests {
             local.is_err(),
             "localhost is never reachable from plugin code"
         );
+    }
+
+    #[tokio::test]
+    async fn plugin_deadline_join_timeout_is_not_a_late_success() {
+        let (release, waiting) = std::sync::mpsc::channel();
+        let task = tokio::task::spawn_blocking(move || {
+            let _ = waiting.recv();
+            Ok("late success".to_owned())
+        });
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(2),
+            finish_blocking_call(
+                task,
+                Duration::from_millis(40),
+                "The plugin took too long to answer.",
+            ),
+        )
+        .await;
+        let _ = release.send(());
+        let error = outcome
+            .expect("the deadline must not wait for the plugin to finish")
+            .expect_err("a timed-out call is not a success");
+        assert!(error.contains("too long"), "{error}");
+        assert!(!error.contains("late success"));
     }
 }

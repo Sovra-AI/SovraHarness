@@ -97,64 +97,40 @@ impl std::fmt::Debug for StorageSecret {
     }
 }
 
-/// Which plain-http addresses a check accepts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlainHttp {
-    /// Only this computer itself.
-    ThisComputer,
-    /// This computer, or a computer on the home or office network.
-    LocalNetwork,
-}
-
-fn host_is_local(host: &url::Host<&str>, allow: PlainHttp) -> bool {
-    let loopback = match host {
-        url::Host::Domain(name) => name.eq_ignore_ascii_case("localhost"),
+/// `localhost`, a name ending in `.localhost`, or a literal loopback address,
+/// including an IPv4 loopback written as an IPv4-mapped IPv6 address.
+pub fn host_is_this_computer(host: &url::Host<&str>) -> bool {
+    match host {
+        url::Host::Domain(name) => {
+            let name = name.trim_end_matches('.').to_ascii_lowercase();
+            name == "localhost" || name.ends_with(".localhost")
+        }
         url::Host::Ipv4(address) => address.is_loopback(),
-        url::Host::Ipv6(address) => address.is_loopback(),
-    };
-    loopback
-        || (allow == PlainHttp::LocalNetwork
-            && match host {
-                url::Host::Domain(name) => {
-                    let name = name.to_ascii_lowercase();
-                    [".local", ".lan", ".home.arpa"]
-                        .iter()
-                        .any(|suffix| name.ends_with(suffix))
-                }
-                url::Host::Ipv4(address) => address.is_private() || address.is_link_local(),
-                url::Host::Ipv6(address) => {
-                    address.is_unique_local() || address.is_unicast_link_local()
-                }
-            })
+        url::Host::Ipv6(address) => {
+            address.is_loopback()
+                || address
+                    .to_ipv4_mapped()
+                    .is_some_and(|mapped| mapped.is_loopback())
+        }
+    }
 }
 
 /// Checks a service address the person typed. A secret sent over plain http
-/// can be read on the way, so plain http is only accepted for `plain_http`.
+/// can be read on the way, so plain http is only accepted for this computer.
 /// `with_path` allows a folder after the host (`WebDAV`); otherwise the address
 /// must be the host alone.
-pub fn check_address(
-    text: &str,
-    with_path: bool,
-    plain_http: PlainHttp,
-) -> Result<url::Url, &'static str> {
+pub fn check_address(text: &str, with_path: bool) -> Result<url::Url, &'static str> {
     let url = url::Url::parse(text)
         .ok()
         .filter(|url| url.host_str().is_some())
         .ok_or(
             "The storage address must be a web address such as https://s3.eu-west-2.amazonaws.com.",
         )?;
-    let local = url
-        .host()
-        .is_some_and(|host| host_is_local(&host, plain_http));
+    let local = url.host().is_some_and(|host| host_is_this_computer(&host));
     if !(url.scheme() == "https" || (url.scheme() == "http" && local)) {
-        return Err(match plain_http {
-            PlainHttp::ThisComputer => {
-                "The storage address must start with https://. Only a service on this computer may use http://."
-            }
-            PlainHttp::LocalNetwork => {
-                "The storage address must start with https://. Only a service on this computer or your home network may use http://."
-            }
-        });
+        return Err(
+            "The storage address must start with https://. Only a service on this computer may use http://.",
+        );
     }
     let plain = !text.is_empty()
         && text.chars().count() <= MAX_SETTING_CHARS
@@ -332,31 +308,13 @@ impl StoragePlace {
             ));
         }
         let protocol = self.protocol();
-        let plain_http = match self.service {
-            StorageService::MinIo
-            | StorageService::OtherS3
-            | StorageService::Nextcloud
-            | StorageService::OwnCloud
-            | StorageService::OtherWebDav => PlainHttp::LocalNetwork,
-            StorageService::AmazonS3
-            | StorageService::CloudflareR2
-            | StorageService::BackblazeB2
-            | StorageService::Wasabi
-            | StorageService::DigitalOceanSpaces
-            | StorageService::GoogleCloudStorage
-            | StorageService::Hetzner
-            | StorageService::Scaleway
-            | StorageService::Linode
-            | StorageService::AzureBlob => PlainHttp::ThisComputer,
-        };
         // The form's example addresses hold a part to replace, such as <account id>.
         if self.endpoint.contains('<') || self.endpoint.contains('>') {
             return Err(invalid(
                 "Replace the part of the address in < > with your own details.",
             ));
         }
-        check_address(&self.endpoint, protocol != StorageProtocol::S3, plain_http)
-            .map_err(invalid)?;
+        check_address(&self.endpoint, protocol != StorageProtocol::S3).map_err(invalid)?;
         match protocol {
             StorageProtocol::S3 => {
                 if !plain(&self.region) {

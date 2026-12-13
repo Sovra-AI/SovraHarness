@@ -53,11 +53,13 @@ sent to an allowed network destination.
 Evidence: [interpreter implementation](../crates/sovra-wasm/src/lib.rs), especially
 `WasmCodeEngine::load`, `LoadedCode::call`, `WasmCode::run`, and `link`.
 
-A timing qualification follows from the call order: module startup and guest allocation
-execute before `run` starts its elapsed-time clock. They receive fuel limits but
-are outside that clock's coverage. Host network calls also require their own
-runtime deadline. A single hard wall-clock guarantee for the entire invocation
-must therefore be verified at the runtime boundary before being claimed.
+Startup and the runtime join are both inside the time limit. The elapsed-time
+budget starts before module instantiation and guest allocation, so a slow start
+is reported as too slow and is not left to the later fuel-slice loop. When the
+runtime's join wait expires, that call returns the timeout. A result that
+arrives afterward is not reported as success. Tokio cannot preempt an
+already-running blocking worker in the middle of a call, so this is a returned
+timeout, not a claim that the worker thread has already exited.
 
 **Credential protection: a sound production default with a deliberate development exception.**
 The composition root selects `OsCredentialStore` unless both debug assertions
@@ -65,18 +67,18 @@ and `SOVRA_DEV=1` are present. Release builds therefore do not select plaintext
 files through that flag. The production store uses the keyring library and
 returns generic credential errors; the inspected path does not silently fall
 back to disk when the keychain fails. Oversized credentials use a split-entry
-adapter. Its implementation bounds part counts and returns an empty credential
-for missing parts or mismatched total length. Writes replace numbered parts
-before the header; this is not a transactional keychain update. In particular,
-length checks alone do not detect every mixed old/new value after a partial
-rewrite of an existing split secret. Use fault-injection tests before claiming
-atomic token rotation. Evidence: [split storage](../crates/sovra-providers/src/storage/split.rs).
+adapter. Parts from two different saves are not returned, even when the combined
+length still matches. A missing part returns no secret. Writes still replace
+numbered parts before the header, so the update is not one atomic keychain
+transaction. Evidence: [split storage](../crates/sovra-providers/src/storage/split.rs).
 
 Development credentials are plaintext. On Unix, writes tighten the directory
 to 0700 and the file to 0600, including existing files. These permissions reduce
 access by other operating-system users; they do not protect against a process
-already running as the same user. The shown implementation has no equivalent
-explicit Windows ACL adjustment. Development stores should therefore contain
+already running as the same user. On Windows, new and rewritten private files and development credential files
+get an owner-only access list with inheritance turned off. A list that grants
+anyone else is refused. This Mac did not apply that list under a second Windows
+account. Development stores should therefore contain
 separate, limited test credentials. File reads follow ordinary filesystem
 semantics, so this store is not a defense against a hostile local account.
 
@@ -138,13 +140,11 @@ The composition root explicitly starts development access off in release builds,
 even if a development preference was retained. These are strong defaults for a
 powerful interface that can inspect and operate the UI.
 
-The shared private-storage helper rejects symlinks at the checked file/directory
-and enforces owner-only permission bits on Unix. Its non-Unix permission check
-is a no-op: equivalent Windows ACL enforcement is not demonstrated here.
-This is a hardening gap requiring platform validation, not evidence that every
-Windows install is exposed. Inherited user-profile ACLs may protect it, but
-that environmental protection must be verified. Same-user malware remains
-outside what filesystem permissions and a local bearer token can reliably stop.
+The shared private-storage helper rejects symlinks and enforces owner-only
+permission bits on Unix. On Windows the file receives an owner-only access
+list with inheritance off, and a grant to anyone else is refused. A second
+Windows account was not used in this review. Same-user malware remains outside
+what filesystem permissions and a local bearer token can reliably stop.
 Evidence: [endpoint](../crates/sovra-runtime/src/development/endpoint.rs),
 [private storage](../crates/sovra-runtime/src/private_storage.rs),
 [startup policy](../crates/sovra-app/src/main.rs).
@@ -189,12 +189,11 @@ concurrent workspace tools, and retain the semaphore permit inside the blocking
 worker. Those are substantive restrictions beyond model instructions.
 
 The runtime waits at most 60 seconds for the blocking plugin call and gives its
-network gate that deadline. Timing out the join does not itself terminate an
-already-running blocking worker. Combined with the earlier interpreter finding,
-this means the user-facing timeout should not be presented as proof of immediate
-CPU termination during module initialization or allocation. Fuel still bounds
-those phases. A targeted regression should exercise a costly start function and
-allocator, verify eventual worker completion, and measure the actual deadline.
+network gate that deadline. When that wait expires, the caller receives the
+timeout and a result that arrives later is not reported as success. The wait
+does not itself kill an already-running blocking worker at that instant. Fuel
+still bounds the guest. A targeted regression covers a start that is already
+past the budget and a join that must not return a late success.
 Evidence: [plugin runtime](../crates/sovra-runtime/src/plugins/code.rs).
 
 **Data at rest and logs: local storage is not an encryption guarantee.**
@@ -217,25 +216,21 @@ promise that a record disappears exactly fourteen days later.
 Evidence: [logging setup](../crates/sovra-app/src/logging.rs),
 [plugin log host function](../crates/sovra-wasm/src/lib.rs).
 
-**Model endpoints: configurable HTTP is a confidentiality risk.**
-`validate_connection` accepts HTTP as well as HTTPS without limiting HTTP to
-loopback. It rejects credentials embedded in URLs and validates header values,
-which helps prevent accidental URL-secret storage and header injection. But a
-remote plain-HTTP endpoint can expose prompts and authentication material to
-network observers. This is a concrete accepted configuration, not a demonstrated
-attack against a default HTTPS provider. Recommend requiring HTTPS for remote
-endpoints, with an explicit, narrowly scoped local-development exception.
-Evidence: [model connection validation](../crates/sovra-providers/src/connection.rs).
+**Model endpoints: plain HTTP stays on this computer.**
+`validate_connection` accepts plain HTTP only for `localhost`, a name ending in
+`.localhost`, or a literal loopback address. Online storage uses the same rule,
+including a server on a home or office network. Embedded URL credentials, query
+strings, and fragments stay rejected. A remote plain-HTTP endpoint is refused
+so prompts and keys are not sent in the clear.
+Evidence: [model connection validation](../crates/sovra-providers/src/connection.rs),
+[storage addresses](../crates/sovra-core/src/storage.rs).
 
 **Connected services: do not generalize the plugin network sandbox.**
 The MCP HTTP client refuses redirects and sets request/connect deadlines.
-Sign-in URL validation rejects unsafe schemes, embedded credentials, and many
-literal/local-name private destinations. However, the inspected validator
-classifies ordinary dotted DNS names as public without resolving them, and the
-shared MCP client shown here does not install the plugin's public-address DNS
-resolver. A domain resolving to a private address therefore needs a dedicated
-end-to-end test before claiming DNS-rebinding-resistant SSRF protection for
-this path. TLS remains a separate constraint on any practical exploit.
+A sign-in host name is resolved before use. Every address is classified, and a
+private, link-local, or loopback answer is refused unless it is the address
+already typed. The fetch connects only to those checked addresses, so a later
+lookup cannot move it. Local MCP programs are a separate limit, below.
 Evidence: [MCP endpoint policy](../crates/sovra-runtime/src/mcp/endpoints.rs),
 [MCP client](../crates/sovra-runtime/src/mcp.rs).
 Local MCP programs launch as child processes with kill-on-drop; that lifecycle
@@ -254,11 +249,11 @@ from an ignore entry.
 Evidence: [workspace lints](../Cargo.toml), [dependency policy](../deny.toml),
 [CI gate](../.github/workflows/ci.yml).
 
-The release workflow conditionally signs/notarizes when signing secrets are
-available. It can skip signing when they are absent. The workflow alone cannot
-prove that a particular downloaded installer is signed: verify the actual
-published artifact, platform signature and release provenance. Making signing
-mandatory for production publication would strengthen distribution assurance.
+The release workflow uploads a platform only after its signature check passes.
+A missing signing secret, or a failed check, skips that platform and still
+uploads the platforms that passed. Linux has no code-signing secret, so its
+official installer is not uploaded. A release that was published before this
+change is not rewritten; verify that downloaded file's signature separately.
 Evidence: [release workflow](../.github/workflows/release.yml).
 
 **AI-specific threat model.**
@@ -344,8 +339,8 @@ Evidence: [GitHub scopes](../crates/sovra-core/src/github.rs),
 [Google adapter](../crates/sovra-google/src/lib.rs),
 [Microsoft adapter](../crates/sovra-microsoft/src/lib.rs).
 
-Online-storage documentation explicitly permits some private-network HTTP
-services and warns that network observers can read passwords. It describes
+Online storage accepts plain HTTP only for a service on this computer.
+A home or office server has to use HTTPS. It describes
 separate permission to save and confirmation before replacement. Treat those
 as capability-specific rules, not a universal guarantee against accidental
 sharing. Native voice is another distinct trust boundary: its documented
@@ -360,18 +355,20 @@ verification in this review. Sources: [online storage](online-storage.md),
 
 | Priority | Finding or risk | Recommended action | Evidence needed to close |
 | --- | --- | --- | --- |
-| High when used remotely | Plain HTTP model endpoints accepted | Require HTTPS outside an explicit local exception | Validation and credential-transmission regression tests |
+| High when used remotely | Plain HTTP is only for this computer | Keep refusing every other plain-HTTP server | Regressions cover localhost, loopback, and a refused home-network address |
 | High for hostile code | Ordinary coding/MCP programs are trusted native processes | Provide real OS isolation or clearly scope execution to trusted projects | Platform escape and denied-access tests |
-| High for release assurance | Signing can be skipped | Require production signatures and verify actual installers | Signature/notarization results for every platform artifact |
-| Medium, exposure-dependent | Windows private-file ACL enforcement not demonstrated | Enforce or validate owner-only ACLs | Tests under a second local account |
-| Medium, needs reproduction | MCP sign-in URL checks do not demonstrate DNS pinning | Apply resolved-address policy to metadata-driven requests | DNS rebinding/private-target tests |
-| Medium, availability | Plugin timeout does not terminate a blocking worker immediately | Cover startup/allocation in bounded execution policy | Measured adversarial startup/allocator tests |
+| High for release assurance | An unsigned installer is not uploaded | A missing signature skips that platform and still uploads the others | The release decision test, plus the signature log from a real release run |
+| Medium, exposure-dependent | Windows private files get an owner-only access list with inheritance off | Keep refusing a grant to anyone else | The access-list decision is tested. A second Windows account was not used |
+| Medium | A sign-in name is resolved before the browser opens | Keep refusing a private, link-local, or loopback answer unless it is the typed address | Injected answers cover 127.0.0.1, a private address, and 169.254.169.254 |
+| Medium, availability | A plugin that runs out of time is reported as too slow | Keep the startup clock, and do not treat a late join as success | Regressions cover a slow start and a late join. The blocking worker is not killed at that instant |
 | Medium, confidentiality | Logs, cached models and local data depend on host protections | Document retention; enforce permissions; consider encryption and integrity rechecks | Filesystem and log-content tests |
 | Ongoing | Dependencies include explicit advisory exceptions | Revalidate reachability and remove exceptions as fixes become usable | Current platform dependency graphs and advisory review |
 
 The priorities describe deployment consequences, not CVSS scores or confirmed
-remote exploits. The Windows, DNS and timeout items need targeted validation
-before making stronger exploitability claims. Keep development access off when
+remote exploits. Plain HTTP, Windows file access, sign-in names, plugin time,
+and release upload are stated as they behave now. A second Windows account was
+not used, and same-user malware is still outside what a file access list stops.
+Keep development access off when
 unneeded, forget lost phones, review trusted recipients and scheduled sends,
 use limited service credentials, and protect the host and its backups. Those
 steps reduce exposure without implying they repair the implementation gaps.
