@@ -601,15 +601,20 @@ fn this_repository_is_added_as_a_plugin_with_every_skill() {
         names,
         [
             "thank-you-note",
+            "session-goals",
             "add-a-sovra-feature",
             "change-sovra-screens",
             "finish-a-sovra-change",
             "fix-a-sovra-bug",
             "make-a-sovra-plugin",
         ],
-        "the template's example skill comes along; skills/ holds this repository's own"
+        "the template, coding-tool plugins, and repository skills all come along"
     );
-    let plugin_maker = &package.skills[5];
+    let plugin_maker = package
+        .skills
+        .iter()
+        .find(|skill| skill.name == "make-a-sovra-plugin")
+        .unwrap();
     assert_eq!(
         plugin_maker.resources.keys().collect::<Vec<_>>(),
         ["plugin-rules.md"]

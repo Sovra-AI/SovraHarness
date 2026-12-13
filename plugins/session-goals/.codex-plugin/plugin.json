@@ -1,0 +1,12 @@
+{
+  "name": "session-goals",
+  "version": "1.0.0",
+  "description": "See the main goals of a coding session, their status, supporting evidence, and what is left to do.",
+  "skills": "./skills/",
+  "author": { "name": "Sovra-AI" },
+  "interface": {
+    "displayName": "Session Goals",
+    "shortDescription": "Goals, progress, evidence, and next steps",
+    "defaultPrompt": ["Summarize this session's main goals and what is left to do."]
+  }
+}
