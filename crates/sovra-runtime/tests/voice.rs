@@ -1089,14 +1089,14 @@ impl AudioDevice for HeldAudio {
             if self.release.load(Ordering::SeqCst) {
                 break;
             }
-            match controls.recv_timeout(Duration::from_millis(50)) {
-                Ok(AudioControl::Pause | AudioControl::Resume) => {}
+            let stop = match controls.recv_timeout(Duration::from_millis(50)) {
+                Ok(AudioControl::Pause | AudioControl::Resume) => false,
+                Err(RecvTimeoutError::Timeout) => started.elapsed() > Duration::from_secs(20),
                 Ok(AudioControl::Cancel | AudioControl::Finish)
-                | Err(RecvTimeoutError::Disconnected) => break,
-                Err(RecvTimeoutError::Timeout) if started.elapsed() > Duration::from_secs(20) => {
-                    break;
-                }
-                Err(RecvTimeoutError::Timeout) => {}
+                | Err(RecvTimeoutError::Disconnected) => true,
+            };
+            if stop {
+                break;
             }
         }
         self.active.fetch_sub(1, Ordering::SeqCst);

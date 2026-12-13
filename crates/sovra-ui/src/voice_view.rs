@@ -159,7 +159,7 @@ pub(crate) fn microphone(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     };
     let trigger = design::round_icon_button("voice-microphone", design::tokens(cx).chat.send_size)
         .ghost()
-        .icon(gpui_kit::assets::IconName::Mic)
+        .icon(IconName::Mic)
         .selected(busy)
         .tooltip(label)
         .accessibility_label(label)
@@ -301,10 +301,7 @@ pub(crate) fn recording_strip(shell: &Shell, cx: &Context<Shell>) -> Option<AnyE
         }
         row = row.child(wave);
     } else {
-        row = row.child(design::status_icon(
-            gpui_kit::assets::IconName::LoaderCircle,
-            |icon| icon,
-        ));
+        row = row.child(design::status_icon(IconName::LoaderCircle, |icon| icon));
     }
     row = row.child(
         gpui_kit::div()
@@ -319,7 +316,7 @@ pub(crate) fn recording_strip(shell: &Shell, cx: &Context<Shell>) -> Option<AnyE
     row = row.child(
         design::round_icon_button("voice-stop", t.chat.send_size)
             .ghost()
-            .icon(gpui_kit::assets::IconName::X)
+            .icon(IconName::X)
             .tooltip("Cancel recording")
             .accessibility_label("Cancel recording and keep draft")
             .on_click(cx.listener(|shell, _, _, cx| shell.voice_command(VoiceCommand::Cancel, cx))),
@@ -328,7 +325,7 @@ pub(crate) fn recording_strip(shell: &Shell, cx: &Context<Shell>) -> Option<AnyE
         row = row.child(
             design::round_icon_button("voice-finish", t.chat.send_size)
                 .ghost()
-                .icon(gpui_kit::assets::IconName::Check)
+                .icon(IconName::Check)
                 .tooltip("Finish recording")
                 .accessibility_label("Finish recording and add words to draft")
                 .on_click(cx.listener(|shell, _, _, cx| {
@@ -546,10 +543,7 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
                 | VoiceActivity::Transcribing
         )
     {
-        status_row = status_row.child(design::status_icon(
-            gpui_kit::assets::IconName::LoaderCircle,
-            |icon| icon,
-        ));
+        status_row = status_row.child(design::status_icon(IconName::LoaderCircle, |icon| icon));
     }
     panel = panel.child(status_row);
     if let Some(notice) = &state.notice

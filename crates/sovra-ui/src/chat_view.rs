@@ -1286,6 +1286,10 @@ fn render_thinking(
     block
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "pause and stop sit on the same reply row as the existing actions"
+)]
 fn render_assistant_segment(
     state: &WorkspaceState,
     voice: &VoiceState,
