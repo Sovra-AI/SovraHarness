@@ -16,7 +16,7 @@ does. **Cancel recording** discards only the recording and keeps your draft.
 Quiet recordings are amplified locally without changing your system volume.
 Recordings last at most two minutes. Sovra adds the words to that
 conversation's draft, including if you have switched chats. Review and edit
-them, then send when ready. Longer recordings are split at quiet boundaries so
+them, then send when ready. The detected language appears above the draft. Longer recordings are split at quiet boundaries so
 Whisper receives every part. If transcription fails, choose **Retry** to use
 the kept recording or **Discard recording** to delete it. Kept recordings are
 temporary and are removed when Sovra closes.
@@ -27,7 +27,8 @@ cancel recording, playback or setup. The **+** menu contains attachments,
 helpers and thinking choices, so those options do not crowd the message box.
 
 Finished chat messages, and Code requests and finished replies, have a play
-icon (**Read aloud**). While one is read, the panel offers **Pause reading**,
+icon (**Read aloud**). It becomes a stop button for the active message.
+Playback starts with a short phrase while Sovra prepares the next part. The controls above the chat draft offer **Pause reading**,
 **Resume reading**, and **Stop reading**. On the Voice card in Plugins those
 actions are **Pause**, **Resume**, and **Stop**. **Speed** there cycles 75%,
 100%, 125%, and 150% and applies to the next message. Read-aloud uses an

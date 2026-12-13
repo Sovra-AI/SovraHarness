@@ -1,7 +1,7 @@
 //! Shared in-chat setup and official-plugin controls for local voice.
 use crate::{
     RuntimeClient,
-    design::{self, SovraStyled as _, Surface, TextRole},
+    design::{self, SovraStyled as _, TextRole},
     shell::Shell,
 };
 use gpui_kit::component::{
@@ -28,6 +28,7 @@ pub(crate) struct VoiceUi {
     pub(crate) remove_confirm: bool,
     pub(crate) request: u64,
     pub(crate) pending: Option<(u64, String)>,
+    pub(crate) awaiting_playback: bool,
     pub(crate) selected_message: Option<(String, String)>,
 }
 
@@ -51,6 +52,9 @@ impl Shell {
             .send(Command::Voice(command))
             .is_err()
         {
+            self.voice.pending = None;
+            self.voice.awaiting_playback = false;
+            self.voice.open = true;
             self.voice.state.notice =
                 Some("Voice is unavailable while Sovra reconnects. Please try again.".into());
         }
@@ -80,19 +84,35 @@ impl Shell {
                 },
                 cx,
             );
+            return;
         }
         self.refresh(cx);
+    }
+
+    pub(crate) fn toggle_message_audio(
+        &mut self,
+        id: String,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.voice.state.message_id.as_ref() == Some(&id) {
+            self.voice_command(VoiceCommand::Stop, cx);
+        } else {
+            self.read_aloud(id, text, cx);
+        }
     }
 
     pub(crate) fn read_aloud(&mut self, id: String, text: String, cx: &mut Context<Self>) {
         if crate::remote_control_view::is_remote_input(cx) {
             return;
         }
-        self.voice.open = true;
         self.chat.composer_options_open = false;
         self.skill_menu.dismissed = true;
         if self.voice.state.ready() {
             self.voice.selected_message = None;
+            self.voice.awaiting_playback = true;
+            self.voice.open =
+                self.voice.state.can_retry || is_dictating(&self.voice.state.activity);
             self.voice_command(
                 VoiceCommand::Speak {
                     message_id: id,
@@ -101,9 +121,13 @@ impl Shell {
                 cx,
             );
         } else {
+            if self.state.active_tab != sovra_core::NavTab::Chat {
+                self.select_tab(sovra_core::NavTab::Chat, cx);
+            }
+            self.voice.open = true;
             self.voice.selected_message = Some((id, text));
+            self.refresh(cx);
         }
-        self.refresh(cx);
     }
 
     pub(crate) fn voice_skill(
@@ -153,6 +177,15 @@ pub(crate) fn microphone(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         || shell.voice.state.can_retry
         || shell.voice.pending.is_some()
         || shell.voice.state.activity != VoiceActivity::Idle;
+    if shell.voice.state.message_id.is_some() {
+        return design::round_icon_button("voice-microphone", design::tokens(cx).chat.send_size)
+            .ghost()
+            .icon(gpui_kit::assets::IconName::Mic)
+            .tooltip("Stop reading to record")
+            .accessibility_label("Stop reading to record")
+            .disabled(true)
+            .into_any_element();
+    }
     let label = if recording {
         "Finish recording and add words to draft"
     } else if inline {
@@ -164,8 +197,22 @@ pub(crate) fn microphone(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     };
     let trigger = design::round_icon_button("voice-microphone", design::tokens(cx).chat.send_size)
         .ghost()
-        .icon(gpui_kit::assets::IconName::Mic)
-        .selected(busy)
+        .icon(if recording {
+            gpui_kit::assets::IconName::Square
+        } else {
+            gpui_kit::assets::IconName::Mic
+        })
+        .bg(if recording {
+            cx.theme().danger
+        } else {
+            design::tokens(cx).subtle
+        })
+        .text_color(if recording {
+            cx.theme().danger_foreground
+        } else {
+            cx.theme().foreground
+        })
+        .selected(busy && !recording)
         .tooltip(label)
         .accessibility_label(label)
         .disabled(crate::remote_control_view::is_remote_input(cx) || (inline && !recording))
@@ -238,9 +285,45 @@ fn is_dictating(activity: &VoiceActivity) -> bool {
     )
 }
 
-/// Input-driven history, never a decorative animation that implies a silent mic works.
-pub(crate) fn recording_strip(shell: &Shell, cx: &Context<Shell>) -> Option<AnyElement> {
+/// Voice feedback belongs to the active draft and playback controls stay in reach.
+pub(crate) fn composer_status(shell: &Shell, cx: &Context<Shell>) -> Option<AnyElement> {
     let state = &shell.voice.state;
+    if matches!(
+        state.activity,
+        VoiceActivity::PreparingSpeech | VoiceActivity::Speaking | VoiceActivity::Paused
+    ) {
+        return Some(playback_strip(state, cx));
+    }
+    if state.activity == VoiceActivity::Idle
+        && state.ready()
+        && !state.detected_languages.is_empty()
+        && state
+            .recording_request
+            .as_ref()
+            .is_some_and(|(session, _)| *session == shell.state.session_id)
+    {
+        let label = format!(
+            "Detected language · {}",
+            state
+                .detected_languages
+                .iter()
+                .map(|tag| sovra_core::models::UiLanguage::from_tag(tag)
+                    .english_name()
+                    .to_owned())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        return Some(
+            gpui_kit::div()
+                .id("voice-detected-language")
+                .test_support()
+                .aria_label(label.clone())
+                .px(design::tokens(cx).space.small)
+                .sovra_text(TextRole::Caption, cx)
+                .child(label)
+                .into_any_element(),
+        );
+    }
     if !is_dictating(&state.activity) {
         return None;
     }
@@ -344,120 +427,146 @@ pub(crate) fn recording_strip(shell: &Shell, cx: &Context<Shell>) -> Option<AnyE
     Some(row.into_any_element())
 }
 
-pub(crate) fn read_button(id: &str, index: usize, cx: &Context<Shell>) -> Button {
-    read_button_at(id, index, "voice-read-message", cx)
+pub(crate) fn play_control(
+    id: impl Into<gpui_kit::ElementId>,
+    active: bool,
+    cx: &gpui_kit::App,
+) -> Button {
+    let t = design::tokens(cx);
+    design::round_icon_button(id, t.chat.send_size)
+        .ghost()
+        .bg(if active { cx.theme().primary } else { t.subtle })
+        .text_color(if active {
+            cx.theme().primary_foreground
+        } else {
+            cx.theme().foreground
+        })
+        .border_1()
+        .border_color(t.material_border)
+        .icon(if active {
+            gpui_kit::assets::IconName::Square
+        } else {
+            gpui_kit::assets::IconName::Play
+        })
+        .tooltip(if active { "Stop reading" } else { "Read aloud" })
+        .accessibility_label(if active {
+            "Stop reading this message"
+        } else {
+            "Read this message aloud"
+        })
+}
+
+pub(crate) fn read_button(shell: &Shell, id: &str, index: usize, cx: &Context<Shell>) -> Button {
+    read_button_at(shell, id, index, "voice-read-message", cx)
 }
 
 pub(crate) fn read_button_at(
+    shell: &Shell,
     id: &str,
     index: usize,
     placement: &'static str,
     cx: &Context<Shell>,
 ) -> Button {
     let id = id.to_owned();
-    design::button((placement, index), "", cx)
-        .ghost()
-        .icon(gpui_kit::assets::IconName::Play)
-        .tooltip("Read aloud")
-        .accessibility_label("Read this message aloud")
-        .on_click(cx.listener(move |shell, _, _, cx| {
-            if let Some(text) = crate::chat_view::message_words(&shell.state, &id) {
-                shell.read_aloud(id.clone(), text, cx);
-            }
-        }))
+    play_control(
+        (placement, index),
+        shell.voice.state.message_id.as_ref() == Some(&id),
+        cx,
+    )
+    .on_click(cx.listener(move |shell, _, _, cx| {
+        if let Some(text) = crate::chat_view::message_words(&shell.state, &id) {
+            shell.toggle_message_audio(id.clone(), text, cx);
+        }
+    }))
+}
+
+fn playback_strip(state: &VoiceState, cx: &Context<Shell>) -> AnyElement {
+    let t = design::tokens(cx);
+    let paused = state.activity == VoiceActivity::Paused;
+    let status = if paused {
+        "Paused"
+    } else if state.activity == VoiceActivity::PreparingSpeech {
+        "Preparing audio…"
+    } else {
+        "Reading aloud"
+    };
+    h_flex()
+        .id("voice-playback-strip")
+        .test_support()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .gap(t.space.compact)
+        .px(t.space.small)
+        .py(t.space.compact)
+        .child(
+            gpui_kit::div()
+                .id("voice-status")
+                .test_support()
+                .aria_label(status)
+                .flex_1()
+                .min_w_0()
+                .sovra_text(TextRole::Caption, cx)
+                .child(status),
+        )
+        .child(
+            design::button(
+                if paused {
+                    "voice-resume"
+                } else {
+                    "voice-pause"
+                },
+                "",
+                cx,
+            )
+            .ghost()
+            .xsmall()
+            .icon(if paused {
+                gpui_kit::assets::IconName::Play
+            } else {
+                gpui_kit::assets::IconName::Pause
+            })
+            .tooltip(if paused {
+                "Resume reading"
+            } else {
+                "Pause reading"
+            })
+            .accessibility_label(if paused {
+                "Resume reading"
+            } else {
+                "Pause reading"
+            })
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.voice_command(
+                    if paused {
+                        VoiceCommand::Resume
+                    } else {
+                        VoiceCommand::Pause
+                    },
+                    cx,
+                );
+            })),
+        )
+        .child(
+            design::button("voice-stop", "", cx)
+                .ghost()
+                .xsmall()
+                .icon(gpui_kit::assets::IconName::Square)
+                .tooltip("Stop reading")
+                .accessibility_label("Stop reading")
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.voice_command(VoiceCommand::Stop, cx);
+                })),
+        )
+        .into_any_element()
 }
 
 pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
     let state = &shell.voice.state;
-    if !plugin
-        && matches!(
-            state.activity,
-            VoiceActivity::PreparingSpeech | VoiceActivity::Speaking | VoiceActivity::Paused
-        )
-    {
-        let paused = state.activity == VoiceActivity::Paused;
-        let status = if paused {
-            "Paused"
-        } else if state.activity == VoiceActivity::PreparingSpeech {
-            "Preparing audio…"
-        } else {
-            "Reading aloud"
-        };
-        return h_flex()
-            .id("voice-panel")
-            .test_support()
-            .w_full()
-            .min_w_0()
-            .items_center()
-            .gap(t.space.compact)
-            .px(t.space.small)
-            .py(t.space.compact)
-            .sovra_surface(Surface::Subtle, cx)
-            .child(
-                gpui_kit::div()
-                    .id("voice-status")
-                    .test_support()
-                    .aria_label(status)
-                    .flex_1()
-                    .min_w_0()
-                    .sovra_text(TextRole::Caption, cx)
-                    .child(status),
-            )
-            .child(
-                design::button(
-                    if paused {
-                        "voice-resume"
-                    } else {
-                        "voice-pause"
-                    },
-                    "",
-                    cx,
-                )
-                .ghost()
-                .xsmall()
-                .icon(if paused {
-                    gpui_kit::assets::IconName::Play
-                } else {
-                    gpui_kit::assets::IconName::Pause
-                })
-                .tooltip(if paused {
-                    "Resume reading"
-                } else {
-                    "Pause reading"
-                })
-                .accessibility_label(if paused {
-                    "Resume reading"
-                } else {
-                    "Pause reading"
-                })
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.voice_command(
-                        if paused {
-                            VoiceCommand::Resume
-                        } else {
-                            VoiceCommand::Pause
-                        },
-                        cx,
-                    );
-                })),
-            )
-            .child(
-                design::button("voice-stop", "", cx)
-                    .ghost()
-                    .xsmall()
-                    .icon(gpui_kit::assets::IconName::Square)
-                    .tooltip("Stop reading")
-                    .accessibility_label("Stop reading")
-                    .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.voice_command(VoiceCommand::Stop, cx);
-                    })),
-            )
-            .into_any_element();
-    }
     let active = state.activity != VoiceActivity::Idle;
     // On Plugins the glass card already shows the title, summary and On/Off pill.
-    // Chat keeps this panel's own title and surface.
+    // In chat the popover supplies the surface.
     let mut panel = v_flex()
         .id(if plugin {
             "voice-plugin"
@@ -471,18 +580,33 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
     if plugin {
         panel = panel.pt(t.space.compact);
     } else {
-        panel = panel
-            .p(t.space.small)
-            .sovra_surface(Surface::Subtle, cx)
-            .child(gpui_kit::div().sovra_text(TextRole::Body, cx).child(
-                if state.microphone_issue.is_some() {
-                    "Microphone access"
-                } else if state.installed {
-                    "Voice"
-                } else {
-                    "Add Voice"
-                },
-            ));
+        let title = if state.microphone_issue.is_some() {
+            "Microphone access"
+        } else if state.installed {
+            "Dictation"
+        } else {
+            "Add Voice"
+        };
+        let mut header = h_flex().w_full().items_center().gap(t.space.small).child(
+            gpui_kit::div()
+                .flex_1()
+                .sovra_text(TextRole::SectionTitle, cx)
+                .child(title),
+        );
+        if !active && state.download.is_none() {
+            header = header.child(
+                design::round_icon_button("voice-dismiss", t.chat.send_size)
+                    .ghost()
+                    .icon(gpui_kit::assets::IconName::X)
+                    .tooltip("Close voice controls")
+                    .accessibility_label("Close voice controls")
+                    .on_click(cx.listener(|shell, _, _, cx| {
+                        shell.voice.open = false;
+                        cx.notify();
+                    })),
+            );
+        }
+        panel = panel.child(header);
     }
     let description = if let Some((received, total)) = state.download {
         match state.setup_stage {
@@ -504,7 +628,7 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
                 if let Some(notice) = &state.notice {
                     notice.clone()
                 } else if state.enabled {
-                    "Your spoken words appear in the message box for review.".into()
+                    "Dictate into your draft.".into()
                 } else {
                     "Voice is turned off. Your models are kept for next time.".into()
                 }
@@ -553,7 +677,9 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
             |icon| icon,
         ));
     }
-    panel = panel.child(status_row);
+    if plugin || !state.ready() || active || state.notice.is_some() || state.can_retry {
+        panel = panel.child(status_row);
+    }
     if let Some(notice) = &state.notice
         && (state.activity != VoiceActivity::Idle || !state.installed || state.download.is_some())
     {
@@ -643,7 +769,8 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
         ));
     } else {
         actions = actions.child(
-            design::button("voice-start", "Start talking", cx)
+            design::primary_button("voice-start", "Record", cx)
+                .icon(gpui_kit::assets::IconName::Mic)
                 .on_click(cx.listener(|shell, _, _, cx| shell.start_dictation(cx))),
         );
         if let Some((id, text)) = &shell.voice.selected_message {
@@ -723,20 +850,6 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
             );
             panel = panel.child(gpui_kit::div().sovra_text(TextRole::Caption,cx).child(if state.can_retry { "Remove Voice and discard the kept recording? Messages and drafts stay. Voice will need downloading again." } else { "Remove downloaded voice files? Messages and drafts stay. Voice will need downloading again." }));
         }
-    }
-    if !plugin && !active && state.download.is_none() {
-        actions = actions.child(
-            design::button(
-                "voice-dismiss",
-                if state.installed { "Close" } else { "Not now" },
-                cx,
-            )
-            .ghost()
-            .on_click(cx.listener(|shell, _, _, cx| {
-                shell.voice.open = false;
-                shell.refresh(cx);
-            })),
-        );
     }
     panel.child(actions).into_any_element()
 }

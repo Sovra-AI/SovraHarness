@@ -210,7 +210,7 @@ fn fixture(root: &Path) {
     let files = [
         (
             format!("{engine}/bin/sherpa-onnx-offline"),
-            "#!/bin/sh\nprintf '%s' '{\"text\":\"Buy milk.\"}'\n",
+            "#!/bin/sh\nprintf '%s' '{\"text\":\"Buy milk.\",\"lang\":\"en\"}'\n",
         ),
         (
             format!("{engine}/bin/sherpa-onnx-offline-tts"),
@@ -298,7 +298,8 @@ async fn dictation_is_session_scoped_cancel_discards_and_disable_stops_playback(
             break;
         }
     }
-    state(&client, |s| s.activity == VoiceActivity::Idle).await;
+    let completed = state(&client, |s| s.activity == VoiceActivity::Idle).await;
+    assert_eq!(completed.detected_languages, ["en"]);
     send(
         &client,
         VoiceCommand::Record {

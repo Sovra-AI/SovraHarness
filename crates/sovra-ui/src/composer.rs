@@ -242,7 +242,7 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 )
         }))
         .children(crate::team_view::composer_team_note(shell, cx))
-        .children(crate::voice_view::recording_strip(shell, cx))
+        .children(crate::voice_view::composer_status(shell, cx))
         .child(
             bar.child(render_options(shell, cx))
                 .child(

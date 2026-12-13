@@ -62,6 +62,7 @@ pub struct VoiceState {
     pub microphone: Option<String>,
     pub microphone_issue: Option<MicrophoneIssue>,
     pub input_level: u8,
+    pub detected_languages: Vec<String>,
     pub activity: VoiceActivity,
     pub message_id: Option<String>,
     pub speed_percent: u16,
@@ -82,6 +83,7 @@ impl Default for VoiceState {
             microphone: None,
             microphone_issue: None,
             input_level: 0,
+            detected_languages: Vec::new(),
             activity: VoiceActivity::Idle,
             message_id: None,
             speed_percent: 100,
@@ -244,10 +246,16 @@ pub fn speech_chunks(text: &str) -> Vec<&str> {
     let mut chunks = Vec::new();
     let mut rest = text.trim();
     while !rest.is_empty() {
-        let end = rest.char_indices().nth(800).map_or(rest.len(), |(i, _)| i);
+        // Start playback with a short phrase, then amortize synthesis over longer parts.
+        let limit = if chunks.is_empty() { 72 } else { 260 };
+        let end = rest
+            .char_indices()
+            .nth(limit)
+            .map_or(rest.len(), |(i, _)| i);
         let end = if end < rest.len() {
             rest[..end]
-                .rfind(['.', '!', '?', '\n', ' '])
+                .rfind(['.', '!', '?', '\n'])
+                .or_else(|| rest[..end].rfind(' '))
                 .filter(|i| *i > 0)
                 .map_or(end, |i| i + 1)
         } else {
@@ -266,7 +274,8 @@ mod chunk_tests {
         let text = "Hello 世界. ".repeat(400);
         let chunks = super::speech_chunks(&text);
         assert!(chunks.len() > 1);
-        assert!(chunks.iter().all(|chunk| chunk.chars().count() <= 800));
+        assert!(chunks[0].chars().count() <= 72);
+        assert!(chunks.iter().all(|chunk| chunk.chars().count() <= 260));
         assert_eq!(
             chunks
                 .iter()

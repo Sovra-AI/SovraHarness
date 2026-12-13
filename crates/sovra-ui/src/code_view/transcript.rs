@@ -44,6 +44,7 @@ fn call_icon(call: &CodeCall) -> IconName {
 impl CodeView {
     fn message_play_button(
         &self,
+        session_id: &str,
         index: usize,
         text: &str,
         placement: &'static str,
@@ -51,25 +52,26 @@ impl CodeView {
     ) -> impl IntoElement + use<> {
         let shell = self.shell.clone();
         let words = text.to_owned();
-        design::button((placement, index), "", cx)
-            .ghost()
-            .xsmall()
-            .icon(IconName::Play)
-            .tooltip("Read aloud")
-            .accessibility_label("Read this message aloud")
-            .on_click(cx.listener(move |_, _, window, cx| {
+        let id = format!("code/{session_id}/{index}");
+        let active = shell
+            .upgrade()
+            .is_some_and(|shell| shell.read(cx).voice.state.message_id.as_ref() == Some(&id));
+        crate::voice_view::play_control((placement, index), active, cx).on_click(cx.listener(
+            move |_, _, window, cx| {
                 let shell = shell.clone();
                 let words = words.clone();
+                let id = id.clone();
                 // Shell refreshes the active Code view. Wait until this click has
                 // released that view before asking Shell to start playback.
                 window.defer(cx, move |_, cx| {
                     if let Some(shell) = shell.upgrade() {
                         shell.update(cx, |shell, cx| {
-                            shell.read_aloud(format!("code-message-{index}"), words, cx);
+                            shell.toggle_message_audio(id, words, cx);
                         });
                     }
                 });
-            }))
+            },
+        ))
     }
 
     pub(super) fn transcript(
@@ -110,7 +112,7 @@ impl CodeView {
                     .justify_end()
                     .items_center()
                     .gap(t.space.compact)
-                    .child(self.message_play_button(index, text, "code-play-message", cx))
+                    .child(self.message_play_button(session_id, index, text, "code-play-message", cx))
                     // Every request can be gone back to, as OpenCode reverts a message.
                     .children((!running && starts.contains(&(removed + index))).then(|| {
                         let (session_id, entry) = (session_id.to_owned(), removed + index);
@@ -188,6 +190,7 @@ impl CodeView {
                     if !text.trim().is_empty() {
                         if reply_finished {
                             reply = reply.child(self.message_play_button(
+                                session_id,
                                 index,
                                 text,
                                 "code-play-message",
@@ -239,6 +242,7 @@ impl CodeView {
                         );
                         if reply_finished && text.len() >= 800 {
                             reply = reply.child(self.message_play_button(
+                                session_id,
                                 index,
                                 text,
                                 "code-play-message-end",

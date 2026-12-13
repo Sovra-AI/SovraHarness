@@ -862,7 +862,7 @@ fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl Into
                     .and_then(|answer| answer.segments.get(segment))
                     .is_some_and(|part| part.soft);
                 (
-                    render_assistant_segment(state, msg, message, segment, streaming, chat, cx)
+                    render_assistant_segment(shell, msg, message, segment, streaming, cx)
                         .into_any_element(),
                     // A paragraph continued between sentences gets no gap.
                     match (segment, soft) {
@@ -948,7 +948,7 @@ fn render_user_message(
                 .share
                 .control(&msg.id, !msg.text.trim().is_empty(), index, cx),
         )
-        .child(crate::voice_view::read_button(&msg.id, index, cx))
+        .child(crate::voice_view::read_button(shell, &msg.id, index, cx))
         .child(
             design::button(("copy-user-message", index), "", cx)
                 .ghost()
@@ -1265,14 +1265,14 @@ fn render_thinking(
 }
 
 fn render_assistant_segment(
-    state: &WorkspaceState,
+    shell: &Shell,
     msg: &ChatMessage,
     index: usize,
     segment: usize,
     streaming: bool,
-    chat: &ChatPresentation,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
+    let Shell { state, chat, .. } = shell;
     let t = design::tokens(cx);
     let markdown = chat
         .markdown
@@ -1290,6 +1290,7 @@ fn render_assistant_segment(
     let mut content = v_flex().flex_1().min_w_0().gap(t.space.small);
     if first && answering && msg.text.len() >= 800 {
         content = content.child(h_flex().w_full().child(crate::voice_view::read_button_at(
+            shell,
             &msg.id,
             index,
             "voice-read-message-top",
@@ -1486,7 +1487,7 @@ fn render_assistant_segment(
             content = content.child(
                 h_flex()
                     .id(("message-actions", index))
-                    .child(crate::voice_view::read_button(&msg.id, index, cx))
+                    .child(crate::voice_view::read_button(shell, &msg.id, index, cx))
                     .w_full()
                     .flex_wrap()
                     .items_center()

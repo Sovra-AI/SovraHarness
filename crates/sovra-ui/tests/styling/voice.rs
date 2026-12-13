@@ -189,9 +189,33 @@ fn code_reply_play_survives_shell_refresh_and_reads_the_reply(cx: &mut TestAppCo
     settle(cx);
     let observed: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
     assert!(observed.contains(&Command::Voice(VoiceCommand::Speak {
-        message_id: "code-message-0".into(),
+        message_id: format!("code/{session_id}/0"),
         text: "The answer is ready.".into(),
     })));
+    events
+        .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+            activity: sovra_core::voice::VoiceActivity::Speaking,
+            message_id: Some(format!("code/{session_id}/0")),
+            installed: true,
+            supported: true,
+            ..VoiceState::default()
+        })))
+        .unwrap();
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find(("code-play-message", 0usize)).label(),
+            Some("Stop reading this message")
+        );
+        window.click(("code-play-message", 0usize), cx);
+    })
+    .unwrap();
+    settle(cx);
+    assert!(
+        std::iter::from_fn(|| commands.try_recv().ok())
+            .any(|command| command == Command::Voice(VoiceCommand::Stop))
+    );
     cx.update_window(window.into(), |_, window, _| window.remove_window())
         .unwrap();
 }
@@ -269,7 +293,7 @@ fn earlier_code_replies_keep_their_play_button_while_a_new_reply_streams(cx: &mu
     settle(cx);
     let observed: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
     assert!(observed.contains(&Command::Voice(VoiceCommand::Speak {
-        message_id: "code-message-0".into(),
+        message_id: format!("code/{session_id}/0"),
         text: "The first answer is ready.".into(),
     })));
     cx.update_window(window.into(), |_, window, _| window.remove_window())
@@ -474,6 +498,15 @@ fn late_transcript_extends_the_original_chat_and_messages_can_be_read(cx: &mut T
             text: "Buy milk.".into(),
         }))
         .unwrap();
+    events
+        .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+            supported: true,
+            installed: true,
+            recording_request: Some(("original".into(), request_id)),
+            detected_languages: vec!["en".into()],
+            ..VoiceState::default()
+        })))
+        .unwrap();
     settle(cx);
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -481,8 +514,13 @@ fn late_transcript_extends_the_original_chat_and_messages_can_be_read(cx: &mut T
             window.find_by_label("Message Sovra").value(),
             Some("Other draft")
         );
+        assert!(window.try_find("voice-detected-language").is_none());
         shell.update(cx, |shell, cx| shell.select_thread("original", cx));
         window.render_frame(cx);
+        assert_eq!(
+            window.find("voice-detected-language").label(),
+            Some("Detected language · English")
+        );
         assert_eq!(
             window.find_by_label("Message Sovra").value(),
             Some("My list: Buy milk.")

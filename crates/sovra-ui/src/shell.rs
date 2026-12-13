@@ -563,6 +563,15 @@ impl Shell {
                 // and nothing else the window shows.
                 let only_streamed_words = batch.iter().all(streams_reply_words);
                 let applied = this.update(cx, |shell, cx| {
+                    // The meter updates ten times a second. A standalone recording snapshot
+                    // only needs the composer redrawn. Mixed batches follow the normal path.
+                    if let [sovra_core::Event::Voice(event @ sovra_core::voice::VoiceEvent::Changed(state))] = batch.as_slice()
+                        && state.activity == sovra_core::voice::VoiceActivity::Recording
+                    {
+                        shell.observe_voice(event, cx);
+                        cx.notify();
+                        return;
+                    }
                     // The first words of a conversation take the welcome block
                     // away, which the shell draws. (The code panel reads code
                     // cards, and those arrive as their own events.)
@@ -2258,9 +2267,19 @@ impl Shell {
     }
 
     fn observe_voice(&mut self, event: &sovra_core::voice::VoiceEvent, cx: &mut Context<Self>) {
+        let was_playing = self.voice.state.message_id.is_some();
         self.voice.state.apply(event);
         match event {
             sovra_core::voice::VoiceEvent::Changed(state) => {
+                if self.voice.awaiting_playback
+                    && (state.message_id.is_some() || state.notice.is_some())
+                {
+                    self.voice.awaiting_playback = false;
+                    self.voice.open = state.notice.is_some();
+                }
+                if was_playing && state.activity == sovra_core::voice::VoiceActivity::Idle {
+                    self.voice.open = state.notice.is_some();
+                }
                 if state.activity == sovra_core::voice::VoiceActivity::Recording {
                     self.voice.levels.rotate_left(1);
                     self.voice.levels[8] = state.input_level;
