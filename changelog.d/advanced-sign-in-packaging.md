@@ -9,3 +9,5 @@
   in your browser, or choose your own registration when needed.
 - **Sign-in feedback works with assistive technology.** Progress, recovery instructions
   and errors are exposed as a named status on the form.
+- **Get the right help after an incorrect Supabase password or code.** The sign-in
+  form recognizes the project's response and tells you which step to retry.
