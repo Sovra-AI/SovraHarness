@@ -559,7 +559,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "new",
             "New chat",
-            "Start a new conversation.",
+            "Start a new conversation. The cursor is already in the empty message box, from any page.",
             SkillAction::NewChat,
             &["new-chat"],
         ),

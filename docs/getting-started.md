@@ -116,6 +116,17 @@ After that, **Take a tour** in **Settings** is how you watch it again.
 
 On an empty Chat, before an AI is ready, Sovra shows **First, connect an AI**.
 
+Press **New Chat** at the top of the chat list, the plus button when the
+sidebar is only a narrow rail, or **Start your first chat** when that list is
+empty. You can also type `/new` or `/new-chat`. Chat opens with an empty
+message box, and the cursor is in that box, so the next keys you type go there
+even if you were on another page or in another field. An empty chat that still
+has the title **New chat**, has no messages, and is not a helper chat is used
+again instead of starting a second one. Words you typed but did not send are
+cleared. A chat you already sent, renamed, or filled with helpers starts a
+separate chat. Opening an older chat from the list does not move the cursor
+into the box.
+
 1. Press **Connect an AI**, or **Use a free AI on this computer**. You can also
    open **Models**. The guided path offers OpenRouter; local servers and
    compatible services are also supported.

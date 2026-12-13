@@ -139,10 +139,35 @@ if it fails, say so and show the output.
 
 - **Gitmoji commits:** Every commit message must start with a relevant gitmoji (e.g. `✨ feat(routing): …`, `🐛 fix(ui): …`, `📝 docs: …`).
 - **Mandatory changelog entry:** Every commit that adds, changes, fixes, or removes functionality **must** add its entry as part of the commit: a new `changelog.d/<topic>.md` file ([format](changelog.d/README.md); it never conflicts with other pull requests), or an edit under `## [Unreleased]` in `CHANGELOG.md`. Keep `README.md` in sync when user-facing capabilities or workflows change. Never push a commit to `main` without a changelog entry.
+- **Docs stay true to the code:** The same change updates every guide that describes the behavior, and deletes sentences that describe what the code no longer does. Follow [keep-docs-current](.agents/skills/keep-docs-current/SKILL.md). A changelog line alone is not enough.
 - **Open pull requests with `cargo xtask pr`:** it refuses a branch without a changelog entry (`--skip-changelog` for docs/CI-only work), pushes, opens the pull request and turns on auto-merge, so it squash-merges itself when the required `CI` check passes. `--draft` for work in progress; prefer a draft pull request over `gh workflow run ci.yml` for a CI run, because pull request runs cancel their stale predecessors.
 - **Downloadable executables on a push to `main`:** A push to `main` that updates the downloadable executables bumps the semantic version in the root `Cargo.toml` above the version already published on the GitHub Release and Velopack feed. The same change moves the matching changelog notes under that version heading, so the changelog and the package version stay together. It builds the signed release executables at that version: macOS `sovra` on `macos-15` and Windows `sovra.exe` on `windows-latest`, with `cargo build --release --locked --package sovra-app`. The package version is never the branch name `main`. The download site stays that GitHub Release and Velopack feed. A platform whose signing secret is missing, or whose signature check fails, does not upload its official installer, and the platforms that passed are still uploaded. Linux has no code-signing secret, so its official installer is not built or uploaded. In-app update checking is not added. A push to `main` that does not publish executables does not bump the version, and a version already on the feed is not published again.
 - **The version changes only in a release commit** made by `cargo xtask release`. When and how:
   [Versioning and releases](#versioning-and-releases-all-agents).
+
+## Docs stay true to the code (all agents)
+
+A behavior change is unfinished while a doc still describes the old behavior
+or claims a control the code does not implement. Do this in the same change
+as the code, before you report the task done.
+
+- Update `CHANGELOG.md` under `## [Unreleased]` (or `changelog.d/`) and the
+  guide in `docs/` a person would read for that task. Update `README.md` when
+  a download, install step, or top-level workflow changed.
+- Update `SECURITY.md` and `docs/security-assessment.md` when the change is a
+  trust boundary: who can read data, what is signed, what runs unsandboxed,
+  what leaves the computer, or what a confirmation allows.
+- Search those docs for the old claim and remove it. Do not leave the old
+  sentence beside the new one. Do not write "used to" unless the current
+  behavior is stated in the same place and the old sentence is clearly history.
+- Re-read each edited doc against the code path you changed. Then run
+  `cargo xtask check-docs` when links, headings, or the README sales page
+  changed. If disk or the build queue blocks that command, say so and quote
+  the sentences you checked.
+
+The procedure is [keep-docs-current](.agents/skills/keep-docs-current/SKILL.md).
+Do not copy this rule into a tool-specific file. Cursor, Claude, and other
+entry points only point here.
 
 ## Versioning and releases (all agents)
 

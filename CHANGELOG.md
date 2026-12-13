@@ -25,6 +25,19 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 - A keychain secret stored in several parts is ignored when those parts come from different saves, even if the length still matches.
 - A plugin that uses up its time while starting is stopped, and a plugin that is still going when its time is up is reported as too slow instead of a late success.
 
+### Fixed
+
+- New chat puts the cursor in the message box immediately, from the full sidebar, the narrow rail, and any other page, so typing can start without another click.
+
+### Documentation
+
+- Getting started, the skills guide, and the development guide say that
+  **New Chat**, the narrow-rail plus button, **Start your first chat**, and
+  `/new` open Chat with the cursor in an empty message box, and that an
+  untouched empty chat is reused. Agents must keep guides matched to the code
+  and remove sentences that describe the old behavior
+  (`.agents/skills/keep-docs-current/SKILL.md`).
+
 ## [0.14.0] — 2026-12-13
 
 - **Plugins say what they do in everyday words.** Each plugin made by Sovra opens with the job it does for you, on its card and in the guides.
