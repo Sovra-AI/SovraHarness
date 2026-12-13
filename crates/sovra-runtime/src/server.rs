@@ -348,6 +348,7 @@ mod tests {
         let (events, output) = async_channel::unbounded();
         let (inbox, _receiver) = async_channel::unbounded();
         let mut actor = Actor {
+            handle: tokio::runtime::Handle::current(),
             repository: None,
             events,
             inbox,
