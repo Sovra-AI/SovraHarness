@@ -198,10 +198,18 @@ fn reveal_in(
             target.left() >= pane.left() && target.right() <= pane.right(),
             "plugin control overflows horizontally"
         );
-        if target.top() >= pane.top() && target.bottom() <= pane.bottom() {
+        // Wrapped text at 200% in the smallest window can be taller than the pane;
+        // a person reads it by scrolling, so its top in view is reachable.
+        let taller_than_pane = target.size.height > pane.size.height;
+        let visible = if taller_than_pane {
+            target.top() >= pane.top() && target.top() < pane.bottom()
+        } else {
+            target.top() >= pane.top() && target.bottom() <= pane.bottom()
+        };
+        if visible {
             return;
         }
-        let delta = if target.top() < pane.top() {
+        let delta = if taller_than_pane || target.top() < pane.top() {
             pane.top() - target.top()
         } else {
             pane.bottom() - target.bottom()
