@@ -206,6 +206,9 @@ module that Sovra runs in a **sealed box**:
   and at most eight internet requests. A tool that runs over is stopped and
   the helper is told why. Sovra also stops waiting after 60 seconds.
 
+The top of the **Plugins** page sums this up in one line, with **How the sealed
+box works** linking back to this section.
+
 **Turn on** for a plugin with code first shows what it adds and what it can
 reach, in its card. Nothing runs until you choose **Allow and turn on**. The
 card shows a **Tools** label, and **What's included** lists each tool. An update
