@@ -396,15 +396,15 @@ impl Shell {
                         sovra_core::chrome_helper::ChromeCommand::Prepare,
                     ));
                 let request = arguments.trim();
-                if !request.is_empty() {
-                    self.select_tab(NavTab::Chat, cx);
-                    self.send_prompt_text(request, window, cx);
-                } else {
+                if request.is_empty() {
                     self.skill_menu.notice = Some(
                         "Setting up Chrome. Sovra will open the one page that still needs you."
                             .to_owned(),
                     );
                     cx.notify();
+                } else {
+                    self.select_tab(NavTab::Chat, cx);
+                    self.send_prompt_text(request, window, cx);
                 }
             }
             SkillAction::RemoteControl => {
