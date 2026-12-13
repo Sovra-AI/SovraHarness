@@ -307,3 +307,75 @@ fn the_window_tells_a_phone_which_conversation_it_shows(cx: &mut TestAppContext)
     .unwrap();
     assert_eq!(shown(), ["saved-chat"], "switching reports the new one");
 }
+
+#[gpui_kit::test]
+fn a_phone_cannot_start_read_aloud(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    let mut thread = sovra_core::ChatThread::new("voice-remote", sovra_core::Timestamp(1));
+    thread.messages.push(sovra_core::ChatMessage::user(
+        "question",
+        "When is dinner?",
+        "Earlier",
+    ));
+    events
+        .send_blocking(Event::ChatHistoryLoaded {
+            threads: vec![thread],
+        })
+        .unwrap();
+    cx.executor().advance_clock(Duration::from_millis(16));
+    cx.run_until_parked();
+    shell.update(cx, |shell, cx| shell.select_thread("voice-remote", cx));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .unwrap();
+    while commands.try_recv().is_ok() {}
+    deliver(cx, &events, RemoteEvent::State(active()));
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let target = snapshot["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|element| element["label"] == "Read this message aloud")
+        .unwrap()["target"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    deliver(
+        cx,
+        &events,
+        RemoteEvent::UiRequest {
+            generation: ID,
+            phone: ID,
+            session: ID,
+            request_id: 9,
+            revision: snapshot["revision"].as_str().map(str::to_owned),
+            request: UiRequest::Click { target },
+            deadline: Instant::now() + Duration::from_secs(3),
+        },
+    );
+    let mut replied = false;
+    let mut spoken = false;
+    while let Ok(command) = commands.try_recv() {
+        match command {
+            Command::RemoteControl(RemoteCommand::UiReply { result, .. }) => {
+                result.expect("the phone click is acknowledged");
+                replied = true;
+            }
+            Command::Voice(_) => spoken = true,
+            _ => {}
+        }
+    }
+    assert!(replied);
+    assert!(!spoken, "a phone must not start read aloud");
+    cx.update_window(window.into(), |_, window, _| window.remove_window())
+        .unwrap();
+}

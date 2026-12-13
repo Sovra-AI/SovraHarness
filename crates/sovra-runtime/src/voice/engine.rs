@@ -62,7 +62,7 @@ async fn run(mut command: Command, signal: &AtomicU8) -> Result<Vec<u8>, String>
     result.map(|()| output)
 }
 
-async fn cancelled(signal: &AtomicU8) {
+pub(super) async fn cancelled(signal: &AtomicU8) {
     while signal.load(Ordering::SeqCst) == crate::download::GO {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }

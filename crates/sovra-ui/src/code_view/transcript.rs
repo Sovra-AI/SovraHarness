@@ -18,6 +18,7 @@ use sovra_core::code::{
     CallKind, CallState, CodeAnswer, CodeCall, CodeCommand, CodeEntry, CodeTranscript,
     DiffLineKind, FileChange, PermissionMode, TodoStatus, readout,
 };
+use sovra_core::voice::{VoiceActivity, VoiceCommand, VoiceState};
 
 use super::CodeView;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
@@ -51,25 +52,90 @@ impl CodeView {
     ) -> impl IntoElement + use<> {
         let shell = self.shell.clone();
         let words = text.to_owned();
-        design::button((placement, index), "", cx)
-            .ghost()
-            .xsmall()
-            .icon(IconName::Play)
-            .tooltip("Read aloud")
-            .accessibility_label("Read this message aloud")
+        crate::voice_view::compact_icon(
+            (placement, index),
+            IconName::Play,
+            "Read aloud",
+            "Read this message aloud",
+            cx,
+        )
+        .on_click(cx.listener(move |_, _, window, cx| {
+            let shell = shell.clone();
+            let words = words.clone();
+            // Shell refreshes the active Code view. Wait until this click has
+            // released that view before asking Shell to start playback.
+            window.defer(cx, move |_, cx| {
+                if let Some(shell) = shell.upgrade() {
+                    shell.update(cx, |shell, cx| {
+                        shell.read_aloud(format!("code-message-{index}"), words, cx);
+                    });
+                }
+            });
+        }))
+    }
+
+    /// Pause, resume and stop for the Code message that is being read.
+    fn reading_controls(
+        &self,
+        index: usize,
+        voice: &VoiceState,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let message_id = format!("code-message-{index}");
+        if voice.message_id.as_deref() != Some(message_id.as_str()) {
+            return Vec::new();
+        }
+        let (id, icon, label, command) = match voice.activity {
+            VoiceActivity::PreparingSpeech | VoiceActivity::Speaking => (
+                "code-pause-message",
+                IconName::Pause,
+                "Pause reading",
+                VoiceCommand::Pause,
+            ),
+            VoiceActivity::Paused => (
+                "code-resume-message",
+                IconName::Play,
+                "Resume reading",
+                VoiceCommand::Resume,
+            ),
+            VoiceActivity::Idle
+            | VoiceActivity::OpeningMicrophone
+            | VoiceActivity::AwaitingMicrophonePermission
+            | VoiceActivity::Recording
+            | VoiceActivity::Transcribing => return Vec::new(),
+        };
+        vec![
+            self.deferred_voice((id, index), icon, label, command, cx),
+            self.deferred_voice(
+                ("code-stop-message", index),
+                IconName::Square,
+                "Stop reading",
+                VoiceCommand::Stop,
+                cx,
+            ),
+        ]
+    }
+
+    fn deferred_voice(
+        &self,
+        id: impl Into<gpui_kit::ElementId>,
+        icon: IconName,
+        label: &'static str,
+        command: VoiceCommand,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let shell = self.shell.clone();
+        crate::voice_view::compact_icon(id, icon, label, label, cx)
             .on_click(cx.listener(move |_, _, window, cx| {
                 let shell = shell.clone();
-                let words = words.clone();
-                // Shell refreshes the active Code view. Wait until this click has
-                // released that view before asking Shell to start playback.
+                let command = command.clone();
                 window.defer(cx, move |_, cx| {
                     if let Some(shell) = shell.upgrade() {
-                        shell.update(cx, |shell, cx| {
-                            shell.read_aloud(format!("code-message-{index}"), words, cx);
-                        });
+                        shell.update(cx, |shell, cx| shell.voice_command(command, cx));
                     }
                 });
             }))
+            .into_any_element()
     }
 
     pub(super) fn transcript(
@@ -94,6 +160,14 @@ impl CodeView {
             .shell
             .upgrade()
             .and_then(|shell| shell.read(cx).state.code.questions.get(session_id).cloned());
+        let voice = self
+            .shell
+            .upgrade()
+            .map(|shell| shell.read(cx).voice.state.clone());
+        column =
+            column.children(self.shell.upgrade().and_then(|shell| {
+                crate::voice_view::closed_panel_notice(&shell.read(cx).voice, cx)
+            }));
         if entries.is_empty() {
             return column.into_any_element();
         }
@@ -109,8 +183,15 @@ impl CodeView {
                     .min_w_0()
                     .justify_end()
                     .items_center()
+                    .flex_wrap()
                     .gap(t.space.compact)
                     .child(self.message_play_button(index, text, "code-play-message", cx))
+                    .children(
+                        voice
+                            .as_ref()
+                            .map(|state| self.reading_controls(index, state, cx))
+                            .unwrap_or_default(),
+                    )
                     // Every request can be gone back to, as OpenCode reverts a message.
                     .children((!running && starts.contains(&(removed + index))).then(|| {
                         let (session_id, entry) = (session_id.to_owned(), removed + index);
@@ -187,12 +268,26 @@ impl CodeView {
                     }
                     if !text.trim().is_empty() {
                         if reply_finished {
-                            reply = reply.child(self.message_play_button(
-                                index,
-                                text,
-                                "code-play-message",
-                                cx,
-                            ));
+                            reply = reply.child(
+                                h_flex()
+                                    .w_full()
+                                    .min_w_0()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(t.space.compact)
+                                    .child(self.message_play_button(
+                                        index,
+                                        text,
+                                        "code-play-message",
+                                        cx,
+                                    ))
+                                    .children(
+                                        voice
+                                            .as_ref()
+                                            .map(|state| self.reading_controls(index, state, cx))
+                                            .unwrap_or_default(),
+                                    ),
+                            );
                         }
                         reply = reply.child(
                             div()

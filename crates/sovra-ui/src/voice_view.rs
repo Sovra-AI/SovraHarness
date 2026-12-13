@@ -4,15 +4,16 @@ use crate::{
     design::{self, SovraStyled as _, Surface, TextRole},
     shell::Shell,
 };
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     popover::Popover,
     v_flex,
 };
 use gpui_kit::{
-    Anchor, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    Anchor, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 use sovra_core::{
@@ -88,22 +89,16 @@ impl Shell {
         if crate::remote_control_view::is_remote_input(cx) {
             return;
         }
-        self.voice.open = true;
         self.chat.composer_options_open = false;
         self.skill_menu.dismissed = true;
-        if self.voice.state.ready() {
-            self.voice.selected_message = None;
-            self.voice_command(
-                VoiceCommand::Speak {
-                    message_id: id,
-                    text,
-                },
-                cx,
-            );
-        } else {
-            self.voice.selected_message = Some((id, text));
-        }
-        self.refresh(cx);
+        self.voice.selected_message = None;
+        self.voice_command(
+            VoiceCommand::Speak {
+                message_id: id,
+                text,
+            },
+            cx,
+        );
     }
 
     pub(crate) fn voice_skill(
@@ -128,10 +123,10 @@ impl Shell {
             if let Some((id, text)) = text {
                 self.read_aloud(id, text, cx);
             } else {
-                self.voice.open = true;
                 self.voice.state.notice = Some(
                     "Add words after /read-aloud, or choose Read aloud beside a message.".into(),
                 );
+                self.refresh(cx);
             }
         } else {
             // A submitted slash command is removed, while its meaningful words
@@ -355,106 +350,111 @@ pub(crate) fn read_button_at(
     cx: &Context<Shell>,
 ) -> Button {
     let id = id.to_owned();
-    design::button((placement, index), "", cx)
+    compact_icon(
+        (placement, index),
+        IconName::Play,
+        "Read aloud",
+        "Read this message aloud",
+        cx,
+    )
+    .on_click(cx.listener(move |shell, _, _, cx| {
+        if let Some(text) = crate::chat_view::message_words(&shell.state, &id) {
+            shell.read_aloud(id.clone(), text, cx);
+        }
+    }))
+}
+
+/// Pause or resume, plus stop, while this message is the one being read.
+pub(crate) fn message_transport(
+    state: &VoiceState,
+    message_id: &str,
+    index: usize,
+    ids: (&'static str, &'static str, &'static str),
+    cx: &Context<Shell>,
+) -> Vec<AnyElement> {
+    if state.message_id.as_deref() != Some(message_id) {
+        return Vec::new();
+    }
+    let (id, icon, label, command) = match state.activity {
+        VoiceActivity::PreparingSpeech | VoiceActivity::Speaking => {
+            (ids.0, IconName::Pause, "Pause reading", VoiceCommand::Pause)
+        }
+        VoiceActivity::Paused => (
+            ids.1,
+            IconName::Play,
+            "Resume reading",
+            VoiceCommand::Resume,
+        ),
+        VoiceActivity::Idle
+        | VoiceActivity::OpeningMicrophone
+        | VoiceActivity::AwaitingMicrophonePermission
+        | VoiceActivity::Recording
+        | VoiceActivity::Transcribing => return Vec::new(),
+    };
+    vec![
+        transport_button((id, index), icon, label, command, cx).into_any_element(),
+        transport_button(
+            (ids.2, index),
+            IconName::Square,
+            "Stop reading",
+            VoiceCommand::Stop,
+            cx,
+        )
+        .into_any_element(),
+    ]
+}
+
+pub(crate) fn closed_panel_notice(voice: &VoiceUi, cx: &gpui_kit::App) -> Option<AnyElement> {
+    if voice.open || voice.state.activity != VoiceActivity::Idle {
+        return None;
+    }
+    let notice = voice.state.notice.clone()?;
+    Some(
+        gpui_kit::div()
+            .id("voice-notice")
+            .test_support()
+            .role(Role::Alert)
+            .aria_label(notice.clone())
+            .w_full()
+            .min_w_0()
+            .sovra_text(TextRole::Caption, cx)
+            .child(notice)
+            .into_any_element(),
+    )
+}
+
+pub(crate) fn compact_icon(
+    id: impl Into<gpui_kit::ElementId>,
+    icon: IconName,
+    tooltip: &'static str,
+    label: &'static str,
+    cx: &gpui_kit::App,
+) -> Button {
+    let t = design::tokens(cx);
+    design::button(id, "", cx)
         .ghost()
-        .icon(gpui_kit::assets::IconName::Play)
-        .tooltip("Read aloud")
-        .accessibility_label("Read this message aloud")
-        .on_click(cx.listener(move |shell, _, _, cx| {
-            if let Some(text) = crate::chat_view::message_words(&shell.state, &id) {
-                shell.read_aloud(id.clone(), text, cx);
-            }
-        }))
+        .xsmall()
+        .child(Icon::new(icon).xsmall().text_color(t.text_secondary))
+        .px(t.space.compact)
+        .tooltip(tooltip)
+        .accessibility_label(label)
+}
+
+fn transport_button(
+    id: impl Into<gpui_kit::ElementId>,
+    icon: IconName,
+    label: &'static str,
+    command: VoiceCommand,
+    cx: &Context<Shell>,
+) -> Button {
+    compact_icon(id, icon, label, label, cx).on_click(cx.listener(move |shell, _, _, cx| {
+        shell.voice_command(command.clone(), cx);
+    }))
 }
 
 pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
     let state = &shell.voice.state;
-    if !plugin
-        && matches!(
-            state.activity,
-            VoiceActivity::PreparingSpeech | VoiceActivity::Speaking | VoiceActivity::Paused
-        )
-    {
-        let paused = state.activity == VoiceActivity::Paused;
-        let status = if paused {
-            "Paused"
-        } else if state.activity == VoiceActivity::PreparingSpeech {
-            "Preparing audio…"
-        } else {
-            "Reading aloud"
-        };
-        return h_flex()
-            .id("voice-panel")
-            .test_support()
-            .w_full()
-            .min_w_0()
-            .items_center()
-            .gap(t.space.compact)
-            .px(t.space.small)
-            .py(t.space.compact)
-            .sovra_surface(Surface::Subtle, cx)
-            .child(
-                gpui_kit::div()
-                    .id("voice-status")
-                    .test_support()
-                    .aria_label(status)
-                    .flex_1()
-                    .min_w_0()
-                    .sovra_text(TextRole::Caption, cx)
-                    .child(status),
-            )
-            .child(
-                design::button(
-                    if paused {
-                        "voice-resume"
-                    } else {
-                        "voice-pause"
-                    },
-                    "",
-                    cx,
-                )
-                .ghost()
-                .xsmall()
-                .icon(if paused {
-                    gpui_kit::assets::IconName::Play
-                } else {
-                    gpui_kit::assets::IconName::Pause
-                })
-                .tooltip(if paused {
-                    "Resume reading"
-                } else {
-                    "Pause reading"
-                })
-                .accessibility_label(if paused {
-                    "Resume reading"
-                } else {
-                    "Pause reading"
-                })
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.voice_command(
-                        if paused {
-                            VoiceCommand::Resume
-                        } else {
-                            VoiceCommand::Pause
-                        },
-                        cx,
-                    );
-                })),
-            )
-            .child(
-                design::button("voice-stop", "", cx)
-                    .ghost()
-                    .xsmall()
-                    .icon(gpui_kit::assets::IconName::Square)
-                    .tooltip("Stop reading")
-                    .accessibility_label("Stop reading")
-                    .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.voice_command(VoiceCommand::Stop, cx);
-                    })),
-            )
-            .into_any_element();
-    }
     let active = state.activity != VoiceActivity::Idle;
     // On Plugins the glass card already shows the title, summary and On/Off pill.
     // Chat keeps this panel's own title and surface.
@@ -519,8 +519,7 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
             VoiceActivity::Transcribing => {
                 "Turning your recording into words… Your draft is safe.".into()
             }
-            VoiceActivity::PreparingSpeech => "Preparing the next part to read…".into(),
-            VoiceActivity::Speaking => "Reading aloud…".into(),
+            VoiceActivity::PreparingSpeech | VoiceActivity::Speaking => "Voice is on.".into(),
             VoiceActivity::Paused => "Reading paused.".into(),
         }
     };
@@ -545,7 +544,6 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
             VoiceActivity::OpeningMicrophone
                 | VoiceActivity::AwaitingMicrophonePermission
                 | VoiceActivity::Transcribing
-                | VoiceActivity::PreparingSpeech
         )
     {
         status_row = status_row.child(design::status_icon(

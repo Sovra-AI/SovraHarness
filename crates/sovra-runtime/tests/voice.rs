@@ -88,6 +88,12 @@ fn start(path: &Path, audio: Arc<dyn AudioDevice>) -> Client {
 fn send(client: &Client, command: VoiceCommand) {
     client.send(Command::Voice(command)).unwrap();
 }
+fn stage(name: &'static str) {
+    *STAGE.lock().unwrap() = name;
+}
+
+static STAGE: std::sync::Mutex<&'static str> = std::sync::Mutex::new("none");
+
 async fn next(client: &Client) -> VoiceEvent {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
@@ -97,7 +103,7 @@ async fn next(client: &Client) -> VoiceEvent {
         }
     })
     .await
-    .unwrap()
+    .unwrap_or_else(|_| panic!("no voice event at stage {}", *STAGE.lock().unwrap()))
 }
 async fn state(client: &Client, predicate: impl Fn(&VoiceState) -> bool) -> VoiceState {
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -500,4 +506,600 @@ async fn permission_denial_is_recoverable_without_claiming_to_record() {
         }
     }
     shutdown(&client).await;
+}
+
+#[cfg(any(
+    all(
+        target_os = "macos",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+#[tokio::test]
+async fn read_aloud_starts_after_the_leading_span_and_reuses_one_process() {
+    use sovra_core::voice::{VoiceActivity, speech_chunks};
+    let root = tempfile::tempdir().unwrap();
+    fixture(root.path());
+    let log = install_session_speaker(root.path());
+    let audio = Arc::new(HeldAudio::default());
+    let client = start(root.path(), audio.clone());
+    state(&client, VoiceState::ready).await;
+    let passage = "Dinner is at seven. Please bring the salad. We will eat outside.";
+    let chunks = speech_chunks(passage);
+    assert!(chunks.len() > 1);
+    assert!(chunks[0].chars().count() <= 160);
+    assert_eq!(chunks[0], "Dinner is at seven.");
+    send(
+        &client,
+        VoiceCommand::Speak {
+            message_id: "dinner".into(),
+            text: passage.into(),
+        },
+    );
+    let speaking = state(&client, |s| s.activity == VoiceActivity::Speaking).await;
+    assert_eq!(speaking.message_id.as_deref(), Some("dinner"));
+    assert!(audio.playbacks.load(Ordering::SeqCst) >= 1);
+    let started = speech_log(&log);
+    assert_eq!(
+        started.len(),
+        1,
+        "later spans must wait until playback has started"
+    );
+    assert_eq!(started[0]["text"].as_str(), Some("Dinner is at seven."));
+    assert!(started[0]["text"].as_str().unwrap().chars().count() <= 160);
+    assert!(!started[0]["text"].as_str().unwrap().contains("salad"));
+    assert_eq!(started[0]["speed"].as_u64(), Some(100));
+    let pid = pid_of(&started[0]);
+    let mut reap = Reap(pid);
+    assert!(process_alive(pid));
+    // Speed chosen during this reading applies to the next one only.
+    send(&client, VoiceCommand::SetSpeed(150));
+    state(&client, |s| s.speed_percent == 150).await;
+    audio.release.store(true, Ordering::SeqCst);
+    let finished = wait_lines(&log, chunks.len()).await;
+    assert_eq!(finished.len(), chunks.len());
+    for (line, chunk) in finished.iter().zip(chunks.iter()) {
+        assert_eq!(line["text"].as_str(), Some(*chunk));
+        assert_eq!(line["speed"].as_u64(), Some(100));
+        assert_eq!(pid_of(line), pid);
+    }
+    state(&client, |s| s.activity == VoiceActivity::Idle).await;
+    audio.release.store(false, Ordering::SeqCst);
+    let second = "Lunch is at noon. Bring bread.";
+    send(
+        &client,
+        VoiceCommand::Speak {
+            message_id: "lunch".into(),
+            text: second.into(),
+        },
+    );
+    state(&client, |s| {
+        s.activity == VoiceActivity::Speaking && s.message_id.as_deref() == Some("lunch")
+    })
+    .await;
+    let both = speech_log(&log);
+    assert_eq!(both.len(), chunks.len() + 1);
+    assert_eq!(
+        both.last().unwrap()["text"].as_str(),
+        Some(speech_chunks(second)[0])
+    );
+    assert_eq!(both.last().unwrap()["speed"].as_u64(), Some(150));
+    assert_eq!(pid_of(both.last().unwrap()), pid);
+    assert!(process_alive(pid));
+    send(&client, VoiceCommand::Stop);
+    state(&client, |s| s.activity == VoiceActivity::Idle).await;
+    assert_eq!(audio.active.load(Ordering::SeqCst), 0);
+    assert!(
+        process_alive(pid),
+        "stop ends playback and keeps the speaker"
+    );
+    send(&client, VoiceCommand::Remove);
+    state(&client, |s| !s.installed).await;
+    wait_until_gone(pid).await;
+    shutdown(&client).await;
+    assert!(!process_alive(pid));
+    reap.0 = 0;
+}
+
+#[cfg(any(
+    all(
+        target_os = "macos",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+#[tokio::test]
+async fn read_aloud_refuses_empty_long_unready_and_recording_and_keeps_speed() {
+    use sovra_core::voice::VoiceActivity;
+    let root = tempfile::tempdir().unwrap();
+    let audio = Arc::new(Audio::default());
+    let client = start(root.path(), audio.clone());
+    stage("missing-installed");
+    state(&client, |s| !s.installed).await;
+    send(
+        &client,
+        VoiceCommand::Speak {
+            message_id: "missing".into(),
+            text: "Hello.".into(),
+        },
+    );
+    stage("missing-notice");
+    let refused = state(&client, |s| s.notice.is_some()).await;
+    assert_eq!(
+        refused.notice.as_deref(),
+        Some("Add Voice to use your microphone or listen to messages.")
+    );
+    assert_eq!(audio.playbacks.load(Ordering::SeqCst), 0);
+    shutdown(&client).await;
+
+    let root = tempfile::tempdir().unwrap();
+    fixture(root.path());
+    let audio = Arc::new(Audio::default());
+    let client = start(root.path(), audio.clone());
+    stage("disabled-ready");
+    state(&client, VoiceState::ready).await;
+    send(&client, VoiceCommand::SetEnabled(false));
+    stage("disabled-off");
+    state(&client, |s| !s.enabled).await;
+    send(
+        &client,
+        VoiceCommand::Speak {
+            message_id: "off".into(),
+            text: "Hello.".into(),
+        },
+    );
+    stage("disabled-notice");
+    let refused = state(&client, |s| s.notice.is_some()).await;
+    assert_eq!(
+        refused.notice.as_deref(),
+        Some("Turn on Voice in Plugins to use it.")
+    );
+    assert_eq!(audio.playbacks.load(Ordering::SeqCst), 0);
+    shutdown(&client).await;
+
+    let root = tempfile::tempdir().unwrap();
+    fixture(root.path());
+    let audio = Arc::new(Audio::default());
+    let client = start(root.path(), audio.clone());
+    stage("blank-ready");
+    state(&client, VoiceState::ready).await;
+    send(
+        &client,
+        VoiceCommand::Speak {
+            message_id: "blank".into(),
+            text: "   ".into(),
+        },
+    );
+    stage("blank-notice");
+    let refused = state(&client, |s| s.notice.is_some()).await;
+    assert_eq!(
+        refused.notice.as_deref(),
+        Some("There are no words to read in this message.")
+    );
+    send(
+        &client,
+        VoiceCommand::Speak {
+            message_id: "huge".into(),
+            text: "a".repeat(100_001),
+        },
+    );
+    stage("too-long");
+    let refused = state(&client, |s| {
+        s.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("too long"))
+    })
+    .await;
+    assert_eq!(
+        refused.notice.as_deref(),
+        Some(
+            "This message is too long to read at once. Choose Listen to a message in Skills and paste a shorter passage."
+        )
+    );
+    assert_eq!(audio.playbacks.load(Ordering::SeqCst), 0);
+    send(
+        &client,
+        VoiceCommand::Record {
+            session_id: "draft".into(),
+            request_id: 3,
+        },
+    );
+    stage("recording");
+    state(&client, |s| s.activity == VoiceActivity::Recording).await;
+    send(
+        &client,
+        VoiceCommand::Speak {
+            message_id: "during".into(),
+            text: "Hello.".into(),
+        },
+    );
+    stage("recording-notice");
+    let refused = state(&client, |s| {
+        s.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("Finish or cancel"))
+    })
+    .await;
+    assert_eq!(
+        refused.notice.as_deref(),
+        Some("Finish or cancel your recording before listening to a message.")
+    );
+    assert_eq!(audio.playbacks.load(Ordering::SeqCst), 0);
+    send(&client, VoiceCommand::Cancel);
+    stage("recording-cancelled");
+    state(&client, |s| s.activity == VoiceActivity::Idle).await;
+
+    let engine = asr_executable(root.path());
+    let working = std::fs::read(&engine).unwrap();
+    std::fs::write(&engine, "#!/bin/sh\nexit 1\n").unwrap();
+    send(
+        &client,
+        VoiceCommand::Record {
+            session_id: "kept".into(),
+            request_id: 4,
+        },
+    );
+    stage("retry-recording");
+    state(&client, |s| s.activity == VoiceActivity::Recording).await;
+    send(&client, VoiceCommand::FinishRecording);
+    stage("retry-kept");
+    state(&client, |s| s.can_retry).await;
+    send(
+        &client,
+        VoiceCommand::Speak {
+            message_id: "kept-words".into(),
+            text: "Hello.".into(),
+        },
+    );
+    stage("retry-notice");
+    let refused = state(&client, |s| {
+        s.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("Retry or discard"))
+    })
+    .await;
+    assert_eq!(
+        refused.notice.as_deref(),
+        Some("Retry or discard your kept recording before listening to a message.")
+    );
+    assert_eq!(audio.playbacks.load(Ordering::SeqCst), 0);
+    std::fs::write(&engine, working).unwrap();
+    send(&client, VoiceCommand::SetSpeed(150));
+    stage("speed-saved");
+    state(&client, |s| s.speed_percent == 150).await;
+    shutdown(&client).await;
+
+    let log = install_session_speaker(root.path());
+    // Hold playback open until Speaking is visible, as the leading-span test does.
+    // Releasing from the start finishes the job before that event is observed.
+    let audio = Arc::new(HeldAudio::default());
+    let client = start(root.path(), audio.clone());
+    stage("speed-restored");
+    let restored = state(&client, |s| s.installed && s.speed_percent == 150).await;
+    assert_eq!(restored.speed_percent, 150);
+    send(
+        &client,
+        VoiceCommand::Speak {
+            message_id: "paced".into(),
+            text: "Hello.".into(),
+        },
+    );
+    stage("paced-speaking");
+    state(&client, |s| s.activity == VoiceActivity::Speaking).await;
+    let spoken = wait_lines(&log, 1).await;
+    assert_eq!(spoken[0]["text"].as_str(), Some("Hello."));
+    assert_eq!(spoken[0]["speed"].as_u64(), Some(150));
+    let pid = pid_of(&spoken[0]);
+    let mut reap = Reap(pid);
+    audio.release.store(true, Ordering::SeqCst);
+    stage("paced-idle");
+    state(&client, |s| s.activity == VoiceActivity::Idle).await;
+    assert_eq!(audio.playbacks.load(Ordering::SeqCst), 1);
+    // The saved speed stays after the message, for the next reading.
+    assert_eq!(
+        state(&client, |s| s.speed_percent == 150)
+            .await
+            .speed_percent,
+        150
+    );
+    send(&client, VoiceCommand::Remove);
+    state(&client, |s| !s.installed).await;
+    wait_until_gone(pid).await;
+    shutdown(&client).await;
+    assert!(!process_alive(pid));
+    reap.0 = 0;
+}
+
+#[cfg(any(
+    all(
+        target_os = "macos",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+fn install_session_speaker(root: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let log = root.join("speech.log");
+    let bin = asr_executable(root).with_file_name("sherpa-onnx-offline-tts");
+    let log_literal = serde_json::to_string(&log.to_string_lossy().into_owned()).unwrap();
+    let script = r#"#!/usr/bin/env python3
+import json, os, sys, time
+log = __LOG__
+out = sys.stdout.buffer
+inp = sys.stdin.buffer
+
+def line():
+    data = bytearray()
+    while True:
+        byte = inp.read(1)
+        if not byte:
+            return None
+        if byte == b"\n":
+            return bytes(data)
+        data.extend(byte)
+
+out.write(b"READY\n")
+out.flush()
+first = True
+while True:
+    header = line()
+    if header is None or header == b"QUIT":
+        break
+    parts = header.split()
+    if len(parts) != 3 or parts[0] != b"SYNTH":
+        out.write(b"ERR\n")
+        out.flush()
+        continue
+    speed = int(parts[1])
+    count = int(parts[2])
+    path = line()
+    text = inp.read(count)
+    if path is None or len(text) != count:
+        out.write(b"ERR\n")
+        out.flush()
+        continue
+    with open(log, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"pid": os.getpid(), "text": text.decode("utf-8"), "speed": speed}) + "\n")
+        handle.flush()
+    # Acknowledge before the optional pause or file touch. The parent waits on
+    # this line before it plays, and a later stall must not hold that wait.
+    out.write(b"OK\n")
+    out.flush()
+    if first:
+        time.sleep(0.3)
+        first = False
+    try:
+        open(path.decode("utf-8"), "ab").close()
+    except OSError:
+        pass
+"#
+    .replace("__LOG__", &log_literal);
+    std::fs::write(&bin, &script).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // A replaced file whose size no longer matches the inventory is not installed.
+    let installed = root.join("installed");
+    let manifest = installed.join("inventory.json");
+    let mut inventory: Vec<(String, u64)> =
+        serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    let name = bin
+        .strip_prefix(&installed)
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/");
+    let new_len = u64::try_from(script.len()).unwrap();
+    assert!(inventory.iter_mut().any(|(file, size)| {
+        if file == &name {
+            *size = new_len;
+            true
+        } else {
+            false
+        }
+    }));
+    std::fs::write(manifest, serde_json::to_vec(&inventory).unwrap()).unwrap();
+    log
+}
+
+#[cfg(any(
+    all(
+        target_os = "macos",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+fn asr_executable(root: &Path) -> PathBuf {
+    std::fs::read_dir(root.join("installed"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("sherpa-onnx-v2.0.3-")
+        })
+        .unwrap()
+        .join("bin/sherpa-onnx-offline")
+}
+
+#[cfg(any(
+    all(
+        target_os = "macos",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+fn speech_log(path: &Path) -> Vec<serde_json::Value> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[cfg(any(
+    all(
+        target_os = "macos",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+fn pid_of(line: &serde_json::Value) -> u32 {
+    u32::try_from(line["pid"].as_u64().unwrap()).unwrap()
+}
+
+#[cfg(any(
+    all(
+        target_os = "macos",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+fn process_alive(pid: u32) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+#[cfg(any(
+    all(
+        target_os = "macos",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+async fn wait_lines(path: &Path, count: usize) -> Vec<serde_json::Value> {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let lines = speech_log(path);
+            if lines.len() >= count {
+                return lines;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "speech log did not reach {count} lines: {}",
+            std::fs::read_to_string(path).unwrap_or_default()
+        )
+    })
+}
+
+#[cfg(any(
+    all(
+        target_os = "macos",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+async fn wait_until_gone(pid: u32) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while process_alive(pid) && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        !process_alive(pid),
+        "speech process {pid} was still running"
+    );
+}
+
+#[cfg(any(
+    all(
+        target_os = "macos",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+struct Reap(u32);
+#[cfg(any(
+    all(
+        target_os = "macos",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+impl Drop for Reap {
+    fn drop(&mut self) {
+        if std::thread::panicking() && self.0 != 0 {
+            let _ = std::process::Command::new("kill")
+                .args(["-9", &self.0.to_string()])
+                .status();
+        }
+    }
+}
+
+#[cfg(any(
+    all(
+        target_os = "macos",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+struct HeldAudio {
+    playbacks: AtomicUsize,
+    active: AtomicUsize,
+    release: std::sync::atomic::AtomicBool,
+}
+#[cfg(any(
+    all(
+        target_os = "macos",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+impl Default for HeldAudio {
+    fn default() -> Self {
+        Self {
+            playbacks: AtomicUsize::new(0),
+            active: AtomicUsize::new(0),
+            release: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+}
+#[cfg(any(
+    all(
+        target_os = "macos",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+impl AudioDevice for HeldAudio {
+    fn record(
+        &self,
+        _: &Path,
+        _: &Receiver<AudioControl>,
+        _: Box<dyn Fn(sovra_core::voice::AudioInputStatus) + Send>,
+    ) -> Result<Vec<PathBuf>, AudioError> {
+        Err(AudioError::Device("held audio does not record".into()))
+    }
+    fn play(
+        &self,
+        _: &Path,
+        controls: &Receiver<AudioControl>,
+        ready: Box<dyn FnOnce() + Send>,
+    ) -> Result<(), AudioError> {
+        self.playbacks.fetch_add(1, Ordering::SeqCst);
+        self.active.fetch_add(1, Ordering::SeqCst);
+        ready();
+        let started = std::time::Instant::now();
+        loop {
+            if self.release.load(Ordering::SeqCst) {
+                break;
+            }
+            match controls.recv_timeout(Duration::from_millis(50)) {
+                Ok(AudioControl::Pause | AudioControl::Resume) => {}
+                Ok(AudioControl::Cancel | AudioControl::Finish)
+                | Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) if started.elapsed() > Duration::from_secs(20) => {
+                    break;
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+        self.active.fetch_sub(1, Ordering::SeqCst);
+        Ok(())
+    }
 }
