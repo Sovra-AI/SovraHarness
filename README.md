@@ -154,7 +154,7 @@ Train a small model from scratch, or download a chat model to teach locally. Pic
   <tr>
     <td width="33%" valign="top"><b>Helpers</b><br>A team for the bigger jobs.</td>
     <td width="33%" valign="top"><b>Schedules</b><br>Every Monday at 9, send the headlines.</td>
-    <td width="33%" valign="top"><b>Connections</b><br>Google, Microsoft, GitHub, WhatsApp, Telegram.</td>
+    <td width="33%" valign="top"><b>Connections</b><br>Search by words; GitHub changes need Allow.</td>
   </tr>
 </table>
 

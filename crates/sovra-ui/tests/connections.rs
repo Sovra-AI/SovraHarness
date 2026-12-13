@@ -733,3 +733,167 @@ fn an_answer_to_a_cancelled_storage_save_leaves_the_next_form_alone(cx: &mut Tes
     })
     .expect("headless test fixture is available");
 }
+
+/// Scrolls the Allow card, as a person would in a short window, until `id` shows.
+fn reveal_in_card(window: &mut Window, id: &'static str, cx: &mut App) {
+    for _ in 0..60 {
+        window.render_frame(cx);
+        let bounds = window.find(id).bounds();
+        let card = window.find("github-approvals").bounds();
+        if window.find(id).visible()
+            && bounds.top() >= card.top()
+            && bounds.bottom() <= card.bottom()
+        {
+            return;
+        }
+        let delta = if bounds.top() < card.top() { 40. } else { -40. };
+        window.scroll(
+            "github-approvals",
+            ScrollDelta::Pixels(point(px(0.), px(delta))),
+            cx,
+        );
+    }
+    panic!(
+        "{id} must be reachable on the Allow card: target={:?}, card={:?}, visible={}",
+        window.find(id).bounds(),
+        window.find("github-approvals").bounds(),
+        window.find(id).visible()
+    );
+}
+
+/// Brings a bounded scroll area into the card by its hit target. Its complete
+/// content can be taller than the outer card viewport by design.
+fn reveal_scroll_area_in_card(window: &mut Window, id: &'static str, cx: &mut App) {
+    for _ in 0..60 {
+        window.render_frame(cx);
+        let target = window.find(id);
+        let bounds = target.bounds();
+        let card = window.find("github-approvals").bounds();
+        let center = bounds.center().y;
+        if target.visible() && center >= card.top() && center <= card.bottom() {
+            return;
+        }
+        let delta = if center < card.top() { 40. } else { -40. };
+        window.scroll(
+            "github-approvals",
+            ScrollDelta::Pixels(point(px(0.), px(delta))),
+            cx,
+        );
+    }
+    panic!("{id} scroll area must be reachable on the Allow card");
+}
+
+/// A GitHub change that matters shows an Allow card on whatever page is open,
+/// its buttons stay on screen in the smallest window at the largest text, and
+/// only the person's own click answers it.
+#[gpui_kit::test]
+fn github_allow_card_answers_only_on_the_persons_click(cx: &mut TestAppContext) {
+    use sovra_core::github::{GitHubRequest, RepoName, approval_for};
+    let card = |id: u64| {
+        approval_for(
+            id,
+            &GitHubRequest::WriteFile {
+                repo: RepoName::parse("octocat/hello").expect("repo"),
+                path: "README.md".into(),
+                branch: Some("fix-typo".into()),
+                content: (1..=30)
+                    .map(|n| format!("Line {n} of the new text."))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                message: "Fix the typo".into(),
+            },
+        )
+        .expect("changing a file asks first")
+    };
+    for (width, height, scale) in [(640., 420., 200), (2560., 1440., 100), (1280., 820., 100)] {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let (window, _shell, commands, events) = open(cx, width, height);
+            cx.update(|cx| {
+                design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+                Theme::change(mode, None, cx);
+            });
+            github(&events, GitHubState::Connected(octocat()), true, cx);
+            events
+                .send_blocking(Event::GitHub(GitHubEvent::ApprovalAsked(card(7))))
+                .expect("card");
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let page = window.viewport_size();
+                assert_eq!(
+                    window.find("github-approval-action").label(),
+                    Some("Sovra would like to: Change the file README.md")
+                );
+                // The complete proposal is part of the card even in a short
+                // window; the bounded inner review area keeps its controls usable.
+                assert!(window.try_find("github-approval-details").is_some());
+                reveal_scroll_area_in_card(window, "github-approval-proposed-file", cx);
+                let proposal = window.find("github-approval-proposed-file");
+                assert!(proposal.visible(), "proposal at {width}x{height} {scale}%");
+                window.scroll(
+                    "github-approval-proposed-file",
+                    ScrollDelta::Pixels(point(px(0.), px(-120.))),
+                    cx,
+                );
+                assert!(
+                    proposal
+                        .label()
+                        .unwrap_or("")
+                        .contains("Line 30 of the new text."),
+                    "complete proposal at {width}x{height} {scale}%"
+                );
+                for id in [
+                    "github-approval-allow",
+                    "github-approval-deny",
+                    "github-approval-look",
+                ] {
+                    reveal_in_card(window, id, cx);
+                    let button = window.find(id).bounds();
+                    assert!(window.find(id).visible(), "{id} {width}x{height}");
+                    assert!(
+                        button.bottom() <= page.height && button.right() <= page.width,
+                        "{id} must stay on screen at {width}x{height} {scale}%"
+                    );
+                }
+                window.click("github-approval-deny", cx);
+            })
+            .unwrap();
+            assert_eq!(
+                github_commands(&commands),
+                [GitHubCommand::Answer {
+                    id: 7,
+                    allow: false
+                }]
+            );
+            events
+                .send_blocking(Event::GitHub(GitHubEvent::ApprovalEnded { id: 7 }))
+                .expect("ended");
+            events
+                .send_blocking(Event::GitHub(GitHubEvent::ApprovalAsked(card(8))))
+                .expect("card");
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                // The card follows the person to another page.
+                nav::click_in_sidebar(window, "nav-connections", cx);
+                window.render_frame(cx);
+                assert!(window.find("github-approval").visible());
+                reveal_in_card(window, "github-approval-allow", cx);
+                window.click("github-approval-allow", cx);
+            })
+            .unwrap();
+            assert_eq!(
+                github_commands(&commands),
+                [GitHubCommand::Answer { id: 8, allow: true }]
+            );
+            events
+                .send_blocking(Event::GitHub(GitHubEvent::ApprovalEnded { id: 8 }))
+                .expect("ended");
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.try_find("github-approval").is_none());
+            })
+            .unwrap();
+        }
+    }
+}
