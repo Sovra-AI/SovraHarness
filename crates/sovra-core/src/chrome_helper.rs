@@ -340,7 +340,7 @@ mod tests {
 
         let ready = next_setup_step(true, true, true);
         assert_eq!(ready.gap, SetupGap::Ready);
-        assert!(ready.screen.is_empty());
+        assert_eq!(ready.screen, "");
 
         for guide in setup_guides() {
             let lower = guide.to_lowercase();
@@ -349,7 +349,7 @@ mod tests {
             assert!(!lower.contains("mcpservers"), "{guide}");
             assert!(!lower.contains("developer mode"), "{guide}");
             assert!(!lower.contains("paste"), "{guide}");
-            assert!(!guide.is_empty());
+            assert_ne!(guide, "");
         }
     }
 }

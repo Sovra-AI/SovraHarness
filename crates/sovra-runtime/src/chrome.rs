@@ -602,7 +602,7 @@ mod tests {
         let mut opened = Vec::new();
         let status = prepare_with(&paths, |screen| opened.push(screen.to_owned()));
         assert_eq!(status.gap, SetupGap::Ready);
-        assert!(opened.is_empty());
+        assert_eq!(opened, Vec::<String>::new());
         banned(&status.guide);
         assert!(host_registered(&paths.config_dir));
     }

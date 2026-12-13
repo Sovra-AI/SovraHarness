@@ -439,11 +439,11 @@ mod tests {
         let host = next_setup_step(true, true, false);
         assert_eq!(host.gap, SetupGap::Host);
         assert_eq!(host.screen, CHROME_HOST_SCREEN);
-        assert!(setup_screens(host, "/helper").is_empty());
+        assert_eq!(setup_screens(host, "/helper"), Vec::<String>::new());
 
         let ready = next_setup_step(true, true, true);
         assert_eq!(ready.gap, SetupGap::Ready);
-        assert!(setup_screens(ready, "/helper").is_empty());
+        assert_eq!(setup_screens(ready, "/helper"), Vec::<String>::new());
 
         for guide in setup_guides() {
             let lower = guide.to_lowercase();
