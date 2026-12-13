@@ -594,6 +594,8 @@ async fn serve(
         &handle,
     );
     let google = google::GoogleRuntime::start(google, events.clone(), &handle);
+    // The plugin reader uses the same connection for private plugin repositories.
+    let plugin_github = github.clone();
     let github = github::GitHubRuntime::start(github, events.clone(), &handle);
     let microsoft =
         microsoft::MicrosoftRuntime::start(microsoft, files.clone(), events.clone(), &handle);
@@ -619,6 +621,7 @@ async fn serve(
         plugins::PluginServices {
             store: plugin_store,
             hosts: plugin_hosts,
+            github: plugin_github,
             engine: plugin_code,
             code: Arc::clone(&code_tools),
         },

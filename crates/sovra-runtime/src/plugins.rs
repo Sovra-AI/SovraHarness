@@ -7,9 +7,10 @@ use std::{
 };
 
 use sovra_core::plugins::{
-    GitHubHosts, GitHubPin, GitHubRepository, InstalledPlugin, MAX_CATALOG_BYTES, MAX_PLUGIN_BYTES,
-    PluginCatalog, PluginChanges, PluginCommand, PluginEntry, PluginEvent, PluginLibrary,
-    PluginStore, check_download_url, check_replacement, require_official, turns_on_at_install,
+    FolderPackage, GitHubHosts, GitHubPin, GitHubRepository, InstalledPlugin, MAX_CATALOG_BYTES,
+    MAX_PLUGIN_BYTES, PluginCatalog, PluginChanges, PluginCommand, PluginEntry, PluginEvent,
+    PluginLibrary, PluginStore, check_download_url, check_replacement, folder_source,
+    require_official, source_folder, turns_on_at_install,
 };
 use sovra_core::skills::{SkillCatalog, SkillError, SkillListing, SkillStore};
 
@@ -27,6 +28,8 @@ pub(crate) mod workspace;
 pub(crate) struct PluginServices {
     pub(crate) store: Option<Arc<dyn PluginStore>>,
     pub(crate) hosts: GitHubHosts,
+    /// The person's GitHub connection, so their private plugin repositories can be read.
+    pub(crate) github: Option<Arc<dyn sovra_core::github::GitHubConnector>>,
     pub(crate) engine: Option<Arc<dyn sovra_core::plugins::PluginCodeEngine>>,
     pub(crate) code: Arc<code::CodeTools>,
 }
@@ -184,17 +187,31 @@ pub(crate) struct RemoteCatalog {
 /// an update the person has been shown but not yet accepted.
 pub(crate) struct PluginSession {
     hosts: GitHubHosts,
+    github: Option<Arc<dyn sovra_core::github::GitHubConnector>>,
     catalog: Option<RemoteCatalog>,
     pending: Option<(String, Download)>,
 }
 
 impl PluginSession {
-    pub(crate) fn new(hosts: GitHubHosts) -> Self {
+    pub(crate) fn new(
+        hosts: GitHubHosts,
+        github: Option<Arc<dyn sovra_core::github::GitHubConnector>>,
+    ) -> Self {
         Self {
             hosts,
+            github,
             catalog: None,
             pending: None,
         }
+    }
+
+    /// A reader with the person's current GitHub access, read fresh each time so
+    /// signing in or out takes effect on the next add or update.
+    fn reader(&self) -> Result<github::Reader, SkillError> {
+        github::Reader::new(
+            &self.hosts,
+            self.github.as_ref().and_then(|github| github.access()),
+        )
     }
 }
 
@@ -274,6 +291,7 @@ pub(crate) async fn handle(
         | PluginCommand::AllowCode { .. }
         | PluginCommand::Inspect { .. }
         | PluginCommand::AddFromGitHub { .. }
+        | PluginCommand::AddFromFolder { .. }
         | PluginCommand::CheckForUpdate { .. }
         | PluginCommand::ApplyUpdate { .. }
         | PluginCommand::Remove { .. }
@@ -297,6 +315,7 @@ pub(crate) async fn handle(
                 | PluginCommand::AllowCode { .. }
                 | PluginCommand::Inspect { .. }
                 | PluginCommand::AddFromGitHub { .. }
+                | PluginCommand::AddFromFolder { .. }
                 | PluginCommand::CheckForUpdate { .. }
                 | PluginCommand::ApplyUpdate { .. }
                 | PluginCommand::Remove { .. }
@@ -351,7 +370,7 @@ pub(crate) async fn handle(
             if library.installed.iter().any(|plugin| plugin.entry.id == id) {
                 return Err(SkillError(ALREADY_ADDED.into()));
             }
-            let reader = github::Reader::new(&session.hosts)?;
+            let reader = session.reader()?;
             let head = match revision {
                 Some(commit) => github::Head {
                     commit,
@@ -376,6 +395,47 @@ pub(crate) async fn handle(
                 bytes,
                 catalog_url: repository.web_url(),
                 github: Some(pin),
+                // Added switched off anyway.
+                requires_approval: false,
+                required: Vec::new(),
+            });
+        }
+        PluginCommand::AddFromFolder { directory } => {
+            let source = folder_source(directory).ok_or_else(|| {
+                SkillError("Choose a folder on this computer, then try again.".into())
+            })?;
+            let (library, folder) = {
+                let store = store.clone();
+                let directory = directory.clone();
+                tokio::task::spawn_blocking(move || {
+                    Ok::<_, SkillError>((store.load()?, store.package_folder(&directory)?))
+                })
+                .await
+                .map_err(|_| SkillError("The plugin storage worker stopped. Try again.".into()))??
+            };
+            let FolderPackage {
+                entry,
+                bytes,
+                left_out,
+            } = folder;
+            if library
+                .installed
+                .iter()
+                .any(|plugin| plugin.entry.id == entry.id)
+            {
+                return Err(SkillError(ALREADY_ADDED.into()));
+            }
+            discovered = Some(PluginEvent::Added {
+                id: entry.id.clone(),
+                package: entry.verify_package(&bytes)?,
+                left_out,
+                enabled: false,
+            });
+            downloaded = Some(Download {
+                entry,
+                bytes,
+                catalog_url: source,
+                github: None,
                 // Added switched off anyway.
                 requires_approval: false,
                 required: Vec::new(),
@@ -427,13 +487,49 @@ pub(crate) async fn handle(
                     }),
                 ));
             }
+            if let Some(folder) = source_folder(&installed.catalog_url) {
+                let reading = store.clone();
+                let FolderPackage {
+                    entry,
+                    bytes,
+                    left_out,
+                } = tokio::task::spawn_blocking(move || reading.package_folder(&folder))
+                    .await
+                    .map_err(|_| {
+                        SkillError("The plugin storage worker stopped. Try again.".into())
+                    })??;
+                if entry.sha256 == installed.entry.sha256 {
+                    return Ok((library, Some(PluginEvent::UpToDate { id: id.clone() })));
+                }
+                let mut changes = PluginChanges::between(&current, &entry.verify_package(&bytes)?);
+                changes.left_out = left_out;
+                let mut download = Download {
+                    entry,
+                    bytes,
+                    catalog_url: installed.catalog_url,
+                    github: None,
+                    requires_approval: changes.needs_approval(),
+                    required: Vec::new(),
+                };
+                download.required =
+                    dependencies::resolve(&download, Arc::clone(&store), &session.reader()?)
+                        .await?;
+                session.pending = Some((id.clone(), download));
+                return Ok((
+                    library,
+                    Some(PluginEvent::UpdateReady {
+                        id: id.clone(),
+                        changes,
+                    }),
+                ));
+            }
             let Some(pin) = installed.github else {
                 return Err(SkillError(
                     "This plugin came from a catalog. Load its catalog to see newer versions."
                         .into(),
                 ));
             };
-            let reader = github::Reader::new(&session.hosts)?;
+            let reader = session.reader()?;
             let head = reader.head(&pin.repository).await?;
             if head.commit == pin.commit {
                 return Ok((library, Some(PluginEvent::UpToDate { id: id.clone() })));
@@ -457,7 +553,7 @@ pub(crate) async fn handle(
                 required: Vec::new(),
             };
             download.required =
-                dependencies::resolve(&download, Arc::clone(&store), &session.hosts).await?;
+                dependencies::resolve(&download, Arc::clone(&store), &session.reader()?).await?;
             session.pending = Some((id.clone(), download));
             return Ok((
                 library,
@@ -495,9 +591,12 @@ pub(crate) async fn handle(
         && !matches!(command, PluginCommand::ApplyUpdate { .. })
     {
         download.required =
-            dependencies::resolve(download, Arc::clone(&store), &session.hosts).await?;
+            dependencies::resolve(download, Arc::clone(&store), &session.reader()?).await?;
     }
-    let adding = matches!(&command, PluginCommand::AddFromGitHub { .. });
+    let adding = matches!(
+        &command,
+        PluginCommand::AddFromGitHub { .. } | PluginCommand::AddFromFolder { .. }
+    );
     let updating = matches!(&command, PluginCommand::ApplyUpdate { .. });
     let removing = match &command {
         PluginCommand::Remove { id } => Some(id.clone()),
@@ -509,6 +608,7 @@ pub(crate) async fn handle(
         | PluginCommand::SetEnabled { .. }
         | PluginCommand::AllowCode { .. }
         | PluginCommand::AddFromGitHub { .. }
+        | PluginCommand::AddFromFolder { .. }
         | PluginCommand::CheckForUpdate { .. }
         | PluginCommand::ApplyUpdate { .. }
         | PluginCommand::InstallExample(_)
@@ -528,6 +628,7 @@ pub(crate) async fn handle(
             PluginCommand::Browse { url } => library.catalog_url = Some(url),
             PluginCommand::Install { .. }
             | PluginCommand::AddFromGitHub { .. }
+        | PluginCommand::AddFromFolder { .. }
             | PluginCommand::ApplyUpdate { .. } => {
                 let Download {
                     entry,

@@ -55,6 +55,10 @@ pub trait GitHubConnector: Send + Sync + std::fmt::Debug {
     fn save(&self, account: &GitHubAccount) -> Result<(), GitHubError>;
     /// Blocking: removes the keychain entry and the in-memory access.
     fn forget(&self) -> Result<(), GitHubError>;
+    /// Not blocking: the signed-in access held in memory, if any. The plugin reader
+    /// uses it only to read a repository GitHub hides from unsigned requests, so the
+    /// person can add their own private plugins; public reads never carry it.
+    fn access(&self) -> Option<GitHubKey>;
     /// One API call on behalf of an agent tool. The result is compact JSON for the
     /// model, with outside text already marked as untrusted.
     async fn call(&self, request: GitHubRequest) -> Result<serde_json::Value, GitHubError>;

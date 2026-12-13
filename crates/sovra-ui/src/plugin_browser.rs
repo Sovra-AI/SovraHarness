@@ -14,7 +14,7 @@ use gpui_kit::component::{
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    TestSupportExt as _, Window, div, relative,
+    Task, TestSupportExt as _, Window, div, relative,
 };
 use sovra_core::{
     Command,
@@ -23,7 +23,7 @@ use sovra_core::{
         CODE_API_VERSION, InstalledPlugin, LocalStep, OFFICIAL_PLUGINS, OfficialPlugin,
         PLUGIN_SAFETY_GUIDE, PLUGIN_TEMPLATE, PluginChanges, PluginCommand, PluginEntry,
         PluginEvent, PluginPackage, PluginState, WORKSPACE_API_VERSION, WorkspaceCommand,
-        WorkspaceEvent, WorkspaceExample, local_readiness, official_plugin,
+        WorkspaceEvent, WorkspaceExample, local_readiness, official_plugin, source_folder,
     },
 };
 
@@ -82,6 +82,8 @@ pub(crate) struct PluginBrowser {
     /// "Which model is it?" for a Raspberry Pi or Pico, and what was chosen there.
     board_model: Entity<crate::widgets::select::Selector>,
     board_exact: Option<String>,
+    /// The open "Choose folder" dialog for adding a plugin from this computer.
+    folder_picker: Option<Task<()>>,
     _search: Subscription,
     _board_model: Subscription,
 }
@@ -149,6 +151,7 @@ impl PluginBrowser {
             key_tried: None,
             board_model,
             board_exact: None,
+            folder_picker: None,
             _search: subscription,
             _board_model: board_model_subscription,
         }
@@ -342,6 +345,7 @@ impl Shell {
             | PluginCommand::Inspect { .. }
             | PluginCommand::SetEnabled { .. }
             | PluginCommand::AddFromGitHub { .. }
+            | PluginCommand::AddFromFolder { .. }
             | PluginCommand::CheckForUpdate { .. }
             | PluginCommand::ApplyUpdate { .. }
             | PluginCommand::Remove { .. }
@@ -363,6 +367,35 @@ impl Shell {
             ),
         };
         self.plugins.state.apply(&event);
+        cx.notify();
+    }
+
+    /// Opens the system's folder chooser; the chosen folder is added as a plugin.
+    pub(crate) fn choose_plugin_folder(&mut self, cx: &mut Context<Self>) {
+        let selected = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Add this plugin folder".into()),
+        });
+        self.plugins.folder_picker = Some(cx.spawn(async move |this, cx| {
+            let result = selected.await;
+            let _ = this.update(cx, |shell, cx| {
+                shell.plugins.folder_picker = None;
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(directory) = paths.into_iter().next() {
+                            shell.plugin_command(PluginCommand::AddFromFolder { directory }, cx);
+                        }
+                    }
+                    Ok(Ok(None)) => {}
+                    _ => shell.plugins.state.apply(&PluginEvent::Error(
+                        "The folder chooser could not open. Please try again.".into(),
+                    )),
+                }
+                cx.notify();
+            });
+        }));
         cx.notify();
     }
 }
@@ -733,7 +766,7 @@ impl GroupCounts {
             official,
             samples,
             yours,
-            add: if add_matches(query) { 2 } else { 0 },
+            add: if add_matches(query) { ADD_WAYS } else { 0 },
             catalog,
         }
     }
@@ -764,6 +797,8 @@ fn add_matches(query: &str) -> bool {
         &[
             "add a plugin",
             "github repository",
+            "private repository",
+            "folder on this computer",
             "plugin catalog",
             "plugin template",
         ],
@@ -1154,6 +1189,9 @@ fn card(cx: &Context<Shell>) -> Div {
 fn source(plugin: &InstalledPlugin) -> String {
     if WorkspaceExample::for_url(&plugin.catalog_url).is_some() {
         return "Included with Sovra · works offline".into();
+    }
+    if source_folder(&plugin.catalog_url).is_some() {
+        return "On this computer".into();
     }
     match &plugin.github {
         None => format!("From a catalog · version {}", plugin.entry.version),
@@ -2085,7 +2123,10 @@ fn plugin_card(
                 })),
         );
     }
-    if plugin.github.is_some() || WorkspaceExample::for_url(&plugin.entry.package_url).is_some() {
+    if plugin.github.is_some()
+        || source_folder(&plugin.catalog_url).is_some()
+        || WorkspaceExample::for_url(&plugin.entry.package_url).is_some()
+    {
         let update_id = id.clone();
         actions = actions.child(
             design::button(("plugin-check-update", index), "Check for update", cx)
@@ -2661,7 +2702,10 @@ fn update_review(
     )
 }
 
-/// The two ways to add a plugin, plus where to start making one.
+/// How many ways there are to add a plugin, shown in the section's count.
+const ADD_WAYS: usize = 3;
+
+/// The ways to add a plugin, plus where to start making one.
 fn add_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let browser = &shell.plugins;
@@ -2688,7 +2732,7 @@ fn add_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use
                 .whitespace_normal()
                 .sovra_text(TextRole::Caption, cx)
                 .text_color(t.text_secondary)
-                .child("Paste a repository's address. Sovra adds its skills and suggested connections exactly as they are now."),
+                .child("Paste a repository's address. Sovra adds its skills and suggested connections exactly as they are now. Your own private repositories work once GitHub is connected on Connections."),
         )
         .child(
             Input::new(&browser.github)
@@ -2760,8 +2804,44 @@ fn add_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use
                     "Last used: {url}. Leave the box empty to load it again."
                 ))
         }));
+    let folder = card(cx)
+        .id("plugin-add-folder")
+        .test_support()
+        .child(
+            h_flex()
+                .min_w_0()
+                .items_center()
+                .gap(t.space.small)
+                .child(tile(IconName::FolderOpen, t.tiles.categories[3], cx))
+                .child(
+                    div()
+                        .sovra_text(TextRole::SectionTitle, cx)
+                        .child("From a folder on this computer"),
+                ),
+        )
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .whitespace_normal()
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(t.text_secondary)
+                .child("Making a plugin? Choose its folder to try it before you share it. Check for update reads the folder again after you change it."),
+        )
+        .child(
+            design::button("plugin-folder-choose", "Choose folder…", cx)
+                .self_start()
+                .icon(IconName::FolderOpen)
+                .disabled(busy || browser.folder_picker.is_some())
+                .accessibility_label("Choose a plugin folder on this computer")
+                .on_click(cx.listener(|shell, _, _, cx| shell.choose_plugin_folder(cx))),
+        );
     let ways = grid(
-        vec![github.into_any_element(), catalog.into_any_element()],
+        vec![
+            github.into_any_element(),
+            folder.into_any_element(),
+            catalog.into_any_element(),
+        ],
         columns(browser.width_class),
         cx,
     );
@@ -2775,7 +2855,7 @@ fn add_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use
             IconName::Plus,
             t.tiles.categories[1],
             "Add a plugin",
-            Some(2),
+            Some(ADD_WAYS),
             "Only add plugins from people you trust. A plugin's code runs only in a sealed box, and only after you allow it.",
             cx,
         ))

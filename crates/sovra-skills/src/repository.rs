@@ -6,9 +6,10 @@ use std::fs;
 use std::path::Path;
 
 use sovra_core::plugins::{
-    FetchedFile, GitHubRepository, MAX_GITHUB_FILE_BYTES, MAX_GITHUB_RESOURCE_BYTES,
-    MAX_MODULE_BYTES, MAX_WORKSPACE_ASSET_BYTES, PluginPackage, PluginStore as _,
-    RepositorySnapshot, WORKSPACE_MANIFEST_PATH, WorkspaceManifest, plan_repository,
+    FOLDER_COMMIT, FetchedFile, FolderPackage, GitHubRepository, MAX_GITHUB_FILE_BYTES,
+    MAX_GITHUB_RESOURCE_BYTES, MAX_MODULE_BYTES, MAX_WORKSPACE_ASSET_BYTES, PluginPackage,
+    PluginStore, RepositorySnapshot, WORKSPACE_MANIFEST_PATH, WorkspaceManifest, folder_repository,
+    plan_repository,
 };
 use sovra_core::skills::SkillError;
 
@@ -16,8 +17,6 @@ use crate::{LocalPluginStore, io_error, read_bytes};
 
 /// GitHub truncates larger trees, which the app then refuses.
 const MAX_FILES: usize = 20_000;
-/// Any valid commit: a local check has no pushed commit yet.
-const LOCAL_COMMIT: &str = "0000000000000000000000000000000000000000";
 
 /// What Sovra would add from the repository, and anything it would leave out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +29,45 @@ pub struct RepositoryCheck {
 /// `.git` is ignored; every other file counts, as it would once pushed.
 pub fn check_repository(folder: &Path, repository: &str) -> Result<RepositoryCheck, SkillError> {
     let repository = GitHubRepository::parse(repository)?;
+    // The parser never touches this folder; it only decodes `SKILL.md` text.
+    let parser = LocalPluginStore::new(folder.join(".sovra-check-unused"));
+    let snapshot = snapshot(folder, repository, &parser)?;
+    let left_out = snapshot.left_out.clone();
+    let (entry, bytes, _) = snapshot.package()?;
+    Ok(RepositoryCheck {
+        package: entry.verify_package(&bytes)?,
+        left_out,
+    })
+}
+
+/// A plugin added from a folder on this computer: the same reading as
+/// [`check_repository`], packaged under the folder's own `local/<name>` identity.
+pub(crate) fn package_folder(
+    folder: &Path,
+    parser: &dyn PluginStore,
+) -> Result<FolderPackage, SkillError> {
+    if !folder.is_dir() {
+        return Err(SkillError(
+            "Sovra can't open that folder. Check it still exists, then choose it again.".into(),
+        ));
+    }
+    let snapshot = snapshot(folder, folder_repository(folder)?, parser)?;
+    let left_out = snapshot.left_out.clone();
+    let (entry, bytes, _) = snapshot.package()?;
+    entry.verify_package(&bytes)?;
+    Ok(FolderPackage {
+        entry,
+        bytes,
+        left_out,
+    })
+}
+
+/// Reads `folder` with the app's own **Add from GitHub** plan, as `repository`.
+fn snapshot(
+    folder: &Path,
+    repository: GitHubRepository,
+    parser: &dyn PluginStore,
+) -> Result<RepositorySnapshot, SkillError> {
     let mut files = Vec::new();
     list(folder, "", &mut files)?;
     let tree: Vec<_> = files
@@ -80,22 +118,14 @@ pub fn check_repository(folder: &Path, repository: &str) -> Result<RepositoryChe
             fetched.push(FetchedFile::WorkspaceAsset(path.clone(), text));
         }
     }
-    // The parser never touches this folder; it only decodes `SKILL.md` text.
-    let parser = LocalPluginStore::new(folder.join(".sovra-check-unused"));
-    let snapshot = RepositorySnapshot::assemble(
+    Ok(RepositorySnapshot::assemble(
         repository,
-        LOCAL_COMMIT.into(),
+        FOLDER_COMMIT.into(),
         None,
         plan,
         fetched,
         |skill_folder, text| parser.read_skill_file(skill_folder, text),
-    );
-    let left_out = snapshot.left_out.clone();
-    let (entry, bytes, _) = snapshot.package()?;
-    Ok(RepositoryCheck {
-        package: entry.verify_package(&bytes)?,
-        left_out,
-    })
+    ))
 }
 
 /// Regular files under `directory` as `(slash/separated/path, size)`. Links are not

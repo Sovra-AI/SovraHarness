@@ -378,6 +378,30 @@ required plugins), in which case it comes back switched off. **Not now** keeps t
 already added cannot be added a second time; Sovra says so before asking GitHub
 for anything. Use **Check for update** instead.
 
+### Your own private repositories
+
+A private repository works once GitHub is connected on **Connections** (see
+[GitHub](github.md)); nothing else changes. Sovra first reads every repository
+without your GitHub connection. Only when GitHub answers "not found" does it ask
+once more with your connection, and only a repository GitHub itself calls private
+is then read with it, through GitHub's API. A public repository is never read
+with your connection, and the plugin that is saved keeps no key. Signed out, a
+private repository says to connect GitHub first. When your account can't see
+it either, Sovra says so and suggests asking its owner for access. **Check for
+update** and required plugins work the same way.
+
+## Add from a folder on this computer
+
+Making a plugin? Open **Plugins**, choose **Choose folder…** under **From a
+folder on this computer**, and pick the plugin's own folder (a checkout of its
+repository works). Sovra reads it with exactly the same rules as **Add from
+GitHub**, so what you see is what people get once you push it. `.git` is
+ignored. The plugin is added **switched off** as `local/<folder name>`, and its
+card says **On this computer**. Its code still needs **Allow** before it runs.
+After you change the folder, **Check for update** reads it again and lists what
+changed; **Update** takes exactly that. A plugin from a folder never points at
+GitHub, so it can sit beside the same plugin added from its repository.
+
 Files are downloaded six at a time from one shared queue, so one slow file
 does not hold up the rest. Adding `anthropics/skills` (18 skills, about 240
 files) takes one to two seconds on a typical connection. A skill file is read

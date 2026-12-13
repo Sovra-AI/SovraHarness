@@ -166,6 +166,14 @@ impl GitHubConnector for GitHubAdapter {
         self.client_id.is_some()
     }
 
+    fn access(&self) -> Option<GitHubKey> {
+        self.session
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .and_then(GitHubKey::new)
+    }
+
     fn restore(&self) -> Result<Option<GitHubAccount>, GitHubError> {
         let json = self.vault.get(VAULT_KEY).map_err(|_| {
             GitHubError::Failed("Sovra couldn't read its saved GitHub connection.".into())

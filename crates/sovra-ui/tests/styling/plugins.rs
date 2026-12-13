@@ -829,7 +829,7 @@ fn whats_included_opens_inside_its_plugin_card_and_closes_without_a_command(
 }
 
 #[gpui_kit::test]
-fn the_two_ways_to_add_sit_side_by_side_only_when_they_fit(cx: &mut TestAppContext) {
+fn the_ways_to_add_sit_side_by_side_only_when_they_fit(cx: &mut TestAppContext) {
     for sizing in SIZES {
         let (window, _commands, _events) = plugins_window(cx, sizing, ThemeMode::Light);
         cx.update_window(window.into(), |_, window, cx| {
@@ -837,17 +837,17 @@ fn the_two_ways_to_add_sit_side_by_side_only_when_they_fit(cx: &mut TestAppConte
             window.render_frame(cx);
             reveal(window, "plugin-github-add", cx);
             let github = window.find("plugin-add-github").bounds();
-            let catalog = window.find("plugin-add-catalog").bounds();
+            let folder = window.find("plugin-add-folder").bounds();
             let wide = sizing.0 > 2000.;
             if wide {
                 assert!(
-                    catalog.left() > github.right(),
-                    "wide windows put the catalog beside GitHub"
+                    folder.left() > github.right(),
+                    "wide windows put the folder beside GitHub"
                 );
             } else {
                 assert!(
-                    catalog.left() <= github.left(),
-                    "narrow windows stack the two ways"
+                    folder.left() <= github.left(),
+                    "narrow windows stack the ways"
                 );
             }
             window.remove_window();
@@ -2005,11 +2005,11 @@ fn plugins_page_reads_as_the_same_catalogue_as_skills(cx: &mut TestAppContext) {
                 }
                 let official = sovra_core::plugins::OFFICIAL_PLUGINS.len() + 1;
                 let samples = sovra_core::plugins::WorkspaceExample::ALL.len();
-                assert_filter_count(window, "plugin-filter-all", official + samples + 2 + 2 + 1);
+                assert_filter_count(window, "plugin-filter-all", official + samples + 2 + 3 + 1);
                 assert_filter_count(window, "plugin-filter-official", official);
                 assert_filter_count(window, "plugin-filter-samples", samples);
                 assert_filter_count(window, "plugin-filter-yours", 2);
-                assert_filter_count(window, "plugin-filter-add", 2);
+                assert_filter_count(window, "plugin-filter-add", 3);
                 assert_filter_count(window, "plugin-filter-catalog", 1);
                 reveal(window, "plugin-filter-samples", cx);
                 window.click("plugin-filter-samples", cx);
@@ -2244,5 +2244,73 @@ fn search_narrows_installed_plugins_and_catalog_entries_together(cx: &mut TestAp
             window.remove_window();
         })
         .unwrap();
+    }
+}
+
+/// A plugin being made can be added from its folder through the system's folder
+/// chooser, and its card says where it came from and offers Check for update.
+#[gpui_kit::test]
+fn a_plugin_folder_on_this_computer_is_added_through_the_folder_chooser(cx: &mut TestAppContext) {
+    for sizing in SIZES {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let (window, commands, events) = plugins_window(cx, sizing, mode);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                reveal(window, "plugin-folder-choose", cx);
+                let card = window.find("plugin-add-folder").bounds();
+                let button = window.find("plugin-folder-choose").bounds();
+                assert!(
+                    button.right() <= card.right(),
+                    "Choose folder fits its card at {sizing:?}"
+                );
+                window.click("plugin-folder-choose", cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            assert!(cx.did_prompt_for_paths(), "the folder chooser opens");
+            let chosen = std::env::temp_dir().join("lucky-dice");
+            let answer = chosen.clone();
+            cx.simulate_path_prompt_response(move |options| {
+                assert!(options.directories && !options.files && !options.multiple);
+                Some(vec![answer])
+            });
+            cx.run_until_parked();
+            assert!(
+                std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                    &command,
+                    Command::Plugins(PluginCommand::AddFromFolder { directory }) if *directory == chosen
+                )),
+                "the chosen folder is added"
+            );
+
+            let mut plugin = github_plugin();
+            plugin.github = None;
+            plugin.catalog_url =
+                sovra_core::plugins::folder_source(&chosen).expect("absolute folder");
+            let id = plugin.entry.id.clone();
+            events
+                .send_blocking(Event::Plugins(PluginEvent::Loaded(PluginLibrary {
+                    catalog_url: None,
+                    installed: vec![plugin],
+                })))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let label = accessible(window, ("plugin-card", 0usize));
+                assert!(label.ends_with("On this computer"), "{label}");
+                assert!(!label.contains("GitHub"), "{label}");
+                reveal(window, ("plugin-check-update", 0usize), cx);
+                window.click(("plugin-check-update", 0usize), cx);
+                window.remove_window();
+            })
+            .unwrap();
+            assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                &command,
+                Command::Plugins(PluginCommand::CheckForUpdate { id: checked }) if *checked == id
+            )));
+        }
     }
 }

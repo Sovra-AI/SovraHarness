@@ -189,6 +189,13 @@ impl PluginStore for LocalPluginStore {
         .with_example(&example))
     }
 
+    fn package_folder(
+        &self,
+        folder: &std::path::Path,
+    ) -> Result<sovra_core::plugins::FolderPackage, SkillError> {
+        crate::repository::package_folder(folder, self)
+    }
+
     fn save(&self, library: &PluginLibrary) -> Result<(), SkillError> {
         let _guard = self
             .writes

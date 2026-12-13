@@ -922,6 +922,25 @@ pub fn check_replacement(
     {
         return check_update(installed, &candidate.entry, &installed.catalog_url);
     }
+    // A folder has no version or commit: what is in it now replaces what was read
+    // before, as long as it is the same folder and the same plugin.
+    if super::source_folder(&installed.catalog_url).is_some()
+        || super::source_folder(&candidate.catalog_url).is_some()
+    {
+        if installed.catalog_url != candidate.catalog_url
+            || installed.entry.id != candidate.entry.id
+            || installed.github.is_some()
+            || candidate.github.is_some()
+        {
+            return Err(error(
+                "A plugin with this name is already installed from somewhere else. Its installed copy was kept.",
+            ));
+        }
+        if installed.entry.sha256 == candidate.entry.sha256 {
+            return Err(error("This plugin is already up to date."));
+        }
+        return Ok(());
+    }
     match (&installed.github, &candidate.github) {
         (None, None) => check_update(installed, &candidate.entry, &candidate.catalog_url),
         (Some(old), Some(new)) => {
