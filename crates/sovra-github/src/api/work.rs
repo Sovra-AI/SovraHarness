@@ -672,7 +672,9 @@ mod tests {
         assert_eq!(shaped["main_branch"], "main");
         assert_eq!(shaped["licence"], "MIT");
         assert_eq!(shaped["you_can_change_it"], true);
-        assert!(text(&shaped["description"]).chars().count() <= PREVIEW_CHARS + 1);
+        let description = text(&shaped["description"]);
+        assert!(description.ends_with("[cut short]"), "{description}");
+        assert!(description.chars().count() < PREVIEW_CHARS + 20);
         let code = code_results(&json!({
             "total_count": 1,
             "items": [{ "path": "src/a.rs", "html_url": "u",

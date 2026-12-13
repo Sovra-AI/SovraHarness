@@ -536,7 +536,12 @@ pub(crate) fn render_approvals(github: &GitHubConnection, cx: &App) -> Option<An
             .id("github-approvals")
             .test_support()
             .w_full()
-            .flex_shrink_0()
+            // Shrinks and scrolls in a short window, so the buttons stay reachable
+            // whatever the size; the page below gets the rest.
+            .flex_shrink_1()
+            .min_h_0()
+            .max_h(t.layout.approval_card_max_height)
+            .overflow_y_scroll()
             .px(t.space.medium)
             .pt(t.space.small)
             .child(
@@ -614,25 +619,6 @@ fn approval_card(card: &GitHubApproval, waiting: usize, cx: &App) -> impl IntoEl
                 ),
         )
         .child(
-            v_flex()
-                .id("github-approval-details")
-                .test_support()
-                .w_full()
-                .min_w_0()
-                .max_h(t.layout.approval_details_max_height)
-                .overflow_y_scroll()
-                .gap(t.space.hair)
-                .children(card.details.iter().map(|detail| line(detail.clone())))
-                .child(
-                    div()
-                        .min_w_0()
-                        .whitespace_normal()
-                        .sovra_text(TextRole::Caption, cx)
-                        .text_color(t.text_secondary)
-                        .child(APPROVAL_NOTE),
-                ),
-        )
-        .child(
             h_flex()
                 .w_full()
                 .min_w_0()
@@ -651,6 +637,23 @@ fn approval_card(card: &GitHubApproval, waiting: usize, cx: &App) -> impl IntoEl
                         .ghost()
                         .icon(Icon::new(IconName::ExternalLink))
                         .on_click(move |_, _, cx| cx.open_url(&url)),
+                ),
+        )
+        .child(
+            v_flex()
+                .id("github-approval-details")
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.hair)
+                .children(card.details.iter().map(|detail| line(detail.clone())))
+                .child(
+                    div()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(APPROVAL_NOTE),
                 ),
         )
         .children((waiting > 1).then(|| {

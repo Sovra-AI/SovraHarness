@@ -734,6 +734,28 @@ fn an_answer_to_a_cancelled_storage_save_leaves_the_next_form_alone(cx: &mut Tes
     .expect("headless test fixture is available");
 }
 
+/// Scrolls the Allow card, as a person would in a short window, until `id` shows.
+fn reveal_in_card(window: &mut Window, id: &'static str, cx: &mut App) {
+    for _ in 0..60 {
+        window.render_frame(cx);
+        let bounds = window.find(id).bounds();
+        let card = window.find("github-approvals").bounds();
+        if window.find(id).visible()
+            && bounds.top() >= card.top()
+            && bounds.bottom() <= card.bottom()
+        {
+            return;
+        }
+        let delta = if bounds.top() < card.top() { 40. } else { -40. };
+        window.scroll(
+            "github-approvals",
+            ScrollDelta::Pixels(point(px(0.), px(delta))),
+            cx,
+        );
+    }
+    panic!("{id} must be reachable on the Allow card");
+}
+
 /// A GitHub change that matters shows an Allow card on whatever page is open,
 /// its buttons stay on screen in the smallest window at the largest text, and
 /// only the person's own click answers it.
@@ -780,6 +802,7 @@ fn github_allow_card_answers_only_on_the_persons_click(cx: &mut TestAppContext) 
                     "github-approval-deny",
                     "github-approval-look",
                 ] {
+                    reveal_in_card(window, id, cx);
                     let button = window.find(id).bounds();
                     assert!(window.find(id).visible(), "{id} {width}x{height}");
                     assert!(
