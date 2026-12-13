@@ -25,6 +25,7 @@ pub(crate) struct AdvancedSignIn {
     profile_name: String,
     opened: bool,
     pending_setup: Option<SignInSetup>,
+    provider_drafts: Vec<(SignInSetup, String)>,
     cloud: MicrosoftCloud,
     address: Entity<InputState>,
     client: Entity<InputState>,
@@ -45,6 +46,7 @@ impl AdvancedSignIn {
             profile_name: "work".into(),
             opened: false,
             pending_setup: None,
+            provider_drafts: Vec::new(),
             cloud: MicrosoftCloud::default(),
             address: cx.new(|cx| {
                 InputState::new(window, cx).placeholder("https://your-project.supabase.co")
@@ -159,6 +161,58 @@ impl AdvancedSignIn {
             .update(cx, |input, cx| input.set_placeholder(client, window, cx));
         self.tenant
             .update(cx, |input, cx| input.set_placeholder(tenant, window, cx));
+    }
+
+    fn apply_setup(&mut self, setup: SignInSetup, window: &mut Window, cx: &mut Context<Self>) {
+        self.provider = setup.provider;
+        self.cloud = setup.cloud;
+        self.profile_name = setup.name;
+        for (field, value) in [
+            (&self.address, setup.address),
+            (&self.client, setup.client_id),
+            (&self.tenant, setup.tenant),
+        ] {
+            field.update(cx, |input, cx| input.set_value(value, window, cx));
+        }
+        self.update_hints(window, cx);
+    }
+
+    fn select_provider(
+        &mut self,
+        provider: SignInProvider,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.provider == provider {
+            return;
+        }
+        self.provider_drafts.push((
+            self.connection_setup(cx),
+            self.email.read(cx).value().to_string(),
+        ));
+        let draft = self
+            .provider_drafts
+            .iter()
+            .position(|(setup, _)| setup.provider == provider)
+            .map(|index| self.provider_drafts.swap_remove(index))
+            .unwrap_or_else(|| {
+                (
+                    SignInSetup {
+                        provider,
+                        ..Default::default()
+                    },
+                    String::new(),
+                )
+            });
+        self.apply_setup(draft.0, window, cx);
+        self.email
+            .update(cx, |input, cx| input.set_value(draft.1, window, cx));
+        for field in [&self.password, &self.code] {
+            field.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        self.confirm_forget = None;
+        self.message = provider.setup_hint().into();
+        cx.notify();
     }
 
     fn connection_setup(&self, cx: &Context<Self>) -> SignInSetup {
@@ -294,19 +348,7 @@ impl Render for AdvancedSignIn {
             self.wipe_credentials = false;
         }
         if let Some(setup) = self.pending_setup.take() {
-            self.provider = setup.provider;
-            self.cloud = setup.cloud;
-            self.profile_name.clone_from(&setup.name);
-            self.address.update(cx, |input, cx| {
-                input.set_value(setup.address.clone(), window, cx);
-            });
-            self.client.update(cx, |input, cx| {
-                input.set_value(setup.client_id.clone(), window, cx);
-            });
-            self.tenant.update(cx, |input, cx| {
-                input.set_value(setup.tenant.clone(), window, cx);
-            });
-            self.update_hints(window, cx);
+            self.apply_setup(setup, window, cx);
         }
         let t = design::tokens(cx);
         let mut choices = h_flex().w_full().flex_wrap().gap(t.space.small);
@@ -324,14 +366,7 @@ impl Render for AdvancedSignIn {
                     .selected(self.provider == provider)
                     .disabled(self.stage != SignInStage::Idle)
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.provider = provider;
-                        this.update_hints(window, cx);
-                        this.password
-                            .update(cx, |input, cx| input.set_value("", window, cx));
-                        this.code
-                            .update(cx, |input, cx| input.set_value("", window, cx));
-                        this.message = provider.setup_hint().into();
-                        cx.notify();
+                        this.select_provider(provider, window, cx);
                     })),
             );
         }

@@ -3,3 +3,5 @@
 - **Advanced sign-in starts with ordinary project accounts.** The initial Supabase
   choice asks for the project URL and publishable key. Existing saved connections
   still restore their chosen service.
+- **Switching sign-in services keeps your place.** Each service remembers its own
+  connection fields while the form is open. Passwords and verification codes clear when you switch.

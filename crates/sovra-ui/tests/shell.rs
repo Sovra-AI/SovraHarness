@@ -3348,6 +3348,27 @@ fn advanced_signin_is_available_before_login_and_preserves_failed_setup(cx: &mut
                     window.find("advanced-client-id").value(),
                     Some("registered-client")
                 );
+                // A provider's public fields have different meanings on another service.
+                for (provider, expected) in [
+                    ("advanced-provider-firebase", ""),
+                    ("advanced-provider-supabase-oauth", "registered-client"),
+                ] {
+                    reveal_signin_control(window, "advanced-sign-in-screen", provider, cx);
+                    window.click(provider, cx);
+                    reveal_signin_control(
+                        window,
+                        "advanced-sign-in-screen",
+                        "advanced-client-id",
+                        cx,
+                    );
+                    assert_eq!(
+                        window
+                            .find("advanced-client-id")
+                            .value()
+                            .unwrap_or_default(),
+                        expected
+                    );
+                }
                 reveal_signin_control(window, "advanced-sign-in-screen", "advanced-back", cx);
                 window.click("advanced-back", cx);
                 window.render_frame(cx);
