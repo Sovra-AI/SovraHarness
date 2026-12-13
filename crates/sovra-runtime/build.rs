@@ -11,18 +11,14 @@ fn emit(line: &str) {
 }
 
 fn compiler() -> Option<&'static str> {
-    for name in ["clang", "cc", "gcc"] {
-        if Command::new(name)
+    ["clang", "cc", "gcc"].into_iter().find(|name| {
+        Command::new(name)
             .arg("--version")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status()
             .is_ok_and(|status| status.success())
-        {
-            return Some(name);
-        }
-    }
-    None
+    })
 }
 
 fn main() {

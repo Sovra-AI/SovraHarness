@@ -318,7 +318,7 @@ fn place_helper(root: &Path) -> Option<PathBuf> {
     Some(path)
 }
 
-fn helper_name() -> &'static str {
+const fn helper_name() -> &'static str {
     if cfg!(windows) {
         "sovra-tts-session.exe"
     } else {
@@ -327,6 +327,10 @@ fn helper_name() -> &'static str {
 }
 
 #[cfg(tts_session)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a build without the helper returns None from the other function"
+)]
 fn embedded_helper() -> Option<&'static [u8]> {
     Some(include_bytes!(env!("SOVRA_TTS_SESSION")))
 }
