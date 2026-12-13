@@ -132,6 +132,16 @@ pub fn required_delegate<'a>(
                 .iter()
                 .any(|w| matches!(w.as_str(), "remind" | "reminder" | "schedule"));
         // "Do not search the web" is an instruction, not a search request.
+        // A complex browse uses the visible Chrome helper when that tool is
+        // offered. A short lookup stays on the keyless search helper.
+        if !reminder
+            && !refuses_web_search(latest_user_text)
+            && offered.contains(&crate::chrome_helper::CHROME_HELPER_ID)
+            && crate::chrome_helper::route_web_request(latest_user_text)
+                == Some(crate::chrome_helper::WebRoute::ChromeHelper)
+        {
+            return Some(crate::chrome_helper::CHROME_HELPER_ID);
+        }
         (!refuses_web_search(latest_user_text)
             && (is_explicit_web_search(latest_user_text)
                 || (!reminder && needs_current_facts(latest_user_text))))
@@ -360,5 +370,88 @@ mod tests {
             required_delegate("anything", &OFFERED, Some("GitHubAgent")),
             None
         );
+    }
+
+    #[test]
+    fn a_complex_web_request_selects_chrome_and_a_lookup_stays_keyless() {
+        use crate::chrome_helper::{
+            CHROME_EXTENSIONS_URL, CHROME_HELPER_ID, CHROME_HOST_SCREEN, CHROME_INSTALL_URL,
+            SetupGap, next_setup_step, route_web_request, setup_guides, setup_screens,
+        };
+
+        let offered = [WEB_SEARCH_AGENT_ID, CHROME_HELPER_ID, "CodingAgent"];
+        for prompt in [
+            "Open the library website, search for botany, and tell me what the first result says.",
+            "Go to their website and follow the link to opening hours.",
+            "Compare the prices across the sites and read each page.",
+        ] {
+            assert_eq!(
+                route_web_request(prompt),
+                Some(crate::chrome_helper::WebRoute::ChromeHelper),
+                "{prompt}"
+            );
+            assert_eq!(
+                required_delegate(prompt, &offered, None),
+                Some(CHROME_HELPER_ID),
+                "{prompt}"
+            );
+        }
+        for prompt in [
+            "What's the weather in Paris today?",
+            "search the web for rust release notes",
+        ] {
+            assert_eq!(
+                required_delegate(prompt, &offered, None),
+                Some(WEB_SEARCH_AGENT_ID),
+                "{prompt}"
+            );
+            assert_eq!(
+                required_delegate(prompt, &OFFERED, None),
+                Some(WEB_SEARCH_AGENT_ID),
+                "{prompt}"
+            );
+        }
+        assert_eq!(
+            required_delegate("debug this rust code", &offered, None),
+            None
+        );
+        assert_eq!(
+            required_delegate("Open the folder on my computer", &offered, None),
+            None
+        );
+
+        let chrome = next_setup_step(false, false, false);
+        assert_eq!(chrome.gap, SetupGap::Chrome);
+        assert_eq!(chrome.screen, CHROME_INSTALL_URL);
+        assert_eq!(
+            setup_screens(chrome, "/helper"),
+            vec![CHROME_INSTALL_URL.to_owned()]
+        );
+
+        let extension = next_setup_step(true, false, true);
+        assert_eq!(extension.gap, SetupGap::Extension);
+        assert_eq!(extension.screen, CHROME_EXTENSIONS_URL);
+        assert_eq!(
+            setup_screens(extension, "/helper"),
+            vec![CHROME_EXTENSIONS_URL.to_owned(), "/helper".to_owned()]
+        );
+
+        let host = next_setup_step(true, true, false);
+        assert_eq!(host.gap, SetupGap::Host);
+        assert_eq!(host.screen, CHROME_HOST_SCREEN);
+        assert!(setup_screens(host, "/helper").is_empty());
+
+        let ready = next_setup_step(true, true, true);
+        assert_eq!(ready.gap, SetupGap::Ready);
+        assert!(setup_screens(ready, "/helper").is_empty());
+
+        for guide in setup_guides() {
+            let lower = guide.to_lowercase();
+            assert!(!lower.contains("git clone"), "{guide}");
+            assert!(!lower.contains("uv"), "{guide}");
+            assert!(!lower.contains("mcpservers"), "{guide}");
+            assert!(!lower.contains("developer mode"), "{guide}");
+            assert!(!lower.contains("paste"), "{guide}");
+        }
     }
 }

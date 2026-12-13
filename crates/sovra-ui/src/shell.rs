@@ -665,6 +665,10 @@ impl Shell {
                                 shell.index_command(refresh, cx);
                             }
                         }
+                        if let sovra_core::Event::Chrome(status) = &event {
+                            shell.skill_menu.notice = Some(status.guide.clone());
+                            shell.refresh(cx);
+                        }
                         if let sovra_core::Event::Plugins(event) = &event {
                             shell.plugins.state.apply(event);
                             shell.observe_workspace_install(event, cx);

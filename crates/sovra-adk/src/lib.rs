@@ -7,6 +7,7 @@
 mod admission;
 mod artifacts;
 mod capabilities;
+mod chrome;
 mod code_activity;
 mod code_retry;
 mod code_session;

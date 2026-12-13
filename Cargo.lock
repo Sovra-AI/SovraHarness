@@ -16473,6 +16473,7 @@ version = "0.14.0"
 dependencies = [
  "async-channel",
  "async-trait",
+ "base64 0.23.1",
  "bzip2-rs",
  "flate2",
  "fs2",
