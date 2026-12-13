@@ -8,7 +8,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Role, Styled as _, TestSupportExt as _, Window,
+    Render, Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 use sovra_core::advanced_signin::{MicrosoftCloud, SignInProgress, SignInProvider, SignInSetup};
 use sovra_core::{AuthCommand, AuthEvent, Command};
