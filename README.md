@@ -178,6 +178,7 @@ Say hello, or press **Start training**.
 
 ## Good to know
 
+- Google: [Connect services →](docs/google.md)
 - An online service sees what you send it. An AI on this computer does not. [What goes over the network →](docs/network.md)
 - New versions download quietly. One click on the bell restarts Sovra. [Updates →](docs/notifications.md)
 
