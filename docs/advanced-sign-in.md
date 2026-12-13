@@ -4,59 +4,30 @@ This branch builds on the alpha login implementation at `b15765d0`. Authenticati
 remains in the public template-derived `Sovra-AI/sovra-auth-plugin` repository.
 The companion uses native protocol version 1; its pinned revision is recorded below.
 
-## Notes — current work, status and next steps
+## Using Advanced sign-in
 
-Updated 13 December 2026. Work is saved on `feat/advanced-sign-in-20261213`
-in [PR #94](https://github.com/Sovra-AI/SovraHarness/pull/94).
-The latest test correction incorporates `352108eb` from the related test branch.
+Open **Advanced sign-in** on the first screen or from **Skills**. Select the
+service that manages your account. With a configured Google desktop client,
+choose **Continue with Google** to sign in in the system browser. This uses the
+same desktop flow as the first-screen Google button in v0.10.0. Sovra asks for
+identity, email and profile. Connecting Google services in the workspace has
+its own consent step. **Use my own Google Cloud client** opens the custom form.
 
-**What I am working on:** a clear first-screen Advanced sign-in flow, also
-discoverable through Skills and `/sign-in`, backed by the separate authentication
-plugin. It supports project accounts and browser identity providers while keeping
-local single-user use available without a cloud account.
+For a project account, copy the project's public connection details and use
+your existing account. If you switch services, your public setup stays with
+its service while you edit. Passwords and authenticator codes clear when
+you switch. **Back to local sign-in** returns to the first screen.
 
-**Where it is at:**
+## Verification still required
 
-- The [public authentication plugin](https://github.com/Sovra-AI/sovra-auth-plugin)
-  is published on `main`. Its 121 tests and macOS/Windows/Linux companion builds,
-  workspace checks and container checks passed before publication.
-- This native branch includes provider forms, the Supabase project default,
-  password/MFA handling, recovery, saved sign-in, cancellation, credential removal
-  and the macOS packaging metadata fix. Earlier full-gate results are below.
-- Related [PR #99](https://github.com/Sovra-AI/SovraHarness/pull/99), branch
-  `test/supabase-native-20261213`, owns the additional one-click local Supabase
-  startup. Its recorded native journey started Docker/Supabase, connected 14 MCP
-  tools, rejected a wrong password, accepted the correct account, and removed
-  credentials on sign-out. The test app, account and settings were cleaned up.
-- PR #99's [full gate at e621dace](https://github.com/Sovra-AI/SovraHarness/actions/runs/49078594009)
-  passed: 3,661 tests, 32 configured skips. This is evidence for that revision,
-  not every later combined revision.
-- The latest [combined CI run](https://github.com/Sovra-AI/SovraHarness/actions/runs/49086280521)
-  failed the Skills-entry regression. The slash-selection sequence was corrected
-  in `d8ec0ace`; the remaining assertion expects an example button that this card
-  intentionally does not render. That assumption is now corrected: the test
-  asserts the example button is absent and uses the actual primary card button.
-  Execution of the corrected test is still pending. PR #94's earlier green status skipped its macOS
-  Test job, so it does not establish that this regression passes.
-
-**What is left:**
-
-1. Run the corrected Skills regression and final combined validation. The test
-   now covers the actual primary card button and both slash names and asserts
-   that the redundant example button is absent. No product change was needed.
-2. Complete review/integration of PR #99's separate local-startup changes; they
-   are not all included in this feature branch.
-3. Verify Google/Entra and other configured deployments, including applicable MFA
-   and recovery policies. Public test project/tenant/client IDs are still needed;
-   passwords, tokens and administrator keys must stay out of these notes.
-4. Finish installed-package checks on supported operating systems, including
-   production macOS signing/notarization where configured. A development launch
-   and standalone helper tests do not prove those installed journeys.
-
-Local disk pressure is still a build constraint; queue heavy work and preserve
-other sessions' files. Last verified release line: `Release status: not due yet`.
-Keep this native work on its feature branch for review until the remaining work
-is verified. The plugin's public publication is already complete.
+The desktop integration is tracked in [PR #94](https://github.com/Sovra-AI/SovraHarness/pull/94).
+Its feature branch includes [PR #99](https://github.com/Sovra-AI/SovraHarness/pull/99)
+for starting local Supabase. The [combined regression run](https://github.com/Sovra-AI/SovraHarness/actions/runs/49089590086)
+completed its Test job on the earlier Supabase revision. For the current branch,
+verify the full suite, the first-screen and Skills journeys in Development mode,
+configured cloud accounts with applicable MFA and recovery, and the installed
+packages. Candidate builds exercise the packaged desktop and companion on each
+OS. These startup checks do not sign a person into a cloud account.
 
 ## Implemented source paths
 
