@@ -1189,7 +1189,7 @@ for two";
 
     #[gpui_kit::test]
     fn advanced_signin_skill_buttons_and_shortcuts_open_the_same_form(cx: &mut TestAppContext) {
-        for entry in ["/sign-in", "/advanced-sign-in", "example", "card"] {
+        for entry in ["/sign-in", "/advanced-sign-in", "card"] {
             let (client, commands, _events) = Client::loopback();
             cx.update(|cx| crate::init(client, cx));
             let (shell, window) = open(cx, size(px(1280.), px(820.)));
@@ -1213,12 +1213,10 @@ for two";
                         .friendly_card_copy()
                         .friendly_title;
                     let index = card_with_title(window, &title);
-                    let button = if entry == "example" {
-                        "skill-try-example"
-                    } else {
-                        "skill-use"
-                    };
-                    click_visible(window, (button, index), cx);
+                    // A no-argument action has one card button, with no
+                    // redundant example action.
+                    assert!(window.try_find(("skill-try-example", index)).is_none());
+                    click_visible(window, ("skill-use", index), cx);
                     window.render_frame(cx);
                     assert_eq!(shell.read(cx).state.active_tab, NavTab::Chat);
                 }
