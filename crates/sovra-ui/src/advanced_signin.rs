@@ -190,23 +190,24 @@ impl AdvancedSignIn {
             self.connection_setup(cx),
             self.email.read(cx).value().to_string(),
         ));
-        let draft = self
+        let (setup, email) = if let Some(index) = self
             .provider_drafts
             .iter()
             .position(|(setup, _)| setup.provider == provider)
-            .map(|index| self.provider_drafts.swap_remove(index))
-            .unwrap_or_else(|| {
-                (
-                    SignInSetup {
-                        provider,
-                        ..Default::default()
-                    },
-                    String::new(),
-                )
-            });
-        self.apply_setup(draft.0, window, cx);
+        {
+            self.provider_drafts.swap_remove(index)
+        } else {
+            (
+                SignInSetup {
+                    provider,
+                    ..Default::default()
+                },
+                String::new(),
+            )
+        };
+        self.apply_setup(setup, window, cx);
         self.email
-            .update(cx, |input, cx| input.set_value(draft.1, window, cx));
+            .update(cx, |input, cx| input.set_value(email, window, cx));
         for field in [&self.password, &self.code] {
             field.update(cx, |input, cx| input.set_value("", window, cx));
         }
