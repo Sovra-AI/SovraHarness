@@ -733,3 +733,98 @@ fn an_answer_to_a_cancelled_storage_save_leaves_the_next_form_alone(cx: &mut Tes
     })
     .expect("headless test fixture is available");
 }
+
+/// A GitHub change that matters shows an Allow card on whatever page is open,
+/// its buttons stay on screen in the smallest window at the largest text, and
+/// only the person's own click answers it.
+#[gpui_kit::test]
+fn github_allow_card_answers_only_on_the_persons_click(cx: &mut TestAppContext) {
+    use sovra_core::github::{GitHubRequest, RepoName, approval_for};
+    let card = |id: u64| {
+        approval_for(
+            id,
+            &GitHubRequest::WriteFile {
+                repo: RepoName::parse("octocat/hello").expect("repo"),
+                path: "README.md".into(),
+                branch: Some("fix-typo".into()),
+                content: (1..=30)
+                    .map(|n| format!("Line {n} of the new text."))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                message: "Fix the typo".into(),
+            },
+        )
+        .expect("changing a file asks first")
+    };
+    for (width, height, scale) in [(640., 420., 200), (2560., 1440., 100), (1280., 820., 100)] {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let (window, _shell, commands, events) = open(cx, width, height);
+            cx.update(|cx| {
+                design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+                Theme::change(mode, None, cx);
+            });
+            github(&events, GitHubState::Connected(octocat()), true, cx);
+            events
+                .send_blocking(Event::GitHub(GitHubEvent::ApprovalAsked(card(7))))
+                .expect("card");
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let page = window.viewport_size();
+                assert_eq!(
+                    window.find("github-approval-action").label(),
+                    Some("Sovra would like to: Change the file README.md")
+                );
+                for id in [
+                    "github-approval-allow",
+                    "github-approval-deny",
+                    "github-approval-look",
+                ] {
+                    let button = window.find(id).bounds();
+                    assert!(window.find(id).visible(), "{id} {width}x{height}");
+                    assert!(
+                        button.bottom() <= page.height && button.right() <= page.width,
+                        "{id} must stay on screen at {width}x{height} {scale}%"
+                    );
+                }
+                window.click("github-approval-deny", cx);
+            })
+            .unwrap();
+            assert_eq!(
+                github_commands(&commands),
+                [GitHubCommand::Answer {
+                    id: 7,
+                    allow: false
+                }]
+            );
+            events
+                .send_blocking(Event::GitHub(GitHubEvent::ApprovalEnded { id: 7 }))
+                .expect("ended");
+            events
+                .send_blocking(Event::GitHub(GitHubEvent::ApprovalAsked(card(8))))
+                .expect("card");
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                // The card follows the person to another page.
+                nav::click_in_sidebar(window, "nav-connections", cx);
+                window.render_frame(cx);
+                assert!(window.find("github-approval").visible());
+                window.click("github-approval-allow", cx);
+            })
+            .unwrap();
+            assert_eq!(
+                github_commands(&commands),
+                [GitHubCommand::Answer { id: 8, allow: true }]
+            );
+            events
+                .send_blocking(Event::GitHub(GitHubEvent::ApprovalEnded { id: 8 }))
+                .expect("ended");
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.try_find("github-approval").is_none());
+            })
+            .unwrap();
+        }
+    }
+}

@@ -348,7 +348,20 @@ impl Shell {
             SkillAction::Artifacts => self.select_tab(NavTab::Artifacts, cx),
             SkillAction::Decisions => self.open_decisions(cx),
             SkillAction::Records(page) => self.open_records(page, cx),
-            SkillAction::Connections => self.select_tab(NavTab::Connections, cx),
+            SkillAction::Connections => {
+                // `/connections email` opens the page already searching for email.
+                let words = arguments.trim().to_owned();
+                if words.is_empty() {
+                    self.select_tab(NavTab::Connections, cx);
+                } else {
+                    self.present_connections(None, false, window, cx);
+                }
+                self.models().update(cx, |models, cx| {
+                    models.connection_search.update(cx, |input, cx| {
+                        input.set_value(words, window, cx);
+                    });
+                });
+            }
             SkillAction::ConnectService => {
                 self.present_connections(
                     Some(sovra_core::CatalogueKind::WebAddress),

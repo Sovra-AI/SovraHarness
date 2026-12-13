@@ -239,9 +239,9 @@ impl Skill {
             "read-aloud" => ("Read my message aloud so I can listen while I cook.".into(), "/read-aloud Dinner will be ready at seven.".into()),
             "plugins" => ("Add trusted plugins for extra skills, charts or planning boards. Review what they can do, turn them on, then choose Open workspace for an interactive page.".into(), "/workspaces".into()),
             "connections" => (
-                "Opens Connections, where you link an AI, WhatsApp, Telegram, Google, or a service from a web address."
+                "Opens Connections, where you link an AI, WhatsApp, Telegram, Google, GitHub, or a service from a web address. Type what you want to link, like email or photos, and Connections finds it for you."
                     .to_owned(),
-                "/connections ".to_owned(),
+                "/connections email".to_owned(),
             ),
             "groups" => (
                 "Opens Groups, which explains everything step by step: start a group or join one, then invite your family or team with a link that works from anywhere, even another country. You can be in several groups, like family and work. Share a detail like “the boiler service is on 12 March” and everyone's helpers can answer with it, saying who shared it.".to_owned(),
@@ -430,7 +430,7 @@ impl Skill {
             ),
             "github" => sample_pair(
                 "github",
-                "Are there any pull requests on GitHub waiting for my review?",
+                "What needs me on GitHub today? Then show me the pull requests waiting for my review.",
             ),
             "storage" => sample_pair(
                 "storage",
@@ -728,7 +728,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "connections",
             "Connections",
-            "Open Connections to link an AI, WhatsApp, Telegram, Google, or a service you already use.",
+            "Open Connections to find and link an AI, WhatsApp, Telegram, Google, GitHub, or a service you already use. Add a word, like email or photos, to search straight away.",
             SkillAction::Connections,
             &["whatsapp"],
         ),
@@ -1117,6 +1117,7 @@ fn action(
     let argument_hint = match name {
         "dictate" => "Optional starting words for your draft",
         "read-aloud" => "Words to read, or leave blank for the latest message",
+        "connections" => "Optional words to find, like email or photos",
         _ => "",
     }
     .to_owned();

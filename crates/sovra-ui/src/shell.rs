@@ -3496,6 +3496,7 @@ impl Shell {
                         self.history_compact,
                         cx,
                     ))
+                    .children(crate::github_card::render_approvals(&self.state.github, cx))
                     .child(body)
                     .into_any_element()
             }

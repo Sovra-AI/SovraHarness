@@ -8,6 +8,8 @@ use sovra_core::github::{GitHubRequest, RepoName, SearchKind, UNTRUSTED, clip_te
 
 use crate::http::{CallError, api_headers, read_json};
 
+mod work;
+
 const BODY_CHARS: usize = 8_000;
 const COMMENT_CHARS: usize = 1_500;
 const PREVIEW_CHARS: usize = 300;
@@ -59,6 +61,24 @@ impl Api<'_> {
                 .headers(api_headers(self.token))
                 .json(body),
         )
+        .await
+    }
+
+    /// Any other method; `body` is left out when `None`, as DELETE carries none.
+    async fn send(
+        &self,
+        method: reqwest::Method,
+        url: url::Url,
+        body: Option<&Value>,
+    ) -> Result<Value> {
+        let request = self
+            .http
+            .request(method, url)
+            .headers(api_headers(self.token));
+        read_json(match body {
+            Some(body) => request.json(body),
+            None => request,
+        })
         .await
     }
 }
@@ -192,6 +212,22 @@ pub(crate) async fn call(
                 "url": created["html_url"],
             }))
         }
+        request @ (GitHubRequest::SearchCode { .. }
+        | GitHubRequest::Notifications { .. }
+        | GitHubRequest::RepoOverview { .. }
+        | GitHubRequest::ListBranches { .. }
+        | GitHubRequest::ListCommits { .. }
+        | GitHubRequest::ListReleases { .. }
+        | GitHubRequest::ListWorkflowRuns { .. }
+        | GitHubRequest::Label { .. }
+        | GitHubRequest::Assign { .. }
+        | GitHubRequest::CreateBranch { .. }
+        | GitHubRequest::CreatePullRequest { .. }
+        | GitHubRequest::MarkNotificationsRead
+        | GitHubRequest::SetOpen { .. }
+        | GitHubRequest::Review { .. }
+        | GitHubRequest::Merge { .. }
+        | GitHubRequest::WriteFile { .. }) => work::call(&api, request).await,
     }
 }
 

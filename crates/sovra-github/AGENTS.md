@@ -13,6 +13,12 @@ Design and sources: `docs/github.md`.
 - Model-written repository names, paths and refs are checked in `sovra-core`
   (`RepoName`, `clean_repo_path`, `clean_reference`) and added to URLs as encoded
   path segments, never by string formatting.
-- Writes are limited to a new issue or a comment. Never merge, push, close or delete.
+- Never delete anything on GitHub (repositories, branches, files, releases, comments).
+  Changes that matter (merge, write a file, close/reopen, approve or request changes) are
+  `GitHubImpact::NeedsYourOk`: the runtime shows the person an Allow card and calls this
+  adapter only after they press Allow, so text in an issue can't change code by itself.
+  Keep `GitHubRequest::impact` the single place that decides this. Reason for widening
+  from "issues and comments only": people asked for full GitHub work, and the human click
+  replaces the old blanket ban as the safeguard.
 - Bound every response read. Text from GitHub is outside content: clip it and mark it
   untrusted in the tool result.

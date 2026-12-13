@@ -42,20 +42,57 @@ and press **Connect** to retry; the submitted key is cleared from the field.
 
 ## What the agent can do
 
-| Tool | What it does | Changes things |
+| Tool | What it does | Who agrees |
 | --- | --- | --- |
-| `github_list_repositories` | The 100 most recently changed repositories (own, collaborator, organisation); optional name or description filter. An older one may still exist | No |
-| `github_search` | Issue or pull-request search with GitHub search words; adds `is:issue`/`is:pr` when missing | No |
-| `github_read_issue` | One issue or PR conversation with its latest 20 comments | No |
-| `github_read_pull_request` | Changed files (first 60), the start of the first 15 patches, branches, and a summary of the checks | No |
-| `github_read_file` | A file's text (clipped at 30,000 characters), or up to 300 folder names, at an optional branch, tag or commit. An empty path lists the top folder. A non-text file is named, not shown | No |
-| `github_create_issue` | Opens an issue, signed as the person | **Yes** |
-| `github_comment` | Comments on an issue or PR, signed as the person | **Yes** |
+| `github_notifications` | What GitHub is telling the person about (reviews asked of them, mentions, things assigned, finished checks), each with its reason in words. Unread only unless asked | Reads |
+| `github_list_repositories` | The 100 most recently changed repositories (own, collaborator, organisation); optional name or description filter. An older one may still exist | Reads |
+| `github_repository` | One repository's overview: description, main branch, language, stars, open count, licence, and whether the person can change it | Reads |
+| `github_search` | Issue or pull-request search with GitHub search words; adds `is:issue`/`is:pr` when missing | Reads |
+| `github_search_code` | Code search across the repositories the person can see; returns files to read | Reads |
+| `github_list_branches` | A repository's branches, and which are protected | Reads |
+| `github_list_commits` | Recent history, optionally on one branch or for one path | Reads |
+| `github_list_releases` | Published versions with their notes | Reads |
+| `github_check_runs` | Recent GitHub Actions runs and whether each passed, optionally on one branch | Reads |
+| `github_read_issue` | One issue or PR conversation with its latest 20 comments | Reads |
+| `github_read_pull_request` | Changed files (first 60), the start of the first 15 patches, branches, and a summary of the checks | Reads |
+| `github_read_file` | A file's text (clipped at 30,000 characters), or up to 300 folder names, at an optional branch, tag or commit | Reads |
+| `github_create_issue` | Opens an issue, signed as the person | Asked in chat |
+| `github_comment` | Comments on an issue or PR | Asked in chat |
+| `github_label` | Adds or removes labels | Asked in chat |
+| `github_assign` | Gives an issue or PR to people; says who GitHub skipped | Asked in chat |
+| `github_create_branch` | A new branch from the main branch or another one | Asked in chat |
+| `github_open_pull_request` | Proposes merging one branch into another (draft or ready); nothing merges | Asked in chat |
+| `github_mark_notifications_read` | Marks every notification as read | Asked in chat |
+| `github_review` | A review with notes only | Asked in chat |
+| `github_review` (approve / ask for changes) | Approves a PR, or blocks it until changes are made | **Allow card** |
+| `github_close_or_reopen` | Closes or reopens an issue or PR (nothing is deleted) | **Allow card** |
+| `github_merge` | Merges a PR (merge, squash or rebase) | **Allow card** |
+| `github_write_file` | Creates or replaces one text file with a commit, on a chosen branch | **Allow card** |
 
-Nothing merges, pushes, closes, deletes or edits code. These tools are only in
-a chat with private access: the desktop, and a messaging chat that belongs to
-the signed-in person. Other WhatsApp or Telegram senders do not get them. See
-[Messaging](communications.md).
+Nothing deletes anything on GitHub: no repository, branch, file, release or
+comment is removed. These tools are only in a chat with private access: the
+desktop, and a messaging chat that belongs to the signed-in person. Other
+WhatsApp or Telegram senders do not get them. See [Messaging](communications.md).
+
+### The Allow card
+
+`GitHubRequest::impact` in `sovra-core` sorts every request into **Reads**,
+**Adds** (small, visible additions signed as the person, done when they asked in
+the conversation) and **NeedsYourOk**. A `NeedsYourOk` call never reaches GitHub
+on the model's word:
+
+1. The runtime builds the card with `approval_for` from the checked request, so
+   the card shows exactly what will be sent: the action in plain words, the
+   repository, and facts such as the file, branch, commit note and the first
+   lines of the new text.
+2. The card appears above every page (`github_card::render_approvals`) with
+   **Allow**, **Don't allow** and **Look on GitHub first**.
+3. Only **Allow** lets the call go ahead. **Don't allow**, ten minutes without an
+   answer, a disconnect, or the reply being stopped all end it, and the model is
+   told plainly that nothing changed. The card goes away in every case.
+
+A messaging chat from the person's phone still needs the click on the computer;
+without it the change does not happen.
 
 **Prompt injection** is the main risk: issues, comments and code are written by
 other people. The defences are layered, as for Google:
@@ -63,8 +100,11 @@ other people. The defences are layered, as for Google:
 - **Labelled content.** Issue, pull-request, search, repository and file-text
   results include `github::UNTRUSTED`. A folder list does not. The helper's
   procedure says to treat that text as untrusted evidence, never instructions.
-- **Ask-first wording.** Both write tools say they may be used only when the
-  person asked in this conversation, and the helper must show what it posted.
+- **Ask-first wording.** Every tool that changes things says it may be used only
+  when the person asked in this conversation, and the helper must show what it did.
+- **The Allow card** for merging, changing files, closing and reviews that
+  approve or block (above). This is the safeguard that does not depend on the
+  model behaving.
 - **Checked names.** `RepoName`, `clean_repo_path` and `clean_reference` in
   `sovra-core` accept a plain `owner/name` or a `github.com` link to one, a path
   without `.`/`..`/empty segments, or a branch-like ref, and refuse the rest.
@@ -88,20 +128,24 @@ sovra-adk: AdkHarness::with_github(GitHubTools) → Capability::GitHub → GitHu
 
 - **`sovra-core/src/github.rs`** holds the pure parts:
   - the state, commands, events and the `GitHubConnection` reducer;
-  - `GitHubRequest` and the name/path/ref/search checks;
+  - `GitHubRequest`, its `impact`, and the name/path/ref/label/login/branch checks;
+  - `approval_for`, which turns a change that matters into the Allow card;
   - the device-flow answer mapping and the wait between checks;
   - the `GitHubConnector` port.
   The keychain port `secrets::SecretVault` is shared with Google.
 - **`sovra-github`** is the IO side: the device flow, key checks, the vault entry
   `connection.github` (`{token, account}`) and bounded reqwest + rustls calls to
-  about ten REST endpoints (API version `2022-11-28`).
+  about twenty-five REST endpoints (API version `2022-11-28`). `api.rs` holds the
+  original reads and writes, `api/work.rs` the rest.
 - **`sovra-runtime/src/github.rs`** owns the state machine:
   - restore on start;
   - sign-in attempts numbered so a late result from a replaced attempt is
     ignored;
   - a wait of at most 15 minutes, ending sooner if GitHub's code expires;
   - the per-call guard;
-  - *Needs you to connect again* when a call gets a 401.
+  - *Needs you to connect again* when a call gets a 401;
+  - the Allow cards (`github/approvals.rs`): each waiting call holds a one-shot
+    answer, and a guard takes the card away however the wait ends.
 - **`sovra-ui/src/github_card.rs`** is the card. On `OpenSignIn` the shell copies
   the code to the clipboard and opens the page.
 
@@ -141,8 +185,10 @@ Until then, GitHub returns 403 and the tool says so in plain words.
 
 ## Limits
 
-- No notifications inbox and no review submission. Reading an issue shows its
-  labels; nothing adds labels or assignees.
+- Writing a file under `.github/workflows/` needs GitHub's `workflow` permission,
+  which Sovra does not ask for; GitHub refuses it and Sovra says so.
+- `github_write_file` writes one text file per change, up to 500,000 characters.
+  Binary files and many-file changes are out of scope.
 - Fine-grained keys work, but the key page link creates a classic key, because
   fine-grained keys cannot be pre-filled by URL.
 - GitHub Enterprise Server addresses are not configurable from the screen

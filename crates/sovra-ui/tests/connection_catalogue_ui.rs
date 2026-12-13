@@ -396,3 +396,65 @@ fn connections_nav_counts_every_linked_kind(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+/// `/connections gmail` opens Connections already searching, the page shows only
+/// the card that does the job, and a word nothing matches offers the way out.
+#[gpui_kit::test]
+fn connections_search_finds_a_link_by_everyday_words(cx: &mut TestAppContext) {
+    let (client, _commands, _events) = sovra_runtime::Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1100.), px(2400.)), |window, cx| {
+        let view = cx.new(|cx| sovra_ui::Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.expect("shell");
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            Theme::change(mode, Some(window), cx);
+            shell.update(cx, |shell, cx| {
+                shell.fill_composer_draft("/connections gmail", window, cx);
+                shell.submit_composer(window, cx);
+            });
+            window.render_frame(cx);
+            assert!(window.find("connections-page").visible(), "{mode:?}");
+            assert!(window.find("connection-search").visible());
+            assert!(window.find("connection-card-google").visible());
+            for hidden in ["github", "microsoft", "whatsapp", "storage", "online-ai"] {
+                assert!(
+                    window
+                        .try_find(format!("connection-card-{hidden}"))
+                        .is_none(),
+                    "{hidden} is hidden while searching for gmail"
+                );
+            }
+            assert!(window.try_find("connections-group-chat").is_none());
+
+            shell.update(cx, |shell, cx| {
+                shell.fill_composer_draft("/connections zebra", window, cx);
+                shell.submit_composer(window, cx);
+            });
+            window.render_frame(cx);
+            assert!(window.find("connections-no-match").visible());
+            assert_eq!(
+                window.find("connections-no-match-title").label(),
+                Some("Nothing here matches “zebra”")
+            );
+            assert!(window.find("connections-no-match-add-tool").visible());
+            window.click("connections-no-match-clear", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("connections-no-match").is_none());
+            for kind in CatalogueKind::ALL {
+                assert!(
+                    window
+                        .find(format!("connection-card-{}", kind.slug()))
+                        .visible(),
+                    "{kind:?} is back after Show everything"
+                );
+            }
+        }
+    })
+    .expect("window");
+}
