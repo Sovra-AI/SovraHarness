@@ -20,12 +20,17 @@ enum SignInStage {
     Verification,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GoogleClientChoice {
+    Configured,
+    Custom,
+}
+
 pub(crate) struct AdvancedSignIn {
     provider: SignInProvider,
     profile_name: String,
     opened: bool,
-    google_ready: bool,
-    custom_google: bool,
+    google_client: Option<GoogleClientChoice>,
     pending_setup: Option<SignInSetup>,
     provider_drafts: Vec<(SignInSetup, String)>,
     cloud: MicrosoftCloud,
@@ -47,8 +52,7 @@ impl AdvancedSignIn {
             provider: SignInProvider::SupabaseProject,
             profile_name: "work".into(),
             opened: false,
-            google_ready: false,
-            custom_google: false,
+            google_client: None,
             pending_setup: None,
             provider_drafts: Vec::new(),
             cloud: MicrosoftCloud::default(),
@@ -90,7 +94,14 @@ impl AdvancedSignIn {
             self.wipe_credentials = true;
         }
         match event {
-            AuthEvent::Loaded { google_ready, .. } => self.google_ready = *google_ready,
+            AuthEvent::Loaded { google_ready, .. } => {
+                if *google_ready {
+                    self.google_client
+                        .get_or_insert(GoogleClientChoice::Configured);
+                } else {
+                    self.google_client = None;
+                }
+            }
             AuthEvent::GoogleSignInStarted { .. } if self.using_configured_google() => {
                 self.message = "Finish signing in in your browser, then return to Sovra.".into();
             }
@@ -175,8 +186,13 @@ impl AdvancedSignIn {
     }
 
     fn apply_setup(&mut self, setup: SignInSetup, window: &mut Window, cx: &mut Context<Self>) {
-        self.custom_google =
-            setup.provider == SignInProvider::Google && !setup.client_id.is_empty();
+        if let Some(choice) = &mut self.google_client {
+            *choice = if setup.provider == SignInProvider::Google && !setup.client_id.is_empty() {
+                GoogleClientChoice::Custom
+            } else {
+                GoogleClientChoice::Configured
+            };
+        }
         self.provider = setup.provider;
         self.cloud = setup.cloud;
         self.profile_name = setup.name;
@@ -234,7 +250,8 @@ impl AdvancedSignIn {
     }
 
     fn using_configured_google(&self) -> bool {
-        self.provider == SignInProvider::Google && self.google_ready && !self.custom_google
+        self.provider == SignInProvider::Google
+            && self.google_client == Some(GoogleClientChoice::Configured)
     }
 
     fn connection_setup(&self, cx: &Context<Self>) -> SignInSetup {
@@ -449,7 +466,7 @@ impl Render for AdvancedSignIn {
                             cx,
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.custom_google = true;
+                            this.google_client = Some(GoogleClientChoice::Custom);
                             this.message.clear();
                             cx.notify();
                         })),
@@ -473,12 +490,12 @@ impl Render for AdvancedSignIn {
                 ),
             );
         }
-        if self.provider == SignInProvider::Google && self.google_ready {
+        if self.provider == SignInProvider::Google && self.google_client.is_some() {
             form = form.child(
                 design::button("advanced-google-default", "Use Sovra’s Google sign-in", cx)
                     .disabled(self.stage != SignInStage::Idle)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.custom_google = false;
+                        this.google_client = Some(GoogleClientChoice::Configured);
                         this.message.clear();
                         cx.notify();
                     })),

@@ -174,3 +174,19 @@ The companion is now pinned to `1856122`, whose 128 tests and cross-platform CI
 pass. Supabase project accounts accept HTTP only at literal `127.0.0.1` or `::1`
 addresses so the plugin's normal local Docker deployment needs no custom TLS
 certificate. Remote projects still require HTTPS; redirects remain disabled.
+
+## Linux companion verification
+
+On 13 December 2026 the frozen Linux companion pinned to `1856122` completed
+a real Supabase Auth v2.199.0 journey with a disposable Postgres database,
+loopback gateway, mail catcher and isolated Secret Service keyring. It rejected
+a wrong password, signed in with the correct password, restored the same
+account from a fresh process, signed out and rejected restoration. A reset
+email reached the isolated mailbox. After enrolling an authenticator, a new
+sign-in prompted for its code and returned the same account after verification.
+The fixture containers and their volumes and network were removed. This check
+exercised the private companion protocol independently of the desktop UI.
+
+The same frozen companion discovered Google's production issuer with the
+repository's public desktop client ID. Interactive consent and a completed
+Google account return still require a test user in the system browser.
