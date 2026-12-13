@@ -806,7 +806,10 @@ mod tests {
             ["Family photos"]
         );
         assert_eq!(catalogue.card(CatalogueKind::GitHub).names, ["octocat"]);
-        assert_eq!(catalogue.card(CatalogueKind::Google).names, Vec::<String>::new());
+        assert_eq!(
+            catalogue.card(CatalogueKind::Google).names,
+            Vec::<String>::new()
+        );
         let found = catalogue.search("octocat");
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].kind, CatalogueKind::GitHub);

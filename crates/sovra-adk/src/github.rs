@@ -236,9 +236,9 @@ impl Kind {
                  main branch when blank). It only proposes; nothing merges. `draft` marks it \
                  not ready yet.{ASK_FIRST}"
             ),
-            Self::MarkNotificationsRead => format!(
-                "Mark all of the user's GitHub notifications as read.{ASK_FIRST}"
-            ),
+            Self::MarkNotificationsRead => {
+                format!("Mark all of the user's GitHub notifications as read.{ASK_FIRST}")
+            }
             Self::CloseOrReopen => format!(
                 "Close or reopen an issue or pull request. `state` is \"closed\" or \
                  \"open\".{NEEDS_OK}"
@@ -262,9 +262,7 @@ impl Kind {
 
     fn schema(self) -> Value {
         let string = |description: &str| json!({ "type": "string", "description": description });
-        let list = |description: &str| {
-            json!({ "type": "array", "items": { "type": "string" }, "description": description })
-        };
+        let list = |description: &str| json!({ "type": "array", "items": { "type": "string" }, "description": description });
         let repo = string("The repository as owner/name, or its GitHub link.");
         let number =
             json!({ "type": "integer", "description": "The issue or pull request number." });
@@ -736,7 +734,9 @@ mod tests {
         );
         assert!(
             Kind::WriteFile
-                .request(&json!({ "repo": "a/b", "path": "../etc", "content": "x", "message": "m" }))
+                .request(
+                    &json!({ "repo": "a/b", "path": "../etc", "content": "x", "message": "m" })
+                )
                 .is_err()
         );
         // The file's text is kept exactly, spaces and last line included.

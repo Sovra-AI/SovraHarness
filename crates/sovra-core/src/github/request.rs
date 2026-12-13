@@ -164,7 +164,12 @@ pub enum ReviewVerdict {
 
 impl ReviewVerdict {
     pub fn parse(text: &str) -> Self {
-        match text.trim().to_ascii_lowercase().replace([' ', '-'], "_").as_str() {
+        match text
+            .trim()
+            .to_ascii_lowercase()
+            .replace([' ', '-'], "_")
+            .as_str()
+        {
             "approve" | "approved" => Self::Approve,
             "request_changes" | "changes_requested" | "changes" => Self::RequestChanges,
             _ => Self::Comment,
@@ -236,7 +241,10 @@ pub fn clean_branch(branch: &str) -> Result<String, String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GitHubRequest {
     /// The person's repositories, most recently changed first; `query` filters by name.
-    ListRepositories { query: Option<String>, limit: u32 },
+    ListRepositories {
+        query: Option<String>,
+        limit: u32,
+    },
     /// GitHub search words, e.g. `repo:octocat/hello-world is:open author:@me`.
     Search {
         query: String,
@@ -244,13 +252,24 @@ pub enum GitHubRequest {
         limit: u32,
     },
     /// Code search across the repositories the person can see.
-    SearchCode { query: String, limit: u32 },
+    SearchCode {
+        query: String,
+        limit: u32,
+    },
     /// What GitHub is telling the person about: reviews asked of them, mentions,
     /// replies, failed checks. Unread only, unless `include_read`.
-    Notifications { include_read: bool, limit: u32 },
+    Notifications {
+        include_read: bool,
+        limit: u32,
+    },
     /// A repository's description, default branch, size of its to-do list.
-    RepoOverview { repo: RepoName },
-    ListBranches { repo: RepoName, limit: u32 },
+    RepoOverview {
+        repo: RepoName,
+    },
+    ListBranches {
+        repo: RepoName,
+        limit: u32,
+    },
     /// Recent commits on `reference` (default branch when `None`), optionally
     /// only those touching `path`.
     ListCommits {
@@ -259,7 +278,10 @@ pub enum GitHubRequest {
         path: String,
         limit: u32,
     },
-    ListReleases { repo: RepoName, limit: u32 },
+    ListReleases {
+        repo: RepoName,
+        limit: u32,
+    },
     /// Recent automatic check runs (GitHub Actions), optionally on one branch.
     ListWorkflowRuns {
         repo: RepoName,
@@ -267,9 +289,15 @@ pub enum GitHubRequest {
         limit: u32,
     },
     /// An issue or pull request with its latest comments.
-    ReadIssue { repo: RepoName, number: u64 },
+    ReadIssue {
+        repo: RepoName,
+        number: u64,
+    },
     /// A pull request's changed files and whether its checks passed.
-    ReadPullRequest { repo: RepoName, number: u64 },
+    ReadPullRequest {
+        repo: RepoName,
+        number: u64,
+    },
     /// A file's text, or a folder's list, at `reference` (default branch when `None`).
     ReadFile {
         repo: RepoName,
@@ -374,9 +402,7 @@ impl GitHubRequest {
             | Self::MarkNotificationsRead => GitHubImpact::Adds,
             Self::Review { verdict, .. } => match verdict {
                 ReviewVerdict::Comment => GitHubImpact::Adds,
-                ReviewVerdict::Approve | ReviewVerdict::RequestChanges => {
-                    GitHubImpact::NeedsYourOk
-                }
+                ReviewVerdict::Approve | ReviewVerdict::RequestChanges => GitHubImpact::NeedsYourOk,
             },
             Self::SetOpen { .. } | Self::Merge { .. } | Self::WriteFile { .. } => {
                 GitHubImpact::NeedsYourOk

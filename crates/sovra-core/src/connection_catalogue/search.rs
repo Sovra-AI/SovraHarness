@@ -263,7 +263,10 @@ mod tests {
             [CatalogueKind::Microsoft]
         );
         assert_eq!(kinds(&catalogue, "zebra"), Vec::<CatalogueKind>::new());
-        assert_eq!(kinds(&catalogue, "gmail zebra"), Vec::<CatalogueKind>::new());
+        assert_eq!(
+            kinds(&catalogue, "gmail zebra"),
+            Vec::<CatalogueKind>::new()
+        );
     }
 
     #[test]

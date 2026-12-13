@@ -6,8 +6,8 @@
 //! waits for the person's own click. The card is built only from the checked
 //! request, so what the person agrees to is exactly what will be sent.
 
-use super::request::{GitHubImpact, GitHubRequest, MergeMethod, ReviewVerdict};
 use super::clip_text;
+use super::request::{GitHubImpact, GitHubRequest, MergeMethod, ReviewVerdict};
 
 /// How long the card waits for an answer before nothing happens.
 pub const APPROVAL_WAIT_SECS: u64 = 10 * 60;

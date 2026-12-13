@@ -188,7 +188,10 @@ fn labels_people_and_branches_are_checked() {
     assert!(clean_branch("x.lock").is_err());
     assert_eq!(MergeMethod::parse("Squash"), MergeMethod::Squash);
     assert_eq!(MergeMethod::parse("whatever"), MergeMethod::Merge);
-    assert_eq!(ReviewVerdict::parse("request changes"), ReviewVerdict::RequestChanges);
+    assert_eq!(
+        ReviewVerdict::parse("request changes"),
+        ReviewVerdict::RequestChanges
+    );
     assert_eq!(ReviewVerdict::parse("approve"), ReviewVerdict::Approve);
     assert_eq!(ReviewVerdict::parse(""), ReviewVerdict::Comment);
 }
@@ -204,7 +207,10 @@ fn merging_writing_and_closing_need_the_persons_ok() {
         .impact(),
         GitHubImpact::Reads
     );
-    assert_eq!(GitHubRequest::MarkNotificationsRead.impact(), GitHubImpact::Adds);
+    assert_eq!(
+        GitHubRequest::MarkNotificationsRead.impact(),
+        GitHubImpact::Adds
+    );
     assert_eq!(
         GitHubRequest::CreatePullRequest {
             repo: repo.clone(),
