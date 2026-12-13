@@ -1,5 +1,4 @@
-- **Asking for a new coding project in chat takes you to Code, typos and all.**
-  "I wnat to start a new coding project" now opens Code's Start page, as the
-  correctly spelled request already did. When the words alone are not enough,
-  the chat offers **Open in Code** instead of writing the whole project into the
-  conversation.
+- **Sovra understands when you want to code, not just the exact words.** When a
+  message asks for a project, website, app or program in any phrasing (typos
+  included), the chat takes you straight to Code's Start page to choose where to
+  save it, instead of trying to write the whole project into the conversation.

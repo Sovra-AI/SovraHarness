@@ -261,71 +261,7 @@ pub(crate) fn normalize_request(text: &str) -> String {
         }
         out.push(ch);
     }
-    mend_slips(&out)
-}
-
-/// Words a request turns on, so a slip in one ("I wnat to start a new codng
-/// project") must not hide the whole request.
-const REQUEST_WORDS: &[&str] = &[
-    "want", "need", "like", "start", "build", "make", "write", "create", "coding", "project",
-    "program", "website", "develop",
-];
-
-/// Real words one slip away from a request word, which mean what they say.
-const NOT_SLIPS: &[&str] = &["crate", "crete", "coed"];
-
-/// `text` with each likely slip of a [`REQUEST_WORDS`] entry spelled properly.
-///
-/// Only slips that rarely make another word count: two neighbouring letters swapped
-/// (`wnat`), or, in words of six letters or more, one letter left out (`codng`).
-/// A changed letter is not mended: "coming" and "node" are words of their own.
-fn mend_slips(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut word = String::new();
-    for ch in text.chars().chain(std::iter::once(' ')) {
-        if ch.is_ascii_alphanumeric() {
-            word.push(ch);
-            continue;
-        }
-        out.push_str(mended(&word).unwrap_or(&word));
-        word.clear();
-        out.push(ch);
-    }
-    out.pop();
     out
-}
-
-fn mended(word: &str) -> Option<&'static str> {
-    if word.len() < 4 || REQUEST_WORDS.contains(&word) || NOT_SLIPS.contains(&word) {
-        return None;
-    }
-    REQUEST_WORDS
-        .iter()
-        .copied()
-        .find(|meant| swaps_two(word, meant) || (meant.len() >= 6 && drops_one(word, meant)))
-}
-
-/// `typed` is `meant` with two neighbouring letters swapped.
-fn swaps_two(typed: &str, meant: &str) -> bool {
-    let (typed, meant) = (typed.as_bytes(), meant.as_bytes());
-    if typed.len() != meant.len() {
-        return false;
-    }
-    let differ: Vec<usize> = (0..typed.len()).filter(|&i| typed[i] != meant[i]).collect();
-    matches!(differ.as_slice(), [a, b] if *b == a + 1 && typed[*a] == meant[*b] && typed[*b] == meant[*a])
-}
-
-/// `typed` is `meant` with one letter left out.
-fn drops_one(typed: &str, meant: &str) -> bool {
-    typed.len() + 1 == meant.len()
-        && (0..meant.len()).any(|skip| {
-            meant
-                .bytes()
-                .enumerate()
-                .filter(|&(i, _)| i != skip)
-                .map(|(_, b)| b)
-                .eq(typed.bytes())
-        })
 }
 
 pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {

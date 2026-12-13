@@ -2967,6 +2967,58 @@ fn type_in_chat(
     settle(cx);
 }
 
+/// What words alone miss, the chat helper understands: its Open in Code offer takes
+/// the person there, as if the words had been caught before sending. From the
+/// screenshot that stayed in chat: a typo hid the wish.
+#[gpui_kit::test]
+fn the_chat_helpers_code_offer_takes_the_person_to_code(cx: &mut TestAppContext) {
+    const TYPED: &str = "I wnat to start a new coding project that's for making a \
+                         presnetaiton deck, it should be html and css";
+    let offer = |session_id: String| Event::AgUiSurface {
+        session_id,
+        widget: sovra_core::AgUiWidget::CodeOffer(sovra_core::code::entry::CodeOffer {
+            request: "A presentation deck in HTML and CSS".into(),
+            board: None,
+        }),
+    };
+    for stays_in_chat in [true, false] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| sovra_ui::init(client, cx));
+        let mut shell_entity = None;
+        let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
+            let shell = cx.new(|cx| Shell::new(0, window, cx));
+            shell_entity = Some(shell.clone());
+            Root::new(shell, window, cx)
+        });
+        let shell = shell_entity.expect("the window built its shell");
+        load_skills(&events, cx);
+        let session_id = cx.update(|cx| shell.read(cx).workspace().session_id.clone());
+        type_in_chat(&shell, window.into(), TYPED, cx);
+        // The words went to the chat helper, which reads them.
+        cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat));
+        if !stays_in_chat {
+            cx.update(|cx| shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx)));
+        }
+        events
+            .send_blocking(offer(session_id))
+            .expect("the shell still receives events");
+        settle(cx);
+        let tab = cx.update(|cx| shell.read(cx).workspace().active_tab);
+        if stays_in_chat {
+            assert_eq!(tab, NavTab::Code);
+            assert_eq!(
+                take(&commands),
+                CodeCommand::SuggestFolder {
+                    name: sovra_core::project_folder_name("A presentation deck in HTML and CSS"),
+                }
+            );
+        } else {
+            // Somewhere else by then: not pulled away; the card waits in the chat.
+            assert_eq!(tab, NavTab::Skills);
+        }
+    }
+}
+
 #[gpui_kit::test]
 fn a_build_request_in_chat_moves_to_code_and_starts_in_the_chosen_folder(cx: &mut TestAppContext) {
     const REQUEST: &str = "Build a website for our garden club";

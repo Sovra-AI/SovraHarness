@@ -420,12 +420,11 @@ fn open_code_rule(
 }
 
 /// The rule [`open_code_rule`] adds.
-const OPEN_CODE_ROUTING_RULE: &str = "When the user wants to start, build or set up a project, \
-     website, app, program or script that they will keep (\"I want to start a new coding \
-     project\", \"build me a website\", even with typos), call open_code with their words \
-     instead of calling CodingAgent or writing the project in chat, then tell them in one short \
-     sentence to press Open in Code. Use CodingAgent only for explaining code, answering coding \
-     questions or a short snippet they asked to see in chat.";
+const OPEN_CODE_ROUTING_RULE: &str = "Judge what the user means, not their exact words: \
+     typos, everyday phrasing and the earlier conversation all count. When they want software \
+     made or changed that they will keep (a project, website, app, program, script, or one for a \
+     board), call open_code instead of CodingAgent and do not write the project in chat. Use \
+     CodingAgent only to explain code, answer a coding question, or show a short snippet.";
 
 /// The selected procedure's instruction block lists the specialist it may call.
 fn active_skill_requests(instruction: &str, tool: &str) -> bool {
@@ -643,9 +642,7 @@ mod tests {
         assert_eq!(rule, Some(OPEN_CODE_ROUTING_RULE));
         let rules = vec![OPEN_CODE_ROUTING_RULE.to_owned()];
         let instruction = parent_instruction("base", &selected, &rules, false);
-        assert!(
-            instruction.contains("call open_code with their words instead of calling CodingAgent")
-        );
+        assert!(instruction.contains("call open_code instead of CodingAgent"));
         // No Code to offer, or no coding specialist to steer away from: no rule.
         assert_eq!(open_code_rule(&["render_card"], &selected), None);
         assert_eq!(open_code_rule(&["open_code"], &[]), None);
