@@ -19,6 +19,9 @@ use crate::microsoft::MicrosoftState;
 use crate::models::{Authentication, CatalogState, ModelConnection, ProviderKind};
 use crate::storage::{PlaceStatus, StorageBook};
 
+mod search;
+pub use search::CatalogueMatch;
+
 /// How many installed links a refresh may probe at once.
 ///
 /// The same bound ADK uses for a delegation batch: enough to overlap, small enough
@@ -243,6 +246,9 @@ pub struct CatalogueCard {
     pub sentence: &'static str,
     pub action: &'static str,
     pub phase: LinkPhase,
+    /// What the person called their own links under this card (a bucket, a
+    /// server, an account), so search can find the card by those names.
+    pub names: Vec<String>,
 }
 
 /// The page, in [`KINDS`] order, with a phase on every shipped kind.
@@ -263,6 +269,7 @@ impl ConnectionCatalogue {
                     sentence: copy.sentence,
                     action: copy.action,
                     phase: LinkPhase::NotLinked,
+                    names: Vec::new(),
                 })
                 .collect(),
         }
@@ -283,6 +290,13 @@ impl ConnectionCatalogue {
     pub fn apply_phase(&mut self, kind: CatalogueKind, phase: LinkPhase) {
         if let Some(card) = self.cards.iter_mut().find(|card| card.kind == kind) {
             card.phase = phase;
+        }
+    }
+
+    /// Replace the person's own link names under one card.
+    pub fn set_names(&mut self, kind: CatalogueKind, names: Vec<String>) {
+        if let Some(card) = self.cards.iter_mut().find(|card| card.kind == kind) {
+            card.names = names;
         }
     }
 
@@ -383,7 +397,85 @@ pub fn catalogue_from(sources: &CatalogueSources<'_>) -> ConnectionCatalogue {
         let phase = sources.probed.get(&kind).copied().unwrap_or(phase);
         catalogue.apply_phase(kind, phase);
     }
+    for (kind, names) in own_names(sources) {
+        catalogue.set_names(kind, names);
+    }
     catalogue
+}
+
+/// The names the person gave or sees for their own links, card by card.
+fn own_names(sources: &CatalogueSources<'_>) -> [(CatalogueKind, Vec<String>); 6] {
+    let connections = |of_kind: fn(ProviderKind) -> bool| {
+        sources
+            .connections
+            .iter()
+            .filter(|connection| of_kind(connection.kind))
+            .map(|connection| connection.name.clone())
+            .collect::<Vec<_>>()
+    };
+    let account = |parts: &[&str]| {
+        parts
+            .iter()
+            .map(|part| part.trim())
+            .filter(|part| !part.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    [
+        (
+            CatalogueKind::CompatibleService,
+            connections(|kind| {
+                matches!(
+                    kind,
+                    ProviderKind::OpenAiCompatible | ProviderKind::Anthropic
+                )
+            }),
+        ),
+        (
+            CatalogueKind::Google,
+            sources
+                .google
+                .account()
+                .map_or_else(Vec::new, |account_of| {
+                    account(&[&account_of.name, &account_of.email])
+                }),
+        ),
+        (
+            CatalogueKind::GitHub,
+            sources
+                .github
+                .account()
+                .map_or_else(Vec::new, |account_of| {
+                    account(&[&account_of.name, &account_of.login])
+                }),
+        ),
+        (
+            CatalogueKind::Microsoft,
+            sources
+                .microsoft
+                .account()
+                .map_or_else(Vec::new, |account_of| {
+                    account(&[&account_of.name, &account_of.email])
+                }),
+        ),
+        (
+            CatalogueKind::Storage,
+            sources
+                .storage
+                .places
+                .iter()
+                .map(|view| view.place.name.clone())
+                .collect(),
+        ),
+        (
+            CatalogueKind::WebAddress,
+            sources
+                .services
+                .iter()
+                .map(|service| service.name.clone())
+                .collect(),
+        ),
+    ]
 }
 
 /// One card's status from every connection of its kind.
@@ -679,6 +771,48 @@ mod tests {
             )),
             LinkPhase::Linked
         );
+    }
+
+    #[test]
+    fn own_link_names_are_searchable_on_their_card() {
+        use crate::storage::{PlaceView, StoragePlace, StorageService};
+        let mut storage = StorageBook::default();
+        storage.places.push(PlaceView {
+            place: StoragePlace {
+                id: "place-1".into(),
+                name: "Family photos".into(),
+                ..StoragePlace::new(StorageService::CloudflareR2)
+            },
+            has_secret: true,
+        });
+        let github = GitHubState::Connected(crate::github::GitHubAccount {
+            login: "octocat".into(),
+            name: String::new(),
+        });
+        let catalogue = catalogue_from(&CatalogueSources {
+            connections: &[],
+            catalogs: &BTreeMap::new(),
+            whatsapp: &WhatsAppStatus::Disconnected,
+            telegram: &TelegramStatus::Disconnected,
+            google: &GoogleState::NotConnected,
+            github: &github,
+            microsoft: &MicrosoftState::NotConnected,
+            storage: &storage,
+            services: &[],
+            probed: &BTreeMap::new(),
+        });
+        assert_eq!(
+            catalogue.card(CatalogueKind::Storage).names,
+            ["Family photos"]
+        );
+        assert_eq!(catalogue.card(CatalogueKind::GitHub).names, ["octocat"]);
+        assert_eq!(
+            catalogue.card(CatalogueKind::Google).names,
+            Vec::<String>::new()
+        );
+        let found = catalogue.search("octocat");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].kind, CatalogueKind::GitHub);
     }
 
     #[test]

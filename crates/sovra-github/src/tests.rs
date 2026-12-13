@@ -111,6 +111,23 @@ fn status_codes_become_plain_words() {
         http::classify(404, false),
         http::CallError::NotFound
     ));
+    // A merge GitHub won't do yet, and a change that raced another one.
+    for (status, words) in [(405, "checks to pass"), (409, "changed at the same moment")] {
+        match http::classify(status, false).into_github() {
+            GitHubError::Failed(message) => assert!(message.contains(words), "{status}"),
+            GitHubError::SignInNeeded(_) => panic!("{status} is not a sign-in problem"),
+        }
+    }
+}
+
+#[test]
+fn a_label_with_a_slash_stays_one_address_segment() {
+    let url = api::address(
+        "https://api.github.com",
+        &["repos", "a", "b", "issues", "1", "labels", "area/ui"],
+    )
+    .expect("address");
+    assert!(url.as_str().ends_with("/labels/area%2Fui"), "{url}");
 }
 
 #[test]

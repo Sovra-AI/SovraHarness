@@ -9,15 +9,20 @@
 //! Sign-in, the keychain and HTTP live behind [`GitHubConnector`], implemented by
 //! `sovra-github`. Agent tools only ever see [`GitHubRequest`]s.
 
+mod approval;
 mod port;
 mod request;
 
 use serde::{Deserialize, Serialize};
 
 pub use crate::google::{clip_text, result_limit};
+pub use approval::{
+    APPROVAL_NOTE, APPROVAL_WAIT_SECS, ApprovalOutcome, GitHubApproval, approval_for,
+};
 pub use port::{DeviceCode, DevicePoll, GitHubConnector};
 pub use request::{
-    GitHubRequest, RepoName, SearchKind, clean_reference, clean_repo_path, search_query,
+    GitHubImpact, GitHubRequest, MergeMethod, RepoName, ReviewVerdict, SearchKind, clean_branch,
+    clean_label, clean_login, clean_reference, clean_repo_path, search_query,
 };
 
 /// What Sovra asks GitHub for: code, issues and pull requests in the person's
@@ -144,6 +149,8 @@ pub enum GitHubCommand {
     Cancel,
     /// Sovra forgets the GitHub access on this computer.
     Disconnect,
+    /// The person's answer on an Allow card.
+    Answer { id: u64, allow: bool },
 }
 
 /// A notification from the runtime about GitHub.
@@ -158,6 +165,10 @@ pub enum GitHubEvent {
     OpenSignIn { url: String, code: String },
     /// Something to tell the person in plain words.
     Notice(String),
+    /// A change that matters waits for the person's Allow.
+    ApprovalAsked(GitHubApproval),
+    /// The card is answered, timed out or no longer needed.
+    ApprovalEnded { id: u64 },
 }
 
 /// What the UI shows about GitHub, folded from [`GitHubEvent`].
@@ -166,6 +177,8 @@ pub struct GitHubConnection {
     pub state: GitHubState,
     pub device_sign_in: bool,
     pub notice: Option<String>,
+    /// Changes waiting for the person's Allow, oldest first.
+    pub asking: Vec<GitHubApproval>,
 }
 
 impl GitHubConnection {
@@ -192,9 +205,19 @@ impl GitHubConnection {
                 self.notice = notice;
                 self.state = state.clone();
                 self.device_sign_in = *device_sign_in;
+                // A card only makes sense while GitHub is connected.
+                if !matches!(state, GitHubState::Connected(_)) {
+                    self.asking.clear();
+                }
             }
             GitHubEvent::OpenSignIn { .. } => {}
             GitHubEvent::Notice(message) => self.notice = Some(message.clone()),
+            GitHubEvent::ApprovalAsked(approval) => {
+                if !self.asking.iter().any(|asked| asked.id == approval.id) {
+                    self.asking.push(approval.clone());
+                }
+            }
+            GitHubEvent::ApprovalEnded { id } => self.asking.retain(|asked| asked.id != *id),
         }
     }
 }

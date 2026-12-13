@@ -85,6 +85,11 @@ enum Input {
         request: RemoteCall,
         reply: CallReply,
     },
+    /// A resource or prompt request from a session.
+    Request {
+        request: sovra_core::mcp::RemoteRequest,
+        reply: tokio::sync::oneshot::Sender<Result<sovra_core::mcp::ServiceReply, String>>,
+    },
     /// News from a program task.
     Program(programs::ProgramUpdate),
     /// A sign-in page came back (or timed out) for one service.
@@ -121,6 +126,7 @@ enum Input {
 /// chain of these: each is made from a task of its own and handed back here, so
 /// an address that never answers holds up nothing but its own card.
 enum Step {
+    LocalFailed(String),
     LocalChecked {
         address: &'static str,
         host: sovra_core::plugins::HostProbe,
@@ -286,6 +292,18 @@ impl RemoteToolCaller for ServiceCaller {
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.inbox
             .send(Input::Invoke { request, reply: tx })
+            .await
+            .map_err(|_| TOOL_FAILED_TEXT.to_owned())?;
+        rx.await.map_err(|_| TOOL_FAILED_TEXT.to_owned())?
+    }
+
+    async fn request(
+        &self,
+        request: sovra_core::mcp::RemoteRequest,
+    ) -> Result<sovra_core::mcp::ServiceReply, String> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.inbox
+            .send(Input::Request { request, reply: tx })
             .await
             .map_err(|_| TOOL_FAILED_TEXT.to_owned())?;
         rx.await.map_err(|_| TOOL_FAILED_TEXT.to_owned())?
@@ -648,6 +666,7 @@ impl Actor {
                 Input::Invoke { request, reply } => {
                     self.perform_call(request, Some(reply), false).await;
                 }
+                Input::Request { request, reply } => self.perform_request(request, reply).await,
                 Input::Program(update) => self.program_update(update).await,
                 Input::SignedIn {
                     id,
@@ -1404,15 +1423,30 @@ impl Actor {
         };
         let http = self.http.clone();
         let home = self.home.clone();
+        let service_root = self
+            .catalogue_path
+            .as_ref()
+            .and_then(|path| path.parent())
+            .map(|path| path.join("local-services"));
         self.mark(
             id,
             McpPhase::Connecting,
-            &format!("Checking {}…", host.runs),
+            &format!(
+                "Starting {} on this computer. The first download can take several minutes…",
+                connection.name
+            ),
         )
         .await;
         self.queue_local_check(id, connection.address, resume_saved, async move {
-            crate::local_host::prepare(&http, host, connection.address, intent, home.as_deref())
-                .await
+            crate::local_host::prepare(
+                &http,
+                host,
+                connection.address,
+                intent,
+                home.as_deref(),
+                service_root.as_deref(),
+            )
+            .await
         });
         false
     }
@@ -1423,15 +1457,21 @@ impl Actor {
         address: &'static str,
         resume_saved: bool,
         work: impl Future<
-            Output = (
-                sovra_core::plugins::HostProbe,
-                sovra_core::plugins::ServiceProbe,
-            ),
+            Output = Result<
+                (
+                    sovra_core::plugins::HostProbe,
+                    sovra_core::plugins::ServiceProbe,
+                ),
+                String,
+            >,
         > + Send
         + 'static,
     ) {
         self.connect_step(id, async move {
-            let (host, service) = work.await;
+            let (host, service) = match work.await {
+                Ok(probes) => probes,
+                Err(message) => return Step::LocalFailed(message),
+            };
             Step::LocalChecked {
                 address,
                 host,
@@ -1600,6 +1640,7 @@ impl Actor {
             return;
         }
         match step {
+            Step::LocalFailed(message) => self.mark(&id, McpPhase::Failed, &message).await,
             Step::LocalChecked {
                 address,
                 host,
@@ -2254,6 +2295,85 @@ impl Actor {
     /// its own, so a slow service never holds up the others.
     /// `retried` is a call being made again after its connection was repaired:
     /// it is never repaired or repeated a second time.
+    /// Asks a connected service for its resources or prompts. The same checks as a
+    /// tool call decide whether the session may reach it; a service run as a program
+    /// on this computer offers tools only.
+    async fn perform_request(
+        &mut self,
+        request: sovra_core::mcp::RemoteRequest,
+        reply: tokio::sync::oneshot::Sender<Result<sovra_core::mcp::ServiceReply, String>>,
+    ) {
+        let allowed = (request.session_id.is_empty()
+            || self
+                .board
+                .pi_allowed(&request.session_id, &request.service_id))
+            && self.live(&request.service_id).is_some_and(|live| {
+                live.service.enabled && live.service.phase == McpPhase::Connected
+            });
+        let Some(snap) = self.snapshot(&request.service_id).filter(|_| allowed) else {
+            let _ = reply.send(Err(
+                "That service isn't connected for this session. Check it under Connections."
+                    .to_owned(),
+            ));
+            return;
+        };
+        if self.programs.contains_key(&request.service_id) {
+            let _ = reply.send(Err(format!(
+                "{} runs on this computer and offers tools only.",
+                snap.name
+            )));
+            return;
+        }
+        let bearer = if snap.uses_static {
+            self.read_secret("", &snap.address, SecretKind::Static)
+                .await
+        } else if snap.issuer.is_empty() {
+            None
+        } else {
+            self.read_secret(&snap.issuer, &snap.address, SecretKind::Access)
+                .await
+        };
+        let headers = self.headers_for(&snap.address);
+        let request_id = self.rpc_id();
+        let body = sovra_core::mcp::service_request(request_id, &snap.protocol, &request.request);
+        let http = self.http.clone();
+        drop(self.handle.spawn(async move {
+            let session = (snap.protocol == PROTOCOL_LEGACY)
+                .then_some(snap.session.as_deref())
+                .flatten();
+            let answered = post_mcp(
+                &http,
+                &snap.address,
+                &snap.protocol,
+                session,
+                bearer.as_deref(),
+                &snap.address,
+                &body,
+                &headers,
+                CALL_TIMEOUT,
+            )
+            .await;
+            let outcome = match answered {
+                Ok(answer) if (200..300).contains(&answer.status) => {
+                    match reply_json(&answer.body, request_id) {
+                        Some(value) => match rpc_result(&value) {
+                            Some(result) => Ok(sovra_core::mcp::ServiceReply::from_result(
+                                &request.request,
+                                result,
+                            )),
+                            None => Err(sovra_core::mcp::rpc_error_text(&value)
+                                .unwrap_or_else(|| TOOL_FAILED_TEXT.to_owned())),
+                        },
+                        None => Err(TOOL_FAILED_TEXT.to_owned()),
+                    }
+                }
+                Ok(answer) if answer.status == 401 => Err(ConnectFailure::SignIn.text().to_owned()),
+                _ => Err(TOOL_FAILED_TEXT.to_owned()),
+            };
+            let _ = reply.send(outcome);
+        }));
+    }
+
     async fn perform_call(&mut self, request: RemoteCall, reply: Option<CallReply>, retried: bool) {
         let allowed = (request.session_id.is_empty()
             || self

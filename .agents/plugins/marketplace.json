@@ -1,0 +1,12 @@
+{
+  "name": "sovra-harness",
+  "interface": { "displayName": "Sovra coding tools" },
+  "plugins": [
+    {
+      "name": "session-goals",
+      "source": { "source": "local", "path": "./plugins/session-goals" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Productivity"
+    }
+  ]
+}

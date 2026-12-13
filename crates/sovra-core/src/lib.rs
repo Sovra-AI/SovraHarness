@@ -3,6 +3,7 @@
 //! No IO, no async runtime, no GUI. Everything here is deterministic and unit-tested;
 //! adapters (runtime, UI, providers, storage) depend on this crate, never the reverse.
 
+pub mod advanced_signin;
 mod agent;
 mod agui;
 pub mod ai_tiers;

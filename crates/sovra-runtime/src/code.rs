@@ -3,6 +3,7 @@
 mod agent_defs;
 mod approvals;
 mod board_key;
+mod console;
 mod engine;
 mod events;
 mod formatter;
@@ -228,6 +229,15 @@ enum Report {
         session_id: String,
         result: Result<(), String>,
     },
+    /// The prompts of the session's connected services, as slash commands.
+    ServicePrompts {
+        session_id: String,
+        prompts: Vec<(
+            String,
+            sovra_core::mcp::ServicePrompt,
+            sovra_core::code::SlashCommand,
+        )>,
+    },
 }
 
 /// The session whose turn a command needs settled first. While that turn is being
@@ -291,6 +301,10 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::Unattach { .. }
         | CodeCommand::ChooseNext { .. }
         | CodeCommand::Review { .. }
+        | CodeCommand::ConsoleOpen { .. }
+        | CodeCommand::ConsoleInput { .. }
+        | CodeCommand::ConsoleResize { .. }
+        | CodeCommand::ConsoleClose { .. }
         | CodeCommand::Unqueue { .. }
         | CodeCommand::FindFiles { .. } => None,
     }
@@ -365,6 +379,8 @@ impl CodeRuntime {
                 next_request: HashMap::new(),
                 redo: HashMap::new(),
                 attached: HashMap::new(),
+                consoles: HashMap::new(),
+                service_prompts: HashMap::new(),
                 shell_runs: std::collections::HashSet::new(),
                 reports,
                 finished,
@@ -522,6 +538,10 @@ struct Actor {
     redo: HashMap<String, Redo>,
     /// Pictures and files waiting for each session's next request.
     attached: HashMap<String, Vec<Attached>>,
+    /// Each session's open terminal; dropping one ends its shell.
+    consoles: HashMap<String, console::Console>,
+    /// Each session's service prompts by command name: the service and the prompt.
+    service_prompts: HashMap<String, Vec<(String, String, sovra_core::mcp::ServicePrompt)>>,
     reports: Sender<Report>,
     finished: Sender<Finished>,
     background: Sender<String>,
@@ -550,6 +570,8 @@ impl Drop for Actor {
         for (_, (_, slash)) in self.slash_runs.drain() {
             slash.abort();
         }
+        // Every terminal's shell ends with Sovra.
+        self.consoles.clear();
         for (_, live) in self.live.drain() {
             live.shared.stop_jobs();
             live.shared.decline_all();
@@ -595,6 +617,31 @@ impl Actor {
     /// Slow work handed back by its task.
     async fn reported(&mut self, report: Report) {
         match report {
+            Report::ServicePrompts {
+                session_id,
+                prompts,
+            } => {
+                let Some(commands) = self.slash.get_mut(&session_id) else {
+                    return;
+                };
+                commands.retain(|command| {
+                    command.source != sovra_core::code::SlashCommandSource::Service
+                });
+                let mut kept = Vec::new();
+                for (service_id, prompt, command) in prompts {
+                    if !commands.iter().any(|known| known.name == command.name) {
+                        commands.push(command.clone());
+                        kept.push((command.name, service_id, prompt));
+                    }
+                }
+                let commands = commands.clone();
+                self.service_prompts.insert(session_id.clone(), kept);
+                self.emit(CodeEvent::SlashCommandsLoaded {
+                    session_id,
+                    commands,
+                })
+                .await;
+            }
             Report::Slash {
                 session_id,
                 generation,
@@ -720,7 +767,10 @@ impl Actor {
         &self,
         folder: &Path,
         root: &Path,
-    ) -> Vec<sovra_core::code::SlashCommand> {
+    ) -> (
+        Vec<sovra_core::code::SlashCommand>,
+        Vec<sovra_core::code::SuggestedService>,
+    ) {
         let loaded = project_config::load(
             folder.to_path_buf(),
             root.to_path_buf(),
@@ -732,7 +782,64 @@ impl Actor {
                 .unwrap_or_default(),
         )
         .await;
-        loaded.config.commands
+        (loaded.config.commands, loaded.config.mcp_servers)
+    }
+
+    /// Asks each connected service this session may use for its prompts, off the
+    /// actor (a service can be slow), and adds them as `/<service>:<prompt>`.
+    fn list_service_prompts(&self, session_id: &str) {
+        let Some(remote) = self.services.remote.as_ref() else {
+            return;
+        };
+        let mut services: Vec<(String, String)> = Vec::new();
+        for offer in remote.offers_for(session_id) {
+            if !services.iter().any(|(id, _)| *id == offer.service_id) {
+                services.push((offer.service_id, offer.service_name));
+            }
+        }
+        if services.is_empty() {
+            return;
+        }
+        let caller = remote.caller();
+        let reports = self.reports.clone();
+        let session_id = session_id.to_owned();
+        drop(self.spawner.spawn(async move {
+            let mut prompts = Vec::new();
+            for (service_id, service_name) in services {
+                let asked = caller.request(sovra_core::mcp::RemoteRequest {
+                    service_id: service_id.clone(),
+                    session_id: session_id.clone(),
+                    request: sovra_core::mcp::ServiceRequest::ListPrompts,
+                });
+                let Ok(Ok(reply)) = tokio::time::timeout(PROMPT_LIST_DEADLINE, asked).await else {
+                    continue;
+                };
+                for prompt in reply.prompts {
+                    let command = sovra_core::code::SlashCommand {
+                        name: sovra_core::mcp::prompt_command(&service_name, &prompt.name),
+                        description: if prompt.description.is_empty() {
+                            format!("A prompt from {service_name}")
+                        } else {
+                            format!("{} · {service_name}", prompt.description)
+                        },
+                        agent: None,
+                        model: None,
+                        subagent: false,
+                        template: service_id.clone(),
+                        source: sovra_core::code::SlashCommandSource::Service,
+                    };
+                    prompts.push((service_id.clone(), prompt, command));
+                }
+            }
+            if !prompts.is_empty() {
+                let _ = reports
+                    .send(Report::ServicePrompts {
+                        session_id,
+                        prompts,
+                    })
+                    .await;
+            }
+        }));
     }
 
     /// Finds the session's slash commands and tells the tab about them.
@@ -743,7 +850,12 @@ impl Actor {
             .config
             .as_ref()
             .and_then(|config| config.global_commands.clone());
-        let configured = self.configured_commands(&folder, &root).await;
+        let (configured, services) = self.configured_commands(&folder, &root).await;
+        self.emit(CodeEvent::SuggestedServices {
+            session_id: session.id.clone(),
+            services,
+        })
+        .await;
         let mut commands = slash::discover(folder, root, global).await;
         // `commands` from opencode.json, unless a command file has that name.
         for command in configured {
@@ -761,6 +873,7 @@ impl Actor {
         if let Err(message) = self.list_agents(session.id.clone()).await {
             tracing::warn!(%message, "agents not listed");
         }
+        self.list_service_prompts(&session.id);
     }
 
     /// Expands a slash command and sends it as the next request.
@@ -785,6 +898,9 @@ impl Actor {
             .and_then(|commands| commands.iter().find(|command| command.name == name))
             .cloned()
             .ok_or_else(|| format!("There is no /{name} command in this project."))?;
+        if command.source == sovra_core::code::SlashCommandSource::Service {
+            return self.run_service_prompt(session_id, name, arguments);
+        }
         let choice = RequestChoice::for_command(&command);
         let folder = PathBuf::from(&session.folder);
         // The session's live rules (with saved approvals) decide what may run.
@@ -863,6 +979,77 @@ impl Actor {
                     prompt,
                 })
                 .await;
+        });
+        self.slash_runs.insert(session_id, (generation, task));
+        Ok(())
+    }
+
+    /// `/<service>:<prompt> words`: the service fills its prompt with the words, and
+    /// the text it returns is sent as the next request.
+    fn run_service_prompt(
+        &mut self,
+        session_id: String,
+        name: &str,
+        arguments: &str,
+    ) -> Result<(), String> {
+        let (service_id, prompt) = self
+            .service_prompts
+            .get(&session_id)
+            .and_then(|prompts| prompts.iter().find(|(command, _, _)| command == name))
+            .map(|(_, service_id, prompt)| (service_id.clone(), prompt.clone()))
+            .ok_or_else(|| format!("There is no /{name} command in this project."))?;
+        let filled = sovra_core::mcp::prompt_arguments(&prompt, arguments)?;
+        let caller = self
+            .services
+            .remote
+            .as_ref()
+            .ok_or("Connected services aren't available.")?
+            .caller();
+        if self.slash_runs.contains_key(&session_id)
+            || self
+                .live
+                .get(&session_id)
+                .is_some_and(|live| live.run.is_some())
+        {
+            return Err("The helper is still working. Stop it or wait for it to finish.".into());
+        }
+        self.generation += 1;
+        let generation = self.generation;
+        let reports = self.reports.clone();
+        let events = self.events.clone();
+        let id = session_id.clone();
+        let task = self.spawner.spawn(async move {
+            let reply = caller
+                .request(sovra_core::mcp::RemoteRequest {
+                    service_id,
+                    session_id: id.clone(),
+                    request: sovra_core::mcp::ServiceRequest::GetPrompt {
+                        name: prompt.name.clone(),
+                        arguments: filled,
+                    },
+                })
+                .await;
+            match reply {
+                Ok(reply) if !reply.text.trim().is_empty() => {
+                    let _ = reports
+                        .send(Report::Slash {
+                            session_id: id,
+                            generation,
+                            prompt: reply.text,
+                        })
+                        .await;
+                }
+                Ok(_) => {
+                    let _ = events
+                        .send(Event::Code(CodeEvent::Error(
+                            "The service returned an empty prompt.".to_owned(),
+                        )))
+                        .await;
+                }
+                Err(message) => {
+                    let _ = events.send(Event::Code(CodeEvent::Error(message))).await;
+                }
+            }
         });
         self.slash_runs.insert(session_id, (generation, task));
         Ok(())
@@ -1355,6 +1542,57 @@ impl Actor {
                 session_id,
                 attachment,
             } => self.attach(session_id, attachment).await?,
+            CodeCommand::ConsoleOpen {
+                session_id,
+                cols,
+                rows,
+            } => {
+                let screen = if let Some(console) = self.consoles.get(&session_id) {
+                    console.screen()
+                } else {
+                    let folder =
+                        PathBuf::from(&self.book.sessions[self.index(&session_id)?].folder);
+                    let console = console::Console::open(
+                        &folder,
+                        cols,
+                        rows,
+                        session_id.clone(),
+                        self.events.clone(),
+                        &self.spawner,
+                    )?;
+                    let screen = console.screen();
+                    self.consoles.insert(session_id.clone(), console);
+                    screen
+                };
+                self.emit(CodeEvent::Console {
+                    session_id,
+                    screen: Some(screen),
+                })
+                .await;
+            }
+            CodeCommand::ConsoleInput { session_id, data } => self
+                .consoles
+                .get(&session_id)
+                .ok_or("Open the terminal first.")?
+                .input(&data)?,
+            CodeCommand::ConsoleResize {
+                session_id,
+                cols,
+                rows,
+            } => {
+                if let Some(console) = self.consoles.get(&session_id) {
+                    console.resize(cols, rows)?;
+                }
+            }
+            CodeCommand::ConsoleClose { session_id } => {
+                // Dropping it ends the shell.
+                self.consoles.remove(&session_id);
+                self.emit(CodeEvent::Console {
+                    session_id,
+                    screen: None,
+                })
+                .await;
+            }
             CodeCommand::Review { session_id, base } => {
                 let folder = PathBuf::from(&self.book.sessions[self.index(&session_id)?].folder);
                 let events = self.events.clone();
@@ -1579,6 +1817,13 @@ impl Actor {
     }
 
     async fn archive(&mut self, session_id: String) -> Result<(), String> {
+        if self.consoles.remove(&session_id).is_some() {
+            self.emit(CodeEvent::Console {
+                session_id: session_id.clone(),
+                screen: None,
+            })
+            .await;
+        }
         self.pause_goal(
             &session_id,
             "The project was archived. Open it and resume the goal to continue.",
@@ -4428,6 +4673,9 @@ impl Actor {
 
 /// Waits on the runtime's timer between attempts and shows each retry in the
 /// conversation ("Attempt 2 – retrying in 4s").
+/// How long a connected service may take to list its prompts.
+const PROMPT_LIST_DEADLINE: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// A picture or file waiting for the next request.
 #[derive(Clone)]
 struct Attached {

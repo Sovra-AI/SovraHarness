@@ -3,6 +3,7 @@
 //! belongs to the shell; this view only renders it and sends commands.
 
 mod attach;
+mod console;
 mod files;
 mod git;
 mod goal;
@@ -266,6 +267,8 @@ enum Strip {
     Connect,
     /// Every change against the last commit or a branch, file by file.
     Review,
+    /// The project's own shell.
+    Console,
 }
 
 impl Strip {
@@ -335,6 +338,10 @@ pub(crate) struct CodeView {
     review_base: Entity<InputState>,
     /// Files marked reviewed, by session and path, for this run of Sovra.
     reviewed: BTreeSet<(String, String)>,
+    /// Where keys go while the terminal has focus.
+    console_focus: gpui_kit::FocusHandle,
+    /// Columns the terminal was last given.
+    console_cols: u16,
     /// Options picked on question cards that are answered together, by call and question.
     picks: BTreeMap<(String, usize), BTreeSet<usize>>,
     /// Typed answers kept on such cards until they are sent, by call and question.
@@ -675,6 +682,8 @@ impl CodeView {
             reply,
             review_base,
             reviewed: BTreeSet::new(),
+            console_focus: cx.focus_handle(),
+            console_cols: 0,
             picks: BTreeMap::new(),
             typed: BTreeMap::new(),
             show_thinking: false,
@@ -1145,6 +1154,8 @@ impl CodeView {
             | CodeEvent::Git { .. }
             | CodeEvent::GitFailed { .. }
             | CodeEvent::Reviewed { .. }
+            | CodeEvent::SuggestedServices { .. }
+            | CodeEvent::Console { .. }
             | CodeEvent::ApprovalSaved { .. }
             | CodeEvent::ApprovalsCleared { .. }
             | CodeEvent::SlashCommandsLoaded { .. }
@@ -2486,6 +2497,7 @@ impl CodeView {
         let strip = match self.panels.strip {
             Strip::Connect => Some(self.connect_panel(cx)),
             Strip::Review => Some(self.review_strip(&session, cx)),
+            Strip::Console => Some(self.console_strip(&session, cx)),
             Strip::More => Some(self.more_strip(&session, snapshot, cx)),
             Strip::None => None,
         };
@@ -2734,6 +2746,16 @@ impl CodeView {
                     )
                     .child({
                         let id = id.clone();
+                        design::button("code-more-console", "Terminal", cx)
+                            .ghost()
+                            .icon(IconName::SquareTerminal)
+                            .accessibility_label("Terminal: your own shell in the project folder")
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.open_console(&id, window, cx);
+                            }))
+                    })
+                    .child({
+                        let id = id.clone();
                         design::button("code-more-review", "Review changes", cx)
                             .ghost()
                             .icon(IconName::Eye)
@@ -2800,6 +2822,22 @@ impl CodeView {
                             ),
                     ),
             );
+        }
+        let suggested = self
+            .shell
+            .upgrade()
+            .and_then(|shell| {
+                shell
+                    .read(cx)
+                    .state
+                    .code
+                    .suggested_services
+                    .get(&session.id)
+                    .cloned()
+            })
+            .unwrap_or_default();
+        if !suggested.is_empty() {
+            panel = panel.child(Self::suggested_services(&suggested, cx));
         }
         // Who does the coding comes first; what follows belongs to that helper.
         // Side by side when there is room; under each other when narrow.
@@ -3932,9 +3970,28 @@ impl CodeView {
             );
         }
         let review_id = session.id.clone();
+        let console_id = session.id.clone();
         bar = bar.child(div().flex_1().min_w_0());
-        // A narrow bar would wrap onto a second line; Review is under More there.
+        // A narrow bar would wrap onto a second line; Review and Terminal are under
+        // More there.
         if !compact {
+            bar = bar.child(
+                design::button("code-console-open", "Terminal", cx)
+                    .ghost()
+                    .icon(IconName::SquareTerminal)
+                    .accessibility_label("Terminal: your own shell in the project folder")
+                    .tooltip("Your own shell in the project folder")
+                    .selected(self.panels.strip == Strip::Console)
+                    .toggled(self.panels.strip == Strip::Console)
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if view.panels.strip == Strip::Console {
+                            view.panels.strip = Strip::None;
+                            cx.notify();
+                        } else {
+                            view.open_console(&console_id, window, cx);
+                        }
+                    })),
+            );
             bar = bar.child(
             design::button("code-review", "Review", cx)
                 .ghost()
@@ -4304,6 +4361,93 @@ fn clock(secs: u64) -> String {
 enum SlashTarget {
     Command { name: String, arguments: String },
     Skill { name: String, rest: String },
+}
+
+impl CodeView {
+    /// The services the project's `opencode.json` uses, each with a button that
+    /// adds it under Connections, where a program still waits for approval.
+    fn suggested_services(
+        services: &[sovra_core::code::SuggestedService],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let mut list = v_flex()
+            .id("code-suggested-services")
+            .test_support()
+            .role(Role::Group)
+            .aria_label("Services this project uses")
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .child(
+                div()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child("Services this project uses. Add one to let the helper use it; a program on this computer still asks you before it first runs."),
+            );
+        for (index, service) in services.iter().enumerate() {
+            let service = service.clone();
+            list = list.child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(t.space.small)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .sovra_text(TextRole::Body, cx)
+                            .child(format!("{} · {}", service.name(), service.summary())),
+                    )
+                    .child(
+                        design::button(("code-add-service", index), "Add to Connections", cx)
+                            .ghost()
+                            .small()
+                            .accessibility_label(format!("Add {} to Connections", service.name()))
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                let command = match &service {
+                                    sovra_core::code::SuggestedService::Local {
+                                        name,
+                                        command,
+                                        environment,
+                                    } => sovra_core::mcp::McpCommand::AddProgram {
+                                        name: name.clone(),
+                                        command: command[0].clone(),
+                                        args: command[1..].to_vec(),
+                                        env: environment.clone(),
+                                        working_dir: None,
+                                    },
+                                    sovra_core::code::SuggestedService::Remote { name, url } => {
+                                        sovra_core::mcp::McpCommand::Connect {
+                                            name: name.clone(),
+                                            address: url.clone(),
+                                            secret: None,
+                                        }
+                                    }
+                                };
+                                match cx
+                                    .global::<RuntimeClient>()
+                                    .0
+                                    .send(Command::Mcp(command))
+                                {
+                                    Ok(()) => {
+                                        view.info = Some(
+                                            "Added under Connections. Open Connections to finish setting it up."
+                                                .into(),
+                                        );
+                                    }
+                                    Err(error) => view.notice = Some(error.to_string()),
+                                }
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
+        list.into_any_element()
+    }
 }
 
 /// The Agent picker's value for "the project's default agent".

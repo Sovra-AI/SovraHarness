@@ -72,6 +72,7 @@ impl Skill {
             "departments" => "Keep each department's knowledge to itself",
             "connect-service" => "Add an MCP server (extra tools)",
             "raspberry-pi" => "Set up and use your Raspberry Pi",
+            "start-supabase" => "Start a database and sign-in on this computer",
             "web-search" => "Search the live web",
             "save-artifact" => "Save work to your library",
             "deploy-website" => "Run your website on this computer",
@@ -198,6 +199,10 @@ impl Skill {
                 "Open Settings to let a coding assistant test Sovra while you improve it.".to_owned(),
                 "/development ".to_owned(),
             ),
+            "sign-in" => (
+                "Connect Sovra to the account my organisation manages with Supabase, Google or Microsoft.".to_owned(),
+                "/sign-in".to_owned(),
+            ),
             "settings" => (
                 "Opens Settings for appearance, text size, personal instructions, and optional Alpha server sign-in for an enterprise stats plugin."
                     .to_owned(),
@@ -239,9 +244,9 @@ impl Skill {
             "read-aloud" => ("Read my message aloud so I can listen while I cook.".into(), "/read-aloud Dinner will be ready at seven.".into()),
             "plugins" => ("Add trusted plugins for extra skills, charts or planning boards. Review what they can do, turn them on, then choose Open workspace for an interactive page.".into(), "/workspaces".into()),
             "connections" => (
-                "Opens Connections, where you link an AI, WhatsApp, Telegram, Google, or a service from a web address."
+                "Opens Connections, where you link an AI, WhatsApp, Telegram, Google, GitHub, or a service from a web address. Type what you want to link, like email or photos, and Connections finds it for you."
                     .to_owned(),
-                "/connections ".to_owned(),
+                "/connections email".to_owned(),
             ),
             "groups" => (
                 "Opens Groups, which explains everything step by step: start a group or join one, then invite your family or team with a link that works from anywhere, even another country. You can be in several groups, like family and work. Share a detail like “the boiler service is on 12 March” and everyone's helpers can answer with it, saying who shared it.".to_owned(),
@@ -295,6 +300,7 @@ impl Skill {
                 "Opens what Sovra remembers. Open a detail, like “Mum's dentist is Dr Patel”, press Share, check the words, and everyone's helpers in your group can use it.".to_owned(),
                 "/share-memory ".to_owned(),
             ),
+            "start-supabase" => ("Start Supabase here so my app can keep information and let people sign in.".into(), "/start-supabase".into()),
             "raspberry-pi" => ("Connect my Raspberry Pi, show its pins, and help me build a project that runs on it.".into(), "/raspberry-pi".into()),
             "connect-service" => sample_pair(
                 "connect-service",
@@ -430,7 +436,7 @@ impl Skill {
             ),
             "github" => sample_pair(
                 "github",
-                "Are there any pull requests on GitHub waiting for my review?",
+                "What needs me on GitHub today? Then show me the pull requests waiting for my review.",
             ),
             "storage" => sample_pair(
                 "storage",
@@ -656,6 +662,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             &["dev-mode"],
         ),
         action(
+            "sign-in",
+            "Connect my account",
+            "Open Advanced sign-in and connect to the service that manages your account.",
+            SkillAction::AdvancedSignIn,
+            &["advanced-sign-in"],
+        ),
+        action(
             "settings",
             "Settings",
             "Open preferences, appearance, and optional Alpha server sign-in.",
@@ -728,7 +741,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "connections",
             "Connections",
-            "Open Connections to link an AI, WhatsApp, Telegram, Google, or a service you already use.",
+            "Open Connections to find and link an AI, WhatsApp, Telegram, Google, GitHub, or a service you already use. Add a word, like email or photos, to search straight away.",
             SkillAction::Connections,
             &["whatsapp"],
         ),
@@ -829,6 +842,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Give Sovra extra tools by adding an MCP server: paste its web address, the command from its instructions, or its setup. Try the built-in sample if you're new.",
             SkillAction::ConnectService,
             &["mcp", "service"],
+        ),
+        action(
+            "start-supabase",
+            "Start Supabase on this computer",
+            "Start the Supabase plugin in local Docker and connect Sovra automatically. Keep your app's database, sign-in and files on this computer. The first download takes a few minutes.",
+            SkillAction::LocalSupabase,
+            &["local-supabase"],
         ),
         action(
             "raspberry-pi",
@@ -1117,6 +1137,7 @@ fn action(
     let argument_hint = match name {
         "dictate" => "Optional starting words for your draft",
         "read-aloud" => "Words to read, or leave blank for the latest message",
+        "connections" => "Optional words to find, like email or photos",
         _ => "",
     }
     .to_owned();

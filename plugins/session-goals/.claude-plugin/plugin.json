@@ -1,0 +1,7 @@
+{
+  "name": "session-goals",
+  "version": "1.0.0",
+  "description": "See the main goals of a coding session, their status, supporting evidence, and what is left to do.",
+  "skills": "./skills/",
+  "author": { "name": "Sovra-AI" }
+}
