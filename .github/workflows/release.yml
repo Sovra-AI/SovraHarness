@@ -396,6 +396,9 @@ jobs:
           fi
           vpk "${ARGS[@]}"
 
+      - name: Check the packaged desktop and sign-in companion
+        run: python .github/scripts/check_installed_signin.py target/dist
+
       - name: Verify the packaged Windows prerequisites
         if: runner.os == 'Windows'
         shell: bash
