@@ -27,10 +27,17 @@ def check(dist, scratch):
         companion = host.parent / "sovra-auth.app/Contents/MacOS/sovra-auth"
     elif os.name == "nt":
         package = exactly_one(dist.glob("*-Setup.exe"), "Windows installer")
-        installed = scratch / "installed"
-        subprocess.run([package, "--silent", "--installto", installed, "--", "--code-headless"],
-                       check=True, timeout=300)
-        host = installed / "current/sovra.exe"
+        log = scratch / "setup.log"
+        try:
+            subprocess.run([package, "--silent", "--verbose", "--log", log],
+                           check=True, timeout=900)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if log.exists():
+                with log.open("rb") as stream:
+                    stream.seek(max(0, log.stat().st_size - 16384))
+                    print(stream.read().decode("utf-8", errors="replace"), file=sys.stderr)
+            raise
+        host = Path(os.environ["LOCALAPPDATA"]) / "SovraHarness/current/sovra.exe"
         companion = host.parent / "sovra-auth/sovra-auth.exe"
     else:
         image = exactly_one(dist.glob("*.AppImage"), "AppImage")

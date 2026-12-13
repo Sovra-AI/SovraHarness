@@ -191,3 +191,13 @@ exercised the private companion protocol independently of the desktop UI.
 The same frozen companion discovered Google's production issuer with the
 repository's public desktop client ID. Interactive consent and a completed
 Google account return still require a test user in the system browser.
+
+The Linux desktop at `c32c48a` completed the same journey through Development
+MCP with companion `82c30a4`. The form explained an incorrect password, a reset
+email reached the private mailbox, and entering a fresh authenticator code
+opened the workspace. Immediately choosing **Use saved sign-in** after signing
+out kept the person on the form and asked them to sign in again.
+
+The **Connect my account** card and the typed `/sign-in` shortcut both opened
+the form. The configured Google button started browser sign-in and cancelling
+returned to the form. The check stopped before external account consent.
