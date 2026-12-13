@@ -26,11 +26,13 @@ learn from your current saved details. It starts off. Folders under **Files** an
 written saved work each have their own switch, which also starts off.
 
 **Your saved knowledge** shows how many details are saved, still being learned, or
-need attention. **Add a detail** saves a note on this computer exactly as you write
-it. **Explore by subject**, **Browse all subjects**, and **Browse original records**
-open that information from different starting points. If some messages could not
-be learned from, **Try failed messages again** retries them after you choose a
-working AI in Models.
+need attention. **Add a detail** opens **Tell me something to remember**. **Save
+detail** keeps that note on this computer exactly as you write it. **Explore by
+subject**, **Browse all subjects**, and **Browse original records** open that
+information from different starting points. If some messages could not be learned
+from, **Try failed messages again** retries them after you choose a working AI in
+Models. **Recent activity**, when checks have run, lists the latest eight, newest
+first.
 
 Your helpers keep the lasting details about you in mind in every private chat,
 whatever you ask: your name, what you like, where you live, the people in your life.
@@ -42,14 +44,16 @@ about someone else is used only when a question mentions it. Correct or remove a
 detail here and the next reply uses the change.
 
 Search saved details by a name, topic or project, then choose **Search / refresh**.
-**Include history** shows earlier and stopped details. Open a detail to inspect its
-wording, dates and supporting record. An original record can be saved even when no
-useful detail was extracted from it. Extraction runs in the background, so a detail
-from a new message may appear only later.
+**Include history** shows earlier and stopped details. **Older memories** continues
+the list when more details exist. **Back to newest** returns after you page. Open a detail to inspect its wording,
+dates and supporting record. **Back to memories** returns to the list. An original
+record can be saved even when no useful detail was extracted from it. Extraction
+runs in the background, so a detail from a new message may appear only later.
 
-Use **Read full original message** when the excerpt is shortened, **Read original
-record**, **Read original message**, **Browse supporting records**, or **View linked
-details** where offered to move between an interpretation and its evidence.
+Use **Read full original message** when the excerpt is shortened (**Show shorter
+excerpt** folds it again), **Read original record**, **Read original message**,
+**Browse supporting records**, or **View linked details** where offered to move
+between an interpretation and its evidence.
 The **Saved details** citation card in chat opens the same Knowledge records.
 A citation is a navigation aid, not proof that a reply is correct.
 
@@ -66,9 +70,7 @@ leaves matching words only, and it stays off until you choose again.
 
 ## Open the knowledge map
 
-Choose **Knowledge → Relationships & categories → Open knowledge map**. The map opens without a search. Folder, category and
-finding totals describe the index. The point and connection counts above the
-drawing describe the current view. The graph fills the workspace. Open **Search and filters** (**Filters** in a
+Choose **Knowledge → Relationships & categories → Open knowledge map**. The map opens without a search. Each connected folder shows how many files the last scan found, with counts for its file kinds and life areas. Finding totals sit on their own points. Beside **Knowledge map**, a line reads how many **points drawn** and **connections drawn** are in the current view. In a narrow window that line is inside **Filters**. The graph fills the workspace. Open **Search and filters** (**Filters** in a
 narrow window) for the coloured collection buttons — **Files**, **Findings**, **Relationships**, **About you**, **Saved work**, **People** and **Group knowledge** — and the other display controls. Each collection can be shown or hidden on its own. **Back to Knowledge** restores
 the regular workspace. In a narrow window the visible label is **Back**; its name is still **Back to Knowledge**.
 
@@ -120,8 +122,8 @@ world-validity dates, corrections, and withdrawn evidence.
 | What shape do the samples form? | Two to sixteen numeric coordinate columns named `x`, `y`, `z`, or `dim1` through `dimN`, in a common scale. The first 64 points give connected-component and loop counts at stated Euclidean distances, including the longest loop’s birth and death when present. |
 | What type of dataset fits? | Column names, finite numeric values, dates, units and missing cells provide the evidence. Optional named profiles keep ties visible. An unrecognized table is reported as unknown. |
 | Do the measurements agree? | Decimal readings keep their original units and use compatible base units for comparison. Supply `value,unit,instrument,calibration_date,reference,uncertainty` for context. Add `reference_value,reference_unit,tolerance` for an accuracy check. Tolerance and uncertainty use the reading’s unit. Supported dimensions are mass, length, time, volume, temperature, pressure and ratio. |
-| Which forms match? | Select English, French, German, Spanish, Italian, Portuguese, Dutch or Arabic under **Search options**. Word stems and observed changes explain matches. Folder identifiers such as `SITE-778` retain literal-token retrieval. Black-and-white image masks and plain `P1` bitmap text report foreground, erosion, dilation and inner-boundary pixel counts for a stated square and zero border. |
-| What happened over time? | Dated table rows use event time, including out-of-order readings. Minute, hour and day windows follow your own clock and time zone, and give counts and means per instrument and compatible unit. A day runs from your midnight to your next midnight, so a day the clocks change is 23 or 25 hours long and says so. Hour and minute windows start on the hour by your clock (in India an hour starts at 15:00 there, not 15:30), and name your zone and its offset, so the hour that happens twice when the clocks go back shows as two hours. A time with an offset or `Z` keeps its exact moment. A date without a time (`2026-12-07`), or a time without an offset (`2026-12-07T09:30`), is read on your clock, so a dated row lands on its own day. |
+| Which forms match? | Under **Search options**, **Language of your files** lists English, French, German, Spanish, Italian, Portuguese, Dutch or Arabic. English is selected at the start. Word stems and observed changes explain matches. Folder identifiers such as `SITE-778` retain literal-token retrieval. Black-and-white image masks and plain `P1` bitmap text report foreground, erosion, dilation and inner-boundary pixel counts for a stated square and zero border. |
+| What happened over time? | Under **Search options**, **Group dated readings by** offers **Minute**, **Hour** or **Day**. Day is selected at the start. Dated table rows use event time, including out-of-order readings. Those windows follow your own clock and time zone, and give counts and means per instrument and compatible unit. A day runs from your midnight to your next midnight, so a day the clocks change is 23 or 25 hours long and says so. Hour and minute windows start on the hour by your clock (in India an hour starts at 15:00 there, not 15:30), and name your zone and its offset, so the hour that happens twice when the clocks go back shows as two hours. A time with an offset or `Z` keeps its exact moment. A date without a time (`2026-12-07`), or a time without an offset (`2026-12-07T09:30`), is read on your clock, so a dated row lands on its own day. |
 | What does each result mean? | Source type, provenance, line numbers, measurement units, and wording are readable in text. Possible interpretations retain their label. A shared numeric value establishes agreement on the quantity alone. |
 
 CSV, TSV and Markdown pipe tables can carry observations. Each analysis takes up
@@ -163,16 +165,19 @@ Previously indexed folders catch up from their saved passages.
 
 | Part | What it shows |
 | --- | --- |
-| Numbers at a glance | Files sorted, connections, kinds of things, and other findings, then pills for what your files are, the parts of life they cover, and the things they mention. |
+| Files sorted, connections, kinds of things, other findings | Those counts from the latest local read, then **Your files are**, **Parts of life they cover**, and **Things they mention**. |
 | Suggestions waiting for you | Relationships a helper proposed. Read the file's wording, then **Save these** or **Don't save**. Only shown when there are some. |
 | Relationships | Each saved relationship as a short sentence, such as *Basil grown by Anna*, with the kinds of things it joins and how Sovra knows it. Search by a word, or choose **All** or a relationship type found in your files. Open one to see its facts, **Everything about** either side, and **Where it came from**, where **Read** opens the saved passage. Tick **Show changed files** or **Show replaced ones** to see older relationships. |
-| More that Sovra noticed | Measurements, dates and times, tables, word forms and other findings, one kind at a time. **Source** shows the passage beside a finding and **Show more** pages through the rest. |
+| More that Sovra noticed | Measurements, dates and times, tables, word forms and other findings, one kind at a time. **Source** shows the passage beside a finding (**Hide source** closes it) and **Show more** pages through the rest. |
 | What Sovra can recognise | Folded by default: every relationship type (choose one to filter), kinds of things, kinds of files and parts of life. A type a file defined for itself shows the kinds it joins, such as *grown by (Product → Grower)*. |
 
-Under **About you**, the native map shows saved personal details and their connections. Select a label to
-inspect its story, or filter the kinds of connections displayed. **Focus on these
+Under **About you**, **Your knowledge map** shows the saved details on this page and how they connect. Choose a detail, then **Explore this detail**, to read its story. The coloured filters are **Same subject**, **Same message**, **Earlier version**, and **From a chat**. **Focus on these
 connections** narrows the view to the selected detail and its direct connections;
 **Show all** restores the overview. **Read as a list** provides a text alternative.
+If the picture cannot hold every link, it says more links exist than it shows.
+When details are on the page, **Check for repeats** looks through them. Exact repeats stay,
+with the older wording kept as an earlier version. Close wording stays separate
+until you press **Treat as the same detail**. Nothing is deleted.
 The map is a way to explore saved evidence, not a claim that every possible
 relationship has been found.
 
@@ -198,19 +203,21 @@ see [the memory contract](memory-capture-and-recall.md#how-withdrawal-blocks-rec
 
 **People** lists everyone you can message. The same person can be on a phone
 number, WhatsApp, Telegram, and email. WhatsApp groups are listed separately and
-are never answered automatically. Nothing is sent until you press Send. Check the
-selected recipient and the message review first;
-see [Messaging](communications.md). Sharing a first name alone is not enough to
-merge two people. Telegram only knows chats that have already written to your bot,
+are never answered automatically. Nothing is sent until you press Send.
+**Message on WhatsApp** or **Message this group** opens a review first. Check the
+selected recipient there;
+see [Messaging](communications.md). A shared first name does not make two people
+the same. **Same person as …** joins two cards only when you know they are one
+person. **Add email** and **Add Telegram chat** add another way to reach someone.
+Telegram only knows chats that have already written to your bot,
 or a chat you add here.
 
 **Files** provides access to folder knowledge. It is separate from private chat
 memory and from files attached to one message. See [Files in chat](files.md) and
 [Skills and file knowledge](skills-and-file-knowledge.md) for reading, indexing,
-source access and model choices. **Guide** explains the memory concepts; examples
-in that section are illustrative rather than your own saved facts.
+source access and model choices.
 
-Search your folders, then press **Save this answer** under a passage. The card
+Under **Your folders**, press **Search files**, then **Save this answer** under a passage. The card
 under **Answers you saved** names the file, the lines, the wording, and the day
 that version was read. That day is the day Sovra read the version, on your own
 clock (this computer's time zone). It is
@@ -218,6 +225,30 @@ not a date written in the file, and it is not the file's modified time. A later 
 of the file does not replace the saved wording. A new search shows the updated
 text. Saved cards survive an app restart. Removing the folder also deletes its saved quotations. See
 [Save the wording you read](skills-and-file-knowledge.md#save-the-wording-you-read).
+
+## Guide
+
+**Guide** is a worked example, not your saved facts. A notice says so and points
+you to **About you**. The example follows one memory from the moment it happens
+until a newer belief replaces it. The old belief stays as history. Sovra does not
+erase it.
+
+The steps are **Something happens**, **A record is kept**, **A current belief**,
+**A replacement**, and **History kept**. In the example, Maya says she lives in
+Lisbon. Sovra keeps those words, writes a separate current belief, and later
+replaces it when she says she moved to Porto. Lisbon remains **Kept as history**.
+**Who or what this is about** shows the current belief (Maya and Porto) and the
+kept history (Maya and Lisbon), each labelled **Current belief** or **Kept as
+history**.
+
+**How Sovra finds a memory** says Sovra searches the words in saved details, and
+that a search can miss things, so open a saved detail and check its source. That
+note still tells you to turn meaning search on “in Memories”. Open **About you**
+and use **Find related memories in chat**.
+
+**Show the times Sovra keeps** opens four moments: **When Sovra wrote it down**,
+**When it became true**, **When it stopped being true**, and **When a newer
+belief took its place**. **Hide the times Sovra keeps** closes them.
 
 Shared knowledge between computers is managed separately in
 [Groups](groups.md). Local storage and backup limitations are covered
