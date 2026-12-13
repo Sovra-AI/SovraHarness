@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use sha2::{Digest as _, Sha256};
+use tokio::io::AsyncWriteExt as _;
 
 fn sha256_hex(bytes: &[u8]) -> String {
     crate::download::hex(&Sha256::digest(bytes))
@@ -13,7 +14,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 const VERSION: &str = "3.6.0";
 const DOWNLOAD_LIMIT: usize = 100 * 1024 * 1024;
 const BINARY_LIMIT: u64 = 200 * 1024 * 1024;
-const START_LIMIT: Duration = Duration::from_secs(900);
+const START_LIMIT: Duration = Duration::from_mins(15);
 
 fn distribution(os: &str, arch: &str) -> Option<(&'static str, &'static str)> {
     match (os, arch) {
@@ -89,7 +90,7 @@ async fn program(root: &Path) -> Result<PathBuf, String> {
     let (platform, digest) = distribution(std::env::consts::OS, std::env::consts::ARCH)
         .ok_or("This computer is not supported by the Supabase download yet.")?;
     let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(180))
+        .timeout(Duration::from_mins(3))
         .build()
         .map_err(|_| "Could not prepare the Supabase download.")?;
     let url = format!(
@@ -233,7 +234,6 @@ async fn prepare_config(root: &Path) -> Result<(), String> {
             .map_err(|_| "Could not create Supabase settings.")?;
         let id = format!("sovra-{}", sha256_hex(root.to_string_lossy().as_bytes()));
         let settings = serde_json::json!({"project_id": &id[..22], "auth": {"site_url":"http://127.0.0.1:3000"}});
-        use tokio::io::AsyncWriteExt as _;
         let mut file = tokio::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
