@@ -2,8 +2,8 @@
 # The Release workflow also calls this file, so nothing is published from a
 # revision that fails these jobs.
 #
-# Layout (keep the macOS test job on the four-core Intel runner while benchmarking
-# whether its extra CPU and memory reduce the long workspace test build):
+# Layout (the workspace test job runs on Apple Silicon, which materially reduces
+# the compile time compared with the Intel runner):
 #   lint      Ubuntu — fmt, layering, styles, docs, plugin.wasm, release files, deny, shear, clippy
 #   test      macOS  — nextest, including headless GPUI UI tests
 #   nearby    Ubuntu — same-room code tests (macOS 15 runners block local multicast)
@@ -116,12 +116,12 @@ jobs:
     name: Test
     needs: [changes]
     if: needs.changes.outputs.rust == 'true'
-    runs-on: macos-15-intel
+    runs-on: macos-15
     # A cold build of the test executables alone takes over 45 minutes. A test
     # that hangs is stopped by the profile's slow-timeout, not by this limit.
     timeout-minutes: 180
     env:
-      CARGO_BUILD_JOBS: 4
+      CARGO_BUILD_JOBS: 3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

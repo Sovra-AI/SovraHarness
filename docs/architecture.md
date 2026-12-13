@@ -17,6 +17,7 @@ The engineering rules are in [AGENTS.md](../AGENTS.md).
 | `sovra-providers` | Model catalogs, connection metadata, credentials, and authentication |
 | `sovra-store-surreal` | Embedded SurrealDB implementation of `MemoryStore` |
 | `sovra-files` | Managed attachments, document readers, and SQLite folder indexing |
+| `sovra-audio` | Native microphone and speaker IO behind the core `AudioDevice` port. Its only workspace dependency is `sovra-core` (`xtask/src/deps.rs`); `sovra-app` wires `NativeAudio`. |
 | `sovra-skills` | Imported skill packages, bounded YAML parsing, and downloaded plugin storage/catalog publishing |
 | `sovra-google`, `sovra-github` | OAuth/token setup and service APIs behind core ports |
 | `sovra-oauth` | Shared native browser callback, PKCE and cancellation for account adapters |
@@ -134,7 +135,9 @@ unsafe code; this does not claim that third-party dependencies contain none.
 `VelopackApp::build().run()` handles installer hooks at the start of `main`.
 `cargo xtask dist` packages the host platform; GitHub Actions builds release
 assets for macOS, Windows, and Linux. Signing is conditional on configured secrets.
-In-app update checking is not implemented. Follow [Releasing](releasing.md).
+Installed copies update themselves through the `AppUpdater` port: Velopack in
+`sovra-app`, scheduling in `sovra-core::updates`, one worker in `sovra-runtime`
+([Notifications and updates](notifications.md)). Follow [Releasing](releasing.md).
 The open list is the [roadmap](roadmap.md).
 
 ## Checks and tests

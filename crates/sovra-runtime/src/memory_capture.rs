@@ -166,6 +166,8 @@ pub(crate) fn tap(
                     | Event::Connections(_)
                     | Event::RemoteControl(_)
                     | Event::Development(_)
+                    | Event::Notifications(_)
+                    | Event::Updates(_)
                     | Event::Google(_)
                     | Event::GitHub(_)
                     | Event::Microsoft(_)

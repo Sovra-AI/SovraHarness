@@ -160,7 +160,7 @@ async fn a_stalled_link_does_not_delay_or_rewrite_a_finished_one() {
     client.shutdown_blocking().expect("shutdown");
 }
 
-const TELEGRAM_TOKEN: &str = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw5";
+const TELEGRAM_TOKEN: &str = "1:notarealtelegrambottokenexample";
 
 /// A saved credential the refresh can see. Pairing calls `forget`, and the
 /// credential stays, which is the restart case the catalogue must not promote.

@@ -539,7 +539,7 @@ Every immediate upstream package/service directory is accounted for below. “In
 
 ### E07 Hosted services and OpenCode release infrastructure are separate missing product surfaces
 
-**Intentional divergence · P3.** The sibling repository includes the site/docs application, public-file distribution, release-selection service, data/statistics site and legacy services. Sovra uses GitHub releases and Velopack, with no in-app update checks wired, and does not reproduce those hosted deployments. Enterprise/sharing/account behavior and the data service need product decisions; their absence is not automatically a native coding-engine bug.
+**Intentional divergence · P3.** The sibling repository includes the site/docs application, public-file distribution, release-selection service, data/statistics site and legacy services. Sovra uses GitHub releases and Velopack, with in-app updates read from that feed ([Notifications and updates](notifications.md)), and does not reproduce those hosted deployments. Enterprise/sharing/account behavior and the data service need product decisions; their absence is not automatically a native coding-engine bug.
 
 **Correction and acceptance:** Keep these surfaces in the whole-product inventory, but implement only explicitly selected product requirements. Verify Sovra packaging independently; do not replace its approved release/version/security rules merely to imitate upstream infrastructure.
 
@@ -641,7 +641,7 @@ This records the local check output; it does not claim exploitability on the cur
 ### Verification limits
 
 - No live model/provider calls, production account operations, network exploits or destructive command reproductions were performed. Provider compatibility and some lifecycle findings are source-confirmed, not live-provider reproductions.
-- No Development-mode GUI test was performed. The current tool catalogue exposes no `sovra_inspect`, `sovra_click` or `sovra_screenshot` operation. This documentation-only change did not launch or take over another running GUI. Native interactions, approval rendering, interactive layout and screen results remain unverified by MCP in this audit.
+- No Development-mode GUI test was performed. The audited tool catalogue already included `sovra_inspect`, `sovra_click` and `sovra_screenshot` (`crates/sovra-runtime/src/development/server.rs`); this audit did not call them. This documentation-only change did not launch or take over another running GUI. Native interactions, approval rendering, interactive layout and screen results remain unverified by MCP in this audit.
 - Windows/Linux execution, platform sandboxing, hosted deployments, ACP clients, browser sessions and upstream TypeScript tests were not run. Existing Rust tests are not substitutes for those checks.
 - Detailed review followed feature registration and execution paths, plus selected tests. Supporting renderers, every third-party provider adapter, every hosted-service handler, archived Go internals and all upstream tests were inventoried rather than individually audited.
 - No fixes are included. “Source-confirmed” means the cited path supports the behavior; it does not mean all triggering scenarios have been exercised on a live app.

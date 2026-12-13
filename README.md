@@ -77,7 +77,7 @@ Most AI lives elsewhere. Sovra lives on yours.
 
 Type your name and start. A free AI can run here. Keys stay in your keychain.
 
-“Let’s code” opens Code. After a Raspberry Pi discussion, “start a new project on it” carries it into Code. For an unpaired Pi, choose its address; chat offers **Open in Code**.
+Chat can open Code for a Raspberry Pi.
 
 <p align="center">
   <img src="docs/assets/readme/icon-share.svg" alt="Share what you know" width="48">
@@ -103,16 +103,23 @@ Invite your family or team with a link. Tell them once. Everyone's Sovra knows.
 
 ## Add plugins
 
-One click teaches Sovra something new. Its code stays in a sealed box, and Sovra asks first.
-
-Install **Markets and practice trading** from **Plugins**; helpers install automatically.
-**Skills** opens its sandbox on desktop or paired iOS/Android phones, sharing saved work.
-
 <p align="center">
   <img src="docs/assets/readme/app-plugins.png" alt="Sovra's Plugins page listing plugins made by Sovra, starting with Raspberry Pi and BeagleBone" width="100%">
 </p>
 
-Made by Sovra: [Raspberry Pi](https://github.com/Sovra-AI/sovra-raspberry-pi) · [BeagleBone](https://github.com/Sovra-AI/sovra-beaglebone) · [Small boards](https://github.com/Sovra-AI/sovra-microcontrollers) · [Computer pool](https://github.com/Sovra-AI/sovra-compute-pool) · [Voice](docs/voice.md) · [Supabase](https://github.com/Sovra-AI/sovra-supabase)
+| Plugin | What you can do |
+| --- | --- |
+| [Voice](docs/voice.md) | Speak, and hear messages aloud. |
+| [Raspberry Pi](https://github.com/Sovra-AI/sovra-raspberry-pi) | Projects on your Pi. |
+| [BeagleBone](https://github.com/Sovra-AI/sovra-beaglebone) | Projects on your BeagleBone. |
+| [Small boards](https://github.com/Sovra-AI/sovra-microcontrollers) | Program a small board. |
+| [Computer pool](https://github.com/Sovra-AI/sovra-compute-pool) | Big jobs on Linux. This is not a normal Windows or Mac. |
+| [Supabase](https://github.com/Sovra-AI/sovra-supabase) | Sign-in and files on this computer. |
+| [Claude](https://github.com/Sovra-AI/sovra-claude) | Writes your projects. |
+| [Codex](https://github.com/Sovra-AI/sovra-codex) | Writes your projects. |
+| [Grok](https://github.com/Sovra-AI/sovra-grok) | Writes your projects. |
+| [OpenCode](https://github.com/Sovra-AI/sovra-opencode) | Writes your projects. |
+| [Markets and practice trading](https://github.com/Sovra-AI/sovra-trading-plugin) | Charts and sample money. |
 
 [Plugin sandboxes →](docs/plugin-workspaces.md) · [How plugins work →](docs/plugins.md) · [Make your own →](https://github.com/Sovra-AI/sovra-plugin-template)
 
@@ -163,14 +170,14 @@ Train a small model from scratch, or download a chat model to teach locally. Pic
 2. Type your name. No email and no password.
 3. Choose a free AI on this computer, or one you already use.
 
-Say hello. Or open **Training** and press **Start training**.
+Say hello, or press **Start training**.
 
 [Getting started →](docs/getting-started.md)
 
 ## Good to know
 
 - An online service sees what you send it. An AI on this computer does not. [What goes over the network →](docs/network.md)
-- Sovra does not update itself yet. See the [changelog](CHANGELOG.md) and the [roadmap](docs/roadmap.md).
+- New versions download quietly. One click on the bell restarts Sovra. [Updates →](docs/notifications.md)
 
 ## Guides
 
@@ -238,6 +245,10 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
 - This repository is also a plugin with skills for working on Sovra. In Sovra,
   paste `Sovra-AI/SovraHarness` into **Plugins → Add from GitHub**. See
   [This repository as a plugin](docs/plugins.md#this-repository-as-a-plugin).
+
+- [Alpha server sign-in and stats sharing](docs/login-and-server-alpha.md): connect
+  an optional enterprise server in Settings. A future plugin can prepare counters;
+  you review them before sending. No central server or automatic tracking is bundled.
 
 </details>
 

@@ -6,7 +6,7 @@ All notable changes to SovraHarness are documented here. The format follows
 package version above the one already published on the GitHub Release and
 Velopack feed (see the [release guide](docs/releasing.md)). A matching
 `vX.Y.Z` tag publishes the same version. The version is never the branch
-name `main`. Installed apps do not yet check that feed.
+name `main`. Installed apps check that feed by themselves and offer the new version.
 
 Add entries as part of the change that introduces them, preferably as a new file
 in [changelog.d](changelog.d/README.md) (so pull requests never conflict here), or
@@ -15,6 +15,32 @@ in the same commit that bumps the package version; a release is due once they ha
 seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
+
+## [0.14.0] — 2026-12-13
+
+- **Plugins say what they do in everyday words.** Each plugin made by Sovra opens with the job it does for you, on its card and in the guides.
+
+### Added
+
+- Prepare optional Alpha server sign-in and explicit stats sharing for future enterprise plugins, with protected access keys, owned cancellable requests, a native counter preview and a documented workspace bridge. No server or automatic activity collection is bundled.
+
+### Changed
+
+- Require 15 characters for newly created password accounts while preserving existing password sign-in.
+
+### Fixed
+
+- Keep optional server setup below everyday Settings controls so appearance, language and connection controls remain easy to reach.
+
+- Preserve the chosen local identity when storage recovers, clear passwords from the login form after sign-in/sign-out, and explain name-only setup before asking for optional credentials.
+
+- Harden sign-in: redact passwords and OAuth proofs, require explicitly verified Google email, cap authentication responses while downloading, discard browser answers after choosing local sign-in, and report failed account/session saves, including when local storage is unavailable. Failed signup does not leave an unsaved account in the local list.
+
+### Documentation
+
+- Correct the guides so commands, labels, limits, and wired features match this
+  checkout, and label point-in-time audits as historical rather than a current
+  guarantee.
 
 ## [0.13.0] — 2026-12-12
 
@@ -4575,7 +4601,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.11.0...v0.12.0

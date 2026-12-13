@@ -2,8 +2,10 @@
 
 Open **Knowledge** and use **Search your knowledge** to find information across
 files, saved personal details, and saved work. Folder search combines matching
-words with meaning search using the helper built into Sovra; no service setup is
-needed. **Add folders** is beside search, with a short folder-status summary.
+words with meaning search. By default that uses the helper built into Sovra, on
+this computer, so no service setup is needed. Word matches still work while
+meaning search is preparing, and if you turn it off on a folder under **Files**.
+**Add folders** is beside search, with a short folder-status summary.
 Results show the source and a short excerpt. **Show connections and analysis**
 opens the optional evidence map and measurements. Below search, **Files** shows
 folder activity, **Relationships & categories** shows how things in your files
@@ -14,55 +16,67 @@ last search results there.
 
 ## About you
 
-**Remember across conversations** controls automatic learning and recall. Turn it
-off to pause both; your saved history stays available. Messages used for learning
-may be sent to your selected AI service, even though the resulting details are
-stored on this computer.
+The section opens with **What I know about you**. **Remember across conversations**
+controls automatic learning and recall. Turn it off to pause both; your saved
+history stays available. Messages used for learning may be sent to your selected
+AI service, even though the resulting details are stored on this computer.
 
-**Find related memories in chat** finds a saved detail by what it means, not only
-by the words in it: asking for "a snack" can bring up a peanut allergy. It works
-from the start with the helper **Built into Sovra**, which runs on this computer:
-nothing is sent anywhere, nothing is downloaded and it costs nothing. It knows
-English best; details in other languages are still found by matching words.
-**Choose a search helper** offers a model on a service you set up in Models
-instead, which sends your saved details to that service. **Turn off search by
-meaning** leaves matching words only, and it stays off until you choose again.
-
-**OK to train on**, below it, lets [Training](training.md#train-from-what-you-marked)
+**OK to train on** is beside that switch. It lets [Training](training.md#train-from-what-you-marked)
 learn from your current saved details. It starts off. Folders under **Files** and
 written saved work each have their own switch, which also starts off.
 
+**Your saved knowledge** shows how many details are saved, still being learned, or
+need attention. **Add a detail** saves a note on this computer exactly as you write
+it. **Explore by subject**, **Browse all subjects**, and **Browse original records**
+open that information from different starting points. If some messages could not
+be learned from, **Try failed messages again** retries them after you choose a
+working AI in Models.
+
 Your helpers keep the lasting details about you in mind in every private chat,
 whatever you ask: your name, what you like, where you live, the people in your life.
-These are the notes you typed under **About you** first, then details from chats
-that are about you (up to 20, newest first). They shape the reply without being
-read back to you. A detail about someone else is used only when a question
-mentions it. Correct or stop a detail here and the next reply uses the change.
+Notes you typed come first, but only up to half of the list, so a long set of
+notes cannot push out details from chats about you. Further notes fill any places
+those details leave empty. Together that is up to 20, newest first within each
+group. They shape the reply without being read back to you. A detail
+about someone else is used only when a question mentions it. Correct or remove a
+detail here and the next reply uses the change.
 
 Search saved details by a name, topic or project, then choose **Search / refresh**.
-Open a detail to inspect its wording, dates and supporting record. An original
-record can be saved even when no useful detail was extracted from it. Extraction
-runs in the background, so a detail from a new message may appear only later.
+**Include history** shows earlier and stopped details. Open a detail to inspect its
+wording, dates and supporting record. An original record can be saved even when no
+useful detail was extracted from it. Extraction runs in the background, so a detail
+from a new message may appear only later.
 
-Use **Read full original message**, **Read original record**, or **View linked
+Use **Read full original message** when the excerpt is shortened, **Read original
+record**, **Read original message**, **Browse supporting records**, or **View linked
 details** where offered to move between an interpretation and its evidence.
 The **Saved details** citation card in chat opens the same Knowledge records.
 A citation is a navigation aid, not proof that a reply is correct.
 
+**Find related memories in chat**, at the bottom of **About you**, finds a saved
+detail by what it means, not only by the words in it: asking for "a snack" can
+bring up a peanut allergy. It works from the start with the helper **Built into
+Sovra**, which runs on this computer: nothing is sent anywhere, nothing is
+downloaded and it costs nothing. It knows English best. Details in other languages
+are still found by matching words, and text the helper has no words for is not
+matched by meaning. **Choose a search helper** offers a model on a service you set
+up in Models instead. That sends your saved details, including earlier versions and
+later questions, to that service, which may charge. **Turn off search by meaning**
+leaves matching words only, and it stays off until you choose again.
+
 ## Open the knowledge map
 
-Choose **Knowledge → Relationships & categories → Open knowledge map**. The coloured collection buttons control
-files, findings, relationships, personal records, saved work, people and visible
-group spaces independently. The map opens without a search. Folder, category and
+Choose **Knowledge → Relationships & categories → Open knowledge map**. The map opens without a search. Folder, category and
 finding totals describe the index. The point and connection counts above the
 drawing describe the current view. The graph fills the workspace. Open **Search and filters** (**Filters** in a
-narrow window) for collection and display controls. **Back to Knowledge** restores
-the regular workspace.
+narrow window) for the coloured collection buttons — **Files**, **Findings**, **Relationships**, **About you**, **Saved work**, **People** and **Group knowledge** — and the other display controls. Each collection can be shown or hidden on its own. **Back to Knowledge** restores
+the regular workspace. In a narrow window the visible label is **Back**; its name is still **Back to Knowledge**.
 
 Select a point and choose **Draw connected records** to add its next page to the
 same drawing. **Draw more across collections** adds a page from each enabled collection
-and folder. **Group by connections** brings related points closer together.
-**Find on map** steps through drawn points matching your words. Select a saved relationship to follow its subject, object and
+and folder. **Stop adding pages** halts that while it is still running.
+**Group by connections** brings related points closer together.
+**Find on map** steps through drawn points matching your words. Pressing Enter in that box adds matching sources instead, the same as **Add search results**. Select a saved relationship to follow its subject, object and
 cited passage. A **mentions topic** link means two records use the same label.
 **Add search results** can bring matching excerpts and equivalent readings from
 files, saved details and artifacts onto the map. Each source keeps its own identity.
@@ -91,8 +105,8 @@ the full set of result cards. Equal quantities can come from separate events.
 Open **Knowledge** or use `/explore-knowledge`. Describe what you want to find and choose **Search**. For example, if a file says “Juniper weighs
 0.5 kg”, your note says “My Juniper weighed 500 g”, and an artifact contains the
 same reading, search for **Juniper**. The result names the sources that agree.
-**Read source wording** shows the text used for each calculation. You can also
-open the saved artifact, original personal record, or source folder.
+**Read source wording** shows the text used for each calculation. **Open saved work**,
+**Open original record**, or **Browse source folder** opens that source.
 
 Explore queries current folder grants, available private recall, and the current
 versions of saved artifacts on this computer. Calculations run locally when you
@@ -141,8 +155,8 @@ covers a subset of UCUM, and word matching uses language-specific stemmers.
 
 ## Explore the connections
 
-**Found in your files** shows the live file and finding counts as Sovra analyzes
-granted folders locally, and **See relationships** opens the section below.
+**Found in your files** sits inside **Relationships & categories** and shows the live file and finding counts as Sovra analyzes
+granted folders locally. **See relationships** scrolls to the start of that section.
 Previously indexed folders catch up from their saved passages.
 
 **Relationships & categories** reads from top to bottom:
@@ -165,23 +179,30 @@ relationship has been found.
 ## Correct or stop using information
 
 Corrections keep the earlier version in history rather than overwriting it.
-Stopping one detail excludes that detail from later recall, but separately
-supported details can remain usable. To stop an entire original record and its
-linked details, open it and choose **Stop using this record**, then
-**Confirm stop using**. Pending checks for that source are cancelled.
+Open a current detail, choose **Edit detail**, then **Save correction**.
+**Previous version** opens the earlier wording. **Remove from memory**, then
+**Confirm removal**, takes that detail and its corrected versions out of later
+recall. Supporting records for that chain stop appearing in memory searches.
+A detail with its own support can remain, and the original chats stay.
+To stop an entire original record and its linked details, open it and choose
+**Stop using this record**, then **Confirm stop using**. Pending checks for that
+source are cancelled.
 
 These actions retain records for review; they are not permanent deletion or
-secure erasure. Stopped records can still be inspected when included in the
-review view. They cannot retract content already sent to a provider or copied
+secure erasure. Stopped records can still be inspected with **Include history**.
+They cannot retract content already sent to a provider or copied
 elsewhere. For the exact scope of fact, correction-family and source withdrawal,
 see [the memory contract](memory-capture-and-recall.md#how-withdrawal-blocks-recall).
 
 ## People and files
 
-**People** lists saved people and their contact details, with WhatsApp groups
-shown separately. Check the selected recipient and message review before sending;
+**People** lists everyone you can message. The same person can be on a phone
+number, WhatsApp, Telegram, and email. WhatsApp groups are listed separately and
+are never answered automatically. Nothing is sent until you press Send. Check the
+selected recipient and the message review first;
 see [Messaging](communications.md). Sharing a first name alone is not enough to
-merge two people.
+merge two people. Telegram only knows chats that have already written to your bot,
+or a chat you add here.
 
 **Files** provides access to folder knowledge. It is separate from private chat
 memory and from files attached to one message. See [Files in chat](files.md) and

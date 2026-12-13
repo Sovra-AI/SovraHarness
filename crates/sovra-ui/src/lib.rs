@@ -39,6 +39,7 @@ mod model_home;
 mod models_view;
 mod my_ais_view;
 mod native_surface;
+mod notifications_view;
 mod onboarding_bar;
 mod plugin_browser;
 mod plugin_workspace;
@@ -51,6 +52,7 @@ mod remote_control_view;
 #[cfg(test)]
 mod review_tests;
 mod schedules_view;
+mod server_settings;
 mod service_connect_view;
 mod settings_view;
 mod shell;
@@ -91,6 +93,10 @@ pub fn run(client: Client, session_namespace: u128) {
     gpui_kit::application()
         .with_assets(assets::Assets)
         .run(move |cx| {
+            // Windows shows an app's notifications only under the identity its
+            // Start menu shortcut carries; the installer names it after the package.
+            #[cfg(target_os = "windows")]
+            cx.set_app_identity("velopack.SovraHarness", PRODUCT_NAME);
             init(client, cx);
             open_main_window(cx, session_namespace);
             cx.activate(true);

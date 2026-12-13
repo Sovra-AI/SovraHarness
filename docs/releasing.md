@@ -7,8 +7,10 @@ When a release is due and how to cut one: [When to release](#when-to-release) an
 Sovra uses the Velopack 1.2.161 CLI for native installers and update feeds. The
 Rust startup library is pinned separately to 1.3.39-g8d2844f because the stable
 1.2 library requires vulnerable ZIP dependencies. Its install-hook implementation
-is unchanged. The app handles install hooks at startup, but does not check for
-or apply updates through an in-app update flow.
+is unchanged. The app handles install hooks at startup, and installed copies read
+the published feed, download a new version in the background and restart into it
+when the person clicks **Update** ([Notifications and updates](notifications.md)).
+Publishing a release is therefore what puts it in front of every installed copy.
 
 ## Build a local installer
 
@@ -113,7 +115,7 @@ requires finished changes and passing checks, not just elapsed time.
 | Changes have waited 14 days | Review the delay and resolve blockers; failing checks still block publication |
 | Nothing is waiting, or only documentation changed | Keep the existing download version |
 
-The watcher prepares at most one release per UTC day. Set repository variable
+The schedule runs once per UTC day. Set repository variable
 `RELEASE_HOLD=true` to hold automatic preparation during an incident or freeze.
 A critical fix can be prepared manually sooner after its checks pass.
 
@@ -170,8 +172,8 @@ tag can publish.
 
 1. Work in a [worktree](development.md#agent-worktrees) on its own branch
    (`release/X.Y.Z`) at the tip of `origin/main`, whose CI run is green
-   (`gh run list --workflow ci.yml --branch main --limit 1`). The release reruns
-   CI on its own commit and publishes nothing if that fails, hours later.
+   (`gh run list --workflow ci.yml --branch main --limit 1`). That push starts CI
+   for its own commit; Release waits for it and publishes nothing if that fails, hours later.
 2. Run `cargo xtask release`. It picks the version from the commits since the
    last release (`feat`, `remove` or a breaking marker makes it minor before
    1.0; fixes alone make it patch); pass `patch`,
@@ -208,10 +210,13 @@ bump it without publishing.
 A push to `main` that updates the downloadable executables publishes them.
 [release.yml](../.github/workflows/release.yml) reads the package version from
 `Cargo.toml` (never the branch name `main`) and compares it with the previous
-push. When it changed, the workflow runs the [CI](../.github/workflows/ci.yml)
-jobs on that revision while it builds the three release executables, and
-publishes only if they pass. The tag is tied to the commit that built the
-packages. Later commits with the same version skip packaging. A matching
+push. When it changed, packaging builds the three release executables while
+that push's [CI](../.github/workflows/ci.yml) run is checked, and publishes
+only if that run and the packages pass. The tag is tied to the commit that built the
+packages. Later commits with the same version skip packaging when that public
+release is already complete, while an earlier Release run is still working, or
+when GitHub cannot say whether it was published. A later push builds a missing
+or unfinished release when no earlier run is still working on it. A matching
 `vX.Y.Z` tag runs the same workflow when the tag equals `v` plus that package
 version. A complete public release is never published again. Missing releases and
 unfinished drafts may be retried. An incomplete public release requires a new
@@ -228,8 +233,10 @@ on `macos-15` (`sovra`), `windows-latest` (`sovra.exe`), and `ubuntu-24.04`
 (`sovra`), packages each platform, then uploads the three channels into a draft. Once every executable, installer,
 feed, and full update package is attached, it publishes the GitHub Release.
 Its page shows that version's section of the changelog. The website uses that public
-release directly. Signing still skips when its secrets are absent. In-app update
-checking is not implemented. See the [roadmap](roadmap.md).
+release directly. Signing still skips when its secrets are absent. Installed copies
+find the new version within about six hours of publication
+([Notifications and updates](notifications.md)); try a package against a local feed
+first with `SOVRA_UPDATE_FEED`.
 
 ## Signing
 

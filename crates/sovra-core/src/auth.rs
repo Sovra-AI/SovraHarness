@@ -10,8 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::memory::Timestamp;
 
-/// Below this, a password is rejected outright (NIST SP 800-63B minimum).
-pub const MIN_PASSWORD_CHARS: usize = 8;
+/// New single-factor passwords use the NIST SP 800-63B-4 length minimum.
+/// Existing passwords are verified unchanged; this is not a full NIST assurance claim.
+pub const MIN_PASSWORD_CHARS: usize = 15;
 
 /// How a person proves who they are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,7 +174,7 @@ pub enum PasswordStrength {
 impl PasswordStrength {
     pub fn label(self) -> &'static str {
         match self {
-            Self::TooShort => "Too short — use at least 8 characters",
+            Self::TooShort => "Too short — use at least 15 characters",
             Self::Weak => "Weak — add more words or symbols",
             Self::Good => "Good password",
             Self::Strong => "Strong password",
@@ -192,7 +193,7 @@ impl PasswordStrength {
 /// person starts with their name) or present together (the existing email
 /// and password rules). A blank name is never replaced by the part of an
 /// email before `@`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Signup {
     /// No email and no password. The stored name is the one the person typed.
     NameOnly { full_name: String },
@@ -202,6 +203,15 @@ pub enum Signup {
         password: String,
         full_name: String,
     },
+}
+
+impl std::fmt::Debug for Signup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NameOnly { .. } => f.write_str("NameOnly { … }"),
+            Self::WithPassword { .. } => f.write_str("WithPassword { … }"),
+        }
+    }
 }
 
 /// The one signup decision: name required; email and password are a pair.
@@ -249,21 +259,10 @@ pub fn password_strength(password: &str) -> PasswordStrength {
     if chars < MIN_PASSWORD_CHARS {
         return PasswordStrength::TooShort;
     }
-    let classes = [
-        password.chars().any(|c| c.is_ascii_lowercase()),
-        password.chars().any(|c| c.is_ascii_uppercase()),
-        password.chars().any(|c| c.is_ascii_digit()),
-        password.chars().any(|c| !c.is_ascii_alphanumeric()),
-    ]
-    .iter()
-    .filter(|present| **present)
-    .count();
-    if chars >= 16 || (chars >= 12 && classes >= 3) {
+    if chars >= 20 {
         PasswordStrength::Strong
-    } else if chars >= 10 || classes >= 3 {
-        PasswordStrength::Good
     } else {
-        PasswordStrength::Weak
+        PasswordStrength::Good
     }
 }
 
@@ -289,10 +288,19 @@ pub fn initials(full_name: &str, email: &str) -> String {
 }
 
 /// What the person's browser sent back to the loopback listener (RFC 8252 §7.3).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum OauthCallback {
     Granted { code: String, state: String },
-    Denied { reason: String },
+    Denied { reason: String, state: String },
+}
+
+impl std::fmt::Debug for OauthCallback {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Granted { .. } => f.write_str("Granted { … }"),
+            Self::Denied { .. } => f.write_str("Denied { … }"),
+        }
+    }
 }
 
 /// Parses the request line of the browser's `GET` against the loopback listener,
@@ -314,7 +322,10 @@ pub fn parse_oauth_redirect(request_line: &str) -> Option<OauthCallback> {
         }
     }
     if let Some(reason) = error {
-        return Some(OauthCallback::Denied { reason });
+        return Some(OauthCallback::Denied {
+            reason,
+            state: state.unwrap_or_default(),
+        });
     }
     match (code, state) {
         (Some(code), Some(state)) if !code.is_empty() && !state.is_empty() => {
@@ -322,6 +333,7 @@ pub fn parse_oauth_redirect(request_line: &str) -> Option<OauthCallback> {
         }
         _ => Some(OauthCallback::Denied {
             reason: "invalid_response".to_owned(),
+            state: String::new(),
         }),
     }
 }
@@ -369,8 +381,9 @@ pub fn constant_time_str_eq(a: &str, b: &str) -> bool {
 
 /// A request from the UI about signing in. All fields arrive raw; the runtime
 /// validates and never echoes passwords back.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum AuthCommand {
+    Server(crate::server::ServerCommand),
     /// Load persisted accounts and restore a saved session.
     Load,
     CreateAccount {
@@ -395,6 +408,22 @@ pub enum AuthCommand {
     SignOut,
 }
 
+impl std::fmt::Debug for AuthCommand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Server(command) => f.debug_tuple("Server").field(command).finish(),
+            Self::CreateAccount { .. } => f.write_str("CreateAccount { … }"),
+            Self::SignIn { .. } => f.write_str("SignIn { … }"),
+            Self::Load => f.write_str("Load"),
+            Self::ContinueLocalProfile { .. } => f.write_str("ContinueLocalProfile { … }"),
+            Self::ContinueAsGuest => f.write_str("ContinueAsGuest"),
+            Self::StartGoogleSignIn => f.write_str("StartGoogleSignIn"),
+            Self::CancelGoogleSignIn => f.write_str("CancelGoogleSignIn"),
+            Self::SignOut => f.write_str("SignOut"),
+        }
+    }
+}
+
 /// Where a sign-in problem belongs, so the form can point at the right field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthField {
@@ -407,6 +436,7 @@ pub enum AuthField {
 /// A notification from the runtime about sign-in state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthEvent {
+    Server(crate::server::ServerState),
     /// Public names and IDs only, restricted to accounts created without credentials.
     LocalProfiles(Vec<LocalProfile>),
     /// Startup answer to [`AuthCommand::Load`].
@@ -454,6 +484,7 @@ pub enum AuthPhase {
 /// Sign-in state as the UI sees it. Pure; fold events with [`AuthState::apply`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AuthState {
+    pub server: crate::server::ServerState,
     pub phase: AuthPhase,
     pub error: Option<(AuthField, String)>,
     pub has_accounts: bool,
@@ -469,6 +500,7 @@ impl AuthState {
 
     pub fn apply(&mut self, event: &AuthEvent) {
         match event {
+            AuthEvent::Server(state) => self.server.clone_from(state),
             AuthEvent::LocalProfiles(profiles) => self.local_profiles.clone_from(profiles),
             AuthEvent::Loaded {
                 session,
@@ -574,6 +606,26 @@ pub fn callback_page(success: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commands_do_not_debug_passwords() {
+        let secret = "never-print-this-password";
+        let signup = signup_choice("Sam", "sam@example.com", secret).expect("valid signup");
+        assert!(!format!("{signup:?}").contains(secret));
+        for command in [
+            AuthCommand::SignIn {
+                email: "sam@example.com".into(),
+                password: secret.into(),
+            },
+            AuthCommand::CreateAccount {
+                email: "sam@example.com".into(),
+                password: secret.into(),
+                full_name: "Sam".into(),
+            },
+        ] {
+            assert!(!format!("{command:?}").contains(secret));
+        }
+    }
 
     #[test]
     fn a_guest_visit_is_not_an_account() {
@@ -691,7 +743,7 @@ mod tests {
             })
         );
         assert!(matches!(
-            signup_choice("   ", "sam@example.com", "longenough"),
+            signup_choice("   ", "sam@example.com", "a longer passphrase"),
             Err((AuthField::FullName, _))
         ));
         assert!(matches!(
@@ -699,7 +751,7 @@ mod tests {
             Err((AuthField::Password, _))
         ));
         assert!(matches!(
-            signup_choice("Sam Rivera", "", "longenough"),
+            signup_choice("Sam Rivera", "", "a longer passphrase"),
             Err((AuthField::Email, _))
         ));
         assert!(matches!(
@@ -707,10 +759,10 @@ mod tests {
             Err((AuthField::Password, _))
         ));
         assert_eq!(
-            signup_choice("Sam Rivera", "  Sam@Example.com ", "longenough"),
+            signup_choice("Sam Rivera", "  Sam@Example.com ", "a longer passphrase"),
             Ok(Signup::WithPassword {
                 email: "sam@example.com".into(),
-                password: "longenough".into(),
+                password: "a longer passphrase".into(),
                 full_name: "Sam Rivera".into(),
             })
         );
@@ -719,10 +771,15 @@ mod tests {
     #[test]
     fn password_strength_prefers_length() {
         assert_eq!(password_strength("short"), PasswordStrength::TooShort);
-        assert_eq!(password_strength("aaaaaaaa"), PasswordStrength::Weak);
-        assert!(password_strength("aaaaaaaa").accepted());
-        assert_eq!(password_strength("aaaaaaaaaa"), PasswordStrength::Good);
-        assert_eq!(password_strength("Str0ng-pass!"), PasswordStrength::Strong);
+        assert!(!password_strength("aaaaaaaa").accepted());
+        assert_eq!(
+            password_strength("Str0ng-pass!"),
+            PasswordStrength::TooShort
+        );
+        assert_eq!(password_strength("a longer phrase"), PasswordStrength::Good);
+        assert!(password_strength("a longer phrase").accepted());
+        assert!(password_strength(&"é".repeat(15)).accepted());
+        assert!(!password_strength(&"é".repeat(14)).accepted());
         assert_eq!(
             password_strength("correct horse battery staple"),
             PasswordStrength::Strong
@@ -750,12 +807,14 @@ mod tests {
             parse_oauth_redirect("GET /callback?error=access_denied&state=abc HTTP/1.1"),
             Some(OauthCallback::Denied {
                 reason: "access_denied".to_owned(),
+                state: "abc".to_owned(),
             })
         );
         assert_eq!(
             parse_oauth_redirect("GET /callback?code=&state= HTTP/1.1"),
             Some(OauthCallback::Denied {
                 reason: "invalid_response".to_owned(),
+                state: String::new(),
             })
         );
         assert_eq!(parse_oauth_redirect("GET /favicon.ico HTTP/1.1"), None);

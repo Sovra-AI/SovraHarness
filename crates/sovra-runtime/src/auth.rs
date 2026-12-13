@@ -48,6 +48,7 @@ const RECORDS_UNREADABLE: &str =
 
 /// Handle the runtime loop uses to hand work to the auth task.
 pub(crate) struct AuthRuntime {
+    server: crate::server::ServerRuntime,
     inbox: Sender<Input>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -60,6 +61,8 @@ impl AuthRuntime {
         events: Sender<Event>,
         handle: &tokio::runtime::Handle,
     ) -> Self {
+        let server =
+            crate::server::ServerRuntime::start(repository.clone(), events.clone(), handle);
         let (inbox, rx) = async_channel::unbounded();
         let actor = Actor {
             handle: handle.clone(),
@@ -70,13 +73,18 @@ impl AuthRuntime {
             events,
             records: AuthRecords::default(),
             pending_load: false,
+            session_selected: false,
             loaded: true,
             browser_wait: None,
             attempt: 0,
             inbox: inbox.clone(),
         };
         let task = handle.spawn(actor.run(rx));
-        Self { inbox, task }
+        Self {
+            server,
+            inbox,
+            task,
+        }
     }
 
     /// The runtime opens its store after the event plumbing exists.
@@ -85,7 +93,25 @@ impl AuthRuntime {
     }
 
     pub(crate) fn handle(&self, command: AuthCommand) {
-        let _ = self.inbox.try_send(Input::Command(command));
+        if let AuthCommand::Server(command) = command {
+            self.server.handle(command);
+        } else {
+            // A central-server credential must not carry over to another local
+            // person on a shared desktop, even though the identities are separate.
+            if matches!(
+                command,
+                AuthCommand::SignOut
+                    | AuthCommand::CreateAccount { .. }
+                    | AuthCommand::SignIn { .. }
+                    | AuthCommand::ContinueLocalProfile { .. }
+                    | AuthCommand::ContinueAsGuest
+                    | AuthCommand::StartGoogleSignIn
+            ) {
+                self.server
+                    .handle(sovra_core::server::ServerCommand::SignOut);
+            }
+            let _ = self.inbox.try_send(Input::Command(command));
+        }
     }
 
     /// Serialize decisions with sign-in/out so a queued action cannot borrow another session.
@@ -100,6 +126,7 @@ impl AuthRuntime {
     }
 
     pub(crate) async fn stop(&mut self) {
+        self.server.stop().await;
         self.inbox.close();
         let _ = (&mut self.task).await;
     }
@@ -122,6 +149,8 @@ struct Actor {
     records: AuthRecords,
     /// A `Load` arrived before the store did; answer once records exist.
     pending_load: bool,
+    /// A storage retry may recover accounts, but must not undo a local identity choice.
+    session_selected: bool,
     /// The saved records are in `records` (or there is no store). While false,
     /// nothing is saved: an unread list of accounts is not an empty one.
     loaded: bool,
@@ -186,8 +215,10 @@ impl Actor {
         };
         match store.load_auth().await {
             Ok(saved) => {
-                if let Some(saved) = saved {
-                    self.records = saved;
+                let current_session = self.records.session.take();
+                self.records = saved.unwrap_or_default();
+                if self.session_selected {
+                    self.records.session = current_session;
                 }
                 self.loaded = true;
             }
@@ -216,7 +247,8 @@ impl Actor {
             | AuthCommand::SignIn { .. }
             | AuthCommand::ContinueLocalProfile { .. }
             | AuthCommand::StartGoogleSignIn => true,
-            AuthCommand::Load
+            AuthCommand::Server(_)
+            | AuthCommand::Load
             | AuthCommand::ContinueAsGuest
             | AuthCommand::CancelGoogleSignIn
             | AuthCommand::SignOut => false,
@@ -227,6 +259,7 @@ impl Actor {
                 .await;
         }
         match command {
+            AuthCommand::Server(_) => {}
             AuthCommand::Load => {
                 if self.store.is_none() {
                     self.pending_load = true;
@@ -262,10 +295,14 @@ impl Actor {
             }
             AuthCommand::SignOut => {
                 self.stop_browser_wait();
+                self.session_selected = true;
                 self.records.session = None;
-                self.save().await;
+                let saved = self.save().await;
                 self.forget_refresh_token().await;
                 self.emit(AuthEvent::SignedOut).await;
+                if !saved {
+                    self.fail(AuthField::General, "Signed out for this run, but the saved session could not be cleared. Try signing out again before closing Sovra.".into()).await;
+                }
                 self.emit_local_profiles().await;
             }
         }
@@ -312,6 +349,7 @@ impl Actor {
     }
 
     async fn create_account(&mut self, email: String, password: &str, full_name: String) {
+        self.stop_browser_wait();
         self.emit(AuthEvent::Submitting).await;
         let choice = match signup_choice(&full_name, &email, password) {
             Ok(choice) => choice,
@@ -363,6 +401,7 @@ impl Actor {
     }
 
     async fn sign_in(&mut self, email: String, password: &str) {
+        self.stop_browser_wait();
         self.emit(AuthEvent::Submitting).await;
         let email = match normalize_email(&email) {
             Ok(email) => email,
@@ -500,6 +539,7 @@ impl Actor {
         self.stop_browser_wait();
         self.emit(AuthEvent::Submitting).await;
         let session = AuthSession::guest(crate::now());
+        self.session_selected = true;
         self.records.session = Some(session.clone());
         self.save().await;
         self.emit(AuthEvent::SignedIn {
@@ -517,8 +557,17 @@ impl Actor {
             provider: account.provider,
             signed_in_at: crate::now(),
         };
+        self.session_selected = true;
         self.records.session = Some(session.clone());
-        self.save().await;
+        if !self.save().await {
+            self.records.session = None;
+            if new_account {
+                self.records.accounts.retain(|saved| saved.id != account.id);
+            }
+            self.loaded = false;
+            self.fail(AuthField::General, "Your sign-in details could not be saved. Check that this computer has free space, then try again.".into()).await;
+            return;
+        }
         self.emit(AuthEvent::SignedIn {
             session,
             new_account,
@@ -567,18 +616,21 @@ impl Actor {
         let _ = self.events.send(Event::Auth(event)).await;
     }
 
-    async fn save(&self) {
+    async fn save(&self) -> bool {
         if !self.loaded {
             // A guest visit or sign-out still works for this session, but it
             // must not replace accounts that were never read.
             tracing::warn!("sign-in records not saved: the saved ones were never read");
-            return;
+            return false;
         }
-        if let Some(store) = &self.store
-            && let Err(error) = store.save_auth(&self.records).await
-        {
+        let Some(store) = &self.store else {
+            return false;
+        };
+        if let Err(error) = store.save_auth(&self.records).await {
             tracing::warn!(%error, "failed to persist sign-in records");
+            return false;
         }
+        true
     }
 }
 
@@ -623,9 +675,11 @@ async fn wait_for_callback(listener: TcpListener, flow: &GoogleAuthFlow) -> Resu
                     .write_all(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n")
                     .await;
             }
-            Some(OauthCallback::Denied { reason }) => {
+            Some(OauthCallback::Denied { reason, state }) => {
                 let _ = stream.write_all(callback_page(false).as_bytes()).await;
-                return Err(denied_message(&reason));
+                if flow.state_matches(&state) {
+                    return Err(denied_message(&reason));
+                }
             }
             Some(OauthCallback::Granted { code, state }) => {
                 if flow.state_matches(&state) {
@@ -633,11 +687,7 @@ async fn wait_for_callback(listener: TcpListener, flow: &GoogleAuthFlow) -> Resu
                     return Ok(code);
                 }
                 let _ = stream.write_all(callback_page(false).as_bytes()).await;
-                return Err(
-                    "The sign-in answer didn't match this attempt, so it was ignored. \
-                     Try again."
-                        .to_owned(),
-                );
+                // Unrelated local probes must not cancel the real browser flow.
             }
         }
     }
@@ -647,13 +697,99 @@ fn denied_message(reason: &str) -> String {
     if reason == "access_denied" {
         "Sign-in was cancelled in the browser. Nothing was changed.".to_owned()
     } else {
-        format!("Google could not finish the sign-in ({reason}). Try again.")
+        "Google could not finish the sign-in. Try again.".to_owned()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn missing_storage_refuses_account_creation_but_allows_a_guest_visit() {
+        let (output, events) = async_channel::unbounded();
+        let mut runtime =
+            AuthRuntime::start(None, None, None, output, &tokio::runtime::Handle::current());
+        runtime.attach_store(None);
+        runtime.handle(AuthCommand::CreateAccount {
+            full_name: "Sam".into(),
+            email: String::new(),
+            password: String::new(),
+        });
+        loop {
+            match events.recv().await.expect("event") {
+                Event::Auth(AuthEvent::SignedIn { .. }) => {
+                    panic!("an unsaved account must not succeed")
+                }
+                Event::Auth(AuthEvent::Failed { message, .. }) => {
+                    assert!(message.contains("could not be saved"));
+                    break;
+                }
+                _ => {}
+            }
+        }
+        runtime.handle(AuthCommand::Load);
+        loop {
+            if let Event::Auth(AuthEvent::Loaded {
+                session,
+                has_accounts,
+                ..
+            }) = events.recv().await.expect("event")
+            {
+                assert!(session.is_none());
+                assert!(
+                    !has_accounts,
+                    "an unsaved account must not appear in the account list"
+                );
+                break;
+            }
+        }
+        runtime.handle(AuthCommand::ContinueAsGuest);
+        loop {
+            if let Event::Auth(AuthEvent::SignedIn { session, .. }) =
+                events.recv().await.expect("event")
+            {
+                assert!(session.is_guest());
+                break;
+            }
+        }
+        runtime.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_local_sign_in_choice_invalidates_the_previous_browser_answer() {
+        let (events_tx, events) = async_channel::unbounded();
+        let mut runtime = AuthRuntime::start(
+            None,
+            None,
+            None,
+            events_tx,
+            &tokio::runtime::Handle::current(),
+        );
+        runtime.attach_store(None);
+        runtime.handle(AuthCommand::ContinueAsGuest);
+        runtime
+            .inbox
+            .try_send(Input::GoogleOutcome {
+                attempt: 0,
+                outcome: Box::new(Ok(GoogleIdentity {
+                    email: "browser@example.com".into(),
+                    full_name: "Browser Sam".into(),
+                    refresh_token: None,
+                })),
+            })
+            .expect("queued");
+        runtime.handle(AuthCommand::Load);
+        loop {
+            if let Event::Auth(AuthEvent::Loaded { session, .. }) =
+                events.recv().await.expect("event")
+            {
+                assert!(session.expect("local session").is_guest());
+                break;
+            }
+        }
+        runtime.stop().await;
+    }
 
     /// Regression: a browser answer that was already queued when the person
     /// pressed Cancel still signed them in.
@@ -692,14 +828,16 @@ mod tests {
                 _ => {}
             }
         }
-        // The current attempt's answer still works.
+        // The current answer is processed, but this fixture has no persistent store.
         runtime.inbox.try_send(answer(1)).expect("queued");
         loop {
-            if let Event::Auth(AuthEvent::SignedIn { session, .. }) =
-                events.recv().await.expect("event")
-            {
-                assert_eq!(session.email, "sam@example.com");
-                break;
+            match events.recv().await.expect("event") {
+                Event::Auth(AuthEvent::SignedIn { .. }) => panic!("no persistent store"),
+                Event::Auth(AuthEvent::Failed { message, .. }) => {
+                    assert!(message.contains("could not be saved"));
+                    break;
+                }
+                _ => {}
             }
         }
     }

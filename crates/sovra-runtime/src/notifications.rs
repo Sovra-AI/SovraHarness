@@ -1,0 +1,246 @@
+//! Owns the notification inbox. Every event on its way to the window passes
+//! through here first; [`Deriver`] picks out the ones worth telling the person
+//! about, so a feature notifies by emitting the events it already emits. The inbox
+//! is saved privately, published to the window and readable by paired phones.
+
+use std::path::PathBuf;
+
+use async_channel::{Receiver, Sender};
+use sovra_core::notifications::{
+    Derived, Deriver, Inbox, NotificationCommand, NotificationEvent, Posted, alerts,
+};
+use sovra_core::{Event, Timestamp};
+use tokio::sync::watch;
+
+use crate::private_storage;
+
+const FILE: &str = "inbox.json";
+/// A full inbox of long items stays far below this.
+const MAX_FILE_BYTES: u64 = 512 * 1024;
+
+pub(crate) struct NotificationsRuntime {
+    commands: Sender<NotificationCommand>,
+    inbox: watch::Receiver<Inbox>,
+}
+
+impl NotificationsRuntime {
+    /// Starts the inbox in front of `downstream`. Returns the sender everything
+    /// else emits into. `directory` `None` keeps the inbox for this run only.
+    pub(crate) fn start(
+        directory: Option<PathBuf>,
+        downstream: Sender<Event>,
+        handle: &tokio::runtime::Handle,
+    ) -> (Self, Sender<Event>) {
+        let (tap, tapped) = async_channel::unbounded::<Event>();
+        let (commands, inbox_commands) = async_channel::bounded(64);
+        let (published, inbox) = watch::channel(Inbox::default());
+        drop(
+            handle.spawn(
+                Worker {
+                    directory,
+                    downstream,
+                    published,
+                    inbox: Inbox::default(),
+                    deriver: Deriver::default(),
+                }
+                .run(tapped, inbox_commands),
+            ),
+        );
+        (Self { commands, inbox }, tap)
+    }
+
+    pub(crate) fn send(&self, command: NotificationCommand) {
+        if self.commands.try_send(command).is_err() {
+            tracing::warn!("notification request dropped: inbox busy or stopped");
+        }
+    }
+
+    /// The current inbox, for paired phones.
+    pub(crate) fn reader(&self) -> watch::Receiver<Inbox> {
+        self.inbox.clone()
+    }
+}
+
+struct Worker {
+    directory: Option<PathBuf>,
+    downstream: Sender<Event>,
+    published: watch::Sender<Inbox>,
+    inbox: Inbox,
+    deriver: Deriver,
+}
+
+impl Worker {
+    async fn run(mut self, events: Receiver<Event>, commands: Receiver<NotificationCommand>) {
+        self.inbox = self.load().await;
+        self.inbox.prune(crate::now());
+        // The window starts with an empty list: only a saved one is news.
+        if !self.inbox.items().is_empty() {
+            self.publish(Vec::new()).await;
+        }
+        let mut commands_open = true;
+        loop {
+            tokio::select! {
+                event = events.recv() => {
+                    // Every sender is gone: the runtime is stopping.
+                    let Ok(event) = event else { break };
+                    let now = crate::now();
+                    let derived = self.deriver.observe(&event, now);
+                    // Forward first, so the window sees the change before the news of it.
+                    if self.downstream.send(event).await.is_err() {
+                        break;
+                    }
+                    if !derived.is_empty() {
+                        self.absorb(derived, now).await;
+                    }
+                }
+                command = commands.recv(), if commands_open => match command {
+                    Ok(command) => {
+                        if self.inbox.apply(&command, crate::now()) {
+                            self.save().await;
+                            self.publish(Vec::new()).await;
+                        }
+                    }
+                    Err(_) => commands_open = false,
+                },
+            }
+        }
+    }
+
+    async fn absorb(&mut self, derived: Vec<Derived>, now: Timestamp) {
+        let mut changed = false;
+        let mut fresh = Vec::new();
+        for item in derived {
+            match item {
+                Derived::Post(notification) => {
+                    if self.inbox.post(notification.clone(), now) == Posted::Fresh {
+                        changed = true;
+                        if alerts(&notification) {
+                            fresh.push(notification);
+                        }
+                    }
+                }
+                Derived::Retract(key) => changed |= self.inbox.retract(&key),
+            }
+        }
+        if changed {
+            self.save().await;
+            self.publish(fresh).await;
+        }
+    }
+
+    async fn publish(&self, alerts: Vec<sovra_core::notifications::Notification>) {
+        self.published.send_replace(self.inbox.clone());
+        let _ = self
+            .downstream
+            .send(Event::Notifications(NotificationEvent::Inbox(
+                self.inbox.clone(),
+            )))
+            .await;
+        for alert in alerts {
+            tracing::info!(key = %alert.key, "notification");
+            let _ = self
+                .downstream
+                .send(Event::Notifications(NotificationEvent::Alert(alert)))
+                .await;
+        }
+    }
+
+    async fn load(&self) -> Inbox {
+        let Some(directory) = &self.directory else {
+            return Inbox::default();
+        };
+        if !directory.join(FILE).exists() {
+            return Inbox::default();
+        }
+        match private_storage::read_private_bounded(directory, FILE, MAX_FILE_BYTES).await {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+                // A damaged list is not worth stopping for: start empty, keep going.
+                tracing::warn!(%error, "saved notifications unreadable; starting empty");
+                Inbox::default()
+            }),
+            Err(error) => {
+                tracing::warn!(%error, "saved notifications unreadable; starting empty");
+                Inbox::default()
+            }
+        }
+    }
+
+    async fn save(&self) {
+        let Some(directory) = &self.directory else {
+            return;
+        };
+        if let Err(error) = private_storage::private_directory(directory) {
+            tracing::warn!(%error, "notifications folder unavailable");
+            return;
+        }
+        if let Err(error) = private_storage::write_private(directory, FILE, &self.inbox).await {
+            tracing::warn!(%error, "could not save notifications");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sovra_core::updates::{UpdateEvent, UpdateState, UpdateStatus};
+
+    fn ready(version: &str) -> Event {
+        Event::Updates(UpdateEvent::State(UpdateState {
+            current: "0.10.0".into(),
+            status: UpdateStatus::Ready {
+                version: version.into(),
+            },
+            last_checked: None,
+        }))
+    }
+
+    async fn next_inbox(events: &Receiver<Event>) -> Inbox {
+        loop {
+            let event = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
+                .await
+                .expect("an event arrives")
+                .expect("the stream is open");
+            if let Event::Notifications(NotificationEvent::Inbox(inbox)) = event {
+                return inbox;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_update_is_kept_saved_alerted_once_and_read_back_after_a_restart() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let folder = directory.path().join("notifications");
+        let (downstream, ui) = async_channel::unbounded();
+        let handle = tokio::runtime::Handle::current();
+        let (runtime, tap) = NotificationsRuntime::start(Some(folder.clone()), downstream, &handle);
+        // An empty saved list is not announced: the window starts empty anyway.
+
+        tap.send(ready("0.11.0")).await.expect("tap open");
+        // The original event passes through unchanged, then the inbox, then one alert.
+        assert_eq!(ui.recv().await.expect("event"), ready("0.11.0"));
+        let inbox = next_inbox(&ui).await;
+        assert_eq!(inbox.unread(), 1);
+        assert!(matches!(
+            ui.recv().await.expect("alert"),
+            Event::Notifications(NotificationEvent::Alert(_))
+        ));
+        // The same news again: forwarded, but no new inbox and no second alert.
+        tap.send(ready("0.11.0")).await.expect("tap open");
+        tap.send(Event::Pong).await.expect("tap open");
+        assert_eq!(ui.recv().await.expect("event"), ready("0.11.0"));
+        assert_eq!(ui.recv().await.expect("event"), Event::Pong);
+        assert_eq!(runtime.reader().borrow().unread(), 1);
+
+        runtime.send(NotificationCommand::MarkAllRead);
+        assert_eq!(next_inbox(&ui).await.unread(), 0);
+        drop(tap);
+        drop(runtime);
+        while ui.recv().await.is_ok() {}
+
+        let (downstream, ui) = async_channel::unbounded();
+        let (_runtime, _tap) = NotificationsRuntime::start(Some(folder), downstream, &handle);
+        let reloaded = next_inbox(&ui).await;
+        assert_eq!(reloaded.items().len(), 1);
+        assert_eq!(reloaded.unread(), 0);
+    }
+}

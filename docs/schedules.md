@@ -13,7 +13,9 @@ service. Prompt runs use the configured chat model and may incur provider costs.
 The form stays open while saving. If saving fails, your entries remain available
 to retry. **Hide form** keeps the unfinished task for this session; **Continue
 task** reopens it. After a confirmed save, the next new task starts with empty
-fields. A blank timing field means every day at 9:00.
+fields. A blank timing field means every day at 9:00. The name can be at most
+120 characters and the instruction 4,000. You can keep 100 tasks. A blank name
+or instruction is refused, and nothing is saved.
 
 Examples of supported cadence text are `in 1 minute`, `just once`,
 `every weekday at 9`, `Fridays at 4pm`, `every evening at 7`, `every day at noon`,
@@ -57,10 +59,19 @@ finished, or as **Didn't finish** with the reason, when they end.
 Skills that need you there (a file you attach, a Send button, an approval card)
 cannot finish unattended: the run is recorded as **Didn't finish** with the reason.
 
-The page shows active and paused tasks, recent results and a timeline. Use
-**Run in chat** (or **Send now** for a timed message), **Pause**, **Resume**, or **Delete** on a task. Pause prevents future
-scheduled starts; it does not cancel work already running. One-shot tasks pause
-after firing. Resuming one schedules its delay again.
+The page shows active and paused tasks, how many are on, how many ran today,
+and how many finished in the last 30 days, plus recent results and a timeline
+for 24 hours, 7 days or 30 days. A prompt task has **Run in chat**, **Pause**
+or **Resume**, and **Delete**. **Run in chat** asks the AI in the open chat and
+does not send a message. On a one-time prompt it also pauses the task, so the
+saved time does not run as well unless you resume it. A timed message or a
+search note has no **Run in chat**. **Delete** asks you to click again. When
+you are in a group, a prompt task can use **Share with my group**; a task that
+sends is not shared. Pause stops later starts and a waiting retry. It does not
+stop work already going out. One-shot tasks pause after they fire. One that
+already succeeded cannot be turned back on; make a new task. A delay you paused
+before it was due keeps that time when you resume it. A dated one-off resumed
+after its time runs soon.
 
 If saving a change fails, the previously saved task stays in effect. A new task
 does not become active, and a requested run does not start, until the scheduler
@@ -72,18 +83,22 @@ unavailable; other controls remain available during that wait.
 Due tasks run once when the scheduler next wakes. Repeating tasks calculate their
 next time from that wake, rather than replaying every interval missed while the
 app was closed. If the same task is still running, the overlapping occurrence is
-recorded as **Skipped**. On restart, a run that was still going is marked failed
+recorded as **Skipped**. A fixed set of messages is not skipped: the next one
+waits its turn. On restart, a chat run that was still going is **Didn't finish**
 ("Sovra was closed before this finished"); a timed message waiting to be tried
 again keeps waiting (see below). A chat-prompt run with no end after two hours
-is also marked failed, so a lost signal cannot block the task for good. Timed
+is also **Didn't finish** ("It took more than two hours, so Sovra stopped waiting
+for it."), so a lost signal cannot block the task for good. Timed
 messages and search notes are never closed this way, because a second fire could
 send the same message twice; they report their own end. A run that could
 not start because no AI is connected, that you stopped, or whose search failed is
 recorded as **Didn't finish** with its reason, never as a success. A scheduled
 web search runs beside the scheduler, so a slow search does not delay other tasks.
+A search that has not answered after two minutes is tried again.
 
 Runs more than a week ahead show their date.
-The run history retains at most 200 entries across the schedule book.
+The run history keeps at most 200 finished runs. A run that is still open is
+never dropped to make room.
 
 ### Time zones
 
@@ -134,11 +149,12 @@ Sovra's bundled zone rules are used, so every platform agrees.
 
 The chat helper can create a confirmed WhatsApp or Telegram text with the app,
 recipient, exact wording and time. Creating this job authorizes the later send;
-there is no second **Send** review when it fires. Use a concrete recipient, such
-as an international number, exact chat/group ID, or the name of one saved person.
+there is no second **Send** review when it fires. It can go to your own chat,
+or to one saved person by name. A phone number, chat id or group id is refused
+for these exact words, because nobody reviews the message before it leaves.
 A name that matches one saved person is stored as that person. If several people
 match, their names are shown and the job is not saved. A saved person with no
-WhatsApp number is not given a made-up number. The channel must be connected when the job runs.
+address on that app is not given a made-up one. The channel must be connected when the job runs.
 See [Messaging](communications.md) for recipient and delivery limitations.
 
 For different wording each time, ask the chat helper for messages that take turns,
@@ -154,12 +170,11 @@ A confirmed web search can be saved the same way for one WhatsApp group, or for
 one saved person. The words to search for are stored. Nothing is sent when the
 job is saved. A group gets one short note when the job fires. A saved person
 gets one new finding each time, and only that finding: a lookup that finds
-nothing, or only a finding this job already sent, sends nothing and does not
-make a finding up. "Every 10 minutes for 1 hour" to Dad is still one job. It
+nothing, or only a finding this job already sent, sends nothing, does not
+make a finding up, and the run is **Didn't finish** ("Nothing new to send."). "Every 10 minutes for 1 hour" to Dad is still one job. It
 sends at the start and every 10 minutes through 50 minutes, then stops. A unique
 group name is stored as that group's id. A unique saved name is stored as that
-person. If the name matches more than one person or group, or none, the job is
-words and is not scheduled. `every morning at 6:15 am` and `every morning at 615 am`
+person. If the name matches more than one person or group, or none, nothing is saved. `every morning at 6:15 am` and `every morning at 615 am`
 both mean every day at 06:15 in the computer's time zone. In Dubai (UTC+4)
 (Dubai / UAE), 06:15 local is 02:15 UTC. The app must be running and WhatsApp
 connected when the job fires. A disconnected WhatsApp sends nothing until it
@@ -215,11 +230,12 @@ same message is sent again under the same message id, which WhatsApp treats as o
 message, so it cannot arrive twice. After three unanswered repeats the run ends as
 failed.
 
-The message card under the chat goes from **Accepted** to **Delivered to their
-device** when the other person's phone reports it has the message. A message that
-stays **Accepted** reached WhatsApp and has not reached their phone yet, for
-example because the phone is off. Telegram answers in the same call that sends,
-and reports no delivery.
+The message card under the chat says "Accepted by the messaging service.
+Delivery and reading are not confirmed." until the other person's phone reports
+it, and then "Delivered to their device." A card that stays accepted reached
+WhatsApp and has not reached their phone yet, for example because the phone is
+off. Telegram answers in the same call that sends, and that card does not later
+change to delivered.
 
 ## Storage and implementation
 

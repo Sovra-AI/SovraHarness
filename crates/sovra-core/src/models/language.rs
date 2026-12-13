@@ -1045,7 +1045,7 @@ fn arabic(key: ChromeKey) -> &'static str {
         ChromeKey::LoginWelcomeTitle => "مرحباً بعودتك",
         ChromeKey::LoginWelcomeSubtitle => "سجّل الدخول للمتابعة إلى Sovra.",
         ChromeKey::LoginCreateTitle => "أنشئ حسابك",
-        ChromeKey::LoginCreateSubtitle => "كل شيء يبقى على هذا الحاسوب — لا حاجة لحساب سحابي.",
+        ChromeKey::LoginCreateSubtitle => "يُحفظ ملفك الشخصي على هذا الحاسوب. لا حاجة إلى خادم.",
         ChromeKey::LoginEmail => "البريد الإلكتروني",
         ChromeKey::LoginPassword => "كلمة المرور",
         ChromeKey::LoginSignIn => "تسجيل الدخول إلى Sovra",
@@ -1059,7 +1059,7 @@ fn arabic(key: ChromeKey) -> &'static str {
             "أول زيارة؟ أدخل اسمك لإنشاء حسابك. البريد وكلمة المرور اختياريان."
         }
         ChromeKey::LoginHintCreate => {
-            "اسمك يكفي للبدء. أضف بريداً وكلمة مرور فقط إذا أردت تسجيل الدخول بهما لاحقاً. تبقى كلمة المرور على هذا الحاسوب."
+            "اسمك يكفي للبدء. البريد وكلمة المرور اختياريان ويعملان على هذا الحاسوب فقط. لا تتوفر إعادة تعيين كلمة المرور عبر البريد."
         }
         ChromeKey::LoginGoogleWaiting => "أكمل تسجيل الدخول عبر Google في المتصفح.",
         ChromeKey::LoginGoogleWaitingHint => "وافق هناك ثم عد — تتحدّث هذه الشاشة من تلقاء نفسها.",
@@ -1159,7 +1159,7 @@ fn english(key: ChromeKey) -> &'static str {
         ChromeKey::LoginWelcomeSubtitle => "Sign in to continue to Sovra.",
         ChromeKey::LoginCreateTitle => "Create your account",
         ChromeKey::LoginCreateSubtitle => {
-            "Everything stays on this computer — no cloud account needed."
+            "Your profile is saved on this computer. No server is required."
         }
         ChromeKey::LoginEmail => "Email address",
         ChromeKey::LoginPassword => "Password",
@@ -1174,7 +1174,7 @@ fn english(key: ChromeKey) -> &'static str {
             "First time here? Enter your name to create your account. Email and a password are optional."
         }
         ChromeKey::LoginHintCreate => {
-            "Your name is enough to start. Add an email and password only if you want to sign in that way later. A password stays on this computer."
+            "Your name is enough to start. Email and password are optional and work only on this computer. There is no password reset by email."
         }
         ChromeKey::LoginGoogleWaiting => "Finish signing in with Google in your browser.",
         ChromeKey::LoginGoogleWaitingHint => {

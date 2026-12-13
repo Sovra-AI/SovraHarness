@@ -44,7 +44,7 @@ impl Skill {
             "schedules" => "One-time and repeating tasks that run on their own",
             "agents" => "Use a cheap AI for easy questions and a strong one for hard ones",
             "development" => "Test Sovra while developing",
-            "settings" => "Appearance, text size & settings",
+            "settings" => "Appearance, server sign-in & settings",
             "team" => "Chat with one helper or a chosen group",
             "artifacts" => "Open your saved work library",
             "decisions" => "Keep a company decision and its reasons",
@@ -186,12 +186,20 @@ impl Skill {
                 "Let me use Sovra from my phone.".to_owned(),
                 "/remote-control ".to_owned(),
             ),
+            "notifications" => (
+                "Show me what's new, like a finished task or a new version of Sovra.".to_owned(),
+                "/notifications ".to_owned(),
+            ),
+            "update" => (
+                "Is there a newer version of Sovra? Get it for me.".to_owned(),
+                "/update ".to_owned(),
+            ),
             "development" => (
                 "Open Settings to let a coding assistant test Sovra while you improve it.".to_owned(),
                 "/development ".to_owned(),
             ),
             "settings" => (
-                "Opens Settings for light/dark mode, text size, and personal instructions."
+                "Opens Settings for appearance, text size, personal instructions, and optional Alpha server sign-in for an enterprise stats plugin."
                     .to_owned(),
                 "/settings ".to_owned(),
             ),
@@ -620,6 +628,20 @@ pub fn builtin_skills() -> Vec<Skill> {
             &["my-ais", "thinking", "think"],
         ),
         action(
+            "notifications",
+            "See what's new",
+            "Open the bell at the top right: new versions of Sovra and scheduled tasks that need you, all in one short list.",
+            SkillAction::Notifications,
+            &["bell", "inbox", "alerts"],
+        ),
+        action(
+            "update",
+            "Update Sovra",
+            "See which version you have and get the newest one. Sovra downloads new versions by itself; one click restarts it into the new one, and your chats stay as they are.",
+            SkillAction::Updates,
+            &["updates", "upgrade", "new-version", "check-for-updates"],
+        ),
+        action(
             "remote-control",
             "Use Sovra from your phone",
             "Pair your phone once; from then on this computer stays reachable from it, at home or away, even after a restart, until you press Stop.",
@@ -636,9 +658,9 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "settings",
             "Settings",
-            "Open preferences and appearance settings.",
+            "Open preferences, appearance, and optional Alpha server sign-in.",
             SkillAction::Settings,
-            &[],
+            &["server-login"],
         ),
         action(
             "team",
