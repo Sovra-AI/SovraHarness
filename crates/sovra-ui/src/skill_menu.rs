@@ -1175,6 +1175,55 @@ for two";
     }
 
     #[gpui_kit::test]
+    fn advanced_signin_skill_buttons_and_shortcuts_open_the_same_form(cx: &mut TestAppContext) {
+        for entry in ["/sign-in", "/advanced-sign-in", "example", "card"] {
+            let (client, commands, _events) = Client::loopback();
+            cx.update(|cx| crate::init(client, cx));
+            let (shell, window) = open(cx, size(px(1280.), px(820.)));
+            cx.update_window(window.into(), |_, window, cx| {
+                if entry.starts_with('/') {
+                    draft(&shell, entry, window, cx);
+                } else {
+                    shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
+                    window.render_frame(cx);
+                    let title = shell
+                        .read(cx)
+                        .skills
+                        .find("sign-in")
+                        .expect("sign-in is discoverable")
+                        .friendly_card_copy()
+                        .friendly_title;
+                    let index = card_with_title(window, &title);
+                    let button = if entry == "example" {
+                        "skill-try-example"
+                    } else {
+                        "skill-use"
+                    };
+                    click_visible(window, (button, index), cx);
+                    window.render_frame(cx);
+                    assert_eq!(shell.read(cx).state.active_tab, NavTab::Chat);
+                }
+                shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+                window.render_frame(cx);
+                assert!(window.find("advanced-sign-in-screen").visible());
+                assert!(window.try_find("advanced-email").is_some());
+                window.remove_window();
+            })
+            .unwrap();
+            assert!(
+                !std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                    command,
+                    Command::Auth(
+                        sovra_core::AuthCommand::StartAdvancedSignIn(_)
+                            | sovra_core::AuthCommand::StartProjectSignIn { .. }
+                    )
+                )),
+                "opening the form must not start sign-in"
+            );
+        }
+    }
+
+    #[gpui_kit::test]
     fn skills_library_filters_categories_shows_examples_and_auto_slugs_custom_skills(
         cx: &mut TestAppContext,
     ) {
