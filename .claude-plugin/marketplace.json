@@ -8,6 +8,11 @@
       "name": "sovra-harness",
       "source": "./",
       "description": "Helpers for working on Sovra itself: add a feature, change a screen, fix a bug, finish a change so every check passes, and make your own Sovra plugin."
+    },
+    {
+      "name": "session-goals",
+      "source": "./plugins/session-goals",
+      "description": "See a coding session's main goals, current status, and what is left to do."
     }
   ]
 }

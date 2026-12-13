@@ -232,6 +232,7 @@ flowchart TB
 The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
 
 - [Native development](docs/development.md) and [Architecture](docs/architecture.md)
+- [Session Goals](plugins/session-goals/README.md): progress recaps for Claude, Codex, and Grok/Agent.
 - [Contributing](CONTRIBUTING.md) and the [engineering rules](AGENTS.md)
 - [Product philosophy](AGENTS.md#product-philosophy-effortless-for-people-with-no-technical-knowledge):
   ease of use for people with no technical knowledge guides every feature and interaction.

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Session Goals"
+  short_description: "See session goals, progress, and what is left"
+  default_prompt: "Use $session-goals to summarize this session's main goals, their status, and what is left to do."

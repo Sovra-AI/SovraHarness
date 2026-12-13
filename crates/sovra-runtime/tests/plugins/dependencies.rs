@@ -50,7 +50,12 @@ async fn dependencies_install_together_run_only_after_review_and_keep_shared_dat
     let mut routes = BTreeMap::new();
     fixture(&mut routes, FIRST);
     let requests = Arc::new(Mutex::new(Vec::new()));
-    serve_github(listener, Arc::new(Mutex::new(routes)), requests.clone());
+    serve_github(
+        listener,
+        Arc::new(Mutex::new(routes)),
+        requests.clone(),
+        Arc::default(),
+    );
     let store = Arc::new(Store::default());
     let client = sovra_runtime::start_with_services(
         "dependency-test",
@@ -191,7 +196,12 @@ async fn an_unrelated_damaged_package_does_not_block_dependency_install_or_appro
     let root = format!("http://{}", listener.local_addr().unwrap());
     let mut routes = BTreeMap::new();
     fixture(&mut routes, FIRST);
-    serve_github(listener, Arc::new(Mutex::new(routes)), Arc::default());
+    serve_github(
+        listener,
+        Arc::new(Mutex::new(routes)),
+        Arc::default(),
+        Arc::default(),
+    );
     let store = Arc::new(Store::default());
     let damaged =
         PluginEntry::for_package("https://example.com/package.json".into(), PACKAGE).unwrap();
@@ -278,7 +288,12 @@ async fn a_missing_pinned_dependency_leaves_the_installed_library_untouched() {
     let root = format!("http://{}", listener.local_addr().unwrap());
     let mut routes = BTreeMap::new();
     fixture(&mut routes, THIRD);
-    serve_github(listener, Arc::new(Mutex::new(routes)), Arc::default());
+    serve_github(
+        listener,
+        Arc::new(Mutex::new(routes)),
+        Arc::default(),
+        Arc::default(),
+    );
     let store = Arc::new(Store::default());
     let client = github_client(store.clone(), &root);
     until(&client, |event| matches!(event, PluginEvent::Loaded(_))).await;
@@ -341,7 +356,7 @@ async fn update_stages_a_provider_upgrade_then_applies_without_network_and_requi
     let mut initial = BTreeMap::new();
     fixture(&mut initial, FIRST);
     let routes = Arc::new(Mutex::new(initial));
-    serve_github(listener, routes.clone(), Arc::default());
+    serve_github(listener, routes.clone(), Arc::default(), Arc::default());
     let store = Arc::new(Store::default());
     let client = github_client(store.clone(), &root);
     until(&client, |event| matches!(event, PluginEvent::Loaded(_))).await;

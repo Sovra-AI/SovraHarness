@@ -337,6 +337,71 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn sending_requires_the_current_preview_and_signed_in_destination() {
+        let address = ServerAddress::parse("https://example.invalid").expect("valid root");
+        let stats = ServerStats {
+            counters: [("tasks_completed".into(), 2)].into(),
+        };
+        let identity = sovra_core::server::ServerIdentity {
+            display_name: "Sam".into(),
+        };
+        let (events, output) = async_channel::unbounded();
+        let (inbox, _receiver) = async_channel::unbounded();
+        let mut actor = Actor {
+            handle: tokio::runtime::Handle::current(),
+            repository: None,
+            events,
+            inbox,
+            session: Some(ServerSession {
+                address: address.clone(),
+                identity: identity.clone(),
+                access_key: ModelSecret("test-key-not-sent".into()),
+            }),
+            state: ServerState {
+                address: Some(address.clone()),
+                identity: Some(identity),
+                stats: stats.clone(),
+                ..ServerState::default()
+            },
+            generation: 0,
+            pending: None,
+            preview: None,
+        };
+
+        for (destination, approved_stats, expected_message) in [
+            (
+                ServerAddress::parse("https://another.example.invalid").expect("valid root"),
+                stats.clone(),
+                "Sign in to this server before sharing stats.",
+            ),
+            (
+                address,
+                ServerStats {
+                    counters: [("tasks_completed".into(), 1)].into(),
+                },
+                "The stats preview changed. Review the current counters before sending.",
+            ),
+        ] {
+            actor
+                .command(ServerCommand::SendStats {
+                    address: destination,
+                    stats: approved_stats,
+                })
+                .await;
+            assert!(
+                actor.pending.is_none(),
+                "rejected consent must not start IO"
+            );
+            assert!(!actor.state.busy);
+            assert_eq!(actor.state.stats, stats);
+            let Event::Auth(AuthEvent::Server(state)) = output.try_recv().expect("feedback") else {
+                panic!("expected server feedback");
+            };
+            assert_eq!(state.message.as_deref(), Some(expected_message));
+        }
+    }
+
+    #[tokio::test]
     async fn signout_discards_a_late_success_without_contacting_a_server() {
         let (output, events) = async_channel::unbounded();
         let mut runtime = ServerRuntime::start(None, output, &tokio::runtime::Handle::current());

@@ -5,7 +5,10 @@
 # Layout (the workspace test job runs on Apple Silicon, which materially reduces
 # the compile time compared with the Intel runner):
 #   lint      Ubuntu — fmt, layering, styles, docs, plugin.wasm, release files, deny, shear, clippy
-#   test      macOS  — nextest, including headless GPUI UI tests
+#   test      macOS  — nextest, including headless GPUI UI tests. Runs in the merge
+#             queue (one run per batch of up to 5 pull requests), on unvalidated
+#             pushes to main and on manual runs; a pull request runs it only with
+#             the `full-ci` label
 #   nearby    Ubuntu — same-room code tests (macOS 15 runners block local multicast)
 #   compile   Windows — cargo check so the shipped OS still builds
 #   workflows Ubuntu — actionlint and zizmor over .github
@@ -20,6 +23,10 @@ name: CI
 on:
   push:
     branches: [main]
+  # Default types only. A `labeled` trigger starts a second run for the same commit
+  # (`cargo xtask pr` labels on creation); cancelling the first leaves a failed
+  # required `CI` result on that commit that blocks the merge. A label takes effect
+  # from the next push.
   pull_request:
   merge_group:
   workflow_dispatch:
@@ -48,6 +55,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.workflow == 'CI' && github.event_name == 'workflow_dispatch') }}
 
 permissions:
+  checks: read
   contents: read
 
 env:
@@ -61,6 +69,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
+      queue_test_passed: ${{ steps.queue_test.outputs.passed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request'
@@ -81,6 +90,30 @@ jobs:
           else
             echo "rust=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Reuse a successful test for this exact main commit
+        id: queue_test
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          if ! checks="$(curl --retry 3 --retry-delay 2 --fail --silent --show-error \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?per_page=100")"; then
+            echo "::warning::Could not read check runs for $SHA; the full test suite will run."
+            echo "passed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! passed="$(jq -r '[.check_runs[] | select(.name == "Test" and .conclusion == "success")] | length > 0' <<< "$checks")"; then
+            echo "::warning::Could not parse check runs for $SHA; the full test suite will run."
+            echo "passed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "A successful Test check exists for $SHA: $passed"
+          echo "passed=$passed" >> "$GITHUB_OUTPUT"
 
   lint:
     name: Lint
@@ -115,7 +148,13 @@ jobs:
   test:
     name: Test
     needs: [changes]
-    if: needs.changes.outputs.rust == 'true'
+    # The full suite runs in the merge queue. A main push reuses a successful
+    # Test check for the exact same SHA; releases and other untested pushes still
+    # run it. Pull requests can request an early run with `full-ci`.
+    if: >-
+      needs.changes.outputs.rust == 'true' &&
+      !(github.event_name == 'push' && needs.changes.outputs.queue_test_passed == 'true') &&
+      (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     runs-on: macos-15
     # A cold build of the test executables alone takes over 45 minutes. A test
     # that hangs is stopped by the profile's slow-timeout, not by this limit.
@@ -250,12 +289,16 @@ jobs:
         # Same rule as `cargo xtask pr`: a changelog.d/<topic>.md entry file
         # (preferred, it never conflicts) or an edit to CHANGELOG.md.
         run: |
-          if git diff --name-only --diff-filter=AM "$BASE" "$HEAD" \
-              | grep -v '^changelog\.d/README\.md$' \
+          changed_files="$(git diff --name-only "$BASE" "$HEAD")"
+          if [[ -n "$changed_files" ]] && ! grep -qv '^\.github/workflows/ci\.yml$' <<< "$changed_files"; then
+            echo "The CI workflow alone changed; no product changelog entry is needed."
+            exit 0
+          fi
+          if grep -v '^changelog\.d/README\.md$' <<< "$changed_files" \
               | grep -Eqx 'CHANGELOG\.md|changelog\.d/[^/]+\.md'; then
             exit 0
           fi
-          echo "::error title=Changelog::Add changelog.d/<topic>.md holding '- **What changed.** Why it matters.' (changelog.d/README.md). Add the skip-changelog label for a docs-only or CI-only change that has nothing to record."
+          echo "::error title=Changelog::Add changelog.d/<topic>.md holding '- **What changed.** Why it matters.' (changelog.d/README.md), or add the skip-changelog label for a docs-only or other CI-only change that has nothing to record."
           exit 1
 
   CI:
@@ -273,6 +316,10 @@ jobs:
         env:
           LINT: ${{ needs.lint.result }}
           RUST: ${{ needs.changes.outputs.rust }}
+          # A pull request without `full-ci` leaves the suite to the merge queue.
+          SUITE_DEFERRED: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          # Main may reuse the successful exact-SHA Test result from merge_group.
+          QUEUE_TEST_PASSED: ${{ needs.changes.outputs.queue_test_passed }}
           TEST: ${{ needs.test.result }}
           NEARBY: ${{ needs.nearby.result }}
           COMPILE: ${{ needs.compile.result }}
@@ -282,6 +329,7 @@ jobs:
           echo "lint=$LINT"
           echo "rust=$RUST"
           echo "test=$TEST"
+          echo "queue_test_passed=$QUEUE_TEST_PASSED"
           echo "nearby=$NEARBY"
           echo "compile=$COMPILE"
           echo "workflows=$WORKFLOWS"
@@ -292,7 +340,11 @@ jobs:
             *) exit 1 ;;
           esac
           if [ "$RUST" = true ]; then
-            test "$TEST" = success
+            if [ "$SUITE_DEFERRED" = true ] || [ "$QUEUE_TEST_PASSED" = true ]; then
+              test "$TEST" = skipped
+            else
+              test "$TEST" = success
+            fi
             test "$NEARBY" = success
             test "$COMPILE" = success
           else

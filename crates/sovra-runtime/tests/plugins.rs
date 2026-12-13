@@ -599,11 +599,19 @@ fn github_commit_in(
     );
 }
 
-/// Answers GitHub API and raw-file requests from `routes`, recording each path.
+/// A public read must not send a GitHub token, in a header or in the URL.
+fn carries_github_credential(request: &str) -> bool {
+    let lower = request.to_ascii_lowercase();
+    lower.contains("authorization:") || lower.contains("token=") || lower.contains("access_token=")
+}
+
+/// Answers GitHub API and raw-file requests from `routes`, recording each path
+/// and the raw request so a signed public read fails the test.
 fn serve_github(
     listener: tokio::net::TcpListener,
     served: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
     requested: Arc<Mutex<Vec<String>>>,
+    raw_requests: Arc<Mutex<Vec<String>>>,
 ) {
     tokio::runtime::Handle::current().spawn(async move {
         loop {
@@ -616,6 +624,10 @@ fn serve_github(
                 .nth(1)
                 .expect("test fixture")
                 .to_owned();
+            raw_requests
+                .lock()
+                .expect("test fixture")
+                .push(request.into_owned());
             requested.lock().expect("test fixture").push(path.clone());
             let body = served.lock().expect("test fixture").get(&path).cloned();
             let head = match &body {
@@ -649,7 +661,13 @@ async fn github_repository_adds_switched_off_then_updates_only_after_review() {
     let routes = Arc::new(Mutex::new(initial));
     let root = format!("http://{}", listener.local_addr().unwrap());
     let requests = Arc::new(Mutex::new(Vec::<String>::new()));
-    serve_github(listener, routes.clone(), requests.clone());
+    let raw_requests = Arc::new(Mutex::new(Vec::<String>::new()));
+    serve_github(
+        listener,
+        routes.clone(),
+        requests.clone(),
+        raw_requests.clone(),
+    );
     let store = Arc::new(Store::default());
     let client = github_client(store.clone(), &root);
     until(&client, |event| matches!(event, PluginEvent::Loaded(_))).await;
@@ -706,6 +724,19 @@ async fn github_repository_adds_switched_off_then_updates_only_after_review() {
     assert!(!saved.enabled);
     assert_eq!(saved.catalog_url, "https://github.com/owner/skills");
     assert_eq!(saved.github.as_ref().unwrap().commit, FIRST);
+    assert!(
+        raw_requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|request| !carries_github_credential(request)),
+        "a public repository is read without a GitHub token"
+    );
+    let saved_text = serde_json::to_string(&saved).expect("saved plugin");
+    assert!(
+        !carries_github_credential(&saved_text),
+        "the saved plugin does not keep a credential"
+    );
 
     requests.lock().unwrap().clear();
     send(PluginCommand::AddFromGitHub {
@@ -789,7 +820,15 @@ async fn github_repository_adds_switched_off_then_updates_only_after_review() {
     });
     let missing = until(&client, |event| matches!(event, PluginEvent::Error(_))).await;
     assert!(
-        matches!(missing.last(), Some(Event::Plugins(PluginEvent::Error(text))) if text.contains("couldn't find"))
+        matches!(missing.last(), Some(Event::Plugins(PluginEvent::Error(text))) if text.contains("couldn't find") && !carries_github_credential(text))
+    );
+    assert!(
+        raw_requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|request| !carries_github_credential(request)),
+        "a missing or private repository is not read with a token either"
     );
     assert_eq!(store.load().unwrap().installed.len(), 1);
     assert_eq!(
@@ -927,7 +966,7 @@ async fn a_code_plugin_is_added_off_runs_when_on_and_asks_again_for_new_addresse
     )]);
     code_commit(&mut initial, FIRST, &[]);
     let routes = Arc::new(Mutex::new(initial));
-    serve_github(listener, routes.clone(), Arc::default());
+    serve_github(listener, routes.clone(), Arc::default(), Arc::default());
     let store = Arc::new(Store::default());
     let engine = Arc::new(CountingEngine::default());
     let client = sovra_runtime::start_with_services(
@@ -1077,7 +1116,12 @@ async fn official_plugin_installs_switched_on_in_one_step() {
     );
     let root = format!("http://{}", listener.local_addr().unwrap());
     let requests = Arc::new(Mutex::new(Vec::<String>::new()));
-    serve_github(listener, Arc::new(Mutex::new(initial)), requests.clone());
+    serve_github(
+        listener,
+        Arc::new(Mutex::new(initial)),
+        requests.clone(),
+        Arc::default(),
+    );
     let store = Arc::new(Store::default());
     let client = github_client(store.clone(), &root);
     until(&client, |event| matches!(event, PluginEvent::Loaded(_))).await;
