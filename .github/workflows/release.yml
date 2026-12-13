@@ -306,16 +306,21 @@ jobs:
             fi
           done
           cargo build --release --locked --package sovra-app
-          mkdir -p target/pack
-          cp "target/release/$EXE" target/pack/
+          # Cargo caches target/. Installer input must contain only this build.
+          mkdir release-staging
+          mkdir release-staging/input release-staging/dist
+          cp "target/release/$EXE" release-staging/input/
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
       - name: Build the pinned public authentication plugin into the installer
+        shell: bash
         run: |
           python -m pip install uv==0.9.17
-          python scripts/build-auth-plugin.py target/pack
+          python scripts/build-auth-plugin.py release-staging/companion
+          # The macOS build marker belongs outside the signed desktop bundle.
+          mv release-staging/companion/sovra-auth* release-staging/input/
 
       - name: Smoke-test the release executable without opening user data
         shell: python
@@ -376,8 +381,8 @@ jobs:
           MAC_SIGN_NAME: ${{ secrets.MAC_SIGN_NAME }}
         run: |
           version="$VERSION"
-          ARGS=(pack --packId "$PACK_ID" --packVersion "$version" --packDir target/pack
-                --mainExe "$EXE" --channel "$CHANNEL" --outputDir target/dist)
+          ARGS=(pack --packId "$PACK_ID" --packVersion "$version" --packDir release-staging/input
+                --mainExe "$EXE" --channel "$CHANNEL" --outputDir release-staging/dist)
           if [[ "$RUNNER_OS" == "macOS" ]]; then
             python3 scripts/macos-plist.py "$version" target/Sovra-Info.plist
             ARGS+=(--plist target/Sovra-Info.plist --signEntitlements packaging/macos/sovra.entitlements)
@@ -399,14 +404,14 @@ jobs:
 
       - name: Check the packaged desktop and sign-in companion
         if: runner.os != 'Windows'
-        run: python .github/scripts/check_installed_signin.py target/dist
+        run: python .github/scripts/check_installed_signin.py release-staging/dist
 
       - name: Verify the packaged Windows prerequisites
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          python3 .github/scripts/check_windows_runtime.py target/dist vcredist145-x64
-          python3 .github/scripts/check_windows_runtime.py target/dist webview2
+          python3 .github/scripts/check_windows_runtime.py release-staging/dist vcredist145-x64
+          python3 .github/scripts/check_windows_runtime.py release-staging/dist webview2
 
       - name: Remove temporary keychain
         if: always() && runner.os == 'macOS'
@@ -415,7 +420,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-${{ matrix.channel }}
-          path: target/dist
+          path: release-staging/dist
 
   windows_install:
     name: Verify Windows installation

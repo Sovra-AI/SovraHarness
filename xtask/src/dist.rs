@@ -222,7 +222,7 @@ mod tests {
         assert_eq!(before_signing.matches("--framework").count(), 1);
         for prerequisite in ["webview2", "vcredist145-x64"] {
             assert!(workflow.contains(&format!(
-                "python3 .github/scripts/check_windows_runtime.py target/dist {prerequisite}"
+                "python3 .github/scripts/check_windows_runtime.py release-staging/dist {prerequisite}"
             )));
         }
     }

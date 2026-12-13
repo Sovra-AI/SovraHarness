@@ -15,3 +15,4 @@
   Returning to the form immediately no longer interrupts that cleanup.
   The form explains when the saved account is gone and a fresh sign-in is needed.
 - Windows installer verification uses the default installation path on a fresh runner.
+- Installer builds stage the current desktop and companion outside the Cargo cache.
