@@ -1861,10 +1861,18 @@ fn plugins_page_reads_as_the_same_catalogue_as_skills(cx: &mut TestAppContext) {
                         "{about}"
                     );
                     let action: gpui_kit::ElementId = if plugin.boards.is_empty() {
+                        let label = if plugin
+                            .connection
+                            .is_some_and(|connection| connection.host.is_some())
+                        {
+                            "Start on this computer"
+                        } else {
+                            "Install"
+                        };
                         assert!(
                             accessible(window, ("plugin-official-install", index))
-                                .contains("Install"),
-                            "a plugin that is not here has Install"
+                                .contains(label),
+                            "a new plugin offers its initial action: {label}"
                         );
                         ("plugin-official-install", index).into()
                     } else {
