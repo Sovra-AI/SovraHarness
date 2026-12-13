@@ -763,6 +763,11 @@ fn the_sealed_box_is_explained_up_front_with_its_guide_one_click_away(cx: &mut T
                     note.top() >= search.top(),
                     "the promise sits in the page's welcome band, under the search"
                 );
+                let text = window.find("plugins-safety-text").bounds();
+                assert!(
+                    text.size.width * 2. >= note.size.width,
+                    "the sentence keeps most of the note's width instead of a sliver beside the button"
+                );
                 reveal(window, "plugin-safety-guide", cx);
                 window.click("plugin-safety-guide", cx);
                 window.remove_window();
