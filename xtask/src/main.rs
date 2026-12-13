@@ -9,6 +9,7 @@
     reason = "a CLI reports to the terminal"
 )]
 
+mod auth_plugin;
 mod clean_cache;
 mod deps;
 mod dev;

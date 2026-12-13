@@ -162,6 +162,8 @@ pub struct Shell {
     schedule_reset_on_open: bool,
     schedule_scroll: gpui_kit::ScrollHandle,
     schedule_timeline_range: TimelineRange,
+    advanced_signin: Entity<crate::advanced_signin::AdvancedSignIn>,
+    advanced_signin_open: bool,
     login_name_input: Entity<InputState>,
     login_create_account: bool,
     login_email_input: Entity<InputState>,
@@ -321,6 +323,7 @@ impl Shell {
         let schedule_prompt_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Give me a short briefing of what's on today")
         });
+        let advanced_signin = cx.new(|cx| crate::advanced_signin::AdvancedSignIn::new(window, cx));
         let login_name_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(login_name_placeholder));
         let login_email_input =
@@ -981,6 +984,13 @@ impl Shell {
                                 view.server_settings.update(cx, |view, cx| view.observed(state, cx));
                             });
                         }
+                        if let sovra_core::Event::Auth(auth_event) = &event {
+                            let form_visible = shell.state.route == ScreenRoute::Login && shell.advanced_signin_open;
+                            shell.advanced_signin.update(cx, |view, cx| view.observed(auth_event, form_visible, cx));
+                            if let sovra_core::AuthEvent::AdvancedSignInProgress(sovra_core::advanced_signin::SignInProgress::Browser { url }) = auth_event {
+                                cx.open_url(url);
+                            }
+                        }
                         if let sovra_core::Event::Auth(
                             sovra_core::AuthEvent::GoogleSignInStarted { auth_url },
                         ) = &event
@@ -1345,6 +1355,8 @@ impl Shell {
             schedule_reset_on_open: false,
             schedule_scroll: gpui_kit::ScrollHandle::new(),
             schedule_timeline_range: TimelineRange::Hours24,
+            advanced_signin,
+            advanced_signin_open: false,
             login_name_input,
             login_create_account: false,
             login_email_input,
@@ -1916,6 +1928,13 @@ impl Shell {
 
     pub fn toggle_knowledge_times(&mut self, cx: &mut Context<Self>) {
         self.knowledge_times_open = !self.knowledge_times_open;
+        self.refresh(cx);
+    }
+
+    pub(crate) fn open_advanced_signin(&mut self, cx: &mut Context<Self>) {
+        self.advanced_signin.update(cx, |view, _| view.opened());
+        self.advanced_signin_open = true;
+        self.state.route = ScreenRoute::Login;
         self.refresh(cx);
     }
 
@@ -3306,6 +3325,30 @@ impl Shell {
         // and AI links that workspace state does not store.
         let connections_summary = self.models.read(cx).connection_nav_summary();
         match self.state.route {
+            ScreenRoute::Login if self.advanced_signin_open => v_flex()
+                .id("advanced-sign-in-screen")
+                .test_support()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_y_scroll()
+                .items_center()
+                .p(t.space.large)
+                .gap(t.space.medium)
+                .child(
+                    design::button("advanced-back", "Back to local sign-in", cx).on_click(
+                        cx.listener(|shell, _, _, cx| {
+                            let _ = cx
+                                .global::<RuntimeClient>()
+                                .0
+                                .send(Command::Auth(sovra_core::AuthCommand::CancelAdvancedSignIn));
+                            shell.advanced_signin_open = false;
+                            shell.refresh(cx);
+                        }),
+                    ),
+                )
+                .child(self.advanced_signin.clone())
+                .into_any_element(),
             ScreenRoute::Login => render_login_screen(
                 &self.login_name_input,
                 &self.login_email_input,

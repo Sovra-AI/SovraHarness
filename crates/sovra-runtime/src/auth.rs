@@ -30,6 +30,16 @@ const MAX_REQUEST_BYTES: usize = 8 * 1024;
 const REFRESH_TOKEN_ID: &str = "google-signin-refresh-token";
 
 enum Input {
+    PluginPath(Option<std::path::PathBuf>),
+    AdvancedProgress {
+        attempt: u64,
+        progress: sovra_core::advanced_signin::SignInProgress,
+    },
+    AdvancedOutcome {
+        attempt: u64,
+        setup: sovra_core::advanced_signin::SignInSetup,
+        outcome: Result<crate::advanced_signin::Outcome, String>,
+    },
     /// The memory store, once the runtime has opened it.
     Store(Option<Arc<dyn MemoryStore>>),
     Command(AuthCommand),
@@ -66,6 +76,11 @@ impl AuthRuntime {
         let (inbox, rx) = async_channel::unbounded();
         let actor = Actor {
             handle: handle.clone(),
+            plugin_path: None,
+            active_setup: None,
+            advanced_cancel: None,
+            advanced_verification: None,
+            advanced_tasks: Vec::new(),
             store: None,
             google,
             connector,
@@ -87,6 +102,10 @@ impl AuthRuntime {
         }
     }
 
+    pub(crate) fn configure_plugin(&self, path: Option<std::path::PathBuf>) {
+        let _ = self.inbox.try_send(Input::PluginPath(path));
+    }
+
     /// The runtime opens its store after the event plumbing exists.
     pub(crate) fn attach_store(&self, store: Option<Arc<dyn MemoryStore>>) {
         let _ = self.inbox.try_send(Input::Store(store));
@@ -106,6 +125,9 @@ impl AuthRuntime {
                     | AuthCommand::ContinueLocalProfile { .. }
                     | AuthCommand::ContinueAsGuest
                     | AuthCommand::StartGoogleSignIn
+                    | AuthCommand::StartAdvancedSignIn(_)
+                    | AuthCommand::RestoreAdvancedSignIn(_)
+                    | AuthCommand::StartProjectSignIn { .. }
             ) {
                 self.server
                     .handle(sovra_core::server::ServerCommand::SignOut);
@@ -139,6 +161,11 @@ impl Drop for AuthRuntime {
 }
 
 struct Actor {
+    plugin_path: Option<std::path::PathBuf>,
+    active_setup: Option<sovra_core::advanced_signin::SignInSetup>,
+    advanced_cancel: Option<tokio::sync::oneshot::Sender<()>>,
+    advanced_verification: Option<Sender<String>>,
+    advanced_tasks: Vec<tokio::task::JoinHandle<()>>,
     handle: tokio::runtime::Handle,
     store: Option<Arc<dyn MemoryStore>>,
     google: Option<GoogleOAuthConfig>,
@@ -165,6 +192,9 @@ struct Actor {
 impl Drop for Actor {
     fn drop(&mut self) {
         self.stop_browser_wait();
+        for task in &self.advanced_tasks {
+            task.abort();
+        }
     }
 }
 
@@ -172,6 +202,21 @@ impl Actor {
     async fn run(mut self, rx: Receiver<Input>) {
         while let Ok(input) = rx.recv().await {
             match input {
+                Input::PluginPath(path) => {
+                    self.plugin_path = path;
+                    self.load_advanced_setup();
+                }
+                Input::AdvancedProgress { attempt, progress } if attempt == self.attempt => {
+                    self.emit(AuthEvent::AdvancedSignInProgress(progress)).await;
+                }
+                Input::AdvancedOutcome {
+                    attempt,
+                    setup,
+                    outcome,
+                } if attempt == self.attempt => {
+                    self.advanced_cancel = None;
+                    self.advanced_outcome(setup, outcome).await;
+                }
                 Input::Store(store) => {
                     self.store = store;
                     self.load().await;
@@ -202,10 +247,15 @@ impl Actor {
                 Input::GoogleOutcome { attempt, outcome } if attempt == self.attempt => {
                     self.google_outcome(*outcome).await;
                 }
-                Input::GoogleOutcome { .. } => {}
+                Input::AdvancedProgress { .. }
+                | Input::AdvancedOutcome { .. }
+                | Input::GoogleOutcome { .. } => {}
             }
         }
         self.stop_browser_wait();
+        for task in self.advanced_tasks.drain(..) {
+            let _ = task.await;
+        }
     }
 
     async fn load(&mut self) {
@@ -217,6 +267,16 @@ impl Actor {
             Ok(saved) => {
                 let current_session = self.records.session.take();
                 self.records = saved.unwrap_or_default();
+                // Public metadata is not proof that a server session is still valid.
+                // Revalidation through the plugin is required before restoring it.
+                if self
+                    .records
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| session.provider == AuthProvider::Federated)
+                {
+                    self.records.session = None;
+                }
                 if self.session_selected {
                     self.records.session = current_session;
                 }
@@ -247,7 +307,14 @@ impl Actor {
             | AuthCommand::SignIn { .. }
             | AuthCommand::ContinueLocalProfile { .. }
             | AuthCommand::StartGoogleSignIn => true,
-            AuthCommand::Server(_)
+            AuthCommand::StartAdvancedSignIn(_)
+            | AuthCommand::RestoreAdvancedSignIn(_)
+            | AuthCommand::ForgetAdvancedSignIn(_)
+            | AuthCommand::StartProjectSignIn { .. }
+            | AuthCommand::VerifyAdvancedSignIn { .. }
+            | AuthCommand::RecoverAdvancedSignIn { .. }
+            | AuthCommand::CancelAdvancedSignIn
+            | AuthCommand::Server(_)
             | AuthCommand::Load
             | AuthCommand::ContinueAsGuest
             | AuthCommand::CancelGoogleSignIn
@@ -259,6 +326,65 @@ impl Actor {
                 .await;
         }
         match command {
+            AuthCommand::StartAdvancedSignIn(setup) => {
+                self.start_advanced(setup, crate::advanced_signin::Operation::Login, None)
+                    .await;
+            }
+            AuthCommand::ForgetAdvancedSignIn(setup) => {
+                if self.active_setup.as_ref() == Some(&setup) {
+                    self.active_setup = None;
+                    self.records.session = None;
+                    self.session_selected = true;
+                    self.save().await;
+                }
+                self.remove_advanced_credentials(setup).await;
+            }
+            AuthCommand::RestoreAdvancedSignIn(setup) => {
+                self.start_advanced(setup, crate::advanced_signin::Operation::Status, None)
+                    .await;
+            }
+            AuthCommand::StartProjectSignIn { setup, credentials } => {
+                self.start_advanced(
+                    setup,
+                    crate::advanced_signin::Operation::Login,
+                    Some(credentials),
+                )
+                .await;
+            }
+            AuthCommand::RecoverAdvancedSignIn { setup, email } => {
+                self.start_advanced(
+                    setup,
+                    crate::advanced_signin::Operation::Recover,
+                    Some(sovra_core::advanced_signin::SignInCredentials {
+                        email,
+                        password: String::new(),
+                    }),
+                )
+                .await;
+            }
+            AuthCommand::VerifyAdvancedSignIn { code } => {
+                if code.len() != 6 || !code.bytes().all(|byte| byte.is_ascii_digit()) {
+                    self.fail(
+                        AuthField::General,
+                        "Enter the six-digit code from your authenticator app.".into(),
+                    )
+                    .await;
+                } else if let Some(sender) = self.advanced_verification.take() {
+                    let _ = sender.try_send(code);
+                }
+            }
+            AuthCommand::CancelAdvancedSignIn => {
+                self.stop_browser_wait();
+                if let Some(session) = self.records.session.clone() {
+                    self.emit(AuthEvent::SignedIn {
+                        session,
+                        new_account: false,
+                    })
+                    .await;
+                } else {
+                    self.emit(AuthEvent::SignedOut).await;
+                }
+            }
             AuthCommand::Server(_) => {}
             AuthCommand::Load => {
                 if self.store.is_none() {
@@ -295,11 +421,15 @@ impl Actor {
             }
             AuthCommand::SignOut => {
                 self.stop_browser_wait();
+                let connected = self.active_setup.take();
                 self.session_selected = true;
                 self.records.session = None;
                 let saved = self.save().await;
                 self.forget_refresh_token().await;
                 self.emit(AuthEvent::SignedOut).await;
+                if let Some(setup) = connected {
+                    self.remove_advanced_credentials(setup).await;
+                }
                 if !saved {
                     self.fail(AuthField::General, "Signed out for this run, but the saved session could not be cleared. Try signing out again before closing Sovra.".into()).await;
                 }
@@ -330,8 +460,167 @@ impl Actor {
         .await;
     }
 
-    /// Saved on this computer, else the environment, else baked — the same
-    /// decision Connect Google uses. A connector is that decision by itself.
+    /// A new owned attempt invalidates every prior browser result.
+    async fn start_advanced(
+        &mut self,
+        setup: sovra_core::advanced_signin::SignInSetup,
+        operation: crate::advanced_signin::Operation,
+        credentials: Option<sovra_core::advanced_signin::SignInCredentials>,
+    ) {
+        self.stop_browser_wait();
+        if let Err(message) = setup.validate() {
+            self.fail(AuthField::General, message.into()).await;
+            return;
+        }
+        let Some(path) = self.plugin_path.clone() else {
+            self.fail(AuthField::General, "The bundled sign-in plugin is missing. Reinstall Sovra, or continue on this computer.".into()).await;
+            return;
+        };
+        self.advanced_tasks.retain(|task| !task.is_finished());
+        if self.advanced_tasks.len() >= 8 {
+            self.fail(
+                AuthField::General,
+                "Earlier sign-in attempts are still closing. Wait a few seconds and retry.".into(),
+            )
+            .await;
+            return;
+        }
+        self.emit(AuthEvent::Submitting).await;
+        let attempt = self.attempt;
+        let (cancel, cancelled) = tokio::sync::oneshot::channel();
+        self.advanced_cancel = Some(cancel);
+        let (verification, codes) = async_channel::bounded(1);
+        self.advanced_verification = Some(verification);
+        let (progress, updates) = async_channel::bounded(8);
+        let inbox = self.inbox.clone();
+        self.advanced_tasks.push(self.handle.spawn(async move {
+            let operation = crate::advanced_signin::execute(
+                &path,
+                Some(&setup),
+                operation,
+                credentials.as_ref(),
+                Some(codes),
+                progress,
+                cancelled,
+            );
+            tokio::pin!(operation);
+            let mut updates_open = true;
+            let outcome = loop {
+                tokio::select! {
+                    result = &mut operation => break result,
+                    update = updates.recv(), if updates_open => {
+                        if let Ok(progress) = update {
+                            let _ = inbox.try_send(Input::AdvancedProgress { attempt, progress });
+                        } else { updates_open = false; }
+                    }
+                }
+            };
+            let _ = inbox.try_send(Input::AdvancedOutcome {
+                attempt,
+                setup: setup.clone(),
+                outcome,
+            });
+        }));
+    }
+
+    async fn advanced_outcome(
+        &mut self,
+        setup: sovra_core::advanced_signin::SignInSetup,
+        outcome: Result<crate::advanced_signin::Outcome, String>,
+    ) {
+        match outcome {
+            Ok(crate::advanced_signin::Outcome::SignedIn(identity)) => {
+                if identity.expires_at <= crate::now().0 / 1000 {
+                    self.fail(
+                        AuthField::General,
+                        "The server session expired before sign-in completed. Try again.".into(),
+                    )
+                    .await;
+                    return;
+                }
+                let session = AuthSession {
+                    account_id: identity.account_id,
+                    email: identity.email.unwrap_or_default(),
+                    full_name: identity.display_name,
+                    provider: AuthProvider::Federated,
+                    signed_in_at: crate::now(),
+                };
+                self.session_selected = true;
+                self.active_setup = Some(setup);
+                self.records.session = Some(session.clone());
+                if !self.save().await {
+                    self.active_setup = None;
+                    self.records.session = None;
+                    self.loaded = false;
+                    self.fail(AuthField::General, "Your sign-in details could not be saved on this computer. Check that it has free space, then choose Use saved sign-in to try again.".into()).await;
+                    return;
+                }
+                self.emit(AuthEvent::SignedIn {
+                    session,
+                    new_account: false,
+                })
+                .await;
+            }
+            Ok(crate::advanced_signin::Outcome::SignedOut(message)) => {
+                self.emit(AuthEvent::AdvancedSignedOut { message }).await;
+            }
+            Ok(crate::advanced_signin::Outcome::RecoverySent(message)) => {
+                self.emit(AuthEvent::AdvancedRecoverySent { message }).await;
+            }
+            Ok(crate::advanced_signin::Outcome::SavedSetup(_)) => {
+                self.fail(
+                    AuthField::General,
+                    "The sign-in plugin returned an unexpected response.".into(),
+                )
+                .await;
+            }
+            Err(message) => self.fail(AuthField::General, message).await,
+        }
+    }
+
+    // A queued restore must wait until the credential store confirms removal.
+    async fn remove_advanced_credentials(
+        &mut self,
+        setup: sovra_core::advanced_signin::SignInSetup,
+    ) {
+        self.stop_browser_wait();
+        if let Err(message) = setup.validate() {
+            self.fail(AuthField::General, message.into()).await;
+            return;
+        }
+        let Some(path) = self.plugin_path.as_ref() else {
+            self.fail(AuthField::General, "The bundled sign-in plugin is missing. Reinstall Sovra to remove this saved sign-in.".into()).await;
+            return;
+        };
+        let outcome = crate::advanced_signin::without_input(
+            path,
+            Some(&setup),
+            crate::advanced_signin::Operation::Logout,
+        )
+        .await;
+        self.advanced_outcome(setup, outcome).await;
+    }
+
+    fn load_advanced_setup(&mut self) {
+        let Some(path) = self.plugin_path.clone() else {
+            return;
+        };
+        let events = self.events.clone();
+        self.advanced_tasks.push(self.handle.spawn(async move {
+            let result = crate::advanced_signin::without_input(
+                &path,
+                None,
+                crate::advanced_signin::Operation::Saved,
+            )
+            .await;
+            if let Ok(crate::advanced_signin::Outcome::SavedSetup(setup)) = result {
+                let _ = events
+                    .send(Event::Auth(AuthEvent::AdvancedSetup(setup)))
+                    .await;
+            }
+        }));
+    }
+
     async fn resolve_google_config(&self) -> Option<GoogleOAuthConfig> {
         if let Some(connector) = self.connector.clone() {
             let client = tokio::task::spawn_blocking(move || connector.desktop_client())
@@ -417,6 +706,7 @@ impl Actor {
         };
         let Some(phc) = account.password_phc.clone() else {
             let message = match account.provider {
+                AuthProvider::Federated => "Use Advanced sign-in to reconnect this account.",
                 AuthProvider::Google => "This account signs in with Google. Use the Google button.",
                 AuthProvider::Password => {
                     "This account was created with a name only. It has no password to check."
@@ -601,6 +891,10 @@ impl Actor {
     }
 
     fn stop_browser_wait(&mut self) {
+        self.advanced_verification = None;
+        if let Some(cancel) = self.advanced_cancel.take() {
+            let _ = cancel.send(());
+        }
         // An answer already on its way from the stopped wait no longer counts.
         self.attempt += 1;
         if let Some(task) = self.browser_wait.take() {
@@ -704,6 +998,159 @@ fn denied_message(reason: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn saved_credential_removal_finishes_before_the_next_auth_command() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory.path().join("auth");
+        std::fs::write(
+            &executable,
+            r#"#!/bin/sh
+IFS= read -r request
+case "$request" in
+  *logout*) echo '{"version":1,"event":"signed_out","signed_out":true,"message":"Removed"}' ;;
+  *) echo '{"version":1,"event":"saved_setup","setup":null}' ;;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let (output, events) = async_channel::unbounded();
+        let mut runtime =
+            AuthRuntime::start(None, None, None, output, &tokio::runtime::Handle::current());
+        runtime.configure_plugin(Some(executable));
+        runtime.handle(AuthCommand::ForgetAdvancedSignIn(
+            sovra_core::advanced_signin::SignInSetup {
+                provider: sovra_core::advanced_signin::SignInProvider::Google,
+                client_id: "registered-client".into(),
+                ..Default::default()
+            },
+        ));
+        runtime.handle(AuthCommand::CancelAdvancedSignIn);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut removed = false;
+            loop {
+                match events.recv().await.unwrap() {
+                    Event::Auth(AuthEvent::AdvancedSignedOut { .. }) => removed = true,
+                    Event::Auth(AuthEvent::SignedOut) => {
+                        assert!(removed, "cancel interrupted credential removal");
+                        break;
+                    }
+                    Event::Auth(AuthEvent::Failed { message, .. }) => panic!("{message}"),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("credential removal and cancellation finish");
+        runtime.stop().await;
+    }
+
+    #[tokio::test]
+    async fn advanced_signin_without_a_bundled_runtime_fails_without_a_session() {
+        let (output, events) = async_channel::unbounded();
+        let mut runtime =
+            AuthRuntime::start(None, None, None, output, &tokio::runtime::Handle::current());
+        runtime.handle(AuthCommand::StartAdvancedSignIn(
+            sovra_core::advanced_signin::SignInSetup {
+                provider: sovra_core::advanced_signin::SignInProvider::Google,
+                client_id: "registered-client".into(),
+                ..Default::default()
+            },
+        ));
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match events.recv().await.expect("event") {
+                    // Switching sign-in methods also clears the previous server identity.
+                    Event::Auth(AuthEvent::Server(_)) => {}
+                    Event::Auth(AuthEvent::Failed { message, .. }) => {
+                        assert!(message.contains("bundled sign-in plugin"));
+                        break;
+                    }
+                    event => panic!("unexpected event before missing-plugin failure: {event:?}"),
+                }
+            }
+        })
+        .await
+        .expect("bounded response");
+        runtime.handle(AuthCommand::Load);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match events.recv().await.expect("event") {
+                    Event::Auth(AuthEvent::Server(_)) => {}
+                    Event::Auth(AuthEvent::Loaded { session, .. }) => {
+                        assert!(session.is_none(), "a missing plugin must leave no session");
+                        break;
+                    }
+                    event => panic!("unexpected event while checking session: {event:?}"),
+                }
+            }
+        })
+        .await
+        .expect("bounded session check");
+        runtime.stop().await;
+    }
+
+    #[tokio::test]
+    async fn advanced_signin_requires_local_session_persistence() {
+        let (output, events) = async_channel::unbounded();
+        let mut runtime =
+            AuthRuntime::start(None, None, None, output, &tokio::runtime::Handle::current());
+        runtime.attach_store(None);
+        runtime
+            .inbox
+            .send(Input::AdvancedOutcome {
+                attempt: 0,
+                setup: sovra_core::advanced_signin::SignInSetup::default(),
+                outcome: Ok(crate::advanced_signin::Outcome::SignedIn(
+                    sovra_core::advanced_signin::VerifiedSignIn {
+                        account_id: "a".repeat(64),
+                        issuer: "https://accounts.example.com".into(),
+                        display_name: "Test account".into(),
+                        email: None,
+                        expires_at: crate::now().0 / 1000 + 300,
+                    },
+                )),
+            })
+            .await
+            .expect("actor inbox");
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match events.recv().await.expect("event") {
+                    Event::Auth(AuthEvent::SignedIn { .. }) => {
+                        panic!("an unsaved session must not open the workspace")
+                    }
+                    Event::Auth(AuthEvent::Failed { message, .. }) => {
+                        assert!(message.contains("could not be saved"));
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("bounded sign-in failure");
+        runtime.handle(AuthCommand::Load);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Event::Auth(AuthEvent::Loaded { session, .. }) =
+                    events.recv().await.expect("event")
+                {
+                    assert!(
+                        session.is_none(),
+                        "failed persistence leaves no active identity"
+                    );
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("bounded state reload");
+        runtime.stop().await;
+    }
 
     #[tokio::test]
     async fn missing_storage_refuses_account_creation_but_allows_a_guest_visit() {
