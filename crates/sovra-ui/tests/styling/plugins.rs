@@ -2302,7 +2302,10 @@ fn a_plugin_folder_on_this_computer_is_added_through_the_folder_chooser(cx: &mut
                 let label = accessible(window, ("plugin-card", 0usize));
                 assert!(label.ends_with("On this computer"), "{label}");
                 assert!(!label.contains("GitHub"), "{label}");
-                assert!(!label.contains(".."), "one full stop between parts: {label}");
+                assert!(
+                    !label.contains(".."),
+                    "one full stop between parts: {label}"
+                );
                 reveal(window, ("plugin-check-update", 0usize), cx);
                 window.click(("plugin-check-update", 0usize), cx);
                 window.remove_window();
