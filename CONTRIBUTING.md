@@ -91,10 +91,15 @@ requests so CI, changelog, and review happen before `main` moves.
    pushes, opens the pull request against `main` titled after the first commit,
    and turns on auto-merge. From a fork, open it on GitHub and fill in the
    template. Record the checks run and any failures.
-5. The required **CI** check must pass on `main`'s ruleset; the pull request then
-   squash-merges itself. The squash title is the PR title (gitmoji prefix, same
-   style as commits), and the branch is deleted on merge. If `main` moved and
-   GitHub reports a conflict, rebase and push again; auto-merge stays on.
+5. The pull request's fast gates (Lint, Compile, Nearby, Workflows, Changelog)
+   report in minutes. Once they pass, auto-merge puts it in the **merge queue**,
+   which tests up to five queued pull requests together on top of `main` with the
+   full macOS suite, one run per batch instead of one per pull request. A batch
+   that fails is split so the broken pull request leaves the queue and the rest
+   merge. The squash title is the PR title (gitmoji prefix, same style as
+   commits), and the branch is deleted on merge. Label a pull request `full-ci`
+   to run the macOS suite on it before it queues. If GitHub reports a conflict,
+   rebase and push again; auto-merge stays on.
 
 Do not force-push `main`. Do not commit to `main` on your laptop except for
 an agreed hotfix; even then, prefer a pull request so CI still runs.
@@ -111,7 +116,7 @@ plain-English title, description, and example prompt.
 | Job         | Runner        | What it proves                                      |
 | ----------- | ------------- | --------------------------------------------------- |
 | Lint        | Ubuntu        | fmt, layering, styles, docs, `plugin.wasm`, version and changelog agree, deny, shear, clippy |
-| Test        | macOS         | `cargo nextest` including headless GPUI UI tests    |
+| Test        | macOS         | `cargo nextest` including headless GPUI UI tests. Merge queue, `main` and manual runs; a pull request only with the `full-ci` label |
 | Nearby      | Ubuntu        | Same-room code tests (macOS 15 runners block local multicast) |
 | Compile     | Windows       | `cargo check --workspace --locked --all-targets`    |
 | Workflows   | Ubuntu        | actionlint and zizmor over `.github`                |
@@ -162,10 +167,13 @@ jobs cannot acquire a runner; the workflow files do not prove the account's plan
 
 The repository ruleset **main: CI must pass** (Settings → Rules) protects `main`:
 
-- The **CI** aggregator check must pass before a pull request merges. It is not
-  required to be up to date with `main`, so one merge does not force every other
-  open pull request to rebase and rerun an hour of CI; the push to `main` runs CI
-  again on the merged result.
+- Pull requests merge through the **merge queue** (squash, batches of up to
+  five, a five-minute wait to fill a batch). The **CI** aggregator must pass on
+  the pull request (fast gates) and again on the queued batch (the full suite),
+  so `main` only receives combinations that were tested together. Nobody needs to
+  rebase a pull request just because `main` moved; the queue tests it on top.
+  The push to `main` runs CI once more, which keeps the build cache warm and is
+  what a release checks.
 - Force pushes and deleting `main` are blocked.
 - Repository and organisation admins may bypass it. That keeps the release step
   (`git push origin HEAD:main` of the commit `cargo xtask release` prepared) working;
@@ -173,7 +181,7 @@ The repository ruleset **main: CI must pass** (Settings → Rules) protects `mai
 
 The repository allows only squash merges, turns on auto-merge, and deletes a
 branch once its pull request merges, so `cargo xtask pr` (or `gh pr merge --auto
---squash`) leaves nothing to come back for. Review is not required by the ruleset;
+--squash`, which joins the queue) leaves nothing to come back for. Review is not required by the ruleset;
 `.github/CODEOWNERS` still requests the default reviewers.
 
 ## Releasing
