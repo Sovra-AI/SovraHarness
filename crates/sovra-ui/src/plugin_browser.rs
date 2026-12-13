@@ -21,9 +21,9 @@ use sovra_core::{
     mcp::{McpCommand, McpPhase},
     plugins::{
         CODE_API_VERSION, InstalledPlugin, LocalStep, OFFICIAL_PLUGINS, OfficialPlugin,
-        PLUGIN_SAFETY_GUIDE, PLUGIN_TEMPLATE, PluginChanges, PluginCommand, PluginEntry, PluginEvent, PluginPackage,
-        PluginState, WORKSPACE_API_VERSION, WorkspaceCommand, WorkspaceEvent, WorkspaceExample,
-        local_readiness, official_plugin,
+        PLUGIN_SAFETY_GUIDE, PLUGIN_TEMPLATE, PluginChanges, PluginCommand, PluginEntry,
+        PluginEvent, PluginPackage, PluginState, WORKSPACE_API_VERSION, WorkspaceCommand,
+        WorkspaceEvent, WorkspaceExample, local_readiness, official_plugin,
     },
 };
 
