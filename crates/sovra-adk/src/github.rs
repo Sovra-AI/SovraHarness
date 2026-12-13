@@ -129,7 +129,8 @@ Name repositories as owner/name; if you don't know which one, call github_list_r
 first. For \"what needs me\" questions start with github_notifications. Before changing a file, \
 read it with github_read_file, and prefer a new branch plus github_open_pull_request over \
 changing the main branch, unless the user asked for the main branch. Merging, changing a file, \
-closing, reopening, approving and asking for changes show the user an Allow button; if they \
+closing, reopening, removing labels, marking notifications read, approving and asking for changes \
+show the user an Allow button; if they \
 press Don't allow, say nothing changed and stop. Never claim a read or change without a \
 successful result, and give the GitHub link for anything you opened, changed or created.";
 
@@ -221,7 +222,8 @@ impl Kind {
             }
             Self::Label => format!(
                 "Add or remove labels on an issue or pull request. `add` and `remove` are \
-                 lists of label names.{ASK_FIRST}"
+                 lists of label names. Adding labels needs the user's request; removing any \
+                 label also needs the user's Allow.{ASK_FIRST}"
             ),
             Self::Assign => format!(
                 "Give an issue or pull request to people: `people` is a list of GitHub \
@@ -237,7 +239,7 @@ impl Kind {
                  not ready yet.{ASK_FIRST}"
             ),
             Self::MarkNotificationsRead => {
-                format!("Mark all of the user's GitHub notifications as read.{ASK_FIRST}")
+                format!("Mark all current GitHub notifications as read.{NEEDS_OK}")
             }
             Self::CloseOrReopen => format!(
                 "Close or reopen an issue or pull request. `state` is \"closed\" or \

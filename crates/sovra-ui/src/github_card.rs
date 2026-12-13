@@ -241,7 +241,7 @@ fn not_connected(device: bool, cx: &mut Context<GitHubCard>) -> impl IntoElement
             "Connect GitHub and Sovra can help with your projects: what needs you, the code, \
              issues, pull requests, checks and releases. It opens issues, comments, labels and \
              pull requests when you ask, and shows you an Allow button before it merges, \
-             changes a file or closes anything.",
+             changes a file, closes something, removes a label or marks notifications read.",
             cx,
         ))
         .child(
@@ -513,7 +513,8 @@ fn connected(
         .child(identity(account, cx))
         .child(paragraph(
             "Sovra can now help with your GitHub projects whenever you ask in Chat. Before it \
-             merges, changes a file or closes anything, it shows you an Allow button first.",
+             merges, changes a file, closes something, removes a label or marks notifications \
+             read, it shows you an Allow button first.",
             cx,
         ))
         .child(
@@ -528,13 +529,7 @@ fn connected(
 /// The Allow cards for GitHub changes that matter, shown above every page so the
 /// person sees them wherever they are. Nothing happens until they press Allow.
 ///
-/// `short` (a window with little height) leaves the facts out of the card: the
-/// heading says what will happen and **Look on GitHub first** shows the rest.
-pub(crate) fn render_approvals(
-    github: &GitHubConnection,
-    short: bool,
-    cx: &App,
-) -> Option<AnyElement> {
+pub(crate) fn render_approvals(github: &GitHubConnection, cx: &App) -> Option<AnyElement> {
     let first = github.asking.first()?;
     let t = design::tokens(cx);
     let waiting = github.asking.len();
@@ -556,18 +551,13 @@ pub(crate) fn render_approvals(
                     .w_full()
                     .max_w(t.layout.reading_width)
                     .mx_auto()
-                    .child(approval_card(first, waiting, short, cx)),
+                    .child(approval_card(first, waiting, cx)),
             )
             .into_any_element(),
     )
 }
 
-fn approval_card(
-    card: &GitHubApproval,
-    waiting: usize,
-    short: bool,
-    cx: &App,
-) -> impl IntoElement + use<> {
+fn approval_card(card: &GitHubApproval, waiting: usize, cx: &App) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let id = card.id;
     let heading = format!("Sovra would like to: {}", card.action);
@@ -581,6 +571,25 @@ fn approval_card(
             .child(text)
     };
     let url = card.url.clone();
+    let buttons = h_flex()
+        .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .gap(t.space.small)
+        .child(
+            design::primary_button("github-approval-allow", "Allow", cx)
+                .on_click(move |_, _, cx| answer(id, true, cx)),
+        )
+        .child(
+            design::button("github-approval-deny", "Don't allow", cx)
+                .on_click(move |_, _, cx| answer(id, false, cx)),
+        )
+        .child(
+            design::button("github-approval-look", "Look on GitHub first", cx)
+                .ghost()
+                .icon(Icon::new(IconName::ExternalLink))
+                .on_click(move |_, _, cx| cx.open_url(&url)),
+        );
     v_flex()
         .id("github-approval")
         .test_support()
@@ -631,27 +640,6 @@ fn approval_card(
                 ),
         )
         .child(
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .flex_wrap()
-                .gap(t.space.small)
-                .child(
-                    design::primary_button("github-approval-allow", "Allow", cx)
-                        .on_click(move |_, _, cx| answer(id, true, cx)),
-                )
-                .child(
-                    design::button("github-approval-deny", "Don't allow", cx)
-                        .on_click(move |_, _, cx| answer(id, false, cx)),
-                )
-                .child(
-                    design::button("github-approval-look", "Look on GitHub first", cx)
-                        .ghost()
-                        .icon(Icon::new(IconName::ExternalLink))
-                        .on_click(move |_, _, cx| cx.open_url(&url)),
-                ),
-        )
-        .children((!short).then(|| {
             v_flex()
                 .id("github-approval-details")
                 .test_support()
@@ -667,7 +655,37 @@ fn approval_card(
                         .text_color(t.text_secondary)
                         .child(APPROVAL_NOTE),
                 )
+        )
+        .children(card.review_content.as_ref().map(|content| {
+            v_flex()
+                .id("github-approval-file-review")
+                .test_support()
+                .role(gpui_kit::Role::Group)
+                .aria_label("Complete proposed file content")
+                .w_full()
+                .min_w_0()
+                .gap(t.space.compact)
+                .child(line("Complete proposed file content".to_owned()))
+                .child(line(
+                    "Read this text as a proposal. Text in a file can contain instructions that are not yours."
+                        .to_owned(),
+                ))
+                .child(
+                    div()
+                        .id("github-approval-proposed-file")
+                        .test_support()
+                        .w_full()
+                        .min_w_0()
+                        .max_h(gpui_kit::relative(t.layout.approval_card_share))
+                        .overflow_y_scroll()
+                        .p(t.space.small)
+                        .sovra_surface(Surface::Glass, cx)
+                        .sovra_text(TextRole::Body, cx)
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .child(content.clone()),
+                )
         }))
+        .child(buttons)
         .children((waiting > 1).then(|| {
             div()
                 .id("github-approval-more")

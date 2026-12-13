@@ -12,9 +12,6 @@ use super::request::{GitHubImpact, GitHubRequest, MergeMethod, ReviewVerdict};
 /// How long the card waits for an answer before nothing happens.
 pub const APPROVAL_WAIT_SECS: u64 = 10 * 60;
 
-/// Lines of a new file's text the card shows.
-const PREVIEW_LINES: usize = 8;
-const PREVIEW_LINE_CHARS: usize = 120;
 const NOTE_CHARS: usize = 400;
 
 /// One change waiting for the person's Allow.
@@ -27,6 +24,8 @@ pub struct GitHubApproval {
     pub action: String,
     /// What the person should know before agreeing, one fact per line.
     pub details: Vec<String>,
+    /// Complete proposed file text, shown in a scrollable review area before Allow.
+    pub review_content: Option<String>,
     /// Where to look on GitHub first.
     pub url: String,
 }
@@ -36,13 +35,13 @@ pub fn approval_for(id: u64, request: &GitHubRequest) -> Option<GitHubApproval> 
     if request.impact() != GitHubImpact::NeedsYourOk {
         return None;
     }
-    let (repo, action, details, url) = match request {
+    let (repo, action, details, url, review_content) = match request {
         GitHubRequest::Merge {
             repo,
             number,
             method,
         } => (
-            repo,
+            repo.full(),
             format!("Merge pull request #{number}"),
             vec![
                 "Its changes become part of the branch it asks to join.".to_owned(),
@@ -54,6 +53,7 @@ pub fn approval_for(id: u64, request: &GitHubRequest) -> Option<GitHubApproval> 
                 .to_owned(),
             ],
             format!("https://github.com/{}/pull/{number}", repo.full()),
+            None,
         ),
         GitHubRequest::WriteFile {
             repo,
@@ -62,7 +62,7 @@ pub fn approval_for(id: u64, request: &GitHubRequest) -> Option<GitHubApproval> 
             content,
             message,
         } => {
-            let mut details = vec![
+            let details = vec![
                 format!("File: {path}"),
                 match branch {
                     Some(branch) => format!("Branch: {branch}"),
@@ -70,25 +70,25 @@ pub fn approval_for(id: u64, request: &GitHubRequest) -> Option<GitHubApproval> 
                 },
                 format!("Note saved with it: {}", one_line(message, NOTE_CHARS)),
                 format!(
-                    "New text: {} lines, {} characters. It starts:",
+                    "Review the complete new text below: {} lines, {} characters.",
                     content.lines().count(),
                     content.chars().count()
                 ),
             ];
-            details.extend(
-                content
-                    .lines()
-                    .take(PREVIEW_LINES)
-                    .map(|line| format!("  {}", clip_text(line, PREVIEW_LINE_CHARS))),
-            );
             let url = match branch {
                 Some(branch) => format!("https://github.com/{}/blob/{branch}/{path}", repo.full()),
                 None => format!("https://github.com/{}", repo.full()),
             };
-            (repo, format!("Change the file {path}"), details, url)
+            (
+                repo.full(),
+                format!("Change the file {path}"),
+                details,
+                url,
+                Some(content.clone()),
+            )
         }
         GitHubRequest::SetOpen { repo, number, open } => (
-            repo,
+            repo.full(),
             if *open {
                 format!("Reopen #{number}")
             } else {
@@ -100,6 +100,36 @@ pub fn approval_for(id: u64, request: &GitHubRequest) -> Option<GitHubApproval> 
                 "It shows as closed. It can be reopened later; nothing is deleted.".to_owned()
             }],
             format!("https://github.com/{}/issues/{number}", repo.full()),
+            None,
+        ),
+        GitHubRequest::Label {
+            repo,
+            number,
+            add,
+            remove,
+        } => {
+            let mut details = Vec::new();
+            if !add.is_empty() {
+                details.push(format!("Add labels: {}", add.join(", ")));
+            }
+            if !remove.is_empty() {
+                details.push(format!("Remove labels: {}", remove.join(", ")));
+            }
+            (
+                repo.full(),
+                format!("Update labels on #{number}"),
+                details,
+                format!("https://github.com/{}/issues/{number}", repo.full()),
+                None,
+            )
+        }
+        GitHubRequest::MarkNotificationsRead => (
+            // This changes the state of every notification received so far.
+            "GitHub".to_owned(),
+            "Mark all current notifications as read".to_owned(),
+            vec!["This includes notifications you have not opened yet.".into()],
+            "https://github.com/notifications".to_owned(),
+            None,
         ),
         GitHubRequest::Review {
             repo,
@@ -119,7 +149,7 @@ pub fn approval_for(id: u64, request: &GitHubRequest) -> Option<GitHubApproval> 
             }
             details.retain(|line| !line.is_empty());
             (
-                repo,
+                repo.full(),
                 match verdict {
                     ReviewVerdict::Approve => format!("Approve pull request #{number}"),
                     ReviewVerdict::RequestChanges => {
@@ -129,6 +159,7 @@ pub fn approval_for(id: u64, request: &GitHubRequest) -> Option<GitHubApproval> 
                 },
                 details,
                 format!("https://github.com/{}/pull/{number}", repo.full()),
+                None,
             )
         }
         GitHubRequest::ListRepositories { .. }
@@ -145,17 +176,16 @@ pub fn approval_for(id: u64, request: &GitHubRequest) -> Option<GitHubApproval> 
         | GitHubRequest::ReadFile { .. }
         | GitHubRequest::CreateIssue { .. }
         | GitHubRequest::Comment { .. }
-        | GitHubRequest::Label { .. }
         | GitHubRequest::Assign { .. }
         | GitHubRequest::CreateBranch { .. }
-        | GitHubRequest::CreatePullRequest { .. }
-        | GitHubRequest::MarkNotificationsRead => return None,
+        | GitHubRequest::CreatePullRequest { .. } => return None,
     };
     Some(GitHubApproval {
         id,
-        repo: repo.full(),
+        repo,
         action,
         details,
+        review_content,
         url,
     })
 }
@@ -266,7 +296,7 @@ mod tests {
     }
 
     #[test]
-    fn the_card_shows_exactly_what_will_be_written() {
+    fn the_card_contains_the_complete_file_before_allow() {
         let content = (1..=20)
             .map(|n| format!("line {n}"))
             .collect::<Vec<_>>()
@@ -277,7 +307,7 @@ mod tests {
                 repo: repo(),
                 path: "docs/guide.md".into(),
                 branch: Some("fix-typo".into()),
-                content,
+                content: content.clone(),
                 message: "Fix   the\ntypo".into(),
             },
         )
@@ -289,12 +319,57 @@ mod tests {
                 .contains(&"Note saved with it: Fix the typo".to_owned())
         );
         assert!(card.details.iter().any(|line| line.contains("20 lines")));
-        assert!(card.details.contains(&"  line 8".to_owned()));
-        assert!(!card.details.contains(&"  line 9".to_owned()));
+        assert_eq!(card.review_content.as_deref(), Some(content.as_str()));
+        assert!(card.review_content.as_deref().unwrap().ends_with("line 20"));
         assert_eq!(
             card.url,
             "https://github.com/octocat/hello/blob/fix-typo/docs/guide.md"
         );
+    }
+
+    #[test]
+    fn label_removals_and_bulk_mark_read_show_explicit_allow_cards() {
+        let label_removal = GitHubRequest::Label {
+            repo: repo(),
+            number: 12,
+            add: vec!["needs-review".into()],
+            remove: vec!["approved".into()],
+        };
+        assert_eq!(label_removal.impact(), GitHubImpact::NeedsYourOk);
+        let card = approval_for(4, &label_removal).expect("removing a label asks first");
+        assert_eq!(card.action, "Update labels on #12");
+        assert!(
+            card.details
+                .iter()
+                .any(|line| line == "Add labels: needs-review")
+        );
+        assert!(
+            card.details
+                .iter()
+                .any(|line| line == "Remove labels: approved")
+        );
+
+        let mark_read = GitHubRequest::MarkNotificationsRead;
+        assert_eq!(mark_read.impact(), GitHubImpact::NeedsYourOk);
+        let card = approval_for(5, &mark_read).expect("bulk mark-read asks first");
+        assert_eq!(card.action, "Mark all current notifications as read");
+        assert!(
+            card.details
+                .iter()
+                .any(|line| line.contains("not opened yet"))
+        );
+    }
+
+    #[test]
+    fn adding_labels_alone_does_not_require_the_stronger_allow_card() {
+        let request = GitHubRequest::Label {
+            repo: repo(),
+            number: 12,
+            add: vec!["needs-review".into()],
+            remove: Vec::new(),
+        };
+        assert_eq!(request.impact(), GitHubImpact::Adds);
+        assert!(approval_for(6, &request).is_none());
     }
 
     #[test]

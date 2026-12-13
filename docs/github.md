@@ -58,11 +58,11 @@ and press **Connect** to retry; the submitted key is cleared from the field.
 | `github_read_file` | A file's text (clipped at 30,000 characters), or up to 300 folder names, at an optional branch, tag or commit | Reads |
 | `github_create_issue` | Opens an issue, signed as the person | Asked in chat |
 | `github_comment` | Comments on an issue or PR | Asked in chat |
-| `github_label` | Adds or removes labels | Asked in chat |
+| `github_label` | Adds labels; removing existing labels requires an Allow card | Asked in chat / **Allow card** |
 | `github_assign` | Gives an issue or PR to people; says who GitHub skipped | Asked in chat |
 | `github_create_branch` | A new branch from the main branch or another one | Asked in chat |
 | `github_open_pull_request` | Proposes merging one branch into another (draft or ready); nothing merges | Asked in chat |
-| `github_mark_notifications_read` | Marks every notification as read | Asked in chat |
+| `github_mark_notifications_read` | Marks every current notification as read | **Allow card** |
 | `github_review` | A review with notes only | Asked in chat |
 | `github_review` (approve / ask for changes) | Approves a PR, or blocks it until changes are made | **Allow card** |
 | `github_close_or_reopen` | Closes or reopens an issue or PR (nothing is deleted) | **Allow card** |
@@ -78,18 +78,19 @@ WhatsApp or Telegram senders do not get them. See [Messaging](communications.md)
 
 `GitHubRequest::impact` in `sovra-core` sorts every request into **Reads**,
 **Adds** (small, visible additions signed as the person, done when they asked in
-the conversation) and **NeedsYourOk**. A `NeedsYourOk` call never reaches GitHub
-on the model's word:
+the conversation) and **NeedsYourOk**. Removing labels and marking all current
+notifications read need `NeedsYourOk` because they change existing state. A
+`NeedsYourOk` call never reaches GitHub on the model's word:
 
 1. The runtime builds the card with `approval_for` from the checked request, so
-   the card shows exactly what will be sent: the action in plain words, the
-   repository, and facts such as the file, branch, commit note and the first
-   lines of the new text.
+   it shows the action in plain words, the repository and relevant details.
+   For a file change, the full proposed text is shown in a scrollable review
+   area before the Allow button. Opening the existing file on GitHub does not
+   approve the proposed text.
 2. The card appears above every page (`github_card::render_approvals`) with
-   **Allow**, **Don't allow** and **Look on GitHub first** right under its
-   heading. It takes at most half the window's height and scrolls inside that,
-   so the buttons and the rest of the app stay reachable. A short window shows
-   only the heading and buttons; **Look on GitHub first** shows the rest.
+   **Allow**, **Don't allow** and **Look on GitHub first**. It takes at most
+   half the window's height and scrolls inside that, so the buttons and the
+   rest of the app stay reachable, even in a short window.
 3. Only **Allow** lets the call go ahead. **Don't allow**, ten minutes without an
    answer, a disconnect, or the reply being stopped all end it, and the model is
    told plainly that nothing changed. The card goes away in every case.

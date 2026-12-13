@@ -209,6 +209,26 @@ fn merging_writing_and_closing_need_the_persons_ok() {
     );
     assert_eq!(
         GitHubRequest::MarkNotificationsRead.impact(),
+        GitHubImpact::NeedsYourOk
+    );
+    assert_eq!(
+        GitHubRequest::Label {
+            repo: repo.clone(),
+            number: 1,
+            add: Vec::new(),
+            remove: vec!["approved".into()],
+        }
+        .impact(),
+        GitHubImpact::NeedsYourOk
+    );
+    assert_eq!(
+        GitHubRequest::Label {
+            repo: repo.clone(),
+            number: 1,
+            add: vec!["needs-review".into()],
+            remove: Vec::new(),
+        }
+        .impact(),
         GitHubImpact::Adds
     );
     assert_eq!(

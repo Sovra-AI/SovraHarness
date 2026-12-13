@@ -9,7 +9,8 @@
   releases and whether the automatic checks passed. Sovra can also add labels,
   assign people, make a branch, open a pull request, review one, close or reopen
   issues, change a file and merge. Before it merges, changes a file, closes or
-  reopens something, or approves or blocks a pull request, an **Allow** card
-  shows exactly what will happen. Nothing happens until you press **Allow**, so
-  text hidden in an issue cannot make Sovra change your code. Sovra still never
-  deletes anything on GitHub. See [GitHub in Sovra](docs/github.md).
+  reopens something, removes a label, marks all current notifications read, or
+  approves or blocks a pull request, an **Allow** card explains the action. For
+  a file change, the complete proposed text is reviewable in the card before
+  **Allow**. Text hidden in an issue or file cannot make Sovra change your code.
+  Sovra still never deletes anything on GitHub. See [GitHub in Sovra](docs/github.md).

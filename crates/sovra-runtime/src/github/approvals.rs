@@ -175,6 +175,46 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn label_removal_and_bulk_mark_read_stop_on_denial_or_timeout() {
+        let (tx, rx) = async_channel::unbounded();
+        let approvals = Arc::new(Approvals::new(tx, Duration::from_secs(600)));
+        let requests = [
+            GitHubRequest::Label {
+                repo: RepoName::parse("octocat/hello").expect("repo"),
+                number: 4,
+                add: vec!["needs-review".into()],
+                remove: vec!["approved".into()],
+            },
+            GitHubRequest::MarkNotificationsRead,
+        ];
+        for request in requests {
+            for answer in [Some(false), None] {
+                let card = approval_for(approvals.next_id(), &request)
+                    .expect("this existing-state change needs Allow");
+                let waiting = tokio::runtime::Handle::current().spawn({
+                    let approvals = approvals.clone();
+                    async move { approvals.ask(card).await }
+                });
+                let id = shown(&rx).await;
+                if let Some(allow) = answer {
+                    approvals.answer(id, allow);
+                } else {
+                    tokio::time::advance(Duration::from_secs(601)).await;
+                }
+                let outcome = waiting.await.expect("joined");
+                assert!(matches!(
+                    outcome,
+                    ApprovalOutcome::Refused | ApprovalOutcome::NoAnswer
+                ));
+                assert!(outcome.refusal().is_some());
+                ended(&rx, id).await;
+                // A late Allow after timeout or denial cannot authorize the action.
+                approvals.answer(id, true);
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_stopped_reply_takes_its_card_away() {
         let (tx, rx) = async_channel::unbounded();
         let approvals = Arc::new(Approvals::new(tx, Duration::from_secs(600)));

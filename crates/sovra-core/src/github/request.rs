@@ -191,7 +191,7 @@ pub enum GitHubImpact {
     /// Only looks.
     Reads,
     /// Adds something small and visible, signed as the person: an issue, a
-    /// comment, a label, a branch, a pull request to look at. Done when the
+    /// comment, new labels, a branch, a pull request to look at. Done when the
     /// person asked for it in the conversation.
     Adds,
     /// Changes code or what others rely on: merging, changing a file, closing or
@@ -395,11 +395,12 @@ impl GitHubRequest {
             | Self::ReadFile { .. } => GitHubImpact::Reads,
             Self::CreateIssue { .. }
             | Self::Comment { .. }
-            | Self::Label { .. }
             | Self::Assign { .. }
             | Self::CreateBranch { .. }
-            | Self::CreatePullRequest { .. }
-            | Self::MarkNotificationsRead => GitHubImpact::Adds,
+            | Self::CreatePullRequest { .. } => GitHubImpact::Adds,
+            Self::Label { remove, .. } if !remove.is_empty() => GitHubImpact::NeedsYourOk,
+            Self::Label { .. } => GitHubImpact::Adds,
+            Self::MarkNotificationsRead => GitHubImpact::NeedsYourOk,
             Self::Review { verdict, .. } => match verdict {
                 ReviewVerdict::Comment => GitHubImpact::Adds,
                 ReviewVerdict::Approve | ReviewVerdict::RequestChanges => GitHubImpact::NeedsYourOk,
