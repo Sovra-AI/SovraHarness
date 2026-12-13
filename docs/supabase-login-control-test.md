@@ -2,8 +2,9 @@
 
 Verified on macOS on 13 December 2026 at native commit `961adcb8` with the
 separate authentication companion pinned to `1856122`. The one-click Docker
-startup and native login lifecycle passed. Full repository CI is still pending;
-this report does not claim the branch is ready to merge.
+startup and native login lifecycle passed. The full `cargo xtask ci` gate passed
+at `e621dace`: 3,661 tests passed and 32 were skipped by the CI profile.
+See [the full CI run](https://github.com/Sovra-AI/SovraHarness/actions/runs/49078594009).
 
 ## One-click local startup
 
@@ -65,9 +66,13 @@ other app process or workspace was stopped or edited.
 - All five authentication-companion packaging tests passed.
 - The separate authentication-plugin suite passed 128 tests and Ruff; its GitHub
   checks passed on macOS, Windows and Linux at `1856122`.
-- Native Windows compilation and Linux nearby tests passed at `961adcb8`.
-  Full CI found two plugin-button Clippy issues; their behavior-preserving
-  corrections are awaiting the final full gate.
+- Native Windows compilation, Linux nearby tests, lint and the full xtask gate
+  passed at `e621dace`, including the two behavior-preserving Clippy corrections.
+- The parallel PR merge run found an upstream sign-in discovery test that only
+  selected a slash suggestion instead of sending it. The test-only correction
+  from `d8ec0ace` is included; it asserts selection, then uses the Send button.
+  The combined branch's PR checks are pending after that correction.
+- The full gate reported: `Release status: not due yet`.
 
 ## Teardown
 

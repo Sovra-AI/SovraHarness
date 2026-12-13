@@ -2,7 +2,7 @@
 
 This branch builds on the alpha login implementation at `b15765d0`. Authentication
 remains in the public template-derived `Sovra-AI/sovra-auth-plugin` repository.
-Its current integration branch is `feat/advanced-sign-in` (protocol version 1).
+The companion uses native protocol version 1; its pinned revision is recorded below.
 
 ## Implemented source paths
 
@@ -139,8 +139,11 @@ notarization.
 
 The temporary local Docker control passed native Development MCP login, wrong-password
 rejection and sign-out; the stored account matched the disposable Supabase user.
-See [the control report](supabase-login-control-test.md) for the scope and pending
-one-click startup verification. No hosted Supabase project was used.
+The one-click plugin startup also passed: the native button installed the plugin,
+started Docker and a fresh local Supabase stack, then connected its 14 MCP tools.
+The same stack passed the native login and sign-out lifecycle.
+See [the control report](supabase-login-control-test.md) for evidence and teardown.
+No hosted Supabase project was used.
 
 The companion is now pinned to `1856122`, whose 128 tests and cross-platform CI
 pass. Supabase project accounts accept HTTP only at literal `127.0.0.1` or `::1`
