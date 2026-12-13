@@ -16,6 +16,8 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- Open Advanced sign-in from the welcome screen or from Skills to connect an existing account.
+
 - Refuse to open the workspace after advanced sign-in if its local session could
   not be saved; preserve provider credentials for an explicit saved-sign-in retry.
 
@@ -59,10 +61,6 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 - **Plugins say what they do in everyday words.** Each plugin made by Sovra opens with the job it does for you, on its card and in the guides.
 
 ### Added
-
-- Begin native Advanced sign-in integration with provider-specific forms before
-  login, a Skills entry, bounded plugin process transport and cancellation. Bundled
-  runtime delivery, complete project-login adapters and verification remain in progress.
 
 - Prepare optional Alpha server sign-in and explicit stats sharing for future enterprise plugins, with protected access keys, owned cancellable requests, a native counter preview and a documented workspace bridge. No server or automatic activity collection is bundled.
 
