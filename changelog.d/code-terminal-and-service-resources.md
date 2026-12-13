@@ -11,5 +11,5 @@
   service's tools. A service's own prompts appear in the `/` menu as
   `/<service>:<prompt>`: type the prompt's details after it and the service's filled
   prompt goes to the helper. Services a project lists in `opencode.json`
-  (`mcp.servers`) show under More with **Add to Connections**; nothing starts until
+  (`mcp.servers`) show under More, in name order, with **Add to Connections**; nothing starts until
   you add it, and a program still asks you before it first runs.

@@ -518,53 +518,57 @@ fn suggested_services(mcp: &Value) -> Vec<SuggestedService> {
     let Some(entries) = entries else {
         return Vec::new();
     };
-    entries
-        .iter()
-        .filter(|(_, entry)| entry.get("enabled").and_then(Value::as_bool) != Some(false))
-        .filter_map(|(name, entry)| {
-            let text = |key: &str| entry.get(key).and_then(Value::as_str).map(str::trim);
-            match text("type") {
-                Some("remote") => {
-                    text("url")
-                        .filter(|url| !url.is_empty())
-                        .map(|url| SuggestedService::Remote {
+    let mut services: Vec<SuggestedService> =
+        entries
+            .iter()
+            .filter(|(_, entry)| entry.get("enabled").and_then(Value::as_bool) != Some(false))
+            .filter_map(|(name, entry)| {
+                let text = |key: &str| entry.get(key).and_then(Value::as_str).map(str::trim);
+                match text("type") {
+                    Some("remote") => text("url").filter(|url| !url.is_empty()).map(|url| {
+                        SuggestedService::Remote {
                             name: name.clone(),
                             url: url.to_owned(),
-                        })
+                        }
+                    }),
+                    Some("local") => {
+                        let command: Vec<String> = entry
+                            .get("command")
+                            .and_then(Value::as_array)?
+                            .iter()
+                            .map(|part| part.as_str().map(str::to_owned))
+                            .collect::<Option<_>>()?;
+                        let environment = entry
+                            .get("environment")
+                            .and_then(Value::as_object)
+                            .map(|values| {
+                                values
+                                    .iter()
+                                    .filter_map(|(key, value)| {
+                                        value.as_str().map(|value| (key.clone(), value.to_owned()))
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        command
+                            .first()
+                            .is_some_and(|program| !program.trim().is_empty())
+                            .then(|| SuggestedService::Local {
+                                name: name.clone(),
+                                command,
+                                environment,
+                            })
+                    }
+                    _ => None,
                 }
-                Some("local") => {
-                    let command: Vec<String> = entry
-                        .get("command")
-                        .and_then(Value::as_array)?
-                        .iter()
-                        .map(|part| part.as_str().map(str::to_owned))
-                        .collect::<Option<_>>()?;
-                    let environment = entry
-                        .get("environment")
-                        .and_then(Value::as_object)
-                        .map(|values| {
-                            values
-                                .iter()
-                                .filter_map(|(key, value)| {
-                                    value.as_str().map(|value| (key.clone(), value.to_owned()))
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    command
-                        .first()
-                        .is_some_and(|program| !program.trim().is_empty())
-                        .then(|| SuggestedService::Local {
-                            name: name.clone(),
-                            command,
-                            environment,
-                        })
-                }
-                _ => None,
-            }
-        })
-        .take(MAX_SUGGESTED_SERVICES)
-        .collect()
+            })
+            .collect();
+    // `serde_json`'s map order changes when another crate enables `preserve_order`.
+    // The macOS test build does, so the same file listed `docs` before `db` there
+    // and the other way around elsewhere. Name order is the same list everywhere.
+    services.sort_by(|left, right| left.name().cmp(right.name()));
+    services.truncate(MAX_SUGGESTED_SERVICES);
+    services
 }
 
 /// `compaction: { auto, background, keep: { tokens }, buffer }`.
