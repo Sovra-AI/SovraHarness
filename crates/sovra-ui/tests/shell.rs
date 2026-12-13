@@ -3302,6 +3302,15 @@ fn advanced_signin_is_available_before_login_and_preserves_failed_setup(cx: &mut
             cx.update_window(window.into(), |_, window, cx| {
                 reveal_login_control(window, "login-advanced-btn", cx);
                 window.click("login-advanced-btn", cx);
+                reveal_signin_control(window, "advanced-sign-in-screen", "advanced-email", cx);
+                assert!(window.try_find("advanced-password").is_some());
+                reveal_signin_control(
+                    window,
+                    "advanced-sign-in-screen",
+                    "advanced-provider-supabase-oauth",
+                    cx,
+                );
+                window.click("advanced-provider-supabase-oauth", cx);
                 reveal_signin_control(window, "advanced-sign-in-screen", "advanced-address", cx);
                 window.click("advanced-address", cx);
                 window.input("https://project.supabase.co", cx);
