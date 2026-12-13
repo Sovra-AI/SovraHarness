@@ -354,6 +354,8 @@ impl Shell {
                 if words.is_empty() {
                     self.select_tab(NavTab::Connections, cx);
                 } else {
+                    // The words become the search, so they leave the message box.
+                    self.clear_composer(window, cx);
                     self.present_connections(None, false, window, cx);
                 }
                 self.models().update(cx, |models, cx| {
@@ -562,6 +564,37 @@ mod tests {
 
     fn sent(commands: &async_channel::Receiver<Command>) -> Vec<Command> {
         std::iter::from_fn(|| commands.try_recv().ok()).collect()
+    }
+
+    /// `/connections photos` uses "photos" as the search, so the words must not
+    /// stay behind in the message box and end up in the next message.
+    #[gpui_kit::test]
+    fn the_connections_skill_takes_its_words_out_of_the_message_box(cx: &mut TestAppContext) {
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            draft(&shell, "/connections photos", window, cx);
+            shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Connections);
+            assert_eq!(
+                shell
+                    .read(cx)
+                    .models()
+                    .read(cx)
+                    .connection_search
+                    .read(cx)
+                    .value()
+                    .to_string(),
+                "photos"
+            );
+            assert_eq!(
+                shell.read(cx).composer_input.read(cx).value().to_string(),
+                ""
+            );
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

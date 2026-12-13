@@ -674,6 +674,9 @@ fn approval_card(card: &GitHubApproval, waiting: usize, cx: &App) -> impl IntoEl
                     div()
                         .id("github-approval-proposed-file")
                         .test_support()
+                        // Screen readers read the whole proposal, as sighted people
+                        // can scroll through it, before anyone presses Allow.
+                        .aria_label(content.clone())
                         .w_full()
                         .min_w_0()
                         .max_h(gpui_kit::relative(t.layout.approval_card_share))
