@@ -997,13 +997,36 @@ mod tests {
                 ..Default::default()
             },
         ));
-        let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
-            .await
-            .expect("bounded response")
-            .expect("event");
-        assert!(
-            matches!(event, Event::Auth(AuthEvent::Failed { message, .. }) if message.contains("bundled sign-in plugin"))
-        );
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match events.recv().await.expect("event") {
+                    // Switching sign-in methods also clears the previous server identity.
+                    Event::Auth(AuthEvent::Server(_)) => {}
+                    Event::Auth(AuthEvent::Failed { message, .. }) => {
+                        assert!(message.contains("bundled sign-in plugin"));
+                        break;
+                    }
+                    event => panic!("unexpected event before missing-plugin failure: {event:?}"),
+                }
+            }
+        })
+        .await
+        .expect("bounded response");
+        runtime.handle(AuthCommand::Load);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match events.recv().await.expect("event") {
+                    Event::Auth(AuthEvent::Server(_)) => {}
+                    Event::Auth(AuthEvent::Loaded { session, .. }) => {
+                        assert!(session.is_none(), "a missing plugin must leave no session");
+                        break;
+                    }
+                    event => panic!("unexpected event while checking session: {event:?}"),
+                }
+            }
+        })
+        .await
+        .expect("bounded session check");
         runtime.stop().await;
     }
 
