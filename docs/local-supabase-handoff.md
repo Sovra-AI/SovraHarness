@@ -5,6 +5,8 @@
 `feat/local-supabase-handoff-20261213` preserves the feature plus this handoff.
 It starts from Advanced sign-in revision `f8b43320f00ea04857e1a9e22bca09d1578856bb`.
 This handoff changes documentation only; it does not deploy a service or cut a release.
+The repository tracker is [issue #107](https://github.com/Sovra-AI/SovraHarness/issues/107).
+GitHub Projects placement is pending authorization for the CLI's `project` scope.
 
 [PR #99](https://github.com/Sovra-AI/SovraHarness/pull/99) integrated the local
 Supabase work into the Advanced sign-in branch. The companion's local HTTP
