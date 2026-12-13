@@ -1610,8 +1610,10 @@ fn official_card(
         let button = button
             .accessibility_label(if connected {
                 format!("{}: connected", connection.name)
+            } else if local {
+                label
             } else {
-                if local { label.clone() } else { format!("{label}: open Connections with its address filled in") }
+                format!("{label}: open Connections with its address filled in")
             })
             .on_click(cx.listener(move |shell, _, window, cx| {
                 if local {
