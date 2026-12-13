@@ -3348,6 +3348,16 @@ fn advanced_signin_is_available_before_login_and_preserves_failed_setup(cx: &mut
                     window.find("advanced-client-id").value(),
                     Some("registered-client")
                 );
+                reveal_signin_control(
+                    window,
+                    "advanced-sign-in-screen",
+                    "advanced-sign-in-status",
+                    cx,
+                );
+                assert_eq!(
+                    window.find("advanced-sign-in-status").label(),
+                    Some("The server is unavailable. Retry shortly.")
+                );
                 // A provider's public fields have different meanings on another service.
                 for (provider, expected) in [
                     ("advanced-provider-firebase", ""),

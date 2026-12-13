@@ -8,7 +8,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Styled as _, TestSupportExt as _, Window,
+    Render, Role, Styled as _, TestSupportExt as _, Window,
 };
 use sovra_core::advanced_signin::{MicrosoftCloud, SignInProgress, SignInProvider, SignInSetup};
 use sovra_core::{AuthCommand, AuthEvent, Command};
@@ -431,6 +431,8 @@ impl Render for AdvancedSignIn {
                 form = form.child(
                     design::paragraph(self.message.clone())
                         .id("advanced-sign-in-status")
+                        .role(Role::Status)
+                        .aria_label(self.message.clone())
                         .test_support(),
                 );
             }
@@ -580,6 +582,8 @@ impl Render for AdvancedSignIn {
         form = form.child(
             design::paragraph(self.message.clone())
                 .id("advanced-sign-in-status")
+                .role(Role::Status)
+                .aria_label(self.message.clone())
                 .test_support(),
         );
         if self.provider.is_project() {
