@@ -387,7 +387,10 @@ mod tests {
                     stats: approved_stats,
                 })
                 .await;
-            assert!(actor.pending.is_none(), "rejected consent must not start IO");
+            assert!(
+                actor.pending.is_none(),
+                "rejected consent must not start IO"
+            );
             assert!(!actor.state.busy);
             assert_eq!(actor.state.stats, stats);
             let Event::Auth(AuthEvent::Server(state)) = output.try_recv().expect("feedback") else {

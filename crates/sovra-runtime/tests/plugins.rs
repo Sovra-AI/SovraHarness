@@ -602,9 +602,7 @@ fn github_commit_in(
 /// A public read must not send a GitHub token, in a header or in the URL.
 fn carries_github_credential(request: &str) -> bool {
     let lower = request.to_ascii_lowercase();
-    lower.contains("authorization:")
-        || lower.contains("token=")
-        || lower.contains("access_token=")
+    lower.contains("authorization:") || lower.contains("token=") || lower.contains("access_token=")
 }
 
 /// Answers GitHub API and raw-file requests from `routes`, recording each path
@@ -968,12 +966,7 @@ async fn a_code_plugin_is_added_off_runs_when_on_and_asks_again_for_new_addresse
     )]);
     code_commit(&mut initial, FIRST, &[]);
     let routes = Arc::new(Mutex::new(initial));
-    serve_github(
-        listener,
-        routes.clone(),
-        Arc::default(),
-        Arc::default(),
-    );
+    serve_github(listener, routes.clone(), Arc::default(), Arc::default());
     let store = Arc::new(Store::default());
     let engine = Arc::new(CountingEngine::default());
     let client = sovra_runtime::start_with_services(
