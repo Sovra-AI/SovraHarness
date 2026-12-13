@@ -398,8 +398,13 @@ impl GitHubRequest {
             | Self::Assign { .. }
             | Self::CreateBranch { .. }
             | Self::CreatePullRequest { .. } => GitHubImpact::Adds,
-            Self::Label { remove, .. } if !remove.is_empty() => GitHubImpact::NeedsYourOk,
-            Self::Label { .. } => GitHubImpact::Adds,
+            Self::Label { remove, .. } => {
+                if remove.is_empty() {
+                    GitHubImpact::Adds
+                } else {
+                    GitHubImpact::NeedsYourOk
+                }
+            }
             Self::MarkNotificationsRead => GitHubImpact::NeedsYourOk,
             Self::Review { verdict, .. } => match verdict {
                 ReviewVerdict::Comment => GitHubImpact::Adds,
