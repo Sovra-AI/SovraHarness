@@ -2273,12 +2273,12 @@ fn typing_while_the_helper_works_steers_or_waits_at_every_size(cx: &mut TestAppC
                 prompt: "Use tabs".into()
             }
         );
-        // ⌘Enter waits until it finishes.
+        // The platform queue shortcut waits until the helper finishes.
         cx.update_window(window.into(), |_, window, cx| {
             reveal(window, "code-composer", "code-draft", cx);
             window.click("code-draft", cx);
             window.input("Then write the docs", cx);
-            window.press("cmd-enter", cx);
+            window.press("secondary-enter", cx);
         })
         .unwrap();
         settle(cx);
