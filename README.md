@@ -255,7 +255,8 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
 
 Advanced sign-in is in development. It connects existing services through the
 [authentication plugin](https://github.com/Sovra-AI/sovra-auth-plugin).
-New connections start with Supabase project accounts; choose another service as needed.
+Choose a project account or browser sign-in. With a configured Google desktop client,
+**Continue with Google** opens the browser without asking for registration details.
 See [verification status](docs/advanced-sign-in.md).
 
 </details>

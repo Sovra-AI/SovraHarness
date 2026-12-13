@@ -5,3 +5,5 @@
   still restore their chosen service.
 - **Switching sign-in services keeps your place.** Each service remembers its own
   connection fields while the form is open. Passwords and verification codes clear when you switch.
+- **Continue with Google from Advanced sign-in.** Use the configured desktop client
+  in your browser, or choose your own registration when needed.

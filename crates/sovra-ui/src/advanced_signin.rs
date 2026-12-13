@@ -24,6 +24,8 @@ pub(crate) struct AdvancedSignIn {
     provider: SignInProvider,
     profile_name: String,
     opened: bool,
+    google_ready: bool,
+    custom_google: bool,
     pending_setup: Option<SignInSetup>,
     provider_drafts: Vec<(SignInSetup, String)>,
     cloud: MicrosoftCloud,
@@ -45,6 +47,8 @@ impl AdvancedSignIn {
             provider: SignInProvider::SupabaseProject,
             profile_name: "work".into(),
             opened: false,
+            google_ready: false,
+            custom_google: false,
             pending_setup: None,
             provider_drafts: Vec::new(),
             cloud: MicrosoftCloud::default(),
@@ -86,6 +90,14 @@ impl AdvancedSignIn {
             self.wipe_credentials = true;
         }
         match event {
+            AuthEvent::Loaded { google_ready, .. } => self.google_ready = *google_ready,
+            AuthEvent::GoogleSignInStarted { .. } if self.using_configured_google() => {
+                self.message = "Finish signing in in your browser, then return to Sovra.".into();
+            }
+            AuthEvent::GoogleSignInCancelled if self.using_configured_google() => {
+                self.stage = SignInStage::Idle;
+                self.message = "Google sign-in was cancelled. You can try again.".into();
+            }
             AuthEvent::AdvancedSetup(Some(setup)) if !self.opened => {
                 self.pending_setup = Some(setup.clone());
                 self.message = "Your connection details are ready. Choose Use saved sign-in to check your account, or choose Connect and sign in.".into();
@@ -119,7 +131,6 @@ impl AdvancedSignIn {
             AuthEvent::AdvancedSetup(_)
             | AuthEvent::Server(_)
             | AuthEvent::LocalProfiles(_)
-            | AuthEvent::Loaded { .. }
             | AuthEvent::Submitting
             | AuthEvent::GoogleSignInStarted { .. }
             | AuthEvent::GoogleSignInCancelled
@@ -164,6 +175,8 @@ impl AdvancedSignIn {
     }
 
     fn apply_setup(&mut self, setup: SignInSetup, window: &mut Window, cx: &mut Context<Self>) {
+        self.custom_google =
+            setup.provider == SignInProvider::Google && !setup.client_id.is_empty();
         self.provider = setup.provider;
         self.cloud = setup.cloud;
         self.profile_name = setup.name;
@@ -212,8 +225,16 @@ impl AdvancedSignIn {
             field.update(cx, |input, cx| input.set_value("", window, cx));
         }
         self.confirm_forget = None;
-        self.message = provider.setup_hint().into();
+        self.message = if self.using_configured_google() {
+            String::new()
+        } else {
+            provider.setup_hint().into()
+        };
         cx.notify();
+    }
+
+    fn using_configured_google(&self) -> bool {
+        self.provider == SignInProvider::Google && self.google_ready && !self.custom_google
     }
 
     fn connection_setup(&self, cx: &Context<Self>) -> SignInSetup {
@@ -384,8 +405,86 @@ impl Render for AdvancedSignIn {
                 "Connect to the service that manages your account.",
                 cx,
             ))
-            .child(choices)
-            .child(design::paragraph(self.provider.setup_hint()));
+            .child(choices);
+        if self.using_configured_google() {
+            form = form.child(design::paragraph(
+                "Sign in with your Google account in your browser.",
+            ));
+            if !self.message.is_empty() {
+                form = form.child(
+                    design::paragraph(self.message.clone())
+                        .id("advanced-sign-in-status")
+                        .test_support(),
+                );
+            }
+            if self.stage == SignInStage::Idle {
+                return form
+                    .child(
+                        design::primary_button(
+                            "advanced-google-connect",
+                            "Continue with Google",
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if cx
+                                .global::<RuntimeClient>()
+                                .0
+                                .send(Command::Auth(AuthCommand::StartGoogleSignIn))
+                                .is_ok()
+                            {
+                                this.stage = SignInStage::Working;
+                                this.message = "Opening Google in your browser…".into();
+                            } else {
+                                this.message =
+                                    "Google sign-in could not start. Restart Sovra and try again."
+                                        .into();
+                            }
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        design::button(
+                            "advanced-google-custom",
+                            "Use my own Google Cloud client",
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.custom_google = true;
+                            this.message.clear();
+                            cx.notify();
+                        })),
+                    );
+            }
+            return form.child(
+                design::button("advanced-google-cancel", "Cancel sign-in", cx).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        if cx
+                            .global::<RuntimeClient>()
+                            .0
+                            .send(Command::Auth(AuthCommand::CancelGoogleSignIn))
+                            .is_err()
+                        {
+                            this.stage = SignInStage::Idle;
+                            this.message =
+                                "Sovra lost its connection. Restart Sovra and try again.".into();
+                            cx.notify();
+                        }
+                    }),
+                ),
+            );
+        }
+        if self.provider == SignInProvider::Google && self.google_ready {
+            form = form.child(
+                design::button("advanced-google-default", "Use Sovra’s Google sign-in", cx)
+                    .disabled(self.stage != SignInStage::Idle)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.custom_google = false;
+                        this.message.clear();
+                        cx.notify();
+                    })),
+            );
+        }
+        form = form.child(design::paragraph(self.provider.setup_hint()));
         if self.provider.needs_address() {
             let label = if self.provider == SignInProvider::Firebase {
                 "Project ID"

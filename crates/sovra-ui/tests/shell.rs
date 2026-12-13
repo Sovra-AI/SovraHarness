@@ -3381,6 +3381,85 @@ fn advanced_signin_is_available_before_login_and_preserves_failed_setup(cx: &mut
 }
 
 #[gpui_kit::test]
+fn advanced_google_uses_the_configured_desktop_client(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(900.), px(720.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        Root::new(shell, window, cx)
+    });
+    events
+        .send_blocking(Event::Auth(sovra_core::AuthEvent::Loaded {
+            session: None,
+            has_accounts: false,
+            google_ready: true,
+        }))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal_login_control(window, "login-advanced-btn", cx);
+        window.click("login-advanced-btn", cx);
+        reveal_signin_control(
+            window,
+            "advanced-sign-in-screen",
+            "advanced-provider-google",
+            cx,
+        );
+        window.click("advanced-provider-google", cx);
+        reveal_signin_control(
+            window,
+            "advanced-sign-in-screen",
+            "advanced-google-connect",
+            cx,
+        );
+        assert!(window.try_find("advanced-client-id").is_none());
+        assert!(
+            !std::iter::from_fn(|| commands.try_recv().ok()).any(|cmd| matches!(
+                cmd,
+                Command::Auth(sovra_core::AuthCommand::StartGoogleSignIn)
+            ))
+        );
+        window.click("advanced-google-connect", cx);
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok()).any(|cmd| matches!(
+                cmd,
+                Command::Auth(sovra_core::AuthCommand::StartGoogleSignIn)
+            ))
+        );
+        reveal_signin_control(
+            window,
+            "advanced-sign-in-screen",
+            "advanced-google-cancel",
+            cx,
+        );
+        window.click("advanced-google-cancel", cx);
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok()).any(|cmd| matches!(
+                cmd,
+                Command::Auth(sovra_core::AuthCommand::CancelGoogleSignIn)
+            ))
+        );
+    })
+    .unwrap();
+    events
+        .send_blocking(Event::Auth(sovra_core::AuthEvent::GoogleSignInCancelled))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal_signin_control(
+            window,
+            "advanced-sign-in-screen",
+            "advanced-google-custom",
+            cx,
+        );
+        window.click("advanced-google-custom", cx);
+        reveal_signin_control(window, "advanced-sign-in-screen", "advanced-client-id", cx);
+        window.remove_window();
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn advanced_project_signin_waits_for_verification_and_clears_password(cx: &mut TestAppContext) {
     let (client, commands, events) = Client::loopback();
     cx.update(|cx| sovra_ui::init(client, cx));
