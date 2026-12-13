@@ -98,7 +98,7 @@ requests so CI, changelog, and review happen before `main` moves.
    that fails is split so the broken pull request leaves the queue and the rest
    merge. The squash title is the PR title (gitmoji prefix, same style as
    commits), and the branch is deleted on merge. Label a pull request `full-ci`
-   to run the macOS suite on it before it queues. If GitHub reports a conflict,
+   to run the macOS suite on it before it queues (from its next push). If GitHub reports a conflict,
    rebase and push again; auto-merge stays on.
 
 Do not force-push `main`. Do not commit to `main` on your laptop except for

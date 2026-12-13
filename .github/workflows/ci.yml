@@ -22,9 +22,11 @@ name: CI
 on:
   push:
     branches: [main]
+  # Default types only. A `labeled` trigger starts a second run for the same commit
+  # (`cargo xtask pr` labels on creation); cancelling the first leaves a failed
+  # required `CI` result on that commit that blocks the merge. A label takes effect
+  # from the next push.
   pull_request:
-    # labeled/unlabeled: adding `full-ci` or `skip-changelog` takes effect at once.
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
   merge_group:
   workflow_dispatch:
     inputs:
