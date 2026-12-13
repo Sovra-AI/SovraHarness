@@ -720,7 +720,11 @@ mod tests {
                 asks,
                 matches!(
                     kind,
-                    Kind::CloseOrReopen | Kind::Review | Kind::Merge | Kind::WriteFile
+                    Kind::MarkNotificationsRead
+                        | Kind::CloseOrReopen
+                        | Kind::Review
+                        | Kind::Merge
+                        | Kind::WriteFile
                 ),
                 "{kind:?}"
             );

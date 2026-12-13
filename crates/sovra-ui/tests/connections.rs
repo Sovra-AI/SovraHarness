@@ -753,7 +753,34 @@ fn reveal_in_card(window: &mut Window, id: &'static str, cx: &mut App) {
             cx,
         );
     }
-    panic!("{id} must be reachable on the Allow card");
+    panic!(
+        "{id} must be reachable on the Allow card: target={:?}, card={:?}, visible={}",
+        window.find(id).bounds(),
+        window.find("github-approvals").bounds(),
+        window.find(id).visible()
+    );
+}
+
+/// Brings a bounded scroll area into the card by its hit target. Its complete
+/// content can be taller than the outer card viewport by design.
+fn reveal_scroll_area_in_card(window: &mut Window, id: &'static str, cx: &mut App) {
+    for _ in 0..60 {
+        window.render_frame(cx);
+        let target = window.find(id);
+        let bounds = target.bounds();
+        let card = window.find("github-approvals").bounds();
+        let center = bounds.center().y;
+        if target.visible() && center >= card.top() && center <= card.bottom() {
+            return;
+        }
+        let delta = if center < card.top() { 40. } else { -40. };
+        window.scroll(
+            "github-approvals",
+            ScrollDelta::Pixels(point(px(0.), px(delta))),
+            cx,
+        );
+    }
+    panic!("{id} scroll area must be reachable on the Allow card");
 }
 
 /// A GitHub change that matters shows an Allow card on whatever page is open,
@@ -800,9 +827,14 @@ fn github_allow_card_answers_only_on_the_persons_click(cx: &mut TestAppContext) 
                 // The complete proposal is part of the card even in a short
                 // window; the bounded inner review area keeps its controls usable.
                 assert!(window.try_find("github-approval-details").is_some());
-                reveal_in_card(window, "github-approval-proposed-file", cx);
+                reveal_scroll_area_in_card(window, "github-approval-proposed-file", cx);
                 let proposal = window.find("github-approval-proposed-file");
                 assert!(proposal.visible(), "proposal at {width}x{height} {scale}%");
+                window.scroll(
+                    "github-approval-proposed-file",
+                    ScrollDelta::Pixels(point(px(0.), px(-120.))),
+                    cx,
+                );
                 assert!(
                     proposal
                         .label()
