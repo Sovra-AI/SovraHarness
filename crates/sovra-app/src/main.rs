@@ -4,6 +4,7 @@
 //! Logic belongs in the library crates.
 
 mod logging;
+mod updater;
 
 #[cfg(test)]
 mod google_client;
@@ -269,6 +270,13 @@ fn main() -> anyhow::Result<ExitCode> {
                 data_dir.as_path().join("schedules.json"),
             ))),
             schedule_search: None,
+            notifications: Some(data_dir.as_path().join("notifications")),
+            updates: Some(sovra_runtime::UpdatesConfig {
+                updater: Arc::new(updater::VelopackUpdater::new(read_update_feed())),
+                directory: data_dir.as_path().join("updates"),
+                policy: sovra_core::updates::CheckPolicy::default(),
+                startup_delay: std::time::Duration::from_secs(20),
+            }),
         },
     )
     .context("failed to start the runtime")?;
@@ -375,6 +383,19 @@ fn terminal_config(data_dir: &std::path::Path) -> sovra_runtime::TerminalConfig 
         search_path: std::env::var_os("PATH"),
         use_login_env: true,
     }
+}
+
+/// `SOVRA_UPDATE_FEED`: a feed URL or local folder to update from instead of the
+/// published releases, for trying a release on an installed copy before publishing.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "sovra-app is the composition root and reads process environment variables once at startup"
+)]
+fn read_update_feed() -> Option<String> {
+    std::env::var("SOVRA_UPDATE_FEED")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
 }
 
 #[expect(
@@ -699,7 +720,25 @@ fn ollama_programs() -> Vec<std::path::PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::first_non_blank;
+    use super::{data_directory, first_non_blank};
+
+    /// An update replaces the installed app's folder; a person's data must never be
+    /// inside it. Sovra keeps it in the per-user data folder on every system.
+    #[test]
+    fn data_lives_apart_from_the_app_an_update_replaces() {
+        let dirs = directories::ProjectDirs::from("com", "Sovra", "SovraHarness").expect("home");
+        let data = data_directory(&dirs);
+        let executable = std::env::current_exe().expect("this executable");
+        let app_folder = executable.parent().expect("its folder");
+        assert!(
+            !app_folder.starts_with(&data),
+            "{app_folder:?} is inside {data:?}"
+        );
+        assert!(
+            !data.starts_with(app_folder),
+            "{data:?} is inside {app_folder:?}"
+        );
+    }
 
     #[test]
     fn an_empty_first_key_does_not_hide_the_second() {
