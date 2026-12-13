@@ -16,9 +16,21 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 531.0,
+        "x": 501.0,
         "y": 0.0,
         "width": 169.0,
+        "height": 33.0
+      }
+    },
+    {
+      "target": "35bbf3fe1309404d",
+      "label": "Notifications",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 670.0,
+        "y": 0.0,
+        "width": 22.0,
         "height": 33.0
       }
     },
@@ -28,7 +40,7 @@
       "bounds": {
         "x": 80.0,
         "y": 7.5,
-        "width": 451.0,
+        "width": 421.0,
         "height": 18.0
       }
     },
@@ -661,11 +673,11 @@
       }
     }
   ],
-  "total": 57,
+  "total": 58,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
-  "revision": "00da386bddbe7af3",
-  "view": "3f618c508dcb6fa0"
+  "revision": "51443391f7687b3f",
+  "view": "2fba82868e8c723b"
 }

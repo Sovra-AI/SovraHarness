@@ -48,8 +48,9 @@ backport policy.
 - `unsafe` is forbidden across the workspace.
 - The Rust toolchain is pinned (`rust-toolchain.toml`); the release workflow
   packages with Velopack and signs when signing credentials are configured.
-  Unsigned local installers are for testing; automatic update checks are not
-  implemented in the app. See the [roadmap](docs/roadmap.md).
+  Unsigned local installers are for testing. Installed copies check the published
+  GitHub Release feed every few hours; Velopack verifies each package's hash
+  before applying it after Sovra closes ([Notifications and updates](docs/notifications.md)).
 
 ## Data and execution boundaries
 
