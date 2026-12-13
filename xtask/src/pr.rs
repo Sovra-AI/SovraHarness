@@ -65,8 +65,8 @@ fn body(subjects: &str) -> String {
         .collect();
     format!(
         "## What\n\n{}\n\n## Validation\n\nThe `CI` check on this pull request runs every gate \
-         (`cargo xtask ci`). Opened with `cargo xtask pr`; it merges itself (squash) once that \
-         check passes.\n",
+         (`cargo xtask ci`): fast gates here, the full macOS suite in the merge queue. Opened \
+         with `cargo xtask pr`; it joins the queue and squash-merges once both pass.\n",
         commits.join("\n")
     )
 }
@@ -134,7 +134,10 @@ pub(crate) fn run(root: &Path, args: &[String]) -> anyhow::Result<()> {
     };
     if options.auto_merge && !options.draft {
         gh(root, &["pr", "merge", &url, "--auto", "--squash"])?;
-        println!("It merges itself (squash) when CI passes. Watch: gh pr checks {url} --watch");
+        println!(
+            "It joins the merge queue once the fast checks pass, then squash-merges after the \
+             queue's full run. Watch: gh pr checks {url} --watch"
+        );
     } else {
         println!("Merge it yourself when CI passes: gh pr merge {url} --squash");
     }

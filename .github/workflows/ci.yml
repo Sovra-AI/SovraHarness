@@ -5,7 +5,9 @@
 # Layout (the workspace test job runs on Apple Silicon, which materially reduces
 # the compile time compared with the Intel runner):
 #   lint      Ubuntu — fmt, layering, styles, docs, plugin.wasm, release files, deny, shear, clippy
-#   test      macOS  — nextest, including headless GPUI UI tests
+#   test      macOS  — nextest, including headless GPUI UI tests. Runs in the merge
+#             queue (one run per batch of up to 5 pull requests), on pushes to main and
+#             on manual runs; a pull request runs it only with the `full-ci` label
 #   nearby    Ubuntu — same-room code tests (macOS 15 runners block local multicast)
 #   compile   Windows — cargo check so the shipped OS still builds
 #   workflows Ubuntu — actionlint and zizmor over .github
@@ -20,6 +22,10 @@ name: CI
 on:
   push:
     branches: [main]
+  # Default types only. A `labeled` trigger starts a second run for the same commit
+  # (`cargo xtask pr` labels on creation); cancelling the first leaves a failed
+  # required `CI` result on that commit that blocks the merge. A label takes effect
+  # from the next push.
   pull_request:
   merge_group:
   workflow_dispatch:
@@ -115,7 +121,12 @@ jobs:
   test:
     name: Test
     needs: [changes]
-    if: needs.changes.outputs.rust == 'true'
+    # The full suite (25-80 minutes on the scarce macOS runners) runs once per
+    # merge-queue batch, on every push to main and on manual runs. A pull request
+    # gets the fast gates in minutes; label it `full-ci` to run the suite early.
+    if: >-
+      needs.changes.outputs.rust == 'true' &&
+      (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     runs-on: macos-15
     # A cold build of the test executables alone takes over 45 minutes. A test
     # that hangs is stopped by the profile's slow-timeout, not by this limit.
@@ -273,6 +284,8 @@ jobs:
         env:
           LINT: ${{ needs.lint.result }}
           RUST: ${{ needs.changes.outputs.rust }}
+          # A pull request without `full-ci` leaves the suite to the merge queue.
+          SUITE_DEFERRED: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           TEST: ${{ needs.test.result }}
           NEARBY: ${{ needs.nearby.result }}
           COMPILE: ${{ needs.compile.result }}
@@ -292,7 +305,11 @@ jobs:
             *) exit 1 ;;
           esac
           if [ "$RUST" = true ]; then
-            test "$TEST" = success
+            if [ "$SUITE_DEFERRED" = true ]; then
+              test "$TEST" = skipped
+            else
+              test "$TEST" = success
+            fi
             test "$NEARBY" = success
             test "$COMPILE" = success
           else
