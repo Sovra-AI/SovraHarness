@@ -157,13 +157,17 @@ offered for it. To give a finished Large model to the group, press
 
 ### On a computer that helps
 
-1. Open **Groups** and, under **Your choices for this computer**, turn on
-   **Help the group train**. It is off until you turn it on, and it stays as
-   you left it when Sovra restarts.
-2. That is all. When this computer is not training its own model and chat is
-   not busy, Sovra looks for a run a group member started with the group and
-   helps it. The Training page shows **Helping your group** with who is being
-   helped and how many rounds this computer has given.
+1. Open **Groups → Borrow an AI** and, under **Your choices for this
+   computer**, turn on **Help the group train**. It is off until you turn it
+   on, and it stays as you left it when Sovra restarts.
+2. That is all. Sovra looks only while this computer is idle: the switch is
+   on and **Stop helping** has not been pressed since this start, it is not
+   training its own model, not holding a run it started with the group
+   (including a paused one), not already helping, not writing a model trial,
+   not teaching a real model, and not in the middle of a chat answer. Help
+   starts only after another computer in this session says it is running a
+   shared run. The Training page shows **Helping your group** with who is
+   being helped and how many rounds this computer has given.
 3. **Stop helping** stops at once and keeps helping off until you restart
    Sovra, or turn **Help the group train** off and on again. Starting your own
    run also ends automatic helping, and your run starts.
@@ -935,7 +939,7 @@ an independent calculation from the model file (log-probabilities within
 | A sentence such as "Rounds must be between 20 and 100,000." | An Advanced value is out of range. Fix it or press **Reset to recommended**. |
 | "Create or join a group first." | **Train with my group** and **Share with my group** need a group. Open **Groups**. |
 | **Train with my group** is not offered for **Large** | Large trains on this computer only. Press **Share with my group** on the finished model to give it to everyone. |
-| No helpers join | Check that the other computer is in the same group, is running Sovra, has **Help the group train** on, is not training its own model, is not in the middle of a chat answer, and did not press **Stop helping** since it started. Your run must be running, not paused. A computer on Sovra 0.5.0 can help only a Starter run on recommended settings. |
+| No helpers join | Check that the other computer is in the same group, is running Sovra, has **Help the group train** on, and did not press **Stop helping** since it started. It also stays out while it is training its own model, holding a run it started with the group (including a paused one), already helping, writing a model trial, teaching a real model, or in the middle of a chat answer. Your run must be running, not paused, so that computer can hear it. A computer on Sovra 0.5.0 can help only a Starter run on recommended settings. |
 | "This computer is helping your group train. Stop helping before starting your own training." | This computer was told to help one computer with **Help now**. Press **Stop helping**. Automatic helping gives way by itself. |
 | "Helping is off until you restart Sovra, or turn Help the group train off and on again in Groups." | You pressed **Stop helping**. Do one of the two to help again. |
 | A group member has not received the model | Their computer must be on, running this version of Sovra and still in the group. Opening **Training** on it asks straight away. |
