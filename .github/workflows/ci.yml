@@ -56,6 +56,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.workflow == 'CI' && github.event_name == 'workflow_dispatch') }}
 
 permissions:
+  actions: read
   checks: read
   contents: read
 
@@ -114,7 +115,68 @@ jobs:
             exit 0
           fi
           echo "A successful Test check exists for $SHA: $passed"
-          echo "passed=$passed" >> "$GITHUB_OUTPUT"
+          if [[ "$passed" == "true" ]]; then
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # GitHub creates a new commit SHA when it lands a merge-queue tree on
+          # main. Reuse the queue's Test only when its source tree is identical.
+          if ! merge_runs="$(curl --retry 3 --retry-delay 2 --fail --silent --show-error \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs?event=merge_group&per_page=100")"; then
+            echo "::warning::Could not read merge-queue runs for $SHA; the full test suite will run."
+            echo "passed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! main_tree="$(curl --retry 3 --retry-delay 2 --fail --silent --show-error \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/commits/$SHA" | jq -er '.commit.tree.sha')"; then
+            echo "::warning::Could not read the main tree for $SHA; the full test suite will run."
+            echo "passed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! queue_shas="$(jq -r '[.workflow_runs[] | select(
+            .name == "CI" and .event == "merge_group" and .conclusion == "success" and
+            ((.head_branch // "") | startswith("gh-readonly-queue/main/"))
+          ) | .head_sha] | .[:25][]' <<< "$merge_runs")"; then
+            echo "::warning::Could not parse merge-queue runs; the full test suite will run."
+            echo "passed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          while IFS= read -r queue_sha; do
+            [[ -n "$queue_sha" ]] || continue
+            if ! queue_tree="$(curl --retry 3 --retry-delay 2 --fail --silent --show-error \
+              --header "Accept: application/vnd.github+json" \
+              --header "Authorization: Bearer $GH_TOKEN" \
+              --header "X-GitHub-Api-Version: 2022-11-28" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/commits/$queue_sha" | jq -er '.commit.tree.sha')"; then
+              continue
+            fi
+            [[ "$queue_tree" == "$main_tree" ]] || continue
+            if ! queue_checks="$(curl --retry 3 --retry-delay 2 --fail --silent --show-error \
+              --header "Accept: application/vnd.github+json" \
+              --header "Authorization: Bearer $GH_TOKEN" \
+              --header "X-GitHub-Api-Version: 2022-11-28" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/commits/$queue_sha/check-runs?per_page=100")"; then
+              continue
+            fi
+            if jq -e 'any(.check_runs[]; .name == "Test" and .conclusion == "success")' \
+              <<< "$queue_checks" >/dev/null; then
+              echo "A successful merge-queue Test exists for identical tree $main_tree ($queue_sha)."
+              echo "passed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done <<< "$queue_shas"
+
+          echo "No successful merge-queue Test found for tree $main_tree; the full test suite will run."
+          echo "passed=false" >> "$GITHUB_OUTPUT"
 
   lint:
     name: Lint
