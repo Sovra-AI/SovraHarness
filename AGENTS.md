@@ -162,8 +162,7 @@ the only download for fifteen days while 173 commits waited. Every agent owns pr
   `main`; otherwise hand it over ready to push ([Worktree first](#worktree-first-every-coding-environment):
   never merge into `main` silently). Say which version, or why you could not.
 - **Release sooner when it matters.** A fix for something broken in the published download
-  goes out the same day. A finished feature may go as soon as `main` is green. At most one
-  release per UTC day; never bump when nothing is under **Unreleased**.
+  goes out the same day. A finished feature may go as soon as `main` is green. At most one release per UTC day; never bump when nothing is under **Unreleased**.
 - **One command, its own commit.** In a worktree on its own branch (`release/X.Y.Z`) at the
   tip of `origin/main`, whose CI run is green
   (`gh run list --workflow ci.yml --branch main --limit 1`):
