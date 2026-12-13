@@ -565,13 +565,22 @@ fn welcome(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                     .cleanable(true),
             ),
         )
-        .child(safety_note(cx))
+        .child(safety_note(shell.plugins.width_class, cx))
 }
 
 /// The sealed box in one sentence, worded as on the website, with its guide one click away.
 const SAFETY_NOTE: &str = "Safe by design: plugin code runs in a sealed box. It cannot see your files, accounts or other plugins, and nothing runs until you choose Allow and turn on.";
+/// The same promise for a narrow pane, where the full sentence at large text sizes would
+/// be taller than the visible page. Screen readers still hear [`SAFETY_NOTE`].
+const SAFETY_NOTE_SHORT: &str = "Plugin code runs in a sealed box.";
 
-fn safety_note(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+fn safety_note(width: design::WidthClass, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let shown = match width {
+        design::WidthClass::Compact | design::WidthClass::Medium => SAFETY_NOTE_SHORT,
+        design::WidthClass::Expanded
+        | design::WidthClass::Large
+        | design::WidthClass::ExtraLarge => SAFETY_NOTE,
+    };
     let t = design::tokens(cx);
     h_flex()
         .id("plugins-safety")
@@ -601,7 +610,7 @@ fn safety_note(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                         .whitespace_normal()
                         .sovra_text(TextRole::Caption, cx)
                         .text_color(t.text_secondary)
-                        .child(SAFETY_NOTE),
+                        .child(shown),
                 ),
         )
         .child(
