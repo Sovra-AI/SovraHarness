@@ -1183,6 +1183,12 @@ for two";
             cx.update_window(window.into(), |_, window, cx| {
                 if entry.starts_with('/') {
                     draft(&shell, entry, window, cx);
+                    // The first submission accepts the slash-menu suggestion.
+                    // A separate Send action invokes the selected skill.
+                    shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+                    window.render_frame(cx);
+                    assert!(window.find("composer-skill-pill").visible());
+                    assert!(window.try_find("advanced-sign-in-screen").is_none());
                 } else {
                     shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
                     window.render_frame(cx);
@@ -1203,7 +1209,7 @@ for two";
                     window.render_frame(cx);
                     assert_eq!(shell.read(cx).state.active_tab, NavTab::Chat);
                 }
-                shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+                window.click("composer-send-btn", cx);
                 window.render_frame(cx);
                 assert!(window.find("advanced-sign-in-screen").visible());
                 assert!(window.try_find("advanced-email").is_some());
