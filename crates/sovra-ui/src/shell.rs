@@ -985,7 +985,8 @@ impl Shell {
                             });
                         }
                         if let sovra_core::Event::Auth(auth_event) = &event {
-                            shell.advanced_signin.update(cx, |view, cx| view.observed(auth_event, cx));
+                            let form_visible = shell.state.route == ScreenRoute::Login && shell.advanced_signin_open;
+                            shell.advanced_signin.update(cx, |view, cx| view.observed(auth_event, form_visible, cx));
                             if let sovra_core::AuthEvent::AdvancedSignInProgress(sovra_core::advanced_signin::SignInProgress::Browser { url }) = auth_event {
                                 cx.open_url(url);
                             }

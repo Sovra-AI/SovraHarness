@@ -83,7 +83,12 @@ impl AdvancedSignIn {
         self.opened = true;
     }
 
-    pub(crate) fn observed(&mut self, event: &AuthEvent, cx: &mut Context<Self>) {
+    pub(crate) fn observed(
+        &mut self,
+        event: &AuthEvent,
+        form_visible: bool,
+        cx: &mut Context<Self>,
+    ) {
         if matches!(
             event,
             AuthEvent::Failed { .. }
@@ -130,7 +135,9 @@ impl AdvancedSignIn {
                     SignInProgress::Browser { .. } => "Finish signing in in your browser. This screen will update when your account is verified.",
                 }.into();
             }
-            AuthEvent::Failed { message, .. } if self.stage != SignInStage::Idle => {
+            AuthEvent::Failed { message, .. }
+                if form_visible || self.stage != SignInStage::Idle =>
+            {
                 self.stage = SignInStage::Idle;
                 self.message.clone_from(message);
             }

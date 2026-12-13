@@ -3322,6 +3322,12 @@ fn advanced_signin_is_available_before_login_and_preserves_failed_setup(cx: &mut
             })
             .unwrap();
             assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command, Command::Auth(sovra_core::AuthCommand::StartAdvancedSignIn(setup)) if setup.address == "https://project.supabase.co" && setup.client_id == "registered-client")));
+            // A sign-out acknowledgement can arrive after the next attempt was queued.
+            events
+                .send_blocking(Event::Auth(sovra_core::AuthEvent::AdvancedSignedOut {
+                    message: "Earlier sign-in removed.".into(),
+                }))
+                .unwrap();
             events
                 .send_blocking(Event::Auth(sovra_core::AuthEvent::Failed {
                     field: sovra_core::auth::AuthField::General,

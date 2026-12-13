@@ -13,3 +13,4 @@
   form recognizes the project's response and tells you which step to retry.
 - **Sign-out finishes removing the saved account before another sign-in begins.**
   Returning to the form immediately no longer interrupts that cleanup.
+  The form explains when the saved account is gone and a fresh sign-in is needed.
