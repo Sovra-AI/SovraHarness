@@ -2199,3 +2199,65 @@ fn search_narrows_installed_plugins_and_catalog_entries_together(cx: &mut TestAp
         .unwrap();
     }
 }
+
+/// Regression: pasting `git@github.com:…` and pressing Enter did nothing visible.
+/// Enter must send the add, and the answer must appear inside the GitHub card, not
+/// at the top of a page scrolled far above it.
+#[gpui_kit::test]
+fn github_add_answers_next_to_the_address_box_and_enter_submits(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(
+                sovra_core::models::InterfaceScale::from_percent(scale),
+                cx,
+            );
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| Shell::new(0, window, cx));
+            shell.update(cx, |shell, cx| {
+                shell.select_tab(sovra_core::NavTab::Plugins, cx);
+            });
+            Root::new(shell, window, cx)
+        });
+        let ssh = "git@github.com:owner/writing-skills.git";
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "plugin-github-address", cx);
+            window.click("plugin-github-address", cx);
+            window.input(ssh, cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                command,
+                Command::Plugins(PluginCommand::AddFromGitHub { address }) if address == ssh
+            )),
+            "Enter in the GitHub address box sends Add from GitHub"
+        );
+        events
+            .send_blocking(Event::Plugins(PluginEvent::Error(
+                "That repository could not be read.".into(),
+            )))
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "plugin-notice", cx);
+            let card = window.find("plugin-add-github").bounds();
+            let notice = window.find("plugin-notice").bounds();
+            assert!(
+                notice.top() >= card.top() && notice.bottom() <= card.bottom(),
+                "the problem is shown inside the GitHub card"
+            );
+            let hero = window.find("plugins-hero").bounds();
+            assert!(
+                notice.top() > hero.bottom(),
+                "the problem is not drawn at the top of the page"
+            );
+        })
+        .unwrap();
+    }
+}

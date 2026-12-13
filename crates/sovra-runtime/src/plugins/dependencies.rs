@@ -238,6 +238,11 @@ pub(super) fn check_replacements(
     library: &PluginLibrary,
     store: &dyn PluginStore,
 ) -> Result<(), SkillError> {
+    // Most adds bring no dependencies. Without this, every installed package would be
+    // read, hashed and parsed below only to find nothing to compare.
+    if downloads.is_empty() {
+        return Ok(());
+    }
     for download in downloads {
         if let Some(existing) = library
             .installed

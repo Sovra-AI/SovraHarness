@@ -83,20 +83,25 @@ impl GitHubRepository {
         Self::parse(input).map(|repository| (repository, None))
     }
 
-    /// Accepts `https://github.com/owner/name`, `github.com/owner/name(.git)` or `owner/name`.
+    /// Accepts `https://github.com/owner/name`, `github.com/owner/name(.git)`, `owner/name`,
+    /// and the clone addresses GitHub's **Code** button offers (`git@github.com:owner/name.git`,
+    /// `ssh://git@github.com/owner/name.git`). Only the owner and name are kept: contents
+    /// are always read over HTTPS, so an SSH address needs no key.
     pub fn parse(input: &str) -> Result<Self, SkillError> {
         let mut text = input.trim();
         if let Some(cut) = text.find(['?', '#']) {
             text = &text[..cut];
         }
-        for prefix in ["https://", "http://"] {
+        for prefix in ["https://", "http://", "ssh://", "git+ssh://", "git://"] {
             if let Some(rest) = text.strip_prefix(prefix) {
                 text = rest;
+                break;
             }
         }
+        text = text.strip_prefix("git@").unwrap_or(text);
         text = text.strip_prefix("www.").unwrap_or(text);
         let lower = text.to_ascii_lowercase();
-        if lower.starts_with("github.com/") {
+        if lower.starts_with("github.com/") || lower.starts_with("github.com:") {
             text = &text["github.com/".len()..];
         } else if lower.contains('.') && lower.split('/').next().is_some_and(|h| h.contains('.')) {
             return Err(error(
