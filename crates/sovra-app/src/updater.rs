@@ -12,6 +12,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use sha2::Digest as _;
 use sovra_core::updates::{AppUpdater, CheckResult, UpdateError, is_newer};
 use velopack::locator::VelopackLocatorConfig;
 use velopack::sources::{AutoSource, UpdateSource};
@@ -24,7 +25,7 @@ const APP_ID: &str = "SovraHarness";
 const MAX_UPDATER_BYTES: u64 = 64 * 1024 * 1024;
 
 /// An installed copy uses Velopack's own manager. Anything else still reads the
-/// feed. On install, a published Linux package (the AppImage inside the nupkg,
+/// feed. On install, a published Linux package (the `AppImage` inside the nupkg,
 /// with no `UpdateNix`) is extracted beside the data folder and launched. A
 /// package that carries Velopack's updater is handed to that updater.
 enum Engine {
@@ -62,23 +63,22 @@ impl VelopackUpdater {
     /// lands its first install; tests pass a throwaway folder.
     fn open(
         feed: Option<String>,
-        install: Option<VelopackLocatorConfig>,
+        install: Option<&VelopackLocatorConfig>,
         stage: Option<PathBuf>,
     ) -> Self {
         let feed = feed.unwrap_or_else(|| FEED.to_owned());
         if feed != FEED {
             tracing::warn!(%feed, "updates come from a feed other than the published one");
         }
-        let engine = match UpdateManager::new(AutoSource::new(&feed), None, install.clone()) {
+        let engine = match UpdateManager::new(AutoSource::new(&feed), None, install.cloned()) {
             Ok(manager) => Engine::Installed(manager),
             Err(error) => {
                 tracing::info!(%error, "not a Velopack install; checking the feed anyway");
                 let channel = install
-                    .as_ref()
                     .and_then(manifest_channel)
                     .unwrap_or_else(|| packaged_channel().to_owned());
                 let stage = stage
-                    .or_else(|| install.as_ref().map(|item| item.RootAppDir.clone()))
+                    .or_else(|| install.map(|item| item.RootAppDir.clone()))
                     .unwrap_or_else(default_stage);
                 Engine::Portable {
                     feed,
@@ -94,7 +94,8 @@ impl VelopackUpdater {
     }
 
     /// The installed-copy constructor tests use.
-    fn located(feed: Option<String>, install: Option<VelopackLocatorConfig>) -> Self {
+    #[cfg(all(test, unix))]
+    fn located(feed: Option<String>, install: Option<&VelopackLocatorConfig>) -> Self {
         Self::open(feed, install, None)
     }
 }
@@ -377,7 +378,6 @@ fn verify_package(path: &Path, asset: &VelopackAsset) -> Result<(), UpdateError>
             asset.Version
         )));
     }
-    use sha2::Digest as _;
     let bytes = std::fs::read(path).map_err(|error| UpdateError(error.to_string()))?;
     let digest = sha2::Sha256::digest(&bytes);
     let got = hex(&digest);
@@ -455,8 +455,8 @@ fn write_stub_manifest(stage: &Path, channel: &str) -> Result<(), UpdateError> {
 /// The published Linux package stores the application at `lib/app/<id>.AppImage`
 /// and does not include `UpdateNix`. Place that file in `stage` (the app folder
 /// beside the data directory) and return its path. `Ok(None)` means this package
-/// has no AppImage, so the Velopack updater path still applies. The AppImage is
-/// not subject to [`MAX_UPDATER_BYTES`]: the published file is about 150MB.
+/// has no `AppImage`, so the Velopack updater path still applies. The `AppImage`
+/// is not subject to [`MAX_UPDATER_BYTES`]: the published file is about 150MB.
 fn place_appimage(
     package: &Path,
     stage: &Path,
@@ -535,10 +535,10 @@ fn is_appimage_entry(name: &str) -> bool {
     normalized == format!("lib/app/{APP_ID}.AppImage")
 }
 
-/// Start the extracted AppImage once this process has exited, so the new copy
+/// Start the extracted `AppImage` once this process has exited, so the new copy
 /// does not open chats while they are still being saved. The launcher is its
 /// own process group: it survives Sovra quitting, then replaces itself with
-/// the AppImage.
+/// the `AppImage`.
 fn launch_appimage(path: &Path, version: &str) -> Result<(), UpdateError> {
     let pid = std::process::id().to_string();
     let appimage = path.to_string_lossy().to_string();
@@ -566,7 +566,7 @@ fn launch_appimage(path: &Path, version: &str) -> Result<(), UpdateError> {
 /// The downloaded package carries Velopack's updater (`UpdateNix` / `UpdateMac`
 /// / `Update.exe`). Pull that one file out so it can wait for Sovra to quit and
 /// then apply the package. Nothing else in the archive is written here. An
-/// AppImage is not this file: it is placed by [`place_appimage`] instead, and
+/// An `AppImage` is not this file: it is placed by [`place_appimage`] instead, and
 /// entries larger than [`MAX_UPDATER_BYTES`] are not Velopack's updater.
 fn extract_updater(package: &Path, stage: &Path, version: &str) -> Result<PathBuf, UpdateError> {
     let file = std::fs::File::open(package).map_err(|error| UpdateError(error.to_string()))?;
@@ -666,7 +666,6 @@ fn packaged_channel() -> &'static str {
         ("windows", "aarch64") => "win-arm64",
         ("windows", _) => "win",
         ("linux", "aarch64") => "linux-arm64",
-        ("linux", _) => "linux",
         _ => "linux",
     }
 }
@@ -674,9 +673,10 @@ fn packaged_channel() -> &'static str {
 /// A first install from a source or dev build. Not the per-user data directory
 /// (`~/.local/share/sovraharness` on Linux): Velopack replaces this folder.
 fn default_stage() -> PathBuf {
-    directories::BaseDirs::new()
-        .map(|dirs| dirs.home_dir().join(".local").join("lib").join("sovra"))
-        .unwrap_or_else(|| std::env::temp_dir().join("sovra-install"))
+    directories::BaseDirs::new().map_or_else(
+        || std::env::temp_dir().join("sovra-install"),
+        |dirs| dirs.home_dir().join(".local").join("lib").join("sovra"),
+    )
 }
 
 fn manifest_channel(install: &VelopackLocatorConfig) -> Option<String> {

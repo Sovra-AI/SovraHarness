@@ -145,7 +145,7 @@ fn install(root: &Path, version: &str) -> VelopackLocatorConfig {
     }
 }
 
-fn updater(feed: &Path, install: VelopackLocatorConfig) -> VelopackUpdater {
+fn updater(feed: &Path, install: &VelopackLocatorConfig) -> VelopackUpdater {
     VelopackUpdater::located(Some(feed.display().to_string()), Some(install))
 }
 
@@ -188,7 +188,7 @@ fn a_published_version_is_found_downloaded_checked_and_handed_to_the_updater() {
     let feed = temp.path().join("feed");
     let root = temp.path().join("install");
     publish(&feed, &["0.12.0", "0.12.1"], &[]);
-    let copy = updater(&feed, install(&root, "0.12.0"));
+    let copy = updater(&feed, &install(&root, "0.12.0"));
 
     assert_eq!(copy.availability(), Ok(()));
     assert_eq!(copy.pending(), None);
@@ -207,7 +207,7 @@ fn a_published_version_is_found_downloaded_checked_and_handed_to_the_updater() {
 
     // Quitting before clicking keeps the download: the next start offers it
     // without asking the server again.
-    let next_start = updater(&feed, install(&root, "0.12.0"));
+    let next_start = updater(&feed, &install(&root, "0.12.0"));
     assert_eq!(next_start.pending().as_deref(), Some("0.12.1"));
 
     next_start
@@ -240,7 +240,7 @@ fn a_package_that_does_not_match_its_published_hash_is_never_installed() {
     let feed = temp.path().join("feed");
     let root = temp.path().join("install");
     publish(&feed, &["0.12.0", "0.12.2"], &["0.12.2"]);
-    let copy = updater(&feed, install(&root, "0.12.0"));
+    let copy = updater(&feed, &install(&root, "0.12.0"));
     assert_eq!(
         copy.check(),
         Ok(CheckResult::Available {
@@ -271,7 +271,7 @@ fn a_tampered_release_is_refused_and_offers_no_install() {
         sovra_runtime::RuntimeServices {
             notifications: Some(data.join("notifications")),
             updates: Some(sovra_runtime::UpdatesConfig {
-                updater: Arc::new(updater(&feed, install(&root, "0.12.0"))),
+                updater: Arc::new(updater(&feed, &install(&root, "0.12.0"))),
                 directory: data.join("updates"),
                 policy: CheckPolicy::default(),
                 startup_delay: Duration::ZERO,
@@ -376,13 +376,13 @@ fn the_newest_installed_copy_is_current_and_an_uninstalled_copy_still_sees_the_f
     let temp = tempfile::tempdir().expect("temp dir");
     let feed = temp.path().join("feed");
     publish(&feed, &["0.12.0", "0.12.1"], &[]);
-    let newest = updater(&feed, install(&temp.path().join("install"), "0.12.1"));
+    let newest = updater(&feed, &install(&temp.path().join("install"), "0.12.1"));
     assert_eq!(newest.check(), Ok(CheckResult::UpToDate));
 
     // No updater program and no install root: the feed is still read.
     let mut missing = install(&temp.path().join("other"), "0.12.0");
     missing.UpdateExePath = temp.path().join("other").join("absent");
-    let unpacked = updater(&feed, missing);
+    let unpacked = updater(&feed, &missing);
     assert_eq!(unpacked.availability(), Ok(()));
     assert_eq!(unpacked.pending(), None);
     assert_eq!(
@@ -442,7 +442,7 @@ fn a_new_version_becomes_one_notification_and_one_click_installs_it() {
         sovra_runtime::RuntimeServices {
             notifications: Some(data.join("notifications")),
             updates: Some(sovra_runtime::UpdatesConfig {
-                updater: Arc::new(updater(&feed, install(&root, "0.12.0"))),
+                updater: Arc::new(updater(&feed, &install(&root, "0.12.0"))),
                 directory: data.join("updates"),
                 policy: CheckPolicy::default(),
                 startup_delay: Duration::ZERO,
@@ -722,7 +722,7 @@ fn an_uninstalled_copy_installs_with_one_click_and_keeps_data() {
 }
 
 /// The published Linux full package: `SovraHarness.nuspec` and
-/// `lib/app/SovraHarness.AppImage`, and no updater binary. The AppImage is
+/// `lib/app/SovraHarness.AppImage`, and no updater binary. The `AppImage` is
 /// larger than the cap that applies to `UpdateNix`, matching the real feed
 /// (the 0.14.0 entry is about 150MB).
 fn published_linux_package(version: &str) -> Vec<u8> {
@@ -738,9 +738,10 @@ fn published_linux_package(version: &str) -> Vec<u8> {
     let script = b"#!/bin/sh\nexit 0\n";
     zip.write_all(script).expect("appimage script");
     let chunk = vec![0_u8; 1024 * 1024];
+    let chunk_len = u64::try_from(chunk.len()).expect("chunk");
     let mut left = super::MAX_UPDATER_BYTES + 1 - u64::try_from(script.len()).expect("script len");
     while left > 0 {
-        let n = std::cmp::min(left, u64::try_from(chunk.len()).expect("chunk")) as usize;
+        let n = usize::try_from(std::cmp::min(left, chunk_len)).expect("chunk fits");
         zip.write_all(&chunk[..n]).expect("appimage bytes");
         left -= u64::try_from(n).expect("written");
     }
@@ -776,7 +777,7 @@ fn assert_published_linux_layout(bytes: &[u8]) {
 }
 
 /// One Install of a source build against the published Linux layout places the
-/// AppImage beside the data folder and launches it after this process quits.
+/// `AppImage` beside the data folder and launches it after this process quits.
 #[test]
 fn a_source_build_installs_the_published_linux_appimage_and_keeps_data() {
     let temp = tempfile::tempdir().expect("temp dir");
@@ -909,7 +910,7 @@ fn appimage_launcher_pid(appimage: &Path) -> u32 {
                 }
             }
         }
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::yield_now();
     }
     panic!("one Install did not launch {}", appimage.display());
 }
