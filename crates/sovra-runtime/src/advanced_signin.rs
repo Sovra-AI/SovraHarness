@@ -168,6 +168,22 @@ async fn receive(
     }
 }
 
+/// Saved-setup lookup and credential removal require no browser or verification input.
+pub(crate) async fn without_input(
+    path: &Path,
+    setup: Option<&SignInSetup>,
+    operation: Operation,
+) -> Result<Outcome, String> {
+    let (progress, _updates) = async_channel::bounded(MAX_FRAMES);
+    let (_keep_open, cancelled) = tokio::sync::oneshot::channel();
+    tokio::time::timeout(
+        Duration::from_secs(45),
+        execute(path, setup, operation, None, None, progress, cancelled),
+    )
+    .await
+    .map_err(|_| "The saved sign-in could not be accessed in time. Unlock the credential store and try again.".to_owned())?
+}
+
 pub(crate) async fn execute(
     executable: &Path,
     setup: Option<&SignInSetup>,

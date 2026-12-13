@@ -11,3 +11,5 @@
   and errors are exposed as a named status on the form.
 - **Get the right help after an incorrect Supabase password or code.** The sign-in
   form recognizes the project's response and tells you which step to retry.
+- **Sign-out finishes removing the saved account before another sign-in begins.**
+  Returning to the form immediately no longer interrupts that cleanup.

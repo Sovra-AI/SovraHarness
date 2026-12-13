@@ -170,8 +170,9 @@ The same stack passed the native login and sign-out lifecycle.
 See [the control report](supabase-login-control-test.md) for evidence and teardown.
 No hosted Supabase project was used.
 
-The companion is now pinned to `1856122`, whose 128 tests and cross-platform CI
-pass. Supabase project accounts accept HTTP only at literal `127.0.0.1` or `::1`
+The original control run used companion revision `1856122`. The updated pin
+`82c30a4` recognizes the error fields returned by Supabase Auth v2.199.0.
+All 130 companion tests passed for that revision. Supabase project accounts accept HTTP only at literal `127.0.0.1` or `::1`
 addresses so the plugin's normal local Docker deployment needs no custom TLS
 certificate. Remote projects still require HTTPS; redirects remain disabled.
 

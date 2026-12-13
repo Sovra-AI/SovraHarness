@@ -337,8 +337,7 @@ impl Actor {
                     self.session_selected = true;
                     self.save().await;
                 }
-                self.start_advanced(setup, crate::advanced_signin::Operation::Logout, None)
-                    .await;
+                self.remove_advanced_credentials(setup).await;
             }
             AuthCommand::RestoreAdvancedSignIn(setup) => {
                 self.start_advanced(setup, crate::advanced_signin::Operation::Status, None)
@@ -428,14 +427,13 @@ impl Actor {
                 let saved = self.save().await;
                 self.forget_refresh_token().await;
                 self.emit(AuthEvent::SignedOut).await;
+                if let Some(setup) = connected {
+                    self.remove_advanced_credentials(setup).await;
+                }
                 if !saved {
                     self.fail(AuthField::General, "Signed out for this run, but the saved session could not be cleared. Try signing out again before closing Sovra.".into()).await;
                 }
                 self.emit_local_profiles().await;
-                if let Some(setup) = connected {
-                    self.start_advanced(setup, crate::advanced_signin::Operation::Logout, None)
-                        .await;
-                }
             }
         }
     }
@@ -580,25 +578,41 @@ impl Actor {
         }
     }
 
+    // A queued restore must wait until the credential store confirms removal.
+    async fn remove_advanced_credentials(
+        &mut self,
+        setup: sovra_core::advanced_signin::SignInSetup,
+    ) {
+        self.stop_browser_wait();
+        if let Err(message) = setup.validate() {
+            self.fail(AuthField::General, message.into()).await;
+            return;
+        }
+        let Some(path) = self.plugin_path.as_ref() else {
+            self.fail(AuthField::General, "The bundled sign-in plugin is missing. Reinstall Sovra to remove this saved sign-in.".into()).await;
+            return;
+        };
+        let outcome = crate::advanced_signin::without_input(
+            path,
+            Some(&setup),
+            crate::advanced_signin::Operation::Logout,
+        )
+        .await;
+        self.advanced_outcome(setup, outcome).await;
+    }
+
     fn load_advanced_setup(&mut self) {
         let Some(path) = self.plugin_path.clone() else {
             return;
         };
         let events = self.events.clone();
         self.advanced_tasks.push(self.handle.spawn(async move {
-            let (progress, _updates) = async_channel::bounded(8);
-            let (cancel, cancelled) = tokio::sync::oneshot::channel();
-            let result = crate::advanced_signin::execute(
+            let result = crate::advanced_signin::without_input(
                 &path,
                 None,
                 crate::advanced_signin::Operation::Saved,
-                None,
-                None,
-                progress,
-                cancelled,
             )
             .await;
-            drop(cancel);
             if let Ok(crate::advanced_signin::Outcome::SavedSetup(setup)) = result {
                 let _ = events
                     .send(Event::Auth(AuthEvent::AdvancedSetup(setup)))
@@ -984,6 +998,56 @@ fn denied_message(reason: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn saved_credential_removal_finishes_before_the_next_auth_command() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory.path().join("auth");
+        std::fs::write(
+            &executable,
+            r#"#!/bin/sh
+IFS= read -r request
+case "$request" in
+  *logout*) echo '{"version":1,"event":"signed_out","signed_out":true,"message":"Removed"}' ;;
+  *) echo '{"version":1,"event":"saved_setup","setup":null}' ;;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let (output, events) = async_channel::unbounded();
+        let mut runtime =
+            AuthRuntime::start(None, None, None, output, &tokio::runtime::Handle::current());
+        runtime.configure_plugin(Some(executable));
+        runtime.handle(AuthCommand::ForgetAdvancedSignIn(
+            sovra_core::advanced_signin::SignInSetup {
+                provider: sovra_core::advanced_signin::SignInProvider::Google,
+                client_id: "registered-client".into(),
+                ..Default::default()
+            },
+        ));
+        runtime.handle(AuthCommand::CancelAdvancedSignIn);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut removed = false;
+            loop {
+                match events.recv().await.unwrap() {
+                    Event::Auth(AuthEvent::AdvancedSignedOut { .. }) => removed = true,
+                    Event::Auth(AuthEvent::SignedOut) => {
+                        assert!(removed, "cancel interrupted credential removal");
+                        break;
+                    }
+                    Event::Auth(AuthEvent::Failed { message, .. }) => panic!("{message}"),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("credential removal and cancellation finish");
+        runtime.stop().await;
+    }
 
     #[tokio::test]
     async fn advanced_signin_without_a_bundled_runtime_fails_without_a_session() {
