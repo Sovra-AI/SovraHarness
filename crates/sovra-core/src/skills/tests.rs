@@ -486,7 +486,8 @@ fn voice_actions_resolve_arguments_aliases_and_disabled_state() {
 fn local_supabase_shortcuts_resolve_to_the_same_start_action() {
     let catalog = SkillCatalog::new(builtin_skills()).unwrap();
     for name in ["start-supabase", "local-supabase"] {
-        let invocation = catalog.resolve(&format!("/{name}")).unwrap().unwrap();
+        let prompt = format!("/{name}");
+        let invocation = catalog.resolve(&prompt).unwrap().unwrap();
         assert_eq!(
             invocation.skill.kind,
             SkillKind::Action(SkillAction::LocalSupabase)
