@@ -81,6 +81,36 @@ fn asking_for_a_new_coding_project_in_any_everyday_words_goes_to_code() {
     assert_eq!(built.device, None);
 }
 
+/// The message that stayed in chat: one slip ("wnat") hid the wish, so the chat
+/// helper tried to write the project in chat instead of opening Code.
+#[test]
+fn a_typo_in_the_wish_does_not_keep_a_new_coding_project_in_chat() {
+    let typed = "I wnat to start a new coding project that's for making a presnetaiton \
+                 deck,l it should be html and css so that it gets the best styling";
+    let started = project(typed, &[]);
+    assert_eq!(started.request.as_deref(), Some(typed));
+    for prompt in [
+        "I want to satrt a new coding project",
+        "I'd like to start a new codng project",
+        "Lets start a new porject in Python",
+        "i nede to write some code for the club",
+        "Buidl a website for our garden club",
+    ] {
+        assert!(
+            matches!(entry(prompt, &[]), Some(CodeEntry::NewProject(_))),
+            "{prompt}"
+        );
+    }
+    // Real words one letter away are not taken for slips.
+    for prompt in [
+        "I'm coming to the coding meetup",
+        "Pack the crate for the move",
+        "The node is down",
+    ] {
+        assert_eq!(entry(prompt, &[]), None, "{prompt}");
+    }
+}
+
 #[test]
 fn the_board_comes_from_the_message_or_from_what_it_points_back_to() {
     assert_eq!(
