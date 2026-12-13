@@ -883,34 +883,79 @@ fn a_source_build_installs_the_published_linux_appimage_and_keeps_data() {
 }
 
 /// The process that waits for this one to exit and then execs `appimage`.
+/// Linux lists it under `/proc`. The macOS test runner has no `/proc`, so the
+/// same command line is read from `ps` there.
 fn appimage_launcher_pid(appimage: &Path) -> u32 {
     use std::os::unix::ffi::OsStrExt as _;
     let needle = appimage.as_os_str().as_bytes();
     let pid = std::process::id().to_string();
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
-        if let Ok(entries) = std::fs::read_dir("/proc") {
-            for entry in entries.flatten() {
-                let Ok(id) = entry.file_name().to_string_lossy().parse::<u32>() else {
-                    continue;
-                };
-                let Ok(cmdline) = std::fs::read(entry.path().join("cmdline")) else {
-                    continue;
-                };
-                let mentions_appimage =
-                    cmdline.windows(needle.len()).any(|window| window == needle);
-                let mentions_us = cmdline
-                    .windows(pid.len())
-                    .any(|window| window == pid.as_bytes());
-                if mentions_appimage
-                    && mentions_us
-                    && cmdline.windows(4).any(|window| window == b"exec")
-                {
-                    return id;
-                }
-            }
+        if let Some(id) = launcher_pid_in_proc(needle, pid.as_bytes())
+            .or_else(|| launcher_pid_in_ps(needle, pid.as_bytes()))
+        {
+            return id;
         }
-        std::thread::yield_now();
+        std::thread::sleep(Duration::from_millis(50));
     }
     panic!("one Install did not launch {}", appimage.display());
+}
+
+fn command_is_launcher(command: &[u8], needle: &[u8], pid: &[u8]) -> bool {
+    !needle.is_empty()
+        && !pid.is_empty()
+        && command.windows(needle.len()).any(|window| window == needle)
+        && command.windows(pid.len()).any(|window| window == pid)
+        && command.windows(4).any(|window| window == b"exec")
+}
+
+fn launcher_pid_in_proc(needle: &[u8], pid: &[u8]) -> Option<u32> {
+    let entries = std::fs::read_dir("/proc").ok()?;
+    for entry in entries.flatten() {
+        let Ok(id) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        let Ok(cmdline) = std::fs::read(entry.path().join("cmdline")) else {
+            continue;
+        };
+        if command_is_launcher(&cmdline, needle, pid) {
+            return Some(id);
+        }
+    }
+    None
+}
+
+fn launcher_pid_in_ps(needle: &[u8], pid: &[u8]) -> Option<u32> {
+    // `-ww` keeps the whole command. A narrow `ps` column hides the AppImage path.
+    let output = std::process::Command::new("ps")
+        .args(["-axww", "-o", "pid=,command="])
+        .output()
+        .ok()?;
+    for line in output.stdout.split(|byte| *byte == b'\n') {
+        if let Some(id) = launcher_pid_from_ps_line(line, needle, pid) {
+            return Some(id);
+        }
+    }
+    None
+}
+
+fn launcher_pid_from_ps_line(line: &[u8], needle: &[u8], pid: &[u8]) -> Option<u32> {
+    let line = line.trim_ascii_start();
+    let split = line.iter().position(|byte| byte.is_ascii_whitespace())?;
+    let (id, command) = line.split_at(split);
+    let id = std::str::from_utf8(id).ok()?.parse().ok()?;
+    command_is_launcher(command, needle, pid).then_some(id)
+}
+
+#[test]
+fn ps_line_identifies_the_appimage_launcher() {
+    let line = b" 4242 sh -c while kill -0 \"$1\"; do sleep 0.2; done; exec \"$2\" sovra-appimage 99 /tmp/SovraHarness.AppImage";
+    assert_eq!(
+        launcher_pid_from_ps_line(line, b"/tmp/SovraHarness.AppImage", b"99"),
+        Some(4242)
+    );
+    assert_eq!(
+        launcher_pid_from_ps_line(line, b"/tmp/other.AppImage", b"99"),
+        None
+    );
 }
