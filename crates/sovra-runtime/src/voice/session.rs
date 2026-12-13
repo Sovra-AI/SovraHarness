@@ -101,7 +101,7 @@ impl SpeechEngine {
     async fn usable(&self) -> bool {
         let mut guard = self.current.lock().await;
         // try_wait needs a mutable child, which a pattern guard cannot borrow.
-        let alive = guard.as_mut().is_some_and(|session| session.alive());
+        let alive = guard.as_mut().is_some_and(SpeechSession::alive);
         if alive {
             return true;
         }
