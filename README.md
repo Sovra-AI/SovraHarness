@@ -35,7 +35,7 @@
 </p>
 
 <p align="center">
-  <sub>A real chat, answered by a free AI on this computer.</sub>
+  <sub>A free AI answering locally.</sub>
 </p>
 
 <br>
@@ -45,7 +45,7 @@
     <td width="25%" align="center" valign="top">
       <a href="#its-yours"><img src="docs/assets/readme/icon-yours.svg" alt="It's yours" width="48"></a><br>
       <b>It's yours</b><br>
-      <sub>Runs on your computer. No account, no sign-up.</sub>
+      <sub>Use Sovra without signing up.</sub>
     </td>
     <td width="25%" align="center" valign="top">
       <a href="#share-what-you-know"><img src="docs/assets/readme/icon-share.svg" alt="Share what you know" width="48"></a><br>
@@ -120,6 +120,8 @@ Invite your family or team with a link. Tell them once. Everyone's Sovra knows.
 | [Grok](https://github.com/Sovra-AI/sovra-grok) | Writes your projects. |
 | [OpenCode](https://github.com/Sovra-AI/sovra-opencode) | Writes your projects. |
 | [Markets and practice trading](https://github.com/Sovra-AI/sovra-trading-plugin) | Charts and sample money. |
+
+Supabase: **Start on this computer**.
 
 [Plugin sandboxes →](docs/plugin-workspaces.md) · [How plugins work →](docs/plugins.md) · [Make your own →](https://github.com/Sovra-AI/sovra-plugin-template)
 
@@ -251,6 +253,12 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
 - [Alpha server sign-in and stats sharing](docs/login-and-server-alpha.md): connect
   an optional enterprise server in Settings. A future plugin can prepare counters;
   you review them before sending. No central server or automatic tracking is bundled.
+
+Advanced sign-in is in development. It connects existing services through the
+[authentication plugin](https://github.com/Sovra-AI/sovra-auth-plugin).
+Choose a project account or browser sign-in. With a configured Google desktop client,
+**Continue with Google** opens the browser without asking for registration details.
+See [verification status](docs/advanced-sign-in.md).
 
 </details>
 

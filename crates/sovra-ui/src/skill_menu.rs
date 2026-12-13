@@ -358,6 +358,19 @@ impl Shell {
                 );
             }
             // One way to set up a board: the Raspberry Pi's own choice on Plugins.
+            SkillAction::LocalSupabase => {
+                if !arguments.trim().is_empty() {
+                    self.skill_menu.notice = Some("Use /start-supabase by itself to start the local service. Then choose what to do on its Plugins card.".into());
+                    cx.notify();
+                    return;
+                }
+                if let Some(plugin) = sovra_core::plugins::OFFICIAL_PLUGINS
+                    .iter()
+                    .find(|plugin| plugin.repository == "Sovra-AI/sovra-supabase")
+                {
+                    self.start_local_plugin(plugin, window, cx);
+                }
+            }
             SkillAction::RaspberryPi => self.show_board("raspberry-pi", window, cx),
             SkillAction::RemoteControl => {
                 if !crate::remote_control_view::is_remote_input(cx) {
@@ -369,6 +382,7 @@ impl Shell {
                     );
                 }
             }
+            SkillAction::AdvancedSignIn => self.open_advanced_signin(cx),
             SkillAction::Settings => self.select_tab(NavTab::Settings, cx),
             SkillAction::Notifications => self.open_notifications(cx),
             SkillAction::Updates => {
@@ -1170,6 +1184,59 @@ for two";
                 assert_eq!(shell.read(cx).composer_input.read(cx).value().as_ref(), "/");
             })
             .unwrap();
+        }
+    }
+
+    #[gpui_kit::test]
+    fn advanced_signin_skill_buttons_and_shortcuts_open_the_same_form(cx: &mut TestAppContext) {
+        for entry in ["/sign-in", "/advanced-sign-in", "card"] {
+            let (client, commands, _events) = Client::loopback();
+            cx.update(|cx| crate::init(client, cx));
+            let (shell, window) = open(cx, size(px(1280.), px(820.)));
+            cx.update_window(window.into(), |_, window, cx| {
+                if entry.starts_with('/') {
+                    draft(&shell, entry, window, cx);
+                    // The first submission accepts the slash-menu suggestion.
+                    // A separate Send action invokes the selected skill.
+                    shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+                    window.render_frame(cx);
+                    assert!(window.find("composer-skill-pill").visible());
+                    assert!(window.try_find("advanced-sign-in-screen").is_none());
+                } else {
+                    shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
+                    window.render_frame(cx);
+                    let title = shell
+                        .read(cx)
+                        .skills
+                        .find("sign-in")
+                        .expect("sign-in is discoverable")
+                        .friendly_card_copy()
+                        .friendly_title;
+                    let index = card_with_title(window, &title);
+                    // A no-argument action has one card button, with no
+                    // redundant example action.
+                    assert!(window.try_find(("skill-try-example", index)).is_none());
+                    click_visible(window, ("skill-use", index), cx);
+                    window.render_frame(cx);
+                    assert_eq!(shell.read(cx).state.active_tab, NavTab::Chat);
+                }
+                window.click("composer-send-btn", cx);
+                window.render_frame(cx);
+                assert!(window.find("advanced-sign-in-screen").visible());
+                assert!(window.try_find("advanced-email").is_some());
+                window.remove_window();
+            })
+            .unwrap();
+            assert!(
+                !std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                    command,
+                    Command::Auth(
+                        sovra_core::AuthCommand::StartAdvancedSignIn(_)
+                            | sovra_core::AuthCommand::StartProjectSignIn { .. }
+                    )
+                )),
+                "opening the form must not start sign-in"
+            );
         }
     }
 

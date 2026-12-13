@@ -126,6 +126,7 @@ enum Input {
 /// chain of these: each is made from a task of its own and handed back here, so
 /// an address that never answers holds up nothing but its own card.
 enum Step {
+    LocalFailed(String),
     LocalChecked {
         address: &'static str,
         host: sovra_core::plugins::HostProbe,
@@ -1422,15 +1423,30 @@ impl Actor {
         };
         let http = self.http.clone();
         let home = self.home.clone();
+        let service_root = self
+            .catalogue_path
+            .as_ref()
+            .and_then(|path| path.parent())
+            .map(|path| path.join("local-services"));
         self.mark(
             id,
             McpPhase::Connecting,
-            &format!("Checking {}…", host.runs),
+            &format!(
+                "Starting {} on this computer. The first download can take several minutes…",
+                connection.name
+            ),
         )
         .await;
         self.queue_local_check(id, connection.address, resume_saved, async move {
-            crate::local_host::prepare(&http, host, connection.address, intent, home.as_deref())
-                .await
+            crate::local_host::prepare(
+                &http,
+                host,
+                connection.address,
+                intent,
+                home.as_deref(),
+                service_root.as_deref(),
+            )
+            .await
         });
         false
     }
@@ -1441,15 +1457,21 @@ impl Actor {
         address: &'static str,
         resume_saved: bool,
         work: impl Future<
-            Output = (
-                sovra_core::plugins::HostProbe,
-                sovra_core::plugins::ServiceProbe,
-            ),
+            Output = Result<
+                (
+                    sovra_core::plugins::HostProbe,
+                    sovra_core::plugins::ServiceProbe,
+                ),
+                String,
+            >,
         > + Send
         + 'static,
     ) {
         self.connect_step(id, async move {
-            let (host, service) = work.await;
+            let (host, service) = match work.await {
+                Ok(probes) => probes,
+                Err(message) => return Step::LocalFailed(message),
+            };
             Step::LocalChecked {
                 address,
                 host,
@@ -1618,6 +1640,7 @@ impl Actor {
             return;
         }
         match step {
+            Step::LocalFailed(message) => self.mark(&id, McpPhase::Failed, &message).await,
             Step::LocalChecked {
                 address,
                 host,
