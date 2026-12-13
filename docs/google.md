@@ -158,7 +158,9 @@ and [desktop OAuth documentation](https://developers.google.com/identity/protoco
    copy `google-client.env.example` to the gitignored `google-client.env` and
    fill it in; `crates/sovra-app/build.rs` bakes it into every build (`cargo xtask
    dev`, `run`, `dist`). CI and release pipelines set the same names as build
-   environment variables, which win over the file:
+   environment variables, which win over the file. The release workflow requires both
+   the Actions variable `SOVRA_GOOGLE_CLIENT_ID` and the Actions secret
+   `SOVRA_GOOGLE_CLIENT_SECRET` before compiling the installers:
 
    ```sh
    SOVRA_GOOGLE_CLIENT_ID=… SOVRA_GOOGLE_CLIENT_SECRET=… cargo xtask dist

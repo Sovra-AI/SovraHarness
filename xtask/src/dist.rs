@@ -492,5 +492,16 @@ mod tests {
             assert!(workflow.contains(line), "missing {line}");
         }
         assert!(!workflow.contains(".apps.googleusercontent.com"));
+        let build = &workflow[workflow.find("      - name: Build\n").expect("build step")..];
+        let before_compile = build
+            .split_once("cargo build --release")
+            .expect("release build")
+            .0;
+        for name in ["SOVRA_GOOGLE_CLIENT_ID", "SOVRA_GOOGLE_CLIENT_SECRET"] {
+            assert!(
+                before_compile.contains(&format!("${{{name}:?")),
+                "a missing {name} must stop packaging"
+            );
+        }
     }
 }

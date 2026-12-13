@@ -9,8 +9,8 @@
 # version alone builds it only when its release is missing or incomplete (an
 # earlier run for it failed) and no earlier run is still working on it.
 #
-# Optional repository settings for sign-in (Settings → Secrets and variables →
-# Actions). The build bakes in whichever are set; none is required:
+# Repository settings for sign-in (Settings → Secrets and variables → Actions).
+# Google requires both settings for distribution. The GitHub id is optional.
 #   variable SOVRA_GITHUB_CLIENT_ID      public client id of the GitHub OAuth App
 #   variable SOVRA_GOOGLE_CLIENT_ID      Google "Desktop app" OAuth client id
 #   secret   SOVRA_GOOGLE_CLIENT_SECRET  that desktop client's secret
@@ -287,23 +287,16 @@ jobs:
         shell: bash
         env:
           SOVRA_REQUIRE_EMBEDDER: "1"
-          # crates/sovra-app/build.rs bakes these into the executable; an empty
-          # value is the same as none. The ids are public. Without the GitHub id
-          # Connect GitHub offers only the paste-a-key way in; without the Google
-          # pair Google starts by asking for a desktop client id.
+          # crates/sovra-app/build.rs embeds these desktop client settings.
           SOVRA_GITHUB_CLIENT_ID: ${{ vars.SOVRA_GITHUB_CLIENT_ID }}
           SOVRA_GOOGLE_CLIENT_ID: ${{ vars.SOVRA_GOOGLE_CLIENT_ID }}
           SOVRA_GOOGLE_CLIENT_SECRET: ${{ secrets.SOVRA_GOOGLE_CLIENT_SECRET }}
         run: |
-          # Says which are set, never their values, so a release built without
-          # one is visible on the run page instead of found by its users.
-          for name in SOVRA_GITHUB_CLIENT_ID SOVRA_GOOGLE_CLIENT_ID SOVRA_GOOGLE_CLIENT_SECRET; do
-            if [[ -n "${!name}" ]]; then
-              echo "$name is set and will be built in."
-            else
-              echo "::warning title=Sign-in setup::$name is not set for this repository, so this build ships without it."
-            fi
-          done
+          : "${SOVRA_GOOGLE_CLIENT_ID:?Set the Google desktop client ID in repository Actions variables}"
+          : "${SOVRA_GOOGLE_CLIENT_SECRET:?Set the Google desktop client secret in repository Actions secrets}"
+          if [[ -z "$SOVRA_GITHUB_CLIENT_ID" ]]; then
+            echo "::warning title=Sign-in setup::GitHub sign-in will require a pasted key."
+          fi
           cargo build --release --locked --package sovra-app
           mkdir -p target/pack
           cp "target/release/$EXE" target/pack/
