@@ -216,7 +216,6 @@ pub fn setup_guides() -> [&'static str; 4] {
 }
 
 fn is_complex_web_task(prompt: &str) -> bool {
-    let lower = prompt.to_lowercase().replace('’', "'");
     const BROWSE: &[&str] = &[
         "open the",
         "open a ",
@@ -259,6 +258,7 @@ fn is_complex_web_task(prompt: &str) -> bool {
         " link",
         " online",
     ];
+    let lower = prompt.to_lowercase().replace('’', "'");
     let browsing = BROWSE.iter().any(|phrase| lower.contains(phrase));
     let web = WEB.iter().any(|cue| lower.contains(cue))
         || crate::web_search::is_explicit_web_search(&lower);

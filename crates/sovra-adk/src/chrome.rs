@@ -90,7 +90,7 @@ impl Tool for ChromeTool {
         CHROME_HELPER_ID
     }
 
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Drive the visible Google Chrome window the person is watching. Use it to open a site, read the page, type in an ordinary search box, follow a link, or scroll. One started task continues across pages. Do not use it for a short fact lookup. Never type a password or a card number. action is open, snapshot, click, fill, scroll, or stop."
     }
 

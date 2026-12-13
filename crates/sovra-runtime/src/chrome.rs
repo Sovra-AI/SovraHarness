@@ -63,34 +63,38 @@ pub(crate) fn user_paths() -> ChromePaths {
     let home = std::env::var_os("HOME")
         .filter(|home| !home.is_empty())
         .map_or_else(|| PathBuf::from("."), PathBuf::from);
-    #[cfg(target_os = "macos")]
-    {
-        return ChromePaths {
-            chrome_app: PathBuf::from("/Applications/Google Chrome.app"),
-            chrome_binary: PathBuf::from(
-                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-            ),
-            config_dir: home.join("Library/Application Support/Google/Chrome"),
-            stage_dir: home.join("Library/Application Support/SovraHarness/chrome-helper"),
-        };
+    platform_paths(&home)
+}
+
+#[cfg(target_os = "macos")]
+fn platform_paths(home: &Path) -> ChromePaths {
+    ChromePaths {
+        chrome_app: PathBuf::from("/Applications/Google Chrome.app"),
+        chrome_binary: PathBuf::from(
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        ),
+        config_dir: home.join("Library/Application Support/Google/Chrome"),
+        stage_dir: home.join("Library/Application Support/SovraHarness/chrome-helper"),
     }
-    #[cfg(target_os = "linux")]
-    {
-        return ChromePaths {
-            chrome_app: PathBuf::from("/usr/bin/google-chrome"),
-            chrome_binary: PathBuf::from("/usr/bin/google-chrome"),
-            config_dir: home.join(".config/google-chrome"),
-            stage_dir: home.join(".local/share/sovra/chrome-helper"),
-        };
+}
+
+#[cfg(target_os = "linux")]
+fn platform_paths(home: &Path) -> ChromePaths {
+    ChromePaths {
+        chrome_app: PathBuf::from("/usr/bin/google-chrome"),
+        chrome_binary: PathBuf::from("/usr/bin/google-chrome"),
+        config_dir: home.join(".config/google-chrome"),
+        stage_dir: home.join(".local/share/sovra/chrome-helper"),
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    {
-        ChromePaths {
-            chrome_app: home.join("AppData/Local/Google/Chrome/Application/chrome.exe"),
-            chrome_binary: home.join("AppData/Local/Google/Chrome/Application/chrome.exe"),
-            config_dir: home.join("AppData/Local/Google/Chrome/User Data"),
-            stage_dir: home.join("AppData/Local/SovraHarness/chrome-helper"),
-        }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn platform_paths(home: &Path) -> ChromePaths {
+    ChromePaths {
+        chrome_app: home.join("AppData/Local/Google/Chrome/Application/chrome.exe"),
+        chrome_binary: home.join("AppData/Local/Google/Chrome/Application/chrome.exe"),
+        config_dir: home.join("AppData/Local/Google/Chrome/User Data"),
+        stage_dir: home.join("AppData/Local/SovraHarness/chrome-helper"),
     }
 }
 
@@ -436,7 +440,7 @@ mod bridge {
                 } else {
                     let result = value
                         .get("result")
-                        .map_or_else(|| value.to_string(), |item| item.to_string());
+                        .map_or_else(|| value.to_string(), ToString::to_string);
                     let _ = job.reply.send(Ok(result));
                 }
                 Some(stream)
