@@ -88,9 +88,10 @@ notifications read need `NeedsYourOk` because they change existing state. A
    area before the Allow button. Opening the existing file on GitHub does not
    approve the proposed text.
 2. The card appears above every page (`github_card::render_approvals`) with
-   **Allow**, **Don't allow** and **Look on GitHub first**. It takes at most
-   half the window's height and scrolls inside that, so the buttons and the
-   rest of the app stay reachable, even in a short window.
+   **Allow**, **Don't allow** and **Look on GitHub first**. It sits above the
+   page, never over the sidebar, takes at most half the page's height and
+   scrolls inside that, so the buttons and the rest of the app stay reachable,
+   even in a short window.
 3. Only **Allow** lets the call go ahead. **Don't allow**, ten minutes without an
    answer, a disconnect, or the reply being stopped all end it, and the model is
    told plainly that nothing changed. The card goes away in every case.
