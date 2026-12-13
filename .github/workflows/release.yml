@@ -4,7 +4,7 @@
 # push already starts CI.yml, so Release waits for that run instead of repeating
 # the full suite. Manually selected candidates and tags run the reusable CI here.
 # The package version comes from Cargo.toml. It is never the branch name.
-# Update feeds are produced; in-app update checks are not implemented yet.
+# Update feeds are produced here; installed copies read them (docs/notifications.md).
 # A version already published is not published again. A push that leaves the
 # version alone builds it only when its release is missing or incomplete (an
 # earlier run for it failed) and no earlier run is still working on it.

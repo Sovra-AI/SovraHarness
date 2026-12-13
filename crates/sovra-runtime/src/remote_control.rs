@@ -136,6 +136,9 @@ pub(crate) struct RemoteData {
     pub(crate) memory: Option<Arc<dyn MemoryStore>>,
     pub(crate) skills: Arc<tokio::sync::RwLock<Arc<SkillCatalog>>>,
     pub(crate) schedules: Option<ScheduleReader>,
+    pub(crate) notifications:
+        Option<tokio::sync::watch::Receiver<sovra_core::notifications::Inbox>>,
+    pub(crate) updates: Option<tokio::sync::watch::Receiver<sovra_core::updates::UpdateState>>,
     pub(crate) open_chat: OpenChat,
     pub(crate) workspaces: Option<crate::plugins::workspace::WorkspaceHost>,
 }
@@ -148,6 +151,8 @@ impl RemoteData {
             memory: None,
             skills: Arc::new(tokio::sync::RwLock::new(Arc::new(SkillCatalog::default()))),
             schedules: None,
+            notifications: None,
+            updates: None,
             open_chat: Arc::default(),
             workspaces: None,
         }
@@ -197,6 +202,15 @@ impl RemoteData {
                 None => Err("Schedules are not running in this session.".to_owned()),
             },
             DataQuery::Skills {} => Ok(data::skills(self.skills.read().await.skills())),
+            DataQuery::Notifications { limit } => {
+                let inbox = self
+                    .notifications
+                    .as_ref()
+                    .map(|reader| reader.borrow().clone())
+                    .unwrap_or_default();
+                let updates = self.updates.as_ref().map(|reader| reader.borrow().clone());
+                Ok(data::notifications(&inbox, updates.as_ref(), limit))
+            }
         };
         match value {
             Ok(value) => RemoteResponse::Result { value },

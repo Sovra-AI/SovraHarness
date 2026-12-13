@@ -38,9 +38,21 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 1111.0,
+        "x": 1081.0,
         "y": 0.0,
         "width": 169.0,
+        "height": 33.0
+      }
+    },
+    {
+      "target": "35bbf3fe1309404d",
+      "label": "Notifications",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 1250.0,
+        "y": 0.0,
+        "width": 22.0,
         "height": 33.0
       }
     },
@@ -50,7 +62,7 @@
       "bounds": {
         "x": 80.0,
         "y": 7.5,
-        "width": 1031.0,
+        "width": 1001.0,
         "height": 18.0
       }
     },
@@ -871,7 +883,7 @@
       }
     },
     {
-      "target": "e9d20c40dd568001",
+      "target": "a4321b3a479b39ac",
       "label": "Describe your next code change",
       "role": "MultilineTextInput",
       "visible": true,
@@ -883,7 +895,7 @@
       }
     },
     {
-      "target": "451508681ad5429b",
+      "target": "7e52cd8f185ec4c1",
       "visible": true,
       "bounds": {
         "x": 898.0,
@@ -1370,11 +1382,11 @@
       }
     }
   ],
-  "total": 120,
+  "total": 121,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
-  "revision": "772c4ec0446b07c9",
-  "view": "c4da1f505a03bdcb"
+  "revision": "a7a8b728ebe88f48",
+  "view": "3b98244dc868d2c3"
 }

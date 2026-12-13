@@ -65,6 +65,10 @@ pub enum SkillAction {
     Settings,
     AdvancedSignIn,
     RemoteControl,
+    /// Opens the bell's list of notifications.
+    Notifications,
+    /// Opens the list and looks for a new version of Sovra now.
+    Updates,
     /// Opens the Groups page on one of its pages.
     Groups(crate::group::GroupPage),
 }
