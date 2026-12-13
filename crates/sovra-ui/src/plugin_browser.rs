@@ -2148,7 +2148,11 @@ fn plugin_card(
     let mut card = card(cx)
         .id(("plugin-card", index))
         .test_support()
-        .aria_label(format!("{title}. {status}. {summary}. {}", source(plugin)))
+        .aria_label(format!(
+            "{title}. {status}. {}. {}",
+            summary.trim_end_matches('.'),
+            source(plugin)
+        ))
         .hover(|style| style.border_color(t.material_border_strong))
         .child(card_title(&title, icon, tone, status, cx))
         .children((!plugin.entry.description.trim().is_empty()).then(|| {
