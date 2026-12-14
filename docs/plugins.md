@@ -94,38 +94,33 @@ programs you choose, such as your own training scripts, on your computers. Offic
 plugins stay in **Made by Sovra** once installed, with **Turn off**,
 **Check for update** and **Remove** on their cards.
 
-An official plugin that works through a service names it
-(`OfficialPlugin::connection`): a program on this computer at a local address, or an
-online server with a browser sign-in. Once the plugin is on, its card says **First,
-connect it** and offers **Connect <service>** as the one primary step: it opens
-**Connections** with the name and address filled in, exactly as **Set up connection**
-under *What's included* does, and the person presses **Add server**. For a service
-with no host program, the card then says **Connected <service>** (from the Connections
-state, matched by address) and the first next step becomes primary.
+For Supabase, press **Start on this computer** on its plugin card, or use
+`/start-supabase` from Skills. Sovra installs/enables the official plugin, starts
+an installed Docker, downloads a pinned and checksum-verified Supabase tool,
+starts a local project, and connects its tools automatically. No hosted Supabase
+account, terminal command, or separate connection form is needed. If Docker is
+missing, the card offers its setup skill; operating-system installation prompts
+still apply.
 
-A local service can also name the program it runs inside (`OfficialConnection::host`).
-Supabase names Docker, and its service is the local tool server that `supabase start`
-serves at `http://127.0.0.1:54321/mcp` (plain HTTP is accepted only for this
-computer's own addresses). The card does not say **Connected** from a saved
-connection alone. It asks again: is Docker running, and does that address answer?
+The first download can take a few minutes. The card shows startup progress and
+only says **Connected Supabase** after Docker, the local service and its tool
+connection answer. Failures explain the next step and offer **Retry Supabase**.
+At least 6 GB of free space is required before setup. Tool output containing keys
+is never shown as progress or error text.
 
-- Docker is not installed: one button, **Install Docker**. That opens the setup
-  skill, which still asks before it installs anything.
-- Docker is installed but stopped, and Sovra can start it: Sovra starts Docker,
-  then connects. There is no extra choice. This happens only for a service the
-  person has already added.
-- Docker is installed, but this computer needs the person to open it: one button,
-  **Start Docker**. Pressing it starts Docker without a second question.
-- Docker is running and the address answers: the card says **Connected Supabase**.
+The project lives under Sovra's data folder at
+`connected-services/local-services/supabase`; its database volumes remain in
+Docker. Repeating startup preserves its settings and data. The Docker network
+binds published ports to `127.0.0.1`. The dashboard is at
+`http://127.0.0.1:54323`, and Sovra connects at `http://127.0.0.1:54321/mcp`.
+A service already answering at that address is connected without resetting or
+replacing it. Removing a connection does not delete the database.
 
-Nothing to sign in to, and no account. The plugin's **Set it up here** skill still
-installs Docker and the Supabase tool and starts Supabase when that is the job.
-Its skills then use those tools (tables, migrations, keys, types, logs, advisors,
-documentation) and the Supabase tool's commands, keeping every change as a file in
-the project. A plugin like it for another database follows the same layout: name
-the host on the connection, a *set up on this computer* skill, a *connect* skill,
-one skill per everyday job, an *own server* skill and `uninstall-plugin`. The
-readiness decision is shared; it is not a Supabase-only branch.
+Other official web services still open Connections with their details filled in.
+Local readiness follows the shared host/service checks. The Supabase adapter owns
+only its fixed local startup recipe; plugin files cannot supply arbitrary startup
+commands. Its existing skills cover tables, files, sign-in, backups and other
+work against the local service once connected.
 
 Turning on at install is the only difference from other GitHub plugins, and
 `turns_on_at_install` is true only for API version 1. An official plugin that

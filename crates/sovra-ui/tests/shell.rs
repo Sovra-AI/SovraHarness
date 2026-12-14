@@ -210,9 +210,18 @@ fn continue_as_guest_opens_the_workspace_without_an_account(cx: &mut TestAppCont
 }
 
 fn reveal_login_control(window: &mut gpui_kit::Window, id: &'static str, cx: &mut gpui_kit::App) {
+    reveal_signin_control(window, "sovra-login-screen", id, cx);
+}
+
+fn reveal_signin_control(
+    window: &mut gpui_kit::Window,
+    pane_id: &'static str,
+    id: &'static str,
+    cx: &mut gpui_kit::App,
+) {
     for _ in 0..40 {
         window.render_frame(cx);
-        let pane = window.find("sovra-login-screen").bounds();
+        let pane = window.find(pane_id).bounds();
         let bounds = window.find(id).bounds();
         assert!(
             bounds.left() >= pane.left() && bounds.right() <= pane.right(),
@@ -227,7 +236,7 @@ fn reveal_login_control(window: &mut gpui_kit::Window, id: &'static str, cx: &mu
             pane.bottom() - bounds.bottom()
         };
         window.scroll(
-            "sovra-login-screen",
+            pane_id,
             gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), delta)),
             cx,
         );
@@ -3260,4 +3269,344 @@ fn the_chat_box_pastes_from_the_keyboard_and_the_edit_menu(cx: &mut TestAppConte
         );
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn advanced_signin_is_available_before_login_and_preserves_failed_setup(cx: &mut TestAppContext) {
+    use gpui_kit::component::{Theme, ThemeMode};
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let (client, commands, events) = Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                Theme::change(mode, None, cx);
+                sovra_ui::design::set_interface_scale(
+                    sovra_core::models::InterfaceScale::from_percent(scale),
+                    cx,
+                );
+            });
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let shell = cx.new(|cx| Shell::new(0, window, cx));
+                Root::new(shell, window, cx)
+            });
+            events
+                .send_blocking(Event::Auth(sovra_core::AuthEvent::Loaded {
+                    session: None,
+                    has_accounts: false,
+                    google_ready: false,
+                }))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal_login_control(window, "login-advanced-btn", cx);
+                window.click("login-advanced-btn", cx);
+                reveal_signin_control(window, "advanced-sign-in-screen", "advanced-email", cx);
+                assert!(window.try_find("advanced-password").is_some());
+                reveal_signin_control(
+                    window,
+                    "advanced-sign-in-screen",
+                    "advanced-provider-supabase-oauth",
+                    cx,
+                );
+                window.click("advanced-provider-supabase-oauth", cx);
+                reveal_signin_control(window, "advanced-sign-in-screen", "advanced-address", cx);
+                window.click("advanced-address", cx);
+                window.input("https://project.supabase.co", cx);
+                reveal_signin_control(window, "advanced-sign-in-screen", "advanced-client-id", cx);
+                window.click("advanced-client-id", cx);
+                window.input("registered-client", cx);
+                reveal_signin_control(window, "advanced-sign-in-screen", "advanced-connect", cx);
+                window.click("advanced-connect", cx);
+            })
+            .unwrap();
+            assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command, Command::Auth(sovra_core::AuthCommand::StartAdvancedSignIn(setup)) if setup.address == "https://project.supabase.co" && setup.client_id == "registered-client")));
+            // A sign-out acknowledgement can arrive after the next attempt was queued.
+            events
+                .send_blocking(Event::Auth(sovra_core::AuthEvent::AdvancedSignedOut {
+                    message: "Earlier sign-in removed.".into(),
+                }))
+                .unwrap();
+            events
+                .send_blocking(Event::Auth(sovra_core::AuthEvent::Failed {
+                    field: sovra_core::auth::AuthField::General,
+                    message: "The server is unavailable. Retry shortly.".into(),
+                }))
+                .unwrap();
+            // A slow public-setup lookup must not replace a person's draft or
+            // change the screen after they have started configuring sign-in.
+            events
+                .send_blocking(Event::Auth(sovra_core::AuthEvent::AdvancedSetup(Some(
+                    sovra_core::advanced_signin::SignInSetup {
+                        client_id: "older-saved-client".into(),
+                        address: "https://older.supabase.co".into(),
+                        ..Default::default()
+                    },
+                ))))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal_signin_control(window, "advanced-sign-in-screen", "advanced-client-id", cx);
+                assert_eq!(
+                    window.find("advanced-client-id").value(),
+                    Some("registered-client")
+                );
+                reveal_signin_control(
+                    window,
+                    "advanced-sign-in-screen",
+                    "advanced-sign-in-status",
+                    cx,
+                );
+                assert_eq!(
+                    window.find("advanced-sign-in-status").label(),
+                    Some("The server is unavailable. Retry shortly.")
+                );
+                // A provider's public fields have different meanings on another service.
+                for (provider, expected) in [
+                    ("advanced-provider-firebase", ""),
+                    ("advanced-provider-supabase-oauth", "registered-client"),
+                ] {
+                    reveal_signin_control(window, "advanced-sign-in-screen", provider, cx);
+                    window.click(provider, cx);
+                    reveal_signin_control(
+                        window,
+                        "advanced-sign-in-screen",
+                        "advanced-client-id",
+                        cx,
+                    );
+                    assert_eq!(
+                        window
+                            .find("advanced-client-id")
+                            .value()
+                            .unwrap_or_default(),
+                        expected
+                    );
+                }
+                reveal_signin_control(window, "advanced-sign-in-screen", "advanced-back", cx);
+                window.click("advanced-back", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("sovra-login-screen").is_some());
+                window.remove_window();
+            })
+            .unwrap();
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn advanced_google_uses_the_configured_desktop_client(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(900.), px(720.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        Root::new(shell, window, cx)
+    });
+    events
+        .send_blocking(Event::Auth(sovra_core::AuthEvent::Loaded {
+            session: None,
+            has_accounts: false,
+            google_ready: true,
+        }))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal_login_control(window, "login-advanced-btn", cx);
+        window.click("login-advanced-btn", cx);
+        reveal_signin_control(
+            window,
+            "advanced-sign-in-screen",
+            "advanced-provider-google",
+            cx,
+        );
+        window.click("advanced-provider-google", cx);
+        reveal_signin_control(
+            window,
+            "advanced-sign-in-screen",
+            "advanced-google-connect",
+            cx,
+        );
+        assert!(window.try_find("advanced-client-id").is_none());
+        assert!(
+            !std::iter::from_fn(|| commands.try_recv().ok()).any(|cmd| matches!(
+                cmd,
+                Command::Auth(sovra_core::AuthCommand::StartGoogleSignIn)
+            ))
+        );
+        window.click("advanced-google-connect", cx);
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok()).any(|cmd| matches!(
+                cmd,
+                Command::Auth(sovra_core::AuthCommand::StartGoogleSignIn)
+            ))
+        );
+        reveal_signin_control(
+            window,
+            "advanced-sign-in-screen",
+            "advanced-google-cancel",
+            cx,
+        );
+        window.click("advanced-google-cancel", cx);
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok()).any(|cmd| matches!(
+                cmd,
+                Command::Auth(sovra_core::AuthCommand::CancelGoogleSignIn)
+            ))
+        );
+    })
+    .unwrap();
+    events
+        .send_blocking(Event::Auth(sovra_core::AuthEvent::GoogleSignInCancelled))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal_signin_control(
+            window,
+            "advanced-sign-in-screen",
+            "advanced-google-custom",
+            cx,
+        );
+        window.click("advanced-google-custom", cx);
+        reveal_signin_control(window, "advanced-sign-in-screen", "advanced-client-id", cx);
+        window.remove_window();
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn advanced_project_signin_waits_for_verification_and_clears_password(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(640.), px(420.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        Root::new(shell, window, cx)
+    });
+    events
+        .send_blocking(Event::Auth(sovra_core::AuthEvent::Loaded {
+            session: None,
+            has_accounts: false,
+            google_ready: false,
+        }))
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal_login_control(window, "login-advanced-btn", cx);
+        window.click("login-advanced-btn", cx);
+        reveal_signin_control(
+            window,
+            "advanced-sign-in-screen",
+            "advanced-provider-firebase",
+            cx,
+        );
+        window.click("advanced-provider-firebase", cx);
+        for (id, value) in [
+            ("advanced-address", "example-project"),
+            (
+                "advanced-client-id",
+                "AIzaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            ),
+            ("advanced-email", "sam@example.com"),
+            ("advanced-password", "test-only-password"),
+        ] {
+            reveal_signin_control(window, "advanced-sign-in-screen", id, cx);
+            window.click(id, cx);
+            window.input(value, cx);
+        }
+        reveal_signin_control(window, "advanced-sign-in-screen", "advanced-connect", cx);
+        window.click("advanced-connect", cx);
+        reveal_signin_control(window, "advanced-sign-in-screen", "advanced-password", cx);
+        assert_eq!(
+            window.find("advanced-password").value().unwrap_or_default(),
+            ""
+        );
+    })
+    .unwrap();
+    assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command,
+        Command::Auth(sovra_core::AuthCommand::StartProjectSignIn { setup, credentials })
+        if setup.provider == sovra_core::advanced_signin::SignInProvider::Firebase
+            && credentials.email == "sam@example.com" && credentials.password == "test-only-password"
+    )));
+    events
+        .send_blocking(Event::Auth(sovra_core::AuthEvent::AdvancedSignInProgress(
+            sovra_core::advanced_signin::SignInProgress::VerificationRequired,
+        )))
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        assert!(window.try_find("advanced-sign-in-screen").is_some());
+        reveal_signin_control(
+            window,
+            "advanced-sign-in-screen",
+            "advanced-verification-code",
+            cx,
+        );
+        window.click("advanced-verification-code", cx);
+        window.input("123456", cx);
+        reveal_signin_control(window, "advanced-sign-in-screen", "advanced-verify", cx);
+        window.click("advanced-verify", cx);
+    })
+    .unwrap();
+    assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command,
+        Command::Auth(sovra_core::AuthCommand::VerifyAdvancedSignIn { code }) if code == "123456"
+    )));
+    events
+        .send_blocking(Event::Auth(sovra_core::AuthEvent::Failed {
+            field: sovra_core::auth::AuthField::General,
+            message: "The verification code expired. Sign in again.".into(),
+        }))
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal_signin_control(window, "advanced-sign-in-screen", "advanced-recover", cx);
+        window.click("advanced-recover", cx);
+    })
+    .unwrap();
+    assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command,
+        Command::Auth(sovra_core::AuthCommand::RecoverAdvancedSignIn { email, .. }) if email == "sam@example.com"
+    )));
+    events
+        .send_blocking(Event::Auth(sovra_core::AuthEvent::AdvancedRecoverySent {
+            message: "Check your inbox, then return here to sign in.".into(),
+        }))
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        assert!(window.try_find("advanced-sign-in-screen").is_some());
+        reveal_signin_control(window, "advanced-sign-in-screen", "advanced-forget", cx);
+        window.click("advanced-forget", cx);
+    })
+    .unwrap();
+    assert!(
+        !std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+            command,
+            Command::Auth(sovra_core::AuthCommand::ForgetAdvancedSignIn(_))
+        ))
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal_signin_control(
+            window,
+            "advanced-sign-in-screen",
+            "advanced-forget-confirm",
+            cx,
+        );
+        window.click("advanced-forget-confirm", cx);
+        window.remove_window();
+    })
+    .unwrap();
+    assert!(
+        std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command,
+            Command::Auth(sovra_core::AuthCommand::ForgetAdvancedSignIn(setup))
+                if setup.provider == sovra_core::advanced_signin::SignInProvider::Firebase
+        ))
+    );
 }

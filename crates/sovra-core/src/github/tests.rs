@@ -77,7 +77,7 @@ fn searches_say_issues_or_pull_requests_once() {
 }
 
 #[test]
-fn only_issues_and_comments_change_things() {
+fn reads_change_nothing_and_writes_do() {
     let repo = RepoName::parse("a/b").expect("repo");
     assert!(
         GitHubRequest::Comment {
@@ -171,4 +171,121 @@ fn accounts_show_a_name_and_an_initial() {
         Some(&account())
     );
     assert_eq!(GitHubState::CheckingKey.account(), None);
+}
+
+#[test]
+fn labels_people_and_branches_are_checked() {
+    assert_eq!(clean_label(" bug "), Ok("bug".into()));
+    assert!(clean_label("").is_err());
+    assert!(clean_label("two\nlines").is_err());
+    assert!(clean_label(&"x".repeat(51)).is_err());
+    assert_eq!(clean_login("@octocat"), Ok("octocat".into()));
+    assert!(clean_login("-bad").is_err());
+    assert!(clean_login("a b").is_err());
+    assert_eq!(clean_branch("fix/typo"), Ok("fix/typo".into()));
+    assert!(clean_branch("").is_err());
+    assert!(clean_branch("a..b").is_err());
+    assert!(clean_branch("x.lock").is_err());
+    assert_eq!(MergeMethod::parse("Squash"), MergeMethod::Squash);
+    assert_eq!(MergeMethod::parse("whatever"), MergeMethod::Merge);
+    assert_eq!(
+        ReviewVerdict::parse("request changes"),
+        ReviewVerdict::RequestChanges
+    );
+    assert_eq!(ReviewVerdict::parse("approve"), ReviewVerdict::Approve);
+    assert_eq!(ReviewVerdict::parse(""), ReviewVerdict::Comment);
+}
+
+#[test]
+fn merging_writing_and_closing_need_the_persons_ok() {
+    let repo = RepoName::parse("a/b").expect("repo");
+    assert_eq!(
+        GitHubRequest::Notifications {
+            include_read: false,
+            limit: 10
+        }
+        .impact(),
+        GitHubImpact::Reads
+    );
+    assert_eq!(
+        GitHubRequest::MarkNotificationsRead.impact(),
+        GitHubImpact::NeedsYourOk
+    );
+    assert_eq!(
+        GitHubRequest::Label {
+            repo: repo.clone(),
+            number: 1,
+            add: Vec::new(),
+            remove: vec!["approved".into()],
+        }
+        .impact(),
+        GitHubImpact::NeedsYourOk
+    );
+    assert_eq!(
+        GitHubRequest::Label {
+            repo: repo.clone(),
+            number: 1,
+            add: vec!["needs-review".into()],
+            remove: Vec::new(),
+        }
+        .impact(),
+        GitHubImpact::Adds
+    );
+    assert_eq!(
+        GitHubRequest::CreatePullRequest {
+            repo: repo.clone(),
+            title: "t".into(),
+            body: String::new(),
+            from_branch: "fix".into(),
+            into_branch: None,
+            draft: false,
+        }
+        .impact(),
+        GitHubImpact::Adds
+    );
+    for request in [
+        GitHubRequest::Merge {
+            repo: repo.clone(),
+            number: 1,
+            method: MergeMethod::Merge,
+        },
+        GitHubRequest::SetOpen {
+            repo: repo.clone(),
+            number: 1,
+            open: true,
+        },
+        GitHubRequest::WriteFile {
+            repo,
+            path: "a.txt".into(),
+            branch: None,
+            content: String::new(),
+            message: "m".into(),
+        },
+    ] {
+        assert_eq!(request.impact(), GitHubImpact::NeedsYourOk, "{request:?}");
+        assert!(request.changes_things());
+    }
+}
+
+#[test]
+fn allow_cards_come_and_go_and_vanish_on_disconnect() {
+    let mut connection = GitHubConnection::default();
+    connection.apply(&changed(GitHubState::Connected(account())));
+    let card = approval_for(
+        5,
+        &GitHubRequest::Merge {
+            repo: RepoName::parse("a/b").expect("repo"),
+            number: 2,
+            method: MergeMethod::Merge,
+        },
+    )
+    .expect("asks");
+    connection.apply(&GitHubEvent::ApprovalAsked(card.clone()));
+    connection.apply(&GitHubEvent::ApprovalAsked(card.clone()));
+    assert_eq!(connection.asking, std::slice::from_ref(&card));
+    connection.apply(&GitHubEvent::ApprovalEnded { id: 5 });
+    assert_eq!(connection.asking, Vec::<GitHubApproval>::new());
+    connection.apply(&GitHubEvent::ApprovalAsked(card));
+    connection.apply(&changed(GitHubState::NotConnected));
+    assert_eq!(connection.asking, Vec::<GitHubApproval>::new());
 }

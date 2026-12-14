@@ -62,7 +62,9 @@ pub enum SkillAction {
     /// Opens Connections on the card that asks for a web address.
     ConnectService,
     RaspberryPi,
+    LocalSupabase,
     Settings,
+    AdvancedSignIn,
     RemoteControl,
     /// Opens the bell's list of notifications.
     Notifications,

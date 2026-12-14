@@ -45,7 +45,7 @@ detection; those are therefore not parity requirements.
 | `cd` | change the session's working folder | none (`workdir` per command only) | Missing (T05) |
 | `opencode_session_rename`, `opencode_worktree_*`, `opencode_models` | session/worktree/model management by the model | worktrees via the Git panel only | Missing as tools |
 | MCP tools `<server>_<tool>` | from configured servers | from services connected in Sovra | Done |
-| `opencode_list/read_mcp_resource` | MCP resources | none | Missing (E03) |
+| `opencode_list/read_mcp_resource` | MCP resources | `list_service_resources`, `read_service_resource` for services at a web address | Done (E03); programs on this computer offer tools only |
 | `opencode_session_search/read` | search past sessions (flagged) | none | Missing |
 | `execute` (Code Mode), `generate_image`, `generate_video`, `machine_*`, `automation_*`, `opencode_artifact_*` | flagged/hosted families | Sovra has Schedules, Saved work and chat image tools outside Code | Upstream-only (E04) |
 | Output truncation | 2,000 lines / 50 KiB, full text kept 7 days | same, private per session | Done |
@@ -109,7 +109,7 @@ detection; those are therefore not parity requirements.
 | Custom command files (`command/`, `commands/`), `$ARGUMENTS`, `$1…$N`, `` !`cmd` `` | yes | Done |
 | Command `agent`, `model`, `subagent` fields | applied to the request the command sends | Done (C10) |
 | Commands from config `commands.<name>` | listed under `/` unless a command file has the name | Done (C10) |
-| MCP prompts as `/<server>:<prompt>` | none | Missing (E03) |
+| MCP prompts as `/<server>:<prompt>` | `/<service>:<prompt> details` | Done (E03) |
 
 ## 5. Prompt box
 
@@ -132,7 +132,7 @@ detection; those are therefore not parity requirements.
 | Diff of each change, turn summary | yes | Done |
 | Review: split/unified, branch/turn sources, mark reviewed | **Review**: every file against the last commit or a branch, its changes, Mark reviewed | Done (U04): unified only; a turn's own changes are on its cards |
 | Approval card: once / always / decline with feedback | Allow, Always allow, Allow all edits, Decline, Tell it what to do instead | Done |
-| Terminal pane (PTY) | none; output inline and `!command` | Deferred (U01): see the plan |
+| Terminal pane (PTY) | **Terminal**: your shell in a pseudo-terminal, keys, paste and resize | Done (U01); shown without colours |
 | Command palette | none | Missing |
 | Token speed, per-turn tokens, retry countdown | retry countdown only | Partial |
 | Todos, working status, thinking | yes | Done |
@@ -160,7 +160,7 @@ detection; those are therefore not parity requirements.
 | `{env:}`, `{file:}` | yes | Done |
 | `permissions`, `instructions`, `model`, `default_agent`, `snapshots`, `formatter`, `worktree.directory` | honoured | Done |
 | `agents`, `commands` (and V1 `agent`, `command`) | honoured | Done (C08, C10) |
-| `mcp.servers` | warning only | Deferred (E03): see the plan |
+| `mcp.servers` | listed under More with **Add to Connections**; never started from the file | Done (native; E03) |
 | `compaction`, `tool_output` | honoured | Done (M01) |
 | `model#variant`, provider variants | the variant sets the thinking level (none, low, medium, high, max) | Done (native) |
 | `skills[]`, `references{}` | `skills` folders honoured (web addresses skipped); `references` warning only | Partial |
@@ -192,10 +192,10 @@ detection; those are therefore not parity requirements.
 | --- | --- | --- |
 | LSP | none; upstream has config but no runtime | Upstream-only (U05) |
 | Formatters (26 built-ins, auto-detected) | same table, opt-in | Done |
-| MCP servers from config, resources, prompts, OAuth | Sovra-connected tools only | Partial (E03) |
+| MCP servers from config, resources, prompts, OAuth | config servers offered for Connections; tools, resources and prompts; sign-in through Connections | Done (E03) |
 | Snapshots and revert | shadow git per turn | Done/Partial (S06) |
 | Git: status, commit, branch, worktrees | Git panel | Done |
-| Interactive terminal, process daemon | none | Missing (U01) |
+| Interactive terminal, process daemon | **Terminal** pane; background commands for the helper | Done (U01) |
 | Skills (folders, `SKILL.md`, `@skill`) | yes, plus the Skills page | Done |
 | OpenCode npm plugins and hooks | Sovra's own plugin system | Upstream-only (E02) |
 | `opencode run` flags (`-m`, `--agent`, `-s`, `--fork`, `--title`, `-f`, `--format json`) | `--code-headless` with all of them (`--file` for `-f`; JSON lines always) | Done (U02) |
@@ -210,4 +210,6 @@ detection; those are therefore not parity requirements.
 Done or native-equivalent at that baseline: the core edit/read/search/shell/web tools, permissions,
 configuration layers, instructions, skills, formatters, snapshots, git, goals and saved
 sessions, and typing while the helper works. The largest gaps recorded then were, in order of effect: an interactive terminal, background helpers that report
-later, and MCP resources and prompts.
+later, and MCP resources and prompts. The terminal and MCP resources and prompts have
+since been added; what remains is background helpers that report later and terminal
+colours.

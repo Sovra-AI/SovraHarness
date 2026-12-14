@@ -16,6 +16,46 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- Open Advanced sign-in from the welcome screen or from Skills to connect an existing account.
+
+- Refuse to open the workspace after advanced sign-in if its local session could
+  not be saved; preserve provider credentials for an explicit saved-sign-in retry.
+
+- Simplify stale sign-in result handling and verification forwarding to satisfy
+  the strict runtime lint gate without changing cancellation or MFA behavior.
+
+- Stage authentication as a nested macOS app bundle and locate its executable
+  inside Contents/MacOS. Keep build metadata outside the signed bundle.
+
+- Update the authentication companion to request provider-approved renewal of
+  Microsoft Entra saved sign-ins, including government and China clouds.
+
+- Name missing project keys and project IDs correctly in advanced sign-in, and
+  point Supabase users to the current Connect dialog for public connection details.
+
+- Represent advanced sign-in progress with one form stage so working and MFA
+  controls cannot enter conflicting states; keep the README status concise.
+  Pin the authentication companion fix that preserves a newer saved sign-in
+  when an older attempt is cancelled.
+
+- Add project password-reset email requests and confirmed removal of a saved
+  sign-in before login. Bind removal confirmation to the reviewed connection,
+  and keep recovery separate from authentication.
+- Remove the duplicate advanced Connect control found during native compilation.
+
+- Add native Supabase project and Firebase/Identity Platform sign-in forms with
+  provider-specific field hints, private password submission, masked TOTP input
+  and password clearing after submission or a provider change. Verification must
+  finish before a project session is accepted.
+
+- Stage the authentication plugin into development bundles and installers from
+  a pinned public source commit with a checked SHA-256 digest and frozen-runtime
+  smoke test; installed users do not need Python or a plugin-store account.
+
+- Advanced sign-in remembers public connection setup without trusting it as a
+  session, verifies saved sign-ins through the plugin and coordinates credential
+  removal on sign-out. Late setup results preserve the current form draft.
+
 ## [0.14.0] — 2026-12-13
 
 - **Plugins say what they do in everyday words.** Each plugin made by Sovra opens with the job it does for you, on its card and in the guides.

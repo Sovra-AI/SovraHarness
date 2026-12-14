@@ -224,7 +224,7 @@ pub fn default_sovra_srx_agents() -> Vec<SpecialistAgentSpec> {
             "GitHubAgent",
             "github",
             "GitHub & Pull Request Specialist",
-            "Your GitHub projects, once GitHub is connected in Connections: code, issues, pull requests and whether their checks passed. Opens an issue or adds a comment only when you ask.",
+            "Your GitHub projects, once GitHub is connected in Connections: what needs you, code, issues, pull requests, reviews, branches, history, releases and whether the checks passed. Opens issues, comments, labels, branches and pull requests when you ask, and shows you an Allow button before it merges, changes a file or closes anything. It never deletes anything.",
             false,
             ModelTier::Deep,
         ),

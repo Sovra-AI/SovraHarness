@@ -693,7 +693,9 @@ fn kind(request: &CodeToolRequest) -> CallKind {
         | CodeToolRequest::Patch { .. } => CallKind::Change,
         CodeToolRequest::Command { .. } => CallKind::Command,
         CodeToolRequest::Todo { .. } => CallKind::Todos,
-        CodeToolRequest::Connected { .. } => CallKind::Service,
+        CodeToolRequest::Connected { .. } | CodeToolRequest::ServiceResource { .. } => {
+            CallKind::Service
+        }
     }
 }
 
@@ -1262,6 +1264,25 @@ impl Access {
                 arguments,
                 ..
             } => self.connected(service_id, tool, arguments).await,
+            CodeToolRequest::ServiceResource {
+                service_id, uri, ..
+            } => {
+                let remote = self
+                    .remote
+                    .clone()
+                    .ok_or("Connected services aren't available in this session.")?;
+                remote
+                    .request(sovra_core::mcp::RemoteRequest {
+                        service_id,
+                        session_id: self.shared.session_id.clone(),
+                        request: match uri {
+                            Some(uri) => sovra_core::mcp::ServiceRequest::ReadResource { uri },
+                            None => sovra_core::mcp::ServiceRequest::ListResources,
+                        },
+                    })
+                    .await
+                    .map(|reply| reply.text)
+            }
         }
     }
 

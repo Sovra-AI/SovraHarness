@@ -213,7 +213,7 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
             "Stores photos and files, does work in the background, and answers questions about your information",
             "Checks it is healthy, keeps backups, and moves it to a computer you own",
         ],
-        needs: "Docker is a program on this computer that runs it. You need about 3 GB free. Sovra asks before it installs anything or deletes information. No account is needed.",
+        needs: "Docker is the program on this computer that runs it. Starting downloads Supabase if needed; allow at least 6 GB free. No hosted account is needed.",
         good_to_know: "This is for the service behind an app you are building. Sovra's own memory and knowledge stay as they are and do not use Supabase.",
         actions: &[
             OfficialAction {

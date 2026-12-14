@@ -113,6 +113,16 @@ pub(crate) fn classify(status: u16, out_of_requests: bool) -> CallError {
         429 => CallError::Busy,
         403 if out_of_requests => CallError::Busy,
         403 => CallError::NotAllowed,
+        405 => CallError::Failed(
+            "GitHub won't do that yet. A pull request may still need its checks to pass, an \
+             approval, or its conflicts fixed."
+                .into(),
+        ),
+        409 => CallError::Failed(
+            "Something on GitHub changed at the same moment. Look at it again, then try once \
+             more."
+                .into(),
+        ),
         410 => CallError::Failed("That repository has this feature switched off.".into()),
         422 => CallError::Failed(
             "GitHub couldn't understand that request. Try asking in a different way.".into(),

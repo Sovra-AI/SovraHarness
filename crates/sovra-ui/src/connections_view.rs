@@ -1110,11 +1110,42 @@ impl ModelsView {
             )
             .child(summary);
 
+        let query = self.connection_search.read(cx).value().to_string();
+        let found = catalogue.search(&query);
+        page = page.child(
+            div().w_full().max_w(t.layout.reading_width).child(
+                Input::new(&self.connection_search)
+                    .id("connection-search")
+                    .aria_label("Find a connection")
+                    .prefix(
+                        Icon::new(IconName::Search)
+                            .small()
+                            .text_color(t.text_secondary),
+                    )
+                    .cleanable(true),
+            ),
+        );
+        if found.is_empty() {
+            return page
+                .child(Self::render_no_connection_found(&query, cx))
+                .into_any_element();
+        }
         for group in CatalogueGroup::ALL {
-            let cells: Vec<AnyElement> = group
-                .kinds()
-                .map(|kind| Self::render_catalogue_card(catalogue.card(kind), cx))
+            let cells: Vec<AnyElement> = found
+                .iter()
+                .filter(|hit| hit.kind.group() == group)
+                .map(|hit| {
+                    Self::render_catalogue_card(
+                        catalogue.card(hit.kind),
+                        hit.because_of.as_deref(),
+                        cx,
+                    )
+                })
                 .collect();
+            // A search hides sections with nothing in them.
+            if cells.is_empty() {
+                continue;
+            }
             page = page.child(
                 v_flex()
                     .id(gpui_kit::SharedString::from(format!(
@@ -1138,7 +1169,65 @@ impl ModelsView {
         page.into_any_element()
     }
 
-    fn render_catalogue_card(card: &CatalogueCard, cx: &mut Context<Self>) -> AnyElement {
+    /// Nothing matched: say so, offer the way to add any other app, and a way back.
+    fn render_no_connection_found(query: &str, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let typed = query.trim();
+        v_flex()
+            .id("connections-no-match")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .p(t.space.large)
+            .gap(t.space.small)
+            .sovra_surface(Surface::Matte, cx)
+            .child(
+                div()
+                    .id("connections-no-match-title")
+                    .aria_label(format!("Nothing here matches “{typed}”"))
+                    .test_support()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::SectionTitle, cx)
+                    .child(format!("Nothing here matches “{typed}”")),
+            )
+            .child(caption(
+                "Try an everyday word, like email, photos, phone or code. Many other apps, \
+                 like Slack or Notion, give you an address for their tools: add it as an MCP server.",
+                cx,
+            ))
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .child(
+                        design::button("connections-no-match-add-tool", "Add MCP server", cx)
+                            .primary()
+                            .icon(IconName::Plus)
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.open_catalogue_kind(CatalogueKind::WebAddress, window, cx);
+                            })),
+                    )
+                    .child(
+                        design::button("connections-no-match-clear", "Show everything", cx)
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.connection_search.update(cx, |input, cx| {
+                                    input.set_value("", window, cx);
+                                });
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_catalogue_card(
+        card: &CatalogueCard,
+        because_of: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = design::tokens(cx);
         let slug = card.kind.slug();
         let kind = card.kind;
@@ -1236,6 +1325,21 @@ impl ModelsView {
                 .text_color(t.text_secondary)
                 .child(card.sentence),
         )
+        .children(because_of.map(|name| {
+            let words = format!("Matches your link “{name}”");
+            div()
+                .id(gpui_kit::SharedString::from(format!(
+                    "connection-match-{slug}"
+                )))
+                .aria_label(words.clone())
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .truncate()
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(t.text_secondary)
+                .child(words)
+        }))
         // Keeps every card's button on the same line within a row.
         .child(div().flex_1())
         .child(
