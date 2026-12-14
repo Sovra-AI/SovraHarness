@@ -126,7 +126,9 @@ pub(crate) fn classify(error: &AdkError) -> Failure {
         | ErrorCategory::Forbidden
         | ErrorCategory::NotFound
         | ErrorCategory::Cancelled
-        | ErrorCategory::Unsupported => Failure::Fatal,
+        | ErrorCategory::Unsupported
+        | ErrorCategory::ResourceExhausted
+        | ErrorCategory::Conflict => Failure::Fatal,
     }
 }
 

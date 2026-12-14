@@ -437,8 +437,19 @@ fn fixed_units(request: &LlmRequest) -> adk_core::Result<u64> {
     #[cfg(test)]
     FIXED_COUNTS.with(|counts| counts.set(counts.get() + 1));
     Ok(serialized_units(&request.config)?
-        .saturating_add(serialized_units(&request.tools)?)
+        .saturating_add(tool_units(&request.tools)?)
         .saturating_add(sovra_core::text_input_units(request.model.as_bytes())))
+}
+
+/// Tool names and schemas. `ToolDeclarations` is not serde-serializable in adk-core 3.
+fn tool_units(tools: &adk_core::ToolDeclarations) -> adk_core::Result<u64> {
+    let mut total = 0u64;
+    for (name, declaration) in tools {
+        total = total
+            .saturating_add(sovra_core::text_input_units(name.as_bytes()))
+            .saturating_add(serialized_units(declaration)?);
+    }
+    Ok(total)
 }
 
 #[cfg(test)]
@@ -697,7 +708,7 @@ mod tests {
             prepare(&mut request, budget(4096)).is_err(),
             "LlmRequest serialization skips tools, but admission must count them"
         );
-        request.tools.clear();
+        request.tools = adk_core::ToolDeclarations::new();
         request.contents.push(Content {
             role: "tool".into(),
             parts: vec![Part::FunctionResponse {

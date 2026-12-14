@@ -1,0 +1,1 @@
+- **Chat helpers use the current agent library.** Tools, cards and replies stay as they are.

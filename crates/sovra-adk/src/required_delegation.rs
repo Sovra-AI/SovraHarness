@@ -207,7 +207,6 @@ fn opening_user_text(request: &LlmRequest) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
@@ -240,10 +239,12 @@ mod tests {
 
     fn request(contents: Vec<Content>) -> LlmRequest {
         let mut request = LlmRequest::new("stubborn", contents);
-        request.tools = HashMap::from([
+        request.tools = [
             ("WebSearchAgent".to_owned(), json!({})),
             ("CodingAgent".to_owned(), json!({})),
-        ]);
+        ]
+        .into_iter()
+        .collect();
         request
     }
 

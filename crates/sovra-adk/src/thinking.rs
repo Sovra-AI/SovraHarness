@@ -571,7 +571,7 @@ mod tests {
                 budget_tokens: 32_000
             })
         );
-        assert!(budgeted.max_tokens > 32_000);
+        assert!(budgeted.max_tokens.is_some_and(|tokens| tokens > 32_000));
         assert_eq!(budgeted.effort, None);
         let off = anthropic_config(base(), &old, ThinkingLevel::Off);
         assert_eq!(off.thinking, None);

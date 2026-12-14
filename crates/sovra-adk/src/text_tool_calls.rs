@@ -227,8 +227,6 @@ fn text_of(content: &Content) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use adk_core::FinishReason;
     use serde_json::json;
 
@@ -270,11 +268,11 @@ mod tests {
 
     fn request(tools: &[&str]) -> LlmRequest {
         let mut request = LlmRequest::new("scripted", Vec::new());
-        let mut map = HashMap::new();
         for tool in tools {
-            map.insert((*tool).to_owned(), json!({ "name": tool }));
+            request
+                .tools
+                .insert((*tool).to_owned(), json!({ "name": tool }));
         }
-        request.tools = map;
         request
     }
 

@@ -4,7 +4,7 @@ members = ["crates/*", "xtask"]
 default-members = ["crates/sovra-app"]
 
 [workspace.package]
-version = "0.18.5"
+version = "0.18.6"
 edition = "2024"
 rust-version = "1.99.1"
 license = "LicenseRef-SustainableUse-1.0"
@@ -56,12 +56,11 @@ sovra-wasm = { path = "crates/sovra-wasm" }
 
 # External crates (versions verified on crates.io 2026-10-23)
 adk-agent = { version = "3.0.0", default-features = false }
-adk-core = "2.3.0"
-adk-model = { version = "2.3.0", default-features = false, features = ["gemini", "openai", "anthropic", "openrouter", "ollama"] }
-adk-runner = { version = "2.3.0", default-features = false }
-adk-session = { version = "2.3.0", default-features = false }
-adk-tool = { version = "2.3.0", default-features = false }
-adk-ui = { version = "2.2.0", default-features = false, features = ["adk-core"] } # compat::Tool must BE adk_core::Tool
+adk-core = "3.0.0"
+adk-model = { version = "3.0.0", default-features = false, features = ["gemini", "openai", "anthropic", "openrouter", "ollama"] }
+adk-runner = { version = "3.0.0", default-features = false }
+adk-session = { version = "3.0.0", default-features = false }
+adk-tool = { version = "3.0.0", default-features = false }
 anyhow = "1.0.104"
 # Password hashing for local sign-in accounts: Argon2id with the crate's OWASP-aligned
 # defaults, stored as PHC strings (salt + parameters embedded).
