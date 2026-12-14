@@ -1,5 +1,7 @@
-//! Looks for new versions of Sovra in the background, downloads one quietly and
-//! installs it when the person clicks **Restart to update**.
+//! Looks for new versions of Sovra in the background and downloads one quietly.
+//! The bell says a new version is released as soon as it is known. **Restart to
+//! update** installs it: if the click arrives while the download is still going,
+//! it waits in this worker's queue until the package is checked, then hands off.
 //!
 //! One worker owns every step, so two checks, a check and an install, or two
 //! downloads can never overlap. The installer itself is the composition root's

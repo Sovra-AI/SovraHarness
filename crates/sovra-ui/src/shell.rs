@@ -3091,8 +3091,10 @@ impl Render for Shell {
             .child(body_view)
             .child(
                 h_flex()
+                    .w_full()
                     .h(t.layout.status_height)
                     .flex_shrink_0()
+                    .overflow_hidden()
                     .px(t.space.small)
                     .justify_between()
                     .items_center()
@@ -3104,11 +3106,14 @@ impl Render for Shell {
                     // The installed version, quietly bottom left, for "which version do I have?".
                     // Plain drawn text with no accessible label: labelled elements are what a
                     // phone reads, and its saved readouts must not change with every release.
+                    // It yields width on a narrow window so the bell stays on screen.
                     .child(
                         div()
                             .id("status-version")
                             .test_support()
-                            .flex_shrink_0()
+                            .min_w_0()
+                            .flex_shrink(1.)
+                            .truncate()
                             .px(t.space.small)
                             .child(concat!("Sovra ", env!("CARGO_PKG_VERSION"))),
                     )
@@ -3136,18 +3141,24 @@ impl Render for Shell {
                         h_flex()
                             .flex_1()
                             .min_w_0()
+                            .flex_shrink(1.)
                             .items_center()
                             .justify_end()
                             .gap(t.space.small)
                             .children(
                                 connection.map(|label| div().min_w_0().truncate().child(label)),
                             )
-                            .children(status_bell.into_iter().flatten())
+                            .children(status_bell.into_iter().flatten().map(|item| {
+                                // The pill and the bell stay whole. The model name
+                                // beside them is what gives up width.
+                                div().flex_shrink_0().child(item)
+                            }))
                             .child(
                                 div()
                                     .id("status-model")
                                     .test_support()
                                     .min_w_0()
+                                    .flex_shrink(1.)
                                     .truncate()
                                     .role(Role::Button)
                                     .aria_label(model.clone())
