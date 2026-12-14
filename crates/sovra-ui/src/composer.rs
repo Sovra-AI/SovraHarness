@@ -188,7 +188,7 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                         .items_center()
                         .gap(t.space.small)
                         .p(t.space.small)
-                        .sovra_surface(design::Surface::Subtle, cx)
+                        .sovra_surface(Surface::Subtle, cx)
                         .child(div().flex_1().min_w_0().child(details))
                         .child(
                             design::button(("remove-attachment", index), "", cx)
@@ -232,7 +232,7 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 .w_full()
                 .gap(t.space.small)
                 .p(t.space.medium)
-                .sovra_surface(design::Surface::Subtle, cx)
+                .sovra_surface(Surface::Subtle, cx)
                 .child(
                     div()
                         .sovra_text(TextRole::Body, cx)

@@ -4346,7 +4346,7 @@ impl CodeView {
     fn code_model_list(
         &self,
         session: &CodeSessionSummary,
-        cx: &mut Context<CodeView>,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let open = self.panels.models == ModeList::Open;
         let label = if open {
@@ -4509,8 +4509,7 @@ fn code_model_setting_value(model: Option<&ModelKey>, choices: &[CodeModelChoice
         Some(key) => code_model_rows(choices)
             .into_iter()
             .find(|(choice, _)| choice.as_ref() == Some(key))
-            .map(|(_, name)| name)
-            .unwrap_or_else(|| key.model_id.clone()),
+            .map_or_else(|| key.model_id.clone(), |(_, name)| name),
     }
 }
 

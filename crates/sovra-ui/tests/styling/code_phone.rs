@@ -315,12 +315,11 @@ impl Desk {
         }
         let control = found(&view, role, label)
             .unwrap_or_else(|| panic!("no visible {role} named {label:?}: {}", names(&view)));
-        if control["disabled"] == true {
-            panic!(
-                "{role:?} {label:?} is visible but disabled: {}",
-                names(&view)
-            );
-        }
+        assert!(
+            !control["disabled"].as_bool().unwrap_or(false),
+            "{role:?} {label:?} is visible but disabled: {}",
+            names(&view)
+        );
         let target = control["target"].as_str().expect("a target").to_owned();
         self.phone(cx, view["revision"].as_str(), UiRequest::Click { target })
             .unwrap_or_else(|failure| panic!("pressing {label:?} failed: {failure:?}"));
@@ -1472,7 +1471,7 @@ fn a_phone_changes_the_chat_and_code_model_by_pressing_its_name(cx: &mut TestApp
         "{}",
         names(&backed)
     );
-    assert!(desk.activated().is_empty());
+    assert_eq!(desk.activated(), [] as [ModelKey; 0]);
 
     desk.offer_models(
         cx,

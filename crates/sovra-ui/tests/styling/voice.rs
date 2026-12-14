@@ -215,21 +215,25 @@ fn every_message_has_a_visible_play_icon_that_reads_its_own_words(cx: &mut TestA
                     window.render_frame(cx);
                     reveal_chat_control(window, ("voice-read-message", 0), cx);
                     assert!(!playback_copy_removed(window));
+                    reveal_chat_control(window, ("voice-pause-message", 0), cx);
                     let pause = window.find(("voice-pause-message", 0usize));
+                    let pause_bounds = pause.bounds();
+                    reveal_chat_control(window, ("voice-stop-message", 0), cx);
                     let stop = window.find(("voice-stop-message", 0usize));
+                    let stop_bounds = stop.bounds();
                     assert_eq!(pause.label(), Some("Pause reading"));
                     assert_eq!(stop.label(), Some("Stop reading"));
                     let copy = window.find(copy_id);
                     assert!(
-                        same_icon_size(pause.bounds(), copy.bounds()),
+                        same_icon_size(pause_bounds, copy.bounds()),
                         "pause {:?} copy {:?}",
-                        pause.bounds(),
+                        pause_bounds,
                         copy.bounds()
                     );
                     assert!(
-                        same_icon_size(stop.bounds(), copy.bounds()),
+                        same_icon_size(stop_bounds, copy.bounds()),
                         "stop {:?} copy {:?}",
-                        stop.bounds(),
+                        stop_bounds,
                         copy.bounds()
                     );
                     reveal_chat_control(window, ("voice-pause-message", 0), cx);
@@ -245,6 +249,7 @@ fn every_message_has_a_visible_play_icon_that_reads_its_own_words(cx: &mut TestA
                         height
                     ));
                     window.click(("voice-pause-message", 0usize), cx);
+                    reveal_chat_control(window, ("voice-stop-message", 0), cx);
                     window.click(("voice-stop-message", 0usize), cx);
                 })
                 .unwrap();
