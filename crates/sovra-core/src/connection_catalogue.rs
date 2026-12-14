@@ -235,6 +235,38 @@ pub const KINDS: [KindCopy; 10] = [
     },
 ];
 
+/// Plain words for a link that is planned but not built yet.
+///
+/// It is shown greyed out in its section so people can see it is on the way. It is
+/// not a [`CatalogueKind`]: it cannot be opened, linked, probed or counted, so no
+/// runtime path has to pretend it exists. When it ships, move it into [`KINDS`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UpcomingCopy {
+    pub slug: &'static str,
+    pub group: CatalogueGroup,
+    pub title: &'static str,
+    pub sentence: &'static str,
+}
+
+impl UpcomingCopy {
+    pub const STATUS: &'static str = "Coming soon";
+}
+
+/// Planned links, in page order within each section. Plans: `docs/roadmap.md`.
+pub const UPCOMING: [UpcomingCopy; 1] = [UpcomingCopy {
+    slug: "microsoft-foundry",
+    group: CatalogueGroup::Ai,
+    title: "Microsoft Foundry (Azure)",
+    sentence: "Use the AI models your organization runs on Microsoft Azure, including Claude and OpenAI models.",
+}];
+
+impl CatalogueGroup {
+    /// The planned links shown greyed out at the end of this section.
+    pub fn upcoming(self) -> impl Iterator<Item = &'static UpcomingCopy> {
+        UPCOMING.iter().filter(move |copy| copy.group == self)
+    }
+}
+
 /// One row on the first screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogueCard {
@@ -582,6 +614,29 @@ mod tests {
             seen.extend(kinds);
         }
         assert_eq!(seen, CatalogueKind::ALL);
+    }
+
+    #[test]
+    fn upcoming_links_are_plain_words_and_never_share_a_card_id() {
+        let mut slugs: Vec<&str> = CatalogueKind::ALL.iter().map(|kind| kind.slug()).collect();
+        for copy in &UPCOMING {
+            assert!(copy.sentence.ends_with('.'), "{}", copy.slug);
+            for text in [copy.title, copy.sentence, UpcomingCopy::STATUS] {
+                assert!(!first_screen_asks_for_secret(text), "{}: {text}", copy.slug);
+            }
+            assert!(
+                copy.group.upcoming().any(|listed| listed == copy),
+                "{} is listed in its section",
+                copy.slug
+            );
+            slugs.push(copy.slug);
+        }
+        let count = slugs.len();
+        slugs.sort_unstable();
+        slugs.dedup();
+        assert_eq!(slugs.len(), count, "card ids collide");
+        // Planned links never count as linked or ready to add.
+        assert_eq!(ConnectionCatalogue::fresh().cards().len(), KINDS.len());
     }
 
     #[test]
