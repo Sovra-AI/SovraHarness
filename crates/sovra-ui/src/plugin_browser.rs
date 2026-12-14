@@ -69,8 +69,10 @@ pub(crate) struct PluginBrowser {
     start_after_install: Option<String>,
     /// The page column's width, so cards sit side by side only when that column is wide.
     width_class: design::WidthClass,
-    /// Which catalogue group the chips are showing. All shows every group.
+    /// Which tab is open: Made by Sovra or Your plugins.
     filter: PluginFilter,
+    /// The ways to add a plugin are open under Your plugins.
+    adding: bool,
     /// The board whose setup panel is open (a `code::DEVICE_MODELS` id).
     board: Option<&'static str>,
     board_address: Entity<InputState>,
@@ -140,7 +142,8 @@ impl PluginBrowser {
             installing: None,
             start_after_install: None,
             width_class: design::WidthClass::Compact,
-            filter: PluginFilter::All,
+            filter: PluginFilter::Official,
+            adding: false,
             board: None,
             board_address: cx
                 .new(|cx| InputState::new(window, cx).placeholder("pi@raspberrypi.local")),
@@ -217,6 +220,11 @@ impl Shell {
             } else if matches!(event, PluginEvent::Error(_) | PluginEvent::Removed { .. }) {
                 self.plugins.start_after_install = None;
             }
+        }
+        if matches!(event, PluginEvent::Added { .. }) && self.plugins.adding {
+            // A plugin the person added themselves: close the forms and show it.
+            self.plugins.adding = false;
+            self.plugins.filter = PluginFilter::Yours;
         }
         match event {
             PluginEvent::Added {
@@ -732,67 +740,42 @@ fn safety_note(width: design::WidthClass, cx: &mut Context<Shell>) -> impl IntoE
         )
 }
 
-/// Which catalogue group a chip shows. All shows every group that has something in it.
+/// The two tabs: what the Sovra team makes, and what the person added themselves.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum PluginFilter {
     #[default]
-    All,
     Official,
-    Samples,
     Yours,
-    Add,
-    Catalog,
 }
 
 impl PluginFilter {
-    const GROUPS: [Self; 5] = [
-        Self::All,
-        Self::Official,
-        Self::Samples,
-        Self::Yours,
-        Self::Add,
-    ];
+    const GROUPS: [Self; 2] = [Self::Official, Self::Yours];
 
     fn id(self) -> &'static str {
         match self {
-            Self::All => "plugin-filter-all",
-            Self::Official => "plugin-filter-official",
-            Self::Samples => "plugin-filter-samples",
-            Self::Yours => "plugin-filter-yours",
-            Self::Add => "plugin-filter-add",
-            Self::Catalog => "plugin-filter-catalog",
+            Self::Official => "plugin-tab-official",
+            Self::Yours => "plugin-tab-yours",
         }
     }
 
     fn label(self) -> &'static str {
         match self {
-            Self::All => "All plugins",
             Self::Official => "Made by Sovra",
-            Self::Samples => "Samples",
             Self::Yours => "Your plugins",
-            Self::Add => "Add a plugin",
-            Self::Catalog => "This catalog",
         }
     }
 
     fn icon(self) -> IconName {
         match self {
-            Self::All => IconName::LayoutDashboard,
             Self::Official => IconName::Puzzle,
-            Self::Samples => IconName::Sparkles,
-            Self::Yours | Self::Catalog => IconName::LibraryBig,
-            Self::Add => IconName::Plus,
+            Self::Yours => IconName::LibraryBig,
         }
     }
 
     fn count(self, counts: &GroupCounts) -> usize {
         match self {
-            Self::All => counts.total(),
-            Self::Official => counts.official,
-            Self::Samples => counts.samples,
-            Self::Yours => counts.yours,
-            Self::Add => counts.add,
-            Self::Catalog => counts.catalog.unwrap_or(0),
+            Self::Official => counts.official + counts.samples,
+            Self::Yours => counts.yours + counts.catalog.unwrap_or(0),
         }
     }
 }
@@ -803,8 +786,7 @@ struct GroupCounts {
     official: usize,
     samples: usize,
     yours: usize,
-    add: usize,
-    /// `None` when no catalog is loaded, so the chip stays off the page.
+    /// `None` when no catalog is loaded.
     catalog: Option<usize>,
 }
 
@@ -843,23 +825,13 @@ impl GroupCounts {
             official,
             samples,
             yours,
-            add: if add_matches(query) { ADD_WAYS } else { 0 },
             catalog,
         }
     }
-
-    fn total(&self) -> usize {
-        self.official + self.samples + self.yours + self.add + self.catalog.unwrap_or(0)
-    }
 }
 
-/// A catalog chip with no catalog open reads as All, so a chip is always selected.
 fn shown_filter(shell: &Shell) -> PluginFilter {
-    if shell.plugins.filter == PluginFilter::Catalog && shell.plugins.state.catalog.is_none() {
-        PluginFilter::All
-    } else {
-        shell.plugins.filter
-    }
+    shell.plugins.filter
 }
 
 /// The example offer is the empty library, not a plugin, so it is not in the counts.
@@ -867,30 +839,12 @@ fn offers_example(shell: &Shell, query: &str) -> bool {
     query.is_empty() && shell.plugins.state.library.installed.is_empty()
 }
 
-/// Words about adding a plugin keep the two add cards. Anything else hides them.
-fn add_matches(query: &str) -> bool {
-    hits(
-        query,
-        &[
-            "add a plugin",
-            "github repository",
-            "private repository",
-            "folder on this computer",
-            "plugin catalog",
-            "plugin template",
-        ],
-    )
-}
-
-/// The same pill row as Skills. Each chip names one group and how many it holds.
+/// Two tabs, each naming its group and how many it holds for the current search.
 fn filters(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let counts = GroupCounts::of(shell, &search_query(shell, cx));
     let selected = shown_filter(shell);
-    let mut chips = PluginFilter::GROUPS.to_vec();
-    if counts.catalog.is_some() {
-        chips.push(PluginFilter::Catalog);
-    }
+    let chips = PluginFilter::GROUPS.to_vec();
     h_flex()
         .id("plugin-filters")
         .test_support()
@@ -902,7 +856,6 @@ fn filters(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
             let count = filter.count(&counts);
             let label = filter.label();
             let chip = design::button(filter.id(), format!("{label} · {count}"), cx)
-                .small()
                 .icon(filter.icon())
                 .rounded(t.radius.pill)
                 .px(t.space.small)
@@ -943,45 +896,85 @@ fn pending_workspace(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
     )
 }
 
-/// The lists under the filters. One chip shows that group. No matches is one
-/// explanation, not a blank page.
+/// The open tab's lists. No matches is one explanation, not a blank page.
 fn catalogue(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     let query = search_query(shell, cx);
-    let filter = shown_filter(shell);
     let counts = GroupCounts::of(shell, &query);
-    let example = offers_example(shell, &query);
-    let visible = match filter {
-        PluginFilter::All => counts.total() + usize::from(example && counts.yours == 0),
-        PluginFilter::Official => counts.official,
-        PluginFilter::Samples => counts.samples,
-        PluginFilter::Yours => counts.yours + usize::from(example),
-        PluginFilter::Add => counts.add,
-        PluginFilter::Catalog => counts.catalog.unwrap_or(0),
-    };
-    if visible == 0 {
-        return vec![no_match(cx).into_any_element()];
-    }
     let mut sections = Vec::new();
-    let show = |group: PluginFilter| filter == PluginFilter::All || filter == group;
-    if show(PluginFilter::Official) && counts.official > 0 {
-        sections.push(official_section(shell, cx));
-    }
-    if show(PluginFilter::Samples) && counts.samples > 0 {
-        sections.push(workspace_examples(shell, cx));
-    }
-    if show(PluginFilter::Yours) && (counts.yours > 0 || example) {
-        sections.push(installed_section(shell, cx));
-    }
-    if show(PluginFilter::Add) && counts.add > 0 {
-        sections.push(add_section(shell, cx).into_any_element());
-    }
-    if show(PluginFilter::Catalog)
-        && counts.catalog.unwrap_or(0) > 0
-        && let Some(catalog) = catalog_section(shell, cx)
-    {
-        sections.push(catalog);
+    match shown_filter(shell) {
+        PluginFilter::Official => {
+            if counts.official + counts.samples == 0 {
+                return vec![no_match(cx).into_any_element()];
+            }
+            if counts.official > 0 {
+                sections.push(official_section(shell, cx));
+            }
+            if counts.samples > 0 {
+                sections.push(workspace_examples(shell, cx));
+            }
+        }
+        PluginFilter::Yours => {
+            let installed = shell.plugins.state.library.installed.len();
+            // Someone with nothing added yet sees the ways to add straight away.
+            let adding = shell.plugins.adding || (installed == 0 && query.is_empty());
+            sections.push(yours_header(shell, adding, cx).into_any_element());
+            if adding {
+                sections.push(add_section(shell, cx).into_any_element());
+            }
+            if counts.yours > 0 || offers_example(shell, &query) {
+                sections.push(installed_section(shell, cx));
+            } else if !query.is_empty() && counts.catalog.unwrap_or(0) == 0 && !adding {
+                sections.push(no_match(cx).into_any_element());
+            }
+            if counts.catalog.unwrap_or(0) > 0
+                && let Some(catalog) = catalog_section(shell, cx)
+            {
+                sections.push(catalog);
+            }
+        }
     }
     sections
+}
+
+/// One line under a tab saying what it holds; the tab itself is the title.
+fn tab_caption(text: &'static str, cx: &Context<Shell>) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    div()
+        .w_full()
+        .min_w_0()
+        .whitespace_normal()
+        .sovra_text(TextRole::Body, cx)
+        .text_color(t.text_secondary)
+        .child(text)
+}
+
+/// What Your plugins holds, with the one button that opens the ways to add one.
+fn yours_header(shell: &Shell, adding: bool, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    let has_plugins = !shell.plugins.state.library.installed.is_empty();
+    let button = if adding && has_plugins {
+        design::button("plugin-add-toggle", "Done", cx).icon(IconName::Check)
+    } else {
+        design::primary_button("plugin-add-toggle", "Add a plugin", cx).icon(IconName::Plus)
+    };
+    h_flex()
+        .id("plugin-yours-header")
+        .test_support()
+        .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
+        .gap(t.space.medium)
+        .child(div().flex_1().min_w_0().child(tab_caption(
+            "Plugins you add from GitHub, a folder on this computer or a catalog. Turn one on to use its skills.",
+            cx,
+        )))
+        .children((!adding || has_plugins).then(|| {
+            button.on_click(cx.listener(|shell, _, _, cx| {
+                shell.plugins.adding = !shell.plugins.adding;
+                cx.notify();
+            }))
+        }))
 }
 
 /// What just happened, or what went wrong. Hidden when there is nothing to say.
@@ -1372,7 +1365,6 @@ fn official_icon(plugin: &OfficialPlugin) -> IconName {
 fn official_section(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
     let query = search_query(shell, cx);
-    let tone = t.tiles.categories[4];
     let mut cards: Vec<AnyElement> = Vec::new();
     if voice_matches(&query) {
         cards.push(voice_card(shell, cx).into_any_element());
@@ -1394,11 +1386,7 @@ fn official_section(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .w_full()
         .min_w_0()
         .gap(t.space.medium)
-        .child(heading(
-            IconName::Puzzle,
-            tone,
-            "Made by Sovra",
-            Some(cards.len()),
+        .child(tab_caption(
             "Ready-made plugins from the Sovra team. One click installs everything and turns it on.",
             cx,
         ))
@@ -1995,14 +1983,6 @@ fn installed_section(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .w_full()
                 .min_w_0()
                 .gap(t.space.medium)
-                .child(heading(
-                    IconName::LibraryBig,
-                    t.tiles.categories[5],
-                    "Your plugins",
-                    Some(0),
-                    "Turn a plugin on to let Sovra use its skills. Its skills then appear on the Skills page.",
-                    cx,
-                ))
                 .child(empty_state(state.busy, cx))
                 .into_any_element();
         }
@@ -2026,14 +2006,6 @@ fn installed_section(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .w_full()
         .min_w_0()
         .gap(t.space.medium)
-        .child(heading(
-            IconName::LibraryBig,
-            t.tiles.categories[5],
-            "Your plugins",
-            Some(installed.len()),
-            "Turn a plugin on to let Sovra use its skills. Its skills then appear on the Skills page.",
-            cx,
-        ))
         .child(grid(cards, columns(shell.plugins.width_class), cx));
     if last_page > 0 {
         section = section.child(
@@ -2856,9 +2828,6 @@ fn update_review(
     )
 }
 
-/// How many ways there are to add a plugin, shown in the section's count.
-const ADD_WAYS: usize = 3;
-
 /// The ways to add a plugin, plus where to start making one.
 fn add_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
@@ -3005,14 +2974,15 @@ fn add_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use
         .w_full()
         .min_w_0()
         .gap(t.space.medium)
-        .child(heading(
-            IconName::Plus,
-            t.tiles.categories[1],
-            "Add a plugin",
-            Some(ADD_WAYS),
-            "Only add plugins from people you trust. A plugin's code runs only in a sealed box, and only after you allow it.",
-            cx,
-        ))
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .whitespace_normal()
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(t.text_secondary)
+                .child("Only add plugins from people you trust. A plugin's code runs only in a sealed box, and only after you allow it."),
+        )
         .child(ways)
         .child(
             h_flex()

@@ -8,3 +8,6 @@
   change it.
 - **Paste GitHub's SSH address too.** `git@github.com:owner/repository.git`, from
   GitHub's **Code** button, now adds a plugin like the web address does.
+- **A calmer Plugins page.** Two tabs, **Made by Sovra** and **Your plugins**,
+  replace the row of six filters. The ways to add a plugin wait behind one
+  **Add a plugin** button and close once your plugin is added.

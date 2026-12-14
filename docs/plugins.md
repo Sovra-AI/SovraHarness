@@ -18,19 +18,21 @@ source preview and external-browser behavior.
 Open **Plugins** in the menu on the left. The page is a catalogue, like Skills:
 a centred column, then a welcome band with the title, one plain sentence about
 what a plugin is, and a search box. The search stays on the page even when only
-a few plugins are installed. Filters under the band are **All plugins**, **Made by Sovra**, **Samples**,
-**Your plugins**, **Add a plugin**, and, once a catalog is loaded, **This
-catalog**. Each filter shows how many are in that group.
+a few plugins are installed. Under the band are two tabs, each with how many it
+holds for the current search:
 
-Each list opens with an icon, a heading, a one-line explanation, and a count.
-**Made by Sovra** (Voice is here once, not also under **Your plugins**),
-**Try a sample**, **Your plugins**, **Add a plugin**, and **Available from
-this catalog** are equal-width cards. An installed official plugin is listed
-again under **Your plugins**, under its everyday name. More than 20 installed
-plugins use **Previous plugins** and **More plugins**. The cards sit side by
-side when the column is wide and stack when it is narrow. **From GitHub** and
-**From a catalog** sit side by side in **Add a plugin** when the column is wide
-enough, and **Open the plugin template** sits under them.
+- **Made by Sovra** (open first): ready-made plugins from the Sovra team, Voice
+  once, and **Try a sample**.
+- **Your plugins**: every plugin you have, including an installed official
+  plugin under its everyday name, and a loaded catalog's plugins. **Add a
+  plugin** opens the three ways to add one: **From GitHub**, **From a folder on
+  this computer** and **From a catalog**, with **Open the plugin template** under
+  them; **Done** closes them. With nothing added yet, they are already open.
+  After a plugin is added they close, and the new plugin is in the list.
+
+Each tab opens with one line saying what it holds. The cards are equal width,
+sit side by side when the column is wide and stack when it is narrow. More than
+20 installed plugins use **Previous plugins** and **More plugins**.
 
 Each plugin card shows an icon, an everyday name, one sentence, a status (**Not
 added**, **On**, or **Off**), and one main button. An official card also keeps
@@ -316,9 +318,10 @@ reach, and refuses a module Sovra would not run.
 
 ## Add from GitHub
 
-Open **Plugins** (in the menu on the left), paste a repository address into **Add from GitHub**,
-and choose **Add from GitHub**. These forms all work:
-`https://github.com/owner/repo`, `github.com/owner/repo.git` and `owner/repo`.
+Open **Plugins** (in the menu on the left), then **Your plugins** → **Add a plugin**.
+Paste a repository address under **From GitHub** and choose **Add from GitHub**.
+These forms all work: `https://github.com/owner/repo`, `github.com/owner/repo.git`,
+`owner/repo` and GitHub's SSH address `git@github.com:owner/repo.git`.
 Paste the repository's main address. A link to a folder or file inside it
 (`/tree/…`, `/blob/…`) is refused.
 
@@ -387,7 +390,7 @@ update** and required plugins work the same way.
 
 ## Add from a folder on this computer
 
-Making a plugin? Open **Plugins**, choose **Choose folder…** under **From a
+Making a plugin? Open **Plugins**, then **Your plugins** → **Add a plugin**, and choose **Choose folder…** under **From a
 folder on this computer**, and pick the plugin's own folder (a checkout of its
 repository works). Sovra reads it with exactly the same rules as **Add from
 GitHub**, so what you see is what people get once you push it. `.git` is
@@ -448,7 +451,7 @@ result. The uninstall review displays that text without running commands.
 
 ## Use a catalog
 
-Open **Plugins** (in the menu on the left), paste the full HTTPS address of `catalog.json`, and
+Open **Plugins** (in the menu on the left), then **Your plugins** → **Add a plugin**, paste the full HTTPS address of `catalog.json`, and
 choose **Load catalog**. No default publisher is configured. The last successfully
 loaded catalog address is saved; leaving the address box empty loads that address.
 Its plugins appear under **Available from this catalog**; use **Previous page**
