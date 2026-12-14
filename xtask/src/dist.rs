@@ -53,6 +53,8 @@ pub(crate) fn run(root: &Path) -> anyhow::Result<()> {
     std::fs::create_dir(&output).context("create fresh installer output directory")?;
     std::fs::copy(target.join("release").join(exe), stage.join(exe))?;
 
+    crate::auth_plugin::stage(root, &stage)?;
+
     let mut package = Command::new(vpk);
     package
         .current_dir(root)
@@ -220,7 +222,7 @@ mod tests {
         assert_eq!(before_signing.matches("--framework").count(), 1);
         for prerequisite in ["webview2", "vcredist145-x64"] {
             assert!(workflow.contains(&format!(
-                "python3 .github/scripts/check_windows_runtime.py target/dist {prerequisite}"
+                "python3 .github/scripts/check_windows_runtime.py release-staging/dist {prerequisite}"
             )));
         }
     }

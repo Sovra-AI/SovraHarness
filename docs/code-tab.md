@@ -609,6 +609,16 @@ you send a new request. `/fork` copies the whole conversation.
 such a file as a new session, here or on another computer. `/export` alone saves a page
 you can read.
 
+Services you connected under **Connections** work in Code too: the helper can use
+their tools and read the documents they offer, and their prompts appear in the `/`
+menu as `/<service>:<prompt>`. If the project's `opencode.json` lists services
+(`mcp.servers`), More shows them with **Add to Connections**; nothing starts until you
+add one, and a program asks you first.
+
+**Terminal** in the bar (under More in a narrow window) opens your own shell in the
+project folder. Type as in any terminal; ⌘V pastes. The cross hides it and it keeps
+running; **End terminal** stops the shell and what you started in it.
+
 **Review** in the bar lists every file that differs from the last commit, each with its
 changes. Type a branch or commit name and press **Compare** to compare with that
 instead. **Mark reviewed** folds a file away.

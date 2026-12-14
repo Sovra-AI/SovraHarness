@@ -162,6 +162,8 @@ pub struct Shell {
     schedule_reset_on_open: bool,
     schedule_scroll: gpui_kit::ScrollHandle,
     schedule_timeline_range: TimelineRange,
+    advanced_signin: Entity<crate::advanced_signin::AdvancedSignIn>,
+    advanced_signin_open: bool,
     login_name_input: Entity<InputState>,
     login_create_account: bool,
     login_email_input: Entity<InputState>,
@@ -321,6 +323,7 @@ impl Shell {
         let schedule_prompt_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Give me a short briefing of what's on today")
         });
+        let advanced_signin = cx.new(|cx| crate::advanced_signin::AdvancedSignIn::new(window, cx));
         let login_name_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(login_name_placeholder));
         let login_email_input =
@@ -904,6 +907,20 @@ impl Shell {
                         {
                             cx.open_url(url);
                         }
+                        // The chat helper read the message and understood the person
+                        // wants to make software: take them to Code's Start page, as
+                        // words caught before sending do. Only from the chat they are
+                        // looking at; elsewhere the card waits in that chat.
+                        if let sovra_core::Event::AgUiSurface {
+                            session_id,
+                            widget: sovra_core::AgUiWidget::CodeOffer(offer),
+                        } = &event
+                            && *session_id == shell.state.session_id
+                            && shell.state.active_tab == NavTab::Chat
+                        {
+                            let chat_pi = shell.chat_pi_reference();
+                            shell.route_project(offer.project(), chat_pi.as_ref(), cx);
+                        }
                         // Google's consent page opens in the person's own browser.
                         if let sovra_core::Event::Google(event) = &event {
                             if let sovra_core::google::GoogleEvent::OpenSignIn { url } = event {
@@ -989,6 +1006,13 @@ impl Shell {
                             shell.models.update(cx, |view, cx| {
                                 view.server_settings.update(cx, |view, cx| view.observed(state, cx));
                             });
+                        }
+                        if let sovra_core::Event::Auth(auth_event) = &event {
+                            let form_visible = shell.state.route == ScreenRoute::Login && shell.advanced_signin_open;
+                            shell.advanced_signin.update(cx, |view, cx| view.observed(auth_event, form_visible, cx));
+                            if let sovra_core::AuthEvent::AdvancedSignInProgress(sovra_core::advanced_signin::SignInProgress::Browser { url }) = auth_event {
+                                cx.open_url(url);
+                            }
                         }
                         if let sovra_core::Event::Auth(
                             sovra_core::AuthEvent::GoogleSignInStarted { auth_url },
@@ -1354,6 +1378,8 @@ impl Shell {
             schedule_reset_on_open: false,
             schedule_scroll: gpui_kit::ScrollHandle::new(),
             schedule_timeline_range: TimelineRange::Hours24,
+            advanced_signin,
+            advanced_signin_open: false,
             login_name_input,
             login_create_account: false,
             login_email_input,
@@ -1925,6 +1951,13 @@ impl Shell {
 
     pub fn toggle_knowledge_times(&mut self, cx: &mut Context<Self>) {
         self.knowledge_times_open = !self.knowledge_times_open;
+        self.refresh(cx);
+    }
+
+    pub(crate) fn open_advanced_signin(&mut self, cx: &mut Context<Self>) {
+        self.advanced_signin.update(cx, |view, _| view.opened());
+        self.advanced_signin_open = true;
+        self.state.route = ScreenRoute::Login;
         self.refresh(cx);
     }
 
@@ -3325,6 +3358,30 @@ impl Shell {
         // and AI links that workspace state does not store.
         let connections_summary = self.models.read(cx).connection_nav_summary();
         match self.state.route {
+            ScreenRoute::Login if self.advanced_signin_open => v_flex()
+                .id("advanced-sign-in-screen")
+                .test_support()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_y_scroll()
+                .items_center()
+                .p(t.space.large)
+                .gap(t.space.medium)
+                .child(
+                    design::button("advanced-back", "Back to local sign-in", cx).on_click(
+                        cx.listener(|shell, _, _, cx| {
+                            let _ = cx
+                                .global::<RuntimeClient>()
+                                .0
+                                .send(Command::Auth(sovra_core::AuthCommand::CancelAdvancedSignIn));
+                            shell.advanced_signin_open = false;
+                            shell.refresh(cx);
+                        }),
+                    ),
+                )
+                .child(self.advanced_signin.clone())
+                .into_any_element(),
             ScreenRoute::Login => render_login_screen(
                 &self.login_name_input,
                 &self.login_email_input,
@@ -3447,6 +3504,19 @@ impl Shell {
                     }
                 };
 
+                // The Allow card sits above the page only, so the sidebar keeps its
+                // full height and every page stays one click away while it waits.
+                let center = match crate::github_card::render_approvals(&self.state.github, cx) {
+                    Some(card) => v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .h_full()
+                        .child(card)
+                        .child(h_flex().flex_1().min_h_0().w_full().child(center))
+                        .into_any_element(),
+                    None => center,
+                };
                 let sidebar_collapsed = self.history_compact || self.state.history_collapsed;
                 let mut body = h_flex()
                     .id("sovra-main-workspace")
