@@ -104,6 +104,18 @@ impl Fixture {
             } else {
                 "Fixture answer; answer quality is not evaluated here.".into()
             };
+            if !is_extraction(request) && request.body["stream"] == true {
+                return Reply {
+                    status: 200,
+                    content_type: "text/event-stream",
+                    body: format!(
+                        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+                        json!({"id":"fixture","object":"chat.completion.chunk","created":1,"model":"memory-fixture","choices":[{"index":0,"delta":{"role":"assistant","content":output},"finish_reason":null}]}),
+                        json!({"id":"fixture","object":"chat.completion.chunk","created":1,"model":"memory-fixture","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}),
+                    ),
+                    tail: None,
+                };
+            }
             Reply::json(
                 &json!({"id":"fixture","object":"chat.completion","created":1,"model":"memory-fixture","choices":[{"index":0,"message":{"role":"assistant","content":output},"finish_reason":"stop"}]}),
             )

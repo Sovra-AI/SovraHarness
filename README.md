@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  <sub>The version and download buttons follow the latest published release. Free to use · Mac with an Apple chip · Windows 64-bit · Linux 64-bit · <a href="https://github.com/Sovra-AI/SovraHarness/releases">all versions</a> · <a href="CHANGELOG.md">what changed</a></sub>
+  <sub>Downloads follow latest release. Free · Mac with an Apple chip · Windows 64-bit · Linux setup (not a normal Windows or Mac download) · <a href="https://github.com/Sovra-AI/SovraHarness/releases">all versions</a> · <a href="CHANGELOG.md">what changed</a></sub>
 </p>
 
 <p align="center">
@@ -111,14 +111,19 @@ Invite your family or team with a link. Tell them once. Everyone's Sovra knows.
 
 Plugins you add stay apart from plugins made by Sovra. Add a GitHub web or SSH address, a folder on this computer, or private repos once GitHub is connected.
 
-| Plugin | What you can do |
-| --- | --- |
-| [Voice](docs/voice.md) | Speak, and hear messages aloud. |
-| [Boards](docs/plugins.md#official-plugins) | Projects for a Pi, BeagleBone or small board. |
-| [Coding helpers](docs/plugins.md#official-plugins) | Write projects in Claude, Codex, Grok or OpenCode. |
-| [Computer pool](https://github.com/Sovra-AI/sovra-compute-pool) | Linux only, not Windows or Mac. |
-| [Supabase](https://github.com/Sovra-AI/sovra-supabase) | Sign-in and files on this computer. |
-| [Markets](https://github.com/Sovra-AI/sovra-trading-plugin) | Charts and sample money. |
+| Sovra-made plugins |
+| --- |
+| [Voice](docs/voice.md) |
+| [Raspberry Pi](docs/plugins.md#official-plugins) |
+| [BeagleBone](docs/plugins.md#official-plugins) |
+| [Small boards](docs/plugins.md#official-plugins) |
+| [Claude](docs/plugins.md#official-plugins) |
+| [Codex](docs/plugins.md#official-plugins) |
+| [Grok](docs/plugins.md#official-plugins) |
+| [OpenCode](docs/plugins.md#official-plugins) |
+| [Computer pool](https://github.com/Sovra-AI/sovra-compute-pool) |
+| [Supabase](https://github.com/Sovra-AI/sovra-supabase) |
+| [Markets and practice trading](https://github.com/Sovra-AI/sovra-trading-plugin) |
 
 [Plugin sandboxes →](docs/plugin-workspaces.md) · [How plugins work →](docs/plugins.md) · [Make your own →](https://github.com/Sovra-AI/sovra-plugin-template)
 

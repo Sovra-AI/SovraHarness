@@ -25,7 +25,8 @@ pub(super) fn evidence_sections(request: &Value) -> Value {
                 .map(|(_, data)| data)
         })
         .expect("provider received structured memory evidence");
-    serde_json::from_str(evidence).unwrap()
+    let mut deserializer = serde_json::Deserializer::from_str(evidence);
+    serde::Deserialize::deserialize(&mut deserializer).unwrap()
 }
 
 fn first_evidence(server: &Server) -> Value {

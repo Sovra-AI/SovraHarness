@@ -29,7 +29,7 @@ pub(crate) fn tools() -> Vec<Arc<dyn Tool>> {
     .collect()
 }
 
-fn shown(ctx: &Arc<dyn ToolContext>, surface_id: &str, components: Vec<Component>) -> Value {
+fn shown(ctx: &Arc<dyn ToolContext>, surface_id: &str, components: &[Component]) -> Value {
     let mut actions = ctx.actions();
     actions.state_delta.insert(
         ACTIVE_SURFACE_STATE_KEY.to_string(),
@@ -60,10 +60,10 @@ struct RenderCard;
 
 #[async_trait::async_trait]
 impl Tool for RenderCard {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "render_card"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Render an information card with a title, text and optional action buttons."
     }
     fn parameters_schema(&self) -> Option<Value> {
@@ -114,7 +114,7 @@ impl Tool for RenderCard {
         Ok(shown(
             &ctx,
             "card",
-            vec![Component::Card(Card {
+            &[Component::Card(Card {
                 title: Some(params.title),
                 description: params.description,
                 content: vec![Component::Text(Text {
@@ -131,10 +131,10 @@ struct RenderAlert;
 
 #[async_trait::async_trait]
 impl Tool for RenderAlert {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "render_alert"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Render an alert with a title and an optional message."
     }
     fn parameters_schema(&self) -> Option<Value> {
@@ -159,7 +159,7 @@ impl Tool for RenderAlert {
         Ok(shown(
             &ctx,
             "alert",
-            vec![Component::Alert(Alert {
+            &[Component::Alert(Alert {
                 title: params.title,
                 description: params.description,
             })],
@@ -171,10 +171,10 @@ struct RenderConfirm;
 
 #[async_trait::async_trait]
 impl Tool for RenderConfirm {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "render_confirm"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Render a confirmation card with confirm and cancel buttons."
     }
     fn parameters_schema(&self) -> Option<Value> {
@@ -215,7 +215,7 @@ impl Tool for RenderConfirm {
         Ok(shown(
             &ctx,
             "confirm",
-            vec![Component::Card(Card {
+            &[Component::Card(Card {
                 title: Some(params.title),
                 description: None,
                 content: vec![Component::Text(Text {
@@ -243,10 +243,10 @@ struct RenderTable;
 
 #[async_trait::async_trait]
 impl Tool for RenderTable {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "render_table"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Render a table from column headings and rows."
     }
     fn parameters_schema(&self) -> Option<Value> {
@@ -295,7 +295,7 @@ impl Tool for RenderTable {
             })],
             None => vec![table],
         };
-        Ok(shown(&ctx, "table", components))
+        Ok(shown(&ctx, "table", &components))
     }
 }
 
@@ -303,10 +303,10 @@ struct RenderProgress;
 
 #[async_trait::async_trait]
 impl Tool for RenderProgress {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "render_progress"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Render a progress indicator from 0 to 100."
     }
     fn parameters_schema(&self) -> Option<Value> {
@@ -346,7 +346,7 @@ impl Tool for RenderProgress {
         Ok(shown(
             &ctx,
             "progress",
-            vec![Component::Card(Card {
+            &[Component::Card(Card {
                 title: None,
                 description: None,
                 content,
@@ -634,15 +634,9 @@ fn convert(component: Component) -> UiComponent {
         Component::Divider => UiComponent::Divider,
         // These components cannot be emitted by the advertised tools. Be explicit
         // if a future tool adds them instead of silently dropping user content.
-        other => UiComponent::Alert {
+        Component::Other => UiComponent::Alert {
             title: "Unsupported component".into(),
-            description: format!(
-                "This component needs a native renderer: {}",
-                serde_json::to_value(other)
-                    .ok()
-                    .and_then(|v| v.get("type").and_then(Value::as_str).map(str::to_owned))
-                    .unwrap_or_default()
-            ),
+            description: "This component needs a native renderer.".into(),
         },
     }
 }

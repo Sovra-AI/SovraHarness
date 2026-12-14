@@ -1868,7 +1868,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
             if let Some(timeout) = timeout {
                 let (relay, relayed) = quiet_deadline::relay();
                 let run = adk.run_deep_research(&turn, &relay);
-                if quiet_deadline::forward(run, &relayed, &events, timeout, &asking).await.is_err() {
+                if Box::pin(quiet_deadline::forward(run, &relayed, &events, timeout, &asking)).await.is_err() {
                     adk.interrupt(&session_id);
                     let _ = events
                         .send(Event::AgUi {
@@ -1911,7 +1911,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
         if let Some(timeout) = timeout {
             let (relay, relayed) = quiet_deadline::relay();
             let run = adk.run_prompt(&session_id, &prompt, &relay);
-            if quiet_deadline::forward(run, &relayed, &events, timeout, &asking).await.is_err() {
+            if Box::pin(quiet_deadline::forward(run, &relayed, &events, timeout, &asking)).await.is_err() {
                 adk.interrupt(&session_id);
                 let _ = events
                     .send(Event::AgentError {

@@ -106,9 +106,9 @@ async fn run(cancel: bool) {
             release.close();
         }
     };
-    let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+    let (result, ()) = Box::pin(tokio::time::timeout(Duration::from_secs(5), async {
         futures::join!(task, proof)
-    })
+    }))
     .await
     .unwrap();
     if cancel {
@@ -142,12 +142,12 @@ async fn run(cancel: bool) {
 
 #[tokio::test]
 async fn independent_delegations_overlap_with_a_four_call_limit() {
-    run(false).await;
+    Box::pin(run(false)).await;
 }
 
 #[tokio::test]
 async fn cancelling_delegations_drops_active_and_queued_work() {
-    run(true).await;
+    Box::pin(run(true)).await;
 }
 
 struct OrderedTool {

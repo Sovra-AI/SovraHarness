@@ -169,7 +169,7 @@ pub(crate) fn spawn_prompt(handle: &tokio::runtime::Handle, job: FilePrompt) -> 
         let _interactive = interactive;
         let session_id = job.session_id.clone();
         let events = job.events.clone();
-        let result = run(job, active).await;
+        let result = Box::pin(run(job, active)).await;
         if let Err(error) = result {
             let _ = events
                 .send(Event::AgentError {
@@ -323,14 +323,14 @@ async fn run(
         / 2;
     // Reading many pages is slow but visible; stop only when progress stops.
     let (relay, relayed) = crate::quiet_deadline::relay();
-    crate::quiet_deadline::forward(
+    Box::pin(crate::quiet_deadline::forward(
         harness.run_with_files(&job.session_id, &prompt, char_budget, &relay),
         &relayed,
         &job.events,
         timeout,
         // Reading attached files runs no commands, so it never waits on an approval.
         || false,
-    )
+    ))
     .await
     .map_err(|_| {
         FileError(

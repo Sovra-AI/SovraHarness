@@ -873,7 +873,7 @@ mod tests {
             let (right_tx, right_rx) = async_channel::unbounded();
             let left_run = left.run_prompt("session-alpha", "search the web for alpha", &left_tx);
             let right_run = right.run_prompt("session-beta", "search the web for beta", &right_tx);
-            futures::future::join(left_run, right_run).await;
+            Box::pin(futures::future::join(left_run, right_run)).await;
             let alpha = collect_answer(&left_rx).await;
             let beta = collect_answer(&right_rx).await;
             assert!(

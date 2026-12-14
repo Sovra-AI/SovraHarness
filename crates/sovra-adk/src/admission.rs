@@ -262,9 +262,9 @@ fn prepare(request: &mut LlmRequest, budget: ContextBudget) -> adk_core::Result<
         // Optional abilities go before the conversation or saved details do.
         if let Some(name) = OPTIONAL_TOOLS
             .iter()
-            .find(|name| request.tools.contains_key(**name))
+            .find(|name| request.tools.contains_key(name))
         {
-            request.tools.remove(*name);
+            request.tools.remove(name);
             tracing::debug!(tool = name, "left out an optional tool to fit the model");
             fixed = fixed_units(request)?;
             continue;

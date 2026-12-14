@@ -23,10 +23,22 @@ async fn advertised_memory_schema_reaches_the_wire_without_affecting_chat() {
         ProviderKind::Ollama,
     ] {
         for supported in [false, true] {
-            let server = Server::new(|request| {
+            let server = Server::new(move |request| {
                 let extraction = request.body["messages"]
                     .to_string()
                     .contains("Extract durable");
+                if !extraction && request.body["stream"] == true {
+                    return Reply {
+                        status: 200,
+                        content_type: "text/event-stream",
+                        body: format!(
+                            "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+                            json!({"id":"fixture","object":"chat.completion.chunk","created":1,"model":"format-fixture","choices":[{"index":0,"delta":{"role":"assistant","content":"Noted."},"finish_reason":null}]}),
+                            json!({"id":"fixture","object":"chat.completion.chunk","created":1,"model":"format-fixture","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}),
+                        ),
+                        tail: None,
+                    };
+                }
                 let output = if extraction {
                     r#"{"memories":[]}"#
                 } else {
