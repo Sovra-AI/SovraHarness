@@ -25,7 +25,6 @@ use gpui_kit::{
     TestSupportExt as _, WeakEntity, Window, div, list, px, relative,
 };
 use sovra_core::models::ChromeKey;
-use sovra_core::voice::VoiceState;
 use sovra_core::{AgUiWidget, ChatMessage, MessageRole, ResponseModel, WorkspaceState};
 
 use crate::agui_widgets::render_agui_widget;
@@ -863,17 +862,8 @@ fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl Into
                     .and_then(|answer| answer.segments.get(segment))
                     .is_some_and(|part| part.soft);
                 (
-                    render_assistant_segment(
-                        state,
-                        &shell.voice.state,
-                        msg,
-                        message,
-                        segment,
-                        streaming,
-                        chat,
-                        cx,
-                    )
-                    .into_any_element(),
+                    render_assistant_segment(shell, msg, message, segment, streaming, cx)
+                        .into_any_element(),
                     // A paragraph continued between sentences gets no gap.
                     match (segment, soft) {
                         (0, _) => message_gap,
@@ -959,7 +949,7 @@ fn render_user_message(
                 .share
                 .control(&msg.id, !msg.text.trim().is_empty(), index, cx),
         )
-        .child(crate::voice_view::read_button(&msg.id, index, cx))
+        .child(crate::voice_view::read_button(shell, &msg.id, index, cx))
         .children(crate::voice_view::message_transport(
             &shell.voice.state,
             &msg.id,
@@ -1286,20 +1276,15 @@ fn render_thinking(
     block
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "pause and stop sit on the same reply row as the existing actions"
-)]
 fn render_assistant_segment(
-    state: &WorkspaceState,
-    voice: &VoiceState,
+    shell: &Shell,
     msg: &ChatMessage,
     index: usize,
     segment: usize,
     streaming: bool,
-    chat: &ChatPresentation,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
+    let Shell { state, chat, .. } = shell;
     let t = design::tokens(cx);
     let markdown = chat
         .markdown
@@ -1317,6 +1302,7 @@ fn render_assistant_segment(
     let mut content = v_flex().flex_1().min_w_0().gap(t.space.small);
     if first && answering && msg.text.len() >= 800 {
         content = content.child(h_flex().w_full().child(crate::voice_view::read_button_at(
+            shell,
             &msg.id,
             index,
             "voice-read-message-top",
@@ -1513,9 +1499,9 @@ fn render_assistant_segment(
             content = content.child(
                 h_flex()
                     .id(("message-actions", index))
-                    .child(crate::voice_view::read_button(&msg.id, index, cx))
+                    .child(crate::voice_view::read_button(shell, &msg.id, index, cx))
                     .children(crate::voice_view::message_transport(
-                        voice,
+                        &shell.voice.state,
                         &msg.id,
                         index,
                         (

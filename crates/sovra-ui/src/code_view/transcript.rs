@@ -45,6 +45,7 @@ fn call_icon(call: &CodeCall) -> IconName {
 impl CodeView {
     fn message_play_button(
         &self,
+        _session_id: &str,
         index: usize,
         text: &str,
         placement: &'static str,
@@ -185,7 +186,7 @@ impl CodeView {
                     .items_center()
                     .flex_wrap()
                     .gap(t.space.compact)
-                    .child(self.message_play_button(index, text, "code-play-message", cx))
+                    .child(self.message_play_button(session_id, index, text, "code-play-message", cx))
                     .children(
                         voice
                             .as_ref()
@@ -276,6 +277,7 @@ impl CodeView {
                                     .items_center()
                                     .gap(t.space.compact)
                                     .child(self.message_play_button(
+                                        session_id,
                                         index,
                                         text,
                                         "code-play-message",
@@ -334,6 +336,7 @@ impl CodeView {
                         );
                         if reply_finished && text.len() >= 800 {
                             reply = reply.child(self.message_play_button(
+                                session_id,
                                 index,
                                 text,
                                 "code-play-message-end",

@@ -748,6 +748,15 @@ fn late_transcript_extends_the_original_chat_and_messages_can_be_read(cx: &mut T
             text: "Buy milk.".into(),
         }))
         .unwrap();
+    events
+        .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+            supported: true,
+            installed: true,
+            recording_request: Some(("original".into(), request_id)),
+            detected_languages: vec!["en".into()],
+            ..VoiceState::default()
+        })))
+        .unwrap();
     settle(cx);
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -755,8 +764,13 @@ fn late_transcript_extends_the_original_chat_and_messages_can_be_read(cx: &mut T
             window.find_by_label("Message Sovra").value(),
             Some("Other draft")
         );
+        assert!(window.try_find("voice-detected-language").is_none());
         shell.update(cx, |shell, cx| shell.select_thread("original", cx));
         window.render_frame(cx);
+        assert_eq!(
+            window.find("voice-detected-language").label(),
+            Some("Detected language · English")
+        );
         assert_eq!(
             window.find_by_label("Message Sovra").value(),
             Some("My list: Buy milk.")

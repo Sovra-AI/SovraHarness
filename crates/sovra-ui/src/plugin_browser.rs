@@ -502,6 +502,7 @@ impl Shell {
             | PluginCommand::InstallExample(_)
             | PluginCommand::Workspace(_)
             | PluginCommand::AllowCode { .. }
+            | PluginCommand::AddFromFolder { .. }
             | PluginCommand::InstallOfficial { .. } => NoticeSpot::Page,
         };
         let event = match cx
@@ -536,9 +537,12 @@ impl Shell {
                         }
                     }
                     Ok(Ok(None)) => {}
-                    _ => shell.plugins.state.apply(&PluginEvent::Error(
-                        "The folder chooser could not open. Please try again.".into(),
-                    )),
+                    _ => {
+                        shell.plugins.notice_spot = NoticeSpot::Page;
+                        shell.plugins.state.apply(&PluginEvent::Error(
+                            "The folder chooser could not open. Please try again.".into(),
+                        ));
+                    }
                 }
                 cx.notify();
             });
