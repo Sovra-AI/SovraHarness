@@ -9,8 +9,8 @@
 # version alone builds it only when its release is missing or incomplete (an
 # earlier run for it failed) and no earlier run is still working on it.
 #
-# Optional repository settings for sign-in (Settings → Secrets and variables →
-# Actions). The build bakes in whichever are set; none is required:
+# Repository settings for sign-in (Settings → Secrets and variables → Actions).
+# Google requires both settings for distribution. The GitHub id is optional.
 #   variable SOVRA_GITHUB_CLIENT_ID      public client id of the GitHub OAuth App
 #   variable SOVRA_GOOGLE_CLIENT_ID      Google "Desktop app" OAuth client id
 #   secret   SOVRA_GOOGLE_CLIENT_SECRET  that desktop client's secret
@@ -154,6 +154,7 @@ jobs:
     # actionlint 1.7.12 does not accept the newer `$/` spelling yet.
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
     permissions:
+      checks: read # Match the called CI workflow’s check-run lookup.
       contents: read
 
   verify_main:
@@ -287,26 +288,32 @@ jobs:
         shell: bash
         env:
           SOVRA_REQUIRE_EMBEDDER: "1"
-          # crates/sovra-app/build.rs bakes these into the executable; an empty
-          # value is the same as none. The ids are public. Without the GitHub id
-          # Connect GitHub offers only the paste-a-key way in; without the Google
-          # pair Google starts by asking for a desktop client id.
+          # crates/sovra-app/build.rs embeds these desktop client settings.
           SOVRA_GITHUB_CLIENT_ID: ${{ vars.SOVRA_GITHUB_CLIENT_ID }}
           SOVRA_GOOGLE_CLIENT_ID: ${{ vars.SOVRA_GOOGLE_CLIENT_ID }}
           SOVRA_GOOGLE_CLIENT_SECRET: ${{ secrets.SOVRA_GOOGLE_CLIENT_SECRET }}
         run: |
-          # Says which are set, never their values, so a release built without
-          # one is visible on the run page instead of found by its users.
-          for name in SOVRA_GITHUB_CLIENT_ID SOVRA_GOOGLE_CLIENT_ID SOVRA_GOOGLE_CLIENT_SECRET; do
-            if [[ -n "${!name}" ]]; then
-              echo "$name is set and will be built in."
-            else
-              echo "::warning title=Sign-in setup::$name is not set for this repository, so this build ships without it."
-            fi
-          done
+          : "${SOVRA_GOOGLE_CLIENT_ID:?Set the Google desktop client ID in repository Actions variables}"
+          : "${SOVRA_GOOGLE_CLIENT_SECRET:?Set the Google desktop client secret in repository Actions secrets}"
+          if [[ -z "$SOVRA_GITHUB_CLIENT_ID" ]]; then
+            echo "::warning title=Sign-in setup::GitHub sign-in will require a pasted key."
+          fi
           cargo build --release --locked --package sovra-app
-          mkdir -p target/pack
-          cp "target/release/$EXE" target/pack/
+          # Cargo caches target/. Installer input must contain only this build.
+          mkdir release-staging
+          mkdir release-staging/input release-staging/dist
+          cp "target/release/$EXE" release-staging/input/
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Build the pinned public authentication plugin into the installer
+        shell: bash
+        run: |
+          python -m pip install uv==0.9.17
+          python scripts/build-auth-plugin.py release-staging/companion
+          # The macOS build marker belongs outside the signed desktop bundle.
+          mv release-staging/companion/sovra-auth* release-staging/input/
 
       - name: Smoke-test the release executable without opening user data
         shell: python
@@ -367,8 +374,8 @@ jobs:
           MAC_SIGN_NAME: ${{ secrets.MAC_SIGN_NAME }}
         run: |
           version="$VERSION"
-          ARGS=(pack --packId "$PACK_ID" --packVersion "$version" --packDir target/pack
-                --mainExe "$EXE" --channel "$CHANNEL" --outputDir target/dist)
+          ARGS=(pack --packId "$PACK_ID" --packVersion "$version" --packDir release-staging/input
+                --mainExe "$EXE" --channel "$CHANNEL" --outputDir release-staging/dist)
           if [[ "$RUNNER_OS" == "macOS" ]]; then
             python3 scripts/macos-plist.py "$version" target/Sovra-Info.plist
             ARGS+=(--plist target/Sovra-Info.plist --signEntitlements packaging/macos/sovra.entitlements)
@@ -388,12 +395,16 @@ jobs:
           fi
           vpk "${ARGS[@]}"
 
+      - name: Check the packaged desktop and sign-in companion
+        if: runner.os != 'Windows'
+        run: python .github/scripts/check_installed_signin.py release-staging/dist
+
       - name: Verify the packaged Windows prerequisites
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          python3 .github/scripts/check_windows_runtime.py target/dist vcredist145-x64
-          python3 .github/scripts/check_windows_runtime.py target/dist webview2
+          python3 .github/scripts/check_windows_runtime.py release-staging/dist vcredist145-x64
+          python3 .github/scripts/check_windows_runtime.py release-staging/dist webview2
 
       - name: Remove temporary keychain
         if: always() && runner.os == 'macOS'
@@ -402,16 +413,34 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-${{ matrix.channel }}
+          path: release-staging/dist
+
+  windows_install:
+    name: Verify Windows installation
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-win
           path: target/dist
+      - name: Install and check the desktop and sign-in companion
+        run: python .github/scripts/check_installed_signin.py target/dist
 
   publish:
     name: Publish GitHub Release + update feeds
     if: >-
       always() && github.event_name == 'push' && needs.prepare.outputs.build == 'true' &&
-      needs.package.result == 'success' &&
+      needs.package.result == 'success' && needs.windows_install.result == 'success' &&
       (needs.verify.result == 'success' || needs.verify.result == 'skipped') &&
       (needs.verify_main.result == 'success' || needs.verify_main.result == 'skipped')
-    needs: [prepare, verify, verify_main, package]
+    needs: [prepare, verify, verify_main, package, windows_install]
     concurrency:
       group: publish-${{ needs.prepare.outputs.version }}
       cancel-in-progress: false

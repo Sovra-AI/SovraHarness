@@ -35,7 +35,7 @@
 </p>
 
 <p align="center">
-  <sub>A real chat, answered by a free AI on this computer.</sub>
+  <sub>A free AI answering locally.</sub>
 </p>
 
 <br>
@@ -45,7 +45,7 @@
     <td width="25%" align="center" valign="top">
       <a href="#its-yours"><img src="docs/assets/readme/icon-yours.svg" alt="It's yours" width="48"></a><br>
       <b>It's yours</b><br>
-      <sub>Runs on your computer. No account, no sign-up.</sub>
+      <sub>Use Sovra without signing up.</sub>
     </td>
     <td width="25%" align="center" valign="top">
       <a href="#share-what-you-know"><img src="docs/assets/readme/icon-share.svg" alt="Share what you know" width="48"></a><br>
@@ -121,6 +121,8 @@ Invite your family or team with a link. Tell them once. Everyone's Sovra knows.
 | [OpenCode](https://github.com/Sovra-AI/sovra-opencode) | Writes your projects. |
 | [Markets and practice trading](https://github.com/Sovra-AI/sovra-trading-plugin) | Charts and sample money. |
 
+Supabase: **Start on this computer**.
+
 [Plugin sandboxes →](docs/plugin-workspaces.md) · [How plugins work →](docs/plugins.md) · [Make your own →](https://github.com/Sovra-AI/sovra-plugin-template)
 
 <p align="center">
@@ -152,7 +154,7 @@ Train a small model from scratch, or download a chat model to teach locally. Pic
   <tr>
     <td width="33%" valign="top"><b>Helpers</b><br>A team for the bigger jobs.</td>
     <td width="33%" valign="top"><b>Schedules</b><br>Every Monday at 9, send the headlines.</td>
-    <td width="33%" valign="top"><b>Connections</b><br>Google, Microsoft, GitHub, WhatsApp, Telegram.</td>
+    <td width="33%" valign="top"><b>Connections</b><br>Search by words; GitHub changes need Allow.</td>
   </tr>
 </table>
 
@@ -176,6 +178,7 @@ Say hello, or press **Start training**.
 
 ## Good to know
 
+- Google: [Connect services →](docs/google.md)
 - An online service sees what you send it. An AI on this computer does not. [What goes over the network →](docs/network.md)
 - New versions download quietly. One click on the bell restarts Sovra. [Updates →](docs/notifications.md)
 
@@ -250,6 +253,12 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
 - [Alpha server sign-in and stats sharing](docs/login-and-server-alpha.md): connect
   an optional enterprise server in Settings. A future plugin can prepare counters;
   you review them before sending. No central server or automatic tracking is bundled.
+
+Advanced sign-in is in development. It connects existing services through the
+[authentication plugin](https://github.com/Sovra-AI/sovra-auth-plugin).
+Choose a project account or browser sign-in. With a configured Google desktop client,
+**Continue with Google** opens the browser without asking for registration details.
+See [verification status](docs/advanced-sign-in.md).
 
 </details>
 

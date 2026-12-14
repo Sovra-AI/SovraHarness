@@ -541,6 +541,8 @@ mod tests {
             next_request: HashMap::new(),
             redo: HashMap::new(),
             attached: HashMap::new(),
+            consoles: HashMap::new(),
+            service_prompts: HashMap::new(),
             shell_runs: std::collections::HashSet::new(),
             reports: async_channel::unbounded().0,
             finished: async_channel::unbounded().0,

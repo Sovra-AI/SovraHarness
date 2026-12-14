@@ -331,20 +331,32 @@ fn saved_desktop_client_starts_both_buttons_and_survives_restart() {
     restarted.shutdown();
 }
 
-/// A local launch with the Desktop client in the startup environment (the
-/// same slot as a value baked from `google-client.env`) is ready before
-/// anyone uses **Use my own Google Cloud client**.
 #[test]
 fn launch_time_desktop_client_starts_both_buttons_on_loopback_without_save_client() {
+    assert_preconfigured_sign_in(ClientSources {
+        environment: Some(test_client()),
+        baked: None,
+    });
+}
+
+#[test]
+fn installer_client_starts_both_buttons_with_an_empty_store_and_environment() {
+    assert_preconfigured_sign_in(ClientSources {
+        environment: None,
+        baked: Some(test_client()),
+    });
+}
+
+fn test_client() -> sovra_google::ClientConfig {
+    sovra_google::ClientConfig {
+        client_id: LAUNCH_CLIENT_ID.into(),
+        client_secret: Some(LAUNCH_SECRET.into()),
+    }
+}
+
+fn assert_preconfigured_sign_in(sources: ClientSources) {
     let creds = DevCredentialFiles::new();
     let vault = creds.vault.clone();
-    let sources = ClientSources {
-        environment: Some(sovra_google::ClientConfig {
-            client_id: LAUNCH_CLIENT_ID.into(),
-            client_secret: Some(LAUNCH_SECRET.into()),
-        }),
-        baked: None,
-    };
     let mut session = Session::start_with(vault.clone(), sources);
     let first = session.wait_for(Duration::from_secs(20), |event| match event {
         Event::Google(GoogleEvent::Changed(state)) => Some(state.clone()),
@@ -353,7 +365,7 @@ fn launch_time_desktop_client_starts_both_buttons_on_loopback_without_save_clien
     assert_eq!(
         first,
         GoogleState::NotConnected,
-        "a launch-time desktop client starts ready to connect"
+        "a preconfigured desktop client starts ready to connect"
     );
     assert_eq!(
         vault

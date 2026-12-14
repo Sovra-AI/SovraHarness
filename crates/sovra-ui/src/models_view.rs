@@ -195,6 +195,8 @@ pub struct ModelsView {
     pub(crate) groups: sovra_core::group::GroupsView,
     pub(crate) groups_form: crate::groups_view::GroupsForm,
     pub(crate) connections_scroll: gpui_kit::ScrollHandle,
+    /// What the person typed to find a link on the Connections page.
+    pub(crate) connection_search: Entity<InputState>,
     scroll: UniformListScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -280,7 +282,20 @@ impl ModelsView {
         });
         let services_screen = crate::service_connect_view::ServicesScreen::new(window, cx);
         let groups_form = crate::groups_view::GroupsForm::new(window, cx);
+        let connection_search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Find a connection (e.g. email, photos, Outlook, WhatsApp)…")
+        });
         let mut subscriptions = vec![
+            cx.subscribe_in(
+                &connection_search,
+                window,
+                |_, _, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify();
+                    }
+                },
+            ),
             cx.subscribe_in(&search, window, |view, _, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     view.read_filters(cx);
@@ -422,6 +437,7 @@ impl ModelsView {
             groups: sovra_core::group::GroupsView::default(),
             groups_form,
             connections_scroll: gpui_kit::ScrollHandle::new(),
+            connection_search,
             scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
         }

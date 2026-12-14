@@ -45,6 +45,37 @@ From [Training](training.md) and [Swarm internals](swarm.md).
 - **More online storage.** SFTP, Dropbox and Box sign-in, Azure storage account keys, and saving binary files or files over 5 MB from chat. [Online storage](online-storage.md).
 - **A GitHub Enterprise Server address on the screen.** `sovra_github::Endpoints` supports one in code. The screen does not offer it. [GitHub](github.md).
 
+## Model connections
+
+From [Models](models.md).
+
+- **Microsoft Foundry (Azure AI Foundry) as a native connection.** Foundry
+  serves Azure OpenAI and other models at an OpenAI-compatible
+  `https://<resource>.openai.azure.com/openai/v1` address (no `api-version`
+  query), and Claude models in Anthropic's Messages format at
+  `https://<resource>.services.ai.azure.com/anthropic`. Sovra has no Foundry
+  connection type. The classic deployment address is refused because it has a
+  query string, and Microsoft sign-in only requests Graph scopes. This belongs
+  in `sovra-providers`, not a plugin: a plugin cannot act as the chat model,
+  hold keys, sign in, or reach a different host for each customer. Planned stages:
+  1. Test the v1 address with an **OpenAI compatible** connection (key in an
+     `api-key` header, models added by deployment name) and the Claude address
+     with an **Anthropic** connection. If they work, document the steps in
+     the Models guide.
+  2. A **Microsoft Foundry** connection type: enter the resource name and key
+     once. It sends OpenAI-family deployments to `/openai/v1` and Claude to
+     `/anthropic`.
+  3. **Sign in with Microsoft** instead of a key: request a
+     `https://ai.azure.com/.default` token and an Azure Resource Manager token
+     from the existing Microsoft sign-in, refresh them as they expire, and list
+     the person's resources and deployments to pick from. First check that a
+     person's own app registration can get an `ai.azure.com` token; Microsoft
+     documents only its own clients doing so.
+  4. **Foundry tools:** connect a project's toolbox MCP endpoint (web search,
+     code interpreter, Foundry IQ) through the MCP client with Entra sign-in,
+     optionally offered as a plugin's suggested connection. Hosted Foundry
+     agents speak the Responses API, which Sovra does not support yet.
+
 ## Install and phones
 
 - **Notifications on a closed phone.** Phones read the bell's list while connected; nothing wakes a closed phone app, since that would route news through Apple's or another push server. [Notifications and updates](notifications.md).
