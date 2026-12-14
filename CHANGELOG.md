@@ -16,6 +16,26 @@ with notes here gets that release immediately ([release guide](docs/releasing.md
 
 ## [Unreleased]
 
+## [0.18.0] — 2026-12-14
+
+- **Add a plugin from chat.** Type `/plugins` followed by a GitHub address to add
+  that plugin, exactly as the Plugins page does: it is added switched off, ready
+  for you to review. Other words after `/plugins` search the Plugins page.
+
+- **Change the model from a paired phone.** The phone shows the chat model in
+  use and the other chat models the computer can switch to, each by name, and
+  the Code project's model including "Use the chat model". Tap a name to switch.
+  If the computer has no other model, the phone says so.
+
+- **Sovra's plugins and yours, apart.** Your plugins now shows only what you
+  added; Sovra's own stay under Made by Sovra, with **Manage** for turning one
+  off, updating or removing it.
+- **Know how adding a plugin went.** While a plugin is added the page says what
+  is happening; a pop-up says when it's added or why it couldn't be, and the new
+  plugin is one click from on.
+- **`/install-plugin` from chat.** Paste a GitHub address (web or SSH) or a
+  folder's path after `/install-plugin` and Sovra adds it to Your plugins.
+
 ## [0.17.0] — 2026-12-14
 
 ### Security
@@ -4831,7 +4851,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.16.2...v0.17.0
 [0.16.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.16.0...v0.16.1
