@@ -188,6 +188,14 @@ fn many_services_can_be_reviewed_switched_searched_and_added(cx: &mut TestAppCon
                     reveal(window, "mcp-tool-switch-notes-delete", cx),
                     "{label}: tool switch"
                 );
+                assert_eq!(
+                    window.find("mcp-tool-switch-notes-delete").label(),
+                    Some("Allow delete from Notes")
+                );
+                assert_eq!(
+                    window.find("mcp-enabled-notes").label(),
+                    Some("Use tools from Notes")
+                );
                 window.click("mcp-tool-switch-notes-delete", cx);
                 assert!(
                     reveal(window, "mcp-enabled-notes", cx),
@@ -369,4 +377,104 @@ fn pasted_settings_that_do_not_fit_stay_in_the_box(cx: &mut TestAppContext) {
             .any(|command| matches!(command, McpCommand::Import { .. })),
         "settings that do not fit are not sent"
     );
+}
+
+/// Invalid pasted addresses stay editable and are never submitted, including
+/// a configuration where another server would otherwise have been imported.
+#[gpui_kit::test]
+fn invalid_pasted_addresses_preserve_the_setup(cx: &mut TestAppContext) {
+    let (client, commands, _events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.expect("shell");
+    let _ = sent(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Connections, cx));
+        window.render_frame(cx);
+        assert!(reveal(window, "connection-action-web-address", cx));
+        window.click("connection-action-web-address", cx);
+        for text in [
+            "http://notes.example.com/mcp",
+            r#"{"mcpServers":{"good":{"url":"https://notes.example.com/mcp"},"bad":{"url":"https://user:private-token@notes.example.com/mcp"}}}"#,
+        ] {
+            window.render_frame(cx);
+            assert!(reveal(window, "mcp-paste", cx));
+            window.click("mcp-paste", cx);
+            window.press("secondary-a", cx);
+            window.input(text, cx);
+            assert!(reveal(window, "mcp-import", cx));
+            window.click("mcp-import", cx);
+            window.render_frame(cx);
+            assert!(reveal(window, "mcp-form-problem", cx));
+            assert!(reveal(window, "mcp-paste", cx));
+            window.click("mcp-paste", cx);
+            window.press("secondary-a", cx);
+            window.press("secondary-c", cx);
+            assert_eq!(cx.read_from_clipboard().expect("copied setup").text().as_deref(), Some(text));
+            assert!(
+                !sent(&commands).iter().any(|command| matches!(command, McpCommand::Import { .. })),
+                "invalid settings must remain available to correct"
+            );
+        }
+    }).expect("window");
+}
+
+/// The navigation drawer must yield the small window to the chosen skill page.
+#[gpui_kit::test]
+fn choosing_skills_closes_the_small_window_navigation(cx: &mut TestAppContext) {
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        for scale in [100, 200] {
+            let (client, _commands, _events) = Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                Theme::change(mode, None, cx);
+                design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+            });
+            let mut shell = None;
+            let window = cx.open_window(size(px(640.), px(420.)), |window, cx| {
+                let view = cx.new(|cx| Shell::new(0, window, cx));
+                shell = Some(view.clone());
+                Root::new(view, window, cx)
+            });
+            let shell = shell.expect("shell");
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.click("chat-history-expand-btn", cx);
+                window.render_frame(cx);
+                assert!(window.find("chat-history-collapse-btn").visible());
+                for _ in 0..40 {
+                    let link = window.within("sidebar-nav-scroll").find("nav-skills");
+                    let pane = window.find("sidebar-nav-scroll").bounds();
+                    if link.visible()
+                        && link.bounds().center().y > pane.top()
+                        && link.bounds().center().y < pane.bottom()
+                    {
+                        break;
+                    }
+                    let delta = if link.bounds().center().y <= pane.top() {
+                        40.
+                    } else {
+                        -40.
+                    };
+                    window.scroll(
+                        "sidebar-nav-scroll",
+                        ScrollDelta::Pixels(point(px(0.), px(delta))),
+                        cx,
+                    );
+                    window.render_frame(cx);
+                }
+                window.within("sidebar-nav-scroll").click("nav-skills", cx);
+                window.render_frame(cx);
+                assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Skills);
+                assert!(window.try_find("chat-history-collapse-btn").is_none());
+                assert!(window.find("sovra-skills-view").visible());
+            })
+            .expect("window");
+        }
+    }
 }

@@ -783,3 +783,15 @@ async fn a_pending_local_probe_does_not_block_pausing_and_is_cancelled() {
         .expect("actor stops")
         .expect("actor joins");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn invalid_import_addresses_do_not_echo_credentials() {
+    let fixture = fixture_in(temp_dir("invalid-import-private-address"));
+    fixture.runtime.handle(McpCommand::Import {
+        text: "https://user:private-token@notes.example.com/mcp".into(),
+    });
+    let notice = fixture.notice().await;
+    assert!(notice.starts_with("Nothing was added."), "{notice}");
+    assert!(!notice.contains("private-token"), "{notice}");
+    assert!(!notice.contains("user:"), "{notice}");
+}

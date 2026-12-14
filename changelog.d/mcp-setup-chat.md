@@ -1,0 +1,9 @@
+- **Simpler MCP setup.** Paste a server address, command or configuration to start, with other connection methods still available.
+- **See MCP servers in chat.** Use Skills or `/list-mcp [name]` to list saved servers, connection status and enabled tools without an AI connection.
+- **Private settings stay private.** Validation errors no longer repeat invalid setting values.
+- **Keep setup available to correct.** Invalid pasted server addresses stay in the form, mixed configurations are checked before adding anything, and import errors do not repeat credentials from an invalid address.
+- **Open MCP setup directly from chat.** `/connect-service` opens the add form even when servers are already saved; a supplied web address is filled in for review.
+- **Name MCP access controls for screen readers.** Server and tool switches identify what they control, and setup errors expose their visible explanation.
+- **Reach Skills in a small window.** Choosing a page closes the navigation drawer so it does not cover the new page and its controls.
+- **Keep controls visible at larger text sizes.** The Linux status bar gives connection and model text room to shorten so the notification controls stay inside a small window.
+- **Keep plugin connections ready to use.** Plugin setup buttons open their prefilled web form directly.

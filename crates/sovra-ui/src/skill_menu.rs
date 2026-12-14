@@ -349,6 +349,18 @@ impl Shell {
             SkillAction::Decisions => self.open_decisions(cx),
             SkillAction::Records(page) => self.open_records(page, cx),
             SkillAction::Connections => self.select_tab(NavTab::Connections, cx),
+            SkillAction::ListMcpServers => {
+                let models = self.models();
+                sovra_core::mcp::record_server_list(
+                    &mut self.state,
+                    &models.read(cx).services,
+                    arguments,
+                );
+                self.fill_composer_draft("", window, cx);
+                self.select_tab(NavTab::Chat, cx);
+                self.persist_active_thread(cx);
+                self.refresh(cx);
+            }
             SkillAction::ConnectService => {
                 self.present_connections(
                     Some(sovra_core::CatalogueKind::WebAddress),
@@ -356,6 +368,16 @@ impl Shell {
                     window,
                     cx,
                 );
+                self.models().update(cx, |models, cx| {
+                    models.services_screen.mode = crate::service_connect_view::AddMode::Paste;
+                    models.services_screen.form_problem = None;
+                    if sovra_core::mcp::check_service_address(arguments).is_ok() {
+                        models.services_screen.paste.update(cx, |paste, cx| {
+                            paste.set_value(arguments.trim().to_owned(), window, cx);
+                        });
+                    }
+                    cx.notify();
+                });
             }
             // One way to set up a board: the Raspberry Pi's own choice on Plugins.
             SkillAction::RaspberryPi => self.show_board("raspberry-pi", window, cx),
@@ -515,6 +537,118 @@ mod tests {
                 .focus(window, cx);
         });
         window.render_frame(cx);
+    }
+
+    #[gpui_kit::test]
+    fn list_mcp_shortcut_answers_in_chat_without_a_model(cx: &mut TestAppContext) {
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(640.), px(420.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            draft(&shell, "/list-mcp ", window, cx);
+            shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+            window.render_frame(cx);
+            let state = &shell.read(cx).state;
+            assert_eq!(state.active_tab, NavTab::Chat);
+            assert!(
+                state
+                    .messages
+                    .last()
+                    .expect("server list")
+                    .text
+                    .contains("No MCP servers yet")
+            );
+            assert_eq!(shell.read(cx).composer_input.read(cx).value().as_ref(), "");
+        })
+        .expect("window");
+        assert!(
+            !std::iter::from_fn(|| commands.try_recv().ok())
+                .any(|command| matches!(command, Command::RunPrompt { .. }))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn mcp_list_example_and_try_in_chat_reach_the_server_list(cx: &mut TestAppContext) {
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            for action in ["skill-try-example", "skill-use"] {
+                shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
+                window.render_frame(cx);
+                let index = card_with_title(window, "See your MCP servers and tools");
+                click_visible(window, (action, index), cx);
+                window.render_frame(cx);
+                assert_eq!(shell.read(cx).state.active_tab, NavTab::Chat);
+                window.click("composer-send-btn", cx);
+                window.render_frame(cx);
+                assert!(
+                    shell
+                        .read(cx)
+                        .state
+                        .messages
+                        .last()
+                        .expect("server list")
+                        .text
+                        .contains("No MCP servers yet")
+                );
+            }
+        })
+        .expect("window");
+        assert!(
+            !std::iter::from_fn(|| commands.try_recv().ok())
+                .any(|command| matches!(command, Command::RunPrompt { .. }))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn connect_service_opens_setup_with_existing_servers_and_prefills_an_address(
+        cx: &mut TestAppContext,
+    ) {
+        use sovra_core::mcp::{McpService, McpState};
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.read(cx).models().update(cx, |models, _| {
+                models.services = McpState {
+                    services: vec![McpService {
+                        id: "existing".into(),
+                        name: "Existing notes".into(),
+                        ..McpService::default()
+                    }],
+                    ..McpState::default()
+                };
+            });
+            shell.update(cx, |shell, cx| {
+                shell.run_skill_action(
+                    SkillAction::ConnectService,
+                    "https://notes.example.com/mcp",
+                    window,
+                    cx,
+                );
+            });
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Connections);
+            reveal_inside(window, "connections-scroll", &"mcp-paste", 1280., 820., cx);
+            window.click("mcp-paste", cx);
+            window.press("secondary-a", cx);
+            window.press("secondary-c", cx);
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .expect("copied address")
+                    .text()
+                    .as_deref(),
+                Some("https://notes.example.com/mcp")
+            );
+        })
+        .expect("window");
+        assert!(
+            !std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                command,
+                Command::Mcp(sovra_core::mcp::McpCommand::Import { .. })
+            ))
+        );
     }
 
     /// An open Code project, and which helpers this computer has.

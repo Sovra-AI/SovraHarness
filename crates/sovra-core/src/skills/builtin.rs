@@ -70,6 +70,7 @@ impl Skill {
             "share-ai" => "Let a free computer in your group do the answering",
             "share-history" => "See everything this computer shared",
             "departments" => "Keep each department's knowledge to itself",
+            "list-mcp" => "See your MCP servers and tools",
             "connect-service" => "Add an MCP server (extra tools)",
             "raspberry-pi" => "Set up and use your Raspberry Pi",
             "web-search" => "Search the live web",
@@ -296,9 +297,10 @@ impl Skill {
                 "/share-memory ".to_owned(),
             ),
             "raspberry-pi" => ("Connect my Raspberry Pi, show its pins, and help me build a project that runs on it.".into(), "/raspberry-pi".into()),
-            "connect-service" => sample_pair(
-                "connect-service",
-                "Connect my recipe box at https://recipes.example.com",
+            "list-mcp" => ("Show the servers and tools for my notes.".into(), "/list-mcp Notes".into()),
+            "connect-service" => (
+                "Connect my recipe box with the address from its instructions.".into(),
+                "/connect-service https://recipes.example.com/mcp".into(),
             ),
             "web-search" => sample_pair(
                 "web-search",
@@ -824,6 +826,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             &["share-detail"],
         ),
         action(
+            "list-mcp",
+            "List MCP servers",
+            "See saved servers, their connection status and tools available in chat. Add a name to find a particular server.",
+            SkillAction::ListMcpServers,
+            &["mcp-list", "servers"],
+        ),
+        action(
             "connect-service",
             "Connect a service",
             "Give Sovra extra tools by adding an MCP server: paste its web address, the command from its instructions, or its setup. Try the built-in sample if you're new.",
@@ -1115,6 +1124,7 @@ fn action(
     aliases: &[&str],
 ) -> Skill {
     let argument_hint = match name {
+        "list-mcp" => "Optional server name",
         "dictate" => "Optional starting words for your draft",
         "read-aloud" => "Words to read, or leave blank for the latest message",
         _ => "",

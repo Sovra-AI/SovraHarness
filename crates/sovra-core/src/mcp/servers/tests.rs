@@ -597,3 +597,47 @@ fn only_new_services_take_room_in_the_list() {
     let files = program_id_for("npx", &["server-filesystem".to_owned()]);
     assert_eq!(count_new_services(&drafts, &[files.as_str()]), 1);
 }
+
+#[test]
+fn chat_listing_only_offers_enabled_tools_on_connected_servers() {
+    let mut state = McpState::default();
+    assert!(state.chat_listing("").contains("/connect-service"));
+    state.services.push(McpService {
+        id: "notes".into(),
+        name: "Notes".into(),
+        address: "https://private.example/mcp?token=secret".into(),
+        phase: McpPhase::Connected,
+        tools: vec![
+            McpToolInfo {
+                name: "search".into(),
+                title: String::new(),
+                description: String::new(),
+                input_schema: Value::Null,
+            },
+            McpToolInfo {
+                name: "erase".into(),
+                title: String::new(),
+                description: String::new(),
+                input_schema: Value::Null,
+            },
+        ],
+        disabled_tools: vec!["erase".into()],
+        ..Default::default()
+    });
+    let listing = state.chat_listing("notes");
+    assert!(listing.contains("Tools in chat: search"));
+    assert!(!listing.contains("erase"));
+    assert!(!listing.contains("secret"));
+    assert!(
+        state
+            .chat_listing("unknown")
+            .contains("No MCP server matches")
+    );
+    state.services[0].enabled = false;
+    let paused = state.chat_listing("");
+    assert!(paused.contains("Paused"));
+    assert!(!paused.contains("Tools in chat:"));
+    state.services[0].enabled = true;
+    state.services[0].phase = McpPhase::Failed;
+    assert!(!state.chat_listing("").contains("Tools in chat:"));
+}

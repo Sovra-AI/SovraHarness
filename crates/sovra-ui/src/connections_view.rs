@@ -885,7 +885,7 @@ impl ModelsView {
         if kind == CatalogueKind::WebAddress
             && self.services_screen.mode == crate::service_connect_view::AddMode::RaspberryPi
         {
-            self.services_screen.mode = crate::service_connect_view::AddMode::Web;
+            self.services_screen.mode = crate::service_connect_view::AddMode::Paste;
         }
         // An account that only needs signing in again goes straight to it. A
         // saved setup that was never connected keeps its Connect, Edit setup and

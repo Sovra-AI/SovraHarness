@@ -1566,6 +1566,8 @@ fn official_card(
                     cx,
                 );
                 shell.models().update(cx, |models, cx| {
+                    models.services_screen.mode = crate::service_connect_view::AddMode::Web;
+                    models.services_screen.form_problem = None;
                     models.service_name.update(cx, |input, cx| {
                         input.set_value(name.clone(), window, cx);
                     });
@@ -2496,6 +2498,9 @@ fn included(
                                 cx,
                             );
                             shell.models().update(cx, |models, cx| {
+                                models.services_screen.mode =
+                                    crate::service_connect_view::AddMode::Web;
+                                models.services_screen.form_problem = None;
                                 models.service_name.update(cx, |input, cx| {
                                     input.set_value(name.clone(), window, cx);
                                 });

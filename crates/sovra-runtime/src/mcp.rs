@@ -1048,8 +1048,9 @@ impl Actor {
                                 self.queue(McpCommand::Reconnect { id });
                             }
                         }
-                        Err(problem) => problems
-                            .push(format!("{}: {problem}", label_for(&draft.name, &address))),
+                        Err(problem) => {
+                            problems.push(format!("{}: {problem}", label_for(&draft.name)));
+                        }
                     }
                 }
                 DraftSetup::Program {
@@ -2733,9 +2734,9 @@ fn reply_json(body: &str, id: u64) -> Option<Value> {
 const FULL_TEXT: &str =
     "You already have the most MCP servers Sovra can keep. Remove one you don't use first.";
 
-fn label_for(name: &str, address: &str) -> String {
+fn label_for(name: &str) -> String {
     if name.trim().is_empty() {
-        address.to_owned()
+        "Server in pasted setup".to_owned()
     } else {
         name.trim().to_owned()
     }

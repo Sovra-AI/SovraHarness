@@ -145,7 +145,7 @@ Train a small model from scratch, or download a chat model to teach locally. Pic
 
 <table>
   <tr>
-    <td width="33%" valign="top"><b>Skills</b><br>Ready-made things to ask for.</td>
+    <td width="33%" valign="top"><b>Skills</b><br>Ready-made tasks, including <a href="docs/connected-services.md">MCP servers</a>.</td>
     <td width="33%" valign="top"><b>Code</b><br>Say what to build. It asks first.</td>
     <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed.</td>
   </tr>
