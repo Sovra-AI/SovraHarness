@@ -1111,15 +1111,14 @@ impl ModelsView {
             .child(summary);
 
         for group in CatalogueGroup::ALL {
-            let cells: Vec<AnyElement> = group
-                .kinds()
-                .map(|kind| Self::render_catalogue_card(catalogue.card(kind), cx))
-                .chain(
-                    group
-                        .upcoming()
-                        .map(|copy| Self::render_upcoming_card(copy, cx)),
-                )
-                .collect();
+            let mut cells: Vec<AnyElement> = Vec::new();
+            for kind in group.kinds() {
+                cells.push(Self::render_catalogue_card(catalogue.card(kind), cx));
+            }
+            // Planned links sit after the shipped ones in their section.
+            for copy in group.upcoming() {
+                cells.push(Self::render_upcoming_card(copy, cx));
+            }
             page = page.child(
                 v_flex()
                     .id(gpui_kit::SharedString::from(format!(
