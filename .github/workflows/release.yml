@@ -154,6 +154,7 @@ jobs:
     # actionlint 1.7.12 does not accept the newer `$/` spelling yet.
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
     permissions:
+      actions: read # Match the called CI workflow’s run lookup.
       checks: read # Match the called CI workflow’s check-run lookup.
       contents: read
 

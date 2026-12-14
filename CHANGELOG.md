@@ -11,10 +11,12 @@ name `main`. Installed apps check that feed by themselves and offer the new vers
 Add entries as part of the change that introduces them, preferably as a new file
 in [changelog.d](changelog.d/README.md) (so pull requests never conflict here), or
 under **Unreleased**. `cargo xtask release` moves both under the new version heading
-in the same commit that bumps the package version; a release is due once they have waited
-seven days ([release guide](docs/releasing.md#when-to-release)).
+in the same commit that bumps the package version. Every merged pull request
+with notes here gets that release immediately ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
+
+## [0.15.0] — 2026-12-14
 
 - Open Advanced sign-in from the welcome screen or from Skills to connect an existing account.
 
@@ -55,6 +57,91 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 - Advanced sign-in remembers public connection setup without trusting it as a
   session, verifies saved sign-ins through the plugin and coordinates credential
   removal on sign-out. Late setup results preserve the current form draft.
+
+- **Advanced sign-in can launch on macOS.** Keep authentication build metadata
+  outside the application bundle so it does not prevent code signing.
+- **Advanced sign-in starts with ordinary project accounts.** The initial Supabase
+  choice asks for the project URL and publishable key. Existing saved connections
+  still restore their chosen service.
+- **Switching sign-in services keeps your place.** Each service remembers its own
+  connection fields while the form is open. Passwords and verification codes clear when you switch.
+- **Continue with Google from Advanced sign-in.** Use the configured desktop client
+  in your browser, or choose your own registration when needed.
+- **Sign-in feedback works with assistive technology.** Progress, recovery instructions
+  and errors are exposed as a named status on the form.
+- **Get the right help after an incorrect Supabase password or code.** The sign-in
+  form recognizes the project's response and tells you which step to retry.
+- **Sign-out finishes removing the saved account before another sign-in begins.**
+  Returning to the form immediately no longer interrupts that cleanup.
+  The form explains when the saved account is gone and a fresh sign-in is needed.
+- Windows installer verification uses the default installation path on a fresh runner.
+- Installer builds stage the current desktop and companion outside the Cargo cache.
+
+- **Code: a terminal.** **Terminal** in the Code bar (under More in a narrow window)
+  opens your own shell in the project folder, as OpenCode's terminal pane: type as in
+  any terminal, ⌘V pastes, and full-screen programs work. Hiding it keeps it running;
+  **End terminal** stops the shell and everything started in it, as does archiving
+  the project or closing Sovra. It is typed into from the computer itself, not a
+  paired phone.
+
+- **Code: services' resources and prompts.** When a connected service offers
+  documents or records to read, the coding helper can list and read them, as
+  OpenCode's MCP resource tools do; each read is checked by the same rules as the
+  service's tools. A service's own prompts appear in the `/` menu as
+  `/<service>:<prompt>`: type the prompt's details after it and the service's filled
+  prompt goes to the helper. Services a project lists in `opencode.json`
+  (`mcp.servers`) show under More, in name order, with **Add to Connections**; nothing starts until
+  you add it, and a program still asks you before it first runs.
+
+- **Find a connection by typing what you want.** Connections has a search box.
+  Type an everyday word like *email*, *photos*, *phone* or *Outlook* and only the
+  cards that do that job stay. The name you gave your own bucket or tool server
+  finds it too. Typing `/connections email` in chat opens the page already
+  searching, and those words leave the message box. When nothing matches, Sovra
+  says how to add any other app as an MCP server.
+- **Sovra can now do your everyday GitHub work, not just read it.** Ask what
+  needs you (your GitHub notifications), search code, look at branches, history,
+  releases and whether the automatic checks passed. Sovra can also add labels,
+  assign people, make a branch, open a pull request, review one, close or reopen
+  issues, change a file and merge. Before it merges, changes a file, closes or
+  reopens something, removes a label, marks all current notifications read, or
+  approves or blocks a pull request, an **Allow** card explains the action. For
+  a file change, the complete proposed text is reviewable in the card before
+  **Allow**, and a screen reader reads that whole proposal. Text hidden in an issue or file cannot make Sovra change your code.
+  Sovra still never deletes anything on GitHub. See [GitHub in Sovra](docs/github.md).
+
+- **Google sign-in in downloads.** Release builds now stop if the Google setup needed for sign-in and the five connected services is missing.
+
+- **Start Supabase on this computer in one action.** Its plugin card or `/start-supabase` prepares the local Docker service, keeps its project in Sovra’s data folder, and connects automatically. Downloads are version-pinned and checksum-verified; failures offer a retry and preserve existing data.
+- **The local Supabase installer builds on every supported platform.** Reuse the runtime’s checksum encoder to verify its download.
+
+- **Sovra updates itself, with one click.** Installed copies look for a new version
+  quietly every few hours, download it in the background and check it, then say once
+  that it is ready. A small **Update** button appears beside the bell; one click
+  restarts Sovra into the new version, with chats and settings saved first. Ignoring
+  it is fine: the next time Sovra opens, it starts on the new version. Settings has a
+  **Sovra version** section with **Check for updates**, and `/update` does the same.
+  A copy built from source says it cannot update itself instead of trying.
+  [Notifications and updates](docs/notifications.md)
+
+- **A notification bell.** A small bell at the top right counts what is new and
+  opens a short list: a new version that is ready, and a scheduled task that did not
+  finish (with a quiet note when one finishes). Repeats update one item instead of
+  piling up, dismissed items stay gone, and closing the list marks them read. Only
+  important news also shows as the computer's own notification, and only while
+  Sovra is in the background. `/notifications` opens the list. Paired phones read
+  the same list and count with a new `notifications` data request.
+
+- **Plugins says how it keeps you safe.** The top of the Plugins page now says in one
+  line that plugin code runs in a sealed box: it cannot see your files, accounts or
+  other plugins, and nothing runs until you choose **Allow and turn on**. **How the
+  sealed box works** opens the [plugin guide](docs/plugins.md#plugins-with-code). The
+  **Add a plugin** section no longer says nothing in a plugin runs on your computer,
+  which stopped being true when plugins gained tools and their own screens.
+
+- **See what a coding session has accomplished.** The Session Goals plugin for
+  Claude Code, Codex, and Grok/Agent lists the main goals, supporting evidence,
+  current status, and remaining work without resuming tasks or scanning other chats.
 
 ## [0.14.0] — 2026-12-13
 
@@ -4641,7 +4728,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.12.0...v0.12.1
