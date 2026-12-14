@@ -194,4 +194,9 @@ fn errors_are_classified_like_opencode() {
         Failure::Fatal
     );
     assert_eq!(classify(&error(ErrorCategory::Cancelled)), Failure::Fatal);
+    assert_eq!(
+        classify(&error(ErrorCategory::ResourceExhausted)),
+        Failure::Fatal
+    );
+    assert_eq!(classify(&error(ErrorCategory::Conflict)), Failure::Fatal);
 }
