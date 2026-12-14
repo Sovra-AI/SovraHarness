@@ -13,24 +13,19 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest"><img src="https://img.shields.io/github/v/release/Sovra-AI/SovraHarness?label=Version&amp;style=for-the-badge&amp;labelColor=1b1c22&amp;color=7c3aed" alt="Latest version of Sovra" height="112"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FSovra-AI%2FSovraHarness%2Fmain%2FCargo.toml&amp;query=%24.workspace.package.version&amp;label=Version&amp;style=for-the-badge&amp;labelColor=1b1c22&amp;color=7c3aed" alt="Sovra version 0.18.7" height="112"></a>
 </p>
 
-<p align="center">
-  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest/download/SovraHarness-osx-Setup.pkg"><img src="docs/assets/readme/download-macos.svg" alt="Download Sovra for macOS" height="60"></a>
-  &nbsp;
-  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest/download/SovraHarness-win-Setup.exe"><img src="docs/assets/readme/download-windows.svg" alt="Download Sovra for Windows" height="60"></a>
-  &nbsp;
-  <a href="docs/getting-started.md#linux-ubuntu-2404-setup"><img src="docs/assets/readme/download-linux.svg" alt="Linux is not published" height="60"></a>
-</p>
+## Get Sovra
 
-<p align="center">
-  <sub>Free to use · Mac with an Apple chip · Windows 64-bit · Linux 64-bit · <a href="https://github.com/Sovra-AI/SovraHarness/releases">all versions</a> · <a href="CHANGELOG.md">what changed</a></sub>
-</p>
+Paste your command to build Sovra **0.18.7**, or to
+update. [Details →](docs/getting-started.md#build-from-source)
 
-<p align="center">
-  <sub>Windows setup adds the Visual C++ runtime if needed. Workspaces need X11.</sub>
-</p>
+| Computer | Command |
+| --- | --- |
+| **Mac** · Terminal | `curl -fsSL https://raw.githubusercontent.com/Sovra-AI/SovraHarness/main/scripts/build-macos.sh \| bash` |
+| **Windows** · PowerShell | `irm https://raw.githubusercontent.com/Sovra-AI/SovraHarness/main/scripts/build-windows.ps1 \| iex` |
+| **Linux** · Terminal | `curl -fsSL https://raw.githubusercontent.com/Sovra-AI/SovraHarness/main/scripts/build-linux.sh \| bash` |
 
 <p align="center">
   <img src="docs/assets/readme/app-chat.png" alt="Sovra's chat page answering a question about a weekend in Lisbon, with Chat, Code, Skills, Plugins, Groups and Training in the menu on the left" width="100%">
@@ -165,7 +160,7 @@ Train a small model from scratch, or download a chat model to teach locally. Pic
 
 ## Start in three steps
 
-1. Download above and open Sovra.
+1. Build Sovra with the command above and open it.
 2. Type your name. No email and no password.
 3. Choose a free AI on this computer, or one you already use.
 
@@ -177,7 +172,7 @@ Say hello, or press **Start training**.
 
 - Google: [Connect services →](docs/google.md)
 - An online service sees what you send it. An AI on this computer does not. [What goes over the network →](docs/network.md)
-- A newer version is noticed quietly. One click on the bell installs it. [Updates →](docs/notifications.md)
+- To update, run the same build command again.
 
 ## Guides
 
@@ -189,8 +184,8 @@ Say hello, or press **Start training**.
 <br>
 
 Sovra is a native desktop app written in Rust, with GPUI for the interface. It
-needs no Node.js or Python. This repository is named SovraHarness. The Linux
-installer `SovraHarness.AppImage` is not published until it can be signed.
+needs no Node.js or Python. This repository is named SovraHarness. Installers are
+not published right now; everyone builds from source with the scripts above.
 
 **Build from source.** Install Git and Rust through rustup (the toolchain is
 pinned in [rust-toolchain.toml](rust-toolchain.toml)), plus your platform's

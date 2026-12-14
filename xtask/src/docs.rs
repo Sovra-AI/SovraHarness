@@ -35,8 +35,10 @@ const SALES_PROSE_CAP: usize = 32;
 /// One cell in a visible comparison or feature table.
 const SALES_CELL_CAP: usize = 12;
 
-/// Screenshots, icons, headlines, download buttons and installer names the
-/// sales page keeps. Presence is checked in the README source.
+/// Screenshots, icons, headlines and the one-command build scripts the sales page
+/// keeps. Presence is checked in the README source. Sovra is built from source
+/// while installers are not published, so the page must name the script for each
+/// computer instead of installer downloads.
 const SALES_ASSETS: &[&str] = &[
     "docs/assets/readme/app-chat.png",
     "docs/assets/readme/app-groups.png",
@@ -49,12 +51,9 @@ const SALES_ASSETS: &[&str] = &[
     "docs/assets/readme/icon-train.svg",
     "docs/assets/readme/headline-dark.svg",
     "docs/assets/readme/headline-light.svg",
-    "docs/assets/readme/download-macos.svg",
-    "docs/assets/readme/download-windows.svg",
-    "docs/assets/readme/download-linux.svg",
-    "SovraHarness-osx-Setup.pkg",
-    "SovraHarness-win-Setup.exe",
-    "SovraHarness.AppImage",
+    "scripts/build-macos.sh",
+    "scripts/build-windows.ps1",
+    "scripts/build-linux.sh",
 ];
 
 /// Folders whose Markdown is read, all the way down, besides the checkout's own
@@ -1048,17 +1047,17 @@ mod tests {
         use std::fmt::Write as _;
         let mut images = String::new();
         for asset in SALES_ASSETS {
-            // Installer names are bare filenames. Picture paths contain a slash.
-            if !asset.contains('/') {
+            // Build scripts are commands, not pictures.
+            if asset.starts_with("scripts/") {
                 continue;
             }
             writeln!(images, "<img src=\"{asset}\" alt=\"{asset}\">").unwrap();
         }
         format!(
             "<img src=\"{README_LOGO}\" alt=\"Sovra logo\">\n\n{images}\n\
-             <a href=\"https://example.com/SovraHarness-osx-Setup.pkg\">mac</a>\n\
-             <a href=\"https://example.com/SovraHarness-win-Setup.exe\">windows</a>\n\
-             <a href=\"https://example.com/SovraHarness.AppImage\">linux</a>\n\n\
+             `scripts/build-macos.sh`\n\
+             `scripts/build-windows.ps1`\n\
+             `scripts/build-linux.sh`\n\n\
              {extra}\n\
              <details>\n<summary>For developers</summary>\n\n\
              cargo xtask setup\n\ncargo xtask dev\n\n{mermaid}</details>\n"
@@ -1101,7 +1100,7 @@ mod tests {
             report.contains("docs/assets/readme/app-chat.png"),
             "{report}"
         );
-        assert!(report.contains("SovraHarness-osx-Setup.pkg"), "{report}");
+        assert!(report.contains("scripts/build-macos.sh"), "{report}");
         assert!(report.contains(README_LOGO), "{report}");
         eprintln!("{report}");
     }
@@ -1169,7 +1168,7 @@ mod tests {
     }
 
     #[test]
-    fn sales_page_missing_screenshot_or_installer_fails_check() {
+    fn sales_page_missing_screenshot_or_build_script_fails_check() {
         let root = scratch();
         write_minimal_graphs(&root);
         let readme = passing_sales_readme("", minimal_mermaid()).replace(
@@ -1179,14 +1178,12 @@ mod tests {
         fs::write(root.join("README.md"), &readme).unwrap();
         let error = check(&root).expect_err("a missing screenshot must fail");
         assert!(error.to_string().contains("app-groups.png"), "{error:#}");
-        let readme = passing_sales_readme("", minimal_mermaid()).replace(
-            "SovraHarness-osx-Setup.pkg",
-            "SovraHarness-osx-Setup.missing",
-        );
+        let readme = passing_sales_readme("", minimal_mermaid())
+            .replace("scripts/build-macos.sh", "scripts/build-macos.missing");
         fs::write(root.join("README.md"), readme).unwrap();
-        let error = check(&root).expect_err("a missing installer must fail");
+        let error = check(&root).expect_err("a missing build script must fail");
         assert!(
-            error.to_string().contains("SovraHarness-osx-Setup.pkg"),
+            error.to_string().contains("scripts/build-macos.sh"),
             "{error:#}"
         );
     }
