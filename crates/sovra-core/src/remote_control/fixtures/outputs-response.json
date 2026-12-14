@@ -1,0 +1,11 @@
+{
+  "outputs": [
+    {
+      "id": "result",
+      "title": "Counter",
+      "kind": "webpage",
+      "file_name": "Counter.html",
+      "updated_at_ms": 12
+    }
+  ]
+}

@@ -2528,7 +2528,38 @@ impl CodeView {
             .min_w_0()
             .gap(t.space.large)
             .p(t.space.large)
-            .child(self.transcript(&session.id, session.mode, transcript, cx));
+            .child(self.transcript(&session.id, session.mode, transcript, cx))
+            .children(self.shell.upgrade().and_then(|shell| {
+                let artifact = shell
+                    .read(cx)
+                    .state
+                    .artifacts
+                    .artifacts
+                    .iter()
+                    .find(|item| item.source.session_id == session.id)?;
+                let id = artifact.id.clone();
+                let webpage = artifact.kind == sovra_core::artifacts::ArtifactKind::Webpage
+                    || (artifact.kind == sovra_core::artifacts::ArtifactKind::Project
+                        && artifact.language == "static-website");
+                let label = if webpage {
+                    "Open website".to_owned()
+                } else {
+                    format!("Open {}", artifact.title)
+                };
+                Some(
+                    design::button("code-open-result", label.clone(), cx)
+                        .accessibility_label(label)
+                        .on_click(move |_, _, cx| {
+                            if webpage {
+                                let _ = cx.global::<RuntimeClient>().0.send(Command::Artifacts(
+                                    sovra_core::artifacts::ArtifactCommand::Open { id: id.clone() },
+                                ));
+                            } else {
+                                shell.update(cx, |shell, cx| shell.open_artifact(&id, cx));
+                            }
+                        }),
+                )
+            }));
         // While More or the board panel is open the conversation is what gives way:
         // each may take half the pane, and a floor under the conversation as well
         // pushed the message box under the window's edge in a short window at a

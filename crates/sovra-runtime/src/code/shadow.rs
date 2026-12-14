@@ -328,6 +328,14 @@ impl Shadow {
         Ok(plan.into_keys().collect())
     }
 
+    pub(super) async fn changed_paths(
+        &self,
+        before: &str,
+        after: &str,
+    ) -> Result<Vec<String>, String> {
+        Ok(self.changes(before, after).await?.into_keys().collect())
+    }
+
     async fn changes(
         &self,
         before: &str,

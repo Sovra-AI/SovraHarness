@@ -915,6 +915,65 @@ async fn a_paired_phone_reads_records_without_the_window() {
         sequence += 1;
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    use sovra_core::artifacts::{
+        ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactKind, ArtifactSource,
+    };
+    let html = "<button onclick='this.textContent=1'>Count</button>";
+    client
+        .send(Command::Artifacts(ArtifactCommand::Save(ArtifactDraft {
+            title: "Counter".into(),
+            kind: ArtifactKind::Webpage,
+            language: "html".into(),
+            content: html.into(),
+            source: ArtifactSource {
+                session_id: "chat-c1".into(),
+                ..Default::default()
+            },
+        })))
+        .unwrap();
+    let saved = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Event::Artifacts(ArtifactEvent::Saved(saved)) =
+                client.events().recv().await.unwrap()
+            {
+                break saved;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let RemoteResponse::Result { value } = phone
+        .call(data(
+            sequence + 1,
+            generation,
+            session,
+            DataQuery::Outputs {
+                chat: "chat-c1".into(),
+            },
+        ))
+        .await
+    else {
+        panic!("result list")
+    };
+    assert_eq!(value["outputs"][0]["id"], saved.id);
+    let RemoteResponse::Result { value } = phone
+        .call(data(
+            sequence + 2,
+            generation,
+            session,
+            DataQuery::Output {
+                chat: "chat-c1".into(),
+                id: saved.id,
+                updated_at_ms: saved.updated_at.0,
+                offset: 0,
+            },
+        ))
+        .await
+    else {
+        panic!("website content")
+    };
+    assert_eq!(value["text"], html);
+    assert!(value["next"].is_null());
     stop(&client, &fixture).await;
 }
 

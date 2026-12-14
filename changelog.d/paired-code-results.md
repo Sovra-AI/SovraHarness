@@ -1,0 +1,1 @@
+- **Open a result on your paired phone.** Code keeps supported files from a completed request with its conversation so you can open a static website or save a document from a compatible phone app.
