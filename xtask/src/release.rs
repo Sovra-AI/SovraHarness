@@ -1344,6 +1344,11 @@ Intro text.
             "docs/architecture.md",
             "README.md",
             "skills/finish-a-sovra-change/SKILL.md",
+            ".github/pull_request_template.md",
+            "docs/development-mcp.md",
+            "docs/documentation.md",
+            "xtask/src/pr.rs",
+            "xtask/src/main.rs",
         ];
         let forbidden = [
             "merge queue",
@@ -1354,16 +1359,17 @@ Intro text.
         for relative in files {
             let text = read(&root, relative).unwrap();
             let lower = text.to_ascii_lowercase();
+            let flat = lower.split_whitespace().collect::<Vec<_>>().join(" ");
             assert!(
-                lower.contains("all tests run locally through the harness built-in mcp server"),
+                flat.contains("all tests run locally through the harness built-in mcp server"),
                 "{relative} must require local tests through the built-in MCP server"
             );
             assert!(
-                text.contains("sovra --development-mcp"),
+                flat.contains("sovra --development-mcp"),
                 "{relative} must name `sovra --development-mcp`"
             );
             assert!(
-                lower.contains("github is not a fallback test path"),
+                flat.contains("github is not a fallback test path"),
                 "{relative} must say GitHub is not a fallback test path"
             );
             for phrase in forbidden {
@@ -1379,14 +1385,23 @@ Intro text.
             "MINOR (4): New, backward-compatible features.",
             "PATCH (1): Backward-compatible bug fixes.",
         ];
-        for relative in ["AGENTS.md", "docs/releasing.md"] {
+        for relative in [
+            "AGENTS.md",
+            "docs/releasing.md",
+            ".github/pull_request_template.md",
+            "xtask/src/pr.rs",
+        ] {
             let text = read(&root, relative).unwrap();
             let lower = text.to_ascii_lowercase();
+            let flat = lower.split_whitespace().collect::<Vec<_>>().join(" ");
             for line in levels {
-                assert!(text.contains(line), "{relative} missing `{line}`");
+                assert!(
+                    flat.contains(&line.to_ascii_lowercase()),
+                    "{relative} missing `{line}`"
+                );
             }
             assert!(
-                lower.contains("every new merge should at least be a patch"),
+                flat.contains("every new merge should at least be a patch"),
                 "{relative} must say every new merge should at least be a patch"
             );
             for phrase in [

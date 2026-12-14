@@ -59,11 +59,14 @@ It also checks required architecture diagrams, the README logo and the
 screenshot-led README word limits. It does not validate heading anchors or
 external URLs. Check those when moving sections or changing links.
 
-Run `cargo xtask check-docs` and `git diff --check` while editing, then
-`cargo xtask ci` before submitting. Review Markdown and Mermaid rendering on
-GitHub as well: passing a source check does not prove a diagram renders or an
-external service is reachable. Run documented commands when feasible and report
-checks that require unavailable platforms, credentials, or optional services.
+Run `cargo xtask check-docs` and `git diff --check` while editing. Before
+submitting, all tests run locally through the harness built-in MCP server
+(Development mode, `sovra --development-mcp`,
+[Development MCP](development-mcp.md)). GitHub is not a fallback test path.
+Review Markdown and Mermaid rendering: passing a source check does not prove a
+diagram renders or an external service is reachable. Run documented commands
+when feasible and report checks that require unavailable platforms, credentials,
+or optional services.
 
 For changes to app behavior, follow the native verification rules in
 [AGENTS.md](../AGENTS.md). A documentation-only correction does not require

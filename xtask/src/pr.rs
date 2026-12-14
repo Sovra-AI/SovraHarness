@@ -1,11 +1,8 @@
-//! `cargo xtask pr`: one command from a finished branch to a pull request that
-//! merges itself once CI is green.
+//! `cargo xtask pr`: push a finished branch and open its pull request.
 //!
-//! Opening a pull request used to be five hand-typed steps (push, create, fill
-//! the template, add the `skip-changelog` label, remember to merge after a CI
-//! run of up to an hour). Each one was a chance to forget the changelog or leave
-//! a green pull request waiting. This does them in order and says what is
-//! missing before anything leaves the machine.
+//! The pull request stays open. All tests run locally through the harness
+//! built-in MCP server (`sovra --development-mcp`). GitHub is not a fallback
+//! test path. This command does not merge the pull request.
 
 use std::path::Path;
 use std::process::Command;
@@ -20,20 +17,17 @@ const USAGE: &str = "usage: cargo xtask pr [--draft] [--skip-changelog] [--no-au
 struct Options {
     draft: bool,
     skip_changelog: bool,
-    auto_merge: bool,
 }
 
 impl Options {
     fn parse(args: &[String]) -> anyhow::Result<Self> {
-        let mut options = Self {
-            auto_merge: true,
-            ..Self::default()
-        };
+        let mut options = Self::default();
         for arg in args {
             match arg.as_str() {
                 "--draft" => options.draft = true,
                 "--skip-changelog" => options.skip_changelog = true,
-                "--no-auto-merge" => options.auto_merge = false,
+                // Older instructions passed this. The command never merges.
+                "--no-auto-merge" => {}
                 _ => bail!("{USAGE}"),
             }
         }
@@ -41,13 +35,12 @@ impl Options {
     }
 }
 
-/// The changelog check CI runs on a pull request (`.github/workflows/ci.yml`),
-/// so a missing entry is caught here rather than an hour later.
+/// A pull request needs a changelog entry, so a missing one is refused here.
 fn records_a_change(changed: &str) -> bool {
     changed.lines().any(|path| {
         path == "CHANGELOG.md"
             || path.strip_prefix("changelog.d/").is_some_and(|name| {
-                // Exactly `.md`, as `check-release` and the CI check expect.
+                // Exactly `.md`, as `check-release` expects.
                 !name.contains('/')
                     && name != "README.md"
                     && Path::new(name).extension().is_some_and(|ext| ext == "md")
@@ -64,9 +57,13 @@ fn body(subjects: &str) -> String {
         .map(|line| format!("- {line}"))
         .collect();
     format!(
-        "## What\n\n{}\n\n## Validation\n\nThe `CI` check on this pull request runs every gate \
-         (`cargo xtask ci`): fast gates here, the full macOS suite in the merge queue. Opened \
-         with `cargo xtask pr`; it joins the queue and squash-merges once both pass.\n",
+        "## What\n\n{}\n\n## Validation\n\nAll tests run locally through the harness built-in \
+         MCP server (Development mode, `sovra --development-mcp`). GitHub is not a fallback \
+         test path. Opened with `cargo xtask pr` and left open.\n\n## Version\n\n\
+         - MAJOR (2): Incompatible or breaking changes.\n\
+         - MINOR (4): New, backward-compatible features.\n\
+         - PATCH (1): Backward-compatible bug fixes.\n\n\
+         Every new merge should at least be a patch.\n",
         commits.join("\n")
     )
 }
@@ -104,7 +101,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> anyhow::Result<()> {
         options.skip_changelog || records_a_change(&changed),
         "add a changelog entry first: a new `changelog.d/<topic>.md` holding \
          `- **What changed.** Why it matters.` (it never conflicts). For a docs-only or \
-         CI-only change, pass --skip-changelog."
+         docs-only change, pass --skip-changelog."
     );
 
     git(root, &["push", "--set-upstream", "origin", "HEAD"])?;
@@ -132,15 +129,10 @@ pub(crate) fn run(root: &Path, args: &[String]) -> anyhow::Result<()> {
         println!("Opened {url}");
         url
     };
-    if options.auto_merge && !options.draft {
-        gh(root, &["pr", "merge", &url, "--auto", "--squash"])?;
-        println!(
-            "It joins the merge queue once the fast checks pass, then squash-merges after the \
-             queue's full run. Watch: gh pr checks {url} --watch"
-        );
-    } else {
-        println!("Merge it yourself when CI passes: gh pr merge {url} --squash");
-    }
+    println!(
+        "Left {url} open. All tests run locally through the harness built-in MCP server \
+         (`sovra --development-mcp`). GitHub is not a fallback test path."
+    );
     Ok(())
 }
 
@@ -176,13 +168,12 @@ mod tests {
     }
 
     #[test]
-    fn options_default_to_auto_merge_and_refuse_unknown_flags() {
+    fn options_leave_the_pull_request_open_and_refuse_unknown_flags() {
         assert_eq!(
             Options::parse(&[]).unwrap(),
             Options {
                 draft: false,
-                skip_changelog: false,
-                auto_merge: true
+                skip_changelog: false
             }
         );
         let all = Options::parse(&args(&["--draft", "--skip-changelog", "--no-auto-merge"]));
@@ -190,8 +181,7 @@ mod tests {
             all.unwrap(),
             Options {
                 draft: true,
-                skip_changelog: true,
-                auto_merge: false
+                skip_changelog: true
             }
         );
         assert!(Options::parse(&args(&["--merge-now"])).is_err());
@@ -215,6 +205,11 @@ mod tests {
             text.contains("- ✨ feat(ui): one\n- 🐛 fix: two\n"),
             "{text}"
         );
-        assert!(text.contains("`CI` check"));
+        assert!(text.contains("All tests run locally through the harness built-in MCP server"));
+        assert!(text.contains("sovra --development-mcp"));
+        assert!(text.contains("GitHub is not a fallback test path"));
+        assert!(text.contains("MAJOR (2): Incompatible or breaking changes."));
+        assert!(text.contains("Every new merge should at least be a patch."));
+        assert!(!text.contains("`CI` check"));
     }
 }
