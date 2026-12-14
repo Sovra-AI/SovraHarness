@@ -58,7 +58,7 @@ sovra-wasm = { path = "crates/sovra-wasm" }
 adk-agent = { version = "2.3.0", default-features = false }
 adk-core = "2.3.0"
 adk-model = { version = "2.3.0", default-features = false, features = ["gemini", "openai", "anthropic", "openrouter", "ollama"] }
-adk-runner = { version = "2.3.0", default-features = false }
+adk-runner = { version = "3.0.0", default-features = false }
 adk-session = { version = "2.3.0", default-features = false }
 adk-tool = { version = "2.3.0", default-features = false }
 adk-ui = { version = "2.2.0", default-features = false, features = ["adk-core"] } # compat::Tool must BE adk_core::Tool

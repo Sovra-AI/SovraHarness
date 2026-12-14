@@ -121,7 +121,7 @@ version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "24e216ce9361811c6f9737aaca0a71bc84bd5f78f6ea855c8ea0f3a561181f8d"
 dependencies = [
- "adk-core",
+ "adk-core 2.3.0",
  "adk-telemetry",
  "async-stream",
  "async-trait",
@@ -177,12 +177,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "adk-core"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a0e6f02fa2402231c31edbd492fa72b124948d2e1030751cf19f2ce79ada932"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "futures",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "adk-gemini"
 version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a63e5ba84f9866aa65aad13c216e99e146475db1aa17624200d999a303280ccc"
 dependencies = [
- "adk-core",
+ "adk-core 2.3.0",
  "async-stream",
  "async-trait",
  "base64 0.22.1",
@@ -211,7 +230,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "719d5c9867218440e64c9b2b7df20444e40c2d34ddf9208cc46bcb54eacfd6ff"
 dependencies = [
  "adk-anthropic",
- "adk-core",
+ "adk-core 2.3.0",
  "adk-gemini",
  "adk-telemetry",
  "anyhow",
@@ -235,14 +254,15 @@ dependencies = [
 
 [[package]]
 name = "adk-runner"
-version = "2.3.0"
+version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f359e6760f53e27d35d70a15b469eb4401341e6a96897d564262f59524b597ad"
+checksum = "6b568e961dabf8e837f2d21febd22f3291085c4b7f867f9436408f6f3bbb8986"
 dependencies = [
- "adk-core",
- "adk-session",
+ "adk-core 3.0.0",
+ "adk-session 3.0.0",
  "async-stream",
  "async-trait",
+ "chrono",
  "futures",
  "serde",
  "serde_json",
@@ -270,7 +290,22 @@ version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "631237f2080e4921009a4dbfd920e18e04dafc277de85e690c1682690ba9009b"
 dependencies = [
- "adk-core",
+ "adk-core 2.3.0",
+ "async-trait",
+ "chrono",
+ "serde",
+ "serde_json",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "adk-session"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b09d103f1f59056ad36d03fcaefcdaa402d7fa54f529de86ef74e1d692263c6"
+dependencies = [
+ "adk-core 3.0.0",
  "async-trait",
  "chrono",
  "serde",
@@ -296,7 +331,7 @@ version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a393eb0b5b0e92d1e2b7026d713cbcf9d2488656ba70ddcbaa0723b916ee09b"
 dependencies = [
- "adk-core",
+ "adk-core 2.3.0",
  "adk-rust-macros",
  "adk-telemetry",
  "async-trait",
@@ -317,7 +352,7 @@ version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "649e5ded63a0522ce8297988fc15a9ffdee8217e8d38d08c849d6e33b40ec6da"
 dependencies = [
- "adk-core",
+ "adk-core 2.3.0",
  "async-trait",
  "chrono",
  "jsonschema 0.29.1",
@@ -440,7 +475,6 @@ checksum = "df3ca8d1551af9c10613a1d38022524dc2ea76206f87b36e9d273bbe8e3e8d05"
 dependencies = [
  "cfg-if",
  "const-random",
- "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -3635,7 +3669,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.9",
 ]
 
 [[package]]
@@ -4602,7 +4636,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead"
 dependencies = [
  "data-encoding",
- "syn 2.0.119",
+ "syn 3.0.9",
 ]
 
 [[package]]
@@ -16202,10 +16236,10 @@ name = "sovra-adk"
 version = "0.18.3"
 dependencies = [
  "adk-agent",
- "adk-core",
+ "adk-core 2.3.0",
  "adk-model",
  "adk-runner",
- "adk-session",
+ "adk-session 2.3.0",
  "adk-tool",
  "adk-ui",
  "async-channel",
@@ -18044,7 +18078,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
