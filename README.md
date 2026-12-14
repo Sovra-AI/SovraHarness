@@ -243,8 +243,10 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
 - [Coding agent setup](docs/development.md#agent-worktrees): a separate worktree
   for each task, with `AGENTS.md` as the shared rules across coding environments.
 - [Test the running app through MCP](docs/development-mcp.md)
-- [Releasing](docs/releasing.md): a push to `main` that bumps the package
-  version publishes the installers. `cargo xtask release-status` says when a
+- [Releasing](docs/releasing.md): use `/sovra-release` in Codex, Claude Code,
+  or Grok Build to prepare, verify and publish a complete release. A push to
+  `main` that bumps the package version publishes the installers.
+  `cargo xtask release-status` says when a
   release is due, and `cargo xtask release` prepares it. The daily release watcher
   verifies publication and CI before preparing a release PR; setup is in the guide.
 - This repository is also a plugin with skills for working on Sovra. In Sovra,

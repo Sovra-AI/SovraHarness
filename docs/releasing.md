@@ -3,6 +3,8 @@
 When a release is due and how to cut one: [When to release](#when-to-release) and
 [Cut a release](#cut-a-release). Agents: the short form is in
 [AGENTS.md](../AGENTS.md#versioning-and-releases-all-agents).
+Use [`/sovra-release`](../.agents/skills/sovra-release/SKILL.md) in Codex,
+Claude Code, or Grok Build for the complete release and live-download checks.
 
 Sovra uses the Velopack 1.2.161 CLI for native installers and update feeds. The
 Rust startup library is pinned separately to 1.3.39-g8d2844f because the stable
