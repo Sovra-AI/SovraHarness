@@ -263,6 +263,11 @@ impl Shell {
             SkillAction::Plugins => {
                 self.select_tab(NavTab::Plugins, cx);
             }
+            SkillAction::InstallPlugin => {
+                // What was pasted becomes the plugin to add, so it leaves the message box.
+                self.clear_composer(window, cx);
+                self.install_plugin_shortcut(arguments, cx);
+            }
             SkillAction::NewChat => self.start_new_chat(window, cx),
             SkillAction::Code => {
                 // The words go to Code; the chat box is left empty behind them.
@@ -609,6 +614,103 @@ mod tests {
             );
         })
         .unwrap();
+    }
+
+    /// `/install-plugin` takes whatever was pasted (web or SSH GitHub address, or a
+    /// folder), shows Your plugins with words about what is happening, and says
+    /// plainly when it fails.
+    #[gpui_kit::test]
+    fn install_plugin_adds_what_was_pasted_and_tells_how_it_goes(cx: &mut TestAppContext) {
+        use sovra_core::plugins::{PluginCommand, PluginEvent};
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            draft(
+                &shell,
+                "/install-plugin git@github.com:Sovra-AI/sovra-lucky-dice-plugin.git",
+                window,
+                cx,
+            );
+            shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Plugins);
+            assert_eq!(
+                shell.read(cx).composer_input.read(cx).value().to_string(),
+                ""
+            );
+            let notice = shell.read(cx).plugins.state.notice.clone();
+            assert!(
+                notice.contains("Adding Sovra-AI/sovra-lucky-dice-plugin"),
+                "{notice}"
+            );
+            assert!(
+                window.try_find("plugin-notice").is_some(),
+                "the progress is on screen"
+            );
+        })
+        .unwrap();
+        assert!(sent(&commands).iter().any(|command| matches!(
+            command,
+            Command::Plugins(PluginCommand::AddFromGitHub { address })
+                if address == "git@github.com:Sovra-AI/sovra-lucky-dice-plugin.git"
+        )));
+
+        // A failure is said in the page and raised as a pop-up wherever you are.
+        events
+            .send_blocking(sovra_core::Event::Plugins(PluginEvent::Error(
+                "Sovra couldn't find that repository on GitHub.".into(),
+            )))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, _, cx| {
+            let shell = shell.read(cx);
+            assert!(shell.plugins.state.problem);
+            assert!(shell.plugins.state.notice.contains("couldn't find"));
+            assert!(
+                shell.plugins.toast.is_none(),
+                "the pop-up was handed to the window"
+            );
+        })
+        .unwrap();
+
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.run_skill_action(SkillAction::InstallPlugin, "/tmp/lucky-dice", window, cx);
+            });
+        })
+        .unwrap();
+        assert!(sent(&commands).iter().any(|command| matches!(
+            command,
+            Command::Plugins(PluginCommand::AddFromFolder { directory })
+                if directory == std::path::Path::new("/tmp/lucky-dice")
+        )));
+        events
+            .send_blocking(sovra_core::Event::Plugins(PluginEvent::Error(
+                "Sovra can't open that folder.".into(),
+            )))
+            .unwrap();
+        cx.run_until_parked();
+
+        // A relative path is explained before anything is sent.
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.run_skill_action(SkillAction::InstallPlugin, "./dice", window, cx);
+            });
+            let shell = shell.read(cx);
+            assert!(shell.plugins.state.problem);
+            assert!(shell.plugins.state.notice.contains("full path"));
+            assert!(
+                shell.plugins.toast.is_some(),
+                "a pop-up says what went wrong"
+            );
+        })
+        .unwrap();
+        assert!(
+            !sent(&commands)
+                .iter()
+                .any(|command| matches!(command, Command::Plugins(_)))
+        );
     }
 
     #[gpui_kit::test]

@@ -47,6 +47,65 @@ enum WorkspaceExit {
     Switch(String),
 }
 
+/// A short pop-up about adding a plugin, seen wherever the person is in Sovra.
+pub(crate) struct PluginToast {
+    title: String,
+    message: String,
+    problem: bool,
+}
+
+/// Shows a [`PluginToast`]; clicking it opens Your plugins.
+pub(crate) fn show_toast(
+    shell: gpui_kit::WeakEntity<Shell>,
+    toast: PluginToast,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+) {
+    use gpui_kit::component::{WindowExt as _, notification::Notification};
+    let note = if toast.problem {
+        Notification::error(toast.message).autohide(false)
+    } else {
+        Notification::success(toast.message)
+    };
+    let note = note.title(toast.title).on_click(move |_, _, cx| {
+        let _ = shell.update(cx, |shell, cx| {
+            shell.select_tab(sovra_core::NavTab::Plugins, cx);
+            shell.plugins.filter = PluginFilter::Yours;
+            cx.notify();
+        });
+    });
+    window.push_notification(note, cx);
+}
+
+/// How a plugin being added is named while it is added: `owner/name` or the folder.
+fn add_label(command: &PluginCommand) -> Option<String> {
+    match command {
+        PluginCommand::AddFromGitHub { address } => Some(
+            sovra_core::plugins::GitHubRepository::parse_install(address).map_or_else(
+                |_| address.trim().to_owned(),
+                |(repository, _)| format!("{}/{}", repository.owner, repository.name),
+            ),
+        ),
+        PluginCommand::AddFromFolder { directory } => Some(directory.file_name().map_or_else(
+            || directory.display().to_string(),
+            |name| format!("the folder {}", name.to_string_lossy()),
+        )),
+        PluginCommand::Browse { .. }
+        | PluginCommand::Install { .. }
+        | PluginCommand::NextPage
+        | PluginCommand::PreviousPage
+        | PluginCommand::Inspect { .. }
+        | PluginCommand::SetEnabled { .. }
+        | PluginCommand::InstallOfficial { .. }
+        | PluginCommand::CheckForUpdate { .. }
+        | PluginCommand::ApplyUpdate { .. }
+        | PluginCommand::Remove { .. }
+        | PluginCommand::InstallExample(_)
+        | PluginCommand::Workspace(_)
+        | PluginCommand::AllowCode { .. } => None,
+    }
+}
+
 pub(crate) struct PluginBrowser {
     pub(crate) workspace: Option<(String, Entity<crate::plugin_workspace::WorkspaceView>)>,
     workspace_opening: Option<(String, u64)>,
@@ -73,6 +132,15 @@ pub(crate) struct PluginBrowser {
     filter: PluginFilter,
     /// The ways to add a plugin are open under Your plugins.
     adding: bool,
+    /// The installed Sovra plugin whose card shows its full controls instead.
+    managing: Option<String>,
+    /// The plugin of your own being added (`owner/name` or the folder's name),
+    /// so its progress, result and any problem are told in its own words.
+    pending_add: Option<String>,
+    /// The plugin just added, listed first so its one-click Turn on is in view.
+    just_added: Option<String>,
+    /// A pop-up waiting for the window: the result of adding a plugin.
+    pub(crate) toast: Option<PluginToast>,
     /// The board whose setup panel is open (a `code::DEVICE_MODELS` id).
     board: Option<&'static str>,
     board_address: Entity<InputState>,
@@ -144,6 +212,10 @@ impl PluginBrowser {
             width_class: design::WidthClass::Compact,
             filter: PluginFilter::Official,
             adding: false,
+            managing: None,
+            pending_add: None,
+            just_added: None,
+            toast: None,
             board: None,
             board_address: cx
                 .new(|cx| InputState::new(window, cx).placeholder("pi@raspberrypi.local")),
@@ -221,10 +293,52 @@ impl Shell {
                 self.plugins.start_after_install = None;
             }
         }
-        if matches!(event, PluginEvent::Added { .. }) && self.plugins.adding {
-            // A plugin the person added themselves: close the forms and show it.
-            self.plugins.adding = false;
-            self.plugins.filter = PluginFilter::Yours;
+        if let Some(label) = self.plugins.pending_add.clone() {
+            match event {
+                PluginEvent::Added {
+                    id,
+                    package,
+                    enabled,
+                    ..
+                } => {
+                    // A plugin the person added themselves: close the forms, show it
+                    // first, and make turning it on one click.
+                    self.plugins.pending_add = None;
+                    self.plugins.adding = false;
+                    self.plugins.filter = PluginFilter::Yours;
+                    self.plugins.just_added = Some(id.clone());
+                    self.plugins.installed_page = 0;
+                    self.plugins.scroll.set_offset(gpui_kit::Point::default());
+                    if !enabled && package.code.is_some() {
+                        self.plugins.confirm_code = Some(id.clone());
+                    }
+                    self.plugins.toast = Some(PluginToast {
+                        title: format!("Added {}", package.title),
+                        message: if *enabled {
+                            "It's on and ready in chat.".into()
+                        } else {
+                            "It's in Your plugins. One click on Turn on and it's ready.".into()
+                        },
+                        problem: false,
+                    });
+                }
+                PluginEvent::Error(message) => {
+                    self.plugins.pending_add = None;
+                    self.plugins.toast = Some(PluginToast {
+                        title: format!("Couldn't add {label}"),
+                        message: message.clone(),
+                        problem: true,
+                    });
+                }
+                PluginEvent::Workspace(_)
+                | PluginEvent::Loaded(_)
+                | PluginEvent::Catalog { .. }
+                | PluginEvent::Details { .. }
+                | PluginEvent::UpdateReady { .. }
+                | PluginEvent::UpToDate { .. }
+                | PluginEvent::Removed { .. }
+                | PluginEvent::Busy => {}
+            }
         }
         match event {
             PluginEvent::Added {
@@ -441,6 +555,7 @@ impl Shell {
         if matches!(&command, PluginCommand::Browse { .. }) {
             self.plugins.state.catalog = None;
         }
+        let adding = add_label(&command);
         let event = match cx
             .global::<RuntimeClient>()
             .0
@@ -452,7 +567,54 @@ impl Shell {
             ),
         };
         self.plugins.state.apply(&event);
+        if let Some(label) = adding {
+            if matches!(event, PluginEvent::Busy) {
+                self.plugins.state.notice = format!(
+                    "Adding {label}… Sovra is reading its skills and checking what its code can reach. This takes a few seconds."
+                );
+                self.plugins.pending_add = Some(label);
+            } else {
+                self.plugins.toast = Some(PluginToast {
+                    title: format!("Couldn't add {label}"),
+                    message: self.plugins.state.notice.clone(),
+                    problem: true,
+                });
+            }
+        }
         cx.notify();
+    }
+
+    /// `/install-plugin <address or folder>`: adds a plugin of your own, from chat
+    /// or Skills, and shows Your plugins so its progress is in view.
+    pub(crate) fn install_plugin_shortcut(&mut self, typed: &str, cx: &mut Context<Self>) {
+        self.select_tab(sovra_core::NavTab::Plugins, cx);
+        self.plugins.filter = PluginFilter::Yours;
+        self.plugins.managing = None;
+        self.plugins.adding = true;
+        if typed.trim().is_empty() {
+            cx.notify();
+            return;
+        }
+        let home = std::env::home_dir();
+        match sovra_core::plugins::install_target(typed, home.as_deref()) {
+            Ok(sovra_core::plugins::InstallTarget::GitHub(address)) => {
+                self.plugin_command(PluginCommand::AddFromGitHub { address }, cx);
+            }
+            Ok(sovra_core::plugins::InstallTarget::Folder(directory)) => {
+                self.plugin_command(PluginCommand::AddFromFolder { directory }, cx);
+            }
+            Err(error) => {
+                self.plugins
+                    .state
+                    .apply(&PluginEvent::Error(error.0.clone()));
+                self.plugins.toast = Some(PluginToast {
+                    title: "Couldn't add that plugin".into(),
+                    message: error.0,
+                    problem: true,
+                });
+                cx.notify();
+            }
+        }
     }
 
     /// Opens the system's folder chooser; the chosen folder is added as a plugin.
@@ -812,7 +974,7 @@ impl GroupCounts {
             .library
             .installed
             .iter()
-            .filter(|plugin| matches(&plugin.entry, query))
+            .filter(|plugin| personal(plugin) && matches(&plugin.entry, query))
             .count();
         let catalog = shell.plugins.state.catalog.as_ref().map(|catalog| {
             catalog
@@ -834,9 +996,19 @@ fn shown_filter(shell: &Shell) -> PluginFilter {
     shell.plugins.filter
 }
 
+/// A plugin the person added, not one made by Sovra (those stay on their own cards).
+fn personal(plugin: &InstalledPlugin) -> bool {
+    official_plugin(&plugin.entry.id).is_none()
+}
+
 /// The example offer is the empty library, not a plugin, so it is not in the counts.
 fn offers_example(shell: &Shell, query: &str) -> bool {
-    query.is_empty() && shell.plugins.state.library.installed.is_empty()
+    query.is_empty() && personal_count(shell) == 0
+}
+
+fn personal_count(shell: &Shell) -> usize {
+    let installed = &shell.plugins.state.library.installed;
+    installed.iter().filter(|plugin| personal(plugin)).count()
 }
 
 /// Two tabs, each naming its group and how many it holds for the current search.
@@ -914,7 +1086,7 @@ fn catalogue(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
             }
         }
         PluginFilter::Yours => {
-            let installed = shell.plugins.state.library.installed.len();
+            let installed = personal_count(shell);
             // Someone with nothing added yet sees the ways to add straight away.
             let adding = shell.plugins.adding || (installed == 0 && query.is_empty());
             sections.push(yours_header(shell, adding, cx).into_any_element());
@@ -951,7 +1123,7 @@ fn tab_caption(text: &'static str, cx: &Context<Shell>) -> impl IntoElement + us
 /// What Your plugins holds, with the one button that opens the ways to add one.
 fn yours_header(shell: &Shell, adding: bool, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    let has_plugins = !shell.plugins.state.library.installed.is_empty();
+    let has_plugins = personal_count(shell) > 0;
     let button = if adding && has_plugins {
         design::button("plugin-add-toggle", "Done", cx).icon(IconName::Check)
     } else {
@@ -1375,7 +1547,18 @@ fn official_section(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .filter(|(_, plugin)| official_matches(plugin, &query))
         .collect();
     for (index, plugin) in &shown {
-        cards.push(official_card(*index, plugin, shell, cx).into_any_element());
+        let managed = shell.plugins.managing.as_deref() == Some(plugin.id().as_str());
+        let installed = shell
+            .plugins
+            .state
+            .library
+            .installed
+            .iter()
+            .find(|installed| installed.entry.id == plugin.id());
+        match installed.filter(|_| managed) {
+            Some(installed) => cards.push(manage_card(*index, plugin, installed, shell, cx)),
+            None => cards.push(official_card(*index, plugin, shell, cx).into_any_element()),
+        }
     }
     if cards.is_empty() {
         return v_flex().into_any_element();
@@ -1391,6 +1574,40 @@ fn official_section(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             cx,
         ))
         .child(grid(cards, columns(shell.plugins.width_class), cx))
+        .into_any_element()
+}
+
+/// Ids for a managed Sovra plugin's controls, apart from the cards in Your plugins.
+const MANAGED_INDEX: usize = 10_000;
+
+/// An installed Sovra plugin's full controls, in place of its card, with a way back.
+fn manage_card(
+    index: usize,
+    plugin: &'static OfficialPlugin,
+    installed: &InstalledPlugin,
+    shell: &Shell,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let t = design::tokens(cx);
+    v_flex()
+        .id(("plugin-official-managing", index))
+        .test_support()
+        .w_full()
+        .min_w_0()
+        .gap(t.space.small)
+        .child(
+            design::button(("plugin-official-back", index), "Back", cx)
+                .small()
+                .ghost()
+                .icon(IconName::ArrowLeft)
+                .accessibility_label(format!("Back to {}", plugin.title))
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.plugins.managing = None;
+                    shell.plugins.confirm_remove = None;
+                    cx.notify();
+                })),
+        )
+        .child(plugin_card(MANAGED_INDEX + index, installed, shell, cx))
         .into_any_element()
 }
 
@@ -1853,7 +2070,22 @@ fn official_card(
         }
         steps = steps.child(caption("What you can do next", cx));
     }
-    let actions = steps.child(actions.child(learn));
+    let manage_id = id.clone();
+    let manage = installed.is_some().then(|| {
+        design::button(("plugin-official-manage", index), "Manage", cx)
+            .small()
+            .ghost()
+            .icon(IconName::Settings)
+            .accessibility_label(format!(
+                "Manage {title}: turn off, check for update or remove"
+            ))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.plugins.managing = Some(manage_id.clone());
+                shell.plugins.confirm_remove = None;
+                cx.notify();
+            }))
+    });
+    let actions = steps.child(actions.child(learn).children(manage));
 
     card(cx)
         .id(("plugin-official-card", index))
@@ -1969,14 +2201,18 @@ fn installed_section(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             .iter()
             .any(|plugin| &plugin.entry.id == *id)
     });
-    let installed: Vec<_> = state
+    let mut installed: Vec<_> = state
         .library
         .installed
         .iter()
-        .filter(|plugin| matches(&plugin.entry, &query) && pending != Some(&plugin.entry.id))
+        .filter(|plugin| {
+            personal(plugin) && matches(&plugin.entry, &query) && pending != Some(&plugin.entry.id)
+        })
         .collect();
+    // The plugin just added comes first, with its one-click Turn on in view.
+    installed.sort_by_key(|plugin| browser.just_added.as_ref() != Some(&plugin.entry.id));
     if installed.is_empty() {
-        if query.is_empty() && state.library.installed.is_empty() && pending.is_none() {
+        if query.is_empty() && personal_count(shell) == 0 && pending.is_none() {
             return v_flex()
                 .id("plugin-installed")
                 .test_support()

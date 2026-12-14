@@ -31,6 +31,8 @@ pub enum SkillAction {
     IndexFolder,
     Help,
     Plugins,
+    /// `/install-plugin <GitHub address or folder>` adds a plugin of your own.
+    InstallPlugin,
     NewChat,
     Models,
     Training,
