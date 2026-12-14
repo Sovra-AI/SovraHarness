@@ -331,3 +331,12 @@ fn a_board_from_chat_starts_at_the_paired_pi_or_its_usual_address() {
     let jetson = device_target(device_model("jetson").unwrap(), None, &[]);
     assert_eq!(jetson.address, "user@jetson.local");
 }
+
+/// The live run said "Click Open in Code" after Sovra had already opened Code:
+/// the helper's instructions must say Code is already open, never ask for a click.
+#[test]
+fn the_offer_tells_the_helper_code_is_already_open() {
+    assert!(OPEN_CODE_DESCRIPTION.contains("never ask them to click or press anything"));
+    assert!(!OPEN_CODE_DESCRIPTION.contains("one-click"));
+    assert!(!OPEN_CODE_DESCRIPTION.contains("press Open in Code"));
+}
