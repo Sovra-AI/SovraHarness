@@ -95,7 +95,7 @@ impl ServicesScreen {
             program_folder: cx.new(|cx| InputState::new(window, cx).placeholder("Optional")),
             paste: cx.new(|cx| {
                 TextareaState::new(window, cx)
-                    .placeholder("{ \"mcpServers\": { … } }")
+                    .placeholder("Paste a web address, command or MCP configuration")
                     .auto_grow(4, 14)
             }),
             client_details_for: None,
@@ -134,7 +134,7 @@ fn settings_lines(text: &str) -> Result<Vec<(String, String)>, String> {
             line.split_once('=')
                 .map(|(name, value)| (name.trim().to_owned(), value.trim().to_owned()))
                 .filter(|(name, _)| sovra_core::mcp::env_name_allowed(name))
-                .ok_or_else(|| format!("“{line}” isn't a setting. Write each one as NAME=value."))
+                .ok_or_else(|| "Check your private settings. Write each one as NAME=value, using letters, numbers and underscores in the name.".to_owned())
         })
         .collect()
 }
@@ -150,7 +150,7 @@ impl ModelsView {
         let screen = &self.services_screen;
         let mode = if state.services.is_empty() && screen.mode == AddMode::Closed {
             // With nothing added yet, the form is the whole point of the screen.
-            AddMode::Web
+            AddMode::Paste
         } else {
             screen.mode
         };
@@ -188,7 +188,7 @@ impl ModelsView {
                 design::primary_button("mcp-add-open", "Add MCP server", cx)
                     .icon(IconName::Plus)
                     .on_click(cx.listener(|view, _, _, cx| {
-                        view.services_screen.mode = AddMode::Web;
+                        view.services_screen.mode = AddMode::Paste;
                         cx.notify();
                     }))
                     .into_any_element()
@@ -214,11 +214,14 @@ impl ModelsView {
         } else {
             (
                 "MCP servers",
-                "MCP servers give Sovra extra tools, like reading your files, checking a calendar or searching a database. Add one, then choose which of its tools Sovra may use.",
+                "Connect extra tools, then ask for what you need in chat. Use /list-mcp in chat to see your servers and available tools.",
             )
         };
         let mut section = settings_section("mcp-connect-section", title, description, cx)
             .children((mode != AddMode::RaspberryPi).then_some(header));
+        if mode != AddMode::Closed {
+            section = section.child(self.render_add_panel(mode, cx));
+        }
         let has_sample = state.services.iter().any(|service| {
             service
                 .address
@@ -229,9 +232,6 @@ impl ModelsView {
             && (state.services.is_empty() || mode != AddMode::Closed)
         {
             section = section.child(Self::render_sample_offer(cx));
-        }
-        if mode != AddMode::Closed {
-            section = section.child(self.render_add_panel(mode, cx));
         }
         if let Some(notice) = &state.notice {
             section = section.child(
@@ -330,18 +330,10 @@ impl ModelsView {
         let t = design::tokens(cx);
         let tabs = h_flex().w_full().flex_wrap().gap(t.space.compact).children(
             [
-                (AddMode::RaspberryPi, "mcp-mode-pi", "Raspberry Pi"),
+                (AddMode::Paste, "mcp-mode-paste", "Paste setup"),
                 (AddMode::Web, "mcp-mode-web", "From a web address"),
-                (
-                    AddMode::Program,
-                    "mcp-mode-program",
-                    "From a program on this computer",
-                ),
-                (
-                    AddMode::Paste,
-                    "mcp-mode-paste",
-                    "Paste setup from instructions",
-                ),
+                (AddMode::Program, "mcp-mode-program", "Local command"),
+                (AddMode::RaspberryPi, "mcp-mode-pi", "Raspberry Pi"),
             ]
             .map(|(tab, id, label)| {
                 design::button(id, label, cx)
@@ -377,6 +369,7 @@ impl ModelsView {
                 div()
                     .id("mcp-form-problem")
                     .test_support()
+                    .aria_label(problem.clone())
                     .whitespace_normal()
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(cx.theme().danger)
@@ -400,7 +393,7 @@ impl ModelsView {
             .gap(t.space.small)
             .child(field(
                 "mcp-service-name",
-                "Name",
+                "Name (optional)",
                 &self.service_name,
                 "What you'd like to call it. Leave blank to use the server's own name.",
                 cx,
@@ -439,7 +432,7 @@ impl ModelsView {
             .gap(t.space.small)
             .child(field(
                 "mcp-program-name",
-                "Name",
+                "Name (optional)",
                 &screen.program_name,
                 "Leave blank and Sovra names it for you.",
                 cx,
@@ -490,19 +483,19 @@ impl ModelsView {
             .w_full()
             .gap(t.space.small)
             .child(caption(
-                "Paste the setup from the server's instructions (the part with “mcpServers”), or settings copied from Claude, Cursor or VS Code. Sovra adds every server it finds.",
+                "Paste the web address, command or setup from your server's instructions. Sovra works out the connection type. Local commands need your approval before running.",
                 cx,
             ))
             .child(
                 div().id("mcp-paste").test_support().w_full().child(
                     Textarea::new(&self.services_screen.paste)
-                        .aria_label("Settings to paste")
+                        .aria_label("Server address, command or configuration")
                         .w_full(),
                 ),
             )
             .child(
                 h_flex().flex_wrap().child(
-                    design::primary_button("mcp-import", "Add servers", cx)
+                    design::primary_button("mcp-import", "Add server", cx)
                         .on_click(cx.listener(|view, _, window, cx| view.import_services(window, cx))),
                 ),
             )
@@ -580,6 +573,7 @@ impl ModelsView {
             )
             .child(
                 Switch::new(sid("mcp-enabled", &id))
+                    .accessibility_label(format!("Use tools from {}", service.name))
                     .checked(service.enabled)
                     .small()
                     .tooltip(if service.enabled {
@@ -963,6 +957,7 @@ impl ModelsView {
                             "mcp-tool-switch-{id}-{}",
                             tool.name
                         )))
+                        .accessibility_label(format!("Allow {} from {}", tool.name, service.name))
                         .checked(service.tool_is_on(&tool.name))
                         .small()
                         .on_click(cx.listener(
@@ -1298,6 +1293,16 @@ impl ModelsView {
                 return;
             }
         };
+        // Validate the whole paste before sending: otherwise a refused address
+        // clears the form, and a mixed configuration is only partly imported.
+        if let Some(problem) = drafts.iter().find_map(|draft| match &draft.setup {
+            DraftSetup::Web { address, .. } => check_service_address(address).err(),
+            DraftSetup::Program { .. } => None,
+        }) {
+            self.services_screen.form_problem = Some(problem.text().to_owned());
+            cx.notify();
+            return;
+        }
         // The runtime refuses what does not fit with only a notice; saying so
         // here keeps the pasted settings in the box.
         let known: Vec<&str> = self
@@ -1361,7 +1366,11 @@ mod tests {
             ]
         );
         assert!(settings_lines("not a setting").is_err());
-        assert!(settings_lines("BAD-NAME=1").is_err());
+        assert!(
+            !settings_lines("BAD-NAME=private-token")
+                .expect_err("invalid name")
+                .contains("private-token")
+        );
         assert_eq!(settings_lines("  ").expect("empty"), []);
     }
 

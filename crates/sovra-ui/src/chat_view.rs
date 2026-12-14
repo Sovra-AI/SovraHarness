@@ -2433,7 +2433,26 @@ mod tests {
             assert!(window.find("chat-history-rail-collapsed").visible());
             window.click("chat-history-expand-btn", cx);
             window.render_frame(cx);
+            // The compact drawer scrolls navigation and history together.
+            // Conversations remain reachable below the page links.
+            for _ in 0..40 {
+                if window.find("chat-history-rail").visible() {
+                    break;
+                }
+                window.scroll(
+                    "sidebar-nav-scroll",
+                    ScrollDelta::Pixels(point(px(0.), px(-40.))),
+                    cx,
+                );
+                window.render_frame(cx);
+            }
             assert!(window.find("chat-history-rail").visible());
+            window.scroll(
+                "sidebar-nav-scroll",
+                ScrollDelta::Pixels(point(px(0.), px(10000.))),
+                cx,
+            );
+            window.render_frame(cx);
             window.click("chat-history-collapse-btn", cx);
             window.render_frame(cx);
             assert!(window.try_find("chat-history-rail").is_none());

@@ -1802,6 +1802,7 @@ impl Shell {
         // Native buttons preserve mouse focus. Release the old page's input so
         // Tab reaches controls on the newly opened page.
         self.focus_handle.focus(window, cx);
+        self.history_overlay_open = false;
         self.select_tab(tab, cx);
     }
 
@@ -3122,15 +3123,21 @@ impl Render for Shell {
                             RuntimeStatus::Stopped => Some("Disconnected"),
                         };
                         h_flex()
-                            .flex_shrink_0()
+                            .flex_1()
+                            .min_w_0()
                             .items_center()
+                            .justify_end()
                             .gap(t.space.small)
-                            .children(connection)
+                            .children(
+                                connection.map(|label| div().min_w_0().truncate().child(label)),
+                            )
                             .children(status_bell.into_iter().flatten())
                             .child(
                                 div()
                                     .id("status-model")
                                     .test_support()
+                                    .min_w_0()
+                                    .truncate()
                                     .role(Role::Button)
                                     .aria_label(model.clone())
                                     .tooltip(|window, cx| {
@@ -3534,7 +3541,9 @@ impl Shell {
                                 connections_summary.as_deref(),
                                 &self.history_search_input,
                                 &self.rename_thread_input,
-                                SidebarChrome::from_flags(false, self.short_window),
+                                // A drawer scrolls as one list so conversation history
+                                // cannot squeeze its navigation out of a small window.
+                                SidebarChrome::Short,
                                 cx,
                             ))
                         }),

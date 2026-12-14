@@ -1876,6 +1876,11 @@ pub fn prompt_arguments(
     Ok(filled)
 }
 
+/// Show a snapshot of saved servers without model calls or private connection settings.
+pub fn record_server_list(state: &mut crate::WorkspaceState, servers: &McpState, query: &str) {
+    state.push_service_reply("MCP servers", &servers.chat_listing(query), None);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

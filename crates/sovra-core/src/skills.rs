@@ -61,6 +61,8 @@ pub enum SkillAction {
     Connections,
     /// Opens Connections on the card that asks for a web address.
     ConnectService,
+    /// List saved MCP servers and the tools currently available in chat.
+    ListMcpServers,
     RaspberryPi,
     LocalSupabase,
     Settings,

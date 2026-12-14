@@ -84,11 +84,21 @@ fn bell_badge_pill_and_list_fit_and_work_at_every_size(cx: &mut TestAppContext) 
             cx.run_until_parked();
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
-                let title = window.find("title-bar").bounds();
                 let bell = window.find("notifications-bell");
                 assert!(bell.visible(), "bell at {width}x{height} {scale}%");
-                assert!(bell.bounds().right() <= px(width));
-                assert!(bell.bounds().bottom() <= title.bottom());
+                assert!(
+                    bell.bounds().right() <= px(width),
+                    "{mode:?} {width}x{height} at {scale}%: {:?}",
+                    bell.bounds()
+                );
+                if let Some(title) = window.try_find("title-bar") {
+                    assert!(bell.bounds().bottom() <= title.bounds().bottom());
+                } else {
+                    // Linux uses the system frame; these controls live in the footer.
+                    let workspace = window.find("sovra-main-workspace").bounds();
+                    assert!(bell.bounds().top() >= workspace.bottom());
+                    assert!(bell.bounds().bottom() <= px(height));
+                }
                 let badge = window.find("notifications-badge");
                 assert!(badge.visible());
                 assert_eq!(
