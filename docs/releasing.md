@@ -56,7 +56,7 @@ installer on its target OS.
 The Windows executable imports `VCRUNTIME140.dll`, which is supplied by the
 Microsoft Visual C++ Redistributable rather than Windows itself. Both packaging
 paths declare Velopack's `vcredist145` prerequisite for the target architecture:
-`vcredist145-x64` in CI, and x64 or ARM64 in `cargo xtask dist`. This is the
+`vcredist145-x64` for the published Windows package, and x64 or ARM64 in `cargo xtask dist`. This is the
 Visual Studio 2026 runtime family used by `windows-latest`; the pinned Velopack
 CLI supports it. Setup downloads it from Microsoft and installs it before
 running the app's installation hooks. Missing-runtime setup needs internet
@@ -81,21 +81,21 @@ Sovra follows [Semantic Versioning](https://semver.org/). There is one version:
 `version` under `[workspace.package]` in the root `Cargo.toml`. Every crate, the
 installers and the update feeds take it from there.
 
-- **It names the prepared or released version.** It changes only in a release
-  commit. Work in between is recorded as entry files in [`changelog.d/`](../changelog.d/README.md)
+- **It names the prepared or released version.** `cargo xtask release` records it.
+  Work in between is recorded as entry files in [`changelog.d/`](../changelog.d/README.md)
   or under **Unreleased** in the [changelog](../CHANGELOG.md),
   which follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-- **Every merged pull request gets the next version.** Cut it with
-  `cargo xtask release` as soon as that pull request is on `main`, before the next
-  one merges. A fix is a patch (`0.15.0 → 0.15.1`). A feature, a removal, or a
-  behavior change is a minor (`0.15.0 → 0.16.0`). A breaking change is a major
-  (`cargo xtask release major`). Do not batch pull requests, and do not limit
-  the day to one release. Commits already on `main` since the published release
-  are one history: they share the next version, and the one-version-per-pull-request
-  rule starts with the following merge. A documentation or CI pull request that
-  skipped the changelog does not bump the version.
-- **Before 1.0.0** the same levels apply. SemVer keeps `0.y.z` for fast-moving work.
-  Passing `major` is how a breaking pull request leaves `0.y.z`.
+- **Version levels:**
+  - MAJOR (2): Incompatible or breaking changes.
+  - MINOR (4): New, backward-compatible features.
+  - PATCH (1): Backward-compatible bug fixes.
+  The numbers in parentheses are part of these rules. They are not step sizes, and
+  they are not an instruction to set the version to 2.4.1.
+- **Every new merge should at least be a patch.** Cut it with `cargo xtask release`
+  as soon as that merge is on `main`, before the next one merges. A bug fix is a
+  patch. A new backward-compatible feature is a minor. An incompatible or breaking
+  change is a major. Do not batch merges, do not limit the day to one release, and
+  do not leave the version unchanged. The same levels apply before 1.0.0.
 - **A version is published once.** A tag or a published release is never moved,
   replaced or reused. A bad release is followed by a patch release. The publishing
   workflow refuses to replace public assets, including an incomplete public release. GitHub
@@ -104,8 +104,11 @@ installers and the update feeds take it from there.
   repository settings have been configured.
 - Plain `X.Y.Z` only: no pre-release or build suffix, and never the branch name.
 
-`cargo xtask check-release` (part of `cargo xtask ci` and the Lint job) fails when
+`cargo xtask check-release` fails when
 `Cargo.toml`, `Cargo.lock` and the newest version in `CHANGELOG.md` disagree.
+All tests run locally through the harness built-in MCP server
+(Development mode, `sovra --development-mcp`,
+[Development MCP](development-mcp.md)). GitHub is not a fallback test path.
 
 ## When to release
 
@@ -114,13 +117,12 @@ requires finished changes and passing checks, not just elapsed time.
 
 | Situation | What to do |
 | --- | --- |
-| A pull request has just merged to green `main` and has changelog notes | Cut that pull request's release now: patch, minor, or major |
-| A fix has just merged | `cargo xtask release patch` |
-| A feature, removal, or behavior change has just merged | `cargo xtask release minor` |
-| A breaking change has just merged | `cargo xtask release major` |
-| A merged pull request was not released and has waited 7 days | The daily job prepares a release pull request |
-| Changes have waited 14 days | Review the delay and resolve blockers; failing checks still block publication |
-| Nothing is waiting, or the pull request skipped the changelog | Keep the existing download version |
+| A change has just merged | Cut that merge's release now. Every new merge should at least be a patch |
+| A backward-compatible bug fix has just merged | PATCH (1): Backward-compatible bug fixes. |
+| A new backward-compatible feature has just merged | MINOR (4): New, backward-compatible features. |
+| An incompatible or breaking change has just merged | MAJOR (2): Incompatible or breaking changes. |
+| A merged change was not released and has waited 7 days | The daily job prepares a release pull request |
+| Changes have waited 14 days | Review the delay and resolve blockers; failing local tests still block publication |
 
 The daily schedule is a backstop for a missed release. It runs once per UTC day.
 Merging several pull requests in one day still means several releases that day.
@@ -133,25 +135,25 @@ an incident or freeze.
 (12:17 Asia/Bangkok), or on manual dispatch. GitHub can delay scheduled runs.
 It runs `cargo xtask release-watch`, which verifies:
 
-- The checkout is the current `main` SHA and its latest CI attempt passed.
+- The checkout is the current `main` SHA. Tests for that revision were run locally through the harness built-in MCP server. GitHub is not a fallback test path.
 - The recorded version is the latest published stable release, all files in the
   packaging inventory exist, and all three Velopack feeds name that version.
 - The published tag is an ancestor, the proposed tag is unused, and no draft,
   release build or release pull request is already in progress.
-- There are unreleased feature/fix commits, the actual publication date makes
-  them due, and no owner decision about a stable major release is needed.
+- There are unreleased changes, the actual publication date makes them due, and
+  the version level follows the MAJOR (2), MINOR (4) and PATCH (1) rules above.
 
 Unavailable evidence stops preparation. A changelog heading or tag alone never
-proves publication. Offline `cargo xtask release-status` and the summary after
-`cargo xtask ci` are advisory and say publication has not been checked. They
-use changelog dates; the watcher uses GitHub's actual publication date.
+proves publication. Offline `cargo xtask release-status` is advisory and says
+publication has not been checked. It uses changelog dates; the watcher uses
+GitHub's actual publication date.
 
 When ready, the workflow rechecks after acquiring a runner, creates its own
 worktree, and uses `cargo xtask release` to prepare exactly the manifest,
-lockfile and changelog on `automation/release-X.Y.Z`. It opens one PR and
-explicitly dispatches CI for that commit. It never merges or publishes.
-Review the new revision's results and installation evidence before merging;
-the existing Release workflow gates publication on CI again.
+lockfile and changelog on `automation/release-X.Y.Z`. It opens one pull request.
+It never merges or publishes. Review the new revision by running all tests
+locally through the harness built-in MCP server, and check installation evidence,
+before merging. GitHub is not a fallback test path.
 
 To activate it, merge this workflow into `main` and enable **Settings → Actions
 → General → Workflow permissions → Allow GitHub Actions to create and approve
@@ -162,31 +164,28 @@ creation, a repository setting cannot override it: an organization owner must
 allow it under **Organization settings → Actions → General → Workflow
 permissions** ([GitHub's organization policy](https://docs.github.com/en/organizations/managing-organization-settings/disabling-or-limiting-github-actions-for-your-organization)).
 Readiness checks still work while that permission is blocked, but automated PR
-preparation is not active until it is allowed. Bot-created PR checks can require approval, so CI is dispatched
-explicitly as described in
-[GitHub's trigger rules](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
-Check the first manual run and its summary before relying on the schedule.
-A failed dispatch or API call is a failed workflow, not a successful check.
+preparation is not active until it is allowed. Tests for the prepared revision
+run locally through the harness built-in MCP server. GitHub is not a fallback
+test path. Check the first manual run and its summary before relying on the
+schedule. A failed API call is a failed workflow, not a successful check.
 
 ## Cut a release
 
-Before merging a release PR, build its exact branch with
-`gh workflow run release.yml --ref <release-branch>`. Manual runs execute CI and
-package all three platforms, but the publish job is disabled. Download the
-installer artifacts from that run for installation/startup checks. A passing
-build is not an installation test. Each executable also gets a bounded headless
-startup check that exits before opening user data or credentials. Only a push to `main` or a matching version
-tag can publish.
+Before merging a release pull request, run all tests locally through the harness
+built-in MCP server (Development mode, `sovra --development-mcp`,
+[Development MCP](development-mcp.md)). GitHub is not a fallback test path.
+Package the host platform with `cargo xtask dist` when you need an installer to
+try. A passing test is not a substitute for installing the package. Each
+executable also gets a bounded headless startup check that exits before opening
+user data or credentials. Only a push to `main` or a matching version tag can
+publish.
 
 1. Work in a [worktree](development.md#agent-worktrees) on its own branch
-   (`release/X.Y.Z`) at the tip of `origin/main`, whose CI run is green
-   (`gh run list --workflow ci.yml --branch main --limit 1`). That push starts CI
-   for its own commit; Release waits for it and publishes nothing if that fails, hours later.
-2. Run `cargo xtask release patch`, `minor`, or `major` for the pull request
-   that just merged. Omit the level only when several commits are already one
-   history since the published release: a feature, removal, or breaking marker
-   then makes it minor, and fixes alone make it patch. Pass `--dry-run` to look
-   first. It sets the
+   (`release/X.Y.Z`) at the tip of `origin/main`, after all tests have run locally
+   through the harness built-in MCP server.
+2. Run `cargo xtask release` for the merge that just landed. Choose the level from
+   the rules above. Every new merge should at least be a patch. Pass `--dry-run`
+   to look first. It sets the
    version in `Cargo.toml` and `Cargo.lock`, folds the entry files waiting in
    [`changelog.d/`](../changelog.d/README.md) into **Unreleased** (deleting them),
    moves everything under **Unreleased** to `## [X.Y.Z] — date` (today in UTC) and moves the compare
@@ -204,7 +203,7 @@ tag can publish.
    git push origin HEAD:main
    ```
 
-5. Watch the Release run (`gh run watch`). Verify its published files and feeds;
+5. Verify the published files and feeds;
    `cargo xtask release-watch` checks online evidence. An empty **Unreleased**
    section alone does not prove that publishing succeeded.
 6. Before pointing many people at a release, install-test the packages on their
@@ -219,9 +218,9 @@ bump it without publishing.
 A push to `main` that updates the downloadable executables publishes them.
 [release.yml](../.github/workflows/release.yml) reads the package version from
 `Cargo.toml` (never the branch name `main`) and compares it with the previous
-push. When it changed, packaging builds the three release executables while
-that push's [CI](../.github/workflows/ci.yml) run is checked, and publishes
-only if that run and the packages pass. The tag is tied to the commit that built the
+push. When it changed, packaging builds the three release executables and
+publishes only if the packages pass. Tests for that revision were already run
+locally through the harness built-in MCP server. The tag is tied to the commit that built the
 packages. Later commits with the same version skip packaging when that public
 release is already complete, while an earlier Release run is still working, or
 when GitHub cannot say whether it was published. A later push builds a missing
@@ -229,8 +228,9 @@ or unfinished release when no earlier run is still working on it. A matching
 `vX.Y.Z` tag runs the same workflow when the tag equals `v` plus that package
 version. A complete public release is never published again. Missing releases and
 unfinished drafts may be retried. An incomplete public release requires a new
-version; its existing assets are never replaced. Do not bump the version on
-a push that does not publish executables.
+version; its existing assets are never replaced. Every new merge should at
+least be a patch, so a merge does not stay on the previous version. Do not
+publish the same version twice.
 
 Before building, each platform runs `cargo xtask fetch-embedder` for the model
 behind the built-in search helper, and the build has `SOVRA_REQUIRE_EMBEDDER=1`

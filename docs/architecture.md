@@ -133,8 +133,10 @@ unsafe code; this does not claim that third-party dependencies contain none.
 ## Distribution: Velopack
 
 `VelopackApp::build().run()` handles installer hooks at the start of `main`.
-`cargo xtask dist` packages the host platform; GitHub Actions builds release
-assets for macOS, Windows, and Linux. Signing is conditional on configured secrets.
+`cargo xtask dist` packages the host platform. A versioned release publishes
+installers for macOS, Windows, and Linux ([Releasing](releasing.md)). Signing is
+conditional on configured secrets. All tests run locally through the harness
+built-in MCP server before that release. GitHub is not a fallback test path.
 Installed copies update themselves through the `AppUpdater` port: Velopack in
 `sovra-app`, scheduling in `sovra-core::updates`, one worker in `sovra-runtime`
 ([Notifications and updates](notifications.md)). Follow [Releasing](releasing.md).
@@ -142,14 +144,14 @@ The open list is the [roadmap](roadmap.md).
 
 ## Checks and tests
 
-`cargo xtask ci` runs formatting, Clippy, dependency-layer and styling checks,
-documentation checks, cargo-deny, cargo-shear, and workspace tests. CI also checks
-platform builds; a local pass does not replace target-platform verification.
+All tests run locally through the harness built-in MCP server
+([Development MCP](development-mcp.md): Development mode and
+`sovra --development-mcp`). GitHub is not a fallback test path.
 
 - Pure rules are tested next to core code.
 - Runtime tests drive `Client` and inspect emitted events.
 - UI tests use headless GPUI and loopback events.
-- Live native verification uses [Development MCP](development-mcp.md).
+- Live native verification uses the same built-in MCP server.
 - Optional model and performance evaluations are documented separately in
   [Memory evaluation](agent-memory.md) and [Retrieval benchmarks](knowledge-benchmark.md);
   speed benchmarks, profiling and the rules that keep render paths fast are in

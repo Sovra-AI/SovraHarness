@@ -119,7 +119,7 @@ work to make room. Do not start that cleanup during an unrelated task.
 | Manual debug launch     | `cargo xtask dev` (one-shot build + launch with `SOVRA_DEV=1`; re-run yourself to reload) |
 | One-off app launch      | `cargo xtask run` (debug build without `SOVRA_DEV`) |
 | Clear build cache       | `just clear-cache` (or `cargo xtask clean-cache reclaim`; only when no `dev` session is running; see `docs/development.md`) |
-| Every gate (must pass)  | `cargo xtask ci`            |
+| All tests               | The harness built-in MCP server: Development mode, `sovra --development-mcp` ([Development MCP](docs/development-mcp.md)) |
 | Auto-fix fmt + clippy   | `cargo xtask fix`           |
 | Layering check only     | `cargo xtask check-deps`    |
 | Styling check only      | `cargo xtask check-styles`  |
@@ -128,20 +128,22 @@ work to make room. Do not start that cleanup during an unrelated task.
 | Install dev tools       | `cargo xtask setup`         |
 | Speed benchmarks        | `cargo bench -p sovra-core --bench search` (before/after any optimisation; `docs/performance.md`) |
 | Release build + package | `cargo xtask dist`          |
-| Is a release due?       | `cargo xtask release-status` (also the last lines of `cargo xtask ci`) |
+| Is a release due?       | `cargo xtask release-status` |
 | Prepare a release       | `cargo xtask release` (version, lockfile, changelog; then commit and push) |
 | Built-in search model   | `cargo xtask fetch-embedder` (pinned + SHA-256 checked; `dev`, `run`, `ci` and `dist` do it first, once per checkout) |
 
-**Definition of done:** `cargo xtask ci` passes. Never report a task complete without running it;
-if it fails, say so and show the output.
+**Definition of done:** all tests run locally through the harness built-in MCP server.
+Start Development mode with `cargo xtask dev`, then attach `sovra --development-mcp` as
+described in [Development MCP](docs/development-mcp.md). GitHub is not a fallback test path.
+Never report a task complete without running those tests; if they fail, say so and show the output.
 
 ## Commits, Gitmoji & Changelog rule (mandatory for all agents & contributors)
 
 - **Gitmoji commits:** Every commit message must start with a relevant gitmoji (e.g. `✨ feat(routing): …`, `🐛 fix(ui): …`, `📝 docs: …`).
 - **Mandatory changelog entry:** Every commit that adds, changes, fixes, or removes functionality **must** add its entry as part of the commit: a new `changelog.d/<topic>.md` file ([format](changelog.d/README.md); it never conflicts with other pull requests), or an edit under `## [Unreleased]` in `CHANGELOG.md`. Keep `README.md` in sync when user-facing capabilities or workflows change. Never push a commit to `main` without a changelog entry.
-- **Open pull requests with `cargo xtask pr`:** it refuses a branch without a changelog entry (`--skip-changelog` for docs/CI-only work), pushes, opens the pull request and turns on auto-merge: once the fast gates pass it joins the merge queue, which runs the full macOS suite once per batch of up to five pull requests and squash-merges them (label `full-ci` to run the suite on the pull request itself). `--draft` for work in progress; prefer a draft pull request over `gh workflow run ci.yml` for a CI run, because pull request runs cancel their stale predecessors.
-- **Downloadable executables on a push to `main`:** A push to `main` that updates the downloadable executables bumps the semantic version in the root `Cargo.toml` above the version already published on the GitHub Release and Velopack feed. The same change moves the matching changelog notes under that version heading, so the changelog and the package version stay together. It builds the three release executables at that version: macOS `sovra` on `macos-15`, Windows `sovra.exe` on `windows-latest`, and Linux `sovra` on `ubuntu-24.04`, with `cargo build --release --locked --package sovra-app`. The package version is never the branch name `main`. The download site stays that GitHub Release and Velopack feed. Signing still skips when its secrets are absent. Installed apps find the new version on that feed by themselves ([Notifications and updates](docs/notifications.md)). A push to `main` that does not publish executables does not bump the version, and a version already on the feed is not published again.
-- **The version changes only in a release commit** made by `cargo xtask release`. When and how:
+- **Open pull requests with `cargo xtask pr`:** it refuses a branch without a changelog entry (`--skip-changelog` for a docs-only change with nothing to record), pushes, and opens the pull request. `--draft` for work in progress. A pull request is ready only after all tests have run locally through the harness built-in MCP server. GitHub is not a fallback test path.
+- **Downloadable executables on a push to `main`:** A push to `main` that updates the downloadable executables carries the semantic version in the root `Cargo.toml` above the version already published on the GitHub Release and Velopack feed. The same change moves the matching changelog notes under that version heading, so the changelog and the package version stay together. It builds the three release executables at that version: macOS `sovra` on `macos-15`, Windows `sovra.exe` on `windows-latest`, and Linux `sovra` on `ubuntu-24.04`, with `cargo build --release --locked --package sovra-app`. The package version is never the branch name `main`. The download site stays that GitHub Release and Velopack feed. Signing still skips when its secrets are absent. Installed apps find the new version on that feed by themselves ([Notifications and updates](docs/notifications.md)). A version already on the feed is not published again. Every new merge should at least be a patch, so a merge does not leave the version unchanged.
+- **The version is recorded by `cargo xtask release`.** When and how:
   [Versioning and releases](#versioning-and-releases-all-agents).
 
 ## Versioning and releases (all agents)
@@ -150,60 +152,46 @@ Policy, reasons and sources: [`docs/releasing.md`](docs/releasing.md). Changes o
 reach nobody until a release is cut, and nothing breaks when nobody cuts one: 0.9.0 stayed
 the only download for fifteen days while 173 commits waited. Every agent owns preventing that.
 
-- **Every merged pull request gets its own version.** As soon as a pull request
-  squash-merges to `main`, and before the next pull request merges, cut one release
-  for that pull request with `cargo xtask release`. Pass the level that matches the
-  pull request:
-  - **patch** for a fix (`cargo xtask release patch`, for example `0.15.0 → 0.15.1`)
-  - **minor** for a feature, a removal, or a behavior change (`cargo xtask release minor`,
-    for example `0.15.0 → 0.16.0`)
-  - **major** for a breaking change (`cargo xtask release major`, for example
-    `0.16.0 → 1.0.0` or `1.2.0 → 2.0.0`)
-  Do not batch several pull requests into one version. Do not wait until status says
-  DUE. Do not stop at one release per UTC day. Several merged pull requests in one
-  day means several releases that day. A documentation or CI pull request that
-  skipped the changelog has nothing to publish and does not bump the version.
-- **The version names a prepared or released version.** The version changes only in a `cargo xtask release` commit
-  (`version` in the root `Cargo.toml`, and the lockfile with it). The pull request and
-  its ordinary commits never touch it.
-  User-facing notes stay under `## [Unreleased]` or in `changelog.d` until that release commit.
-- **Commits already on `main` since the published release share one version.** They are
-  one history and cannot be split into one published version per pull request. Release
-  that next version immediately, then apply one version per pull request to every
-  merge after it.
-- **Check on every task.** `cargo xtask ci` ends with a `Release status` block (or run
-  `cargo xtask release-status`; it needs no network). Quote its first line in your final
-  report. **DUE** means a release was missed for 7 days, **OVERDUE** 14 days. Those
-  words are a backstop for a missed release. A merged pull request is released
-  immediately even when the status says not due yet, unless the user has said to hold
-  releases. Push the release commit to `main` yourself when you landed the pull request
-  or the user asked for the release; otherwise hand it over ready to push
+- **Version levels:**
+  - MAJOR (2): Incompatible or breaking changes.
+  - MINOR (4): New, backward-compatible features.
+  - PATCH (1): Backward-compatible bug fixes.
+  The numbers in parentheses are part of these rules. They are not step sizes, and they
+  are not an instruction to set the version to 2.4.1.
+- **Every new merge should at least be a patch.** A merge that only fixes a bug is a
+  patch. A merge that adds a backward-compatible feature is a minor. A merge with an
+  incompatible or breaking change is a major. Do not leave the version unchanged when
+  a change merges. Do not batch several merges into one version.
+- **The version names a prepared or released version.** Record it with `cargo xtask release`
+  (`version` in the root `Cargo.toml`, and the lockfile with it). User-facing notes stay
+  under `## [Unreleased]` or in `changelog.d` until that release commit.
+- **Check on every task.** Run `cargo xtask release-status` (it needs no network). Quote
+  its first line in your final report. **DUE** means a release was missed for 7 days,
+  **OVERDUE** 14 days. Those words are a backstop. A merged change is at least a patch
+  even when the status says not due yet, unless the user has said to hold releases.
+  Push the release commit to `main` yourself when the user asked for the release or told
+  you to land your work on `main`; otherwise hand it over ready to push
   ([Worktree first](#worktree-first-every-coding-environment):
   never merge into `main` silently). Say which version, or why you could not.
 - **One command, its own commit.** In a worktree on its own branch (`release/X.Y.Z`) at the
-  tip of `origin/main`, whose CI run is green
-  (`gh run list --workflow ci.yml --branch main --limit 1`):
-  1. `cargo xtask release patch`, `cargo xtask release minor`, or `cargo xtask release major`
-     (`--dry-run` to look first). Omit the level only when the commits since the last
-     release are already one history: the command then picks minor when a feature is
-     waiting and patch when only fixes are waiting.
+  tip of `origin/main`, after all tests have run locally through the harness built-in MCP
+  server:
+  1. `cargo xtask release` (`--dry-run` to look first). Choose the level from the rules
+     above: patch, minor, or major.
   2. `git add Cargo.toml Cargo.lock CHANGELOG.md changelog.d`
   3. `git commit -m "🔖 release: SovraHarness X.Y.Z"`
   4. `git push origin HEAD:main` (a fast-forward; never force)
 
-  Step 4 builds and publishes installers for three platforms. Never edit the version by
+  Step 4 publishes installers for three platforms. Never edit the version by
   hand, and never mix a release with other changes. Nobody hand-edits the version or republishes a version.
   A pull request must not lower the workspace version below `origin/main`.
-  Never bump when nothing is under **Unreleased** or in `changelog.d`.
-- **`main` is red?** Fix that first. The Release workflow reruns CI on the release commit and
-  publishes nothing from a failing one, after hours of building.
 - **A version is published once.** Never republish or reuse a version, move or delete a `v*`
   tag, or change a published release's files. A changelog heading is not publication. Do not assume GitHub immutability is configured. A bad release is
   fixed by the next patch release.
-- `cargo xtask check-release` (in `cargo xtask ci`) fails when `Cargo.toml`, `Cargo.lock` and
+- `cargo xtask check-release` fails when `Cargo.toml`, `Cargo.lock` and
   the newest version in `CHANGELOG.md` disagree. Offline status is advisory, not proof
   of publication. `cargo xtask release-watch` verifies GitHub releases, all three feeds,
-  current-main CI and competing releases. `.github/workflows/release-due.yml` checks daily
+  and competing releases. `.github/workflows/release-due.yml` checks daily
   and prepares one release PR when due; it never merges or publishes. `RELEASE_HOLD=true`
   pauses automatic preparation. Never create a competing bump while a release PR is open.
 
@@ -246,9 +234,9 @@ the only download for fifteen days while 173 commits waited. Every agent owns pr
   Never expose secrets, arbitrary code/shell execution, raw domain-command access,
   or unbounded data dumps. Keep the core validation/runtime IO/UI-render boundary,
   local-only authentication, revocation, request limits and owned task cleanup.
-- Keep meaningful headless and runtime regressions; MCP testing complements them.
-  `cargo xtask ci` remains mandatory. If live verification is unavailable, report
-  the exact unavailable operation and the coverage gap; do not claim it passed.
+- All tests run locally through this harness built-in MCP server. GitHub is not a
+  fallback test path. If a test cannot be run, report the exact unavailable operation
+  and the coverage gap; do not claim it passed.
 - Development control authentication remains separate from credential storage;
   the `cargo xtask dev` startup default does not weaken release keychain storage
   or commit the endpoint descriptor, credentials, screenshots of secrets, or
@@ -344,7 +332,7 @@ architecture. Changing it requires a stated reason in the same change.
   internal types.
 - Keep items private by default; `pub(crate)` inside a crate; `pub` only for the crate's API.
 - Every dependency is declared once in root `[workspace.dependencies]`; members use
-  `{ workspace = true }`. Pin GPUI exactly (`=x.y.z`). Remove unused deps (cargo-shear fails CI).
+  `{ workspace = true }`. Pin GPUI exactly (`=x.y.z`). Remove unused deps (cargo-shear fails the dependency check).
 - Comments explain *why*, not *what*. Every crate has a `//!` doc saying what it owns.
 
 ## Testing
@@ -397,8 +385,9 @@ architecture. Changing it requires a stated reason in the same change.
   its colours using `img`, not the monochrome `svg` mask; supply an accessible name.
   No raster variants, remote fonts/assets or runtime working-directory assumptions.
 - Extend this system before inventing local styles. Do not copy the web stack or
-  duplicate token values/rules for individual agents. `check-styles` runs in CI and
-  hooks; keep the contrast and headless rendering checks passing with `cargo xtask ci`.
+  duplicate token values/rules for individual agents. `check-styles` runs in hooks;
+  prove the contrast and rendering checks by running all tests locally through the
+  harness built-in MCP server.
 
 ## Teams and artifacts (all agents)
 
@@ -460,7 +449,7 @@ Design and sources: `docs/teams-and-artifacts.md`.
      new user-facing behavior, using the headless/runtime and live verification
      rules above. Keep the catalogue validity, alias and collision checks passing.
   6. Keep `crates/sovra-core/src/skills/tests.rs::every_specialist_and_builtin_skill_has_grandma_friendly_skills_page_copy`
-     passing — it fails CI if any specialist agent or built-in skill is missing from the
+     passing — it fails if any specialist agent or built-in skill is missing from the
      Skills catalogue or lacks a concrete example prompt. This check alone does
      not prove that the shortcut executes the feature or that its UX is usable.
 

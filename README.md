@@ -210,7 +210,7 @@ cargo xtask dev
 | --- | --- |
 | `cargo xtask dev` | Build and launch once in development mode |
 | `cargo xtask run` | Debug launch without development mode |
-| `cargo xtask ci` | Every required check: format, lint, architecture, docs, dependencies, tests |
+| `sovra --development-mcp` | All tests run locally through the harness built-in MCP server ([guide](docs/development-mcp.md)) |
 | `cargo xtask fix` | Apply formatting and Clippy fixes |
 | `cargo xtask check-docs` | Check documentation links and required diagrams |
 | `cargo xtask dist` | Build and verify a native installer |
@@ -242,10 +242,9 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
 - [Coding agent setup](docs/development.md#agent-worktrees): a separate worktree
   for each task, with `AGENTS.md` as the shared rules across coding environments.
 - [Test the running app through MCP](docs/development-mcp.md)
-- [Releasing](docs/releasing.md): a push to `main` that bumps the package
-  version publishes the installers. `cargo xtask release-status` says when a
-  release is due, and `cargo xtask release` prepares it. The daily release watcher
-  verifies publication and CI before preparing a release PR; setup is in the guide.
+- [Releasing](docs/releasing.md): every new merge should at least be a patch.
+  `cargo xtask release` prepares the version, and a push to `main` that carries a
+  new package version publishes the installers. All tests run locally through the harness built-in MCP server. GitHub is not a fallback test path.
 - This repository is also a plugin with skills for working on Sovra. In Sovra,
   paste `Sovra-AI/SovraHarness` into **Plugins → Add from GitHub**. See
   [This repository as a plugin](docs/plugins.md#this-repository-as-a-plugin).

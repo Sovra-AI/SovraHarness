@@ -1330,4 +1330,76 @@ Intro text.
         assert!(guide.contains(&format!("{DUE_AFTER_DAYS} days")));
         assert!(guide.contains(&format!("{OVERDUE_AFTER_DAYS} days")));
     }
+
+    /// The written rules name the built-in MCP server as the test path and the
+    /// MAJOR / MINOR / PATCH lines as the version policy.
+    #[test]
+    fn local_mcp_tests_and_version_levels_are_the_written_rules() {
+        let root = crate::root().expect("release test runs from the invoked workspace");
+        let files = [
+            "AGENTS.md",
+            "CONTRIBUTING.md",
+            "docs/releasing.md",
+            "docs/development.md",
+            "docs/architecture.md",
+            "README.md",
+            "skills/finish-a-sovra-change/SKILL.md",
+        ];
+        let forbidden = [
+            "merge queue",
+            "full-ci",
+            "gh workflow run",
+            "gh run list --workflow ci.yml",
+        ];
+        for relative in files {
+            let text = read(&root, relative).unwrap();
+            let lower = text.to_ascii_lowercase();
+            assert!(
+                lower.contains("all tests run locally through the harness built-in mcp server"),
+                "{relative} must require local tests through the built-in MCP server"
+            );
+            assert!(
+                text.contains("sovra --development-mcp"),
+                "{relative} must name `sovra --development-mcp`"
+            );
+            assert!(
+                lower.contains("github is not a fallback test path"),
+                "{relative} must say GitHub is not a fallback test path"
+            );
+            for phrase in forbidden {
+                assert!(
+                    !lower.contains(phrase),
+                    "{relative} still tells readers to use `{phrase}`"
+                );
+            }
+        }
+
+        let levels = [
+            "MAJOR (2): Incompatible or breaking changes.",
+            "MINOR (4): New, backward-compatible features.",
+            "PATCH (1): Backward-compatible bug fixes.",
+        ];
+        for relative in ["AGENTS.md", "docs/releasing.md"] {
+            let text = read(&root, relative).unwrap();
+            let lower = text.to_ascii_lowercase();
+            for line in levels {
+                assert!(text.contains(line), "{relative} missing `{line}`");
+            }
+            assert!(
+                lower.contains("every new merge should at least be a patch"),
+                "{relative} must say every new merge should at least be a patch"
+            );
+            for phrase in [
+                "ordinary commits never touch",
+                "ordinary changes leave the version alone",
+                "does not bump the version",
+                "never choose it yourself",
+            ] {
+                assert!(
+                    !lower.contains(phrase),
+                    "{relative} still contradicts the version rules with `{phrase}`"
+                );
+            }
+        }
+    }
 }

@@ -8,18 +8,15 @@ metadata:
 
 # Finish a change to Sovra
 
-A change is done only when `cargo xtask ci` passes. Never call it finished
-without running it, and if it fails, show the failure.
+A change is done only when all tests run locally through the harness built-in MCP server. Launch Development mode with `cargo xtask dev`, then attach `sovra --development-mcp` as described in `docs/development-mcp.md`. GitHub is not a fallback test path. Never call it finished without running those tests,
+and if they fail, show the failure.
 
 1. **Tidy.** Run `cargo xtask fix` for formatting and clippy suggestions. Fix
    anything left by hand.
-2. **Run every gate:** `cargo xtask ci`. It runs formatting, clippy, tests, the
-   layering check (`check-deps`), styling (`check-styles`), docs links and
-   diagrams (`check-docs`) and unused dependencies. Fix the code, never the rules.
-3. **Check it in the app** when people will see the change: launch once with
-   `cargo xtask dev` and test it through Development mode
-   (`docs/development-mcp.md`). Wait for real completion, not just accepted
-   input. If that was not possible, say what was not checked.
+2. **Run all tests** locally through the harness built-in MCP server. Fix the
+   code, never the rules.
+3. Wait for real completion, not just accepted input. If that was not possible,
+   say what was not checked.
 4. **Update `CHANGELOG.md`** under `## [Unreleased]`: a short bold summary and
    one or two plain sentences on what changed for the person using Sovra. Update
    `README.md` and the guide in `docs/` when a feature or workflow changes, and
@@ -29,7 +26,10 @@ without running it, and if it fails, show the failure.
 6. **Commit with a gitmoji first,** for example `✨ feat(plugins): …`,
    `🐛 fix(ui): …` or `📝 docs: …`. Never commit secrets, `.env` files or
    machine-specific settings.
-7. **Releases are separate.** Only a push to `main` that publishes new
-   executables bumps the version in the root `Cargo.toml` and moves the changelog
-   notes under that version (`docs/releasing.md`). Other changes leave the
-   version alone.
+7. **Every new merge should at least be a patch.** Follow `docs/releasing.md`:
+   - MAJOR (2): Incompatible or breaking changes.
+   - MINOR (4): New, backward-compatible features.
+   - PATCH (1): Backward-compatible bug fixes.
+   The numbers in parentheses are part of these rules. They are not step sizes,
+   and they are not an instruction to set the version to 2.4.1. `cargo xtask release`
+   records the version. Do not leave a merge on the previous version.
