@@ -44,10 +44,22 @@ async fn advertised_memory_schema_reaches_the_wire_without_affecting_chat() {
                 } else {
                     "Noted."
                 };
-                Reply::json(
-                    &json!({"id":"fixture","object":"chat.completion","created":1,"model":"format-fixture",
-                    "choices":[{"index":0,"message":{"role":"assistant","content":output},"finish_reason":"stop"}]}),
-                )
+                let completion = json!({"id":"fixture","object":"chat.completion","created":1,"model":"format-fixture",
+                    "choices":[{"index":0,"message":{"role":"assistant","content":output},"finish_reason":"stop"}]});
+                if request.body["stream"] == true {
+                    Reply {
+                        status: 200,
+                        content_type: "text/event-stream",
+                        body: format!(
+                            "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+                            json!({"id":"fixture","object":"chat.completion.chunk","created":1,"model":"format-fixture","choices":[{"index":0,"delta":{"role":"assistant","content":output},"finish_reason":null}]}),
+                            json!({"id":"fixture","object":"chat.completion.chunk","created":1,"model":"format-fixture","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]})
+                        ),
+                        tail: None,
+                    }
+                } else {
+                    Reply::json(&completion)
+                }
             });
             let mut connection = ModelConnection::new("fixture", kind);
             connection.base_url = if kind == ProviderKind::Ollama {
