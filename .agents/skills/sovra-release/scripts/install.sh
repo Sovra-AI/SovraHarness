@@ -7,10 +7,16 @@ marker="SOVRA_RELEASE_SKILL_MANAGED"
 
 destinations=(
   "$user_home/.agents/skills/sovra-release"
-  "$user_home/.codex/skills/sovra-release"
   "$user_home/.claude/skills/sovra-release"
   "$user_home/.grok/skills/sovra-release"
 )
+
+# Codex discovers shared user skills from ~/.agents/skills. Copying the same
+# skill into ~/.codex/skills makes it appear twice in Codex's skill list.
+codex_destination="$user_home/.codex/skills/sovra-release"
+if [[ -f "$codex_destination/$marker" ]]; then
+  rm -rf -- "$codex_destination"
+fi
 
 for destination in "${destinations[@]}"; do
   if [[ -e "$destination" && ! -f "$destination/$marker" ]]; then

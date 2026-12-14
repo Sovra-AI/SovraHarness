@@ -3,4 +3,4 @@ interface:
   short_description: "Verify and publish a complete Sovra release"
   default_prompt: "Check release readiness, publish the requested Sovra version, and verify the GitHub and sovra.ae downloads."
 policy:
-  allow_implicit_invocation: false
+  allow_implicit_invocation: true
