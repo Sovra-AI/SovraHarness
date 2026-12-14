@@ -335,7 +335,7 @@ test their readers against. Change a name there and the phone apps change with i
 | The review | `Group` | `Review changes`; a text input `Compare with a branch or commit; empty for the last commit`, `Compare`, a `Status` saying how many files differ and how many are reviewed, and per file a `Figure` with its changes and a `Button` `Mark reviewed: <path>` (`Reviewed: <path>` once marked) |
 | The files | `Group` | `Files`; a text input `Find a file by name`, `Folder <name>` and `Open <name>` buttons, indented by depth, `<n> changed by the helper`, `See the change to <name>`. On a board project, `Pins of the <board>` opens the pin drawing |
 | The open file | `Group` | `File viewer`; a `Code` element named `<path>` then the file's text, or a `Figure` with what the helper changed in it; `Back to the conversation` where the viewer takes the whole pane |
-| The project's settings | `Group` | `More for this project`. `Who does the coding: <name>` is always a `ComboBox`. For Sovra's own helper the other pickers are `Code session model: <choice>` (`Use the chat model` when none is set), `How much the helper thinks: <choice>`, `Agent: <name>` and `Language for new code: <choice>` (`Let the helper decide` when none is set). Another helper names its own choices `<choice>: <what it is set to>`. Also `Rename`, `Session name` while renaming (`Save name`, `Cancel`), `Archive`, `Close More`, `Terminal: your own shell in the project folder` and `Review changes: every file that differs from the last commit` |
+| The project's settings | `Group` | `More for this project`. `Who does the coding: <name>` is always a `ComboBox`. For Sovra's own helper the other pickers are `Code session model: <choice>` (`Use the chat model` when none is set), `How much the helper thinks: <choice>`, `Agent: <name>` and `Language for new code: <choice>` (`Let the helper decide` when none is set). Another helper names its own choices `<choice>: <what it is set to>`. A button `Change the Code model` (`Cancel change` while its list is open) opens the named model choices below. Also `Rename`, `Session name` while renaming (`Save name`, `Cancel`), `Archive`, `Close More`, `Terminal: your own shell in the project folder` and `Review changes: every file that differs from the last commit` |
 | The terminal | `Group` | `Terminal`, holding a `Terminal` element whose name is the screen's text; the top bar's `Terminal: your own shell in the project folder` opens it. It is typed into from the computer, not a phone |
 | Services the project's `opencode.json` lists | `Group` | `Services this project uses`; each has a `Button` named `Add <name> to Connections` |
 | Where a board project runs | `Group` | `Where this project runs`; a `ComboBox` `Board or computer` and a text input `Address, such as pi@raspberrypi.local` |
@@ -351,10 +351,25 @@ files, the file viewer or the conversation. A phone reads whichever is there and
 `Close`, `Back to the conversation`, `Files` and `Projects` to move between them.
 
 The settings scroll on their own above the conversation, and both are reported as tall as
-their content, so below the settings' window the two overlap on paper. An open picker
-reports its search box (`Search...`) but not its choices: a phone chooses by typing the
-choice there and pressing Enter, and reads the picker's name again to see what it is now
-set to.
+their content, so below the settings' window the two overlap on paper.
+
+The chat model and the Code project's model are named choices, the same way the
+permission list is. On the chat message box, a button named `<name>. Change the chat model`
+(`No chat model yet. Change the chat model` when none is in use) opens a `RadioGroup`
+named `Chat models`. Under More, `Change the Code model` opens a `RadioGroup` named
+`Code session models`. Each choice is a `Button` named with the name a person would
+recognize (`Use the chat model` is one of the Code choices). When two models share a
+name, the connection is added after ` · `. The one in use is `checked`. Pressing a
+choice sets it and closes the list. `Cancel change` closes the list and leaves the
+model as it was. When the computer has no other model, the list holds a `Note` saying
+`No other models are listed yet.` The open list shows thirty names at a time;
+`Show more models` brings the next thirty, and the model in use is always among them.
+After the list closes, `Code session model: <choice>` still says what the project uses.
+
+An open picker for language, how much the helper thinks, who does the coding, the agent,
+or which board a project runs on reports its search box (`Search...`) but not its
+choices: a phone chooses by typing the choice there and pressing Enter, and reads the
+picker's name again to see what it is now set to.
 
 **Choose a folder…** opens a window of the computer's own, which a phone can neither see
 nor close. Pressed through phone control it does not open; the page says to type the
