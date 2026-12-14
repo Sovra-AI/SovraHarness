@@ -2,20 +2,29 @@
 # The Release workflow also calls this file, so nothing is published from a
 # revision that fails these jobs.
 #
-# Layout (the workspace test job runs on Apple Silicon, which materially reduces
-# the compile time compared with the Intel runner):
+# GitHub bills macos-14, macos-15 and macos-latest as "Actions macOS 3-core"
+# (list price $0.062/min) even on a public repository. The first half of
+# December 2026 was 16,903 of those minutes, almost all from the Test job.
+# Do not put a macOS label back in this file. The release workflow still uses
+# macos-15 to build the Apple Silicon installer, and the update rehearsal uses
+# it to click the real Mac update. Both are rare. ubuntu-24.04 and
+# windows-latest are standard runners and were free here in December 2026.
+#
+# Layout:
 #   lint      Ubuntu — fmt, layering, styles, docs, plugin.wasm, release files, deny, shear, clippy
-#   test      macOS  — nextest, including headless GPUI UI tests. Runs in the merge
+#   test      Ubuntu — nextest, including headless GPUI UI tests. Runs in the merge
 #             queue (one run per batch of up to 5 pull requests), on unvalidated
 #             pushes to main and on manual runs; a pull request runs it only with
 #             the `full-ci` label
-#   nearby    Ubuntu — same-room code tests (macOS 15 runners block local multicast)
+#   nearby    Ubuntu — same-room code tests, in their own job so the multicast
+#             fixtures stay isolated from the rest of the suite
 #   compile   Windows — cargo check so the shipped OS still builds
 #   workflows Ubuntu — actionlint and zizmor over .github
 #   changelog PR-only — a changelog.d/ entry or CHANGELOG.md edit (label skip-changelog to skip)
 #   CI        aggregator — the single status to require in a ruleset on main
-# PRs that only change Markdown, docs/, LICENSES/, or non-CI .github/ files keep
-# lint/docs and workflow checks while skipping platform jobs unaffected by that diff.
+# Pull requests and pushes to main that only change Markdown, docs/, LICENSES/,
+# or non-CI .github/ files keep lint and workflow checks while skipping the
+# Rust jobs.
 #
 # A job that never reaches a runner is rerun by rerun-stranded.yml.
 name: CI
@@ -69,24 +78,30 @@ jobs:
   changes:
     name: Detect code changes
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
       queue_test_passed: ${{ steps.queue_test.outputs.passed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
       - name: Decide whether Rust validation is needed
         id: filter
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" != "pull_request" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            git diff --name-only HEAD^1 HEAD^2 > changed-files.txt
+          elif [[ "$GITHUB_EVENT_NAME" == "push" && -n "${BEFORE:-}" && "$BEFORE" != "0000000000000000000000000000000000000000" ]]; then
+            git diff --name-only "$BEFORE" "$GITHUB_SHA" > changed-files.txt
+          else
             echo "rust=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          git diff --name-only HEAD^1 HEAD^2 > changed-files.txt
           if [[ -s changed-files.txt ]] && ! grep -qx '\.github/workflows/ci\.yml' changed-files.txt && ! grep -Eqv '^(\.github/|docs/|LICENSES/|([^/]+/)*[^/]+\.md$)' changed-files.txt; then
             echo "rust=false" >> "$GITHUB_OUTPUT"
           else
@@ -218,17 +233,24 @@ jobs:
       needs.changes.outputs.rust == 'true' &&
       !(github.event_name == 'push' && needs.changes.outputs.queue_test_passed == 'true') &&
       (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     # A cold build of the test executables alone takes over 45 minutes. A test
     # that hangs is stopped by the profile's slow-timeout, not by this limit.
     timeout-minutes: 180
+    # The hosted Linux runner drops the job when too many rustc processes run
+    # at once. Two matches the release workflow's Linux limit.
     env:
-      CARGO_BUILD_JOBS: 3
+      CARGO_BUILD_JOBS: 2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.revision || github.sha }}
           persist-credentials: false
+      - run: ./scripts/install-linux-deps.sh
+      - name: Free disk on the hosted Linux runner
+        run: |
+          sudo rm -rf /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
       - run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -252,21 +274,22 @@ jobs:
       - name: Fetch the built-in search helper model
         run: |
           cargo xtask fetch-embedder || echo "::warning title=Built-in search helper::The model could not be downloaded, so the tests that compare it with its reference did not run."
-      # Same-room code tests run in the nearby job: macOS 15 blocks the runner's
-      # local-network multicast (.config/nextest.toml says why).
-      - run: cargo nextest run --workspace --locked --no-tests pass --profile macos-ci
+      # Same-room code tests run in the nearby job so the multicast fixtures
+      # stay isolated (.config/nextest.toml).
+      - run: cargo nextest run --workspace --locked --no-tests pass --profile ci
         if: inputs.full_gate != true
       - name: Full xtask gate
         if: inputs.full_gate == true
         env:
-          NEXTEST_PROFILE: macos-ci
+          NEXTEST_PROFILE: ci
         run: cargo xtask ci
 
   nearby:
     name: Nearby (Linux)
     needs: [changes]
     if: needs.changes.outputs.rust == 'true'
-    # The same-room code tests need local-network multicast, which Linux runners allow.
+    # The same-room code tests need local-network multicast. They stay in this
+    # job so one fixture cannot hide another's announcement inside the full suite.
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:

@@ -30,6 +30,9 @@ concurrency:
 jobs:
   macos:
     name: Install, notify, one click, reopen (macOS)
+    # This is the one ordinary workflow that still needs a Mac: it installs
+    # Sovra and clicks Update. macos-15 is billed as Actions macOS 3-core, so
+    # this job stays on the path filter above and is never part of every push.
     runs-on: macos-15
     # A cold debug build of the app is the slow part.
     timeout-minutes: 150
@@ -61,3 +64,4 @@ jobs:
           name: update-rehearsal
           path: ${{ runner.temp }}/update-rehearsal/report
           if-no-files-found: ignore
+          retention-days: 1

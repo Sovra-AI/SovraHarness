@@ -1297,6 +1297,44 @@ Intro text.
         assert!(waiting > 0 || cut.contains("## [Unreleased]\n\n## ["));
     }
 
+    /// Ordinary checks must stay off the Mac runner. GitHub bills macos-15 as
+    /// Actions macOS 3-core even on a public repository.
+    #[test]
+    fn ordinary_checks_do_not_use_the_billed_macos_runner() {
+        let root = crate::root().expect("release test runs from the invoked workspace");
+        let ci = read(&root, ".github/workflows/ci.yml").unwrap();
+        for line in ci.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("runs-on:") {
+                assert!(
+                    !trimmed.contains("macos"),
+                    "CI runs-on must stay on a free runner, found `{trimmed}`"
+                );
+            }
+        }
+        assert!(
+            ci.contains("runs-on: ubuntu-24.04"),
+            "the test suite runs on the free Linux runner"
+        );
+        assert!(
+            ci.contains("--profile ci"),
+            "the Linux suite uses the ci nextest profile"
+        );
+        assert!(
+            !ci.contains("macos-ci"),
+            "the old Mac profile must not be selected"
+        );
+        let rehearsal = read(&root, ".github/workflows/update-rehearsal.yml").unwrap();
+        assert!(
+            rehearsal.contains("runs-on: macos-15"),
+            "the update rehearsal still clicks the real Mac update"
+        );
+        assert!(
+            rehearsal.contains("retention-days: 1"),
+            "rehearsal logs must not sit in artifact storage for 90 days"
+        );
+    }
+
     /// The pieces outside this file that keep a release from stalling unseen.
     #[test]
     fn the_reminder_the_release_notes_and_the_rules_are_wired() {
