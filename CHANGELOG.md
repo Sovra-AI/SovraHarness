@@ -16,6 +16,11 @@ with notes here gets that release immediately ([release guide](docs/releasing.md
 
 ## [Unreleased]
 
+## [0.18.2] — 2026-12-14
+
+- **The build checks use newer GitHub Actions.** Installing the check tools and
+  Python for packaging stays on the versions Dependabot selected.
+
 ## [0.18.1] — 2026-12-14
 
 - **Changes are checked on your computer.** Tests for a Sovra change run locally
@@ -4860,7 +4865,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.2...HEAD
+[0.18.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.16.2...v0.17.0
