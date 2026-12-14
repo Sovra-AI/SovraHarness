@@ -250,6 +250,7 @@ impl Shell {
                 | SkillAction::CodeFork
                 | SkillAction::CodeSave
                 | SkillAction::BrowseWeb
+                | SkillAction::Plugins
         ) {
             self.fill_composer_draft(arguments, window, cx);
         }
@@ -262,7 +263,10 @@ impl Shell {
                 self.select_tab(NavTab::Skills, cx);
             }
             SkillAction::Plugins => {
+                // `/plugins <GitHub address>` adds that repository; other words search.
+                self.clear_composer(window, cx);
                 self.select_tab(NavTab::Plugins, cx);
+                self.plugins_from_skill(arguments, window, cx);
             }
             SkillAction::InstallPlugin => {
                 // What was pasted becomes the plugin to add, so it leaves the message box.

@@ -305,7 +305,6 @@ fn workspace_skill_and_shortcut_open_the_same_examples_without_granting_access(
     })
     .unwrap();
 }
-
 #[gpui_kit::test]
 fn local_supabase_skill_buttons_and_shortcuts_start_the_plugin(cx: &mut TestAppContext) {
     use sovra_core::{Command, plugins::PluginCommand};
@@ -352,4 +351,55 @@ fn local_supabase_skill_buttons_and_shortcuts_start_the_plugin(cx: &mut TestAppC
             window.remove_window();
         }).unwrap();
     }
+}
+
+/// `/plugins <address>` adds that repository through the same Add from GitHub
+/// command as the Plugins page (switched off, same checks); other words search.
+#[gpui_kit::test]
+fn plugins_shortcut_with_an_address_adds_it_and_other_words_search(cx: &mut TestAppContext) {
+    let (client, commands, _events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(640.), px(420.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    let address = "git@github.com:owner/housing.git";
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft(&format!("/plugins {address}"), window, cx);
+            shell.submit_composer(window, cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Plugins);
+    })
+    .unwrap();
+    let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+    assert!(sent.iter().any(|command| matches!(
+        command,
+        sovra_core::Command::Plugins(sovra_core::plugins::PluginCommand::AddFromGitHub { address: sent })
+            if sent == address
+    )));
+    assert!(!sent.iter().any(|command| matches!(
+        command,
+        sovra_core::Command::Plugins(sovra_core::plugins::PluginCommand::AllowCode { .. })
+    )));
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.select_tab(NavTab::Chat, cx);
+            shell.fill_composer_draft("/plugins planning", window, cx);
+            shell.submit_composer(window, cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Plugins);
+    })
+    .unwrap();
+    assert!(
+        !std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+            command,
+            sovra_core::Command::Plugins(sovra_core::plugins::PluginCommand::AddFromGitHub { .. })
+        ))
+    );
 }
