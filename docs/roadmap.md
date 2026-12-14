@@ -57,7 +57,10 @@ From [Models](models.md).
   connection type. The classic deployment address is refused because it has a
   query string, and Microsoft sign-in only requests Graph scopes. This belongs
   in `sovra-providers`, not a plugin: a plugin cannot act as the chat model,
-  hold keys, sign in, or reach a different host for each customer. Planned stages:
+  hold keys, sign in, or reach a different host for each customer. Connections
+  shows it as a greyed-out **Coming soon** card (`UPCOMING` in
+  `sovra-core/src/connection_catalogue.rs`); when it ships, that row moves to
+  `KINDS`. Planned stages:
   1. Test the v1 address with an **OpenAI compatible** connection (key in an
      `api-key` header, models added by deployment name) and the Claude address
      with an **Anthropic** connection. If they work, document the steps in
