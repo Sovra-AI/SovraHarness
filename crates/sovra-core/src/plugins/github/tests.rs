@@ -175,6 +175,9 @@ fn every_common_way_of_writing_a_repository_address_is_understood() {
         "http://www.github.com/Owner-1/my.skills.git",
         "Owner-1/my.skills",
         "https://github.com/Owner-1/my.skills?tab=readme-ov-file#install",
+        // The SSH address GitHub's Code button offers.
+        "git@github.com:Owner-1/my.skills.git",
+        "ssh://git@github.com/Owner-1/my.skills.git",
     ] {
         let parsed = GitHubRepository::parse(address).unwrap();
         assert_eq!(parsed.owner, "Owner-1", "{address}");

@@ -6,3 +6,5 @@
   **Choose folder…** option for a plugin you are making. It is read exactly as it
   would be from GitHub, and **Check for update** reads the folder again after you
   change it.
+- **Paste GitHub's SSH address too.** `git@github.com:owner/repository.git`, from
+  GitHub's **Code** button, now adds a plugin like the web address does.
