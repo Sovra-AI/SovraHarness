@@ -16,6 +16,18 @@ with notes here gets that release immediately ([release guide](docs/releasing.md
 
 ## [Unreleased]
 
+## [0.16.2] — 2026-12-14
+
+- **Simpler MCP setup.** Paste a server address, command or configuration to start, with other connection methods still available.
+- **See MCP servers in chat.** Use Skills or `/list-mcp [name]` to list saved servers, connection status and enabled tools without an AI connection.
+- **Private settings stay private.** Validation errors no longer repeat invalid setting values.
+- **Keep setup available to correct.** Invalid pasted server addresses stay in the form, mixed configurations are checked before adding anything, and import errors do not repeat credentials from an invalid address.
+- **Open MCP setup directly from chat.** `/connect-service` opens the add form even when servers are already saved; a supplied web address is filled in for review.
+- **Name MCP access controls for screen readers.** Server and tool switches identify what they control, and setup errors expose their visible explanation.
+- **Reach Skills in a small window.** Choosing a page closes the navigation drawer so it does not cover the new page and its controls.
+- **Keep controls visible at larger text sizes.** The Linux status bar gives connection and model text room to shorten so the notification controls stay inside a small window.
+- **Keep plugin connections ready to use.** Plugin setup buttons open their prefilled web form directly.
+
 ## [0.16.1] — 2026-12-14
 
 - **No more "click Open in Code" after Sovra has already opened it.** When chat
@@ -4741,7 +4753,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.16.1...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.16.2...HEAD
+[0.16.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.14.0...v0.15.0
