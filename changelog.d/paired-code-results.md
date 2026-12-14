@@ -1,1 +1,1 @@
-- **Open a result on your paired phone.** Code keeps supported files from a completed request with its conversation so you can open a static website or save a document from a compatible phone app.
+- **Open a result on your paired phone.** Code keeps supported files from a completed request with its conversation so you can open a static website or save a document from a compatible phone app. Follow-up edits keep linked styles and scripts with the page.

@@ -3184,8 +3184,12 @@ impl Actor {
         let previous = library.site_paths(session_id).await;
         if paths.iter().any(|path| {
             previous.contains(path)
-                || (previous.contains("index.html") && path.ends_with(".css"))
-                || (previous.contains("index.html") && path.ends_with(".js"))
+                || (previous.contains("index.html")
+                    && Path::new(path).extension().is_some_and(|ext| {
+                        ["css", "js", "mjs"]
+                            .iter()
+                            .any(|suffix| ext.eq_ignore_ascii_case(suffix))
+                    }))
         }) {
             paths.extend(previous);
         }

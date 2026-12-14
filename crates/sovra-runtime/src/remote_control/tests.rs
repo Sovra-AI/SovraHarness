@@ -758,6 +758,9 @@ async fn hello_says_where_the_computer_is_and_an_explicit_stop_holds_across_rest
 
 #[tokio::test]
 async fn a_paired_phone_reads_records_without_the_window() {
+    use sovra_core::artifacts::{
+        ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactKind, ArtifactSource,
+    };
     use sovra_core::remote_control::DataQuery;
     let fixture = Fixture::new();
     let (client, endpoints) = fixture.start();
@@ -915,9 +918,6 @@ async fn a_paired_phone_reads_records_without_the_window() {
         sequence += 1;
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    use sovra_core::artifacts::{
-        ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactKind, ArtifactSource,
-    };
     let html = "<button onclick='this.textContent=1'>Count</button>";
     client
         .send(Command::Artifacts(ArtifactCommand::Save(ArtifactDraft {

@@ -385,7 +385,7 @@ impl ArtifactRuntime {
                 })
                 .max_by_key(|item| item.updated_at)
         }) else {
-            return Default::default();
+            return std::collections::BTreeSet::new();
         };
         if site.language == "static-website" {
             return sovra_core::artifacts::WebsiteProject::parse(&site.content)
@@ -395,7 +395,7 @@ impl ArtifactRuntime {
         if site.kind == ArtifactKind::Webpage {
             return std::collections::BTreeSet::from(["index.html".to_string()]);
         }
-        Default::default()
+        std::collections::BTreeSet::new()
     }
 
     pub(crate) async fn save_code_result(&self, draft: ArtifactDraft) -> Result<(), String> {
