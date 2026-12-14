@@ -429,6 +429,33 @@ impl Shell {
         cx.notify();
     }
 
+    /// What typing `/plugins …` does after opening this page. An address goes into
+    /// the GitHub box and is added exactly as **Add from GitHub** would: switched off,
+    /// with the same checks. Other words fill the search, so `/plugins chart` finds one.
+    pub(crate) fn plugins_from_skill(
+        &mut self,
+        arguments: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let words = arguments.trim();
+        if words.is_empty() {
+            return;
+        }
+        if sovra_core::plugins::GitHubRepository::parse_install(words).is_ok() {
+            self.plugins.github.update(cx, |input, cx| {
+                input.set_value(words.to_owned(), window, cx)
+            });
+            self.add_from_github(cx);
+        } else {
+            self.plugins.search.update(cx, |input, cx| {
+                input.set_value(words.to_owned(), window, cx)
+            });
+            self.plugins.installed_page = 0;
+            cx.notify();
+        }
+    }
+
     fn add_from_github(&mut self, cx: &mut Context<Self>) {
         let address = self.plugins.github.read(cx).value().trim().to_owned();
         if address.is_empty() {

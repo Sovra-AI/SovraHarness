@@ -721,7 +721,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "plugins",
             "Add extra tools, charts and planning boards",
-            "Install ready-made skills and tools, or open a plugin's interactive chart or planning board. Review what it can do before turning it on. Workspaces keep their own saved data; turning off or removing a plugin stops its workspace and keeps that data.",
+            "Install ready-made skills and tools, or open a plugin's interactive chart or planning board. To add one from GitHub, type its address after the shortcut. Review what it can do before turning it on. Workspaces keep their own saved data; turning off or removing a plugin stops its workspace and keeps that data.",
             SkillAction::Plugins,
             &["workspaces"],
         ),

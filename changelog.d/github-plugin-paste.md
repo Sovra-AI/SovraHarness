@@ -5,3 +5,6 @@
   page. A plugin you add jumps to the top, ready to turn on.
 - **Adding a plugin is quicker when you already have several.** Sovra no
   longer re-reads every installed plugin to add one that has no dependencies.
+- **Add a plugin from chat.** Type `/plugins` followed by a GitHub address to add
+  that plugin, exactly as the Plugins page does: it is added switched off, ready
+  for you to review. Other words after `/plugins` search the Plugins page.
