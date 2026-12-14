@@ -16,6 +16,13 @@ with notes here gets that release immediately ([release guide](docs/releasing.md
 
 ## [Unreleased]
 
+## [0.18.6] — 2026-12-14
+
+- **The helper runtime uses a newer agent library.** Cards, alerts, confirmations, tables and progress still show in the app, and a turn that finishes its work in silence still says what happened and what you can do next.
+
+- **The download version is easy to see.** The front page shows the published
+  release in large type above the download buttons.
+
 ## [0.18.5] — 2026-12-14
 
 - **Binary files are inspected with a newer parser.** Reading program files for
@@ -4885,7 +4892,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.5...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.6...HEAD
+[0.18.6]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.5...v0.18.6
 [0.18.5]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.4...v0.18.5
 [0.18.4]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.3...v0.18.4
 [0.18.3]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.2...v0.18.3

@@ -1,1 +1,0 @@
-- **The helper runtime uses a newer agent library.** Cards, alerts, confirmations, tables and progress still show in the app, and a turn that finishes its work in silence still says what happened and what you can do next.
