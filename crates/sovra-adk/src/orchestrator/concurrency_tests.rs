@@ -113,9 +113,16 @@ async fn run(cancel: bool) {
     .unwrap();
     if cancel {
         assert!(result.is_err());
-        assert_eq!(
-            active.load(Ordering::SeqCst),
-            0,
+        // Delegated helpers run on their own tasks, so the drop is visible on a
+        // later poll rather than inside the abort itself.
+        let dropped = tokio::time::timeout(Duration::from_secs(1), async {
+            while active.load(Ordering::SeqCst) != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert!(
+            dropped.is_ok(),
             "cancelling the owner must drop child model futures"
         );
         assert!(

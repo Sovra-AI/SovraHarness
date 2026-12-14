@@ -1017,6 +1017,12 @@ impl AdkHarness {
                         return;
                     }
                 }
+                // ADK 3 reports a whitespace-only final turn as an error. A turn that
+                // already used tools still owes the person a short closing, so ask for
+                // that instead of stopping on the empty answer.
+                Err(err) if err.code == "model.empty_response" && closing.needs_wrap_up() => {
+                    break;
+                }
                 Err(err) => {
                     let message = self.safe_error(&err);
                     tracing::warn!(%session_id, %message, "ADK stream error");

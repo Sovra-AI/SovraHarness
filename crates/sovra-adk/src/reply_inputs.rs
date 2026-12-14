@@ -127,7 +127,7 @@ mod tests {
             model: "input-fixture".into(),
             contents: vec![Content::new("user").with_text("Fixture question")],
             config: None,
-            tools: std::collections::HashMap::default(),
+            tools: adk_core::ToolDeclarations::new(),
             previous_response_id: None,
         }
     }

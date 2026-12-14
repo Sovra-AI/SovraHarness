@@ -1,59 +1,358 @@
 //! ADK-UI's AG-UI surface profile translated into native domain components.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use adk_core::{Part, Tool, ToolContext};
-use adk_ui::{ACTIVE_SURFACE_STATE_KEY, UiToolset, schema::Component};
 use serde_json::Value;
 use sovra_core::{AgUiWidget, UiComponent};
 
+const ACTIVE_SURFACE_STATE_KEY: &str = "adk_ui.active_surface";
+
 pub(crate) const INSTRUCTION: &str = "Native UI tools are optional. Answer normal conversational questions directly in Markdown, including ordinary lists and tables. Use a native UI tool when they ask for a card, AG-UI, or an interactive interface, or when a concrete choice or confirmation benefits from buttons. Do not turn greetings, explanations or simple answers into cards, menus or task workflows. Never invent progress, actions or tool results. When a connected service already showed a native card, do not wrap it again. If run_terminal_command is available, never ask in chat whether you may run a command or change files, and never paste a command in chat for the person to copy or run themselves: call that tool so they see Allow once, Always allow, and Don't allow on a card. Permission is that card, not a chat question. When they click a button, their next message is the button's visible label — treat that as their choice and continue. When they ask where something is, or which places are nearby — for example which shopping malls are in the area — call render_places with each place's name, area, short description (include hours when you know them) and coordinates when you know them. Different places need different coordinates. A place you cannot locate still needs its name, area and description. Call render_image for a picture and always give its accessible name; pass only an inline data URL, base64 bytes, or a local file, never a web address. Call render_chart when comparing two or more numbers: give a title and each label with its number, using bar or line. Ordinary greetings and explanations stay Markdown. Use only tools actually available in this session.";
 
-// Advertise only tools whose entire output can be rendered by this native client,
-// plus Sovra's own computer-pool card, which travels with them.
+// The helper runtime is on ADK 3. That release replaced these card tools with a
+// different drawing stack, so Sovra keeps the five tools the native window
+// already knows how to show.
 pub(crate) fn tools() -> Vec<Arc<dyn Tool>> {
-    UiToolset::all_tools()
-        .into_iter()
-        .filter(|tool| {
-            matches!(
-                tool.name(),
-                "render_card"
-                    | "render_alert"
-                    | "render_confirm"
-                    | "render_table"
-                    | "render_progress"
-            )
-        })
-        .map(|tool| Arc::new(NativeTool(tool)) as Arc<dyn Tool>)
-        .chain(crate::native_components::tools())
-        .chain(std::iter::once(crate::pool_cards::tool()))
-        .chain(std::iter::once(crate::code_offer::tool()))
-        .collect()
+    [
+        Arc::new(RenderCard) as Arc<dyn Tool>,
+        Arc::new(RenderAlert),
+        Arc::new(RenderConfirm),
+        Arc::new(RenderTable),
+        Arc::new(RenderProgress),
+    ]
+    .into_iter()
+    .chain(crate::native_components::tools())
+    .chain(std::iter::once(crate::pool_cards::tool()))
+    .chain(std::iter::once(crate::code_offer::tool()))
+    .collect()
 }
 
-struct NativeTool(Arc<dyn Tool>);
+fn shown(ctx: &Arc<dyn ToolContext>, surface_id: &str, components: Vec<Component>) -> Value {
+    let mut actions = ctx.actions();
+    actions.state_delta.insert(
+        ACTIVE_SURFACE_STATE_KEY.to_string(),
+        serde_json::json!({ "id": surface_id, "version": 1 }),
+    );
+    ctx.set_actions(actions);
+    serde_json::json!({
+        "protocol": "ag_ui",
+        "surface_id": surface_id,
+        "events": [{
+            "type": "CUSTOM",
+            "name": "adk.ui.surface",
+            "value": {
+                "surface": {
+                    "surfaceId": surface_id,
+                    "dataModel": { "adk_ui_response": { "components": components } }
+                }
+            }
+        }]
+    })
+}
+
+fn bad_args(error: impl std::fmt::Display) -> adk_core::AdkError {
+    adk_core::AdkError::tool(format!("Invalid parameters: {error}"))
+}
+
+struct RenderCard;
 
 #[async_trait::async_trait]
-impl Tool for NativeTool {
+impl Tool for RenderCard {
     fn name(&self) -> &str {
-        self.0.name()
+        "render_card"
     }
     fn description(&self) -> &str {
-        self.0.description()
+        "Render an information card with a title, text and optional action buttons."
     }
     fn parameters_schema(&self) -> Option<Value> {
-        self.0.parameters_schema()
+        Some(serde_json::json!({
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "description": {"type": "string"},
+                "content": {"type": "string"},
+                "actions": {"type": "array", "items": {"type": "object"}}
+            },
+            "required": ["title", "content"]
+        }))
     }
-    async fn execute(&self, ctx: Arc<dyn ToolContext>, mut args: Value) -> adk_core::Result<Value> {
-        // Transport is a host decision, not something the model should guess.
-        if let Some(args) = args.as_object_mut() {
-            args.insert("protocol".into(), Value::String("ag_ui".into()));
-            args.insert(
-                "ag_ui_thread_id".into(),
-                Value::String(ctx.session_id().into()),
-            );
+    async fn execute(&self, ctx: Arc<dyn ToolContext>, args: Value) -> adk_core::Result<Value> {
+        #[derive(serde::Deserialize)]
+        struct Params {
+            title: String,
+            #[serde(default)]
+            description: Option<String>,
+            content: String,
+            #[serde(default)]
+            actions: Vec<CardAction>,
         }
-        self.0.execute(ctx, args).await
+        #[derive(serde::Deserialize)]
+        struct CardAction {
+            label: String,
+            action_id: String,
+        }
+        let params: Params = serde_json::from_value(args).map_err(bad_args)?;
+        let footer = if params.actions.is_empty() {
+            None
+        } else {
+            Some(
+                params
+                    .actions
+                    .into_iter()
+                    .map(|action| {
+                        Component::Button(Button {
+                            label: action.label,
+                            action_id: action.action_id,
+                            disabled: false,
+                        })
+                    })
+                    .collect(),
+            )
+        };
+        Ok(shown(
+            &ctx,
+            "card",
+            vec![Component::Card(Card {
+                title: Some(params.title),
+                description: params.description,
+                content: vec![Component::Text(Text {
+                    content: params.content,
+                    variant: TextVariant::Body,
+                })],
+                footer,
+            })],
+        ))
+    }
+}
+
+struct RenderAlert;
+
+#[async_trait::async_trait]
+impl Tool for RenderAlert {
+    fn name(&self) -> &str {
+        "render_alert"
+    }
+    fn description(&self) -> &str {
+        "Render an alert with a title and an optional message."
+    }
+    fn parameters_schema(&self) -> Option<Value> {
+        Some(serde_json::json!({
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "description": {"type": "string"},
+                "variant": {"type": "string"}
+            },
+            "required": ["title"]
+        }))
+    }
+    async fn execute(&self, ctx: Arc<dyn ToolContext>, args: Value) -> adk_core::Result<Value> {
+        #[derive(serde::Deserialize)]
+        struct Params {
+            title: String,
+            #[serde(default)]
+            description: Option<String>,
+        }
+        let params: Params = serde_json::from_value(args).map_err(bad_args)?;
+        Ok(shown(
+            &ctx,
+            "alert",
+            vec![Component::Alert(Alert {
+                title: params.title,
+                description: params.description,
+            })],
+        ))
+    }
+}
+
+struct RenderConfirm;
+
+#[async_trait::async_trait]
+impl Tool for RenderConfirm {
+    fn name(&self) -> &str {
+        "render_confirm"
+    }
+    fn description(&self) -> &str {
+        "Render a confirmation card with confirm and cancel buttons."
+    }
+    fn parameters_schema(&self) -> Option<Value> {
+        Some(serde_json::json!({
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "message": {"type": "string"},
+                "confirm_action": {"type": "string"},
+                "cancel_action": {"type": "string"},
+                "confirm_label": {"type": "string"},
+                "cancel_label": {"type": "string"},
+                "destructive": {"type": "boolean"}
+            },
+            "required": ["title", "message", "confirm_action"]
+        }))
+    }
+    async fn execute(&self, ctx: Arc<dyn ToolContext>, args: Value) -> adk_core::Result<Value> {
+        #[derive(serde::Deserialize)]
+        struct Params {
+            title: String,
+            message: String,
+            confirm_action: String,
+            #[serde(default)]
+            cancel_action: Option<String>,
+            #[serde(default = "confirm_label")]
+            confirm_label: String,
+            #[serde(default = "cancel_label")]
+            cancel_label: String,
+        }
+        fn confirm_label() -> String {
+            "Confirm".into()
+        }
+        fn cancel_label() -> String {
+            "Cancel".into()
+        }
+        let params: Params = serde_json::from_value(args).map_err(bad_args)?;
+        Ok(shown(
+            &ctx,
+            "confirm",
+            vec![Component::Card(Card {
+                title: Some(params.title),
+                description: None,
+                content: vec![Component::Text(Text {
+                    content: params.message,
+                    variant: TextVariant::Body,
+                })],
+                footer: Some(vec![
+                    Component::Button(Button {
+                        label: params.cancel_label,
+                        action_id: params.cancel_action.unwrap_or_else(|| "cancel".into()),
+                        disabled: false,
+                    }),
+                    Component::Button(Button {
+                        label: params.confirm_label,
+                        action_id: params.confirm_action,
+                        disabled: false,
+                    }),
+                ]),
+            })],
+        ))
+    }
+}
+
+struct RenderTable;
+
+#[async_trait::async_trait]
+impl Tool for RenderTable {
+    fn name(&self) -> &str {
+        "render_table"
+    }
+    fn description(&self) -> &str {
+        "Render a table from column headings and rows."
+    }
+    fn parameters_schema(&self) -> Option<Value> {
+        Some(serde_json::json!({
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "columns": {"type": "array"},
+                "data": {"type": "array"}
+            },
+            "required": ["columns"]
+        }))
+    }
+    async fn execute(&self, ctx: Arc<dyn ToolContext>, args: Value) -> adk_core::Result<Value> {
+        #[derive(serde::Deserialize)]
+        struct Params {
+            #[serde(default)]
+            title: Option<String>,
+            columns: Vec<Column>,
+            #[serde(default)]
+            data: Vec<HashMap<String, Value>>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Column {
+            header: String,
+            accessor_key: String,
+        }
+        let params: Params = serde_json::from_value(args).map_err(bad_args)?;
+        let table = Component::Table(Table {
+            columns: params
+                .columns
+                .into_iter()
+                .map(|column| TableColumn {
+                    header: column.header,
+                    accessor_key: column.accessor_key,
+                })
+                .collect(),
+            data: params.data,
+        });
+        let components = match params.title {
+            Some(title) => vec![Component::Card(Card {
+                title: Some(title),
+                description: None,
+                content: vec![table],
+                footer: None,
+            })],
+            None => vec![table],
+        };
+        Ok(shown(&ctx, "table", components))
+    }
+}
+
+struct RenderProgress;
+
+#[async_trait::async_trait]
+impl Tool for RenderProgress {
+    fn name(&self) -> &str {
+        "render_progress"
+    }
+    fn description(&self) -> &str {
+        "Render a progress indicator from 0 to 100."
+    }
+    fn parameters_schema(&self) -> Option<Value> {
+        Some(serde_json::json!({
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "value": {"type": "integer"},
+                "description": {"type": "string"}
+            },
+            "required": ["title", "value"]
+        }))
+    }
+    async fn execute(&self, ctx: Arc<dyn ToolContext>, args: Value) -> adk_core::Result<Value> {
+        #[derive(serde::Deserialize)]
+        struct Params {
+            title: String,
+            value: u8,
+            #[serde(default)]
+            description: Option<String>,
+        }
+        let params: Params = serde_json::from_value(args).map_err(bad_args)?;
+        let mut content = vec![Component::Text(Text {
+            content: params.title,
+            variant: TextVariant::H3,
+        })];
+        if let Some(description) = params.description {
+            content.push(Component::Text(Text {
+                content: description,
+                variant: TextVariant::Caption,
+            }));
+        }
+        content.push(Component::Progress(Progress {
+            value: params.value,
+            label: Some(format!("{}%", params.value)),
+        }));
+        Ok(shown(
+            &ctx,
+            "progress",
+            vec![Component::Card(Card {
+                title: None,
+                description: None,
+                content,
+                footer: None,
+            })],
+        ))
     }
 }
 
@@ -93,8 +392,12 @@ fn decode_surface(value: &Value, revision: Option<&Value>) -> Option<AgUiWidget>
         }
         let surface = event.pointer("/value/surface")?;
         let surface_id = surface.get("surfaceId")?.as_str()?.to_owned();
-        let response: adk_ui::schema::UiResponse =
-            serde_json::from_value(surface.pointer("/dataModel/adk_ui_response")?.clone()).ok()?;
+        let components: Vec<Component> = serde_json::from_value(
+            surface
+                .pointer("/dataModel/adk_ui_response/components")?
+                .clone(),
+        )
+        .ok()?;
         let version = revision
             .filter(|r| r.get("id").and_then(Value::as_str) == Some(&surface_id))
             .and_then(|r| r.get("version"))
@@ -103,10 +406,145 @@ fn decode_surface(value: &Value, revision: Option<&Value>) -> Option<AgUiWidget>
         return Some(AgUiWidget::Components {
             surface_id,
             version,
-            components: response.components.into_iter().map(convert).collect(),
+            components: components.into_iter().map(convert).collect(),
         });
     }
     None
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Component {
+    Text(Text),
+    Button(Button),
+    Stack(Stack),
+    Card(Card),
+    Container(Container),
+    Divider,
+    Table(Table),
+    List(List),
+    KeyValue(KeyValue),
+    CodeBlock(CodeBlock),
+    Badge(Badge),
+    Alert(Alert),
+    Progress(Progress),
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct Text {
+    content: String,
+    #[serde(default)]
+    variant: TextVariant,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+enum TextVariant {
+    H1,
+    H2,
+    H3,
+    H4,
+    #[default]
+    Body,
+    Caption,
+    Code,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct Button {
+    label: String,
+    action_id: String,
+    #[serde(default)]
+    disabled: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct Stack {
+    direction: StackDirection,
+    children: Vec<Component>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StackDirection {
+    Horizontal,
+    Vertical,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct Card {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    content: Vec<Component>,
+    #[serde(default)]
+    footer: Option<Vec<Component>>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct Container {
+    #[serde(default)]
+    children: Vec<Component>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct Table {
+    columns: Vec<TableColumn>,
+    #[serde(default)]
+    data: Vec<HashMap<String, Value>>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct TableColumn {
+    header: String,
+    accessor_key: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct List {
+    items: Vec<String>,
+    #[serde(default)]
+    ordered: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct KeyValue {
+    #[serde(default)]
+    pairs: Vec<KeyValuePair>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct KeyValuePair {
+    key: String,
+    value: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct CodeBlock {
+    code: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct Badge {
+    label: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct Alert {
+    title: String,
+    #[serde(default)]
+    description: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct Progress {
+    value: u8,
+    #[serde(default)]
+    label: Option<String>,
 }
 
 fn convert(component: Component) -> UiComponent {
@@ -115,10 +553,7 @@ fn convert(component: Component) -> UiComponent {
             text: text.content,
             heading: matches!(
                 text.variant,
-                adk_ui::schema::TextVariant::H1
-                    | adk_ui::schema::TextVariant::H2
-                    | adk_ui::schema::TextVariant::H3
-                    | adk_ui::schema::TextVariant::H4
+                TextVariant::H1 | TextVariant::H2 | TextVariant::H3 | TextVariant::H4
             ),
         },
         Component::Card(card) => UiComponent::Card {
@@ -134,8 +569,8 @@ fn convert(component: Component) -> UiComponent {
         Component::Stack(stack) => {
             let children = stack.children.into_iter().map(convert).collect();
             match stack.direction {
-                adk_ui::schema::StackDirection::Horizontal => UiComponent::Row(children),
-                adk_ui::schema::StackDirection::Vertical => UiComponent::Column(children),
+                StackDirection::Horizontal => UiComponent::Row(children),
+                StackDirection::Vertical => UiComponent::Column(children),
             }
         }
         Component::Container(container) => {
@@ -196,7 +631,7 @@ fn convert(component: Component) -> UiComponent {
             action_id: button.action_id,
             disabled: button.disabled,
         },
-        Component::Divider(_) => UiComponent::Divider,
+        Component::Divider => UiComponent::Divider,
         // These components cannot be emitted by the advertised tools. Be explicit
         // if a future tool adds them instead of silently dropping user content.
         other => UiComponent::Alert {
@@ -215,22 +650,27 @@ fn convert(component: Component) -> UiComponent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use adk_ui::interop::{UiSurface, surface_to_event_stream};
     use serde_json::json;
 
     #[test]
     fn decodes_actual_agui_stream_without_duplicate_compatibility_surface() {
-        let surface = UiSurface::new("summary", "default", vec![]).with_data_model(Some(json!({
-            "adk_ui_response": {"components": [
-                {"type":"card", "title":"Report", "content":[
-                    {"type":"text", "content":"Complete"},
-                    {"type":"button", "label":"Continue", "action_id":"next"}
-                ]},
-                {"type":"table", "columns":[{"header":"Name", "accessor_key":"name"}], "data":[{"name":"Sovra"}]}
-            ]}
-        })));
-        let payload =
-            json!({"protocol":"ag_ui", "events":surface_to_event_stream(&surface,"thread","run")});
+        let payload = json!({
+            "protocol": "ag_ui",
+            "events": [{
+                "type": "CUSTOM",
+                "name": "adk.ui.surface",
+                "value": { "surface": {
+                    "surfaceId": "summary",
+                    "dataModel": { "adk_ui_response": {"components": [
+                        {"type":"card", "title":"Report", "content":[
+                            {"type":"text", "content":"Complete"},
+                            {"type":"button", "label":"Continue", "action_id":"next"}
+                        ]},
+                        {"type":"table", "columns":[{"header":"Name", "accessor_key":"name"}], "data":[{"name":"Sovra"}]}
+                    ]}}
+                }}
+            }]
+        });
         let widget = decode_surface(&payload, Some(&json!({"id":"summary","version":2})))
             .expect("valid upstream surface");
         let AgUiWidget::Components {
