@@ -1458,6 +1458,7 @@ impl WorkspaceState {
             | Event::Explored { .. }
             | Event::FileIndex(_)
             | Event::Pong
+            | Event::Chrome(_)
             | Event::Stopped
             // The window decides whether to show an alert; nothing to keep.
             | Event::Notifications(crate::notifications::NotificationEvent::Alert(_))

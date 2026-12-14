@@ -9,6 +9,7 @@ mod ai_tiers;
 mod artifacts;
 mod auth;
 mod chat_history;
+mod chrome;
 mod code;
 mod server;
 pub use code::{CodeConfig, run_code_headless};
@@ -608,6 +609,7 @@ async fn serve(
     let training =
         training::TrainingRuntime::start(training, events.clone(), groups.training(), &handle);
     let terminal = terminal::TerminalRuntime::start(terminal, events.clone(), &handle).await;
+    let chrome_bridge = chrome::start(&handle);
     let mut file_index = file_index::IndexRuntime::start(
         index.clone(),
         events.clone(),
@@ -1256,6 +1258,19 @@ async fn serve(
                     return;
                 }
             }
+            Command::Chrome(sovra_core::chrome_helper::ChromeCommand::Prepare) => {
+                let events = events.clone();
+                handle.spawn(async move {
+                    let status = tokio::task::spawn_blocking(chrome::prepare_for_user)
+                        .await
+                        .unwrap_or_else(|_| {
+                            sovra_core::chrome_helper::ChromeStatus::from_step(
+                                sovra_core::chrome_helper::next_setup_step(false, false, false),
+                            )
+                        });
+                    let _ = events.send(Event::Chrome(status)).await;
+                });
+            }
             Command::RunPrompt {
                 session_id,
                 prompt,
@@ -1378,6 +1393,7 @@ async fn serve(
                     let terminal_access = terminal.access();
                     let schedule_tools = schedules.tools_for(&session_id);
                     let observer = inputs.clone();
+                    let chrome_bridge = Arc::clone(&chrome_bridge);
                     Box::new(move |base: AdkHarness| {
                         let base = base.with_artifact_saver(saver).unwrap_or(base);
                         let base = base.with_google(google_tools.as_ref()).unwrap_or(base);
@@ -1390,6 +1406,7 @@ async fn serve(
                             Some(access) => base.with_terminal(access).unwrap_or(base),
                             None => base,
                         };
+                        let base = base.with_chrome(chrome_bridge).unwrap_or(base);
                         let base = base.with_schedules(Some(&schedule_tools)).unwrap_or(base);
                         base.with_reply_input_observer(observer).unwrap_or(base)
                     })

@@ -11,6 +11,7 @@ pub mod artifacts;
 pub mod auth;
 mod capabilities;
 pub mod chat_history;
+pub mod chrome_helper;
 mod citations;
 pub mod code;
 pub mod coding;

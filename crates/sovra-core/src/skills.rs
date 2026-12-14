@@ -65,6 +65,8 @@ pub enum SkillAction {
     ListMcpServers,
     RaspberryPi,
     LocalSupabase,
+    /// Sets up Google Chrome and, when words follow, starts that web task.
+    BrowseWeb,
     Settings,
     AdvancedSignIn,
     RemoteControl,

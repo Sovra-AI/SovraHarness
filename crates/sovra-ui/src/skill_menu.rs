@@ -249,6 +249,7 @@ impl Shell {
                 | SkillAction::CodeAgent
                 | SkillAction::CodeFork
                 | SkillAction::CodeSave
+                | SkillAction::BrowseWeb
         ) {
             self.fill_composer_draft(arguments, window, cx);
         }
@@ -409,6 +410,25 @@ impl Shell {
                 }
             }
             SkillAction::RaspberryPi => self.show_board("raspberry-pi", window, cx),
+            SkillAction::BrowseWeb => {
+                let _ = cx
+                    .global::<crate::RuntimeClient>()
+                    .0
+                    .send(sovra_core::Command::Chrome(
+                        sovra_core::chrome_helper::ChromeCommand::Prepare,
+                    ));
+                let request = arguments.trim();
+                if request.is_empty() {
+                    self.skill_menu.notice = Some(
+                        "Setting up Chrome. Sovra will open the one page that still needs you."
+                            .to_owned(),
+                    );
+                    cx.notify();
+                } else {
+                    self.select_tab(NavTab::Chat, cx);
+                    self.send_prompt_text(request, window, cx);
+                }
+            }
             SkillAction::RemoteControl => {
                 if !crate::remote_control_view::is_remote_input(cx) {
                     self.open_remote_control(cx);
