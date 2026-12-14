@@ -344,8 +344,10 @@ A home or office server has to use HTTPS. It describes
 separate permission to save and confirmation before replacement. Treat those
 as capability-specific rules, not a universal guarantee against accidental
 sharing. Native voice is another distinct trust boundary: its documented
-speech executable receives read-aloud text as a process argument, visible to
-software with process-list access. Its local processing helps avoid sending
+speech executable receives one-shot read-aloud text as a process argument,
+visible to software with process-list access. A resident speaker, when the
+installed library can stay loaded, receives that text on its input instead.
+Its local processing helps avoid sending
 raw audio to a speech provider, while subsequently sent transcripts still go
 to the selected chat model. These points are documented behavior, not live
 verification in this review. Sources: [online storage](online-storage.md),

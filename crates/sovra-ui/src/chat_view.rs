@@ -25,6 +25,7 @@ use gpui_kit::{
     TestSupportExt as _, WeakEntity, Window, div, list, px, relative,
 };
 use sovra_core::models::ChromeKey;
+use sovra_core::voice::VoiceState;
 use sovra_core::{AgUiWidget, ChatMessage, MessageRole, ResponseModel, WorkspaceState};
 
 use crate::agui_widgets::render_agui_widget;
@@ -862,8 +863,17 @@ fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl Into
                     .and_then(|answer| answer.segments.get(segment))
                     .is_some_and(|part| part.soft);
                 (
-                    render_assistant_segment(state, msg, message, segment, streaming, chat, cx)
-                        .into_any_element(),
+                    render_assistant_segment(
+                        state,
+                        &shell.voice.state,
+                        msg,
+                        message,
+                        segment,
+                        streaming,
+                        chat,
+                        cx,
+                    )
+                    .into_any_element(),
                     // A paragraph continued between sentences gets no gap.
                     match (segment, soft) {
                         (0, _) => message_gap,
@@ -941,6 +951,7 @@ fn render_user_message(
         .w_full()
         .justify_end()
         .items_start()
+        .flex_wrap()
         .gap(chat.row_gap)
         .children(
             shell
@@ -949,6 +960,17 @@ fn render_user_message(
                 .control(&msg.id, !msg.text.trim().is_empty(), index, cx),
         )
         .child(crate::voice_view::read_button(&msg.id, index, cx))
+        .children(crate::voice_view::message_transport(
+            &shell.voice.state,
+            &msg.id,
+            index,
+            (
+                "voice-pause-message",
+                "voice-resume-message",
+                "voice-stop-message",
+            ),
+            cx,
+        ))
         .child(
             design::button(("copy-user-message", index), "", cx)
                 .ghost()
@@ -1264,8 +1286,13 @@ fn render_thinking(
     block
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "pause and stop sit on the same reply row as the existing actions"
+)]
 fn render_assistant_segment(
     state: &WorkspaceState,
+    voice: &VoiceState,
     msg: &ChatMessage,
     index: usize,
     segment: usize,
@@ -1487,6 +1514,17 @@ fn render_assistant_segment(
                 h_flex()
                     .id(("message-actions", index))
                     .child(crate::voice_view::read_button(&msg.id, index, cx))
+                    .children(crate::voice_view::message_transport(
+                        voice,
+                        &msg.id,
+                        index,
+                        (
+                            "voice-pause-message",
+                            "voice-resume-message",
+                            "voice-stop-message",
+                        ),
+                        cx,
+                    ))
                     .w_full()
                     .flex_wrap()
                     .items_center()

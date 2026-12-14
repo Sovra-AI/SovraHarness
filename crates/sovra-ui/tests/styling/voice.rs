@@ -6,7 +6,7 @@ use sovra_core::{
     ChatMessage, ChatThread, Command, Event, NavTab, Timestamp,
     ai_tiers::ThinkingLevel,
     code::{CodeEntry, CodeEvent, CodeSessionSummary, CodeTranscript, PermissionMode},
-    voice::{VoiceCommand, VoiceEvent, VoiceState},
+    voice::{VoiceActivity, VoiceCommand, VoiceEvent, VoiceState},
 };
 use sovra_runtime::Client;
 use sovra_ui::{Shell, design};
@@ -17,10 +17,10 @@ fn settle(cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
-fn reveal_message_play(window: &mut Window, cx: &mut App) {
+fn reveal_chat_control(window: &mut Window, id: (&'static str, usize), cx: &mut App) {
     for _ in 0..120 {
         window.render_frame(cx);
-        let play = window.find(("voice-read-message", 0usize));
+        let play = window.find(id);
         let pane = window.find("chat-scroll-area").bounds();
         let bounds = play.bounds();
         if play.visible() && bounds.top() >= pane.top() && bounds.bottom() <= pane.bottom() {
@@ -32,7 +32,57 @@ fn reveal_message_play(window: &mut Window, cx: &mut App) {
             cx,
         );
     }
-    panic!("could not bring message play into view");
+    panic!("could not bring {id:?} into view");
+}
+
+fn playback_copy_removed(window: &Window) -> bool {
+    const REMOVED: [&str; 3] = [
+        "Preparing audio…",
+        "Preparing the next part to read…",
+        "Reading aloud…",
+    ];
+    window.elements().iter().any(|element| {
+        REMOVED.iter().any(|text| {
+            element.label().is_some_and(|value| value.contains(text))
+                || element.value().is_some_and(|value| value.contains(text))
+                || element
+                    .description()
+                    .is_some_and(|value| value.contains(text))
+        })
+    })
+}
+
+fn same_icon_size(
+    play: gpui_kit::Bounds<gpui_kit::Pixels>,
+    copy: gpui_kit::Bounds<gpui_kit::Pixels>,
+) -> bool {
+    f32::from(play.size.width - copy.size.width).abs() < 1.
+        && f32::from(play.size.height - copy.size.height).abs() < 1.
+}
+
+fn reveal_code_control(window: &mut Window, id: (&'static str, usize), cx: &mut App) {
+    for _ in 0..80 {
+        window.render_frame(cx);
+        let play = window.find(id);
+        let pane = window.find("code-workspace-scroll").bounds();
+        let bounds = play.bounds();
+        if play.visible() && bounds.top() >= pane.top() && bounds.bottom() <= pane.bottom() {
+            return;
+        }
+        window.scroll(
+            "code-workspace-scroll",
+            ScrollDelta::Pixels(point(px(0.), pane.center().y - bounds.center().y)),
+            cx,
+        );
+    }
+    panic!("could not bring {id:?} into view");
+}
+
+fn inside_window(bounds: gpui_kit::Bounds<gpui_kit::Pixels>, width: f32, height: f32) -> bool {
+    bounds.left() >= px(0.)
+        && bounds.top() >= px(0.)
+        && bounds.right() <= px(width)
+        && bounds.bottom() <= px(height)
 }
 
 #[gpui_kit::test]
@@ -82,7 +132,7 @@ fn every_message_has_a_visible_play_icon_that_reads_its_own_words(cx: &mut TestA
                 cx.update_window(window.into(), |_, window, cx| {
                     shell.update(cx, |shell, cx| shell.select_thread("voice-icons", cx));
                     window.render_frame(cx);
-                    reveal_message_play(window, cx);
+                    reveal_chat_control(window, ("voice-read-message", 0), cx);
                     let play = window.find(("voice-read-message", 0usize));
                     assert!(play.visible(), "play must be visible without hovering");
                     assert_eq!(play.label(), Some("Read this message aloud"));
@@ -103,6 +153,9 @@ fn every_message_has_a_visible_play_icon_that_reads_its_own_words(cx: &mut TestA
                         );
                     }
                     window.click(("voice-read-message", 0usize), cx);
+                    window.render_frame(cx);
+                    assert!(window.try_find("voice-panel").is_none());
+                    assert!(!playback_copy_removed(window));
                 })
                 .unwrap();
                 let observed: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
@@ -116,8 +169,121 @@ fn every_message_has_a_visible_play_icon_that_reads_its_own_words(cx: &mut TestA
                     }),
                     "expected playback command, observed {observed:?}"
                 );
-                cx.update_window(window.into(), |_, window, _| window.remove_window())
+                let copy_id = if message.id == "answer" {
+                    ("copy-message", 0usize)
+                } else {
+                    ("copy-user-message", 0usize)
+                };
+                events
+                    .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+                        supported: true,
+                        installed: true,
+                        enabled: true,
+                        activity: VoiceActivity::PreparingSpeech,
+                        message_id: Some(message.id.clone()),
+                        ..VoiceState::default()
+                    })))
                     .unwrap();
+                settle(cx);
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.render_frame(cx);
+                    reveal_chat_control(window, ("voice-read-message", 0), cx);
+                    assert!(window.try_find("voice-panel").is_none());
+                    assert!(!playback_copy_removed(window));
+                    assert_eq!(
+                        window.find(("voice-pause-message", 0usize)).label(),
+                        Some("Pause reading")
+                    );
+                    assert_eq!(
+                        window.find(("voice-stop-message", 0usize)).label(),
+                        Some("Stop reading")
+                    );
+                })
+                .unwrap();
+                events
+                    .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+                        supported: true,
+                        installed: true,
+                        enabled: true,
+                        activity: VoiceActivity::Speaking,
+                        message_id: Some(message.id.clone()),
+                        ..VoiceState::default()
+                    })))
+                    .unwrap();
+                settle(cx);
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.render_frame(cx);
+                    reveal_chat_control(window, ("voice-read-message", 0), cx);
+                    assert!(!playback_copy_removed(window));
+                    let pause = window.find(("voice-pause-message", 0usize));
+                    let stop = window.find(("voice-stop-message", 0usize));
+                    assert_eq!(pause.label(), Some("Pause reading"));
+                    assert_eq!(stop.label(), Some("Stop reading"));
+                    let copy = window.find(copy_id);
+                    assert!(
+                        same_icon_size(pause.bounds(), copy.bounds()),
+                        "pause {:?} copy {:?}",
+                        pause.bounds(),
+                        copy.bounds()
+                    );
+                    assert!(
+                        same_icon_size(stop.bounds(), copy.bounds()),
+                        "stop {:?} copy {:?}",
+                        stop.bounds(),
+                        copy.bounds()
+                    );
+                    reveal_chat_control(window, ("voice-pause-message", 0), cx);
+                    assert!(inside_window(
+                        window.find(("voice-pause-message", 0usize)).bounds(),
+                        width,
+                        height
+                    ));
+                    reveal_chat_control(window, ("voice-stop-message", 0), cx);
+                    assert!(inside_window(
+                        window.find(("voice-stop-message", 0usize)).bounds(),
+                        width,
+                        height
+                    ));
+                    window.click(("voice-pause-message", 0usize), cx);
+                    window.click(("voice-stop-message", 0usize), cx);
+                })
+                .unwrap();
+                let transport: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+                assert!(transport.contains(&Command::Voice(VoiceCommand::Pause)));
+                assert!(transport.contains(&Command::Voice(VoiceCommand::Stop)));
+                events
+                    .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+                        supported: true,
+                        installed: true,
+                        enabled: true,
+                        activity: VoiceActivity::Paused,
+                        message_id: Some(message.id.clone()),
+                        ..VoiceState::default()
+                    })))
+                    .unwrap();
+                settle(cx);
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.render_frame(cx);
+                    reveal_chat_control(window, ("voice-read-message", 0), cx);
+                    let resume = window.find(("voice-resume-message", 0usize));
+                    let stop = window.find(("voice-stop-message", 0usize));
+                    assert_eq!(resume.label(), Some("Resume reading"));
+                    assert_eq!(stop.label(), Some("Stop reading"));
+                    assert!(window.try_find(("voice-pause-message", 0usize)).is_none());
+                    reveal_chat_control(window, ("voice-resume-message", 0), cx);
+                    assert!(inside_window(
+                        window.find(("voice-resume-message", 0usize)).bounds(),
+                        width,
+                        height
+                    ));
+                    window.click(("voice-resume-message", 0usize), cx);
+                    window.remove_window();
+                })
+                .unwrap();
+                assert!(
+                    std::iter::from_fn(|| commands.try_recv().ok())
+                        .any(|command| command == Command::Voice(VoiceCommand::Resume))
+                );
             }
         }
     }
@@ -125,75 +291,183 @@ fn every_message_has_a_visible_play_icon_that_reads_its_own_words(cx: &mut TestA
 
 #[gpui_kit::test]
 fn code_reply_play_survives_shell_refresh_and_reads_the_reply(cx: &mut TestAppContext) {
-    let (client, commands, events) = Client::loopback();
-    cx.update(|cx| sovra_ui::init(client, cx));
-    let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
-        let shell = cx.new(|cx| {
-            let mut shell = Shell::new(0, window, cx);
-            shell.select_tab(NavTab::Code, cx);
-            shell
-        });
-        Root::new(shell, window, cx)
-    });
-    let session_id = "voice-code";
-    let session = CodeSessionSummary {
-        id: session_id.into(),
-        title: "Voice example".into(),
-        folder: "/projects/voice-example".into(),
-        mode: PermissionMode::Manual,
-        model: None,
-        draft: String::new(),
-        archived: false,
-        device: None,
-        language: None,
-        worktree_root: None,
-        thinking: ThinkingLevel::default(),
-        engine: None,
-        agent: None,
-    };
-    for event in [
-        CodeEvent::Loaded {
-            sessions: vec![session.clone()],
-            sandboxed: false,
-        },
-        CodeEvent::Opened(session),
-        CodeEvent::ConversationRestored {
-            session_id: session_id.into(),
-            transcript: CodeTranscript {
-                entries: vec![CodeEntry::Reply {
-                    text: "The answer is ready.".into(),
-                    thinking: String::new(),
-                }],
-                ..CodeTranscript::default()
-            },
-        },
-    ] {
-        events.send_blocking(Event::Code(event)).unwrap();
+    let prompt = "Please explain the change.";
+    let reply = "The answer is ready. ".repeat(50);
+    assert!(reply.len() >= 800);
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let (client, commands, events) = Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                Theme::change(mode, None, cx);
+                design::set_interface_scale(
+                    sovra_core::models::InterfaceScale::from_percent(scale),
+                    cx,
+                );
+            });
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let shell = cx.new(|cx| {
+                    let mut shell = Shell::new(0, window, cx);
+                    shell.select_tab(NavTab::Code, cx);
+                    shell
+                });
+                Root::new(shell, window, cx)
+            });
+            let session_id = "voice-code";
+            let session = CodeSessionSummary {
+                id: session_id.into(),
+                title: "Voice example".into(),
+                folder: "/projects/voice-example".into(),
+                mode: PermissionMode::Manual,
+                model: None,
+                draft: String::new(),
+                archived: false,
+                device: None,
+                language: None,
+                worktree_root: None,
+                thinking: ThinkingLevel::default(),
+                engine: None,
+                agent: None,
+            };
+            for event in [
+                CodeEvent::Loaded {
+                    sessions: vec![session.clone()],
+                    sandboxed: false,
+                },
+                CodeEvent::Opened(session),
+                CodeEvent::ConversationRestored {
+                    session_id: session_id.into(),
+                    transcript: CodeTranscript {
+                        entries: vec![
+                            CodeEntry::Prompt(prompt.into()),
+                            CodeEntry::Reply {
+                                text: reply.clone(),
+                                thinking: String::new(),
+                            },
+                        ],
+                        ..CodeTranscript::default()
+                    },
+                },
+            ] {
+                events.send_blocking(Event::Code(event)).unwrap();
+            }
+            events
+                .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+                    supported: true,
+                    installed: true,
+                    ..VoiceState::default()
+                })))
+                .unwrap();
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                reveal_code_control(window, ("code-play-message", 0), cx);
+                assert_eq!(
+                    window.find(("code-play-message", 0usize)).label(),
+                    Some("Read this message aloud")
+                );
+                window.click(("code-play-message", 0usize), cx);
+                reveal_code_control(window, ("code-play-message", 1), cx);
+                let answer = window.find(("code-reply-text", 1usize));
+                let before = window.find(("code-play-message", 1usize));
+                let after = window.find(("code-play-message-end", 1usize));
+                assert_eq!(before.label(), Some("Read this message aloud"));
+                assert_eq!(after.label(), Some("Read this message aloud"));
+                assert!(before.bounds().bottom() <= answer.bounds().top());
+                assert!(after.bounds().top() >= answer.bounds().bottom());
+                window.click(("code-play-message", 1usize), cx);
+                reveal_code_control(window, ("code-play-message-end", 1), cx);
+                window.click(("code-play-message-end", 1usize), cx);
+                window.render_frame(cx);
+                assert!(window.try_find("voice-panel").is_none());
+                assert!(!playback_copy_removed(window));
+            })
+            .unwrap();
+            settle(cx);
+            let observed: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+            assert!(observed.contains(&Command::Voice(VoiceCommand::Speak {
+                message_id: "code-message-0".into(),
+                text: prompt.into(),
+            })));
+            assert!(
+                observed
+                    .iter()
+                    .filter(|command| {
+                        **command
+                            == Command::Voice(VoiceCommand::Speak {
+                                message_id: "code-message-1".into(),
+                                text: reply.clone(),
+                            })
+                    })
+                    .count()
+                    >= 2
+            );
+            events
+                .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+                    supported: true,
+                    installed: true,
+                    enabled: true,
+                    activity: VoiceActivity::Speaking,
+                    message_id: Some("code-message-1".into()),
+                    ..VoiceState::default()
+                })))
+                .unwrap();
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                reveal_code_control(window, ("code-pause-message", 1), cx);
+                let pause = window.find(("code-pause-message", 1usize));
+                let stop = window.find(("code-stop-message", 1usize));
+                let play = window.find(("code-play-message", 1usize));
+                assert_eq!(pause.label(), Some("Pause reading"));
+                assert_eq!(stop.label(), Some("Stop reading"));
+                assert!(same_icon_size(pause.bounds(), play.bounds()));
+                assert!(same_icon_size(stop.bounds(), play.bounds()));
+                assert!(inside_window(pause.bounds(), width, height));
+                assert!(inside_window(stop.bounds(), width, height));
+                assert!(window.try_find("voice-panel").is_none());
+                window.click(("code-pause-message", 1usize), cx);
+                window.click(("code-stop-message", 1usize), cx);
+            })
+            .unwrap();
+            settle(cx);
+            let transport: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+            assert!(transport.contains(&Command::Voice(VoiceCommand::Pause)));
+            assert!(transport.contains(&Command::Voice(VoiceCommand::Stop)));
+            events
+                .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+                    supported: true,
+                    installed: true,
+                    enabled: true,
+                    activity: VoiceActivity::Paused,
+                    message_id: Some("code-message-1".into()),
+                    ..VoiceState::default()
+                })))
+                .unwrap();
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                reveal_code_control(window, ("code-resume-message", 1), cx);
+                assert_eq!(
+                    window.find(("code-resume-message", 1usize)).label(),
+                    Some("Resume reading")
+                );
+                assert!(inside_window(
+                    window.find(("code-resume-message", 1usize)).bounds(),
+                    width,
+                    height
+                ));
+                window.click(("code-resume-message", 1usize), cx);
+                window.remove_window();
+            })
+            .unwrap();
+            settle(cx);
+            assert!(
+                std::iter::from_fn(|| commands.try_recv().ok())
+                    .any(|command| command == Command::Voice(VoiceCommand::Resume))
+            );
+        }
     }
-    events
-        .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
-            supported: true,
-            installed: true,
-            ..VoiceState::default()
-        })))
-        .unwrap();
-    settle(cx);
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        let play = window.find(("code-play-message", 0usize));
-        assert!(play.visible());
-        assert_eq!(play.label(), Some("Read this message aloud"));
-        window.click(("code-play-message", 0usize), cx);
-    })
-    .unwrap();
-    settle(cx);
-    let observed: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
-    assert!(observed.contains(&Command::Voice(VoiceCommand::Speak {
-        message_id: "code-message-0".into(),
-        text: "The answer is ready.".into(),
-    })));
-    cx.update_window(window.into(), |_, window, _| window.remove_window())
-        .unwrap();
 }
 
 #[gpui_kit::test]

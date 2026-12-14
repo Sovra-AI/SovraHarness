@@ -2,6 +2,7 @@
 //! and audio jobs. It grants no new capabilities to third-party Wasm plugins.
 mod engine;
 mod package;
+mod session;
 
 use async_channel::{Receiver, Sender};
 use sovra_core::{
@@ -128,6 +129,8 @@ struct Worker {
     lease: Option<std::fs::File>,
     retry: Option<RecordedAudio>,
     paused_activity: VoiceActivity,
+    engine: Arc<session::SpeechEngine>,
+    prewarm: Option<JoinHandle<()>>,
 }
 
 async fn serve(
@@ -146,10 +149,14 @@ async fn serve(
         lease: None,
         retry: None,
         paused_activity: VoiceActivity::Idle,
+        engine: Arc::new(session::SpeechEngine::new()),
+        prewarm: None,
     };
     worker.load().await;
+    // Model load stays off the first publish. The first reading reuses it.
     // An absent optional service stays quiet until explicitly queried, like the
     // other adapters. Configured Voice announces its state after runtime Ready.
+    worker.begin_prewarm();
     if worker.config.is_some() {
         worker.publish().await;
     }
@@ -208,6 +215,7 @@ async fn serve(
         }
     }
     worker.stop().await;
+    worker.release_speech().await;
 }
 
 impl Worker {
@@ -271,6 +279,26 @@ impl Worker {
             let _ = tokio::task::spawn_blocking(move || drop(recording)).await;
         }
     }
+    fn begin_prewarm(&mut self) {
+        if self.prewarm.is_some() || !self.state.ready() {
+            return;
+        }
+        let Some(config) = &self.config else {
+            return;
+        };
+        let root = config.directory.clone();
+        let engine = self.engine.clone();
+        self.prewarm = Some(Handle::current().spawn(async move {
+            let _ = engine.ensure(&root, None).await;
+        }));
+    }
+    async fn release_speech(&mut self) {
+        if let Some(task) = self.prewarm.take() {
+            task.abort();
+            let _ = task.await;
+        }
+        self.engine.shutdown().await;
+    }
     async fn save(&mut self) {
         if let Some(config) = &self.config
             && let Err(error) = crate::private_storage::write_private(
@@ -317,8 +345,14 @@ impl Worker {
             }
             VoiceCommand::SetEnabled(enabled) => {
                 self.stop().await;
+                if !enabled {
+                    self.release_speech().await;
+                }
                 self.state.enabled = enabled;
                 self.save().await;
+                if enabled {
+                    self.begin_prewarm();
+                }
             }
             VoiceCommand::SetSpeed(speed) => {
                 self.state.speed_percent = speed.clamp(75, 150);
@@ -326,6 +360,7 @@ impl Worker {
             }
             VoiceCommand::Remove => {
                 self.stop().await;
+                self.release_speech().await;
                 if let Some(config) = &self.config {
                     for name in ["installed", "downloads", "partial", "unpacking"] {
                         let path = config.directory.join(name);
@@ -556,6 +591,7 @@ impl Worker {
                 self.state.activity = VoiceActivity::PreparingSpeech;
                 self.state.message_id = Some(message_id);
                 self.state.notice = None;
+                let engine = self.engine.clone();
                 let JobContext {
                     signal,
                     sender,
@@ -572,12 +608,19 @@ impl Worker {
                     // A receiver is moved into each bounded playback job and returned
                     // afterwards, so pause/cancel remains active between sentences.
                     let mut receiver = receiver;
+                    // Later spans wait until this play() returns, which is after its
+                    // ready callback. Stop during the wait does not start another one.
+                    let _ = engine.ensure(&root, Some(&cancel)).await;
                     for chunk in sovra_core::voice::speech_chunks(&text) {
                         wait_for_playback(&cancel, &paused).await?;
                         let _ = updates
                             .send((generation, Update::Activity(VoiceActivity::PreparingSpeech)))
                             .await;
-                        engine::synthesize(&root, chunk, speed, &wav, &cancel).await?;
+                        if engine.ready().await {
+                            engine.synthesize(chunk, speed, &wav, &cancel).await?;
+                        } else {
+                            engine::synthesize(&root, chunk, speed, &wav, &cancel).await?;
+                        }
                         wait_for_playback(&cancel, &paused).await?;
                         let (device, path, ready_updates) =
                             (audio.clone(), wav.clone(), updates.clone());

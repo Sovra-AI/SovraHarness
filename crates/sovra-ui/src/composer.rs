@@ -117,6 +117,7 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 }
             },
         ))
+        .children(crate::voice_view::closed_panel_notice(&shell.voice, cx))
         .children(shell.skill_menu.notice.as_ref().map(|notice| {
             div()
                 .id("skill-command-notice")
