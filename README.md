@@ -113,21 +113,23 @@ Invite your family or team with a link. Tell them once. Everyone's Sovra knows.
 
 Plugins you add stay apart from plugins made by Sovra. Add a GitHub web or SSH address, a folder on this computer, or private repos once GitHub is connected.
 
-| Sovra-made plugins |
-| --- |
-| [Voice](docs/voice.md) |
-| [Raspberry Pi](docs/plugins.md#official-plugins) |
-| [BeagleBone](docs/plugins.md#official-plugins) |
-| [Small boards](docs/plugins.md#official-plugins) |
-| [Claude](docs/plugins.md#official-plugins) |
-| [Codex](docs/plugins.md#official-plugins) |
-| [Grok](docs/plugins.md#official-plugins) |
-| [OpenCode](docs/plugins.md#official-plugins) |
-| [Computer pool](https://github.com/Sovra-AI/sovra-compute-pool) (Linux only) |
-| [Supabase](https://github.com/Sovra-AI/sovra-supabase) |
-| [Markets and practice trading](https://github.com/Sovra-AI/sovra-trading-plugin) |
+Add public/private GitHub plugins or a folder.
 
-[Plugin sandboxes →](docs/plugin-workspaces.md) · [How plugins work →](docs/plugins.md) · [Make your own →](https://github.com/Sovra-AI/sovra-plugin-template)
+| Plugin | What you can do |
+| --- | --- |
+| [Voice](docs/voice.md) | Speak, and hear messages aloud. |
+| [Raspberry Pi](https://github.com/Sovra-AI/sovra-raspberry-pi) | Build projects for Raspberry Pi and Pico boards. |
+| [BeagleBone](https://github.com/Sovra-AI/sovra-beaglebone) | Build and maintain BeagleBone projects. |
+| [Small boards](https://github.com/Sovra-AI/sovra-microcontrollers) | Program a board plugged into this computer. |
+| [Computer pool](https://github.com/Sovra-AI/sovra-compute-pool) | Join computers into a Linux pool (not a normal Windows or Mac). |
+| [Supabase](https://github.com/Sovra-AI/sovra-supabase) | Add sign-in and files to an app on this computer. |
+| [Claude](https://github.com/Sovra-AI/sovra-claude) | Use Claude for coding in your projects. |
+| [Codex](https://github.com/Sovra-AI/sovra-codex) | Use Codex for coding in your projects. |
+| [Grok](https://github.com/Sovra-AI/sovra-grok) | Use Grok for coding in your projects. |
+| [OpenCode](https://github.com/Sovra-AI/sovra-opencode) | Use OpenCode, which works with many AI services, for coding. |
+| [Markets and practice trading](https://github.com/Sovra-AI/sovra-trading-plugin) | Explore currency charts and practise with sample money. |
+
+[Plugins](docs/plugins.md) · [Sandboxes](docs/plugin-workspaces.md) · [Make your own](https://github.com/Sovra-AI/sovra-plugin-template)
 
 <p align="center">
   <img src="docs/assets/readme/icon-train.svg" alt="Train your own AI" width="48">
