@@ -83,16 +83,19 @@ impl GitHubRepository {
         Self::parse(input).map(|repository| (repository, None))
     }
 
-    /// Accepts `https://github.com/owner/name`, `github.com/owner/name(.git)`, `owner/name`
-    /// or the SSH address `git@github.com:owner/name.git`.
+    /// Accepts `https://github.com/owner/name`, `github.com/owner/name(.git)`, `owner/name`,
+    /// and the clone addresses GitHub's **Code** button offers (`git@github.com:owner/name.git`,
+    /// `ssh://git@github.com/owner/name.git`). Only the owner and name are kept: contents
+    /// are always read over HTTPS, so an SSH address needs no key.
     pub fn parse(input: &str) -> Result<Self, SkillError> {
         let mut text = input.trim();
         if let Some(cut) = text.find(['?', '#']) {
             text = &text[..cut];
         }
-        for prefix in ["https://", "http://", "ssh://"] {
+        for prefix in ["https://", "http://", "ssh://", "git+ssh://", "git://"] {
             if let Some(rest) = text.strip_prefix(prefix) {
                 text = rest;
+                break;
             }
         }
         // GitHub's Code button also offers `git@github.com:owner/name.git`.

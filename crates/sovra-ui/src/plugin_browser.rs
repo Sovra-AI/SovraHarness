@@ -40,6 +40,16 @@ const OFFICIAL_ACTION_SLOTS: usize = 8;
 mod board_setup;
 mod cleanup;
 
+/// Where the last message is shown. The two **Add a plugin** cards sit at the
+/// bottom of a long page, so a message about them is shown inside that card: at
+/// the top of the page it would be off-screen and the button would seem to do nothing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NoticeSpot {
+    Page,
+    GitHub,
+    Catalog,
+}
+
 #[derive(Clone)]
 enum WorkspaceExit {
     Back,
@@ -53,12 +63,16 @@ pub(crate) struct PluginBrowser {
     next_workspace_open: u64,
     workspace_exit: Option<WorkspaceExit>,
     open_after_approval: Option<String>,
+    /// A plugin just added from GitHub. Its card is shown at the top with the
+    /// message, because **Your plugins** may be far above the box it was pasted into.
+    just_added: Option<String>,
     scroll: gpui_kit::ScrollHandle,
     pub(crate) state: PluginState,
     url: Entity<InputState>,
     github: Entity<InputState>,
     search: Entity<InputState>,
     installed_page: usize,
+    notice_spot: NoticeSpot,
     /// The plugin whose **Remove** was pressed once; a second press removes it.
     confirm_remove: Option<String>,
     /// The code plugin whose **Turn on** was pressed; it turns on only after the
@@ -89,6 +103,8 @@ pub(crate) struct PluginBrowser {
     folder_picker: Option<Task<()>>,
     _search: Subscription,
     _board_model: Subscription,
+    _github: Subscription,
+    _url: Subscription,
 }
 
 impl PluginBrowser {
@@ -103,6 +119,24 @@ impl PluginBrowser {
             if matches!(event, InputEvent::Change) {
                 shell.plugins.installed_page = 0;
                 cx.notify();
+            }
+        });
+        let github = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("https://github.com/owner/repository")
+        });
+        // Enter in an address box does what its button does, as people expect after pasting.
+        let github_subscription = cx.subscribe(&github, |shell, _, event, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                shell.add_from_github(cx);
+            }
+        });
+        let url = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("https://publisher.github.io/plugins/catalog.json")
+        });
+        let url_subscription = cx.subscribe(&url, |shell, _, event, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                shell.load_catalog(cx);
             }
         });
         let board_model = crate::widgets::select::selector(Vec::new(), window, cx);
@@ -126,17 +160,14 @@ impl PluginBrowser {
             next_workspace_open: 0,
             workspace_exit: None,
             open_after_approval: None,
+            just_added: None,
             scroll: gpui_kit::ScrollHandle::new(),
             state: PluginState::default(),
-            url: cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder("https://publisher.github.io/plugins/catalog.json")
-            }),
-            github: cx.new(|cx| {
-                InputState::new(window, cx).placeholder("https://github.com/owner/repository")
-            }),
+            url,
+            github,
             search,
             installed_page: 0,
+            notice_spot: NoticeSpot::Page,
             confirm_remove: None,
             confirm_code: None,
             installing: None,
@@ -159,6 +190,8 @@ impl PluginBrowser {
             folder_picker: None,
             _search: subscription,
             _board_model: board_model_subscription,
+            _github: github_subscription,
+            _url: url_subscription,
         }
     }
 }
@@ -235,6 +268,12 @@ impl Shell {
             } if package.workspace.is_some() => {
                 self.plugins.open_after_approval = Some(id.clone());
                 self.plugins.confirm_code = Some(id.clone());
+                self.plugins.notice_spot = NoticeSpot::Page;
+                self.plugins.scroll.set_offset(gpui_kit::Point::default());
+            }
+            PluginEvent::Added { id, .. } if self.plugins.notice_spot == NoticeSpot::GitHub => {
+                self.plugins.just_added = Some(id.clone());
+                self.plugins.notice_spot = NoticeSpot::Page;
                 self.plugins.scroll.set_offset(gpui_kit::Point::default());
             }
             PluginEvent::Added { id, .. } | PluginEvent::Details { id, .. } => {
@@ -294,6 +333,7 @@ impl Shell {
             .is_err()
         {
             self.plugins.workspace_opening = None;
+            self.plugins.notice_spot = NoticeSpot::Page;
             self.plugins.state.notice =
                 "The workspace could not open because Sovra is not ready. Try again shortly."
                     .into();
@@ -350,6 +390,7 @@ impl Shell {
                     .is_some_and(|(id, pending)| id == plugin_id && pending == request_id)
                 {
                     self.plugins.workspace_opening = None;
+                    self.plugins.notice_spot = NoticeSpot::Page;
                     self.plugins.state.notice.clone_from(message);
                     self.plugins.state.problem = true;
                 }
@@ -441,6 +482,28 @@ impl Shell {
         if matches!(&command, PluginCommand::Browse { .. }) {
             self.plugins.state.catalog = None;
         }
+        if matches!(
+            &command,
+            PluginCommand::AddFromGitHub { .. } | PluginCommand::Browse { .. }
+        ) {
+            self.plugins.just_added = None;
+        }
+        self.plugins.notice_spot = match &command {
+            PluginCommand::AddFromGitHub { .. } => NoticeSpot::GitHub,
+            PluginCommand::Browse { .. } => NoticeSpot::Catalog,
+            PluginCommand::Install { .. }
+            | PluginCommand::NextPage
+            | PluginCommand::PreviousPage
+            | PluginCommand::Inspect { .. }
+            | PluginCommand::SetEnabled { .. }
+            | PluginCommand::CheckForUpdate { .. }
+            | PluginCommand::ApplyUpdate { .. }
+            | PluginCommand::Remove { .. }
+            | PluginCommand::InstallExample(_)
+            | PluginCommand::Workspace(_)
+            | PluginCommand::AllowCode { .. }
+            | PluginCommand::InstallOfficial { .. } => NoticeSpot::Page,
+        };
         let event = match cx
             .global::<RuntimeClient>()
             .0
@@ -454,7 +517,6 @@ impl Shell {
         self.plugins.state.apply(&event);
         cx.notify();
     }
-
     /// Opens the system's folder chooser; the chosen folder is added as a plugin.
     pub(crate) fn choose_plugin_folder(&mut self, cx: &mut Context<Self>) {
         let selected = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
@@ -482,6 +544,36 @@ impl Shell {
             });
         }));
         cx.notify();
+    }
+
+    fn add_from_github(&mut self, cx: &mut Context<Self>) {
+        let address = self.plugins.github.read(cx).value().trim().to_owned();
+        if address.is_empty() {
+            self.plugins.notice_spot = NoticeSpot::GitHub;
+            self.plugins.state.notice =
+                "Paste a repository's address first, like https://github.com/owner/repository."
+                    .into();
+            self.plugins.state.problem = true;
+            cx.notify();
+            return;
+        }
+        self.plugin_command(PluginCommand::AddFromGitHub { address }, cx);
+    }
+
+    fn load_catalog(&mut self, cx: &mut Context<Self>) {
+        let browser = &self.plugins;
+        let typed = browser.url.read(cx).value();
+        let url = if typed.trim().is_empty() {
+            browser
+                .state
+                .library
+                .catalog_url
+                .clone()
+                .unwrap_or_default()
+        } else {
+            typed.trim().to_owned()
+        };
+        self.plugin_command(PluginCommand::Browse { url }, cx);
     }
 }
 
@@ -645,7 +737,7 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 }))
                 .child(welcome(shell, cx))
                 .child(filters(shell, cx))
-                .children(notice(&shell.plugins.state, cx))
+                .children(notice_at(NoticeSpot::Page, shell, cx))
                 .children(pending_workspace(shell, cx))
                 .children(catalogue(shell, cx)),
         )
@@ -874,10 +966,20 @@ fn filters(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
         }))
 }
 
-/// The plugin waiting for workspace approval, above the catalogue so it stays put
-/// when a filter hides the group it would otherwise sit in.
+impl PluginBrowser {
+    /// The plugin drawn above the catalogue: one waiting for workspace approval,
+    /// otherwise one just added from GitHub.
+    fn pinned(&self) -> Option<&String> {
+        self.open_after_approval
+            .as_ref()
+            .or(self.just_added.as_ref())
+    }
+}
+
+/// The pinned plugin ([`PluginBrowser::pinned`]), above the catalogue so it stays
+/// put when a filter hides the group it would otherwise sit in.
 fn pending_workspace(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
-    let id = shell.plugins.open_after_approval.as_ref()?;
+    let id = shell.plugins.pinned()?;
     let plugin = shell
         .plugins
         .state
@@ -975,6 +1077,17 @@ fn yours_header(shell: &Shell, adding: bool, cx: &mut Context<Shell>) -> impl In
                 cx.notify();
             }))
         }))
+}
+
+/// The notice, when it belongs at `spot`; see [`NoticeSpot`].
+fn notice_at(
+    spot: NoticeSpot,
+    shell: &Shell,
+    cx: &Context<Shell>,
+) -> Option<impl IntoElement + use<>> {
+    (shell.plugins.notice_spot == spot)
+        .then(|| notice(&shell.plugins.state, cx))
+        .flatten()
 }
 
 /// What just happened, or what went wrong. Hidden when there is nothing to say.
@@ -1964,7 +2077,7 @@ fn installed_section(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let query = search_query(shell, cx);
     // The card waiting for approval is drawn above the catalogue, so it is not
     // repeated here and the later cards keep the next index.
-    let pending = browser.open_after_approval.as_ref().filter(|id| {
+    let pending = browser.pinned().filter(|id| {
         state
             .library
             .installed
@@ -2872,11 +2985,9 @@ fn add_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use
                 .self_start()
                 .icon(IconName::Plus)
                 .disabled(busy)
-                .on_click(cx.listener(|shell, _, _, cx| {
-                    let address = shell.plugins.github.read(cx).value().trim().to_owned();
-                    shell.plugin_command(PluginCommand::AddFromGitHub { address }, cx);
-                })),
-        );
+                .on_click(cx.listener(|shell, _, _, cx| shell.add_from_github(cx))),
+        )
+        .children(notice_at(NoticeSpot::GitHub, shell, cx));
     let catalog = card(cx)
         .id("plugin-add-catalog")
         .test_support()
@@ -2910,17 +3021,9 @@ fn add_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use
             design::button("plugin-browse", "Load catalog", cx)
                 .self_start()
                 .disabled(busy)
-                .on_click(cx.listener(|shell, _, _, cx| {
-                    let browser = &shell.plugins;
-                    let typed = browser.url.read(cx).value();
-                    let url = if typed.trim().is_empty() {
-                        browser.state.library.catalog_url.clone().unwrap_or_default()
-                    } else {
-                        typed.trim().to_owned()
-                    };
-                    shell.plugin_command(PluginCommand::Browse { url }, cx);
-                })),
+                .on_click(cx.listener(|shell, _, _, cx| shell.load_catalog(cx))),
         )
+        .children(notice_at(NoticeSpot::Catalog, shell, cx))
         .children(browser.state.library.catalog_url.as_ref().map(|url| {
             div()
                 .w_full()
