@@ -243,9 +243,14 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
 - [Coding agent setup](docs/development.md#agent-worktrees): a separate worktree
   for each task, with `AGENTS.md` as the shared rules across coding environments.
 - [Test the running app through MCP](docs/development-mcp.md)
-- [Releasing](docs/releasing.md): every new merge should at least be a patch.
+- [Releasing](docs/releasing.md): every merged pull request with changelog notes
+  gets its own patch, minor, or major. Use `/sovra-release` in Codex, Claude Code,
+  or Grok Build to prepare, verify and publish a complete release.
   `cargo xtask release` prepares the version, and a push to `main` that carries a
-  new package version publishes the installers. All tests run locally through the harness built-in MCP server. GitHub is not a fallback test path.
+  new package version publishes the installers. All tests run locally through the
+  harness built-in MCP server. GitHub is not a fallback test path. The daily
+  release watcher verifies publication and CI before preparing a release PR;
+  setup is in the guide.
 - This repository is also a plugin with skills for working on Sovra. In Sovra,
   paste `Sovra-AI/SovraHarness` into **Plugins → Add from GitHub**. See
   [This repository as a plugin](docs/plugins.md#this-repository-as-a-plugin).

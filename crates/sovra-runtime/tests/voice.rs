@@ -567,6 +567,7 @@ async fn read_aloud_starts_after_the_leading_span_and_reuses_one_process() {
     state(&client, |s| s.activity == VoiceActivity::Idle).await;
     audio.release.store(false, Ordering::SeqCst);
     let second = "Lunch is at noon. Bring bread.";
+    let second_chunks = speech_chunks(second);
     send(
         &client,
         VoiceCommand::Speak {
@@ -578,14 +579,18 @@ async fn read_aloud_starts_after_the_leading_span_and_reuses_one_process() {
         s.activity == VoiceActivity::Speaking && s.message_id.as_deref() == Some("lunch")
     })
     .await;
-    let both = speech_log(&log);
-    assert_eq!(both.len(), chunks.len() + 1);
+    let expected_lines = chunks.len() + second_chunks.len();
+    let both = wait_lines(&log, expected_lines).await;
+    assert_eq!(both.len(), expected_lines);
+    assert_eq!(both[chunks.len()]["text"].as_str(), Some(second_chunks[0]));
     assert_eq!(
         both.last().unwrap()["text"].as_str(),
-        Some(speech_chunks(second)[0])
+        second_chunks.last().copied()
     );
-    assert_eq!(both.last().unwrap()["speed"].as_u64(), Some(150));
-    assert_eq!(pid_of(both.last().unwrap()), pid);
+    for line in &both[chunks.len()..] {
+        assert_eq!(line["speed"].as_u64(), Some(150));
+        assert_eq!(pid_of(line), pid);
+    }
     assert!(process_alive(pid));
     send(&client, VoiceCommand::Stop);
     state(&client, |s| s.activity == VoiceActivity::Idle).await;
@@ -794,15 +799,10 @@ async fn read_aloud_refuses_empty_long_unready_and_recording_and_keeps_speed() {
     let mut reap = Reap(pid);
     audio.release.store(true, Ordering::SeqCst);
     stage("paced-idle");
-    state(&client, |s| s.activity == VoiceActivity::Idle).await;
+    let idle = state(&client, |s| s.activity == VoiceActivity::Idle).await;
     assert_eq!(audio.playbacks.load(Ordering::SeqCst), 1);
     // The saved speed stays after the message, for the next reading.
-    assert_eq!(
-        state(&client, |s| s.speed_percent == 150)
-            .await
-            .speed_percent,
-        150
-    );
+    assert_eq!(idle.speed_percent, 150);
     send(&client, VoiceCommand::Remove);
     state(&client, |s| !s.installed).await;
     wait_until_gone(pid).await;
