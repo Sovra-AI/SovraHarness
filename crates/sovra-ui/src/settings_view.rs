@@ -112,7 +112,7 @@ impl ModelsView {
         settings_section(
             "settings-updates",
             "Sovra version",
-            "Sovra looks for new versions by itself and gets them ready in the background. When one is ready, the bell at the top right says so, and one click restarts Sovra into it.",
+            "Sovra looks for new versions by itself. When one is released, the bell says so straight away, and one click installs it. Your chats and settings stay as they are.",
             cx,
         )
         .child(

@@ -14,6 +14,7 @@ pub use dependencies::{
     DEPENDENCIES_MANIFEST_PATH, DependencyManifest, MAX_DEPENDENCY_PACKAGES, PluginDependency,
     check_dependency_upgrade, dependency_order,
 };
+mod folder;
 mod github;
 mod local_host;
 mod official;
@@ -24,6 +25,10 @@ pub use code::{
     MAX_FETCHES_PER_CALL, MAX_MODULE_BYTES, MAX_NETWORK_HOSTS, MAX_TOOLS, PLUGIN_SERVICE_PREFIX,
     PluginCode, PluginCodeEngine, PluginTool, check_fetch, code_service_id, public_address,
     valid_host,
+};
+pub use folder::{
+    FOLDER_COMMIT, FOLDER_OWNER, FOLDER_SOURCE_PREFIX, FolderPackage, InstallTarget,
+    folder_repository, folder_source, install_target, source_folder,
 };
 pub use github::{
     FetchedFile, GITHUB_PLUGIN_VERSION, GitHubHosts, GitHubPin, GitHubRepository,
@@ -205,6 +210,15 @@ pub trait PluginStore: Send + Sync + std::fmt::Debug {
         folder: Option<&str>,
         content: &str,
     ) -> Result<PluginSkill, SkillError>;
+    /// Blocking: reads a plugin repository from a folder on this computer and
+    /// packages it exactly as **Add from GitHub** would, under
+    /// [`folder_repository`]. Stores that cannot read folders refuse.
+    fn package_folder(&self, folder: &std::path::Path) -> Result<FolderPackage, SkillError> {
+        let _ = folder;
+        Err(error(
+            "This copy of Sovra cannot add plugins from a folder.",
+        ))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -235,9 +249,17 @@ pub enum PluginCommand {
         id: String,
         package_sha256: String,
     },
-    /// Installs a public repository's skills at its latest commit, switched off.
+    /// Installs a repository's skills at its latest commit, switched off. Public
+    /// repositories are read unsigned; a private one is read with the person's
+    /// GitHub connection when they have one.
     AddFromGitHub {
         address: String,
+    },
+    /// Installs a plugin from a folder on this computer, such as a checkout of a
+    /// plugin repository being made, switched off. **Check for update** reads the
+    /// folder again.
+    AddFromFolder {
+        directory: std::path::PathBuf,
     },
     /// Reads the newest commit of a GitHub plugin and reports what would change.
     CheckForUpdate {
@@ -779,6 +801,10 @@ impl PluginLibrary {
                     || installed.github.is_some()
                 {
                     return Err(error("The sample workspace has an invalid source."));
+                }
+            } else if installed.catalog_url.starts_with(FOLDER_SOURCE_PREFIX) {
+                if source_folder(&installed.catalog_url).is_none() || installed.github.is_some() {
+                    return Err(error("A plugin from a folder has an invalid source."));
                 }
             } else {
                 check_download_url(&installed.catalog_url)?;

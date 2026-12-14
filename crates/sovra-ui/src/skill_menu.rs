@@ -249,6 +249,8 @@ impl Shell {
                 | SkillAction::CodeAgent
                 | SkillAction::CodeFork
                 | SkillAction::CodeSave
+                | SkillAction::BrowseWeb
+                | SkillAction::Plugins
         ) {
             self.fill_composer_draft(arguments, window, cx);
         }
@@ -261,7 +263,15 @@ impl Shell {
                 self.select_tab(NavTab::Skills, cx);
             }
             SkillAction::Plugins => {
+                // `/plugins <GitHub address>` adds that repository; other words search.
+                self.clear_composer(window, cx);
                 self.select_tab(NavTab::Plugins, cx);
+                self.plugins_from_skill(arguments, window, cx);
+            }
+            SkillAction::InstallPlugin => {
+                // What was pasted becomes the plugin to add, so it leaves the message box.
+                self.clear_composer(window, cx);
+                self.install_plugin_shortcut(arguments, cx);
             }
             SkillAction::NewChat => self.start_new_chat(window, cx),
             SkillAction::Code => {
@@ -364,6 +374,18 @@ impl Shell {
                     });
                 });
             }
+            SkillAction::ListMcpServers => {
+                let models = self.models();
+                sovra_core::mcp::record_server_list(
+                    &mut self.state,
+                    &models.read(cx).services,
+                    arguments,
+                );
+                self.fill_composer_draft("", window, cx);
+                self.select_tab(NavTab::Chat, cx);
+                self.persist_active_thread(cx);
+                self.refresh(cx);
+            }
             SkillAction::ConnectService => {
                 self.present_connections(
                     Some(sovra_core::CatalogueKind::WebAddress),
@@ -371,6 +393,16 @@ impl Shell {
                     window,
                     cx,
                 );
+                self.models().update(cx, |models, cx| {
+                    models.services_screen.mode = crate::service_connect_view::AddMode::Paste;
+                    models.services_screen.form_problem = None;
+                    if sovra_core::mcp::check_service_address(arguments).is_ok() {
+                        models.services_screen.paste.update(cx, |paste, cx| {
+                            paste.set_value(arguments.trim().to_owned(), window, cx);
+                        });
+                    }
+                    cx.notify();
+                });
             }
             // One way to set up a board: the Raspberry Pi's own choice on Plugins.
             SkillAction::LocalSupabase => {
@@ -387,6 +419,25 @@ impl Shell {
                 }
             }
             SkillAction::RaspberryPi => self.show_board("raspberry-pi", window, cx),
+            SkillAction::BrowseWeb => {
+                let _ = cx
+                    .global::<crate::RuntimeClient>()
+                    .0
+                    .send(sovra_core::Command::Chrome(
+                        sovra_core::chrome_helper::ChromeCommand::Prepare,
+                    ));
+                let request = arguments.trim();
+                if request.is_empty() {
+                    self.skill_menu.notice = Some(
+                        "Setting up Chrome. Sovra will open the one page that still needs you."
+                            .to_owned(),
+                    );
+                    cx.notify();
+                } else {
+                    self.select_tab(NavTab::Chat, cx);
+                    self.send_prompt_text(request, window, cx);
+                }
+            }
             SkillAction::RemoteControl => {
                 if !crate::remote_control_view::is_remote_input(cx) {
                     self.open_remote_control(cx);
@@ -546,6 +597,118 @@ mod tests {
         window.render_frame(cx);
     }
 
+    #[gpui_kit::test]
+    fn list_mcp_shortcut_answers_in_chat_without_a_model(cx: &mut TestAppContext) {
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(640.), px(420.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            draft(&shell, "/list-mcp ", window, cx);
+            shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+            window.render_frame(cx);
+            let state = &shell.read(cx).state;
+            assert_eq!(state.active_tab, NavTab::Chat);
+            assert!(
+                state
+                    .messages
+                    .last()
+                    .expect("server list")
+                    .text
+                    .contains("No MCP servers yet")
+            );
+            assert_eq!(shell.read(cx).composer_input.read(cx).value().as_ref(), "");
+        })
+        .expect("window");
+        assert!(
+            !std::iter::from_fn(|| commands.try_recv().ok())
+                .any(|command| matches!(command, Command::RunPrompt { .. }))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn mcp_list_example_and_try_in_chat_reach_the_server_list(cx: &mut TestAppContext) {
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            for action in ["skill-try-example", "skill-use"] {
+                shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
+                window.render_frame(cx);
+                let index = card_with_title(window, "See your MCP servers and tools");
+                click_visible(window, (action, index), cx);
+                window.render_frame(cx);
+                assert_eq!(shell.read(cx).state.active_tab, NavTab::Chat);
+                window.click("composer-send-btn", cx);
+                window.render_frame(cx);
+                assert!(
+                    shell
+                        .read(cx)
+                        .state
+                        .messages
+                        .last()
+                        .expect("server list")
+                        .text
+                        .contains("No MCP servers yet")
+                );
+            }
+        })
+        .expect("window");
+        assert!(
+            !std::iter::from_fn(|| commands.try_recv().ok())
+                .any(|command| matches!(command, Command::RunPrompt { .. }))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn connect_service_opens_setup_with_existing_servers_and_prefills_an_address(
+        cx: &mut TestAppContext,
+    ) {
+        use sovra_core::mcp::{McpService, McpState};
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.read(cx).models().update(cx, |models, _| {
+                models.services = McpState {
+                    services: vec![McpService {
+                        id: "existing".into(),
+                        name: "Existing notes".into(),
+                        ..McpService::default()
+                    }],
+                    ..McpState::default()
+                };
+            });
+            shell.update(cx, |shell, cx| {
+                shell.run_skill_action(
+                    SkillAction::ConnectService,
+                    "https://notes.example.com/mcp",
+                    window,
+                    cx,
+                );
+            });
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Connections);
+            reveal_inside(window, "connections-scroll", &"mcp-paste", 1280., 820., cx);
+            window.click("mcp-paste", cx);
+            window.press("secondary-a", cx);
+            window.press("secondary-c", cx);
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .expect("copied address")
+                    .text()
+                    .as_deref(),
+                Some("https://notes.example.com/mcp")
+            );
+        })
+        .expect("window");
+        assert!(
+            !std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                command,
+                Command::Mcp(sovra_core::mcp::McpCommand::Import { .. })
+            ))
+        );
+    }
+
     /// An open Code project, and which helpers this computer has.
     fn open_project(shell: &Entity<Shell>, found: &[&str], cx: &mut gpui_kit::App) {
         use sovra_core::code::{CodeEvent, CodeSessionSummary, PermissionMode};
@@ -609,6 +772,103 @@ mod tests {
             );
         })
         .unwrap();
+    }
+
+    /// `/install-plugin` takes whatever was pasted (web or SSH GitHub address, or a
+    /// folder), shows Your plugins with words about what is happening, and says
+    /// plainly when it fails.
+    #[gpui_kit::test]
+    fn install_plugin_adds_what_was_pasted_and_tells_how_it_goes(cx: &mut TestAppContext) {
+        use sovra_core::plugins::{PluginCommand, PluginEvent};
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            draft(
+                &shell,
+                "/install-plugin git@github.com:Sovra-AI/sovra-lucky-dice-plugin.git",
+                window,
+                cx,
+            );
+            shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Plugins);
+            assert_eq!(
+                shell.read(cx).composer_input.read(cx).value().to_string(),
+                ""
+            );
+            let notice = shell.read(cx).plugins.state.notice.clone();
+            assert!(
+                notice.contains("Adding Sovra-AI/sovra-lucky-dice-plugin"),
+                "{notice}"
+            );
+            assert!(
+                window.try_find("plugin-notice").is_some(),
+                "the progress is on screen"
+            );
+        })
+        .unwrap();
+        assert!(sent(&commands).iter().any(|command| matches!(
+            command,
+            Command::Plugins(PluginCommand::AddFromGitHub { address })
+                if address == "git@github.com:Sovra-AI/sovra-lucky-dice-plugin.git"
+        )));
+
+        // A failure is said in the page and raised as a pop-up wherever you are.
+        events
+            .send_blocking(sovra_core::Event::Plugins(PluginEvent::Error(
+                "Sovra couldn't find that repository on GitHub.".into(),
+            )))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, _, cx| {
+            let shell = shell.read(cx);
+            assert!(shell.plugins.state.problem);
+            assert!(shell.plugins.state.notice.contains("couldn't find"));
+            assert!(
+                shell.plugins.toast.is_none(),
+                "the pop-up was handed to the window"
+            );
+        })
+        .unwrap();
+
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.run_skill_action(SkillAction::InstallPlugin, "/tmp/lucky-dice", window, cx);
+            });
+        })
+        .unwrap();
+        assert!(sent(&commands).iter().any(|command| matches!(
+            command,
+            Command::Plugins(PluginCommand::AddFromFolder { directory })
+                if directory == std::path::Path::new("/tmp/lucky-dice")
+        )));
+        events
+            .send_blocking(sovra_core::Event::Plugins(PluginEvent::Error(
+                "Sovra can't open that folder.".into(),
+            )))
+            .unwrap();
+        cx.run_until_parked();
+
+        // A relative path is explained before anything is sent.
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.run_skill_action(SkillAction::InstallPlugin, "./dice", window, cx);
+            });
+            let shell = shell.read(cx);
+            assert!(shell.plugins.state.problem);
+            assert!(shell.plugins.state.notice.contains("full path"));
+            assert!(
+                shell.plugins.toast.is_some(),
+                "a pop-up says what went wrong"
+            );
+        })
+        .unwrap();
+        assert!(
+            !sent(&commands)
+                .iter()
+                .any(|command| matches!(command, Command::Plugins(_)))
+        );
     }
 
     #[gpui_kit::test]

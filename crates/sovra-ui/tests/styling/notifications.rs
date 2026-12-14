@@ -1,11 +1,11 @@
 //! The bell, its count, the Update pill and the list fit and work at the minimum
 //! window, a wide window and 200% text, in both themes; clicks reach the runtime.
-use gpui_kit::component::{Root, Theme, ThemeMode};
+use gpui_kit::component::{Root, Theme, ThemeMode, WindowExt as _};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, TestAppContext, px, size};
 use sovra_core::notifications::{
-    Inbox, Notification, NotificationAction, NotificationCommand, NotificationEvent,
-    NotificationKind, Priority,
+    Derived, Deriver, Inbox, Notification, NotificationAction, NotificationCommand,
+    NotificationEvent, NotificationKind, Priority,
 };
 use sovra_core::updates::{UpdateCommand, UpdateEvent, UpdateState, UpdateStatus};
 use sovra_core::{Command, Event, Timestamp, models::InterfaceScale};
@@ -35,21 +35,36 @@ fn inbox() -> Inbox {
         .with_action(NotificationAction::OpenSchedules),
         now,
     );
-    inbox.post(
-        Notification::new(
-            "update",
-            NotificationKind::Update,
-            Priority::Normal,
-            "Sovra 0.11.0 is ready",
-            "Restart Sovra to start using the new version.",
-            now,
-        )
-        .with_action(NotificationAction::InstallUpdate {
-            version: "0.11.0".into(),
-        }),
-        now,
-    );
+    inbox.post(release_item(now), now);
     inbox
+}
+
+/// The bell item the shipped deriver posts for a known newer version.
+fn release_item(now: Timestamp) -> Notification {
+    let event = Event::Updates(UpdateEvent::State(UpdateState {
+        current: "0.10.0".into(),
+        status: UpdateStatus::Downloading {
+            version: "0.11.0".into(),
+            percent: 30,
+        },
+        last_checked: None,
+    }));
+    let derived = Deriver::default().observe(&event, now);
+    let [Derived::Post(item)] = derived.as_slice() else {
+        panic!("the shipped deriver posts one release item, got {derived:?}");
+    };
+    item.clone()
+}
+
+fn downloading() -> Event {
+    Event::Updates(UpdateEvent::State(UpdateState {
+        current: "0.10.0".into(),
+        status: UpdateStatus::Downloading {
+            version: "0.11.0".into(),
+            percent: 30,
+        },
+        last_checked: None,
+    }))
 }
 
 fn ready() -> Event {
@@ -84,11 +99,29 @@ fn bell_badge_pill_and_list_fit_and_work_at_every_size(cx: &mut TestAppContext) 
             cx.run_until_parked();
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
-                let title = window.find("title-bar").bounds();
                 let bell = window.find("notifications-bell");
                 assert!(bell.visible(), "bell at {width}x{height} {scale}%");
-                assert!(bell.bounds().right() <= px(width));
-                assert!(bell.bounds().bottom() <= title.bottom());
+                assert!(
+                    bell.bounds().right() <= px(width),
+                    "{mode:?} bell {:?} at {width}x{height} {scale}%",
+                    bell.bounds()
+                );
+                assert!(
+                    bell.bounds().bottom() <= px(height),
+                    "bell {:?} at {width}x{height} {scale}%",
+                    bell.bounds()
+                );
+                // Linux windows framed by the system keep the bell in the status
+                // bar. When Sovra draws the title bar, the bell stays inside it.
+                if let Some(title) = window.try_find("title-bar") {
+                    assert!(
+                        bell.bounds().bottom() <= title.bounds().bottom(),
+                        "bell stays in the title bar at {width}x{height} {scale}%"
+                    );
+                } else {
+                    let workspace = window.find("sovra-main-workspace").bounds();
+                    assert!(bell.bounds().top() >= workspace.bottom());
+                }
                 let badge = window.find("notifications-badge");
                 assert!(badge.visible());
                 assert_eq!(
@@ -189,6 +222,64 @@ fn an_empty_list_says_all_caught_up_and_offers_a_check(cx: &mut TestAppContext) 
         std::iter::from_fn(|| commands.try_recv().ok())
             .any(|command| command == Command::Updates(UpdateCommand::CheckNow))
     );
+}
+
+/// The bell lists the release while it is still downloading. One click of its
+/// install control sends exactly one Install and does not open a dialog.
+#[gpui_kit::test]
+fn the_bell_installs_a_known_release_with_one_click(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        Root::new(cx.new(|cx| Shell::new(0, window, cx)), window, cx)
+    });
+    let now = Timestamp(
+        i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock after 1970")
+                .as_millis(),
+        )
+        .expect("millis fit"),
+    );
+    let mut inbox = Inbox::default();
+    inbox.post(release_item(now), now);
+    events
+        .send_blocking(Event::Notifications(NotificationEvent::Inbox(inbox)))
+        .unwrap();
+    events.send_blocking(downloading()).unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("update-ready-pill").is_none());
+        window.click("notifications-bell", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let install = window.find("notification-action-0");
+        assert!(install.visible());
+        assert_eq!(
+            install.label(),
+            Some("Restart to update: A new version of Sovra is released")
+        );
+        assert!(!window.has_active_dialog(cx));
+        window.click("notification-action-0", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.has_active_dialog(cx),
+            "install does not open a dialog"
+        );
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let sent: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+    let installs = sent
+        .iter()
+        .filter(|command| matches!(command, Command::Updates(UpdateCommand::Install)))
+        .count();
+    assert_eq!(installs, 1, "one click sends one install: {sent:?}");
 }
 
 /// The one-button path: the Update pill sends Install, and when the installer is

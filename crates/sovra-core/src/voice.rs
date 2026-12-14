@@ -62,6 +62,7 @@ pub struct VoiceState {
     pub microphone: Option<String>,
     pub microphone_issue: Option<MicrophoneIssue>,
     pub input_level: u8,
+    pub detected_languages: Vec<String>,
     pub activity: VoiceActivity,
     pub message_id: Option<String>,
     pub speed_percent: u16,
@@ -82,6 +83,7 @@ impl Default for VoiceState {
             microphone: None,
             microphone_issue: None,
             input_level: 0,
+            detected_languages: Vec::new(),
             activity: VoiceActivity::Idle,
             message_id: None,
             speed_percent: 100,
@@ -239,24 +241,69 @@ mod tests {
     }
 }
 
+const FIRST_SPAN: usize = 160;
+const LATER_SPAN: usize = 800;
+
 /// Bound synthesis work without splitting a Unicode character.
+///
+/// The first span stops at the first sentence inside 160 scalars, when one
+/// exists, so the speakers can start before the rest of a message is made.
+/// Later spans stay on the wider bound and break at the last sentence or word.
 pub fn speech_chunks(text: &str) -> Vec<&str> {
     let mut chunks = Vec::new();
     let mut rest = text.trim();
+    let mut first = true;
     while !rest.is_empty() {
-        let end = rest.char_indices().nth(800).map_or(rest.len(), |(i, _)| i);
-        let end = if end < rest.len() {
-            rest[..end]
-                .rfind(['.', '!', '?', '\n', ' '])
-                .filter(|i| *i > 0)
-                .map_or(end, |i| i + 1)
+        let limit = if first { FIRST_SPAN } else { LATER_SPAN };
+        let window_end = rest
+            .char_indices()
+            .nth(limit)
+            .map_or(rest.len(), |(index, _)| index);
+        let end = span_end(rest, window_end, first);
+        let end = if end == 0 {
+            rest.chars().next().map_or(rest.len(), char::len_utf8)
         } else {
             end
         };
         chunks.push(&rest[..end]);
         rest = rest[end..].trim_start();
+        first = false;
     }
     chunks
+}
+
+fn span_end(rest: &str, window_end: usize, first: bool) -> usize {
+    let window = &rest[..window_end];
+    if first {
+        if let Some(end) = first_sentence_end(window) {
+            return end;
+        }
+        if window_end < rest.len() {
+            return last_break(window, true).unwrap_or(window_end);
+        }
+        return rest.len();
+    }
+    if window_end < rest.len() {
+        last_break(window, false).unwrap_or(window_end)
+    } else {
+        window_end
+    }
+}
+
+fn first_sentence_end(window: &str) -> Option<usize> {
+    window
+        .char_indices()
+        .find(|(index, ch)| *index > 0 && matches!(ch, '.' | '!' | '?' | '\n'))
+        .map(|(index, ch)| index + ch.len_utf8())
+}
+
+fn last_break(window: &str, word_only: bool) -> Option<usize> {
+    let index = if word_only {
+        window.rfind(' ')?
+    } else {
+        window.rfind(['.', '!', '?', '\n', ' '])?
+    };
+    (index > 0).then_some(index + 1)
 }
 
 #[cfg(test)]
@@ -266,7 +313,14 @@ mod chunk_tests {
         let text = "Hello 世界. ".repeat(400);
         let chunks = super::speech_chunks(&text);
         assert!(chunks.len() > 1);
-        assert!(chunks.iter().all(|chunk| chunk.chars().count() <= 800));
+        assert!(chunks[0].chars().count() <= 160);
+        assert_eq!(chunks[0], "Hello 世界.");
+        assert!(
+            chunks
+                .iter()
+                .skip(1)
+                .all(|chunk| chunk.chars().count() <= 800)
+        );
         assert_eq!(
             chunks
                 .iter()
@@ -276,5 +330,16 @@ mod chunk_tests {
         );
         assert_eq!(super::speech_chunks(" "), Vec::<&str>::new());
         assert_eq!(super::speech_chunks("One sentence."), vec!["One sentence."]);
+        let passage = "Dinner is at seven. Please bring the salad. We will eat outside.";
+        let parts = super::speech_chunks(passage);
+        assert_eq!(parts[0], "Dinner is at seven.");
+        assert!(parts[0].chars().count() <= 160);
+        assert!(!parts[0].contains("salad"));
+        assert!(parts.len() > 1);
+        let long = format!("{} end.", "word ".repeat(50));
+        let first = super::speech_chunks(&long)[0];
+        assert!(first.chars().count() <= 160);
+        assert!(first.ends_with(' '));
+        assert!(!first.contains("end."));
     }
 }

@@ -28,7 +28,16 @@ pub(crate) fn private_directory(path: &Path) -> Result<(), String> {
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
         return Err("Private directory must be a real, private directory.".into());
     }
-    check_permissions(&metadata)
+    #[cfg(windows)]
+    {
+        // A newly created directory still has the process's default list.
+        // Replace it before the check, and leave an already-private directory
+        // alone when the check passes.
+        if check_permissions(path, &metadata).is_err() {
+            sovra_providers::apply_owner_only_dacl(path)?;
+        }
+    }
+    check_permissions(path, &metadata)
 }
 
 pub(crate) fn private_file(path: &Path) -> Result<(), String> {
@@ -36,19 +45,27 @@ pub(crate) fn private_file(path: &Path) -> Result<(), String> {
     if !metadata.is_file() || metadata.file_type().is_symlink() {
         return Err("Private file must be a real, private file.".into());
     }
-    check_permissions(&metadata)
+    check_permissions(path, &metadata)
 }
 
-fn check_permissions(metadata: &std::fs::Metadata) -> Result<(), String> {
+fn check_permissions(path: &Path, metadata: &std::fs::Metadata) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
+        let _ = path;
         if metadata.permissions().mode() & 0o077 != 0 {
             return Err("Private files must be accessible only to their owner (directory 0700, files 0600).".into());
         }
     }
-    #[cfg(not(unix))]
-    let _ = metadata;
+    #[cfg(windows)]
+    {
+        let _ = metadata;
+        sovra_providers::require_owner_only_dacl(path)?;
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (path, metadata);
+    }
     Ok(())
 }
 
@@ -110,7 +127,10 @@ pub(crate) fn write_private_now(root: &Path, name: &str, bytes: &[u8]) -> Result
         let mut file = options.open(&temporary).map_err(|error| io_error(&error))?;
         file.write_all(bytes).map_err(|error| io_error(&error))?;
         file.sync_all().map_err(|error| io_error(&error))?;
-        std::fs::rename(&temporary, root.join(name)).map_err(|error| io_error(&error))?;
+        let saved = root.join(name);
+        std::fs::rename(&temporary, &saved).map_err(|error| io_error(&error))?;
+        #[cfg(windows)]
+        sovra_providers::apply_owner_only_dacl(&saved)?;
         #[cfg(unix)]
         File::open(root)
             .and_then(|directory| directory.sync_all())
@@ -202,5 +222,33 @@ mod tests {
                 b"durable data"
             );
         });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_files_reject_links_and_group_access() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let temp = tempfile::tempdir().unwrap();
+        let directory = temp.path().join("private");
+        super::private_directory(&directory).unwrap();
+        let linked = temp.path().join("linked");
+        symlink(&directory, &linked).unwrap();
+        assert!(super::private_directory(&linked).is_err());
+
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(super::private_directory(&directory).is_err());
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let file = directory.join("saved.json");
+        std::fs::write(&file, b"secret").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(super::private_file(&file).is_err());
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        super::private_file(&file).unwrap();
+
+        let alias = directory.join("alias.json");
+        symlink(&file, &alias).unwrap();
+        assert!(super::private_file(&alias).is_err());
     }
 }

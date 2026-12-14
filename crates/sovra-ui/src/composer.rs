@@ -12,13 +12,15 @@ use gpui_kit::{
     div, prelude::FluentBuilder as _,
 };
 use sovra_core::ai_tiers::ThinkingLevel;
+use sovra_core::code::readout;
 use sovra_core::files::AttachmentState;
-use sovra_core::models::ChromeKey;
+use sovra_core::models::{ChromeKey, ModelKey};
 
-use crate::design::{self, SovraStyled as _, TextRole};
+use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::shell::Shell;
 
 pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let model_controls = chat_model_controls(shell, cx);
     let Shell {
         state,
         composer_input,
@@ -117,6 +119,8 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 }
             },
         ))
+        .children(crate::voice_view::closed_panel_notice(&shell.voice, cx))
+        .child(model_controls)
         .children(shell.skill_menu.notice.as_ref().map(|notice| {
             div()
                 .id("skill-command-notice")
@@ -242,7 +246,7 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 )
         }))
         .children(crate::team_view::composer_team_note(shell, cx))
-        .children(crate::voice_view::recording_strip(shell, cx))
+        .children(crate::voice_view::composer_status(shell, cx))
         .child(
             bar.child(render_options(shell, cx))
                 .child(
@@ -295,6 +299,148 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 .child(send),
         )
         .children(render_hint(shell, has_files, cx))
+}
+
+/// The chat model in use, and the other models the computer can switch to.
+fn chat_model_controls(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let (listed, active, pending, connection_names) = {
+        let models = shell.models().read(cx);
+        let connection_names: Vec<(String, String)> = models
+            .state
+            .connections
+            .iter()
+            .map(|connection| (connection.id.clone(), connection.name.clone()))
+            .collect();
+        (
+            models.switchable_chat_models(),
+            models.state.preferences.active.clone(),
+            models.pending_activation.is_some(),
+            connection_names,
+        )
+    };
+    let pairs: Vec<(String, String)> = listed
+        .iter()
+        .map(|model| {
+            let connection = connection_names
+                .iter()
+                .find(|(id, _)| id == &model.key.connection_id)
+                .map(|(_, name)| name.clone())
+                .unwrap_or_default();
+            (model.name.clone(), connection)
+        })
+        .collect();
+    let name_refs: Vec<(&str, &str)> = pairs
+        .iter()
+        .map(|(name, connection)| (name.as_str(), connection.as_str()))
+        .collect();
+    let names = readout::distinct_choice_names(&name_refs);
+    let rows: Vec<(ModelKey, String)> = listed
+        .iter()
+        .zip(names)
+        .map(|(model, name)| (model.key.clone(), name))
+        .collect();
+    let current_name = active
+        .as_ref()
+        .and_then(|key| {
+            rows.iter()
+                .find(|(row_key, _)| row_key == key)
+                .map(|(_, name)| name.clone())
+        })
+        .unwrap_or_else(|| readout::NO_CHAT_MODEL.to_owned());
+    let open = shell.chat_models_open;
+    let chip_label = if open {
+        readout::CANCEL_MODEL_CHANGE.to_owned()
+    } else {
+        readout::chat_model_chip_label(&current_name)
+    };
+    let t = design::tokens(cx);
+    let chip = design::button("chat-model-chip", chip_label.clone(), cx)
+        .ghost()
+        .flex_shrink_0()
+        .selected(open)
+        .accessibility_label(chip_label)
+        .disabled(pending)
+        .on_click(cx.listener(|shell, _, _, cx| {
+            if shell.chat_models_open {
+                shell.chat_models_open = false;
+            } else {
+                shell.chat_models_open = true;
+                shell.chat_models_shown = readout::MODEL_PAGE;
+            }
+            cx.notify();
+        }));
+    let list = open.then(|| {
+        let current_index = active
+            .as_ref()
+            .and_then(|key| rows.iter().position(|(row_key, _)| row_key == key));
+        let page = readout::model_page(rows.len(), shell.chat_models_shown, current_index);
+        let others = rows.iter().any(|(key, _)| Some(key) != active.as_ref());
+        let mut menu = v_flex()
+            .id("chat-models")
+            .test_support()
+            .role(Role::RadioGroup)
+            .aria_label(readout::CHAT_MODELS)
+            .w_full()
+            .min_w_0()
+            .gap(t.space.hair)
+            .p(t.space.compact)
+            .rounded(t.radius.small)
+            .sovra_surface(Surface::Subtle, cx);
+        if !others {
+            menu = menu.child(
+                div()
+                    .id("chat-models-empty")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(readout::NO_OTHER_MODELS)
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child(readout::NO_OTHER_MODELS),
+            );
+        }
+        for &index in &page {
+            let (key, name) = rows[index].clone();
+            let current = Some(&key) == active.as_ref();
+            menu = menu.child(
+                design::button(format!("chat-model-{index}"), name.clone(), cx)
+                    .ghost()
+                    .w_full()
+                    .selected(current)
+                    .toggled(current)
+                    .accessibility_label(name)
+                    .disabled(pending)
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.chat_models_open = false;
+                        let chosen = key.clone();
+                        shell
+                            .models()
+                            .update(cx, |models, cx| models.choose_model(&chosen, cx));
+                        cx.notify();
+                    })),
+            );
+        }
+        if readout::model_page_has_more(rows.len(), &page) {
+            menu = menu.child(
+                design::button("chat-models-more", readout::SHOW_MORE_MODELS, cx)
+                    .ghost()
+                    .w_full()
+                    .accessibility_label(readout::SHOW_MORE_MODELS)
+                    .on_click(cx.listener(|shell, _, _, cx| {
+                        shell.chat_models_shown =
+                            shell.chat_models_shown.max(readout::MODEL_PAGE) + readout::MODEL_PAGE;
+                        cx.notify();
+                    })),
+            );
+        }
+        menu
+    });
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(t.space.compact)
+        .child(chip)
+        .children(list)
 }
 
 /// The line under the message box. An empty chat always shows how to get help.

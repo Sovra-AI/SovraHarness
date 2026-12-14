@@ -241,12 +241,20 @@ pub(crate) fn build(mut parts: OrchestratorParts) -> Result<Arc<dyn Agent>, Erro
         .collect();
     let parent_tool_names: Vec<&str> = parent_tools.iter().map(|tool| tool.name()).collect();
     routing_rules.extend(open_code_rule(&parent_tool_names, &selected).map(str::to_owned));
-    let instruction = parent_instruction(
+    let mut instruction = parent_instruction(
         &parts.instruction,
         &selected,
         &routing_rules,
         available.contains(&Capability::WebSearch),
     );
+    if parent_tools
+        .iter()
+        .any(|tool| tool.name() == sovra_core::chrome_helper::CHROME_HELPER_ID)
+    {
+        instruction.push_str(
+            "\nWhen the person wants a website opened, a link followed, a search box filled, or more than one page read, call ChromeHelper in the visible Chrome window. A short lookup still uses WebSearchAgent. Never type a password or a card number.",
+        );
+    }
     // Explicit intent ("search the web…", a procedure naming a specialist) is
     // routed deterministically; everything else is the model's judgement.
     let procedure_requests = selected

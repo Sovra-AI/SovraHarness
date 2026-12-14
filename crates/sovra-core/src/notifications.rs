@@ -34,7 +34,7 @@ const MAX_TITLE_CHARS: usize = 120;
 const MAX_BODY_CHARS: usize = 600;
 const MAX_KEY_BYTES: usize = 256;
 
-/// The key of the one "a new version is ready" item.
+/// The key of the one "a new version of Sovra is released" item.
 pub const UPDATE_KEY: &str = "update";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -317,31 +317,23 @@ impl Deriver {
     pub fn observe(&mut self, event: &Event, now: Timestamp) -> Vec<Derived> {
         if let Event::Updates(UpdateEvent::State(state)) = event {
             return match &state.status {
-                UpdateStatus::Ready { version } => vec![Derived::Post(
-                    Notification::new(
-                        UPDATE_KEY,
-                        NotificationKind::Update,
-                        Priority::Normal,
-                        format!("Sovra {version} is ready"),
-                        "Restart Sovra to start using the new version. \
-                         It takes a few seconds, and your chats and work stay as they are.",
-                        now,
-                    )
-                    .with_action(NotificationAction::InstallUpdate {
-                        version: version.clone(),
-                    }),
-                )],
-                // A "ready" item is no longer true when this copy runs the newest
-                // version, when it starts with nothing waiting to install (the update
-                // was just installed, so the item would offer a dead button until the
-                // next check, hours away), or when it cannot update at all.
-                UpdateStatus::UpToDate | UpdateStatus::Idle | UpdateStatus::Unavailable { .. } => {
-                    vec![Derived::Retract(UPDATE_KEY.to_owned())]
+                // The same words from the moment a newer version is known, through
+                // the download and once it is ready. Progress does not change them,
+                // so a repeat does not add an item or raise the computer's notification
+                // again, and dismissing them keeps them gone.
+                UpdateStatus::Downloading { version, .. } | UpdateStatus::Ready { version } => {
+                    vec![Derived::Post(release_notice(version, now))]
                 }
-                UpdateStatus::Checking
-                | UpdateStatus::Downloading { .. }
-                | UpdateStatus::Installing { .. }
-                | UpdateStatus::Failed { .. } => Vec::new(),
+                // The item is no longer true when this copy is already current, when
+                // it starts with nothing waiting (the update was just installed), when
+                // it cannot update, or when the package could not be checked. A failed
+                // check is said in the updater's own sentence and must not leave an
+                // install button behind.
+                UpdateStatus::UpToDate
+                | UpdateStatus::Idle
+                | UpdateStatus::Unavailable { .. }
+                | UpdateStatus::Failed { .. } => vec![Derived::Retract(UPDATE_KEY.to_owned())],
+                UpdateStatus::Checking | UpdateStatus::Installing { .. } => Vec::new(),
             };
         }
         if let Event::Schedule(ScheduleEvent::Snapshot {
@@ -432,6 +424,25 @@ pub fn when(now: Timestamp, at: Timestamp) -> String {
 /// Whether a fresh post should also appear as the computer's own notification.
 pub fn alerts(notification: &Notification) -> bool {
     notification.priority == Priority::High || notification.kind == NotificationKind::Update
+}
+
+/// The one bell item for a newer `version`. The words stay the same while it
+/// downloads and when it is ready, and they name that version.
+fn release_notice(version: &str, now: Timestamp) -> Notification {
+    Notification::new(
+        UPDATE_KEY,
+        NotificationKind::Update,
+        Priority::Normal,
+        "A new version of Sovra is released",
+        format!(
+            "Sovra {version} is out. One click installs it. \
+             Your chats and work stay as they are."
+        ),
+        now,
+    )
+    .with_action(NotificationAction::InstallUpdate {
+        version: version.to_owned(),
+    })
 }
 
 fn truncate_chars(text: &str, max: usize) -> String {

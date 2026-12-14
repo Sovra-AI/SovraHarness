@@ -481,7 +481,6 @@ fn voice_actions_resolve_arguments_aliases_and_disabled_state() {
             .is_err()
     );
 }
-
 #[test]
 fn local_supabase_shortcuts_resolve_to_the_same_start_action() {
     let catalog = SkillCatalog::new(builtin_skills()).unwrap();
@@ -505,4 +504,34 @@ fn local_supabase_shortcuts_resolve_to_the_same_start_action() {
             .resolve("/start-supabase")
             .is_err()
     );
+}
+
+#[test]
+fn browse_the_web_shortcut_and_example_are_the_same_action() {
+    let catalog = SkillCatalog::new(builtin_skills()).unwrap();
+    let skill = catalog.find("browse-the-web").unwrap();
+    let copy = skill.friendly_card_copy();
+    assert_eq!(copy.friendly_title, "Look through a website");
+    assert!(copy.summary.contains("Google Chrome"));
+    assert!(copy.summary.contains("password"));
+    for shortcut in [
+        "/browse-the-web",
+        "/chrome",
+        "/look-online",
+        copy.sample_draft.as_str(),
+    ] {
+        let invocation = catalog.resolve(shortcut).unwrap().unwrap();
+        assert_eq!(
+            invocation.skill.kind,
+            SkillKind::Action(SkillAction::BrowseWeb),
+            "{shortcut}"
+        );
+    }
+    let example = catalog.resolve(&copy.sample_draft).unwrap().unwrap();
+    assert!(example.arguments.contains("library website"));
+    let visible = format!("{} {}", copy.summary, copy.example_display);
+    let lower = visible.to_lowercase();
+    assert!(!lower.contains("git clone"));
+    assert!(!lower.contains("developer mode"));
+    assert!(!lower.contains("mcpservers"));
 }

@@ -862,7 +862,7 @@ fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl Into
                     .and_then(|answer| answer.segments.get(segment))
                     .is_some_and(|part| part.soft);
                 (
-                    render_assistant_segment(state, msg, message, segment, streaming, chat, cx)
+                    render_assistant_segment(shell, msg, message, segment, streaming, cx)
                         .into_any_element(),
                     // A paragraph continued between sentences gets no gap.
                     match (segment, soft) {
@@ -941,6 +941,7 @@ fn render_user_message(
         .w_full()
         .justify_end()
         .items_start()
+        .flex_wrap()
         .gap(chat.row_gap)
         .children(
             shell
@@ -948,7 +949,18 @@ fn render_user_message(
                 .share
                 .control(&msg.id, !msg.text.trim().is_empty(), index, cx),
         )
-        .child(crate::voice_view::read_button(&msg.id, index, cx))
+        .child(crate::voice_view::read_button(shell, &msg.id, index, cx))
+        .children(crate::voice_view::message_transport(
+            &shell.voice.state,
+            &msg.id,
+            index,
+            (
+                "voice-pause-message",
+                "voice-resume-message",
+                "voice-stop-message",
+            ),
+            cx,
+        ))
         .child(
             design::button(("copy-user-message", index), "", cx)
                 .ghost()
@@ -1265,14 +1277,14 @@ fn render_thinking(
 }
 
 fn render_assistant_segment(
-    state: &WorkspaceState,
+    shell: &Shell,
     msg: &ChatMessage,
     index: usize,
     segment: usize,
     streaming: bool,
-    chat: &ChatPresentation,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
+    let Shell { state, chat, .. } = shell;
     let t = design::tokens(cx);
     let markdown = chat
         .markdown
@@ -1290,6 +1302,7 @@ fn render_assistant_segment(
     let mut content = v_flex().flex_1().min_w_0().gap(t.space.small);
     if first && answering && msg.text.len() >= 800 {
         content = content.child(h_flex().w_full().child(crate::voice_view::read_button_at(
+            shell,
             &msg.id,
             index,
             "voice-read-message-top",
@@ -1486,7 +1499,18 @@ fn render_assistant_segment(
             content = content.child(
                 h_flex()
                     .id(("message-actions", index))
-                    .child(crate::voice_view::read_button(&msg.id, index, cx))
+                    .child(crate::voice_view::read_button(shell, &msg.id, index, cx))
+                    .children(crate::voice_view::message_transport(
+                        &shell.voice.state,
+                        &msg.id,
+                        index,
+                        (
+                            "voice-pause-message",
+                            "voice-resume-message",
+                            "voice-stop-message",
+                        ),
+                        cx,
+                    ))
                     .w_full()
                     .flex_wrap()
                     .items_center()
@@ -2433,7 +2457,26 @@ mod tests {
             assert!(window.find("chat-history-rail-collapsed").visible());
             window.click("chat-history-expand-btn", cx);
             window.render_frame(cx);
+            // The compact drawer scrolls navigation and history together.
+            // Conversations remain reachable below the page links.
+            for _ in 0..40 {
+                if window.find("chat-history-rail").visible() {
+                    break;
+                }
+                window.scroll(
+                    "sidebar-nav-scroll",
+                    ScrollDelta::Pixels(point(px(0.), px(-40.))),
+                    cx,
+                );
+                window.render_frame(cx);
+            }
             assert!(window.find("chat-history-rail").visible());
+            window.scroll(
+                "sidebar-nav-scroll",
+                ScrollDelta::Pixels(point(px(0.), px(10000.))),
+                cx,
+            );
+            window.render_frame(cx);
             window.click("chat-history-collapse-btn", cx);
             window.render_frame(cx);
             assert!(window.try_find("chat-history-rail").is_none());

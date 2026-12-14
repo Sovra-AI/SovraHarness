@@ -40,16 +40,18 @@ sovra-wasm = { workspace = true }
 tracing = { workspace = true }
 tracing-appender = { workspace = true }
 tracing-subscriber = { workspace = true }
-velopack = { workspace = true }
+# `public-utils` exposes the feed reader, so a copy Velopack does not treat as
+# installed can still see a newer release. Applying it still uses UpdateManager.
+velopack = { workspace = true, features = ["public-utils"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+zip = { workspace = true }
 
 [dev-dependencies]
 async-channel = { workspace = true }
 async-trait = { workspace = true }
-serde_json = { workspace = true }
-sha2 = { workspace = true }
 # The update tests build real Velopack packages and a throwaway install.
 tempfile = { workspace = true }
-zip = { workspace = true }
 # The two-computer test waits on runtime events with a deadline; the app itself never
 # names tokio (the runtime owns it).
 tokio = { workspace = true }

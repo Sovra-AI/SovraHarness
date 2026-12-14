@@ -164,6 +164,31 @@ impl LoadedCode for WasmCode {
         arguments: &Value,
         host: Arc<dyn CodeHost>,
     ) -> Result<String, String> {
+        self.call_timed(tool, arguments, host, clock_now)
+    }
+}
+
+// Empty in production, so the call uses the real clock. Tests set it to move
+// the budget past module startup without waiting out the wall clock.
+std::thread_local! {
+    static TEST_CLOCK: std::cell::RefCell<Option<Box<dyn FnMut() -> std::time::Instant>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn clock_now() -> std::time::Instant {
+    let custom = TEST_CLOCK.with(|slot| slot.borrow_mut().as_mut().map(|clock| clock()));
+    custom.unwrap_or_else(std::time::Instant::now)
+}
+
+impl WasmCode {
+    fn call_timed(
+        &self,
+        tool: &str,
+        arguments: &Value,
+        host: Arc<dyn CodeHost>,
+        mut now: impl FnMut() -> std::time::Instant,
+    ) -> Result<String, String> {
+        let started = now();
         let arguments = serde_json::to_vec(arguments).map_err(|_| BROKEN.to_owned())?;
         if tool.len() + arguments.len() > MAX_INPUT_BYTES {
             return Err("The request for this tool is too large.".into());
@@ -200,6 +225,12 @@ impl LoadedCode for WasmCode {
                         .to_owned(),
                 }
             })?;
+        // Starting the module and allocating its arguments are part of the
+        // same budget as the fuel-slice loop. A call that has already used
+        // the time never reaches that loop.
+        if now().saturating_duration_since(started) >= self.max_time {
+            return Err(TOOK_TOO_LONG.into());
+        }
         let memory = instance
             .get_memory(&store, "memory")
             .ok_or_else(|| BROKEN.to_owned())?;
@@ -211,7 +242,15 @@ impl LoadedCode for WasmCode {
             .map_err(|_| BROKEN.to_owned())?;
         let (name_ptr, name_len) = place(&mut store, alloc, memory, tool.as_bytes())?;
         let (args_ptr, args_len) = place(&mut store, alloc, memory, &arguments)?;
-        let packed = self.run(&mut store, call, (name_ptr, name_len, args_ptr, args_len))?;
+        if now().saturating_duration_since(started) >= self.max_time {
+            return Err(TOOK_TOO_LONG.into());
+        }
+        let packed = self.run(
+            &mut store,
+            call,
+            (name_ptr, name_len, args_ptr, args_len),
+            started,
+        )?;
         let packed = u64::from_ne_bytes(packed.to_ne_bytes());
         let (pointer, length) = (packed >> 32, packed & 0xffff_ffff);
         let length = usize::try_from(length).map_err(|_| BROKEN.to_owned())?;
@@ -233,13 +272,14 @@ impl LoadedCode for WasmCode {
 impl WasmCode {
     /// Runs the tool with its instruction budget handed out in slices, looking at
     /// the clock between them, so a call ends by `max_time` on any computer.
+    /// `started` is when the call began, before the module was instantiated.
     fn run(
         &self,
         store: &mut Store<Guest>,
         call: TypedFunc<(i32, i32, i32, i32), i64>,
         params: (i32, i32, i32, i32),
+        started: std::time::Instant,
     ) -> Result<i64, String> {
-        let started = std::time::Instant::now();
         let mut unspent = store.get_fuel().map_err(|_| BROKEN.to_owned())?;
         let first = unspent.min(FUEL_SLICE);
         unspent -= first;

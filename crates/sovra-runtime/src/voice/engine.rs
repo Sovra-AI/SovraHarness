@@ -1,7 +1,7 @@
 //! Fixed local speech commands. No shell, server, telemetry, or model-supplied arguments.
 use super::package;
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::{
         Arc,
@@ -62,22 +62,32 @@ async fn run(mut command: Command, signal: &AtomicU8) -> Result<Vec<u8>, String>
     result.map(|()| output)
 }
 
-async fn cancelled(signal: &AtomicU8) {
+pub(super) async fn cancelled(signal: &AtomicU8) {
     while signal.load(Ordering::SeqCst) == crate::download::GO {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
+#[derive(serde::Deserialize)]
+pub(super) struct Transcript {
+    pub text: String,
+    #[serde(default)]
+    pub lang: String,
+}
+
 pub(super) async fn transcribe(
     root: &Path,
-    wav: &Path,
+    pieces: &[PathBuf],
     signal: &Arc<AtomicU8>,
-) -> Result<String, String> {
+) -> Result<Vec<Transcript>, String> {
     let model = root.join("installed").join(package::WHISPER);
     let mut command = Command::new(package::executable(root, "sherpa-onnx-offline")?);
     command
         .arg("--print-args=false")
         .arg("--num-threads=2")
+        .arg("--model-type=whisper")
+        .arg("--whisper-task=transcribe")
+        .arg("--whisper-tail-paddings=300")
         .arg(format!(
             "--whisper-encoder={}",
             model.join("base-encoder.int8.onnx").display()
@@ -90,19 +100,16 @@ pub(super) async fn transcribe(
             "--tokens={}",
             model.join("base-tokens.txt").display()
         ))
-        .arg(wav);
+        .args(pieces);
     let output = run(command, signal).await?;
-    let value: serde_json::Value = serde_json::from_slice(&output)
+    let transcripts = serde_json::Deserializer::from_slice(&output)
+        .into_iter::<Transcript>()
+        .collect::<Result<Vec<_>, _>>()
         .map_err(|_| "Voice couldn't understand this recording. Please try again.".to_owned())?;
-    let text = value
-        .get("text")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default()
-        .trim();
-    if text.is_empty() {
-        return Err("I couldn't hear any words. Try speaking closer to the microphone.".into());
+    if transcripts.len() != pieces.len() {
+        return Err("Voice didn't finish the recording. Please try again.".into());
     }
-    Ok(text.to_owned())
+    Ok(transcripts)
 }
 
 pub(super) async fn synthesize(

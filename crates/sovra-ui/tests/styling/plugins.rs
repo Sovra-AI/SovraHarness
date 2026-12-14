@@ -175,6 +175,15 @@ fn workspace_samples_require_review_and_open_at_supported_sizes(cx: &mut TestApp
     }
 }
 
+/// Opens an installed Sovra plugin's full controls with **Manage** on its card.
+/// Its controls then use ids numbered from 10 000 plus its place on the page.
+fn manage(window: &mut gpui_kit::Window, official: usize, cx: &mut gpui_kit::App) -> usize {
+    reveal(window, ("plugin-official-manage", official), cx);
+    window.click(("plugin-official-manage", official), cx);
+    window.render_frame(cx);
+    10_000 + official
+}
+
 fn reveal(
     window: &mut gpui_kit::Window,
     id: impl Into<gpui_kit::ElementId>,
@@ -190,6 +199,20 @@ fn reveal_in(
     cx: &mut gpui_kit::App,
 ) {
     let id = id.into();
+    window.render_frame(cx);
+    if pane_id == "sovra-plugins-view" && window.try_find(id.clone()).is_none() {
+        // Like a person, open the other tab when the control is not on this one.
+        for tab in ["plugin-tab-yours", "plugin-tab-official"] {
+            if window.try_find(tab).is_some() {
+                reveal_in(window, pane_id, tab, cx);
+                window.click(tab, cx);
+                window.render_frame(cx);
+                if window.try_find(id.clone()).is_some() {
+                    break;
+                }
+            }
+        }
+    }
     for _ in 0..60 {
         window.render_frame(cx);
         let pane = window.find(pane_id).bounds();
@@ -220,7 +243,9 @@ fn reveal_in(
             cx,
         );
     }
-    panic!("plugin control must be reachable");
+    let pane = window.find(pane_id).bounds();
+    let target = window.find(id).bounds();
+    panic!("plugin control must be reachable: pane {pane:?}, control {target:?}");
 }
 
 #[gpui_kit::test]
@@ -674,9 +699,12 @@ fn switched_off_plugin_shows_its_own_offline_cleanup_guide_and_connections(
         })))
         .unwrap();
     cx.run_until_parked();
+    let (pool, _) = pool();
+    let managed = 10_000 + pool;
     cx.update_window(window.into(), |_, window, cx| {
-        reveal(window, ("plugin-remove", 0usize), cx);
-        window.click(("plugin-remove", 0usize), cx);
+        manage(window, pool, cx);
+        reveal(window, ("plugin-remove", managed), cx);
+        window.click(("plugin-remove", managed), cx);
     })
     .unwrap();
     events
@@ -684,13 +712,13 @@ fn switched_off_plugin_shows_its_own_offline_cleanup_guide_and_connections(
         .unwrap();
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| {
-        reveal(window, ("plugin-cleanup-copy", 0usize), cx);
-        window.click(("plugin-cleanup-copy", 0usize), cx);
+        reveal(window, ("plugin-cleanup-copy", managed), cx);
+        window.click(("plugin-cleanup-copy", managed), cx);
         let copied = cx.read_from_clipboard().unwrap().text().unwrap();
         assert!(copied.contains("Stop the test worker on each computer."));
         assert!(copied.contains("Worker dashboard (https://example.com/mcp)"));
-        reveal(window, ("plugin-cleanup-chat", 0usize), cx);
-        window.click(("plugin-cleanup-chat", 0usize), cx);
+        reveal(window, ("plugin-cleanup-chat", managed), cx);
+        window.click(("plugin-cleanup-chat", managed), cx);
         window.render_frame(cx);
         assert!(window.try_find("sovra-plugins-view").is_none());
         window.remove_window();
@@ -829,7 +857,7 @@ fn whats_included_opens_inside_its_plugin_card_and_closes_without_a_command(
 }
 
 #[gpui_kit::test]
-fn the_two_ways_to_add_sit_side_by_side_only_when_they_fit(cx: &mut TestAppContext) {
+fn the_ways_to_add_sit_side_by_side_only_when_they_fit(cx: &mut TestAppContext) {
     for sizing in SIZES {
         let (window, _commands, _events) = plugins_window(cx, sizing, ThemeMode::Light);
         cx.update_window(window.into(), |_, window, cx| {
@@ -837,17 +865,17 @@ fn the_two_ways_to_add_sit_side_by_side_only_when_they_fit(cx: &mut TestAppConte
             window.render_frame(cx);
             reveal(window, "plugin-github-add", cx);
             let github = window.find("plugin-add-github").bounds();
-            let catalog = window.find("plugin-add-catalog").bounds();
+            let folder = window.find("plugin-add-folder").bounds();
             let wide = sizing.0 > 2000.;
             if wide {
                 assert!(
-                    catalog.left() > github.right(),
-                    "wide windows put the catalog beside GitHub"
+                    folder.left() > github.right(),
+                    "wide windows put the folder beside GitHub"
                 );
             } else {
                 assert!(
-                    catalog.left() <= github.left(),
-                    "narrow windows stack the two ways"
+                    folder.left() <= github.left(),
+                    "narrow windows stack the ways"
                 );
             }
             window.remove_window();
@@ -1128,8 +1156,13 @@ fn an_official_plugin_installs_with_one_click_then_offers_to_try_it(cx: &mut Tes
                         && action.right() <= card.right() + px(1.),
                     "the next step stays inside the card, below the summary"
                 );
-                // It is also listed with the plugins you have, under its everyday name.
-                assert!(window.try_find(("plugin-card", 0usize)).is_some());
+                // Its full controls are one Manage away, under its everyday name.
+                let managed = manage(window, pool, cx);
+                let name = accessible(window, ("plugin-card", managed));
+                assert!(name.contains(official.title), "{name}");
+                reveal(window, ("plugin-official-back", pool), cx);
+                window.click(("plugin-official-back", pool), cx);
+                window.render_frame(cx);
                 for step in 1..official.actions.len() {
                     // Every next step stays reachable, wrapping at narrow sizes.
                     reveal(window, ("plugin-official-action", pool * 8 + step), cx);
@@ -1767,9 +1800,10 @@ fn choosing_a_board_installs_its_plugin_and_opens_the_setup(cx: &mut TestAppCont
             reveal(window, "plugin-board-start", cx);
             // Only a Raspberry Pi or Pico asks which model it is.
             assert!(window.try_find("plugin-board-model").is_none());
-            // Under Your plugins it says who made it, never a commit ID.
+            // Its full controls say who made it, never a commit ID.
+            let managed = manage(window, index, cx);
             let label = window
-                .find(("plugin-card", 0usize))
+                .find(("plugin-card", managed))
                 .label()
                 .unwrap_or_default()
                 .to_string();
@@ -1936,39 +1970,12 @@ fn plugins_page_reads_as_the_same_catalogue_as_skills(cx: &mut TestAppContext) {
                         action,
                     );
                 }
-                let on_label = accessible(window, ("plugin-toggle", 0usize));
-                let off_label = accessible(window, ("plugin-toggle", 1usize));
-                assert!(on_label.contains("Turn off"), "{on_label}");
-                assert!(off_label.contains("Turn on"), "{off_label}");
-                assert!(accessible(window, ("plugin-card", 0usize)).contains("On"));
-                assert!(accessible(window, ("plugin-card", 1usize)).contains("Off"));
-                card_inside_column(
-                    window,
-                    cx,
-                    ("plugin-card", 0usize),
-                    ("plugin-card-summary", 0usize),
-                    ("plugin-toggle", 0usize),
-                );
-                card_inside_column(
-                    window,
-                    cx,
-                    ("plugin-card", 1usize),
-                    ("plugin-card-summary", 1usize),
-                    ("plugin-toggle", 1usize),
-                );
                 card_inside_column(
                     window,
                     cx,
                     ("plugin-workspace-card", 0usize),
                     ("plugin-workspace-summary", 0usize),
                     ("plugin-workspace-example", 0usize),
-                );
-                card_inside_column(
-                    window,
-                    cx,
-                    ("plugin-catalog-entry", 0usize),
-                    ("plugin-catalog-summary", 0usize),
-                    ("plugin-install", 0usize),
                 );
                 let column = window.find("plugin-browser").bounds();
                 let wide = column.size.width
@@ -2015,57 +2022,62 @@ fn plugins_page_reads_as_the_same_catalogue_as_skills(cx: &mut TestAppContext) {
                         "a wide window puts two Sovra plugins on one row: {first:?} {second:?}"
                     );
                 }
+                // Two tabs: Made by Sovra (open first) and Your plugins.
                 let official = sovra_core::plugins::OFFICIAL_PLUGINS.len() + 1;
                 let samples = sovra_core::plugins::WorkspaceExample::ALL.len();
-                assert_filter_count(window, "plugin-filter-all", official + samples + 2 + 2 + 1);
-                assert_filter_count(window, "plugin-filter-official", official);
-                assert_filter_count(window, "plugin-filter-samples", samples);
-                assert_filter_count(window, "plugin-filter-yours", 2);
-                assert_filter_count(window, "plugin-filter-add", 2);
-                assert_filter_count(window, "plugin-filter-catalog", 1);
-                reveal(window, "plugin-filter-samples", cx);
-                window.click("plugin-filter-samples", cx);
-                window.render_frame(cx);
-                assert!(window.try_find(("plugin-official-card", 0usize)).is_none());
+                assert_filter_count(window, "plugin-tab-official", official + samples);
+                assert_filter_count(window, "plugin-tab-yours", 2 + 1);
+                assert!(window.try_find("voice-plugin").is_some());
                 assert!(window.try_find(("plugin-workspace-card", 0usize)).is_some());
                 assert!(window.try_find(("plugin-card", 0usize)).is_none());
                 assert!(window.try_find("plugin-add-github").is_none());
                 assert!(window.try_find(("plugin-catalog-entry", 0usize)).is_none());
-                reveal(window, "plugin-filter-official", cx);
-                window.click("plugin-filter-official", cx);
-                window.render_frame(cx);
-                assert!(window.try_find("voice-plugin").is_some());
-                assert!(window.try_find(("plugin-official-card", 0usize)).is_some());
-                assert!(window.try_find(("plugin-workspace-card", 0usize)).is_none());
-                assert!(window.try_find(("plugin-card", 0usize)).is_none());
-                reveal(window, "plugin-filter-yours", cx);
-                window.click("plugin-filter-yours", cx);
+                reveal(window, "plugin-tab-yours", cx);
+                window.click("plugin-tab-yours", cx);
                 window.render_frame(cx);
                 assert!(window.try_find("voice-plugin").is_none());
-                assert!(window.try_find(("plugin-card", 0usize)).is_some());
                 assert!(window.try_find(("plugin-official-card", 0usize)).is_none());
-                reveal(window, "plugin-filter-add", cx);
-                window.click("plugin-filter-add", cx);
-                window.render_frame(cx);
-                assert!(window.try_find("plugin-add-github").is_some());
-                assert!(window.try_find("plugin-add-catalog").is_some());
-                assert!(window.try_find(("plugin-card", 0usize)).is_none());
-                assert!(window.try_find(("plugin-official-card", 0usize)).is_none());
-                reveal(window, "plugin-filter-catalog", cx);
-                window.click("plugin-filter-catalog", cx);
-                window.render_frame(cx);
-                assert!(window.try_find(("plugin-catalog-entry", 0usize)).is_some());
-                assert!(window.try_find(("plugin-official-card", 0usize)).is_none());
+                assert!(window.try_find(("plugin-workspace-card", 0usize)).is_none());
+                let on_label = accessible(window, ("plugin-toggle", 0usize));
+                let off_label = accessible(window, ("plugin-toggle", 1usize));
+                assert!(on_label.contains("Turn off"), "{on_label}");
+                assert!(off_label.contains("Turn on"), "{off_label}");
+                assert!(accessible(window, ("plugin-card", 0usize)).contains("On"));
+                assert!(accessible(window, ("plugin-card", 1usize)).contains("Off"));
+                card_inside_column(
+                    window,
+                    cx,
+                    ("plugin-card", 0usize),
+                    ("plugin-card-summary", 0usize),
+                    ("plugin-toggle", 0usize),
+                );
+                card_inside_column(
+                    window,
+                    cx,
+                    ("plugin-card", 1usize),
+                    ("plugin-card-summary", 1usize),
+                    ("plugin-toggle", 1usize),
+                );
+                card_inside_column(
+                    window,
+                    cx,
+                    ("plugin-catalog-entry", 0usize),
+                    ("plugin-catalog-summary", 0usize),
+                    ("plugin-install", 0usize),
+                );
+                // The ways to add wait behind one button, so the list stays calm.
                 assert!(window.try_find("plugin-add-github").is_none());
-                reveal(window, "plugin-filter-all", cx);
-                window.click("plugin-filter-all", cx);
+                reveal(window, "plugin-add-toggle", cx);
+                window.click("plugin-add-toggle", cx);
                 window.render_frame(cx);
                 assert!(window.try_find("plugin-add-github").is_some());
+                assert!(window.try_find("plugin-add-folder").is_some());
                 assert!(window.try_find("plugin-add-catalog").is_some());
-                assert!(window.try_find(("plugin-official-card", 0usize)).is_some());
-                assert!(window.try_find("voice-plugin").is_some());
                 assert!(window.try_find(("plugin-card", 0usize)).is_some());
-                assert!(window.try_find(("plugin-catalog-entry", 0usize)).is_some());
+                reveal(window, "plugin-add-toggle", cx);
+                window.click("plugin-add-toggle", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("plugin-add-github").is_none());
                 window.remove_window();
             })
             .unwrap();
@@ -2107,9 +2119,9 @@ fn search_stays_visible_with_no_plugins_and_with_fewer_than_four(cx: &mut TestAp
                     window.try_find("plugin-search").is_some(),
                     "search is on the page before any plugin is installed"
                 );
-                assert!(window.try_find("plugin-filter-catalog").is_none());
-                assert_filter_count(window, "plugin-filter-yours", 0);
-                assert!(window.try_find("plugin-add-github").is_some());
+                assert_filter_count(window, "plugin-tab-yours", 0);
+                // With nothing added yet, Your plugins opens on the ways to add one.
+                reveal(window, "plugin-add-github", cx);
             })
             .unwrap();
             let installed = (0..3)
@@ -2136,7 +2148,7 @@ fn search_stays_visible_with_no_plugins_and_with_fewer_than_four(cx: &mut TestAp
                     window.try_find("plugin-search").is_some(),
                     "search stays when fewer than four plugins are installed"
                 );
-                assert_filter_count(window, "plugin-filter-yours", 3);
+                assert_filter_count(window, "plugin-tab-yours", 3);
                 reveal(window, "plugin-search", cx);
                 window.remove_window();
             })
@@ -2169,15 +2181,15 @@ fn voice_turns_on_from_its_single_plugins_card(cx: &mut TestAppContext) {
         assert!(window.try_find("voice-plugin").is_some());
         assert!(window.try_find("plugin-installed-voice").is_none());
         assert!(window.try_find("plugin-voice-toggle").is_none());
-        reveal(window, "plugin-filter-yours", cx);
-        window.click("plugin-filter-yours", cx);
+        reveal(window, "plugin-tab-yours", cx);
+        window.click("plugin-tab-yours", cx);
         window.render_frame(cx);
         assert!(
             window.try_find("voice-plugin").is_none(),
             "Your plugins does not show Voice a second time"
         );
-        reveal(window, "plugin-filter-official", cx);
-        window.click("plugin-filter-official", cx);
+        reveal(window, "plugin-tab-official", cx);
+        window.click("plugin-tab-official", cx);
         window.render_frame(cx);
         assert!(window.try_find("voice-plugin").is_some());
         reveal(window, "voice-enable", cx);
@@ -2235,6 +2247,8 @@ fn search_narrows_installed_plugins_and_catalog_entries_together(cx: &mut TestAp
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             window.render_frame(cx);
+            reveal(window, "plugin-tab-yours", cx);
+            window.click("plugin-tab-yours", cx);
             reveal(window, "plugin-search", cx);
             window.click("plugin-search", cx);
             window.input(query, cx);
@@ -2253,6 +2267,326 @@ fn search_narrows_installed_plugins_and_catalog_entries_together(cx: &mut TestAp
                 window.try_find(("plugin-official-card", 0usize)).is_none(),
                 "Sovra-made cards hide when the search misses them ({query})"
             );
+            window.remove_window();
+        })
+        .unwrap();
+    }
+}
+
+/// A plugin being made can be added from its folder through the system's folder
+/// chooser, and its card says where it came from and offers Check for update.
+#[gpui_kit::test]
+fn a_plugin_folder_on_this_computer_is_added_through_the_folder_chooser(cx: &mut TestAppContext) {
+    for sizing in SIZES {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let (window, commands, events) = plugins_window(cx, sizing, mode);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                reveal(window, "plugin-folder-choose", cx);
+                let card = window.find("plugin-add-folder").bounds();
+                let button = window.find("plugin-folder-choose").bounds();
+                assert!(
+                    button.right() <= card.right(),
+                    "Choose folder fits its card at {sizing:?}"
+                );
+                window.click("plugin-folder-choose", cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            assert!(cx.did_prompt_for_paths(), "the folder chooser opens");
+            let chosen = std::env::temp_dir().join("lucky-dice");
+            let answer = chosen.clone();
+            cx.simulate_path_prompt_response(move |options| {
+                assert!(options.directories && !options.files && !options.multiple);
+                Some(vec![answer])
+            });
+            cx.run_until_parked();
+            assert!(
+                std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                    &command,
+                    Command::Plugins(PluginCommand::AddFromFolder { directory }) if *directory == chosen
+                )),
+                "the chosen folder is added"
+            );
+
+            let mut plugin = github_plugin();
+            plugin.github = None;
+            plugin.catalog_url =
+                sovra_core::plugins::folder_source(&chosen).expect("absolute folder");
+            let id = plugin.entry.id.clone();
+            events
+                .send_blocking(Event::Plugins(PluginEvent::Loaded(PluginLibrary {
+                    catalog_url: None,
+                    installed: vec![plugin],
+                })))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let label = accessible(window, ("plugin-card", 0usize));
+                assert!(label.ends_with("On this computer"), "{label}");
+                assert!(!label.contains("GitHub"), "{label}");
+                assert!(
+                    !label.contains(".."),
+                    "one full stop between parts: {label}"
+                );
+                reveal(window, ("plugin-check-update", 0usize), cx);
+                window.click(("plugin-check-update", 0usize), cx);
+                window.remove_window();
+            })
+            .unwrap();
+            assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                &command,
+                Command::Plugins(PluginCommand::CheckForUpdate { id: checked }) if *checked == id
+            )));
+        }
+    }
+}
+
+/// Two tabs instead of a row of chips: Made by Sovra first, Your plugins second.
+/// The ways to add wait behind one button and close once the plugin is added.
+#[gpui_kit::test]
+fn adding_a_plugin_closes_the_ways_to_add_and_shows_it_in_your_plugins(cx: &mut TestAppContext) {
+    for sizing in SIZES {
+        let (window, _commands, events) = plugins_window(cx, sizing, ThemeMode::Light);
+        let first = github_plugin();
+        events
+            .send_blocking(Event::Plugins(PluginEvent::Loaded(PluginLibrary {
+                catalog_url: None,
+                installed: vec![first.clone()],
+            })))
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find(("plugin-official-card", 0usize)).is_some());
+            assert!(window.try_find("plugin-add-toggle").is_none());
+            reveal(window, "plugin-tab-yours", cx);
+            window.click("plugin-tab-yours", cx);
+            reveal(window, "plugin-add-toggle", cx);
+            window.click("plugin-add-toggle", cx);
+            reveal(window, "plugin-folder-choose", cx);
+            reveal(window, "plugin-github-address", cx);
+            window.click("plugin-github-address", cx);
+            window.input("owner/dice", cx);
+            reveal(window, "plugin-github-add", cx);
+            window.click("plugin-github-add", cx);
+        })
+        .unwrap();
+        let mut second = github_plugin();
+        second.entry.id = "io.github.owner.dice".into();
+        second.entry.title = "owner/dice".into();
+        let package: sovra_core::plugins::PluginPackage = serde_json::from_slice(include_bytes!(
+            "../../../../examples/plugins/packages/weekly-planning-1.0.0.json"
+        ))
+        .unwrap();
+        events
+            .send_blocking(Event::Plugins(PluginEvent::Added {
+                id: second.entry.id.clone(),
+                package,
+                left_out: Vec::new(),
+                enabled: false,
+            }))
+            .unwrap();
+        events
+            .send_blocking(Event::Plugins(PluginEvent::Loaded(PluginLibrary {
+                catalog_url: None,
+                installed: vec![first.clone(), second],
+            })))
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window.try_find("plugin-add-github").is_none(),
+                "the ways to add close after an add"
+            );
+            assert!(window.try_find(("plugin-official-card", 0usize)).is_none());
+            assert_filter_count(window, "plugin-tab-yours", 2);
+            window.remove_window();
+        })
+        .unwrap();
+    }
+}
+/// Regression: pasting `git@github.com:…` and pressing Enter did nothing visible.
+/// Enter must send the add, and the answer must appear inside the GitHub card, not
+/// at the top of a page scrolled far above it.
+#[gpui_kit::test]
+fn github_add_answers_next_to_the_address_box_and_enter_submits(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(
+                sovra_core::models::InterfaceScale::from_percent(scale),
+                cx,
+            );
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| Shell::new(0, window, cx));
+            shell.update(cx, |shell, cx| {
+                shell.select_tab(sovra_core::NavTab::Plugins, cx);
+            });
+            Root::new(shell, window, cx)
+        });
+        let ssh = "git@github.com:owner/writing-skills.git";
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "plugin-github-address", cx);
+            window.click("plugin-github-address", cx);
+            window.input(ssh, cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                command,
+                Command::Plugins(PluginCommand::AddFromGitHub { address }) if address == ssh
+            )),
+            "Enter in the GitHub address box sends Add from GitHub"
+        );
+        events
+            .send_blocking(Event::Plugins(PluginEvent::Error(
+                "That repository could not be read.".into(),
+            )))
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "plugin-notice", cx);
+            let card = window.find("plugin-add-github").bounds();
+            let notice = window.find("plugin-notice").bounds();
+            assert!(
+                notice.top() >= card.top() && notice.bottom() <= card.bottom(),
+                "the problem is shown inside the GitHub card"
+            );
+            let hero = window.find("plugins-hero").bounds();
+            assert!(
+                notice.top() > hero.bottom(),
+                "the problem is not drawn at the top of the page"
+            );
+        })
+        .unwrap();
+    }
+}
+
+/// After a plugin of your own is added, turning it on is one click: a plugin with
+/// code shows what its code can reach with **Allow and turn on** straight away.
+#[gpui_kit::test]
+fn a_plugin_you_add_is_one_click_from_on(cx: &mut TestAppContext) {
+    for sizing in SIZES {
+        let (window, commands, events) = plugins_window(cx, sizing, ThemeMode::Light);
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "plugin-github-address", cx);
+            window.click("plugin-github-address", cx);
+            window.input("Sovra-AI/SovraHarness", cx);
+            reveal(window, "plugin-github-add", cx);
+            window.click("plugin-github-add", cx);
+            window.render_frame(cx);
+            let notice = accessible(window, "plugin-notice");
+            assert!(notice.contains("Adding Sovra-AI/SovraHarness"), "{notice}");
+        })
+        .unwrap();
+        let (plugin, package) = code_plugin();
+        events
+            .send_blocking(Event::Plugins(PluginEvent::Added {
+                id: plugin.entry.id.clone(),
+                package: package.clone(),
+                left_out: Vec::new(),
+                enabled: false,
+            }))
+            .unwrap();
+        events
+            .send_blocking(Event::Plugins(PluginEvent::Loaded(PluginLibrary {
+                catalog_url: None,
+                installed: vec![plugin.clone()],
+            })))
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        // The reload forgets what its code reaches; Sovra asks again by itself.
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                command,
+                Command::Plugins(PluginCommand::Inspect { id }) if id == plugin.entry.id
+            ))
+        );
+        events
+            .send_blocking(Event::Plugins(PluginEvent::Details {
+                id: plugin.entry.id.clone(),
+                package,
+            }))
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        // The "Added" pop-up fades by itself after a few seconds.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(10));
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("plugin-add-github").is_none());
+            reveal(window, ("plugin-code-allow", 0usize), cx);
+            window.click(("plugin-code-allow", 0usize), cx);
+            window.remove_window();
+        })
+        .unwrap();
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                command,
+                Command::Plugins(PluginCommand::AllowCode { id, .. }) if id == plugin.entry.id
+            ))
+        );
+    }
+}
+
+/// Sovra's own plugins stay under Made by Sovra, even once installed; Your plugins
+/// holds only what you added. **Manage** opens an installed one's full controls.
+#[gpui_kit::test]
+fn sovra_plugins_and_your_plugins_stay_apart(cx: &mut TestAppContext) {
+    for sizing in SIZES {
+        let (window, _commands, events) = plugins_window(cx, sizing, ThemeMode::Dark);
+        let (pool, _) = pool();
+        let (official, _) = installed_official(pool, true);
+        let mine = github_plugin();
+        events
+            .send_blocking(Event::Plugins(PluginEvent::Loaded(PluginLibrary {
+                catalog_url: None,
+                installed: vec![official, mine],
+            })))
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_filter_count(window, "plugin-tab-yours", 1);
+            reveal(window, "plugin-tab-yours", cx);
+            window.click("plugin-tab-yours", cx);
+            window.render_frame(cx);
+            let card = accessible(window, ("plugin-card", 0usize));
+            assert!(card.contains("owner/writing-skills"), "{card}");
+            assert!(window.try_find(("plugin-card", 1usize)).is_none());
+            reveal(window, "plugin-tab-official", cx);
+            window.click("plugin-tab-official", cx);
+            reveal(window, ("plugin-official-manage", pool), cx);
+            window.click(("plugin-official-manage", pool), cx);
+            window.render_frame(cx);
+            let managed = 10_000 + pool;
+            reveal(window, ("plugin-remove", managed), cx);
+            reveal(window, ("plugin-toggle", managed), cx);
+            reveal(window, ("plugin-official-back", pool), cx);
+            window.click(("plugin-official-back", pool), cx);
+            window.render_frame(cx);
+            assert!(window.try_find(("plugin-official-card", pool)).is_some());
             window.remove_window();
         })
         .unwrap();

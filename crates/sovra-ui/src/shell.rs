@@ -194,6 +194,10 @@ pub struct Shell {
     _people_search_events: Subscription,
     /// Exact text of Message on `WhatsApp`, until that review appears in chat.
     pub(crate) people_open_review: Option<String>,
+    /// The chat model's choices, open above the message box.
+    pub(crate) chat_models_open: bool,
+    /// How many chat model names are shown before "Show more models".
+    pub(crate) chat_models_shown: usize,
     models: Entity<crate::ModelsView>,
     ai_tiers: Entity<crate::ai_tiers_view::AiTiersView>,
     team_view: Entity<crate::team_view::TeamView>,
@@ -566,6 +570,15 @@ impl Shell {
                 // and nothing else the window shows.
                 let only_streamed_words = batch.iter().all(streams_reply_words);
                 let applied = this.update(cx, |shell, cx| {
+                    // The meter updates ten times a second. A standalone recording snapshot
+                    // only needs the composer redrawn. Mixed batches follow the normal path.
+                    if let [sovra_core::Event::Voice(event @ sovra_core::voice::VoiceEvent::Changed(state))] = batch.as_slice()
+                        && state.activity == sovra_core::voice::VoiceActivity::Recording
+                    {
+                        shell.observe_voice(event, cx);
+                        cx.notify();
+                        return;
+                    }
                     // The first words of a conversation take the welcome block
                     // away, which the shell draws. (The code panel reads code
                     // cards, and those arrive as their own events.)
@@ -664,6 +677,10 @@ impl Shell {
                                 let refresh = browser.browse(browser.query.clone());
                                 shell.index_command(refresh, cx);
                             }
+                        }
+                        if let sovra_core::Event::Chrome(status) = &event {
+                            shell.skill_menu.notice = Some(status.guide.clone());
+                            shell.refresh(cx);
                         }
                         if let sovra_core::Event::Plugins(event) = &event {
                             shell.plugins.state.apply(event);
@@ -1110,6 +1127,13 @@ impl Shell {
                         crate::notifications_view::alert(shell, alert, window, cx);
                     });
                 }
+                // The result of adding a plugin, told wherever the person is.
+                if let Ok(Some(toast)) = this.update(cx, |shell, _| shell.plugins.toast.take()) {
+                    let shell = this.clone();
+                    let _ = development_window.update(cx, |_, window, cx| {
+                        crate::plugin_browser::show_toast(shell, toast, window, cx);
+                    });
+                }
                 if clear_login_password {
                     let _ = development_window.update(cx, |_, window, cx| {
                         if let Some(shell) = this.upgrade() {
@@ -1392,6 +1416,8 @@ impl Shell {
             people_list: std::cell::RefCell::default(),
             _people_search_events: people_search_events,
             people_open_review: None,
+            chat_models_open: false,
+            chat_models_shown: 0,
             models,
             code_view: cx
                 .new(|cx| crate::code_view::CodeView::new(shell_handle.clone(), window, cx)),
@@ -1802,6 +1828,7 @@ impl Shell {
         // Native buttons preserve mouse focus. Release the old page's input so
         // Tab reaches controls on the newly opened page.
         self.focus_handle.focus(window, cx);
+        self.history_overlay_open = false;
         self.select_tab(tab, cx);
     }
 
@@ -2291,9 +2318,19 @@ impl Shell {
     }
 
     fn observe_voice(&mut self, event: &sovra_core::voice::VoiceEvent, cx: &mut Context<Self>) {
+        let was_playing = self.voice.state.message_id.is_some();
         self.voice.state.apply(event);
         match event {
             sovra_core::voice::VoiceEvent::Changed(state) => {
+                if self.voice.awaiting_playback
+                    && (state.message_id.is_some() || state.notice.is_some())
+                {
+                    self.voice.awaiting_playback = false;
+                    self.voice.open = state.notice.is_some();
+                }
+                if was_playing && state.activity == sovra_core::voice::VoiceActivity::Idle {
+                    self.voice.open = state.notice.is_some();
+                }
                 if state.activity == sovra_core::voice::VoiceActivity::Recording {
                     self.voice.levels.rotate_left(1);
                     self.voice.levels[8] = state.input_level;
@@ -2402,6 +2439,13 @@ impl Shell {
         self.started_chat_drafts.remove(&self.state.session_id);
         self.persist_thread(&previous, cx);
         self.clear_composer(window, cx);
+        // The chat screen is selected before focus, so the message box exists
+        // to receive the next keystroke from any page or field.
+        self.select_tab(NavTab::Chat, cx);
+        self.composer_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
         self.refresh(cx);
     }
 
@@ -3079,8 +3123,10 @@ impl Render for Shell {
             .child(body_view)
             .child(
                 h_flex()
+                    .w_full()
                     .h(t.layout.status_height)
                     .flex_shrink_0()
+                    .overflow_hidden()
                     .px(t.space.small)
                     .justify_between()
                     .items_center()
@@ -3092,11 +3138,14 @@ impl Render for Shell {
                     // The installed version, quietly bottom left, for "which version do I have?".
                     // Plain drawn text with no accessible label: labelled elements are what a
                     // phone reads, and its saved readouts must not change with every release.
+                    // It yields width on a narrow window so the bell stays on screen.
                     .child(
                         div()
                             .id("status-version")
                             .test_support()
-                            .flex_shrink_0()
+                            .min_w_0()
+                            .flex_shrink(1.)
+                            .truncate()
                             .px(t.space.small)
                             .child(concat!("Sovra ", env!("CARGO_PKG_VERSION"))),
                     )
@@ -3122,15 +3171,27 @@ impl Render for Shell {
                             RuntimeStatus::Stopped => Some("Disconnected"),
                         };
                         h_flex()
-                            .flex_shrink_0()
+                            .flex_1()
+                            .min_w_0()
+                            .flex_shrink(1.)
                             .items_center()
+                            .justify_end()
                             .gap(t.space.small)
-                            .children(connection)
-                            .children(status_bell.into_iter().flatten())
+                            .children(
+                                connection.map(|label| div().min_w_0().truncate().child(label)),
+                            )
+                            .children(status_bell.into_iter().flatten().map(|item| {
+                                // The pill and the bell stay whole. The model name
+                                // beside them is what gives up width.
+                                div().flex_shrink_0().child(item)
+                            }))
                             .child(
                                 div()
                                     .id("status-model")
                                     .test_support()
+                                    .min_w_0()
+                                    .flex_shrink(1.)
+                                    .truncate()
                                     .role(Role::Button)
                                     .aria_label(model.clone())
                                     .tooltip(|window, cx| {
@@ -3534,7 +3595,9 @@ impl Shell {
                                 connections_summary.as_deref(),
                                 &self.history_search_input,
                                 &self.rename_thread_input,
-                                SidebarChrome::from_flags(false, self.short_window),
+                                // A drawer scrolls as one list so conversation history
+                                // cannot squeeze its navigation out of a small window.
+                                SidebarChrome::Short,
                                 cx,
                             ))
                         }),
@@ -3615,7 +3678,116 @@ fn same_timing(expected: sovra_core::ScheduleCadence, saved: sovra_core::Schedul
 
 #[cfg(test)]
 mod tests {
+    use super::Shell;
     use super::sign_in_url_is_safe;
+    use gpui_kit::component::Root;
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{AppContext as _, Focusable as _, TestAppContext, px, size};
+    use sovra_core::NavTab;
+    use sovra_runtime::Client;
+
+    fn message_box_focused(
+        shell: &gpui_kit::Entity<Shell>,
+        window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::App,
+    ) -> bool {
+        shell.update(cx, |shell, cx| {
+            shell
+                .composer_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        })
+    }
+
+    /// New chat leaves the message box focused, from another page and from another field.
+    #[gpui_kit::test]
+    fn new_chat_focuses_the_message_box(cx: &mut TestAppContext) {
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut view = None;
+        let window = cx.open_window(size(px(1280.), px(1200.)), |window, cx| {
+            let shell = cx.new(|cx| Shell::new(0, window, cx));
+            view = Some(shell.clone());
+            Root::new(shell, window, cx)
+        });
+        let shell = view.unwrap();
+
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let empty = shell.read(cx).state.session_id.clone();
+            window.click("nav-skills", cx);
+            window.render_frame(cx);
+            window.click("skill-search", cx);
+            window.render_frame(cx);
+            assert_ne!(shell.read(cx).state.active_tab, NavTab::Chat);
+            assert!(
+                !message_box_focused(&shell, window, cx),
+                "the message box starts unfocused"
+            );
+            window.click("chat-new-btn", cx);
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.session_id, empty);
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Chat);
+            assert!(shell.read(cx).composer_input.read(cx).value().is_empty());
+            assert!(
+                message_box_focused(&shell, window, cx),
+                "New chat focuses the message box"
+            );
+
+            shell.update(cx, |shell, cx| {
+                shell.fill_composer_draft("keep this", window, cx);
+            });
+            window.click("chat-history-search", cx);
+            window.render_frame(cx);
+            assert!(
+                !message_box_focused(&shell, window, cx),
+                "search has the cursor, not the message box"
+            );
+            window.click("chat-new-btn", cx);
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.session_id, empty);
+            assert!(shell.read(cx).composer_input.read(cx).value().is_empty());
+            assert!(message_box_focused(&shell, window, cx));
+            shell.update(cx, |shell, cx| {
+                shell.send_prompt_text("A real message", window, cx);
+            });
+            let sent = shell.read(cx).state.session_id.clone();
+            window.click("chat-new-btn", cx);
+            window.render_frame(cx);
+            let fresh = shell.read(cx).state.session_id.clone();
+            assert_ne!(fresh, sent);
+            assert!(shell.read(cx).composer_input.read(cx).value().is_empty());
+            window.click("chat-new-btn", cx);
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.session_id, fresh);
+            assert!(message_box_focused(&shell, window, cx));
+        })
+        .unwrap();
+
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut view = None;
+        let window = cx.open_window(size(px(640.), px(420.)), |window, cx| {
+            let shell = cx.new(|cx| Shell::new(0, window, cx));
+            view = Some(shell.clone());
+            Root::new(shell, window, cx)
+        });
+        let shell = view.unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("chat-new-btn-collapsed").visible());
+            window.click("nav-skills", cx);
+            window.render_frame(cx);
+            assert_ne!(shell.read(cx).state.active_tab, NavTab::Chat);
+            window.click("chat-new-btn-collapsed", cx);
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Chat);
+            assert!(shell.read(cx).composer_input.read(cx).value().is_empty());
+            assert!(message_box_focused(&shell, window, cx));
+        })
+        .unwrap();
+    }
 
     #[test]
     fn only_secure_or_local_sign_in_pages_are_opened() {

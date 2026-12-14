@@ -66,6 +66,20 @@ the credential store for the program or exact web address they were saved for.
 
 ## Adding
 
+Open **Skills → Add an MCP server**, or type `/connect-service` in chat.
+Paste the server's web address, command or configuration and press **Add server**.
+Sovra detects the connection type. For a separate name or key, choose **From a web
+address**; for private settings or a starting folder, choose **Local command**.
+Complete any sign-in or command approval shown on the server's card. Invalid
+addresses stay in the paste box so you can correct them before anything is added.
+
+Once connected, ask for what you need in chat. Open **Skills → See your MCP
+servers and tools**, or type `/list-mcp`, to see saved servers, their status and
+currently enabled chat tools. `/list-mcp notes` filters by a server or tool name.
+Paused and disconnected servers do not offer tools. This list needs no AI
+connection and excludes private connection settings.
+
+
 - **Web address**: name, address and optional secret. `https`, or `http` only
   for this computer (`localhost`, `127.0.0.1` or `::1`).
 - **Program**: the command line exactly as instructions give it. `sovra-core` parses

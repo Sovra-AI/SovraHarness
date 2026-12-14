@@ -1,5 +1,8 @@
-# Push to main, or a matching vX.Y.Z tag → build per OS → sign/notarize when
-# secrets exist → Velopack installers + update feeds → GitHub Release.
+# Push to main, or a matching vX.Y.Z tag → build per OS → sign, verify, then
+# upload. A platform with no signing secret, or a failed signature check, does
+# not upload its official installer and does not block a platform that passed.
+# Velopack feeds and the GitHub Release are published only from those verified
+# installers. Linux has no signing secret, so it is not uploaded.
 # Nothing is published unless CI passes on the exact source revision. A main
 # push already starts CI.yml, so Release waits for that run instead of repeating
 # the full suite. Manually selected candidates and tags run the reusable CI here.
@@ -15,7 +18,9 @@
 #   variable SOVRA_GOOGLE_CLIENT_ID      Google "Desktop app" OAuth client id
 #   secret   SOVRA_GOOGLE_CLIENT_SECRET  that desktop client's secret
 #
-# Required secrets (set before the first release; jobs skip signing when absent):
+# Required secrets (set before a platform's installer can be published). A
+# missing secret skips that platform's upload. The other signed platforms
+# still upload:
 #   macOS:   BUILD_CERTIFICATE_BASE64, INSTALLER_CERTIFICATE_BASE64, P12_PASSWORD,
 #            KEYCHAIN_PASSWORD, APPLE_ID, APPLE_PASSWORD (app-specific), APPLE_TEAM,
 #            MAC_SIGN_NAME (e.g. "Your Org", used in "Developer ID Application: <name>")
@@ -45,14 +50,15 @@ env:
   CARGO_TERM_COLOR: always
   PACK_ID: SovraHarness
   # Every file a complete release carries; @VERSION@ stands for the package
-  # version. Asset names are unique: macOS and Linux both build `sovra`, so the
-  # release lists them as sovra-macos and sovra-linux. Windows is sovra.exe.
+  # version. Asset names are unique: macOS and Linux both build `sovra`, so a
+  # macOS executable is sovra-macos. Windows is sovra.exe. Linux is not in this
+  # list: this repository has no Linux signing secret, so those files are not
+  # required and are not uploaded. A later signing secret can add them back.
   RELEASE_ASSETS: >-
-    sovra-macos sovra.exe sovra-linux
-    SovraHarness-osx-Setup.pkg SovraHarness-win-Setup.exe SovraHarness.AppImage
-    releases.osx.json releases.win.json releases.linux.json
+    sovra-macos sovra.exe
+    SovraHarness-osx-Setup.pkg SovraHarness-win-Setup.exe
+    releases.osx.json releases.win.json
     SovraHarness-@VERSION@-osx-full.nupkg SovraHarness-@VERSION@-full.nupkg
-    SovraHarness-@VERSION@-linux-full.nupkg
     SovraHarness-osx-Portable.zip SovraHarness-win-Portable.zip RELEASES
 
 jobs:
@@ -242,14 +248,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - if: runner.os == 'Linux'
+      # No Linux code-signing secret exists, so this job succeeds without a build
+      # and without an upload. macOS and Windows still package and sign.
+      # Clearing SOVRA_SKIP_UNSIGNED is what turns the Linux build back on.
+      - name: Linux official installers are not signed
+        if: runner.os == 'Linux'
+        run: |
+          echo "::notice::Linux has no code-signing secret. The official installer is not uploaded."
+          echo "SOVRA_SKIP_UNSIGNED=1" >> "$GITHUB_ENV"
+      - if: runner.os == 'Linux' && env.SOVRA_SKIP_UNSIGNED != '1'
         run: ./scripts/install-linux-deps.sh
       # The thin-LTO, single-codegen-unit release link of this workspace runs
       # the hosted Linux runner out of memory and it drops off ("lost
       # communication with the server"). Free disk, add swap and compile fewer
       # crates at once so the Linux executable finishes.
       - name: Make room for the Linux release build
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && env.SOVRA_SKIP_UNSIGNED != '1'
         run: |
           sudo rm -rf /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
           sudo swapoff -a || true
@@ -264,28 +278,34 @@ jobs:
         if: runner.os == 'macOS'
         run: echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
       - run: rustup show
+        if: env.SOVRA_SKIP_UNSIGNED != '1'
       # This cache is written only by this workflow's own runs on main and on
       # release tags. Pull requests, forks included, save to their own scope,
       # which a run on main never restores. A cold macOS build takes over two
       # hours, so the release keeps the cache.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 # zizmor: ignore[cache-poisoning]
+        if: env.SOVRA_SKIP_UNSIGNED != '1'
         with:
           # Saving the large Linux target dir after the build failed the job
           # (and so skipped publishing) even though the build had succeeded.
           save-if: ${{ runner.os != 'Linux' }}
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        if: env.SOVRA_SKIP_UNSIGNED != '1'
         with:
           dotnet-version: "8.0.x"
       - run: dotnet tool install -g vpk --version 1.2.161
+        if: env.SOVRA_SKIP_UNSIGNED != '1'
 
       # The search helper that finds saved details by meaning is compiled into
       # the executable from a pinned, checksummed model that is not in the
       # repository. Build is told to require it, so a release cannot ship without.
       - name: Fetch the built-in search helper model
+        if: env.SOVRA_SKIP_UNSIGNED != '1'
         shell: bash
         run: cargo xtask fetch-embedder
 
       - name: Build
+        if: env.SOVRA_SKIP_UNSIGNED != '1'
         shell: bash
         env:
           SOVRA_REQUIRE_EMBEDDER: "1"
@@ -317,6 +337,7 @@ jobs:
           mv release-staging/companion/sovra-auth* release-staging/input/
 
       - name: Smoke-test the release executable without opening user data
+        if: env.SOVRA_SKIP_UNSIGNED != '1'
         shell: python
         run: |
           import os
@@ -331,12 +352,6 @@ jobs:
           if result.returncode != 2 or "--code-headless" not in result.stderr:
               raise RuntimeError(f"Release executable startup failed: {result.returncode}: {result.stderr}")
           print("Release executable starts and validates arguments without opening user data.")
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: executable-${{ matrix.channel }}
-          path: target/release/${{ matrix.exe }}
-          if-no-files-found: error
 
       - name: Import macOS signing certificates
         if: runner.os == 'macOS' && env.HAS_MAC_SIGNING == 'true'
@@ -370,6 +385,7 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Package with Velopack
+        if: env.SOVRA_SKIP_UNSIGNED != '1'
         shell: bash
         env:
           MAC_SIGN_NAME: ${{ secrets.MAC_SIGN_NAME }}
@@ -411,7 +427,81 @@ jobs:
         if: always() && runner.os == 'macOS'
         run: security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" || true
 
+      # Official downloads are the installers and executables on the GitHub
+      # Release. This step writes signature-verified only after the check passes.
+      # A missing secret or a failed check leaves the marker absent and still
+      # lets the job succeed, so the other platforms can upload.
+      - name: Refuse an unsigned official installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          verified=0
+          case "$RUNNER_OS" in
+            Linux)
+              echo "::notice::Linux has no code-signing secret. The official installer is not uploaded."
+              ;;
+            macOS)
+              if [[ "${HAS_MAC_SIGNING}" != "true" ]]; then
+                echo "::error::macOS signing secrets are absent. The official installer is not uploaded."
+              else
+                shopt -s nullglob
+                pkgs=(target/dist/*.pkg)
+                ok=1
+                if [[ ${#pkgs[@]} -eq 0 ]]; then
+                  echo "::error::No macOS installer package was produced."
+                  ok=0
+                fi
+                for pkg in "${pkgs[@]}"; do
+                  if ! pkgutil --check-signature "$pkg"; then
+                    echo "::error::macOS installer signature check failed for $pkg."
+                    ok=0
+                  fi
+                done
+                while IFS= read -r app; do
+                  if ! codesign --verify --deep --strict --verbose=2 "$app"; then
+                    echo "::error::macOS application signature check failed for $app."
+                    ok=0
+                  fi
+                done < <(find target/dist -name '*.app' -type d)
+                if [[ "$ok" == "1" ]]; then
+                  verified=1
+                fi
+              fi
+              ;;
+            Windows)
+              if [[ "${HAS_WIN_SIGNING}" != "true" ]]; then
+                echo "::error::Windows signing secrets are absent. The official installer is not uploaded."
+              elif powershell.exe -NoProfile -NonInteractive -Command - <<'POWERSHELL'
+                $ErrorActionPreference = "Stop"
+                $setup = Join-Path (Resolve-Path target/dist) "SovraHarness-win-Setup.exe"
+                if (-not (Test-Path -LiteralPath $setup)) { exit 1 }
+                $sig = Get-AuthenticodeSignature -LiteralPath $setup
+                if ($sig.Status -ne "Valid") { exit 1 }
+          POWERSHELL
+              then
+                verified=1
+              else
+                echo "::error::Windows installer signature check failed. The official installer is not uploaded."
+              fi
+              ;;
+            *)
+              echo "::error::No signature check for $RUNNER_OS. The official installer is not uploaded."
+              ;;
+          esac
+          if [[ "$verified" == "1" ]]; then
+            mkdir -p target/dist
+            printf 'verified\n' > target/dist/signature-verified
+          fi
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: hashFiles('target/dist/signature-verified') != ''
+        with:
+          name: executable-${{ matrix.channel }}
+          path: target/release/${{ matrix.exe }}
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: hashFiles('target/dist/signature-verified') != ''
         with:
           name: dist-${{ matrix.channel }}
           path: release-staging/dist
@@ -541,32 +631,69 @@ jobs:
           fi
           if [[ "$have_all" == "1" ]]; then
             publish_draft
-            echo "$tag already has the macOS, Windows, and Linux executables, installers and update feeds."
+            echo "$tag already has the macOS and Windows executables, installers and update feeds."
             exit 0
           fi
+          # Upload only channels whose signature-verified marker was downloaded.
+          # A missing marker skips that platform and does not fail the others.
+          if ! sh .github/scripts/verified-channels.sh dist > channels.txt; then
+            echo "::error::No platform has a verified signature. Nothing is uploaded."
+            exit 1
+          fi
+          channels=()
+          while IFS= read -r channel; do
+            [[ -n "$channel" ]] && channels+=("$channel")
+          done < channels.txt
+          verified_channel() {
+            local want="$1"
+            local channel
+            for channel in "${channels[@]}"; do
+              [[ "$channel" == "$want" ]] && return 0
+            done
+            return 1
+          }
           # vpk pack has already produced the per-channel feeds and packages.
-          # Stage their exact filenames. Replacing a partial draft on retry keeps
-          # each feed together with the package from the same build.
+          # Stage only the verified channels. Replacing a partial draft on retry
+          # keeps each feed together with the package from the same build.
           mkdir -p named
-          for channel in osx win linux; do
+          for channel in "${channels[@]}"; do
             output="dist/dist-$channel"
             jq -er '.[].RelativeFileName' "$output/assets.$channel.json" > files.txt
             while IFS= read -r file; do cp "$output/$file" named/; done < files.txt
             cp "$output/releases.$channel.json" named/
-          done
-          cp dist/dist-win/RELEASES named/
-          cp dist/executable-osx/sovra named/sovra-macos
-          cp dist/executable-win/sovra.exe named/sovra.exe
-          cp dist/executable-linux/sovra named/sovra-linux
-          for name in "${required[@]}"; do
-            test -s "named/$name" || { echo "::error::Missing build artifact: $name"; exit 1; }
+            case "$channel" in
+              osx) cp dist/executable-osx/sovra named/sovra-macos ;;
+              win)
+                cp dist/executable-win/sovra.exe named/sovra.exe
+                cp dist/dist-win/RELEASES named/
+                ;;
+              linux) cp dist/executable-linux/sovra named/sovra-linux ;;
+            esac
           done
           gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber named/*
           assets=$(uploaded_assets)
           for name in "${required[@]}"; do
+            case "$name" in
+              *linux*|*AppImage*) channel=linux ;;
+              *osx*|*macos*) channel=osx ;;
+              *) channel=win ;;
+            esac
+            if ! verified_channel "$channel"; then
+              echo "$name stays off the release: $channel has no verified signature."
+              continue
+            fi
             if ! grep -Fxq -- "$name" <<< "$assets"; then
               echo "::error::Release $tag is missing $name."
               exit 1
             fi
           done
-          publish_draft
+          have_all=1
+          for name in "${required[@]}"; do
+            if ! grep -Fxq -- "$name" <<< "$assets"; then
+              echo "$tag is missing $name; the release stays a draft until every required asset is verified."
+              have_all=0
+            fi
+          done
+          if [[ "$have_all" == "1" ]]; then
+            publish_draft
+          fi

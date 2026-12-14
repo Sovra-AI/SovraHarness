@@ -90,16 +90,50 @@ impl FileCredentialStore {
 
 impl CredentialStore for FileCredentialStore {
     fn get(&self, id: &str) -> Result<ModelSecret, ModelError> {
-        match std::fs::read_to_string(self.path(id)?) {
+        let path = self.path(id)?;
+        match std::fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(ModelSecret::default());
+            }
+            Err(_) => {
+                return Err(ModelError("Could not read the dev credential file.".into()));
+            }
+            Ok(metadata) => {
+                if metadata.file_type().is_symlink() {
+                    return Err(ModelError(
+                        "Credential files must be real files, not links.".into(),
+                    ));
+                }
+            }
+        }
+        private_credential_path(&self.directory)?;
+        private_credential_file(&path)?;
+        match std::fs::read_to_string(path) {
             Ok(secret) => Ok(ModelSecret(secret)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ModelSecret::default()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Ok(ModelSecret::default())
+            }
             Err(_) => Err(ModelError("Could not read the dev credential file.".into())),
         }
     }
     fn set(&self, id: &str, secret: &ModelSecret) -> Result<(), ModelError> {
         let path = self.path(id)?;
         let write = || -> std::io::Result<()> {
+            if std::fs::symlink_metadata(&self.directory)
+                .is_ok_and(|metadata| metadata.file_type().is_symlink())
+            {
+                return Err(std::io::Error::other(
+                    "Credential files must live in a real directory, not a link.",
+                ));
+            }
             std::fs::create_dir_all(&self.directory)?;
+            if std::fs::symlink_metadata(&path)
+                .is_ok_and(|metadata| metadata.file_type().is_symlink())
+            {
+                return Err(std::io::Error::other(
+                    "Credential files must be real files, not links.",
+                ));
+            }
             let mut options = std::fs::OpenOptions::new();
             options.write(true).create(true).truncate(false);
             #[cfg(unix)]
@@ -109,7 +143,7 @@ impl CredentialStore for FileCredentialStore {
                 std::fs::set_permissions(&self.directory, std::fs::Permissions::from_mode(0o700))?;
                 options.mode(0o600);
             }
-            let mut file = options.open(path)?;
+            let mut file = options.open(&path)?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt as _;
@@ -119,7 +153,15 @@ impl CredentialStore for FileCredentialStore {
             }
             file.set_len(0)?;
             file.write_all(secret.0.as_bytes())?;
-            file.sync_all()
+            file.sync_all()?;
+            #[cfg(windows)]
+            {
+                crate::owner_dacl::apply_owner_only_dacl(&self.directory)
+                    .map_err(|error| std::io::Error::other(error))?;
+                crate::owner_dacl::apply_owner_only_dacl(&path)
+                    .map_err(|error| std::io::Error::other(error))?;
+            }
+            Ok(())
         };
         write().map_err(|_| ModelError("Could not save the dev credential file.".into()))
     }
@@ -132,6 +174,52 @@ impl CredentialStore for FileCredentialStore {
             )),
         }
     }
+}
+
+fn private_credential_path(path: &Path) -> Result<(), ModelError> {
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|_| ModelError("Could not read the dev credential file.".into()))?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(ModelError(
+            "Credential files must live in a real directory, not a link.".into(),
+        ));
+    }
+    owner_only_entry(path, &metadata)
+}
+
+fn private_credential_file(path: &Path) -> Result<(), ModelError> {
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|_| ModelError("Could not read the dev credential file.".into()))?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(ModelError(
+            "Credential files must be real files, not links.".into(),
+        ));
+    }
+    owner_only_entry(path, &metadata)
+}
+
+fn owner_only_entry(path: &Path, metadata: &std::fs::Metadata) -> Result<(), ModelError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = path;
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return Err(ModelError(
+                "Credential files must be accessible only to their owner (directory 0700, files 0600)."
+                    .into(),
+            ));
+        }
+    }
+    #[cfg(windows)]
+    {
+        let _ = metadata;
+        crate::owner_dacl::require_owner_only_dacl(path).map_err(ModelError)?;
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (path, metadata);
+    }
+    Ok(())
 }
 
 fn credential_error() -> ModelError {
@@ -504,6 +592,45 @@ mod tests {
         store.delete("openrouter").unwrap();
         store.delete("connection.google.client").unwrap();
         assert_eq!(store.get("openrouter").unwrap().0, "");
+        std::fs::remove_dir(path).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dev_credentials_reject_links_and_group_readable_files() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let path =
+            std::env::temp_dir().join(format!("sovra-dev-key-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let store = FileCredentialStore::new(path.clone());
+        store
+            .set("openrouter", &ModelSecret("test-value".into()))
+            .unwrap();
+        std::fs::set_permissions(
+            path.join("openrouter"),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        assert!(store.get("openrouter").is_err());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(store.get("openrouter").is_err());
+
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(
+            path.join("openrouter"),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+        std::fs::remove_file(path.join("openrouter")).unwrap();
+        symlink(path.join("elsewhere"), path.join("openrouter")).unwrap();
+        assert!(store.get("openrouter").is_err());
+        assert!(
+            store
+                .set("openrouter", &ModelSecret("test-value".into()))
+                .is_err()
+        );
+        std::fs::remove_file(path.join("openrouter")).unwrap();
         std::fs::remove_dir(path).unwrap();
     }
 

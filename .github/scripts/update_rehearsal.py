@@ -4,12 +4,12 @@
 1. Package the given Sovra executable with Velopack twice: version A to install,
    version A+1 published to a local feed (`SOVRA_UPDATE_FEED`).
 2. Install A from its portable package, put a file in Sovra's data folder, start it.
-3. Wait for the bell's "Sovra A+1 is ready" item and the Update pill (through
+3. Wait for the bell's release item for A+1 and the Update pill (through
    Development mode, which a debug build with SOVRA_DEV=1 turns on).
 4. Click Update once. Sovra must close the normal way; Velopack's own updater must
    swap the app to A+1 and open it again.
 5. Check the reopened app runs A+1, the person's data is all still there, and the
-   "ready" item is gone.
+   release item is gone.
 
 Only for disposable machines (CI): the reopened app uses the account's real home.
 Usage: update_rehearsal.py <path to a debug sovra executable>
@@ -199,8 +199,16 @@ def main() -> None:
 
     found = wait_until("the Update pill", 600, pill)
     item = update_item(data)
-    if not item or item.get("title") != f"Sovra {newer} is ready" or item.get("read"):
-        fail(f"the bell's saved list has no unread ready item: {item}")
+    # The pill above is the ready control. The saved item uses one title from the
+    # first moment the release is known, so it does not say "ready".
+    action = (item or {}).get("action") or {}
+    if (
+        not item
+        or item.get("read")
+        or item.get("title") != "A new version of Sovra is released"
+        or action.get("version") != newer
+    ):
+        fail(f"the bell's saved list has no unread release item for {newer}: {item}")
     bell = next((e for e in bridge.elements() if str(e.get("label", "")).startswith("Notifications")), None)
     say(f"bell says {bell and bell.get('label')!r}; clicking Update")
     if bridge.tool("sovra_click", {"target": found["target"]}) is None:
@@ -222,7 +230,7 @@ def main() -> None:
         fail("the person's file changed")
     if not (data / "memory").exists():
         fail("the memory store is gone")
-    wait_until("the ready item to go", 120, lambda: update_item(data) is None)
+    wait_until("the release item to go", 120, lambda: update_item(data) is None)
 
     logs = "".join(path.read_text(errors="replace") for path in (data / "logs").glob("*"))
     (report / "sovra.log").write_text(logs)

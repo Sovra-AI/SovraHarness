@@ -774,3 +774,26 @@ fn staging_left_by_another_process_is_cleared_and_live_staging_is_kept() {
     assert!(skill.join("SKILL.md").exists());
     assert_eq!(store.list().unwrap().skills.len(), 1);
 }
+
+#[test]
+fn a_plugin_folder_on_this_computer_is_packaged_like_its_github_copy() {
+    use sovra_core::plugins::PluginStore as _;
+    let template = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugin-template");
+    let store = LocalPluginStore::new(template.join(".sovra-check-unused"));
+    let folder = store.package_folder(&template).unwrap();
+    assert_eq!(folder.left_out, [] as [String; 0]);
+    let package = folder.entry.verify_package(&folder.bytes).unwrap();
+    assert_eq!(package.id, "io.github.local.plugin-template");
+    assert_eq!(package.title, "local/plugin-template");
+    let github = check_repository(&template, "Sovra-AI/sovra-plugin-template").unwrap();
+    assert_eq!(
+        package.skills, github.package.skills,
+        "a folder gives the same skills as the repository once pushed"
+    );
+    assert_eq!(package.workspace, github.package.workspace);
+
+    let missing = store
+        .package_folder(&template.join("no-such-folder"))
+        .unwrap_err();
+    assert!(missing.0.contains("can't open that folder"), "{missing:?}");
+}

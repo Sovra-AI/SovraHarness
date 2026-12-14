@@ -2,10 +2,12 @@
 //! version, and the port the composition root fills with the real installer.
 //!
 //! The flow follows what people already know from their browser and chat apps:
-//! Sovra looks for a new version quietly in the background, downloads it without
-//! asking, and only then says, once, that it is ready. One click restarts Sovra
-//! into the new version. Nothing pops up in the middle of work, and a person who
-//! ignores it still gets the new version the next time they open Sovra.
+//! Sovra looks for a new version quietly in the background. As soon as a newer
+//! one is known, the bell says so, including while it is still downloading. One
+//! click installs it (downloading and checking it first if it is not already
+//! here) and restarts Sovra. Nothing pops up in the middle of work, and a person
+//! who ignores it still gets an already downloaded version the next time they
+//! open Sovra.
 //!
 //! Pure: no clock, no network. The runtime drives [`AppUpdater`] on a blocking
 //! worker and asks [`CheckPolicy`] when to look again.
@@ -21,8 +23,8 @@ const HOUR_MS: i64 = 60 * MINUTE_MS;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum UpdateStatus {
-    /// This copy cannot update itself, in plain words why (a copy built from
-    /// source, or one that was never installed).
+    /// No installer is wired in, in plain words why. A source build that can
+    /// still read the feed is not this: it checks, then installs on one click.
     Unavailable {
         reason: String,
     },
@@ -87,6 +89,23 @@ impl UpdateState {
             | UpdateStatus::Checking
             | UpdateStatus::UpToDate
             | UpdateStatus::Downloading { .. }
+            | UpdateStatus::Installing { .. }
+            | UpdateStatus::Failed { .. } => None,
+        }
+    }
+
+    /// The version one Install applies: the one downloading now, or the one
+    /// already checked and waiting. Nothing when the last package failed its
+    /// check, or when this copy is already current.
+    pub fn installable_version(&self) -> Option<&str> {
+        match &self.status {
+            UpdateStatus::Downloading { version, .. } | UpdateStatus::Ready { version } => {
+                Some(version)
+            }
+            UpdateStatus::Unavailable { .. }
+            | UpdateStatus::Idle
+            | UpdateStatus::Checking
+            | UpdateStatus::UpToDate
             | UpdateStatus::Installing { .. }
             | UpdateStatus::Failed { .. } => None,
         }
@@ -161,7 +180,8 @@ pub enum CheckResult {
 /// The installer behind updates, filled by the composition root. Calls block;
 /// the runtime runs them on a blocking worker, one at a time.
 pub trait AppUpdater: Send + Sync + std::fmt::Debug {
-    /// `Err` in plain words when this copy cannot update itself.
+    /// `Err` in plain words when this copy cannot look for a new version at all.
+    /// A missing Velopack install layout is not that: the feed is still read.
     fn availability(&self) -> Result<(), String>;
     /// A version that was downloaded earlier and still waits for a restart.
     fn pending(&self) -> Option<String>;

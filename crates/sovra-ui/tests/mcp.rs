@@ -95,6 +95,9 @@ fn connect_screen_sends_commands_and_shows_sign_in_then_connected(cx: &mut TestA
         );
         window.click("mcp-add-sample", cx);
         window.render_frame(cx);
+        reveal(window, "mcp-mode-web", cx);
+        window.click("mcp-mode-web", cx);
+        window.render_frame(cx);
         reveal(window, "mcp-service-address", cx);
         assert_eq!(
             window.find("mcp-service-address").label(),
@@ -303,6 +306,9 @@ fn an_address_that_cannot_be_used_keeps_what_was_typed(cx: &mut TestAppContext) 
         window.render_frame(cx);
         reveal(window, "connection-action-web-address", cx);
         window.click("connection-action-web-address", cx);
+        window.render_frame(cx);
+        reveal(window, "mcp-mode-web", cx);
+        window.click("mcp-mode-web", cx);
         window.render_frame(cx);
         reveal(window, "mcp-service-name", cx);
         window.click("mcp-service-name", cx);

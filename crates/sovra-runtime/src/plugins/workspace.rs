@@ -227,6 +227,7 @@ impl Workspaces {
             | PluginCommand::SetEnabled { enabled: true, .. }
             | PluginCommand::AllowCode { .. }
             | PluginCommand::AddFromGitHub { .. }
+            | PluginCommand::AddFromFolder { .. }
             | PluginCommand::CheckForUpdate { .. }
             | PluginCommand::InstallOfficial { .. } => None,
         };

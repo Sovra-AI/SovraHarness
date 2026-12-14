@@ -2,6 +2,7 @@
 //! and audio jobs. It grants no new capabilities to third-party Wasm plugins.
 mod engine;
 mod package;
+mod session;
 
 use async_channel::{Receiver, Sender};
 use sovra_core::{
@@ -78,6 +79,7 @@ enum Outcome {
         session_id: String,
         request_id: u64,
         text: String,
+        languages: Vec<String>,
     },
     Spoken,
     TranscriptionFailed {
@@ -90,6 +92,7 @@ struct RecordedAudio {
     scratch: tempfile::TempDir,
     pieces: Vec<PathBuf>,
     next: usize,
+    languages: Vec<String>,
     text: String,
     session_id: String,
     request_id: u64,
@@ -128,6 +131,8 @@ struct Worker {
     lease: Option<std::fs::File>,
     retry: Option<RecordedAudio>,
     paused_activity: VoiceActivity,
+    engine: Arc<session::SpeechEngine>,
+    prewarm: Option<JoinHandle<()>>,
 }
 
 async fn serve(
@@ -146,10 +151,14 @@ async fn serve(
         lease: None,
         retry: None,
         paused_activity: VoiceActivity::Idle,
+        engine: Arc::new(session::SpeechEngine::new()),
+        prewarm: None,
     };
     worker.load().await;
+    // Model load stays off the first publish. The first reading reuses it.
     // An absent optional service stays quiet until explicitly queried, like the
     // other adapters. Configured Voice announces its state after runtime Ready.
+    worker.begin_prewarm();
     if worker.config.is_some() {
         worker.publish().await;
     }
@@ -186,7 +195,7 @@ async fn serve(
                 worker.state.message_id = None;
                 match result {
                     Ok(Ok(Outcome::Installed)) => { worker.state.installed = true; worker.state.enabled = true; worker.state.notice = Some("Voice is ready. Choose the microphone to start talking, or Read aloud beside a message.".into()); worker.save().await; }
-                    Ok(Ok(Outcome::Transcript { session_id, request_id, text })) => { let _ = worker.events.send(Event::Voice(VoiceEvent::Transcript { session_id, request_id, text })).await; }
+                    Ok(Ok(Outcome::Transcript { session_id, request_id, text, languages })) => { worker.state.detected_languages = languages; let _ = worker.events.send(Event::Voice(VoiceEvent::Transcript { session_id, request_id, text })).await; }
                     Ok(Ok(Outcome::Spoken)) => {}
                     Ok(Ok(Outcome::RecordingFailed(error))) => {
                         worker.state.notice = Some(error.to_string());
@@ -208,6 +217,7 @@ async fn serve(
         }
     }
     worker.stop().await;
+    worker.release_speech().await;
 }
 
 impl Worker {
@@ -267,9 +277,30 @@ impl Worker {
         self.state.message_id = None;
         self.state.can_retry = false;
         self.state.recording_request = None;
+        self.state.detected_languages.clear();
         if let Some(recording) = self.retry.take() {
             let _ = tokio::task::spawn_blocking(move || drop(recording)).await;
         }
+    }
+    fn begin_prewarm(&mut self) {
+        if self.prewarm.is_some() || !self.state.ready() {
+            return;
+        }
+        let Some(config) = &self.config else {
+            return;
+        };
+        let root = config.directory.clone();
+        let engine = self.engine.clone();
+        self.prewarm = Some(Handle::current().spawn(async move {
+            let _ = engine.ensure(&root, None).await;
+        }));
+    }
+    async fn release_speech(&mut self) {
+        if let Some(task) = self.prewarm.take() {
+            task.abort();
+            let _ = task.await;
+        }
+        self.engine.shutdown().await;
     }
     async fn save(&mut self) {
         if let Some(config) = &self.config
@@ -317,8 +348,14 @@ impl Worker {
             }
             VoiceCommand::SetEnabled(enabled) => {
                 self.stop().await;
+                if !enabled {
+                    self.release_speech().await;
+                }
                 self.state.enabled = enabled;
                 self.save().await;
+                if enabled {
+                    self.begin_prewarm();
+                }
             }
             VoiceCommand::SetSpeed(speed) => {
                 self.state.speed_percent = speed.clamp(75, 150);
@@ -326,6 +363,7 @@ impl Worker {
             }
             VoiceCommand::Remove => {
                 self.stop().await;
+                self.release_speech().await;
                 if let Some(config) = &self.config {
                     for name in ["installed", "downloads", "partial", "unpacking"] {
                         let path = config.directory.join(name);
@@ -408,6 +446,7 @@ impl Worker {
                         .await;
                     return;
                 }
+                self.state.detected_languages.clear();
                 self.state.recording_request = Some((session_id.clone(), request_id));
                 let Some(config) = &self.config else {
                     return;
@@ -457,6 +496,7 @@ impl Worker {
                             scratch,
                             pieces,
                             next: 0,
+                            languages: Vec::new(),
                             text: String::new(),
                             session_id,
                             request_id,
@@ -556,6 +596,7 @@ impl Worker {
                 self.state.activity = VoiceActivity::PreparingSpeech;
                 self.state.message_id = Some(message_id);
                 self.state.notice = None;
+                let engine = self.engine.clone();
                 let JobContext {
                     signal,
                     sender,
@@ -568,20 +609,31 @@ impl Worker {
                 let job_paused = paused.clone();
                 let task = Handle::current().spawn(async move {
                     let scratch = scratch(root.clone()).await?;
-                    let wav = scratch.path().join("speech.wav");
-                    // A receiver is moved into each bounded playback job and returned
-                    // afterwards, so pause/cancel remains active between sentences.
+                    let paths = [
+                        scratch.path().join("speech-0.wav"),
+                        scratch.path().join("speech-1.wav"),
+                    ];
+                    let chunks = sovra_core::voice::speech_chunks(&text);
                     let mut receiver = receiver;
-                    for chunk in sovra_core::voice::speech_chunks(&text) {
+                    // Later spans wait until this play() returns, which is after its
+                    // ready callback. Stop during the wait does not start another one.
+                    let _ = engine.ensure(&root, Some(&cancel)).await;
+                    if chunks.is_empty() {
+                        return Ok(Outcome::Spoken);
+                    }
+                    if engine.ready().await {
+                        engine
+                            .synthesize(chunks[0], speed, &paths[0], &cancel)
+                            .await?;
+                    } else {
+                        engine::synthesize(&root, chunks[0], speed, &paths[0], &cancel).await?;
+                    }
+                    for index in 0..chunks.len() {
                         wait_for_playback(&cancel, &paused).await?;
-                        let _ = updates
-                            .send((generation, Update::Activity(VoiceActivity::PreparingSpeech)))
-                            .await;
-                        engine::synthesize(&root, chunk, speed, &wav, &cancel).await?;
-                        wait_for_playback(&cancel, &paused).await?;
+                        let wav = &paths[index % 2];
                         let (device, path, ready_updates) =
                             (audio.clone(), wav.clone(), updates.clone());
-                        receiver = tokio::task::spawn_blocking(move || {
+                        let playback = tokio::task::spawn_blocking(move || {
                             device
                                 .play(
                                     &path,
@@ -595,9 +647,38 @@ impl Worker {
                                 )
                                 .map_err(|e| e.to_string())?;
                             Ok::<_, String>(receiver)
-                        })
-                        .await
-                        .map_err(|_| "The speakers stopped.".to_owned())??;
+                        });
+                        // Keep just one part ahead. Join both jobs before reusing a path or
+                        // dropping the temporary directory, including on stop or device error.
+                        let prepare_next = async {
+                            if let Some(next) = chunks.get(index + 1) {
+                                let path = &paths[(index + 1) % 2];
+                                if engine.ready().await {
+                                    engine.synthesize(next, speed, path, &cancel).await?;
+                                } else {
+                                    engine::synthesize(&root, next, speed, path, &cancel).await?;
+                                }
+                            }
+                            Ok::<(), String>(())
+                        };
+                        let finish_playback = async {
+                            let result = playback
+                                .await
+                                .map_err(|_| "The speakers stopped.".to_owned())
+                                .and_then(|result| result);
+                            if result.is_err() {
+                                cancel.store(crate::download::CANCEL, Ordering::SeqCst);
+                            } else if index + 1 < chunks.len() {
+                                let _ = updates.try_send((
+                                    generation,
+                                    Update::Activity(VoiceActivity::PreparingSpeech),
+                                ));
+                            }
+                            result
+                        };
+                        let (played, prepared) = tokio::join!(finish_playback, prepare_next);
+                        receiver = played?;
+                        prepared?;
                     }
                     Ok(Outcome::Spoken)
                 });
@@ -682,14 +763,24 @@ async fn transcribe_recording(
     if recording.pieces.is_empty() || recording.pieces.len() > 12 {
         return Err("The recording didn't contain any words. Please try again.".into());
     }
-    while let Some(path) = recording.pieces.get(recording.next) {
+    while recording.next < recording.pieces.len() {
         if signal.load(Ordering::SeqCst) != crate::download::GO {
             return Err("Recording cancelled.".into());
         }
-        match engine::transcribe(root, path, signal).await {
-            Ok(text) => {
-                recording.text = sovra_core::voice::append_transcript(&recording.text, &text);
-                recording.next += 1;
+        // Reuse the model across pieces while bounding a single inference batch.
+        let end = (recording.next + 3).min(recording.pieces.len());
+        match engine::transcribe(root, &recording.pieces[recording.next..end], signal).await {
+            Ok(parts) => {
+                for part in parts {
+                    if !part.text.trim().is_empty() {
+                        recording.text =
+                            sovra_core::voice::append_transcript(&recording.text, part.text.trim());
+                        if !part.lang.is_empty() && !recording.languages.contains(&part.lang) {
+                            recording.languages.push(part.lang);
+                        }
+                    }
+                }
+                recording.next = end;
             }
             Err(notice) => {
                 if signal.load(Ordering::SeqCst) != crate::download::GO {
@@ -699,11 +790,19 @@ async fn transcribe_recording(
             }
         }
     }
+    if recording.text.is_empty() {
+        recording.next = 0;
+        return Ok(Outcome::TranscriptionFailed {
+            recording,
+            notice: "I couldn't hear any words. Try speaking closer to the microphone.".into(),
+        });
+    }
     let RecordedAudio {
         scratch,
         session_id,
         request_id,
         text,
+        languages,
         ..
     } = recording;
     let _ = tokio::task::spawn_blocking(move || drop(scratch)).await;
@@ -711,6 +810,7 @@ async fn transcribe_recording(
         session_id,
         request_id,
         text,
+        languages,
     })
 }
 

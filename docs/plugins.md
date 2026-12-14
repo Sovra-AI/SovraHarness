@@ -18,19 +18,46 @@ source preview and external-browser behavior.
 Open **Plugins** in the menu on the left. The page is a catalogue, like Skills:
 a centred column, then a welcome band with the title, one plain sentence about
 what a plugin is, and a search box. The search stays on the page even when only
-a few plugins are installed. Filters under the band are **All plugins**, **Made by Sovra**, **Samples**,
-**Your plugins**, **Add a plugin**, and, once a catalog is loaded, **This
-catalog**. Each filter shows how many are in that group.
+a few plugins are installed. Under the band are two tabs, each with how many it
+holds for the current search:
 
-Each list opens with an icon, a heading, a one-line explanation, and a count.
-**Made by Sovra** (Voice is here once, not also under **Your plugins**),
-**Try a sample**, **Your plugins**, **Add a plugin**, and **Available from
-this catalog** are equal-width cards. An installed official plugin is listed
-again under **Your plugins**, under its everyday name. More than 20 installed
-plugins use **Previous plugins** and **More plugins**. The cards sit side by
-side when the column is wide and stack when it is narrow. **From GitHub** and
-**From a catalog** sit side by side in **Add a plugin** when the column is wide
-enough, and **Open the plugin template** sits under them.
+- **Made by Sovra** (open first): ready-made plugins from the Sovra team, Voice
+  once, and **Try a sample**.
+- **Your plugins**: only the plugins you added yourself, and a loaded catalog's
+  plugins. **Add a plugin** opens the three ways to add one: **From GitHub**,
+  **From a folder on this computer** and **From a catalog**, with **Open the
+  plugin template** under them; **Done** closes them. With nothing added yet,
+  they are already open.
+
+Sovra's own plugins stay under **Made by Sovra** once installed. **Manage** on an
+installed one swaps its card for its full controls (**Turn off**, **What's
+included**, **Check for update**, **Remove**); **Back** returns to the card.
+
+While a plugin of your own is being added, the page says what is happening
+("Adding owner/name… Sovra is reading its skills and checking what its code can
+reach"). When it is added, a pop-up says so wherever you are in Sovra, the add
+forms close, and the new plugin is listed first: one click on **Turn on** (or
+**Allow and turn on** for a plugin with code, whose access is already shown)
+starts it. If adding fails, the page explains why and a pop-up says so too; it
+stays until you close it.
+
+### Add a plugin from chat or Skills
+
+Type `/install-plugin` and paste what you have:
+
+- a GitHub address: `https://github.com/owner/plugin`, the SSH address
+  `git@github.com:owner/plugin.git`, or just `owner/plugin`;
+- or a folder on this computer: its full path, like `/home/me/plugins/dice`,
+  `~/plugins/dice` or `C:\plugins\dice`.
+
+Sovra opens **Your plugins** and adds it, with the same progress, pop-ups and
+checks as the buttons. A path that is not complete, like `./dice`, is explained
+instead of sent. The **Skills** page lists it as **Add a plugin from GitHub or
+your computer**; **Try in chat** puts the shortcut in the message box.
+
+Each tab opens with one line saying what it holds. The cards are equal width,
+sit side by side when the column is wide and stack when it is narrow. More than
+20 installed plugins use **Previous plugins** and **More plugins**.
 
 Each plugin card shows an icon, an everyday name, one sentence, a status (**Not
 added**, **On**, or **Off**), and one main button. An official card also keeps
@@ -316,9 +343,10 @@ reach, and refuses a module Sovra would not run.
 
 ## Add from GitHub
 
-Open **Plugins** (in the menu on the left), paste a repository address into **Add from GitHub**,
-and choose **Add from GitHub**. These forms all work:
-`https://github.com/owner/repo`, `github.com/owner/repo.git` and `owner/repo`.
+Open **Plugins** (in the menu on the left), then **Your plugins** → **Add a plugin**.
+Paste a repository address under **From GitHub** and choose **Add from GitHub**.
+These forms all work: `https://github.com/owner/repo`, `github.com/owner/repo.git`,
+`owner/repo` and GitHub's SSH address `git@github.com:owner/repo.git`.
 Paste the repository's main address. A link to a folder or file inside it
 (`/tree/…`, `/blob/…`) is refused.
 
@@ -373,6 +401,30 @@ required plugins), in which case it comes back switched off. **Not now** keeps t
 already added cannot be added a second time; Sovra says so before asking GitHub
 for anything. Use **Check for update** instead.
 
+### Your own private repositories
+
+A private repository works once GitHub is connected on **Connections** (see
+[GitHub](github.md)); nothing else changes. Sovra first reads every repository
+without your GitHub connection. Only when GitHub answers "not found" does it ask
+once more with your connection, and only a repository GitHub itself calls private
+is then read with it, through GitHub's API. A public repository is never read
+with your connection, and the plugin that is saved keeps no key. Signed out, a
+private repository says to connect GitHub first. When your account can't see
+it either, Sovra says so and suggests asking its owner for access. **Check for
+update** and required plugins work the same way.
+
+## Add from a folder on this computer
+
+Making a plugin? Open **Plugins**, then **Your plugins** → **Add a plugin**, and choose **Choose folder…** under **From a
+folder on this computer**, and pick the plugin's own folder (a checkout of its
+repository works). Sovra reads it with exactly the same rules as **Add from
+GitHub**, so what you see is what people get once you push it. `.git` is
+ignored. The plugin is added **switched off** as `local/<folder name>`, and its
+card says **On this computer**. Its code still needs **Allow** before it runs.
+After you change the folder, **Check for update** reads it again and lists what
+changed; **Update** takes exactly that. A plugin from a folder never points at
+GitHub, so it can sit beside the same plugin added from its repository.
+
 Files are downloaded six at a time from one shared queue, so one slow file
 does not hold up the rest. Adding `anthropics/skills` (18 skills, about 240
 files) takes one to two seconds on a typical connection. A skill file is read
@@ -424,7 +476,7 @@ result. The uninstall review displays that text without running commands.
 
 ## Use a catalog
 
-Open **Plugins** (in the menu on the left), paste the full HTTPS address of `catalog.json`, and
+Open **Plugins** (in the menu on the left), then **Your plugins** → **Add a plugin**, paste the full HTTPS address of `catalog.json`, and
 choose **Load catalog**. No default publisher is configured. The last successfully
 loaded catalog address is saved; leaving the address box empty loads that address.
 Its plugins appear under **Available from this catalog**; use **Previous page**

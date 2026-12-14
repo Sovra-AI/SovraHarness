@@ -31,6 +31,8 @@ pub enum SkillAction {
     IndexFolder,
     Help,
     Plugins,
+    /// `/install-plugin <GitHub address or folder>` adds a plugin of your own.
+    InstallPlugin,
     NewChat,
     Models,
     Training,
@@ -61,8 +63,12 @@ pub enum SkillAction {
     Connections,
     /// Opens Connections on the card that asks for a web address.
     ConnectService,
+    /// List saved MCP servers and the tools currently available in chat.
+    ListMcpServers,
     RaspberryPi,
     LocalSupabase,
+    /// Sets up Google Chrome and, when words follow, starts that web task.
+    BrowseWeb,
     Settings,
     AdvancedSignIn,
     RemoteControl,

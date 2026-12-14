@@ -16,7 +16,7 @@ does. **Cancel recording** discards only the recording and keeps your draft.
 Quiet recordings are amplified locally without changing your system volume.
 Recordings last at most two minutes. Sovra adds the words to that
 conversation's draft, including if you have switched chats. Review and edit
-them, then send when ready. Longer recordings are split at quiet boundaries so
+them, then send when ready. The detected language appears above the draft. Longer recordings are split at quiet boundaries so
 Whisper receives every part. If transcription fails, choose **Retry** to use
 the kept recording or **Discard recording** to delete it. Kept recordings are
 temporary and are removed when Sovra closes.
@@ -27,12 +27,17 @@ cancel recording, playback or setup. The **+** menu contains attachments,
 helpers and thinking choices, so those options do not crowd the message box.
 
 Finished chat messages, and Code requests and finished replies, have a play
-icon (**Read aloud**). While one is read, the panel offers **Pause reading**,
-**Resume reading**, and **Stop reading**. On the Voice card in Plugins those
-actions are **Pause**, **Resume**, and **Stop**. **Speed** there cycles 75%,
-100%, 125%, and 150% and applies to the next message. Read-aloud uses an
-English voice. A message with no words, or one too long to read at once, is
-left unread and the panel explains what to do. Whisper automatically recognizes
+icon (**Read aloud**). Pressing it reads that message. It does not open the
+Voice setup panel. Playback starts with a short phrase while Sovra prepares the
+next part. While that message is the one being read, **Pause reading**,
+**Resume reading**, and **Stop reading** sit beside it as icons the same size
+as Copy. On the Voice card in Plugins those actions stay **Pause**, **Resume**,
+and **Stop**. **Speed** there cycles 75%, 100%, 125%, and 150% and applies to
+the next message, not the one already playing. Read-aloud uses an English
+voice. A message with no words, one too long to read at once, or Voice that is
+not ready yet, is left unread and a short note explains what to do. The
+detected language of a recording appears above the draft. Whisper
+automatically recognizes
 spoken languages; recognition and pronunciation quality vary with language,
 noise, and names.
 
@@ -52,8 +57,11 @@ After setup, speech processing happens on this computer. Temporary audio is
 removed when its job finishes, when you discard a kept recording, or when
 Sovra closes. Dictation text is only sent to your chosen chat AI when you send
 the message. Sovra does not log recordings or transcripts. The pinned upstream
-speech executable accepts read-aloud text as a process argument; other software
-with access to your process list can see that text while it runs. Remote phone
+speech executable accepts one-shot read-aloud text as a process argument.
+When the installed speech library can stay loaded, the same words are written
+to that resident process on its input instead, so a later sentence does not
+load the voice again. Other software with access to your process list can see
+one-shot text while it runs. Remote phone
 controls cannot start Voice on this computer, including the microphone and
 read-aloud.
 

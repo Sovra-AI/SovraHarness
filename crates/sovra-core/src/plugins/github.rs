@@ -83,20 +83,26 @@ impl GitHubRepository {
         Self::parse(input).map(|repository| (repository, None))
     }
 
-    /// Accepts `https://github.com/owner/name`, `github.com/owner/name(.git)` or `owner/name`.
+    /// Accepts `https://github.com/owner/name`, `github.com/owner/name(.git)`, `owner/name`,
+    /// and the clone addresses GitHub's **Code** button offers (`git@github.com:owner/name.git`,
+    /// `ssh://git@github.com/owner/name.git`). Only the owner and name are kept: contents
+    /// are always read over HTTPS, so an SSH address needs no key.
     pub fn parse(input: &str) -> Result<Self, SkillError> {
         let mut text = input.trim();
         if let Some(cut) = text.find(['?', '#']) {
             text = &text[..cut];
         }
-        for prefix in ["https://", "http://"] {
+        for prefix in ["https://", "http://", "ssh://", "git+ssh://", "git://"] {
             if let Some(rest) = text.strip_prefix(prefix) {
                 text = rest;
+                break;
             }
         }
+        // GitHub's Code button also offers `git@github.com:owner/name.git`.
+        text = text.strip_prefix("git@").unwrap_or(text);
         text = text.strip_prefix("www.").unwrap_or(text);
         let lower = text.to_ascii_lowercase();
-        if lower.starts_with("github.com/") {
+        if lower.starts_with("github.com/") || lower.starts_with("github.com:") {
             text = &text["github.com/".len()..];
         } else if lower.contains('.') && lower.split('/').next().is_some_and(|h| h.contains('.')) {
             return Err(error(
@@ -921,6 +927,25 @@ pub fn check_replacement(
         && candidate.github.is_none()
     {
         return check_update(installed, &candidate.entry, &installed.catalog_url);
+    }
+    // A folder has no version or commit: what is in it now replaces what was read
+    // before, as long as it is the same folder and the same plugin.
+    if super::source_folder(&installed.catalog_url).is_some()
+        || super::source_folder(&candidate.catalog_url).is_some()
+    {
+        if installed.catalog_url != candidate.catalog_url
+            || installed.entry.id != candidate.entry.id
+            || installed.github.is_some()
+            || candidate.github.is_some()
+        {
+            return Err(error(
+                "A plugin with this name is already installed from somewhere else. Its installed copy was kept.",
+            ));
+        }
+        if installed.entry.sha256 == candidate.entry.sha256 {
+            return Err(error("This plugin is already up to date."));
+        }
+        return Ok(());
     }
     match (&installed.github, &candidate.github) {
         (None, None) => check_update(installed, &candidate.entry, &candidate.catalog_url),

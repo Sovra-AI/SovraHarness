@@ -912,6 +912,36 @@ impl McpService {
 }
 
 impl McpState {
+    /// Plain chat summary. Never includes addresses, commands or credentials.
+    pub fn chat_listing(&self, query: &str) -> String {
+        if self.services.is_empty() {
+            return "No MCP servers yet. Use /connect-service to add one, or open Skills and choose Add an MCP server. Once connected, its enabled tools are available in chat.".into();
+        }
+        let found = self.matching(query);
+        if found.is_empty() {
+            return "No MCP server matches. Try /list-mcp without a name to see them all.".into();
+        }
+        let mut lines = vec!["Your MCP servers:".to_owned()];
+        for service in found {
+            lines.push(format!("{} — {}", service.name, service.label()));
+            if service.enabled && service.phase == McpPhase::Connected {
+                let tools: Vec<&str> = service
+                    .tools
+                    .iter()
+                    .filter(|tool| service.tool_is_on(&tool.name))
+                    .map(|tool| tool.name.as_str())
+                    .collect();
+                if tools.is_empty() {
+                    lines.push("  No tools available in chat.".into());
+                } else {
+                    lines.push(format!("  Tools in chat: {}", tools.join(", ")));
+                }
+            }
+        }
+        lines.push("Ask for what you need in chat. Manage servers and tool access in Connections → MCP servers. Add another with /connect-service.".into());
+        lines.join("\n")
+    }
+
     /// Header counts.
     pub fn summary(&self) -> McpSummary {
         let mut summary = McpSummary {

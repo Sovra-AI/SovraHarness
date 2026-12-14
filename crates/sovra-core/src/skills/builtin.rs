@@ -56,6 +56,7 @@ impl Skill {
             "dictate" => "Speak instead of typing",
             "read-aloud" => "Listen to a message",
             "plugins" => "Add extra tools, charts and planning boards",
+            "install-plugin" => "Add a plugin from GitHub or your computer",
             "connections" => "Link the things Sovra can use",
             "groups" => "Share with your family or team",
             "share-artifact" => "Share a document or list with your group",
@@ -70,9 +71,11 @@ impl Skill {
             "share-ai" => "Let a free computer in your group do the answering",
             "share-history" => "See everything this computer shared",
             "departments" => "Keep each department's knowledge to itself",
+            "list-mcp" => "See your MCP servers and tools",
             "connect-service" => "Add an MCP server (extra tools)",
             "raspberry-pi" => "Set up and use your Raspberry Pi",
             "start-supabase" => "Start a database and sign-in on this computer",
+            "browse-the-web" => "Look through a website",
             "web-search" => "Search the live web",
             "save-artifact" => "Save work to your library",
             "deploy-website" => "Run your website on this computer",
@@ -240,6 +243,10 @@ impl Skill {
                 "Opens your saved documents, checklists, tables, code and website projects. Use folders, favorites, search and sorting to find your work.".to_owned(),
                 "/artifacts ".to_owned(),
             ),
+            "install-plugin" => (
+                "Paste a plugin's GitHub address (the web or SSH one) or a folder on this computer. Sovra adds it to Your plugins, switched off, and shows how it goes.".into(),
+                "/install-plugin https://github.com/Sovra-AI/sovra-lucky-dice-plugin".into(),
+            ),
             "dictate" => ("Add voice, then say: Please help me plan dinner.".into(), "/dictate".into()),
             "read-aloud" => ("Read my message aloud so I can listen while I cook.".into(), "/read-aloud Dinner will be ready at seven.".into()),
             "plugins" => ("Add trusted plugins for extra skills, charts or planning boards. Review what they can do, turn them on, then choose Open workspace for an interactive page.".into(), "/workspaces".into()),
@@ -302,9 +309,10 @@ impl Skill {
             ),
             "start-supabase" => ("Start Supabase here so my app can keep information and let people sign in.".into(), "/start-supabase".into()),
             "raspberry-pi" => ("Connect my Raspberry Pi, show its pins, and help me build a project that runs on it.".into(), "/raspberry-pi".into()),
-            "connect-service" => sample_pair(
-                "connect-service",
-                "Connect my recipe box at https://recipes.example.com",
+            "list-mcp" => ("Show the servers and tools for my notes.".into(), "/list-mcp Notes".into()),
+            "connect-service" => (
+                "Connect my recipe box with the address from its instructions.".into(),
+                "/connect-service https://recipes.example.com/mcp".into(),
             ),
             "web-search" => sample_pair(
                 "web-search",
@@ -437,6 +445,10 @@ impl Skill {
             "github" => sample_pair(
                 "github",
                 "What needs me on GitHub today? Then show me the pull requests waiting for my review.",
+            ),
+            "browse-the-web" => sample_pair(
+                "browse-the-web",
+                "Open the library website, search for botany, and tell me what the first result says.",
             ),
             "storage" => sample_pair(
                 "storage",
@@ -573,7 +585,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "new",
             "New chat",
-            "Start a new conversation.",
+            "Start a new conversation. The cursor is already in the empty message box, from any page.",
             SkillAction::NewChat,
             &["new-chat"],
         ),
@@ -734,9 +746,16 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "plugins",
             "Add extra tools, charts and planning boards",
-            "Install ready-made skills and tools, or open a plugin's interactive chart or planning board. Review what it can do before turning it on. Workspaces keep their own saved data; turning off or removing a plugin stops its workspace and keeps that data.",
+            "Install ready-made skills and tools, or open a plugin's interactive chart or planning board. To add one from GitHub, type its address after this shortcut. A folder on this computer uses Add a plugin from GitHub or your computer. Review what it can do before turning it on. Workspaces keep their own saved data; turning off or removing a plugin stops its workspace and keeps that data.",
             SkillAction::Plugins,
             &["workspaces"],
+        ),
+        action(
+            "install-plugin",
+            "Add a plugin from GitHub or your computer",
+            "Add a plugin of your own: paste its GitHub address (https, SSH or owner/name; private ones work once GitHub is connected) or the full path of a folder on this computer. It is added to Your plugins switched off, then one click turns it on.",
+            SkillAction::InstallPlugin,
+            &["add-plugin"],
         ),
         action(
             "connections",
@@ -837,6 +856,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             &["share-detail"],
         ),
         action(
+            "list-mcp",
+            "List MCP servers",
+            "See saved servers, their connection status and tools available in chat. Add a name to find a particular server.",
+            SkillAction::ListMcpServers,
+            &["mcp-list", "servers"],
+        ),
+        action(
             "connect-service",
             "Connect a service",
             "Give Sovra extra tools by adding an MCP server: paste its web address, the command from its instructions, or its setup. Try the built-in sample if you're new.",
@@ -856,6 +882,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Choose your Raspberry Pi on the Plugins page, type its password once, then build projects and put them on it with one click.",
             SkillAction::RaspberryPi,
             &["pi", "pico"],
+        ),
+        action(
+            "browse-the-web",
+            "Look through a website",
+            "Opens Google Chrome so Sovra can go to a site, type in a search box, follow links and read the pages while you watch. It will not type a password or a card number. Press Stop in Chrome to end it. Press Set up Chrome if Chrome or the helper is missing.",
+            SkillAction::BrowseWeb,
+            &["chrome", "look-online"],
         ),
         // Saving and web search are already offered by their own tool and route; only the
         // file procedures below add guidance the model would otherwise lack.
@@ -1135,9 +1168,11 @@ fn action(
     aliases: &[&str],
 ) -> Skill {
     let argument_hint = match name {
+        "list-mcp" => "Optional server name",
         "dictate" => "Optional starting words for your draft",
         "read-aloud" => "Words to read, or leave blank for the latest message",
         "connections" => "Optional words to find, like email or photos",
+        "install-plugin" => "A GitHub address (https or SSH) or a folder's full path",
         _ => "",
     }
     .to_owned();

@@ -175,6 +175,13 @@ fn every_common_way_of_writing_a_repository_address_is_understood() {
         "http://www.github.com/Owner-1/my.skills.git",
         "Owner-1/my.skills",
         "https://github.com/Owner-1/my.skills?tab=readme-ov-file#install",
+        // GitHub's green Code button offers these too; pasting one used to fail.
+        "git@github.com:Owner-1/my.skills.git",
+        "git@github.com:Owner-1/my.skills",
+        "ssh://git@github.com/Owner-1/my.skills.git",
+        "git+ssh://git@github.com/Owner-1/my.skills.git",
+        "git://github.com/Owner-1/my.skills.git",
+        "https://github.com/Owner-1/my.skills.git",
     ] {
         let parsed = GitHubRepository::parse(address).unwrap();
         assert_eq!(parsed.owner, "Owner-1", "{address}");
@@ -190,6 +197,9 @@ fn every_common_way_of_writing_a_repository_address_is_understood() {
         "",
         "owner",
         "https://gitlab.com/owner/repo",
+        "git@gitlab.com:owner/repo.git",
+        "ssh://git@bitbucket.org/owner/repo.git",
+        "git@github.com:owner",
         "https://github.com/owner/repo/tree/main/skills",
         "-owner/repo",
         "owner/..",

@@ -48,9 +48,13 @@ backport policy.
 - `unsafe` is forbidden across the workspace.
 - The Rust toolchain is pinned (`rust-toolchain.toml`); the release workflow
   packages with Velopack and signs when signing credentials are configured.
-  Unsigned local installers are for testing. Installed copies check the published
-  GitHub Release feed every few hours; Velopack verifies each package's hash
-  before applying it after Sovra closes ([Notifications and updates](docs/notifications.md)).
+  Official macOS and Windows installers are uploaded only after their signature
+  checks pass. If a signing secret is missing or the check fails, that platform's
+  installer is not uploaded. This repository has no Linux code-signing secret, so
+  the official Linux installer is not uploaded. A local `cargo xtask dist` package
+  is not a published installer. Installed copies check the published GitHub
+  Release feed every few hours; Velopack verifies each package's hash before
+  applying it after Sovra closes ([Notifications and updates](docs/notifications.md)).
 
 ## Data and execution boundaries
 
@@ -71,3 +75,47 @@ Development-control access is authenticated and local, with a visible indicator
 and revocation in Settings. Debug `cargo xtask dev` starts it on; ordinary and
 release launches start it off. The bridge cannot enable its own access. See
 [Development MCP](docs/development-mcp.md) for the control boundary.
+
+## Known limits
+
+These remain true after the connection, sign-in, file-permission, split-secret,
+and plugin-deadline checks:
+
+- Approved terminal commands, local MCP programs, and framework website builds
+  (`npm install`, `npm run build`) run with the person's own rights. They are
+  not inside an OS sandbox. `sandboxed: false` stays false on purpose. This
+  policy does not claim an OS sandbox, and it does not claim that an installer
+  is signed when the signing secret was absent: that installer is not uploaded,
+  and the platforms whose signature check passed are still uploaded.
+- Online storage on the public internet, and on a home or office network, uses
+  HTTPS. Plain HTTP is only for a service on this computer.
+- A sign-in name is resolved before it is used, and Sovra connects only to the
+  addresses it already checked. A plugin that runs out of time while starting,
+  or that is still running when its time is up, is reported as too slow rather
+  than as a late success. A split keychain secret is ignored when its parts
+  come from different saves, even if the length still matches. Private files
+  and development credential files stay owner-only. On Windows they receive an
+  owner-only access list with inheritance turned off.
+- The memory database is not encrypted by the app, remote database sign-in is
+  not wired, and logs are not passed through a secret redaction filter. Cached
+  training files are checked by size and revision, not rehashed. Rewind
+  snapshots keep old file contents. Owner-only permissions do not stop another
+  program running as the same person.
+- A plugin cannot read the disk or start a program, and it cannot contact a
+  host its manifest did not list. It can still send data to a host that was
+  listed. A catalog digest from the same publisher does not prove anyone else
+  reviewed those bytes.
+- A keychain value that is too long for one entry is saved in parts tied to one
+  write. A crash between those parts leaves no usable secret; it is not a
+  single atomic store transaction.
+- Instructions to a model are not permission. A document, a saved fact, or a
+  tool result can ask for the wrong action. Some trusted recipients and
+  confirmed schedules send without a fresh confirmation, and a message that
+  has already been delivered cannot be pulled back from this computer. Removing
+  a computer from a group does not erase history or keys already shared.
+  Paired phones keep the access they were granted. GitHub sign-in requests
+  repository and organization read access. A development screenshot shows what
+  is on screen. Read-aloud text is passed on the speech program's command line.
+  A browser preview of a site hosted on this computer can run that site's scripts.
+- Dependency advisory exceptions in `deny.toml` are reviewed on purpose and are
+  not a ban on `unsafe` inside third-party libraries.

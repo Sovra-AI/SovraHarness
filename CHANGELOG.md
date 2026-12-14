@@ -16,6 +16,116 @@ with notes here gets that release immediately ([release guide](docs/releasing.md
 
 ## [Unreleased]
 
+## [0.18.0] — 2026-12-14
+
+- **Add a plugin from chat.** Type `/plugins` followed by a GitHub address to add
+  that plugin, exactly as the Plugins page does: it is added switched off, ready
+  for you to review. Other words after `/plugins` search the Plugins page.
+
+- **Change the model from a paired phone.** The phone shows the chat model in
+  use and the other chat models the computer can switch to, each by name, and
+  the Code project's model including "Use the chat model". Tap a name to switch.
+  If the computer has no other model, the phone says so.
+
+- **Sovra's plugins and yours, apart.** Your plugins now shows only what you
+  added; Sovra's own stay under Made by Sovra, with **Manage** for turning one
+  off, updating or removing it.
+- **Know how adding a plugin went.** While a plugin is added the page says what
+  is happening; a pop-up says when it's added or why it couldn't be, and the new
+  plugin is one click from on.
+- **`/install-plugin` from chat.** Paste a GitHub address (web or SSH) or a
+  folder's path after `/install-plugin` and Sovra adds it to Your plugins.
+
+## [0.17.0] — 2026-12-14
+
+### Security
+
+- A model connection on plain HTTP is accepted only for this computer (`localhost`, a name ending in `.localhost`, or a loopback address). Any other server has to use HTTPS, so prompts and keys are not sent in the clear. Online storage uses the same rule, including a server on a home or office network.
+- An official installer is uploaded only after its signature check passes. A missing signing secret, or a check that fails, does not upload that platform, and the platforms that passed are still uploaded. Linux has no code-signing secret, so its official installer is not uploaded. The release becomes public when the signed macOS and Windows files are all present.
+- A sign-in page named by a connected service is refused when that name points at this computer or a private network, unless it is the same machine already chosen. Sovra connects to the addresses it checked, not to a later lookup.
+- Private files and development credential files stay owner-only. On Windows they receive an owner-only access list with inheritance turned off.
+- A keychain secret stored in several parts is ignored when those parts come from different saves, even if the length still matches.
+- A plugin that uses up its time while starting is stopped, and a plugin that is still going when its time is up is reported as too slow instead of a late success.
+
+### Fixed
+
+- New chat puts the cursor in the message box immediately, from the full sidebar, the narrow rail, and any other page, so typing can start without another click.
+
+### Documentation
+
+- Getting started, the skills guide, and the development guide say that
+  **New Chat**, the narrow-rail plus button, **Start your first chat**, and
+  `/new` open Chat with the cursor in an empty message box, and that an
+  untouched empty chat is reused. Agents must keep guides matched to the code
+  and remove sentences that describe the old behavior
+  (`.agents/skills/keep-docs-current/SKILL.md`).
+
+- **Look through a website in a Chrome window you can see.** A task that
+  opens a site, follows links, or reads more than one page uses Google Chrome
+  while you watch. A short lookup still uses the built-in search. Press
+  **Set up Chrome** on Skills, or type `/browse-the-web`, and Sovra installs
+  what it can and opens the one page that still needs you. Sovra will not
+  type a password or a card number. Press **Stop** in Chrome to end it.
+
+- **Adding a plugin from GitHub always answers you.** Pasting the address GitHub's
+  **Code** button gives you, such as `git@github.com:owner/repository.git`, now
+  works like the web address. Pressing Enter adds it, the same as **Add from
+  GitHub**. Any problem shows right under the box instead of at the top of the
+  page. A plugin you add jumps to the top, ready to turn on.
+- **Adding a plugin is quicker when you already have several.** Sovra no
+  longer re-reads every installed plugin to add one that has no dependencies.
+
+- **Sovra updates itself, with one click.** Sovra looks for a new version quietly
+  every few hours. As soon as a newer version is known, the bell says so, including
+  while it is still downloading. One click installs it: the package is checked,
+  chats and settings are saved, and Sovra restarts into that version. Ignoring it
+  is fine: the next time Sovra opens, an already downloaded newer version is
+  applied. Settings has a **Sovra version** section with **Check for updates**, and
+  `/update` does the same. A copy built from source does the same. On Linux that
+  click installs the published AppImage beside your data, so chats and settings
+  stay put.
+  [Notifications and updates](docs/notifications.md)
+
+- **A notification bell.** A small bell at the top right counts what is new and
+  opens a short list: a new version as soon as it is released, and a scheduled task
+  that did not finish (with a quiet note when one finishes). Repeats update one
+  item instead of piling up, dismissed items stay gone, and closing the list marks
+  them read. Only important news also shows as the computer's own notification, and
+  only while Sovra is in the background. `/notifications` opens the list. Paired
+  phones read the same list and count with a new `notifications` data request.
+
+- **Add your own private plugins from GitHub.** Once GitHub is connected on
+  Connections, paste the address of your private plugin repository and it is
+  added like any other. Public repositories are still read without your GitHub
+  connection. See [Plugins](docs/plugins.md#your-own-private-repositories).
+- **Try a plugin from a folder on this computer.** Plugins has a new
+  **Choose folder…** option for a plugin you are making. It is read exactly as it
+  would be from GitHub, and **Check for update** reads the folder again after you
+  change it.
+- **Paste GitHub's SSH address too.** `git@github.com:owner/repository.git`, from
+  GitHub's **Code** button, now adds a plugin like the web address does.
+- **A calmer Plugins page.** Two tabs, **Made by Sovra** and **Your plugins**,
+  replace the row of six filters. The ways to add a plugin wait behind one
+  **Add a plugin** button and close once your plugin is added.
+
+- **Voice starts reading long replies sooner.** Play and stop a message in place, record directly from the microphone, and see which language Sovra detected above your draft.
+
+- **Read aloud starts sooner and stays on the message.** Playing a message
+  speaks the first sentence right away, then the rest, without a preparing
+  panel. Pause, resume, and stop sit beside that message.
+
+## [0.16.2] — 2026-12-14
+
+- **Simpler MCP setup.** Paste a server address, command or configuration to start, with other connection methods still available.
+- **See MCP servers in chat.** Use Skills or `/list-mcp [name]` to list saved servers, connection status and enabled tools without an AI connection.
+- **Private settings stay private.** Validation errors no longer repeat invalid setting values.
+- **Keep setup available to correct.** Invalid pasted server addresses stay in the form, mixed configurations are checked before adding anything, and import errors do not repeat credentials from an invalid address.
+- **Open MCP setup directly from chat.** `/connect-service` opens the add form even when servers are already saved; a supplied web address is filled in for review.
+- **Name MCP access controls for screen readers.** Server and tool switches identify what they control, and setup errors expose their visible explanation.
+- **Reach Skills in a small window.** Choosing a page closes the navigation drawer so it does not cover the new page and its controls.
+- **Keep controls visible at larger text sizes.** The Linux status bar gives connection and model text room to shorten so the notification controls stay inside a small window.
+- **Keep plugin connections ready to use.** Plugin setup buttons open their prefilled web form directly.
+
 ## [0.16.1] — 2026-12-14
 
 - **No more "click Open in Code" after Sovra has already opened it.** When chat
@@ -4741,7 +4851,10 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.16.1...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.17.0...v0.18.0
+[0.17.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.16.2...v0.17.0
+[0.16.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.14.0...v0.15.0

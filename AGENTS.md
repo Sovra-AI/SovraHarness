@@ -141,10 +141,36 @@ Never report a task complete without running those tests; if they fail, say so a
 
 - **Gitmoji commits:** Every commit message must start with a relevant gitmoji (e.g. `✨ feat(routing): …`, `🐛 fix(ui): …`, `📝 docs: …`).
 - **Mandatory changelog entry:** Every commit that adds, changes, fixes, or removes functionality **must** add its entry as part of the commit: a new `changelog.d/<topic>.md` file ([format](changelog.d/README.md); it never conflicts with other pull requests), or an edit under `## [Unreleased]` in `CHANGELOG.md`. Keep `README.md` in sync when user-facing capabilities or workflows change. Never push a commit to `main` without a changelog entry.
+- **Docs stay true to the code:** The same change updates every guide that describes the behavior, and deletes sentences that describe what the code no longer does. Follow [keep-docs-current](.agents/skills/keep-docs-current/SKILL.md). A changelog line alone is not enough.
 - **Open pull requests with `cargo xtask pr`:** it refuses a branch without a changelog entry (`--skip-changelog` for a docs-only change with nothing to record), pushes, and opens the pull request. `--draft` for work in progress. A pull request is ready only after all tests have run locally through the harness built-in MCP server. GitHub is not a fallback test path.
+- **Number every pull request:** The title starts with its GitHub number, for example `#96 🔒 fix(security): …`, as soon as the pull request exists. `gh pr create` prints the number; set the title with `gh pr edit` before you report the link. A local branch or worktree is not a pull request. It does not appear on GitHub until it is pushed and a numbered pull request is opened.
 - **Downloadable executables on a push to `main`:** A push to `main` that updates the downloadable executables carries the semantic version in the root `Cargo.toml` above the version already published on the GitHub Release and Velopack feed. The same change moves the matching changelog notes under that version heading, so the changelog and the package version stay together. It builds the three release executables at that version: macOS `sovra` on `macos-15`, Windows `sovra.exe` on `windows-latest`, and Linux `sovra` on `ubuntu-24.04`, with `cargo build --release --locked --package sovra-app`. The package version is never the branch name `main`. The download site stays that GitHub Release and Velopack feed. Signing still skips when its secrets are absent. Installed apps find the new version on that feed by themselves ([Notifications and updates](docs/notifications.md)). A version already on the feed is not published again. Every new merge should at least be a patch, so a merge does not leave the version unchanged.
 - **The version is recorded by `cargo xtask release`.** When and how:
   [Versioning and releases](#versioning-and-releases-all-agents).
+
+## Docs stay true to the code (all agents)
+
+A behavior change is unfinished while a doc still describes the old behavior
+or claims a control the code does not implement. Do this in the same change
+as the code, before you report the task done.
+
+- Update `CHANGELOG.md` under `## [Unreleased]` (or `changelog.d/`) and the
+  guide in `docs/` a person would read for that task. Update `README.md` when
+  a download, install step, or top-level workflow changed.
+- Update `SECURITY.md` and `docs/security-assessment.md` when the change is a
+  trust boundary: who can read data, what is signed, what runs unsandboxed,
+  what leaves the computer, or what a confirmation allows.
+- Search those docs for the old claim and remove it. Do not leave the old
+  sentence beside the new one. Do not write "used to" unless the current
+  behavior is stated in the same place and the old sentence is clearly history.
+- Re-read each edited doc against the code path you changed. Then run
+  `cargo xtask check-docs` when links, headings, or the README sales page
+  changed. If disk or the build queue blocks that command, say so and quote
+  the sentences you checked.
+
+The procedure is [keep-docs-current](.agents/skills/keep-docs-current/SKILL.md).
+Do not copy this rule into a tool-specific file. Cursor, Claude, and other
+entry points only point here.
 
 ## Versioning and releases (all agents)
 

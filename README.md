@@ -17,7 +17,7 @@
   &nbsp;
   <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest/download/SovraHarness-win-Setup.exe"><img src="docs/assets/readme/download-windows.svg" alt="Download Sovra for Windows" height="60"></a>
   &nbsp;
-  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest/download/SovraHarness.AppImage"><img src="docs/assets/readme/download-linux.svg" alt="Download Sovra for Linux" height="60"></a>
+  <a href="docs/getting-started.md#linux-ubuntu-2404-setup"><img src="docs/assets/readme/download-linux.svg" alt="Linux is not published" height="60"></a>
 </p>
 
 <p align="center">
@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-  <sub>Windows setup adds the Visual C++ runtime if needed. Linux: finish the <a href="docs/getting-started.md#linux-ubuntu-2404-setup">Ubuntu 24.04 setup</a> first. Workspaces need X11.</sub>
+  <sub>Windows setup adds the Visual C++ runtime if needed. Workspaces need X11.</sub>
 </p>
 
 <p align="center">
@@ -147,7 +147,7 @@ Train a small model from scratch, or download a chat model to teach locally. Pic
 
 <table>
   <tr>
-    <td width="33%" valign="top"><b>Skills</b><br>Ready-made things to ask for.</td>
+    <td width="33%" valign="top"><b>Skills</b><br>Ready-made tasks, including <a href="docs/connected-services.md">MCP servers</a>.</td>
     <td width="33%" valign="top"><b>Code</b><br>Say what to build. It asks first.</td>
     <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed.</td>
   </tr>
@@ -192,7 +192,8 @@ Say hello, or press **Start training**.
 <br>
 
 Sovra is a native desktop app written in Rust, with GPUI for the interface. It
-needs no Node.js or Python. This repository is named SovraHarness.
+needs no Node.js or Python. This repository is named SovraHarness. The Linux
+installer `SovraHarness.AppImage` is not published until it can be signed.
 
 **Build from source.** Install Git and Rust through rustup (the toolchain is
 pinned in [rust-toolchain.toml](rust-toolchain.toml)), plus your platform's

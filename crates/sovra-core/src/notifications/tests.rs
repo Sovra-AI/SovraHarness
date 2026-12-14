@@ -164,39 +164,114 @@ fn update(status: UpdateStatus) -> Event {
     }))
 }
 
-#[test]
-fn a_ready_update_is_one_item_with_one_button_and_goes_once_installed() {
-    let mut deriver = Deriver::default();
-    let mut inbox = Inbox::default();
-    let ready = update(UpdateStatus::Ready {
-        version: "0.11.0".into(),
-    });
-    let derived = deriver.observe(&ready, Timestamp(10));
-    let [Derived::Post(posted)] = derived.as_slice() else {
-        panic!("one post expected, got {derived:?}");
-    };
+fn assert_release(posted: &Notification, version: &str) {
     assert_eq!(posted.key, UPDATE_KEY);
-    assert_eq!(posted.title, "Sovra 0.11.0 is ready");
+    let words = format!("{} {}", posted.title, posted.body);
+    assert!(
+        words.contains("new version of Sovra is released"),
+        "{words}"
+    );
+    assert!(words.contains(version), "{words}");
     assert!(alerts(posted));
     assert_eq!(
         posted.action.as_ref().map(NotificationAction::label),
         Some("Restart to update")
     );
-    assert_eq!(inbox.post(posted.clone(), Timestamp(10)), Posted::Fresh);
-    // Checks every few hours find the same version: no second item, no new alert.
-    let again = deriver.observe(&ready, Timestamp(20));
-    let [Derived::Post(again)] = again.as_slice() else {
-        panic!("one post expected, got {again:?}");
-    };
-    assert_eq!(inbox.post(again.clone(), Timestamp(20)), Posted::Unchanged);
     assert_eq!(
-        deriver.observe(&update(UpdateStatus::Checking), Timestamp(30)),
+        posted.action,
+        Some(NotificationAction::InstallUpdate {
+            version: version.into(),
+        })
+    );
+}
+
+#[test]
+fn a_known_release_is_one_item_while_it_downloads_and_when_it_is_ready() {
+    let mut deriver = Deriver::default();
+    let mut inbox = Inbox::default();
+    let downloading = update(UpdateStatus::Downloading {
+        version: "0.11.0".into(),
+        percent: 0,
+    });
+    let derived = deriver.observe(&downloading, Timestamp(10));
+    let [Derived::Post(posted)] = derived.as_slice() else {
+        panic!("one post expected, got {derived:?}");
+    };
+    assert_release(posted, "0.11.0");
+    assert_eq!(inbox.post(posted.clone(), Timestamp(10)), Posted::Fresh);
+
+    // The same version, further through the download: still that one item.
+    let later = deriver.observe(
+        &update(UpdateStatus::Downloading {
+            version: "0.11.0".into(),
+            percent: 40,
+        }),
+        Timestamp(20),
+    );
+    let [Derived::Post(later)] = later.as_slice() else {
+        panic!("one post expected, got {later:?}");
+    };
+    assert_eq!(inbox.post(later.clone(), Timestamp(20)), Posted::Unchanged);
+    assert_eq!(
+        inbox
+            .items()
+            .iter()
+            .filter(|item| item.key == UPDATE_KEY)
+            .count(),
+        1
+    );
+
+    let ready = deriver.observe(
+        &update(UpdateStatus::Ready {
+            version: "0.11.0".into(),
+        }),
+        Timestamp(30),
+    );
+    let [Derived::Post(ready)] = ready.as_slice() else {
+        panic!("one post expected, got {ready:?}");
+    };
+    assert_release(ready, "0.11.0");
+    assert_eq!(inbox.post(ready.clone(), Timestamp(30)), Posted::Unchanged);
+    assert_eq!(inbox.unread(), 1);
+
+    // Dismissing those words keeps them gone, including once the download finishes.
+    assert!(inbox.apply(
+        &NotificationCommand::Dismiss {
+            key: UPDATE_KEY.into(),
+        },
+        Timestamp(40),
+    ));
+    assert_eq!(inbox.post(ready.clone(), Timestamp(50)), Posted::Unchanged);
+    assert!(inbox.get(UPDATE_KEY).is_none());
+
+    // A copy that is already current, or a package that failed its check, drops
+    // the item so the install control cannot linger.
+    let mut deriver = Deriver::default();
+    let mut inbox = Inbox::default();
+    let derived = deriver.observe(&downloading, Timestamp(60));
+    let [Derived::Post(posted)] = derived.as_slice() else {
+        panic!("expected the release item");
+    };
+    inbox.post(posted.clone(), Timestamp(60));
+    assert_eq!(
+        deriver.observe(&update(UpdateStatus::Checking), Timestamp(70)),
         Vec::new()
     );
     assert_eq!(
-        deriver.observe(&update(UpdateStatus::UpToDate), Timestamp(40)),
+        deriver.observe(&update(UpdateStatus::UpToDate), Timestamp(80)),
         vec![Derived::Retract(UPDATE_KEY.into())]
     );
+    assert_eq!(
+        deriver.observe(
+            &update(UpdateStatus::Failed {
+                message: "Couldn't download Sovra 0.11.0. Sovra will try again by itself.".into(),
+            }),
+            Timestamp(90),
+        ),
+        vec![Derived::Retract(UPDATE_KEY.into())]
+    );
+    inbox.retract(UPDATE_KEY);
+    assert!(inbox.get(UPDATE_KEY).is_none());
 }
 
 #[test]

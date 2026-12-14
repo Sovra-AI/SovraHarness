@@ -38,6 +38,24 @@ pub const SETTING_LANGUAGE: &str = "Language for new code";
 pub const SETTING_THINKING: &str = "How much the helper thinks";
 /// Said for a project that uses whatever model chat uses.
 pub const CHAT_MODEL: &str = "Use the chat model";
+/// Said when chat has no model in use yet.
+pub const NO_CHAT_MODEL: &str = "No chat model yet";
+/// The list of chat models a phone can switch to.
+pub const CHAT_MODELS: &str = "Chat models";
+/// What ends the name of the button that says the chat model in use.
+pub const CHANGE_CHAT_SUFFIX: &str = ". Change the chat model";
+/// Closes a model list without choosing one.
+pub const CANCEL_MODEL_CHANGE: &str = "Cancel change";
+/// Said when the computer has no other model to switch to.
+pub const NO_OTHER_MODELS: &str = "No other models are listed yet.";
+/// The list of models a Code project can use.
+pub const CODE_MODELS: &str = "Code session models";
+/// Opens that list.
+pub const CHANGE_CODE_MODEL: &str = "Change the Code model";
+/// Shows the next page of model names.
+pub const SHOW_MORE_MODELS: &str = "Show more models";
+/// How many model names one open list shows before [`SHOW_MORE_MODELS`].
+pub const MODEL_PAGE: usize = 30;
 /// Said for a project with no preferred language.
 pub const ANY_LANGUAGE: &str = "Let the helper decide";
 /// Joins the parts of a step or plan item: what it is, then the state it is in.
@@ -160,6 +178,69 @@ pub fn mode_chip_label(mode: &str) -> String {
 /// that list: its name, then what it means.
 pub fn mode_choice_label(mode: &str, meaning: &str) -> String {
     format!("{mode}: {meaning}")
+}
+
+/// `Garden writer. Change the chat model`: the button under the chat box that names
+/// the model in use and opens the list of the others.
+pub fn chat_model_chip_label(name: &str) -> String {
+    format!("{name}{CHANGE_CHAT_SUFFIX}")
+}
+
+/// A model name a person would recognize. When two models share a name, the
+/// connection is added so each choice stays its own.
+pub fn model_choice_name(name: &str, connection: &str, shared: bool) -> String {
+    let name = name.trim();
+    let connection = connection.trim();
+    let base = if !name.is_empty() {
+        name
+    } else if !connection.is_empty() {
+        connection
+    } else {
+        "Unnamed model"
+    };
+    if shared && !connection.is_empty() && base != connection {
+        format!("{base}{SEPARATOR}{connection}")
+    } else {
+        base.to_owned()
+    }
+}
+
+/// Names for `(model name, connection name)` rows, distinct when two share a name.
+pub fn distinct_choice_names(rows: &[(&str, &str)]) -> Vec<String> {
+    let bases: Vec<String> = rows
+        .iter()
+        .map(|(name, connection)| model_choice_name(name, connection, false))
+        .collect();
+    let mut counts = std::collections::BTreeMap::<&str, usize>::new();
+    for base in &bases {
+        *counts.entry(base.as_str()).or_default() += 1;
+    }
+    rows.iter()
+        .zip(&bases)
+        .map(|((name, connection), base)| {
+            let shared = counts.get(base.as_str()).copied().unwrap_or(0) > 1;
+            model_choice_name(name, connection, shared)
+        })
+        .collect()
+}
+
+/// Indexes of the model names one open list shows. `shown` is how many to offer;
+/// fewer than [`MODEL_PAGE`] still offers a page of that size. The model in use is
+/// included even when it sorts past that page.
+pub fn model_page(len: usize, shown: usize, current: Option<usize>) -> Vec<usize> {
+    let cap = shown.max(MODEL_PAGE);
+    let mut page: Vec<usize> = (0..len.min(cap)).collect();
+    if let Some(current) = current.filter(|index| *index < len)
+        && !page.contains(&current)
+    {
+        page.push(current);
+    }
+    page
+}
+
+/// Whether names remain after [`model_page`].
+pub fn model_page_has_more(len: usize, page: &[usize]) -> bool {
+    page.len() < len
 }
 
 /// The request waiting on the Start page, said in full (the page shows a short form).
@@ -401,5 +482,41 @@ mod tests {
             setting_label(SETTING_THINKING, "Think hard"),
             "How much the helper thinks: Think hard"
         );
+        assert_eq!(
+            chat_model_chip_label("Garden writer"),
+            "Garden writer. Change the chat model"
+        );
+        assert_eq!(
+            chat_model_chip_label(NO_CHAT_MODEL),
+            "No chat model yet. Change the chat model"
+        );
+    }
+
+    #[test]
+    fn shared_model_names_stay_distinct_and_a_page_keeps_the_current_one() {
+        let rows = [
+            ("Garden writer", "Ollama"),
+            ("Llama", "Kitchen"),
+            ("Llama", "Field"),
+            ("", "Ollama"),
+            ("", ""),
+        ];
+        assert_eq!(
+            distinct_choice_names(&rows),
+            vec![
+                "Garden writer".to_owned(),
+                "Llama · Kitchen".to_owned(),
+                "Llama · Field".to_owned(),
+                "Ollama".to_owned(),
+                "Unnamed model".to_owned(),
+            ]
+        );
+        let page = model_page(40, MODEL_PAGE, Some(39));
+        assert_eq!(page.len(), MODEL_PAGE + 1);
+        assert_eq!(*page.last().expect("the current model"), 39);
+        assert!(model_page_has_more(40, &page));
+        let all = model_page(3, MODEL_PAGE, Some(1));
+        assert_eq!(all, vec![0, 1, 2]);
+        assert!(!model_page_has_more(3, &all));
     }
 }

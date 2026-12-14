@@ -38,6 +38,9 @@ impl GitHubConnector for FakeGitHub {
     fn device_sign_in(&self) -> bool {
         true
     }
+    fn access(&self) -> Option<GitHubKey> {
+        None
+    }
     fn restore(&self) -> Result<Option<GitHubAccount>, GitHubError> {
         Ok(self.0.lock().unwrap().saved.clone())
     }

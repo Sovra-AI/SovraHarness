@@ -235,10 +235,10 @@ mod tests {
     #[test]
     fn notifications_match_the_published_phone_fixture() {
         use crate::notifications::{
-            Inbox, Notification, NotificationAction, NotificationCommand, NotificationKind,
-            Priority,
+            Derived, Deriver, Inbox, Notification, NotificationAction, NotificationCommand,
+            NotificationKind, Priority,
         };
-        use crate::updates::{UpdateState, UpdateStatus};
+        use crate::updates::{UpdateEvent, UpdateState, UpdateStatus};
         let mut inbox = Inbox::default();
         let failed = |body: &str| {
             Notification::new(
@@ -257,21 +257,19 @@ mod tests {
             &NotificationCommand::MarkAllRead,
             Timestamp(1_765_340_000_000),
         );
-        inbox.post(
-            Notification::new(
-                "update",
-                NotificationKind::Update,
-                Priority::Normal,
-                "Sovra 0.11.0 is ready",
-                "Restart Sovra to start using the new version. It takes a few seconds, \
-                 and your chats and work stay as they are.",
-                Timestamp(1_765_350_000_000),
-            )
-            .with_action(NotificationAction::InstallUpdate {
+        let released = crate::Event::Updates(UpdateEvent::State(UpdateState {
+            current: "0.10.0".into(),
+            status: UpdateStatus::Downloading {
                 version: "0.11.0".into(),
-            }),
-            Timestamp(1_765_350_000_000),
-        );
+                percent: 40,
+            },
+            last_checked: None,
+        }));
+        let derived = Deriver::default().observe(&released, Timestamp(1_765_350_000_000));
+        let [Derived::Post(released)] = derived.as_slice() else {
+            panic!("the shipped deriver posts the release");
+        };
+        inbox.post(released.clone(), Timestamp(1_765_350_000_000));
         let update = UpdateState {
             current: "0.10.0".into(),
             status: UpdateStatus::Ready {

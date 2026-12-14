@@ -24,6 +24,8 @@ pub enum Command {
     Notifications(crate::notifications::NotificationCommand),
     /// Looking for and installing a new version of Sovra.
     Updates(crate::updates::UpdateCommand),
+    /// Set up the visible Chrome helper, or show the one screen still needed.
+    Chrome(crate::chrome_helper::ChromeCommand),
     Auth(crate::auth::AuthCommand),
     Memory(crate::MemoryCommand),
     Models(crate::models::ModelCommand),
@@ -122,6 +124,8 @@ pub enum Event {
     Development(crate::development::DevelopmentEvent),
     Notifications(crate::notifications::NotificationEvent),
     Updates(crate::updates::UpdateEvent),
+    /// The visible Chrome helper: the one sentence and screen for this computer.
+    Chrome(crate::chrome_helper::ChromeStatus),
     Auth(crate::auth::AuthEvent),
     Memory(crate::MemoryEvent),
     Models(crate::models::ModelEvent),
@@ -239,6 +243,7 @@ impl Event {
             | Self::Development(_)
             | Self::Notifications(_)
             | Self::Updates(_)
+            | Self::Chrome(_)
             | Self::Auth(_)
             | Self::Memory(_)
             | Self::Models(_)

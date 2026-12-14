@@ -1238,6 +1238,8 @@ fn card(
         "Start Supabase"
     } else if skill.name == "raspberry-pi" {
         "Open now"
+    } else if skill.name == "browse-the-web" {
+        "Set up Chrome"
     } else {
         "Try in chat"
     };
@@ -1350,6 +1352,15 @@ fn card(
                         );
                         return;
                     }
+                    if run_name == "browse-the-web" {
+                        shell.run_skill_action(
+                            sovra_core::skills::SkillAction::BrowseWeb,
+                            "",
+                            window,
+                            cx,
+                        );
+                        return;
+                    }
                     let draft = shell.composer_input.read(cx).value();
                     let arguments =
                         crate::widgets::skill_pill::leading_skill(&shell.skills, &draft)
@@ -1378,6 +1389,13 @@ fn card(
                         shell.run_skill_action(
                             sovra_core::skills::SkillAction::LocalSupabase,
                             "",
+                            window,
+                            cx,
+                        );
+                    } else if example_name == "browse-the-web" {
+                        shell.run_skill_action(
+                            sovra_core::skills::SkillAction::BrowseWeb,
+                            &example_arguments,
                             window,
                             cx,
                         );
