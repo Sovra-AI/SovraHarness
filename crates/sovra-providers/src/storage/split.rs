@@ -6,6 +6,9 @@
 //! sign-ins saved by earlier versions stay readable. A longer one becomes a short
 //! header in the entry itself plus numbered part entries beside it.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use sovra_core::models::ModelError;
 
 /// The most UTF-16 units one entry holds on this system. Windows allows 1280; the
@@ -13,8 +16,13 @@ use sovra_core::models::ModelError;
 /// limit, and one entry there means one keychain permission prompt, not several.
 pub(super) const ENTRY_UNITS: usize = if cfg!(windows) { 1000 } else { usize::MAX };
 
-/// Marks an entry whose value lives in part entries: `sovra-parts:1:<parts>:<units>`.
-const HEADER: &str = "sovra-parts:1:";
+/// Marks an entry whose value lives in part entries.
+///
+/// Version 1 is `sovra-parts:1:<parts>:<units>` (older saves). Version 2 is
+/// `sovra-parts:2:<generation>:<parts>:<units>`. Every part of a version-2 save
+/// starts with that same generation. A mix of two saves is refused even when
+/// the joined text has the length the header claims.
+const MARK: &str = "sovra-parts:";
 /// More parts than any real secret needs; bounds what a damaged header can ask for.
 const MAX_PARTS: usize = 64;
 
@@ -33,11 +41,73 @@ fn units(text: &str) -> usize {
     text.chars().map(char::len_utf16).sum()
 }
 
-/// `(parts, units)` when `value` is a header written by `set`.
-fn header(value: &str) -> Option<(usize, usize)> {
-    let (parts, total) = value.strip_prefix(HEADER)?.split_once(':')?;
-    let parts = parts.parse().ok().filter(|parts| *parts <= MAX_PARTS)?;
-    Some((parts, total.parse().ok()?))
+enum Header<'a> {
+    /// An older save: length is the only check it can make.
+    Plain { parts: usize, total: usize },
+    /// One save. Parts that carry a different generation are a torn rewrite.
+    Generation {
+        generation: &'a str,
+        parts: usize,
+        total: usize,
+    },
+}
+
+fn generation_token() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let step = NEXT.fetch_add(1, Ordering::Relaxed);
+    let tick = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    // 16 hex digits from the low 64 bits. A full payload plus this prefix still
+    // fits in one Windows credential entry when the payload is held to `ENTRY_UNITS`.
+    let low = u64::try_from(tick & u128::from(u64::MAX)).unwrap_or(0);
+    let mixed = low ^ step.rotate_left(17);
+    format!("{mixed:016x}")
+}
+
+fn counted(value: &str) -> Option<usize> {
+    value.parse().ok()
+}
+
+/// The header `set` writes, when `value` is one.
+fn header(value: &str) -> Option<Header<'_>> {
+    let rest = value.strip_prefix(MARK)?;
+    let (version, rest) = rest.split_once(':')?;
+    match version {
+        "1" => {
+            let (parts, total) = rest.split_once(':')?;
+            let parts = counted(parts).filter(|parts| *parts <= MAX_PARTS)?;
+            Some(Header::Plain {
+                parts,
+                total: counted(total)?,
+            })
+        }
+        "2" => {
+            let (generation, rest) = rest.split_once(':')?;
+            if generation.is_empty()
+                || !generation
+                    .chars()
+                    .all(|character| character.is_ascii_hexdigit())
+            {
+                return None;
+            }
+            let (parts, total) = rest.split_once(':')?;
+            let parts = counted(parts).filter(|parts| *parts <= MAX_PARTS)?;
+            Some(Header::Generation {
+                generation,
+                parts,
+                total: counted(total)?,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn part_count(value: &str) -> usize {
+    match header(value) {
+        Some(Header::Plain { parts, .. } | Header::Generation { parts, .. }) => parts,
+        None => 0,
+    }
 }
 
 /// Cuts `value` into pieces of at most `limit` UTF-16 units, never inside a character.
@@ -63,8 +133,21 @@ pub(super) fn get(entries: &dyn Entries, id: &str) -> Result<String, ModelError>
     let Some(first) = entries.read(id)? else {
         return Ok(String::new());
     };
-    let Some((parts, total)) = header(&first) else {
-        return Ok(first);
+    let Some(parsed) = header(&first) else {
+        // A damaged marker is not a secret. Anything else is one whole entry.
+        return Ok(if first.starts_with(MARK) {
+            String::new()
+        } else {
+            first
+        });
+    };
+    let (generation, parts, total) = match parsed {
+        Header::Plain { parts, total } => (None, parts, total),
+        Header::Generation {
+            generation,
+            parts,
+            total,
+        } => (Some(generation), parts, total),
     };
     let mut value = String::new();
     for number in 1..=parts {
@@ -73,7 +156,17 @@ pub(super) fn get(entries: &dyn Entries, id: &str) -> Result<String, ModelError>
             // signs in again rather than Sovra sending a damaged one.
             return Ok(String::new());
         };
-        value.push_str(&part);
+        let payload = if let Some(generation) = generation {
+            let Some(payload) = part.strip_prefix(&format!("{generation}:")) else {
+                // This part belongs to a different save. Joining them would mix
+                // the old secret with the new one.
+                return Ok(String::new());
+            };
+            payload
+        } else {
+            part.as_str()
+        };
+        value.push_str(payload);
     }
     Ok(if units(&value) == total {
         value
@@ -88,13 +181,11 @@ pub(super) fn set(
     value: &str,
     limit: usize,
 ) -> Result<(), ModelError> {
-    let before = entries
-        .read(id)?
-        .and_then(|first| header(&first))
-        .map_or(0, |(parts, _)| parts);
+    let before = entries.read(id)?.map_or(0, |first| part_count(&first));
     // A value that fits is written exactly as earlier versions wrote it. One that
     // happens to look like a header is split so it can never be misread as one.
-    let whole = units(value) <= limit && !value.starts_with(HEADER);
+    let whole = units(value) <= limit && !value.starts_with(MARK);
+    let generation = generation_token();
     let pieces = if whole {
         Vec::new()
     } else {
@@ -108,12 +199,17 @@ pub(super) fn set(
     // Parts first, the header last: a reader never sees a header whose parts are
     // not all there yet.
     for (index, piece) in pieces.iter().enumerate() {
-        entries.write(&part_id(id, index + 1), piece)?;
+        entries.write(&part_id(id, index + 1), &format!("{generation}:{piece}"))?;
     }
     if whole {
         entries.write(id, value)?;
     } else {
-        entries.write(id, &format!("{HEADER}{}:{}", pieces.len(), units(value)))?;
+        // The header is last, so a reader never sees a generation whose parts
+        // are still from the previous save.
+        entries.write(
+            id,
+            &format!("{MARK}2:{generation}:{}:{}", pieces.len(), units(value)),
+        )?;
     }
     for number in pieces.len() + 1..=before {
         entries.remove(&part_id(id, number))?;
@@ -122,10 +218,7 @@ pub(super) fn set(
 }
 
 pub(super) fn delete(entries: &dyn Entries, id: &str) -> Result<(), ModelError> {
-    let parts = entries
-        .read(id)?
-        .and_then(|first| header(&first))
-        .map_or(0, |(parts, _)| parts);
+    let parts = entries.read(id)?.map_or(0, |first| part_count(&first));
     // The entry itself goes first, so a failure part-way leaves nothing readable.
     entries.remove(id)?;
     for number in 1..=parts {
@@ -252,8 +345,52 @@ mod tests {
         let odd = "sovra-parts:1:3:9";
         set(&store, "odd", odd, 1000).unwrap();
         assert_eq!(get(&store, "odd").unwrap(), odd);
-        // A damaged header cannot make Sovra read an unbounded number of entries.
+        // A damaged header cannot make Sovra read an unbounded number of entries,
+        // and it is not returned as a secret either.
         store.write("bad", "sovra-parts:1:999999:5").unwrap();
-        assert_eq!(get(&store, "bad").unwrap(), "sovra-parts:1:999999:5");
+        assert_eq!(get(&store, "bad").unwrap(), "");
+    }
+
+    #[test]
+    fn a_mix_of_two_saves_is_not_a_secret_even_when_the_length_matches() {
+        let store = Limited::default();
+        let older = "a".repeat(2500);
+        set(&store, "id", &older, 1000).unwrap();
+        assert_eq!(get(&store, "id").unwrap(), older);
+        let header = store.read("id").unwrap().unwrap();
+        let generation = header.split(':').nth(2).unwrap().to_owned();
+        let first = store.read("id.part1").unwrap().unwrap();
+        let payload = first.strip_prefix(&format!("{generation}:")).unwrap();
+        let flipped: String = payload
+            .chars()
+            .map(|character| if character == 'a' { 'b' } else { 'a' })
+            .collect();
+        assert_eq!(
+            flipped.encode_utf16().count(),
+            payload.encode_utf16().count()
+        );
+        // Generation B has overwritten only the first part. The header still
+        // names generation A, and the joined length would still match.
+        store
+            .write("id.part1", &format!("bbbbbbbbbbbbbbbb:{flipped}"))
+            .unwrap();
+        let mixed = format!("{flipped}{}", "a".repeat(older.len() - payload.len()));
+        let read = get(&store, "id").unwrap();
+        assert_eq!(read, "");
+        assert_ne!(read, mixed);
+
+        let newer = "c".repeat(2500);
+        set(&store, "id", &newer, 1000).unwrap();
+        assert_eq!(get(&store, "id").unwrap(), newer);
+
+        set(&store, "id", &older, 1000).unwrap();
+        store.remove("id.part2").unwrap();
+        assert_eq!(get(&store, "id").unwrap(), "");
+
+        // A save from the previous header still reads when every part is there.
+        store.write("legacy", "sovra-parts:1:2:4").unwrap();
+        store.write("legacy.part1", "ab").unwrap();
+        store.write("legacy.part2", "cd").unwrap();
+        assert_eq!(get(&store, "legacy").unwrap(), "abcd");
     }
 }

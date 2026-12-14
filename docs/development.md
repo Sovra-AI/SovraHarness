@@ -82,6 +82,13 @@ session is running. Follow [Launch and rebuild](#launch-and-rebuild) and
 
 ### How coding environments load the shared rules
 
+When a change adds, changes, or removes something a person can see or do, update
+the guide they would read and delete the sentence that describes the old
+behavior in the same change. The rule is
+[Docs stay true to the code](../AGENTS.md#docs-stay-true-to-the-code-all-agents).
+The steps are
+[keep-docs-current](../.agents/skills/keep-docs-current/SKILL.md).
+
 | Environment | Repository entry point | What to check |
 | --- | --- | --- |
 | Codex desktop, CLI and IDE | Root and scoped `AGENTS.md` | Start a fresh session after changing startup instructions; inspect any `AGENTS.override.md` that could replace them. [Codex instructions](https://learn.chatgpt.com/docs/agent-configuration/agents-md). |

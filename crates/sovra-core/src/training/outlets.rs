@@ -68,12 +68,7 @@ impl BucketSettings {
                 && text.chars().count() <= MAX_BUCKET_TEXT_CHARS
                 && !text.chars().any(|c| c.is_control() || c.is_whitespace())
         };
-        crate::storage::check_address(
-            &self.endpoint,
-            false,
-            crate::storage::PlainHttp::ThisComputer,
-        )
-        .map_err(refuse)?;
+        crate::storage::check_address(&self.endpoint, false).map_err(refuse)?;
         if !plain(&self.region) {
             return Err(refuse(
                 "Give the storage region, such as us-east-1. Cloudflare R2 uses auto.",

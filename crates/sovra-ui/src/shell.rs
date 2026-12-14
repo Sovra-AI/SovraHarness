@@ -2403,6 +2403,13 @@ impl Shell {
         self.started_chat_drafts.remove(&self.state.session_id);
         self.persist_thread(&previous, cx);
         self.clear_composer(window, cx);
+        // The chat screen is selected before focus, so the message box exists
+        // to receive the next keystroke from any page or field.
+        self.select_tab(NavTab::Chat, cx);
+        self.composer_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
         self.refresh(cx);
     }
 
@@ -3624,7 +3631,116 @@ fn same_timing(expected: sovra_core::ScheduleCadence, saved: sovra_core::Schedul
 
 #[cfg(test)]
 mod tests {
+    use super::Shell;
     use super::sign_in_url_is_safe;
+    use gpui_kit::component::Root;
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{AppContext as _, Focusable as _, TestAppContext, px, size};
+    use sovra_core::NavTab;
+    use sovra_runtime::Client;
+
+    fn message_box_focused(
+        shell: &gpui_kit::Entity<Shell>,
+        window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::App,
+    ) -> bool {
+        shell.update(cx, |shell, cx| {
+            shell
+                .composer_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        })
+    }
+
+    /// New chat leaves the message box focused, from another page and from another field.
+    #[gpui_kit::test]
+    fn new_chat_focuses_the_message_box(cx: &mut TestAppContext) {
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut view = None;
+        let window = cx.open_window(size(px(1280.), px(1200.)), |window, cx| {
+            let shell = cx.new(|cx| Shell::new(0, window, cx));
+            view = Some(shell.clone());
+            Root::new(shell, window, cx)
+        });
+        let shell = view.unwrap();
+
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let empty = shell.read(cx).state.session_id.clone();
+            window.click("nav-skills", cx);
+            window.render_frame(cx);
+            window.click("skill-search", cx);
+            window.render_frame(cx);
+            assert_ne!(shell.read(cx).state.active_tab, NavTab::Chat);
+            assert!(
+                !message_box_focused(&shell, window, cx),
+                "the message box starts unfocused"
+            );
+            window.click("chat-new-btn", cx);
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.session_id, empty);
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Chat);
+            assert!(shell.read(cx).composer_input.read(cx).value().is_empty());
+            assert!(
+                message_box_focused(&shell, window, cx),
+                "New chat focuses the message box"
+            );
+
+            shell.update(cx, |shell, cx| {
+                shell.fill_composer_draft("keep this", window, cx);
+            });
+            window.click("chat-history-search", cx);
+            window.render_frame(cx);
+            assert!(
+                !message_box_focused(&shell, window, cx),
+                "search has the cursor, not the message box"
+            );
+            window.click("chat-new-btn", cx);
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.session_id, empty);
+            assert!(shell.read(cx).composer_input.read(cx).value().is_empty());
+            assert!(message_box_focused(&shell, window, cx));
+            shell.update(cx, |shell, cx| {
+                shell.send_prompt_text("A real message", window, cx);
+            });
+            let sent = shell.read(cx).state.session_id.clone();
+            window.click("chat-new-btn", cx);
+            window.render_frame(cx);
+            let fresh = shell.read(cx).state.session_id.clone();
+            assert_ne!(fresh, sent);
+            assert!(shell.read(cx).composer_input.read(cx).value().is_empty());
+            window.click("chat-new-btn", cx);
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.session_id, fresh);
+            assert!(message_box_focused(&shell, window, cx));
+        })
+        .unwrap();
+
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut view = None;
+        let window = cx.open_window(size(px(640.), px(420.)), |window, cx| {
+            let shell = cx.new(|cx| Shell::new(0, window, cx));
+            view = Some(shell.clone());
+            Root::new(shell, window, cx)
+        });
+        let shell = view.unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("chat-new-btn-collapsed").visible());
+            window.click("nav-skills", cx);
+            window.render_frame(cx);
+            assert_ne!(shell.read(cx).state.active_tab, NavTab::Chat);
+            window.click("chat-new-btn-collapsed", cx);
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Chat);
+            assert!(shell.read(cx).composer_input.read(cx).value().is_empty());
+            assert!(message_box_focused(&shell, window, cx));
+        })
+        .unwrap();
+    }
 
     #[test]
     fn only_secure_or_local_sign_in_pages_are_opened() {

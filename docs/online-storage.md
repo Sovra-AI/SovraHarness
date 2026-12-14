@@ -27,11 +27,9 @@ Each service's form says in one sentence where its keys are made. An optional
 ### Addresses Sovra accepts
 
 - Addresses must start with `https://`.
-- Plain `http://` is accepted for a service on this computer. For MinIO, other
-  S3-compatible services and WebDAV servers it is also accepted on your home or
-  office network: private IP addresses and names ending in `.local`, `.lan` or
-  `.home.arpa`. A password sent over plain http can be read by anyone on that
-  network.
+- Plain `http://` is accepted only for a service on this computer: `localhost`,
+  a name ending in `.localhost`, or a loopback address. A home or office
+  address has to use HTTPS, so a password is not sent in the clear.
 - An S3 address is the service alone, with nothing after it. Requests use the
   path form (`/bucket/file`), which every S3-language service accepts.
 - An example address from the form that still holds `<…>` is refused.

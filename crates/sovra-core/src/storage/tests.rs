@@ -118,7 +118,7 @@ fn a_good_place_validates_and_bad_fields_are_named() {
 }
 
 #[test]
-fn plain_http_only_reaches_this_computer_or_the_home_network() {
+fn plain_http_is_only_accepted_for_this_computer() {
     let nas = |endpoint: &str| StoragePlace {
         name: "NAS".into(),
         endpoint: endpoint.into(),
@@ -126,22 +126,37 @@ fn plain_http_only_reaches_this_computer_or_the_home_network() {
         ..StoragePlace::new(StorageService::OtherWebDav)
     };
     for ok in [
-        "http://192.168.1.20:5005/home/",
-        "http://nas.local/dav/",
         "http://localhost:8080/",
+        "http://localhost.:8080/",
+        "http://files.localhost/dav/",
+        "http://127.0.0.1:8080/",
+        "http://[::1]/dav/",
+        "http://[::ffff:127.0.0.1]/dav/",
         "https://nas.example.com/dav/",
     ] {
         nas(ok).tidied().validate().expect(ok);
     }
-    for bad in ["http://nas.example.com/dav/", "http://8.8.8.8/"] {
+    for bad in [
+        "http://nas.example.com/dav/",
+        "http://8.8.8.8/",
+        "http://192.168.1.20:5005/home/",
+        "http://10.0.0.8/dav/",
+        "http://nas.local/dav/",
+        "http://169.254.1.1/dav/",
+        "http://[fe80::1]/dav/",
+    ] {
         assert!(nas(bad).tidied().validate().is_err(), "{bad}");
     }
-    // Public clouds only accept http on this computer.
     let mut cloud = s3_place();
     cloud.endpoint = "http://192.168.1.20:9000".into();
     assert!(cloud.validate().is_err());
     cloud.service = StorageService::MinIo;
-    cloud.validate().expect("MinIO at home");
+    assert!(
+        cloud.validate().is_err(),
+        "MinIO on the home network is still plain http"
+    );
+    cloud.endpoint = "http://127.0.0.1:9000".into();
+    cloud.validate().expect("MinIO on this computer");
 }
 
 #[test]

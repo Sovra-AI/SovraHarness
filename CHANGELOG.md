@@ -16,6 +16,28 @@ with notes here gets that release immediately ([release guide](docs/releasing.md
 
 ## [Unreleased]
 
+### Security
+
+- A model connection on plain HTTP is accepted only for this computer (`localhost`, a name ending in `.localhost`, or a loopback address). Any other server has to use HTTPS, so prompts and keys are not sent in the clear. Online storage uses the same rule, including a server on a home or office network.
+- An official installer is uploaded only after its signature check passes. A missing signing secret, or a check that fails, does not upload that platform, and the platforms that passed are still uploaded. Linux has no code-signing secret, so its official installer is not uploaded. The release becomes public when the signed macOS and Windows files are all present.
+- A sign-in page named by a connected service is refused when that name points at this computer or a private network, unless it is the same machine already chosen. Sovra connects to the addresses it checked, not to a later lookup.
+- Private files and development credential files stay owner-only. On Windows they receive an owner-only access list with inheritance turned off.
+- A keychain secret stored in several parts is ignored when those parts come from different saves, even if the length still matches.
+- A plugin that uses up its time while starting is stopped, and a plugin that is still going when its time is up is reported as too slow instead of a late success.
+
+### Fixed
+
+- New chat puts the cursor in the message box immediately, from the full sidebar, the narrow rail, and any other page, so typing can start without another click.
+
+### Documentation
+
+- Getting started, the skills guide, and the development guide say that
+  **New Chat**, the narrow-rail plus button, **Start your first chat**, and
+  `/new` open Chat with the cursor in an empty message box, and that an
+  untouched empty chat is reused. Agents must keep guides matched to the code
+  and remove sentences that describe the old behavior
+  (`.agents/skills/keep-docs-current/SKILL.md`).
+
 ## [0.16.2] — 2026-12-14
 
 - **Simpler MCP setup.** Paste a server address, command or configuration to start, with other connection methods still available.

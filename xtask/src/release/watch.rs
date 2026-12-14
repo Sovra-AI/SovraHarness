@@ -267,7 +267,12 @@ fn collect(root: &Path, status: &Status) -> anyhow::Result<Evidence> {
         .any(|r| r["tag_name"] == tag && r["draft"] == false)
     {
         feeds_match = true;
+        let required = required_assets(&read(root, ".github/workflows/release.yml")?)?;
         for channel in ["osx", "win", "linux"] {
+            let feed_name = format!("releases.{channel}.json");
+            if !required.iter().any(|asset| asset == &feed_name) {
+                continue;
+            }
             let feed = gh(
                 root,
                 &[
@@ -484,8 +489,14 @@ mod tests {
         let root = crate::root().unwrap();
         let assets =
             required_assets(&read(&root, ".github/workflows/release.yml").unwrap()).unwrap();
-        assert_eq!(assets.len(), 15);
+        assert_eq!(assets.len(), 11);
         assert!(assets.contains(&"SovraHarness-@VERSION@-full.nupkg".into()));
+        assert!(
+            !assets
+                .iter()
+                .any(|asset| asset.contains("linux") || asset.contains("AppImage")),
+            "linux is not a required asset until it can be signed"
+        );
     }
 
     #[test]
