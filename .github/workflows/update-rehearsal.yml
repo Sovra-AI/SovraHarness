@@ -6,19 +6,8 @@
 name: Update rehearsal
 
 on:
+  # Manual only. A self-hosted Mac must never run jobs that a pull request can start.
   workflow_dispatch:
-  pull_request:
-    paths:
-      - crates/sovra-app/src/updater.rs
-      - crates/sovra-app/src/updater/**
-      - crates/sovra-core/src/updates.rs
-      - crates/sovra-core/src/notifications.rs
-      - crates/sovra-runtime/src/updates.rs
-      - crates/sovra-runtime/src/updates/**
-      - crates/sovra-runtime/src/notifications.rs
-      - crates/sovra-ui/src/notifications_view.rs
-      - .github/workflows/update-rehearsal.yml
-      - .github/scripts/update_rehearsal.py
 
 permissions:
   contents: read
@@ -30,10 +19,8 @@ concurrency:
 jobs:
   macos:
     name: Install, notify, one click, reopen (macOS)
-    # This is the one ordinary workflow that still needs a Mac: it installs
-    # Sovra and clicks Update. macos-15 is billed as Actions macOS 3-core, so
-    # this job stays on the path filter above and is never part of every push.
-    runs-on: macos-15
+    # The owner's Mac. Pull requests cannot start this job.
+    runs-on: [self-hosted, macOS]
     # A cold debug build of the app is the slow part.
     timeout-minutes: 150
     env:

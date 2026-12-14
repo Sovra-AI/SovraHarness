@@ -751,13 +751,95 @@ pub(crate) fn prepare(root: &Path, args: &[String]) -> anyhow::Result<()> {
     consistent(root).context("the release edit left the files inconsistent")?;
 
     println!(
-        "\nNext, from a `main` whose CI is green:\n  \
+        "\nOn local main, `cargo xtask ship` commits this and pushes it.\n  \
          git add Cargo.toml Cargo.lock CHANGELOG.md {FRAGMENTS}\n  \
          git commit -m \"🔖 release: SovraHarness {next}\"\n  \
          git push origin HEAD:main\n\
-         That push builds and publishes {next} for macOS, Windows and Linux \
-         (.github/workflows/release.yml). Watch it with `gh run watch`."
+         That push builds {next}: the Mac installer on the owner's Mac, Windows \
+         on the free GitHub runner (.github/workflows/release.yml)."
     );
+    Ok(())
+}
+
+/// Why `cargo xtask ship` must stop before it runs tests or pushes.
+pub(crate) fn ship_refusal(branch: &str, dirty: bool, behind: u32) -> Option<&'static str> {
+    if branch != "main" {
+        return Some(
+            "cargo xtask ship runs on local main after you merge. Switch to main and merge there first.",
+        );
+    }
+    if dirty {
+        return Some(
+            "the working tree has uncommitted changes. Commit or set them aside, then ship.",
+        );
+    }
+    if behind > 0 {
+        return Some("local main is behind origin/main. Update it, then ship. Refusing to push.");
+    }
+    None
+}
+
+/// Refuse to ship from anywhere except a clean local main that is not behind GitHub.
+pub(crate) fn ship_preflight(root: &Path) -> anyhow::Result<()> {
+    let branch = git_line(root, &["rev-parse", "--abbrev-ref", "HEAD"])?;
+    let dirty = !working_tree_is_clean(root)?;
+    let fetch = Command::new("git")
+        .args(["fetch", "--quiet", "origin", "main"])
+        .current_dir(root)
+        .status()
+        .context("fetch origin/main")?;
+    ensure!(fetch.success(), "could not fetch origin/main");
+    let behind: u32 = git_line(root, &["rev-list", "--count", "HEAD..origin/main"])?
+        .parse()
+        .context("count commits local main is behind")?;
+    if let Some(reason) = ship_refusal(&branch, dirty, behind) {
+        bail!("{reason}");
+    }
+    Ok(())
+}
+
+/// Commit the release files `prepare` wrote and push them to `main`.
+pub(crate) fn push_release_commit(root: &Path) -> anyhow::Result<()> {
+    let version = manifest_version(&read(root, "Cargo.toml")?)?;
+    git_status(
+        root,
+        &["add", "Cargo.toml", "Cargo.lock", "CHANGELOG.md", FRAGMENTS],
+    )?;
+    git_status(
+        root,
+        &[
+            "commit",
+            "-m",
+            &format!("🔖 release: SovraHarness {version}"),
+        ],
+    )?;
+    git_status(root, &["push", "origin", "HEAD:main"])?;
+    println!("Pushed {version}. GitHub is building the installers.");
+    Ok(())
+}
+
+fn git_line(root: &Path, args: &[&str]) -> anyhow::Result<String> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .with_context(|| format!("run git {}", args.join(" ")))?;
+    ensure!(
+        output.status.success(),
+        "git {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+fn git_status(root: &Path, args: &[&str]) -> anyhow::Result<()> {
+    let status = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .status()
+        .with_context(|| format!("run git {}", args.join(" ")))?;
+    ensure!(status.success(), "git {} failed", args.join(" "));
     Ok(())
 }
 
@@ -1321,14 +1403,26 @@ Intro text.
             "the Linux suite uses the ci nextest profile"
         );
         assert!(
+            !ci.contains("\n  push:\n"),
+            "a push must not start CI; cargo xtask ship runs the tests locally"
+        );
+        assert!(
             !ci.contains("macos-ci"),
             "the old Mac profile must not be selected"
         );
         let rehearsal = read(&root, ".github/workflows/update-rehearsal.yml").unwrap();
         assert!(
-            rehearsal.contains("runs-on: macos-15"),
-            "the update rehearsal still clicks the real Mac update"
+            rehearsal.contains("runs-on: [self-hosted, macOS]"),
+            "the update rehearsal runs on the owner's Mac"
         );
+        assert!(
+            !rehearsal.contains("pull_request:"),
+            "a pull request must not start a job on the owner's Mac"
+        );
+        assert!(ship_refusal("feature", false, 0).is_some());
+        assert!(ship_refusal("main", true, 0).is_some());
+        assert!(ship_refusal("main", false, 2).is_some());
+        assert!(ship_refusal("main", false, 0).is_none());
         assert!(
             rehearsal.contains("retention-days: 1"),
             "rehearsal logs must not sit in artifact storage for 90 days"

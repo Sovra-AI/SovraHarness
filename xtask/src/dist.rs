@@ -327,8 +327,17 @@ mod tests {
             workflow.contains("branches: [main]"),
             "a push to main runs the release workflow"
         );
+        assert!(
+            workflow.contains("os: [self-hosted, macOS]"),
+            "the Mac installer is built on the owner's Mac"
+        );
+        assert!(
+            !workflow.contains("macos-15")
+                && !workflow.contains("macos-14")
+                && !workflow.contains("macos-latest"),
+            "a GitHub-hosted Mac runner is billed"
+        );
         for row in [
-            "{ os: macos-15, channel: osx, exe: sovra }",
             "{ os: windows-latest, channel: win, exe: sovra.exe }",
             "{ os: ubuntu-24.04, channel: linux, exe: sovra }",
         ] {
@@ -354,7 +363,7 @@ mod tests {
         assert!(
             workflow.contains("github.ref_name == 'main'")
                 && workflow.contains("github.event_name != 'push'"),
-            "only a main push reuses its standalone CI run; candidates keep the reusable gate"
+            "a main push records the local gate; a tag or manual candidate keeps the reusable CI workflow"
         );
         assert!(
             workflow.contains("\"$EVENT_NAME\" == \"push\""),

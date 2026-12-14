@@ -130,6 +130,7 @@ work to make room. Do not start that cleanup during an unrelated task.
 | Release build + package | `cargo xtask dist`          |
 | Is a release due?       | `cargo xtask release-status` |
 | Prepare a release       | `cargo xtask release` (version, lockfile, changelog; then commit and push) |
+| Test, version, and push | `cargo xtask ship` on local `main` (runs the local gates, bumps the version, pushes; that push starts the package build) |
 | Built-in search model   | `cargo xtask fetch-embedder` (pinned + SHA-256 checked; `dev`, `run`, `ci` and `dist` do it first, once per checkout) |
 
 **Definition of done:** all tests run locally through the harness built-in MCP server.
@@ -137,11 +138,13 @@ Start Development mode with `cargo xtask dev`, then attach `sovra --development-
 described in [Development MCP](docs/development-mcp.md). GitHub is not a fallback test path.
 Never report a task complete without running those tests; if they fail, say so and show the output.
 
-**GitHub Actions stays on free runners.** Ordinary checks use `ubuntu-24.04` and
-`windows-latest`. Do not put them on `macos-14`, `macos-15`, or `macos-latest`:
-GitHub bills those labels as Actions macOS 3-core, including on this public
-repository. `macos-15` remains in the release workflow, which builds the Apple
-Silicon installer, and in the update rehearsal, which clicks the real Mac update.
+**GitHub Actions stays off the billed Mac runners.** Ordinary checks use
+`ubuntu-24.04` and `windows-latest`. Do not use `macos-14`, `macos-15`, or
+`macos-latest`: GitHub bills those labels as Actions macOS 3-core, including on
+this public repository. The Apple Silicon installer and the update rehearsal
+run on the owner's Mac (`self-hosted`, `macOS`). Pull requests never use that
+machine. `cargo xtask ship` runs the tests locally, bumps the version, and
+pushes `main`. That push starts the package build.
 
 ## Commits, Gitmoji & Changelog rule (mandatory for all agents & contributors)
 
@@ -150,7 +153,7 @@ Silicon installer, and in the update rehearsal, which clicks the real Mac update
 - **Docs stay true to the code:** The same change updates every guide that describes the behavior, and deletes sentences that describe what the code no longer does. Follow [keep-docs-current](.agents/skills/keep-docs-current/SKILL.md). A changelog line alone is not enough.
 - **Open pull requests with `cargo xtask pr`:** it refuses a branch without a changelog entry (`--skip-changelog` for a docs-only change with nothing to record), pushes, and opens the pull request. `--draft` for work in progress. A pull request is ready only after all tests have run locally through the harness built-in MCP server. GitHub is not a fallback test path.
 - **Number every pull request:** The title starts with its GitHub number, for example `#96 🔒 fix(security): …`, as soon as the pull request exists. `gh pr create` prints the number; set the title with `gh pr edit` before you report the link. A local branch or worktree is not a pull request. It does not appear on GitHub until it is pushed and a numbered pull request is opened.
-- **Downloadable executables on a push to `main`:** A push to `main` that updates the downloadable executables carries the semantic version in the root `Cargo.toml` above the version already published on the GitHub Release and Velopack feed. The same change moves the matching changelog notes under that version heading, so the changelog and the package version stay together. It builds the three release executables at that version: macOS `sovra` on `macos-15`, Windows `sovra.exe` on `windows-latest`, and Linux `sovra` on `ubuntu-24.04`, with `cargo build --release --locked --package sovra-app`. The package version is never the branch name `main`. The download site stays that GitHub Release and Velopack feed. Signing still skips when its secrets are absent. Installed apps find the new version on that feed by themselves ([Notifications and updates](docs/notifications.md)). A version already on the feed is not published again. Every new merge should at least be a patch, so a merge does not leave the version unchanged.
+- **Downloadable executables on a push to `main`:** A push to `main` that updates the downloadable executables carries the semantic version in the root `Cargo.toml` above the version already published on the GitHub Release and Velopack feed. The same change moves the matching changelog notes under that version heading, so the changelog and the package version stay together. It builds the three release executables at that version: macOS `sovra` on the owner's Mac (`self-hosted`, `macOS`), Windows `sovra.exe` on `windows-latest`, and Linux `sovra` on `ubuntu-24.04`, with `cargo build --release --locked --package sovra-app`. The package version is never the branch name `main`. The download site stays that GitHub Release and Velopack feed. Signing still skips when its secrets are absent. Installed apps find the new version on that feed by themselves ([Notifications and updates](docs/notifications.md)). A version already on the feed is not published again. Every new merge should at least be a patch, so a merge does not leave the version unchanged.
 - **The version is recorded by `cargo xtask release`.** When and how:
   [Versioning and releases](#versioning-and-releases-all-agents).
 

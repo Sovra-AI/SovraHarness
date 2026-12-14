@@ -48,7 +48,7 @@ explicitly uses the checkout's `target/`, even if `CARGO_TARGET_DIR` is set.
 
 These mappings are not proof that every architecture has been release-tested.
 A version bump on `main`, or a matching `vX.Y.Z` tag, builds macOS `sovra` on
-`macos-15` and Windows `sovra.exe` on `windows-latest` with
+the owner's Mac and Windows `sovra.exe` on `windows-latest` with
 `cargo build --release --locked --package sovra-app`, then uploads a platform
 only after its signature check. Linux stays in the local packaging table, but
 the official release does not upload it: this repository has no Linux signing
@@ -200,11 +200,19 @@ publish.
 4. Commit exactly those files and push to `main` as a fast-forward. The
    push is the decision to publish: an agent makes it when asked to release or
    to land its work on `main`, and otherwise hands the commit over ready to push.
+   On local `main`, after the changes are merged, `cargo xtask ship` runs the
+   local gates, makes this commit, and pushes it.
 
    ```sh
    git add Cargo.toml Cargo.lock CHANGELOG.md changelog.d
    git commit -m "🔖 release: SovraHarness X.Y.Z"
    git push origin HEAD:main
+   ```
+
+   Or, from a clean local `main` that is not behind GitHub:
+
+   ```sh
+   cargo xtask ship
    ```
 
 5. Verify the published files and feeds;
@@ -242,13 +250,25 @@ set, so a release without that model fails instead of shipping. `cargo xtask dis
 does the same locally. The model adds about 32 MB to each executable.
 
 The workflow builds with the lockfile (`cargo build --release --locked --package sovra-app`)
-on `macos-15` (`sovra`), `windows-latest` (`sovra.exe`), and `ubuntu-24.04`
+on the owner's Mac (`sovra`), `windows-latest` (`sovra.exe`), and `ubuntu-24.04`
 (`sovra`), packages each platform, then uploads the three channels into a draft. Once every executable, installer,
 feed, and full update package is attached, it publishes the GitHub Release.
 Its page shows that version's section of the changelog. The website uses that public
 release directly. macOS and Windows installers upload only after their signatures
 pass; because Linux has no signing secret, no official Linux installer is uploaded.
 The release is published only after the required verified platform assets are present.
+The Mac that builds `sovra` is registered once, on that Mac, at
+[the repository's runner page](https://github.com/Sovra-AI/SovraHarness/settings/actions/runners/new).
+Choose macOS, leave the default labels (`self-hosted`, `macOS`), and install
+Rust there. The machine has to be awake when a version is pushed. Pull requests
+never run on it. Windows stays on GitHub's free `windows-latest` runner.
+
+One budget has to sit just above what this month has already spent, or GitHub
+refuses to start any job, including the free ones. Set **Sovra AI · Actions**
+at [Budgets and alerts](https://github.com/organizations/Sovra-AI/settings/billing/budgets)
+with **Stop usage when budget limit is reached** on. Do not use a GitHub-hosted
+Mac runner. Those are billed even for a public repository.
+
 Installed copies find the new version within about six hours of publication
 ([Notifications and updates](notifications.md)); try a package against a local feed
 first with `SOVRA_UPDATE_FEED`.

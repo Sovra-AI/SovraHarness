@@ -36,6 +36,9 @@ backport policy.
   Secrets must never enter repository files, logs, or commit history.
 - Signing and notarization credentials exist only as GitHub Actions
   secrets consumed by `.github/workflows/release.yml`.
+- The Apple Silicon package is built on the owner's Mac, registered as a
+  self-hosted runner. Only a push to `main`, a version tag, or a manual
+  release or update rehearsal can start that job. A pull request cannot.
 - If a secret is ever committed, treat it as compromised: rotate it
   immediately, then remove it from history.
 

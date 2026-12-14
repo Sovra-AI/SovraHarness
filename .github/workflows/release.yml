@@ -3,9 +3,11 @@
 # not upload its official installer and does not block a platform that passed.
 # Velopack feeds and the GitHub Release are published only from those verified
 # installers. Linux has no signing secret, so it is not uploaded.
-# Nothing is published unless CI passes on the exact source revision. A main
-# push already starts CI.yml, so Release waits for that run instead of repeating
-# the full suite. Manually selected candidates and tags run the reusable CI here.
+# Tests run on the maintainer's machine before the push (`cargo xtask ship`).
+# A main push does not start them again. Manually selected candidates and tags
+# still run the reusable CI workflow. The Mac installer is built on the owner's
+# Mac (`self-hosted`, `macOS`). GitHub-hosted macOS runners are billed, so this
+# file does not use them. Windows uses the free `windows-latest` runner.
 # The package version comes from Cargo.toml. It is never the branch name.
 # Update feeds are produced here; installed copies read them (docs/notifications.md).
 # A version already published is not published again. A push that leaves the
@@ -165,61 +167,20 @@ jobs:
       contents: read
 
   verify_main:
-    name: Verify main CI run
-    # A main push starts CI.yml independently. Reuse its result for this exact
-    # SHA instead of compiling and running the same full suite a second time.
+    name: Local tests already ran
+    # cargo xtask ship runs the suite before it pushes. Waiting here for a
+    # second cloud run kept releases stuck behind a billing lock.
     needs: prepare
     if: >-
       needs.prepare.outputs.build == 'true' && github.event_name == 'push' &&
       github.ref_type == 'branch' && github.ref_name == 'main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    permissions:
-      actions: read
+    timeout-minutes: 5
     steps:
-      - name: Wait for CI on this commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: ${{ github.sha }}
+      - name: Record the local gate
         run: |
-          set -euo pipefail
-          deadline=$((SECONDS + 10800))
-          while (( SECONDS < deadline )); do
-            if ! runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SOURCE_SHA&per_page=100"); then
-              echo "GitHub Actions run list is temporarily unavailable; retrying."
-              sleep 20
-              continue
-            fi
-            run=$(jq -c --arg sha "$SOURCE_SHA" '
-              [.workflow_runs[]
-                | select(.event == "push" and .head_branch == "main" and .head_sha == $sha)]
-              | sort_by(.run_number, .run_attempt)
-              | last // empty
-            ' <<< "$runs")
-            if [[ -z "$run" ]]; then
-              echo "CI has not registered its run for $SOURCE_SHA yet; waiting."
-              sleep 20
-              continue
-            fi
-            run_id=$(jq -r '.id' <<< "$run")
-            run_number=$(jq -r '.run_number' <<< "$run")
-            run_attempt=$(jq -r '.run_attempt' <<< "$run")
-            run_url=$(jq -r '.html_url' <<< "$run")
-            status=$(jq -r '.status' <<< "$run")
-            conclusion=$(jq -r '.conclusion // empty' <<< "$run")
-            if [[ "$status" == completed ]]; then
-              if [[ "$conclusion" == success ]]; then
-                echo "CI run $run_number attempt $run_attempt passed for $SOURCE_SHA: $run_url"
-                exit 0
-              fi
-              echo "::error::CI run $run_id for $SOURCE_SHA ended with $conclusion: $run_url"
-              exit 1
-            fi
-            echo "CI run $run_number attempt $run_attempt is $status for $SOURCE_SHA: $run_url"
-            sleep 20
-          done
-          echo "::error::Timed out waiting for CI to finish on $SOURCE_SHA."
-          exit 1
+          echo "cargo xtask ship runs the tests on the maintainer's machine before this push."
+          echo "A main push does not start a second test suite here."
 
   package:
     needs: prepare
@@ -229,8 +190,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Billed as Actions macOS 3-core. Release packaging only, never ordinary CI.
-          - { os: macos-15, channel: osx, exe: sovra } # Apple Silicon
+          # The owner's Mac. A GitHub-hosted Mac runner is billed as Actions macOS 3-core.
+          - channel: osx
+            exe: sovra
+            os: [self-hosted, macOS]
           - { os: windows-latest, channel: win, exe: sovra.exe }
           - { os: ubuntu-24.04, channel: linux, exe: sovra }
     runs-on: ${{ matrix.os }}
