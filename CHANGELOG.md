@@ -16,6 +16,12 @@ with notes here gets that release immediately ([release guide](docs/releasing.md
 
 ## [Unreleased]
 
+## [0.16.1] — 2026-12-14
+
+- **No more "click Open in Code" after Sovra has already opened it.** When chat
+  takes you to Code for a new project, the reply now says Code is open and you
+  only need to choose where to save it.
+
 ## [0.16.0] — 2026-12-14
 
 - **Sovra understands when you want to code, not just the exact words.** When a
@@ -4735,7 +4741,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.13.0...v0.14.0
