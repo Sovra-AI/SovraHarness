@@ -27,8 +27,8 @@ pub use code::{
     valid_host,
 };
 pub use folder::{
-    FOLDER_COMMIT, FOLDER_OWNER, FOLDER_SOURCE_PREFIX, FolderPackage, folder_repository,
-    folder_source, source_folder,
+    FOLDER_COMMIT, FOLDER_OWNER, FOLDER_SOURCE_PREFIX, FolderPackage, InstallTarget,
+    folder_repository, folder_source, install_target, source_folder,
 };
 pub use github::{
     FetchedFile, GITHUB_PLUGIN_VERSION, GitHubHosts, GitHubPin, GitHubRepository,

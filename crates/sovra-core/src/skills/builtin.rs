@@ -56,6 +56,7 @@ impl Skill {
             "dictate" => "Speak instead of typing",
             "read-aloud" => "Listen to a message",
             "plugins" => "Add extra tools, charts and planning boards",
+            "install-plugin" => "Add a plugin from GitHub or your computer",
             "connections" => "Link the things Sovra can use",
             "groups" => "Share with your family or team",
             "share-artifact" => "Share a document or list with your group",
@@ -241,6 +242,10 @@ impl Skill {
             "artifacts" => (
                 "Opens your saved documents, checklists, tables, code and website projects. Use folders, favorites, search and sorting to find your work.".to_owned(),
                 "/artifacts ".to_owned(),
+            ),
+            "install-plugin" => (
+                "Paste a plugin's GitHub address (the web or SSH one) or a folder on this computer. Sovra adds it to Your plugins, switched off, and shows how it goes.".into(),
+                "/install-plugin https://github.com/Sovra-AI/sovra-lucky-dice-plugin".into(),
             ),
             "dictate" => ("Add voice, then say: Please help me plan dinner.".into(), "/dictate".into()),
             "read-aloud" => ("Read my message aloud so I can listen while I cook.".into(), "/read-aloud Dinner will be ready at seven.".into()),
@@ -746,6 +751,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             &["workspaces"],
         ),
         action(
+            "install-plugin",
+            "Add a plugin from GitHub or your computer",
+            "Add a plugin of your own: paste its GitHub address (https, SSH or owner/name; private ones work once GitHub is connected) or the full path of a folder on this computer. It is added to Your plugins switched off, then one click turns it on.",
+            SkillAction::InstallPlugin,
+            &["add-plugin"],
+        ),
+        action(
             "connections",
             "Connections",
             "Open Connections to find and link an AI, WhatsApp, Telegram, Google, GitHub, or a service you already use. Add a word, like email or photos, to search straight away.",
@@ -1160,6 +1172,7 @@ fn action(
         "dictate" => "Optional starting words for your draft",
         "read-aloud" => "Words to read, or leave blank for the latest message",
         "connections" => "Optional words to find, like email or photos",
+        "install-plugin" => "A GitHub address (https or SSH) or a folder's full path",
         _ => "",
     }
     .to_owned();

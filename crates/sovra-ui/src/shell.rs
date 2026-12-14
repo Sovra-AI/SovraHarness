@@ -1123,6 +1123,13 @@ impl Shell {
                         crate::notifications_view::alert(shell, alert, window, cx);
                     });
                 }
+                // The result of adding a plugin, told wherever the person is.
+                if let Ok(Some(toast)) = this.update(cx, |shell, _| shell.plugins.toast.take()) {
+                    let shell = this.clone();
+                    let _ = development_window.update(cx, |_, window, cx| {
+                        crate::plugin_browser::show_toast(shell, toast, window, cx);
+                    });
+                }
                 if clear_login_password {
                     let _ = development_window.update(cx, |_, window, cx| {
                         if let Some(shell) = this.upgrade() {

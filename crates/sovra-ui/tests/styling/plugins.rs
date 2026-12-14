@@ -175,6 +175,15 @@ fn workspace_samples_require_review_and_open_at_supported_sizes(cx: &mut TestApp
     }
 }
 
+/// Opens an installed Sovra plugin's full controls with **Manage** on its card.
+/// Its controls then use ids numbered from 10 000 plus its place on the page.
+fn manage(window: &mut gpui_kit::Window, official: usize, cx: &mut gpui_kit::App) -> usize {
+    reveal(window, ("plugin-official-manage", official), cx);
+    window.click(("plugin-official-manage", official), cx);
+    window.render_frame(cx);
+    10_000 + official
+}
+
 fn reveal(
     window: &mut gpui_kit::Window,
     id: impl Into<gpui_kit::ElementId>,
@@ -234,7 +243,9 @@ fn reveal_in(
             cx,
         );
     }
-    panic!("plugin control must be reachable");
+    let pane = window.find(pane_id).bounds();
+    let target = window.find(id).bounds();
+    panic!("plugin control must be reachable: pane {pane:?}, control {target:?}");
 }
 
 #[gpui_kit::test]
@@ -688,9 +699,12 @@ fn switched_off_plugin_shows_its_own_offline_cleanup_guide_and_connections(
         })))
         .unwrap();
     cx.run_until_parked();
+    let (pool, _) = pool();
+    let managed = 10_000 + pool;
     cx.update_window(window.into(), |_, window, cx| {
-        reveal(window, ("plugin-remove", 0usize), cx);
-        window.click(("plugin-remove", 0usize), cx);
+        manage(window, pool, cx);
+        reveal(window, ("plugin-remove", managed), cx);
+        window.click(("plugin-remove", managed), cx);
     })
     .unwrap();
     events
@@ -698,13 +712,13 @@ fn switched_off_plugin_shows_its_own_offline_cleanup_guide_and_connections(
         .unwrap();
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| {
-        reveal(window, ("plugin-cleanup-copy", 0usize), cx);
-        window.click(("plugin-cleanup-copy", 0usize), cx);
+        reveal(window, ("plugin-cleanup-copy", managed), cx);
+        window.click(("plugin-cleanup-copy", managed), cx);
         let copied = cx.read_from_clipboard().unwrap().text().unwrap();
         assert!(copied.contains("Stop the test worker on each computer."));
         assert!(copied.contains("Worker dashboard (https://example.com/mcp)"));
-        reveal(window, ("plugin-cleanup-chat", 0usize), cx);
-        window.click(("plugin-cleanup-chat", 0usize), cx);
+        reveal(window, ("plugin-cleanup-chat", managed), cx);
+        window.click(("plugin-cleanup-chat", managed), cx);
         window.render_frame(cx);
         assert!(window.try_find("sovra-plugins-view").is_none());
         window.remove_window();
@@ -1142,8 +1156,13 @@ fn an_official_plugin_installs_with_one_click_then_offers_to_try_it(cx: &mut Tes
                         && action.right() <= card.right() + px(1.),
                     "the next step stays inside the card, below the summary"
                 );
-                // It is also listed with the plugins you have, under its everyday name.
-                reveal(window, ("plugin-card", 0usize), cx);
+                // Its full controls are one Manage away, under its everyday name.
+                let managed = manage(window, pool, cx);
+                let name = accessible(window, ("plugin-card", managed));
+                assert!(name.contains(official.title), "{name}");
+                reveal(window, ("plugin-official-back", pool), cx);
+                window.click(("plugin-official-back", pool), cx);
+                window.render_frame(cx);
                 for step in 1..official.actions.len() {
                     // Every next step stays reachable, wrapping at narrow sizes.
                     reveal(window, ("plugin-official-action", pool * 8 + step), cx);
@@ -1781,10 +1800,10 @@ fn choosing_a_board_installs_its_plugin_and_opens_the_setup(cx: &mut TestAppCont
             reveal(window, "plugin-board-start", cx);
             // Only a Raspberry Pi or Pico asks which model it is.
             assert!(window.try_find("plugin-board-model").is_none());
-            // Under Your plugins it says who made it, never a commit ID.
-            reveal(window, ("plugin-card", 0usize), cx);
+            // Its full controls say who made it, never a commit ID.
+            let managed = manage(window, index, cx);
             let label = window
-                .find(("plugin-card", 0usize))
+                .find(("plugin-card", managed))
                 .label()
                 .unwrap_or_default()
                 .to_string();
@@ -2352,6 +2371,10 @@ fn adding_a_plugin_closes_the_ways_to_add_and_shows_it_in_your_plugins(cx: &mut 
             window.click("plugin-add-toggle", cx);
             reveal(window, "plugin-folder-choose", cx);
             reveal(window, "plugin-github-address", cx);
+            window.click("plugin-github-address", cx);
+            window.input("owner/dice", cx);
+            reveal(window, "plugin-github-add", cx);
+            window.click("plugin-github-add", cx);
         })
         .unwrap();
         let mut second = github_plugin();
@@ -2391,7 +2414,6 @@ fn adding_a_plugin_closes_the_ways_to_add_and_shows_it_in_your_plugins(cx: &mut 
         .unwrap();
     }
 }
-
 /// Regression: pasting `git@github.com:…` and pressing Enter did nothing visible.
 /// Enter must send the add, and the answer must appear inside the GitHub card, not
 /// at the top of a page scrolled far above it.
@@ -2449,6 +2471,123 @@ fn github_add_answers_next_to_the_address_box_and_enter_submits(cx: &mut TestApp
                 notice.top() > hero.bottom(),
                 "the problem is not drawn at the top of the page"
             );
+        })
+        .unwrap();
+    }
+}
+
+/// After a plugin of your own is added, turning it on is one click: a plugin with
+/// code shows what its code can reach with **Allow and turn on** straight away.
+#[gpui_kit::test]
+fn a_plugin_you_add_is_one_click_from_on(cx: &mut TestAppContext) {
+    for sizing in SIZES {
+        let (window, commands, events) = plugins_window(cx, sizing, ThemeMode::Light);
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "plugin-github-address", cx);
+            window.click("plugin-github-address", cx);
+            window.input("Sovra-AI/SovraHarness", cx);
+            reveal(window, "plugin-github-add", cx);
+            window.click("plugin-github-add", cx);
+            window.render_frame(cx);
+            let notice = accessible(window, "plugin-notice");
+            assert!(notice.contains("Adding Sovra-AI/SovraHarness"), "{notice}");
+        })
+        .unwrap();
+        let (plugin, package) = code_plugin();
+        events
+            .send_blocking(Event::Plugins(PluginEvent::Added {
+                id: plugin.entry.id.clone(),
+                package: package.clone(),
+                left_out: Vec::new(),
+                enabled: false,
+            }))
+            .unwrap();
+        events
+            .send_blocking(Event::Plugins(PluginEvent::Loaded(PluginLibrary {
+                catalog_url: None,
+                installed: vec![plugin.clone()],
+            })))
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        // The reload forgets what its code reaches; Sovra asks again by itself.
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                command,
+                Command::Plugins(PluginCommand::Inspect { id }) if id == plugin.entry.id
+            ))
+        );
+        events
+            .send_blocking(Event::Plugins(PluginEvent::Details {
+                id: plugin.entry.id.clone(),
+                package,
+            }))
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        // The "Added" pop-up fades by itself after a few seconds.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(10));
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("plugin-add-github").is_none());
+            reveal(window, ("plugin-code-allow", 0usize), cx);
+            window.click(("plugin-code-allow", 0usize), cx);
+            window.remove_window();
+        })
+        .unwrap();
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                command,
+                Command::Plugins(PluginCommand::AllowCode { id, .. }) if id == plugin.entry.id
+            ))
+        );
+    }
+}
+
+/// Sovra's own plugins stay under Made by Sovra, even once installed; Your plugins
+/// holds only what you added. **Manage** opens an installed one's full controls.
+#[gpui_kit::test]
+fn sovra_plugins_and_your_plugins_stay_apart(cx: &mut TestAppContext) {
+    for sizing in SIZES {
+        let (window, _commands, events) = plugins_window(cx, sizing, ThemeMode::Dark);
+        let (pool, _) = pool();
+        let (official, _) = installed_official(pool, true);
+        let mine = github_plugin();
+        events
+            .send_blocking(Event::Plugins(PluginEvent::Loaded(PluginLibrary {
+                catalog_url: None,
+                installed: vec![official, mine],
+            })))
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_filter_count(window, "plugin-tab-yours", 1);
+            reveal(window, "plugin-tab-yours", cx);
+            window.click("plugin-tab-yours", cx);
+            window.render_frame(cx);
+            let card = accessible(window, ("plugin-card", 0usize));
+            assert!(card.contains("owner/writing-skills"), "{card}");
+            assert!(window.try_find(("plugin-card", 1usize)).is_none());
+            reveal(window, "plugin-tab-official", cx);
+            window.click("plugin-tab-official", cx);
+            reveal(window, ("plugin-official-manage", pool), cx);
+            window.click(("plugin-official-manage", pool), cx);
+            window.render_frame(cx);
+            let managed = 10_000 + pool;
+            reveal(window, ("plugin-remove", managed), cx);
+            reveal(window, ("plugin-toggle", managed), cx);
+            reveal(window, ("plugin-official-back", pool), cx);
+            window.click(("plugin-official-back", pool), cx);
+            window.render_frame(cx);
+            assert!(window.try_find(("plugin-official-card", pool)).is_some());
+            window.remove_window();
         })
         .unwrap();
     }
