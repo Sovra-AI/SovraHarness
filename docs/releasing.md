@@ -85,12 +85,17 @@ installers and the update feeds take it from there.
   commit. Work in between is recorded as entry files in [`changelog.d/`](../changelog.d/README.md)
   or under **Unreleased** in the [changelog](../CHANGELOG.md),
   which follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-- **Before 1.0.0** (now): a release with a new feature, a removal or changed
-  behaviour is a minor version (`0.9.0 → 0.10.0`). A release with only fixes is a
-  patch (`0.9.0 → 0.9.1`). SemVer keeps `0.y.z` for fast-moving work and
-  recommends a minor version for each such release.
-- **1.0.0 and every major version after it** is the owner's decision, never an
-  agent's or a tool's. From 1.0.0 on, a breaking change needs a major version.
+- **Every merged pull request gets the next version.** Cut it with
+  `cargo xtask release` as soon as that pull request is on `main`, before the next
+  one merges. A fix is a patch (`0.15.0 → 0.15.1`). A feature, a removal, or a
+  behavior change is a minor (`0.15.0 → 0.16.0`). A breaking change is a major
+  (`cargo xtask release major`). Do not batch pull requests, and do not limit
+  the day to one release. Commits already on `main` since the published release
+  are one history: they share the next version, and the one-version-per-pull-request
+  rule starts with the following merge. A documentation or CI pull request that
+  skipped the changelog does not bump the version.
+- **Before 1.0.0** the same levels apply. SemVer keeps `0.y.z` for fast-moving work.
+  Passing `major` is how a breaking pull request leaves `0.y.z`.
 - **A version is published once.** A tag or a published release is never moved,
   replaced or reused. A bad release is followed by a patch release. The publishing
   workflow refuses to replace public assets, including an incomplete public release. GitHub
@@ -109,15 +114,18 @@ requires finished changes and passing checks, not just elapsed time.
 
 | Situation | What to do |
 | --- | --- |
-| A fix for a published problem is on green `main` | Prepare a patch promptly; the watcher checks daily |
-| A finished feature is on green `main` | A reviewed release can be prepared immediately |
-| A feature batch has waited 7 days since publication | Prepare a release pull request |
+| A pull request has just merged to green `main` and has changelog notes | Cut that pull request's release now: patch, minor, or major |
+| A fix has just merged | `cargo xtask release patch` |
+| A feature, removal, or behavior change has just merged | `cargo xtask release minor` |
+| A breaking change has just merged | `cargo xtask release major` |
+| A merged pull request was not released and has waited 7 days | The daily job prepares a release pull request |
 | Changes have waited 14 days | Review the delay and resolve blockers; failing checks still block publication |
-| Nothing is waiting, or only documentation changed | Keep the existing download version |
+| Nothing is waiting, or the pull request skipped the changelog | Keep the existing download version |
 
-The schedule runs once per UTC day. Set repository variable
-`RELEASE_HOLD=true` to hold automatic preparation during an incident or freeze.
-A critical fix can be prepared manually sooner after its checks pass.
+The daily schedule is a backstop for a missed release. It runs once per UTC day.
+Merging several pull requests in one day still means several releases that day.
+Set repository variable `RELEASE_HOLD=true` to hold automatic preparation during
+an incident or freeze.
 
 ### Persistent release watcher
 
@@ -174,10 +182,11 @@ tag can publish.
    (`release/X.Y.Z`) at the tip of `origin/main`, whose CI run is green
    (`gh run list --workflow ci.yml --branch main --limit 1`). That push starts CI
    for its own commit; Release waits for it and publishes nothing if that fails, hours later.
-2. Run `cargo xtask release`. It picks the version from the commits since the
-   last release (`feat`, `remove` or a breaking marker makes it minor before
-   1.0; fixes alone make it patch); pass `patch`,
-   `minor` or `major` to choose, and `--dry-run` to look first. It sets the
+2. Run `cargo xtask release patch`, `minor`, or `major` for the pull request
+   that just merged. Omit the level only when several commits are already one
+   history since the published release: a feature, removal, or breaking marker
+   then makes it minor, and fixes alone make it patch. Pass `--dry-run` to look
+   first. It sets the
    version in `Cargo.toml` and `Cargo.lock`, folds the entry files waiting in
    [`changelog.d/`](../changelog.d/README.md) into **Unreleased** (deleting them),
    moves everything under **Unreleased** to `## [X.Y.Z] — date` (today in UTC) and moves the compare

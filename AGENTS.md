@@ -150,23 +150,43 @@ Policy, reasons and sources: [`docs/releasing.md`](docs/releasing.md). Changes o
 reach nobody until a release is cut, and nothing breaks when nobody cuts one: 0.9.0 stayed
 the only download for fifteen days while 173 commits waited. Every agent owns preventing that.
 
+- **Every merged pull request gets its own version.** As soon as a pull request
+  squash-merges to `main`, and before the next pull request merges, cut one release
+  for that pull request with `cargo xtask release`. Pass the level that matches the
+  pull request:
+  - **patch** for a fix (`cargo xtask release patch`, for example `0.15.0 → 0.15.1`)
+  - **minor** for a feature, a removal, or a behavior change (`cargo xtask release minor`,
+    for example `0.15.0 → 0.16.0`)
+  - **major** for a breaking change (`cargo xtask release major`, for example
+    `0.16.0 → 1.0.0` or `1.2.0 → 2.0.0`)
+  Do not batch several pull requests into one version. Do not wait until status says
+  DUE. Do not stop at one release per UTC day. Several merged pull requests in one
+  day means several releases that day. A documentation or CI pull request that
+  skipped the changelog has nothing to publish and does not bump the version.
 - **The version names a prepared or released version.** The version changes only in a `cargo xtask release` commit
-  (`version` in the root `Cargo.toml`, and the lockfile with it). Ordinary commits never touch it.
+  (`version` in the root `Cargo.toml`, and the lockfile with it). The pull request and
+  its ordinary commits never touch it.
   User-facing notes stay under `## [Unreleased]` or in `changelog.d` until that release commit.
+- **Commits already on `main` since the published release share one version.** They are
+  one history and cannot be split into one published version per pull request. Release
+  that next version immediately, then apply one version per pull request to every
+  merge after it.
 - **Check on every task.** `cargo xtask ci` ends with a `Release status` block (or run
   `cargo xtask release-status`; it needs no network). Quote its first line in your final
-  report. **DUE** means changes have waited 7 days, **OVERDUE** 14 days. When it says either,
-  preparing the release is part of finishing your task, unless the user has said to hold
-  releases: make the release commit below and put it first in your report. Push it to
-  `main` yourself when the user asked for the release or told you to land your work on
-  `main`; otherwise hand it over ready to push ([Worktree first](#worktree-first-every-coding-environment):
+  report. **DUE** means a release was missed for 7 days, **OVERDUE** 14 days. Those
+  words are a backstop for a missed release. A merged pull request is released
+  immediately even when the status says not due yet, unless the user has said to hold
+  releases. Push the release commit to `main` yourself when you landed the pull request
+  or the user asked for the release; otherwise hand it over ready to push
+  ([Worktree first](#worktree-first-every-coding-environment):
   never merge into `main` silently). Say which version, or why you could not.
-- **Release sooner when it matters.** A fix for something broken in the published download
-  goes out the same day. A finished feature may go as soon as `main` is green. At most one release per UTC day; never bump when nothing is under **Unreleased**.
 - **One command, its own commit.** In a worktree on its own branch (`release/X.Y.Z`) at the
   tip of `origin/main`, whose CI run is green
   (`gh run list --workflow ci.yml --branch main --limit 1`):
-  1. `cargo xtask release` (it picks the number; `--dry-run` to look first)
+  1. `cargo xtask release patch`, `cargo xtask release minor`, or `cargo xtask release major`
+     (`--dry-run` to look first). Omit the level only when the commits since the last
+     release are already one history: the command then picks minor when a feature is
+     waiting and patch when only fixes are waiting.
   2. `git add Cargo.toml Cargo.lock CHANGELOG.md changelog.d`
   3. `git commit -m "🔖 release: SovraHarness X.Y.Z"`
   4. `git push origin HEAD:main` (a fast-forward; never force)
@@ -174,9 +194,7 @@ the only download for fifteen days while 173 commits waited. Every agent owns pr
   Step 4 builds and publishes installers for three platforms. Never edit the version by
   hand, and never mix a release with other changes. Nobody hand-edits the version or republishes a version.
   A pull request must not lower the workspace version below `origin/main`.
-- **Which number:** a new feature, removal, or behavior change is a minor bump and fixes-only is a patch
-  (`0.9.0 → 0.10.0` for a feature, removal or changed behaviour; `0.9.0 → 0.9.1` for fixes only).
-  `1.0.0` and every major version is the owner's decision: never choose it yourself.
+  Never bump when nothing is under **Unreleased** or in `changelog.d`.
 - **`main` is red?** Fix that first. The Release workflow reruns CI on the release commit and
   publishes nothing from a failing one, after hours of building.
 - **A version is published once.** Never republish or reuse a version, move or delete a `v*`

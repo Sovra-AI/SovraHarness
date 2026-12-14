@@ -11,8 +11,8 @@ name `main`. Installed apps check that feed by themselves and offer the new vers
 Add entries as part of the change that introduces them, preferably as a new file
 in [changelog.d](changelog.d/README.md) (so pull requests never conflict here), or
 under **Unreleased**. `cargo xtask release` moves both under the new version heading
-in the same commit that bumps the package version; a release is due once they have waited
-seven days ([release guide](docs/releasing.md#when-to-release)).
+in the same commit that bumps the package version. Every merged pull request
+with notes here gets that release immediately ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
