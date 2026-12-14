@@ -1,1 +1,0 @@
-- **Google sign-in in downloads.** Release builds now stop if the Google setup needed for sign-in and the five connected services is missing.
