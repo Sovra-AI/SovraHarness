@@ -24,6 +24,10 @@ use sovra_core::{
     },
     development::UiRequest,
     group::DeviceId,
+    models::{
+        CatalogSnapshot, ModelCommand, ModelConnection, ModelEvent, ModelInfo, ModelKey,
+        ModelPreferences, ProviderKind,
+    },
     remote_control::{
         ErrorCode, PairedPhone, RemoteCommand, RemoteEvent, RemoteFailure, RemoteState,
     },
@@ -57,6 +61,9 @@ struct Desk {
     events: async_channel::Sender<Event>,
     /// Code commands that arrived while waiting for a reply to the phone.
     code: Vec<CodeCommand>,
+    /// Model commands that arrived the same way. A phone changes the chat model
+    /// by pressing a named choice, which sends one of these.
+    models: Vec<ModelCommand>,
 }
 
 fn project(id: &str, title: &str, folder: &str) -> CodeSessionSummary {
@@ -100,6 +107,7 @@ impl Desk {
             commands,
             events,
             code: Vec::new(),
+            models: Vec::new(),
         };
         desk.events
             .send_blocking(Event::Skills(sovra_core::skills::SkillEvent::Loaded {
@@ -228,6 +236,7 @@ impl Desk {
             match self.commands.try_recv().expect("a reply to the phone") {
                 Command::RemoteControl(RemoteCommand::UiReply { result, .. }) => return result,
                 Command::Code(command) => self.code.push(command),
+                Command::Models(command) => self.models.push(command),
                 _ => {}
             }
         }
@@ -248,14 +257,37 @@ impl Desk {
             if found(&view, role, label).is_some() {
                 break;
             }
-            // A press needs its target on screen: scroll the conversation to it.
+            // A press needs its target on screen. More scrolls on its own above the
+            // conversation, so the frame that actually clips the control is scrolled.
             let Some(hidden) = anywhere(&view, role, label) else {
                 break;
             };
-            // The conversation scrolls, and so does the Start page in a small window.
-            let frame = found(&view, "Log", readout::CONVERSATION)
-                .or_else(|| found(&view, "Group", readout::START))
-                .unwrap_or_else(|| panic!("{label:?} is off screen with nothing to scroll"));
+            // The conversation owns what sits at or below its top, including a
+            // button the long reply has pushed off the bottom. More sits in its
+            // own pane: a setting there can fall past the conversation's top
+            // once the model button is in the pane, and it still scrolls there.
+            let conversation = found(&view, "Log", readout::CONVERSATION)
+                .or_else(|| found(&view, "Group", readout::START));
+            let more = found(&view, "Group", readout::MORE);
+            let in_more = more.as_ref().is_some_and(|group| center_in(group, hidden));
+            let in_talk = !in_more
+                && conversation.as_ref().is_some_and(|frame| {
+                    number(&hidden["bounds"]["y"]) + 1. >= number(&frame["bounds"]["y"])
+                });
+            let frame = if in_more {
+                // The reply's log can be the smaller frame that also covers a
+                // setting. Scrolling it does not move More.
+                scroll_frame(&view, hidden)
+                    .filter(|frame| {
+                        frame["label"] != readout::CONVERSATION && frame["label"] != readout::START
+                    })
+                    .or(more)
+            } else if in_talk {
+                conversation
+            } else {
+                scroll_frame(&view, hidden).or(conversation)
+            }
+            .unwrap_or_else(|| panic!("{label:?} is off screen with nothing to scroll"));
             let (top, height) = (
                 number(&frame["bounds"]["y"]),
                 number(&frame["bounds"]["height"]),
@@ -281,12 +313,15 @@ impl Desk {
             settle(cx);
             view = self.look(cx);
         }
-        let target = found(&view, role, label)
-            .unwrap_or_else(|| panic!("no visible {role} named {label:?}: {}", names(&view)))
-            ["target"]
-            .as_str()
-            .expect("a target")
-            .to_owned();
+        let control = found(&view, role, label)
+            .unwrap_or_else(|| panic!("no visible {role} named {label:?}: {}", names(&view)));
+        if control["disabled"] == true {
+            panic!(
+                "{role:?} {label:?} is visible but disabled: {}",
+                names(&view)
+            );
+        }
+        let target = control["target"].as_str().expect("a target").to_owned();
         self.phone(cx, view["revision"].as_str(), UiRequest::Click { target })
             .unwrap_or_else(|failure| panic!("pressing {label:?} failed: {failure:?}"));
         settle(cx);
@@ -307,6 +342,55 @@ impl Desk {
         );
         sent.retain(|command| !matches!(command, CodeCommand::ListFolder { .. }));
         sent
+    }
+
+    /// Chat models the computer can switch to, the named one already in use.
+    fn offer_models(&self, cx: &mut TestAppContext, names: &[&str], active: &str) {
+        let models: Vec<ModelInfo> = names
+            .iter()
+            .map(|name| ModelInfo {
+                id: (*name).into(),
+                name: (*name).into(),
+                output_modalities: vec!["text".into()],
+                ..ModelInfo::default()
+            })
+            .collect();
+        let active_key = models
+            .iter()
+            .find(|model| model.name == active)
+            .expect("the model in use is one of the names")
+            .key("local");
+        self.events
+            .send_blocking(Event::Models(ModelEvent::Loaded {
+                connections: vec![ModelConnection::new("local", ProviderKind::Ollama)],
+                preferences: ModelPreferences {
+                    active: Some(active_key),
+                    ..ModelPreferences::default()
+                },
+            }))
+            .expect("the shell receives the models");
+        self.events
+            .send_blocking(Event::Models(ModelEvent::CatalogLoaded {
+                connection_id: "local".into(),
+                snapshot: CatalogSnapshot {
+                    models,
+                    fetched_at: 1,
+                },
+                cached: false,
+            }))
+            .expect("the shell receives the catalog");
+        settle(cx);
+    }
+
+    /// Models a press asked to switch the chat to.
+    fn activated(&mut self) -> Vec<ModelKey> {
+        std::mem::take(&mut self.models)
+            .into_iter()
+            .filter_map(|command| match command {
+                ModelCommand::Activate { key } => Some(key),
+                _ => None,
+            })
+            .collect()
     }
 }
 
@@ -337,8 +421,125 @@ fn scroll_lines(distance: f64) -> i16 {
     (distance / 20.).ceil().clamp(0., 100.) as i16 + 1
 }
 
+/// Answers the load that opening Code asks for, and any choice a picker saved
+/// while it was first shown, so the session controls can be pressed. Loading
+/// the sessions again resumes the open project, and one answer can make the
+/// next picker save, so this repeats until the computer is quiet.
+fn acknowledge_session_setup(desk: &mut Desk, cx: &mut TestAppContext) {
+    for _ in 0..8 {
+        let Some(command) = desk.sent().into_iter().rev().find(|command| {
+            matches!(
+                command,
+                CodeCommand::Load
+                    | CodeCommand::SetModel { .. }
+                    | CodeCommand::SetLanguage { .. }
+                    | CodeCommand::SetThinking { .. }
+                    | CodeCommand::SetEngine { .. }
+                    | CodeCommand::SetAgent { .. }
+                    | CodeCommand::SetDevice { .. }
+                    | CodeCommand::Resume { .. }
+            )
+        }) else {
+            return;
+        };
+        match command {
+            // Opening the Code tab asks for the sessions again. Until that load is
+            // answered, every session control, including the model button, stays disabled.
+            CodeCommand::Load => desk.code(
+                cx,
+                CodeEvent::Loaded {
+                    sessions: vec![project(
+                        "garden",
+                        "Garden site",
+                        "/Users/sam/Projects/garden-site",
+                    )],
+                    sandboxed: false,
+                },
+            ),
+            CodeCommand::SetModel { session_id, model } => {
+                desk.code(cx, CodeEvent::ModelChanged { session_id, model });
+            }
+            CodeCommand::SetLanguage {
+                session_id,
+                language,
+            } => desk.code(
+                cx,
+                CodeEvent::LanguageChanged {
+                    session_id,
+                    language,
+                },
+            ),
+            CodeCommand::SetThinking { session_id, level } => {
+                desk.code(cx, CodeEvent::ThinkingChanged { session_id, level });
+            }
+            CodeCommand::SetEngine { session_id, engine } => {
+                desk.code(cx, CodeEvent::EngineChanged { session_id, engine });
+            }
+            CodeCommand::SetAgent { session_id, agent } => {
+                desk.code(cx, CodeEvent::AgentChanged { session_id, agent });
+            }
+            CodeCommand::SetDevice { session_id, device } => {
+                desk.code(cx, CodeEvent::DeviceChanged { session_id, device });
+            }
+            CodeCommand::Resume { session_id } => desk.code(
+                cx,
+                CodeEvent::Opened(project(
+                    &session_id,
+                    "Garden site",
+                    "/Users/sam/Projects/garden-site",
+                )),
+            ),
+            _ => return,
+        }
+    }
+}
+
 fn number(value: &Value) -> f64 {
     value.as_f64().expect("a number")
+}
+
+/// Whether `child`'s centre lies inside `frame`. More reports its full contents,
+/// including settings the pane has clipped, so this is how a setting is told apart
+/// from a conversation control that merely sits lower on the screen.
+fn center_in(frame: &Value, child: &Value) -> bool {
+    let x = number(&child["bounds"]["x"]) + number(&child["bounds"]["width"]) / 2.;
+    let y = number(&child["bounds"]["y"]) + number(&child["bounds"]["height"]) / 2.;
+    let left = number(&frame["bounds"]["x"]);
+    let top = number(&frame["bounds"]["y"]);
+    x >= left
+        && x <= left + number(&frame["bounds"]["width"])
+        && y >= top
+        && y <= top + number(&frame["bounds"]["height"])
+}
+
+/// The visible element that clips `hidden`. More has its own scroll above the
+/// conversation, and that is the frame a phone moves to reach a setting under it.
+fn scroll_frame<'a>(view: &'a Value, hidden: &Value) -> Option<&'a Value> {
+    let y = number(&hidden["bounds"]["y"]);
+    let bottom = y + number(&hidden["bounds"]["height"]);
+    let mid_x = number(&hidden["bounds"]["x"]) + number(&hidden["bounds"]["width"]) / 2.;
+    elements(view)
+        .iter()
+        .filter(|element| element["visible"] == true && element["target"].is_string())
+        .filter(|element| {
+            let top = number(&element["bounds"]["y"]);
+            let height = number(&element["bounds"]["height"]);
+            let left = number(&element["bounds"]["x"]);
+            let width = number(&element["bounds"]["width"]);
+            let covers = mid_x >= left && mid_x <= left + width;
+            // The control hangs out of the bottom of this frame. A frame that
+            // merely sits lower on the page is not what scrolls it into view.
+            let clips = top <= y + 1. && bottom > top + height + 1.;
+            covers && clips && height >= 80. && width >= 80.
+        })
+        .min_by(|left, right| {
+            let area = |element: &Value| {
+                number(&element["bounds"]["width"]) * number(&element["bounds"]["height"])
+            };
+            area(left)
+                .partial_cmp(&area(right))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
 }
 
 /// The names of the elements with this role, in the order reported. A conversation is
@@ -1214,4 +1415,235 @@ fn the_folder_picker_never_opens_for_a_phone(cx: &mut TestAppContext) {
     assert!(desk.sent().contains(&CodeCommand::Open {
         folder: "~/Projects/garden-club".into()
     }));
+}
+
+/// A phone changes the chat model, and a Code project's model, by pressing the
+/// name the computer offers. Backing out leaves the model as it was.
+#[gpui_kit::test]
+fn a_phone_changes_the_chat_and_code_model_by_pressing_its_name(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx, 1280., 820.);
+    desk.offer_models(cx, &["Garden writer"], "Garden writer");
+    let closed = desk.look(cx);
+    assert!(
+        has(
+            &closed,
+            "Button",
+            &readout::chat_model_chip_label("Garden writer")
+        ),
+        "{}",
+        names(&closed)
+    );
+    let only = desk.press(
+        cx,
+        "Button",
+        &readout::chat_model_chip_label("Garden writer"),
+    );
+    assert!(
+        has(&only, "RadioGroup", readout::CHAT_MODELS),
+        "{}",
+        names(&only)
+    );
+    assert!(
+        has(&only, "Note", readout::NO_OTHER_MODELS),
+        "{}",
+        names(&only)
+    );
+    assert!(has(&only, "Button", "Garden writer"), "{}", names(&only));
+    assert!(
+        elements(&only)
+            .iter()
+            .all(|element| element["label"] != "Search..."),
+        "{}",
+        names(&only)
+    );
+    let _ = desk.activated();
+    let backed = desk.press(cx, "Button", readout::CANCEL_MODEL_CHANGE);
+    assert!(
+        has(
+            &backed,
+            "Button",
+            &readout::chat_model_chip_label("Garden writer")
+        ),
+        "{}",
+        names(&backed)
+    );
+    assert!(
+        !has(&backed, "RadioGroup", readout::CHAT_MODELS),
+        "{}",
+        names(&backed)
+    );
+    assert!(desk.activated().is_empty());
+
+    desk.offer_models(
+        cx,
+        &["Garden writer", "Field notes", "Kitchen helper"],
+        "Garden writer",
+    );
+    let choices = desk.press(
+        cx,
+        "Button",
+        &readout::chat_model_chip_label("Garden writer"),
+    );
+    assert!(has(&choices, "RadioGroup", readout::CHAT_MODELS));
+    for name in ["Garden writer", "Field notes", "Kitchen helper"] {
+        assert!(has(&choices, "Button", name), "{name}: {}", names(&choices));
+    }
+    assert!(
+        !has(&choices, "Note", readout::NO_OTHER_MODELS),
+        "{}",
+        names(&choices)
+    );
+    let chosen = desk.press(cx, "Button", "Field notes");
+    assert!(
+        has(
+            &chosen,
+            "Button",
+            &readout::chat_model_chip_label("Garden writer")
+        ),
+        "the name changes when the computer confirms, not when the press lands: {}",
+        names(&chosen)
+    );
+    let field = ModelKey {
+        connection_id: "local".into(),
+        model_id: "Field notes".into(),
+    };
+    assert!(
+        desk.activated().contains(&field),
+        "pressing Field notes switches the chat to that model"
+    );
+    desk.events
+        .send_blocking(Event::Models(ModelEvent::PreferencesChanged(
+            ModelPreferences {
+                active: Some(field),
+                ..ModelPreferences::default()
+            },
+        )))
+        .expect("the shell receives the new chat model");
+    settle(cx);
+    let chatting = desk.look(cx);
+    assert!(
+        has(
+            &chatting,
+            "Button",
+            &readout::chat_model_chip_label("Field notes")
+        ),
+        "{}",
+        names(&chatting)
+    );
+
+    desk.load(
+        cx,
+        &[project(
+            "garden",
+            "Garden site",
+            "/Users/sam/Projects/garden-site",
+        )],
+    );
+    // Loading a project does not leave Chat. The phone reaches Code the way the
+    // other observations do: the Code tab, with the project already open.
+    cx.update_window(desk.window, |_, window, cx| {
+        desk.shell.update(cx, |shell, cx| {
+            shell.select_tab(sovra_core::NavTab::Code, cx);
+        });
+        window.render_frame(cx);
+    })
+    .expect("the window is open");
+    settle(cx);
+    // Opening the project fills its pickers, and the first fill asks to save that
+    // choice. Until the computer answers, the model button stays disabled.
+    acknowledge_session_setup(&mut desk, cx);
+    let more_name = more_button(&desk.look(cx));
+    let more = desk.press(cx, "Button", &more_name);
+    assert!(
+        has(
+            &more,
+            "ComboBox",
+            &readout::setting_label(readout::SETTING_MODEL, readout::CHAT_MODEL)
+        ),
+        "{}",
+        names(&more)
+    );
+    let code_choices = desk.press(cx, "Button", readout::CHANGE_CODE_MODEL);
+    assert!(
+        has(&code_choices, "RadioGroup", readout::CODE_MODELS),
+        "{}",
+        names(&code_choices)
+    );
+    for name in [
+        readout::CHAT_MODEL,
+        "Garden writer",
+        "Field notes",
+        "Kitchen helper",
+    ] {
+        assert!(
+            has(&code_choices, "Button", name),
+            "{name}: {}",
+            names(&code_choices)
+        );
+    }
+    assert!(
+        elements(&code_choices)
+            .iter()
+            .all(|element| element["label"] != "Search..."),
+        "{}",
+        names(&code_choices)
+    );
+    let _ = desk.sent();
+    let picked = desk.press(cx, "Button", "Kitchen helper");
+    let kitchen = ModelKey {
+        connection_id: "local".into(),
+        model_id: "Kitchen helper".into(),
+    };
+    assert!(desk.sent().contains(&CodeCommand::SetModel {
+        session_id: "garden".into(),
+        model: Some(kitchen.clone()),
+    }));
+    desk.code(
+        cx,
+        CodeEvent::ModelChanged {
+            session_id: "garden".into(),
+            model: Some(kitchen),
+        },
+    );
+    // The list closes on the press, before the computer confirms. More stays open,
+    // so the setting says the new name once the computer does.
+    assert!(
+        !has(&picked, "RadioGroup", readout::CODE_MODELS),
+        "{}",
+        names(&picked)
+    );
+    let confirmed = desk.look(cx);
+    assert!(
+        has(
+            &confirmed,
+            "ComboBox",
+            &readout::setting_label(readout::SETTING_MODEL, "Kitchen helper")
+        ),
+        "{}",
+        names(&confirmed)
+    );
+    let _ = desk.sent();
+    let reopened = desk.press(cx, "Button", readout::CHANGE_CODE_MODEL);
+    assert!(has(&reopened, "RadioGroup", readout::CODE_MODELS));
+    let left = desk.press(cx, "Button", readout::CANCEL_MODEL_CHANGE);
+    assert!(
+        !has(&left, "RadioGroup", readout::CODE_MODELS),
+        "{}",
+        names(&left)
+    );
+    assert!(
+        has(
+            &left,
+            "ComboBox",
+            &readout::setting_label(readout::SETTING_MODEL, "Kitchen helper")
+        ),
+        "{}",
+        names(&left)
+    );
+    assert!(
+        !desk
+            .sent()
+            .iter()
+            .any(|command| matches!(command, CodeCommand::SetModel { .. }))
+    );
 }

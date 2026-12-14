@@ -194,6 +194,10 @@ pub struct Shell {
     _people_search_events: Subscription,
     /// Exact text of Message on `WhatsApp`, until that review appears in chat.
     pub(crate) people_open_review: Option<String>,
+    /// The chat model's choices, open above the message box.
+    pub(crate) chat_models_open: bool,
+    /// How many chat model names are shown before "Show more models".
+    pub(crate) chat_models_shown: usize,
     models: Entity<crate::ModelsView>,
     ai_tiers: Entity<crate::ai_tiers_view::AiTiersView>,
     team_view: Entity<crate::team_view::TeamView>,
@@ -1412,6 +1416,8 @@ impl Shell {
             people_list: std::cell::RefCell::default(),
             _people_search_events: people_search_events,
             people_open_review: None,
+            chat_models_open: false,
+            chat_models_shown: 0,
             models,
             code_view: cx
                 .new(|cx| crate::code_view::CodeView::new(shell_handle.clone(), window, cx)),

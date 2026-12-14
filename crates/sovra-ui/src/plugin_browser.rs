@@ -741,12 +741,12 @@ impl Shell {
             self.plugins.filter = PluginFilter::Yours;
             self.plugins.adding = true;
             self.plugins.github.update(cx, |input, cx| {
-                input.set_value(words.to_owned(), window, cx)
+                input.set_value(words.to_owned(), window, cx);
             });
             self.add_from_github(cx);
         } else {
             self.plugins.search.update(cx, |input, cx| {
-                input.set_value(words.to_owned(), window, cx)
+                input.set_value(words.to_owned(), window, cx);
             });
             self.plugins.installed_page = 0;
             cx.notify();

@@ -58,8 +58,8 @@ cargo xtask <command>
                ([patch|minor|major] [--dry-run])
   check-release   Check that Cargo.toml, Cargo.lock and CHANGELOG.md name the same version,
                and that every changelog.d/ entry file is well formed
-  pr           Push this branch, open its pull request and let it merge itself (squash) when
-               CI passes ([--draft] [--skip-changelog] [--no-auto-merge])
+  pr           Push this branch and open its pull request, left open. All tests run locally through the harness built-in MCP server (`sovra --development-mcp`). GitHub is not a fallback test path
+               ([--draft] [--skip-changelog] [--no-auto-merge])
 ";
 
 /// Development tools; versions match `.github/workflows/ci.yml`.
