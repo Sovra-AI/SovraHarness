@@ -39,7 +39,7 @@
 </p>
 
 <p align="center">
-  <sub>A free AI answering locally.</sub>
+  <sub>A free AI answering on your computer.</sub>
 </p>
 
 <br>
@@ -77,9 +77,7 @@
 
 ## It's yours
 
-Most AI lives elsewhere. Sovra lives on yours.
-
-Type your name and start. A free AI can run here. Keys stay in your keychain.
+Sovra runs on your computer. Start without an account; keys stay in your keychain.
 
 A paired phone can show and switch the chat model.
 
@@ -89,7 +87,7 @@ A paired phone can show and switch the chat model.
 
 ## Share what you know
 
-Invite your family or team with a link. Tell them once. Everyone's Sovra knows.
+Invite family or teammates with one link; everyone stays connected.
 
 <p align="center">
   <img src="docs/assets/readme/app-groups.png" alt="Sovra's Groups page: start a new group or join one, then share notes, letters and lists, ask each other, or borrow an AI" width="100%">
@@ -111,7 +109,7 @@ Invite your family or team with a link. Tell them once. Everyone's Sovra knows.
   <img src="docs/assets/readme/app-plugins.png" alt="Sovra's Plugins page listing plugins made by Sovra, starting with Raspberry Pi and BeagleBone" width="100%">
 </p>
 
-Plugins you add stay apart from plugins made by Sovra. Add a GitHub web or SSH address, a folder on this computer, or private repos once GitHub is connected.
+Add public/private GitHub plugins or a folder.
 
 Add public/private GitHub plugins or a folder.
 
@@ -137,7 +135,7 @@ Add public/private GitHub plugins or a folder.
 
 ## Train your own AI
 
-Train a small model from scratch, or download a chat model to teach locally. Pick your text.
+Train a small model or teach a downloaded chat model with your text.
 
 <p align="center">
   <img src="docs/assets/readme/app-training.png" alt="Sovra's Training page part-way through a run, with a chart of the model learning, the round, speed and time left" width="100%">
@@ -178,15 +176,15 @@ Train a small model from scratch, or download a chat model to teach locally. Pic
 2. Type your name. No email and no password.
 3. Choose a free AI on this computer, or one you already use.
 
-Say hello, or press **Start training**.
+Say hello or start training.
 
 [Getting started →](docs/getting-started.md)
 
 ## Good to know
 
 - Google: [Connect services →](docs/google.md)
-- An online service sees what you send it. An AI on this computer does not. [What goes over the network →](docs/network.md)
-- A newer version is noticed quietly. One click on the bell installs it. [Updates →](docs/notifications.md)
+- Online services see what you send them; local AI does not. [Network details →](docs/network.md)
+- One click on the bell installs updates. [Updates →](docs/notifications.md)
 
 ## Guides
 
