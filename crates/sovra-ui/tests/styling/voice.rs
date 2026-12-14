@@ -955,12 +955,58 @@ fn voice_skills_examples_and_shortcuts_reach_real_actions(cx: &mut TestAppContex
         .unwrap();
         let seen: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
         if name == "dictate" {
-            assert!(
-                seen.iter()
-                    .any(|command| matches!(command, Command::Voice(VoiceCommand::Record { .. })))
-            );
+            let request = seen.iter().find_map(|command| match command {
+                Command::Voice(VoiceCommand::Record {
+                    session_id,
+                    request_id,
+                }) => Some((session_id.clone(), *request_id)),
+                _ => None,
+            });
+            let Some(recording_request) = request else {
+                panic!("dictation example must start recording");
+            };
+            events
+                .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+                    supported: true,
+                    installed: true,
+                    recording_request: Some(recording_request),
+                    ..VoiceState::default()
+                })))
+                .unwrap();
+            settle(cx);
         } else {
             assert!(seen.iter().any(|command| matches!(command,Command::Voice(VoiceCommand::Speak{text,..}) if text == "Dinner will be ready at seven.")));
+            events
+                .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+                    supported: true,
+                    installed: true,
+                    activity: VoiceActivity::Speaking,
+                    message_id: Some("voice-skill".into()),
+                    ..VoiceState::default()
+                })))
+                .unwrap();
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert_eq!(
+                    window.find("voice-microphone").label(),
+                    Some("Open reading controls")
+                );
+                window.click("voice-microphone", cx);
+                window.render_frame(cx);
+                assert!(window.find("voice-panel").visible());
+                assert_eq!(window.find("voice-pause").label(), Some("Pause"));
+                assert_eq!(window.find("voice-stop").label(), Some("Stop"));
+            })
+            .unwrap();
+            events
+                .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+                    supported: true,
+                    installed: true,
+                    ..VoiceState::default()
+                })))
+                .unwrap();
+            settle(cx);
         }
     }
     cx.update_window(window.into(), |_, window, cx| {
@@ -973,6 +1019,102 @@ fn voice_skills_examples_and_shortcuts_reach_real_actions(cx: &mut TestAppContex
     assert!(std::iter::from_fn(||commands.try_recv().ok()).any(|command|matches!(command,Command::Voice(VoiceCommand::Speak{text,..}) if text == "A direct shortcut.")));
     cx.update_window(window.into(), |_, window, _| window.remove_window())
         .unwrap();
+}
+
+#[gpui_kit::test]
+fn read_aloud_shortcut_keeps_playback_controls_available(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut entity = None;
+    let window = cx.open_window(size(px(1100.), px(900.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        entity = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    let shell = entity.unwrap();
+    events
+        .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+            supported: true,
+            installed: true,
+            ..VoiceState::default()
+        })))
+        .unwrap();
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft(
+                "/read-aloud A local playback check with a second sentence.",
+                window,
+                cx,
+            );
+            shell.submit_composer(window, cx);
+        });
+    })
+    .unwrap();
+    assert!(
+        std::iter::from_fn(|| commands.try_recv().ok()).any(|command| {
+            matches!(command, Command::Voice(VoiceCommand::Speak { message_id, text })
+                if message_id == "voice-skill" && text == "A local playback check with a second sentence.")
+        })
+    );
+
+    events
+        .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+            supported: true,
+            installed: true,
+            activity: VoiceActivity::Speaking,
+            message_id: Some("voice-skill".into()),
+            ..VoiceState::default()
+        })))
+        .unwrap();
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("voice-microphone").label(),
+            Some("Open reading controls")
+        );
+        window.click("voice-microphone", cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("voice-panel").is_some(),
+            "microphone label: {:?}",
+            window
+                .try_find("voice-microphone")
+                .and_then(|mic| mic.label().map(str::to_owned))
+        );
+        assert_eq!(window.find("voice-pause").label(), Some("Pause"));
+        assert_eq!(window.find("voice-stop").label(), Some("Stop"));
+        window.click("voice-pause", cx);
+    })
+    .unwrap();
+    assert!(
+        std::iter::from_fn(|| commands.try_recv().ok())
+            .any(|command| command == Command::Voice(VoiceCommand::Pause))
+    );
+
+    events
+        .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+            supported: true,
+            installed: true,
+            activity: VoiceActivity::Paused,
+            message_id: Some("voice-skill".into()),
+            ..VoiceState::default()
+        })))
+        .unwrap();
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("voice-resume").label(), Some("Resume"));
+        assert_eq!(window.find("voice-stop").label(), Some("Stop"));
+        window.click("voice-resume", cx);
+        window.click("voice-stop", cx);
+        window.remove_window();
+    })
+    .unwrap();
+    let transport: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+    assert!(transport.contains(&Command::Voice(VoiceCommand::Resume)));
+    assert!(transport.contains(&Command::Voice(VoiceCommand::Stop)));
 }
 
 #[gpui_kit::test]

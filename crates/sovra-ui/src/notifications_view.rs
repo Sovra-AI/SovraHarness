@@ -147,7 +147,12 @@ fn bell_label(unread: usize) -> String {
 
 /// The bell with its count, opening the list. `anchor` is the corner the list
 /// grows from: the top bar opens it downwards, the status bar upwards.
-pub(crate) fn bell(shell: &Shell, anchor: Anchor, cx: &mut Context<Shell>) -> AnyElement {
+pub(crate) fn bell(
+    shell: &Shell,
+    anchor: Anchor,
+    reserve_titlebar_controls: bool,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     let t = design::tokens(cx);
     let unread = shell.state.notifications.unread();
     let label = bell_label(unread);
@@ -192,9 +197,18 @@ pub(crate) fn bell(shell: &Shell, anchor: Anchor, cx: &mut Context<Shell>) -> An
         // fits the native title bar at 200% text too.
         .min_h_0()
         .h_full()
-        .px(t.space.compact)
-        // Off the window's edge, where macOS has no window buttons to keep it away.
-        .mr(t.space.small)
+        .px(if reserve_titlebar_controls {
+            t.space.compact
+        } else {
+            t.space.hair
+        });
+    let trigger = if reserve_titlebar_controls {
+        // Leave room for the operating system's window buttons in the title bar.
+        trigger.mr(t.space.small)
+    } else {
+        trigger
+    };
+    let trigger = trigger
         .tooltip(label.clone())
         .accessibility_label(label)
         .child(div().relative().flex_shrink_0().child(icon).children(badge));
