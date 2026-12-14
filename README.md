@@ -77,7 +77,7 @@ Most AI lives elsewhere. Sovra lives on yours.
 
 Type your name and start. A free AI can run here. Keys stay in your keychain.
 
-Chat can open Code for a Raspberry Pi.
+A paired phone can show and switch the chat model.
 
 <p align="center">
   <img src="docs/assets/readme/icon-share.svg" alt="Share what you know" width="48">
@@ -107,21 +107,16 @@ Invite your family or team with a link. Tell them once. Everyone's Sovra knows.
   <img src="docs/assets/readme/app-plugins.png" alt="Sovra's Plugins page listing plugins made by Sovra, starting with Raspberry Pi and BeagleBone" width="100%">
 </p>
 
+Plugins you add stay apart from plugins made by Sovra. Add a GitHub web or SSH address, a folder on this computer, or private repos once GitHub is connected.
+
 | Plugin | What you can do |
 | --- | --- |
 | [Voice](docs/voice.md) | Speak, and hear messages aloud. |
-| [Raspberry Pi](https://github.com/Sovra-AI/sovra-raspberry-pi) | Projects on your Pi. |
-| [BeagleBone](https://github.com/Sovra-AI/sovra-beaglebone) | Projects on your BeagleBone. |
-| [Small boards](https://github.com/Sovra-AI/sovra-microcontrollers) | Program a small board. |
-| [Computer pool](https://github.com/Sovra-AI/sovra-compute-pool) | Big jobs on Linux. This is not a normal Windows or Mac. |
+| [Boards](docs/plugins.md#official-plugins) | Projects for a Pi, BeagleBone or small board. |
+| [Coding helpers](docs/plugins.md#official-plugins) | Write projects in Claude, Codex, Grok or OpenCode. |
+| [Computer pool](https://github.com/Sovra-AI/sovra-compute-pool) | Linux only, not Windows or Mac. |
 | [Supabase](https://github.com/Sovra-AI/sovra-supabase) | Sign-in and files on this computer. |
-| [Claude](https://github.com/Sovra-AI/sovra-claude) | Writes your projects. |
-| [Codex](https://github.com/Sovra-AI/sovra-codex) | Writes your projects. |
-| [Grok](https://github.com/Sovra-AI/sovra-grok) | Writes your projects. |
-| [OpenCode](https://github.com/Sovra-AI/sovra-opencode) | Writes your projects. |
-| [Markets and practice trading](https://github.com/Sovra-AI/sovra-trading-plugin) | Charts and sample money. |
-
-Supabase: **Start on this computer**.
+| [Markets](https://github.com/Sovra-AI/sovra-trading-plugin) | Charts and sample money. |
 
 [Plugin sandboxes →](docs/plugin-workspaces.md) · [How plugins work →](docs/plugins.md) · [Make your own →](https://github.com/Sovra-AI/sovra-plugin-template)
 
@@ -147,7 +142,7 @@ Train a small model from scratch, or download a chat model to teach locally. Pic
 
 <table>
   <tr>
-    <td width="33%" valign="top"><b>Skills</b><br>Ready-made tasks, including <a href="docs/connected-services.md">MCP servers</a>.</td>
+    <td width="33%" valign="top"><b>Skills</b><br>Ready-made tasks. Try one in chat.</td>
     <td width="33%" valign="top"><b>Code</b><br>Say what to build. It asks first.</td>
     <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed.</td>
   </tr>
@@ -163,7 +158,7 @@ Train a small model from scratch, or download a chat model to teach locally. Pic
 </p>
 
 <p align="center">
-  <sub>Not sure what to ask? Open <b>Skills</b>, pick one, and press <b>Try in chat</b>.</sub>
+  <sub>From Skills, a multi-page web task opens in a Chrome window you can watch. Sovra will not type a password or a card number.</sub>
 </p>
 
 ## Start in three steps
@@ -180,14 +175,14 @@ Say hello, or press **Start training**.
 
 - Google: [Connect services →](docs/google.md)
 - An online service sees what you send it. An AI on this computer does not. [What goes over the network →](docs/network.md)
-- New versions download quietly. One click on the bell restarts Sovra. [Updates →](docs/notifications.md)
+- A newer version is noticed quietly. One click on the bell installs it. [Updates →](docs/notifications.md)
 
 ## Guides
 
 [Getting started](docs/getting-started.md) · [Groups](docs/groups.md) · [Plugins](docs/plugins.md) · [Training](docs/training.md) · [Code](docs/code-tab.md) · [Decisions](docs/decisions.md) · [Company records](docs/company-records.md) · [Every guide](docs/README.md)
 
 <details>
-<summary><b>For developers</b>: build it, change it, see how it fits together</summary>
+<summary><b>For developers</b></summary>
 
 <br>
 

@@ -16,6 +16,21 @@ with notes here gets that release immediately ([release guide](docs/releasing.md
 
 ## [Unreleased]
 
+## [0.18.5] — 2026-12-14
+
+- **Binary files are inspected with a newer parser.** Reading program files for
+  the file tools stays the same.
+
+- **The front page matches what Sovra does now.** Plugins you add stay apart
+  from plugins made by Sovra, a paired phone can switch the chat model, a
+  multi-page web task opens in Chrome for you to watch, and one click on the
+  bell installs a newer version.
+
+## [0.18.4] — 2026-12-14
+
+- **Skill files are read with a newer YAML parser.** The limits on size and
+  complexity stay the same.
+
 ## [0.18.3] — 2026-12-14
 
 - **Nearby-device discovery and text search use newer patches.** The small
@@ -4870,7 +4885,9 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.3...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.5...HEAD
+[0.18.5]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.4...v0.18.5
+[0.18.4]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.3...v0.18.4
 [0.18.3]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.0...v0.18.1
