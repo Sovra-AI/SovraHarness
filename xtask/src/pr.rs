@@ -210,6 +210,6 @@ mod tests {
         assert!(text.contains("GitHub is not a fallback test path"));
         assert!(text.contains("MAJOR (2): Incompatible or breaking changes."));
         assert!(text.contains("Every new merge should at least be a patch."));
-        assert!(!text.contains("`CI` check"));
+        assert!(text.contains("left open"));
     }
 }
