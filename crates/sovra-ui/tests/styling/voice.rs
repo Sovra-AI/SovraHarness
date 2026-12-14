@@ -458,14 +458,17 @@ fn code_reply_play_survives_shell_refresh_and_reads_the_reply(cx: &mut TestAppCo
                     height
                 ));
                 window.click(("code-resume-message", 1usize), cx);
-                window.remove_window();
             })
             .unwrap();
+            // Resume is deferred until this Code view releases the click.
+            // Closing the window in the same turn drops that callback.
             settle(cx);
             assert!(
                 std::iter::from_fn(|| commands.try_recv().ok())
                     .any(|command| command == Command::Voice(VoiceCommand::Resume))
             );
+            cx.update_window(window.into(), |_, window, _| window.remove_window())
+                .unwrap();
         }
     }
 }

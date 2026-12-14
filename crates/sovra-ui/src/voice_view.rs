@@ -90,19 +90,6 @@ impl Shell {
         self.refresh(cx);
     }
 
-    pub(crate) fn toggle_message_audio(
-        &mut self,
-        id: String,
-        text: String,
-        cx: &mut Context<Self>,
-    ) {
-        if self.voice.state.message_id.as_ref() == Some(&id) {
-            self.voice_command(VoiceCommand::Stop, cx);
-        } else {
-            self.read_aloud(id, text, cx);
-        }
-    }
-
     pub(crate) fn read_aloud(&mut self, id: String, text: String, cx: &mut Context<Self>) {
         if crate::remote_control_view::is_remote_input(cx) {
             return;
@@ -289,12 +276,8 @@ fn is_dictating(activity: &VoiceActivity) -> bool {
 /// Voice feedback belongs to the active draft and playback controls stay in reach.
 pub(crate) fn composer_status(shell: &Shell, cx: &Context<Shell>) -> Option<AnyElement> {
     let state = &shell.voice.state;
-    if matches!(
-        state.activity,
-        VoiceActivity::PreparingSpeech | VoiceActivity::Speaking | VoiceActivity::Paused
-    ) {
-        return Some(playback_strip(state, cx));
-    }
+    // Pause, resume, and stop sit on the message being read. The composer
+    // keeps the draft's language note and the recording strip.
     if state.activity == VoiceActivity::Idle
         && state.ready()
         && !state.detected_languages.is_empty()
@@ -425,138 +408,30 @@ pub(crate) fn composer_status(shell: &Shell, cx: &Context<Shell>) -> Option<AnyE
     Some(row.into_any_element())
 }
 
-pub(crate) fn play_control(
-    id: impl Into<gpui_kit::ElementId>,
-    active: bool,
-    cx: &gpui_kit::App,
-) -> Button {
-    let t = design::tokens(cx);
-    design::round_icon_button(id, t.chat.send_size)
-        .ghost()
-        .bg(if active { cx.theme().primary } else { t.subtle })
-        .text_color(if active {
-            cx.theme().primary_foreground
-        } else {
-            cx.theme().foreground
-        })
-        .border_1()
-        .border_color(t.material_border)
-        .icon(if active {
-            IconName::Square
-        } else {
-            IconName::Play
-        })
-        .tooltip(if active { "Stop reading" } else { "Read aloud" })
-        .accessibility_label(if active {
-            "Stop reading this message"
-        } else {
-            "Read this message aloud"
-        })
-}
-
 pub(crate) fn read_button(shell: &Shell, id: &str, index: usize, cx: &Context<Shell>) -> Button {
     read_button_at(shell, id, index, "voice-read-message", cx)
 }
 
 pub(crate) fn read_button_at(
-    shell: &Shell,
+    _shell: &Shell,
     id: &str,
     index: usize,
     placement: &'static str,
     cx: &Context<Shell>,
 ) -> Button {
     let id = id.to_owned();
-    play_control(
+    compact_icon(
         (placement, index),
-        shell.voice.state.message_id.as_ref() == Some(&id),
+        IconName::Play,
+        "Read aloud",
+        "Read this message aloud",
         cx,
     )
     .on_click(cx.listener(move |shell, _, _, cx| {
         if let Some(text) = crate::chat_view::message_words(&shell.state, &id) {
-            shell.toggle_message_audio(id.clone(), text, cx);
+            shell.read_aloud(id.clone(), text, cx);
         }
     }))
-}
-
-fn playback_strip(state: &VoiceState, cx: &Context<Shell>) -> AnyElement {
-    let t = design::tokens(cx);
-    let paused = state.activity == VoiceActivity::Paused;
-    let status = if paused {
-        "Paused"
-    } else if state.activity == VoiceActivity::PreparingSpeech {
-        "Preparing audio…"
-    } else {
-        "Reading aloud"
-    };
-    h_flex()
-        .id("voice-playback-strip")
-        .test_support()
-        .w_full()
-        .min_w_0()
-        .items_center()
-        .gap(t.space.compact)
-        .px(t.space.small)
-        .py(t.space.compact)
-        .child(
-            gpui_kit::div()
-                .id("voice-status")
-                .test_support()
-                .aria_label(status)
-                .flex_1()
-                .min_w_0()
-                .sovra_text(TextRole::Caption, cx)
-                .child(status),
-        )
-        .child(
-            design::button(
-                if paused {
-                    "voice-resume"
-                } else {
-                    "voice-pause"
-                },
-                "",
-                cx,
-            )
-            .ghost()
-            .xsmall()
-            .icon(if paused {
-                IconName::Play
-            } else {
-                IconName::Pause
-            })
-            .tooltip(if paused {
-                "Resume reading"
-            } else {
-                "Pause reading"
-            })
-            .accessibility_label(if paused {
-                "Resume reading"
-            } else {
-                "Pause reading"
-            })
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                shell.voice_command(
-                    if paused {
-                        VoiceCommand::Resume
-                    } else {
-                        VoiceCommand::Pause
-                    },
-                    cx,
-                );
-            })),
-        )
-        .child(
-            design::button("voice-stop", "", cx)
-                .ghost()
-                .xsmall()
-                .icon(IconName::Square)
-                .tooltip("Stop reading")
-                .accessibility_label("Stop reading")
-                .on_click(cx.listener(|shell, _, _, cx| {
-                    shell.voice_command(VoiceCommand::Stop, cx);
-                })),
-        )
-        .into_any_element()
 }
 
 /// Pause or resume, plus stop, while this message is the one being read.
