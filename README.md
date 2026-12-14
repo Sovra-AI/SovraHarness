@@ -123,7 +123,7 @@ Plugins you add stay apart from plugins made by Sovra. Add a GitHub web or SSH a
 | [Codex](docs/plugins.md#official-plugins) |
 | [Grok](docs/plugins.md#official-plugins) |
 | [OpenCode](docs/plugins.md#official-plugins) |
-| [Computer pool](https://github.com/Sovra-AI/sovra-compute-pool) |
+| [Computer pool](https://github.com/Sovra-AI/sovra-compute-pool) (Linux only) |
 | [Supabase](https://github.com/Sovra-AI/sovra-supabase) |
 | [Markets and practice trading](https://github.com/Sovra-AI/sovra-trading-plugin) |
 
