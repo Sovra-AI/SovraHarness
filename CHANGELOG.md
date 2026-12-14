@@ -16,6 +16,15 @@ with notes here gets that release immediately ([release guide](docs/releasing.md
 
 ## [Unreleased]
 
+## [0.18.1] — 2026-12-14
+
+- **Changes are checked on your computer.** Tests for a Sovra change run locally
+  through Development mode. Each merge moves the version by at least a small fix,
+  a new feature moves it further, and a breaking change moves the first number.
+
+- **Coding agents share one way to publish Sovra.** Codex, Claude Code, and
+  Grok can run the release skill, and the installers leave out extra build files.
+
 ## [0.18.0] — 2026-12-14
 
 - **Add a plugin from chat.** Type `/plugins` followed by a GitHub address to add
@@ -4851,7 +4860,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.16.2...v0.17.0
 [0.16.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.16.1...v0.16.2
