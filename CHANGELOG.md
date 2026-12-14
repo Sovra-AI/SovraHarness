@@ -16,6 +16,13 @@ with notes here gets that release immediately ([release guide](docs/releasing.md
 
 ## [Unreleased]
 
+## [0.16.0] — 2026-12-14
+
+- **Sovra understands when you want to code, not just the exact words.** When a
+  message asks for a project, website, app or program in any phrasing (typos
+  included), the chat takes you straight to Code's Start page to choose where to
+  save it, instead of trying to write the whole project into the conversation.
+
 ## [0.15.0] — 2026-12-14
 
 - Open Advanced sign-in from the welcome screen or from Skills to connect an existing account.
@@ -4728,7 +4735,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.12.1...v0.13.0
