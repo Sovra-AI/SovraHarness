@@ -16,6 +16,10 @@ with notes here gets that release immediately ([release guide](docs/releasing.md
 
 ## [Unreleased]
 
+## [0.18.7] — 2026-12-14
+
+- **Chat helpers use the current agent library.** Tools, cards and replies stay as they are.
+
 ## [0.18.6] — 2026-12-14
 
 - **The helper runtime uses a newer agent library.** Cards, alerts, confirmations, tables and progress still show in the app, and a turn that finishes its work in silence still says what happened and what you can do next.
@@ -4892,7 +4896,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.6...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.7...HEAD
+[0.18.7]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.6...v0.18.7
 [0.18.6]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.5...v0.18.6
 [0.18.5]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.4...v0.18.5
 [0.18.4]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.3...v0.18.4
