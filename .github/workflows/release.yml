@@ -229,6 +229,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Billed as Actions macOS 3-core. Release packaging only, never ordinary CI.
           - { os: macos-15, channel: osx, exe: sovra } # Apple Silicon
           - { os: windows-latest, channel: win, exe: sovra.exe }
           - { os: ubuntu-24.04, channel: linux, exe: sovra }

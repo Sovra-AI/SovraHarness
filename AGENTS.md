@@ -137,6 +137,12 @@ Start Development mode with `cargo xtask dev`, then attach `sovra --development-
 described in [Development MCP](docs/development-mcp.md). GitHub is not a fallback test path.
 Never report a task complete without running those tests; if they fail, say so and show the output.
 
+**GitHub Actions stays on free runners.** Ordinary checks use `ubuntu-24.04` and
+`windows-latest`. Do not put them on `macos-14`, `macos-15`, or `macos-latest`:
+GitHub bills those labels as Actions macOS 3-core, including on this public
+repository. `macos-15` remains in the release workflow, which builds the Apple
+Silicon installer, and in the update rehearsal, which clicks the real Mac update.
+
 ## Commits, Gitmoji & Changelog rule (mandatory for all agents & contributors)
 
 - **Gitmoji commits:** Every commit message must start with a relevant gitmoji (e.g. `✨ feat(routing): …`, `🐛 fix(ui): …`, `📝 docs: …`).
