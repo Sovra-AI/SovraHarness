@@ -366,6 +366,20 @@ impl Shell {
                 {
                     self.open_plugin_workspace(id, cx);
                 }
+                // Reloading the list forgets what a new plugin's code can reach;
+                // ask again so its Allow and turn on stays a single click.
+                if let Some(id) = self.plugins.confirm_code.clone()
+                    && self.plugins.state.details.is_none()
+                    && library
+                        .installed
+                        .iter()
+                        .any(|plugin| plugin.entry.id == id && !plugin.enabled)
+                {
+                    let said = self.plugins.state.notice.clone();
+                    self.plugin_command(PluginCommand::Inspect { id: id.clone() }, cx);
+                    self.plugins.confirm_code = Some(id);
+                    self.plugins.state.notice = said;
+                }
             }
             PluginEvent::Error(_) => self.plugins.open_after_approval = None,
             PluginEvent::Workspace(_)
