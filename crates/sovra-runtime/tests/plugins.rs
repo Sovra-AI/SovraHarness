@@ -21,6 +21,10 @@ const PACKAGE: &[u8] =
 
 #[path = "plugins/dependencies.rs"]
 mod dependencies;
+#[path = "plugins/folder.rs"]
+mod folder;
+#[path = "plugins/private.rs"]
+mod private;
 #[path = "plugins/workspaces.rs"]
 mod workspaces;
 
@@ -30,8 +34,20 @@ struct Store {
     library: Mutex<PluginLibrary>,
     packages: Mutex<BTreeMap<String, Vec<u8>>>,
     fail_cleanup: Mutex<bool>,
+    /// What the plugin folder on "this computer" holds right now.
+    folder: Mutex<Option<sovra_core::plugins::FolderPackage>>,
 }
 impl PluginStore for Store {
+    fn package_folder(
+        &self,
+        _: &std::path::Path,
+    ) -> Result<sovra_core::plugins::FolderPackage, SkillError> {
+        self.folder
+            .lock()
+            .expect("plugin folder")
+            .clone()
+            .ok_or_else(|| SkillError("Sovra can't open that folder.".into()))
+    }
     fn workspace_data(
         &self,
         id: &str,

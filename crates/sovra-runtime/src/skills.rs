@@ -36,6 +36,7 @@ impl SkillsRuntime {
         let crate::plugins::PluginServices {
             store: plugins,
             hosts,
+            github,
             engine,
             code,
         } = plugin_services;
@@ -57,7 +58,7 @@ impl SkillsRuntime {
         let current = catalog.clone();
         let output = events.clone();
         let task = handle.spawn(async move {
-            let mut session = crate::plugins::PluginSession::new(hosts);
+            let mut session = crate::plugins::PluginSession::new(hosts, github);
             while let Ok(mut command) = receiver.recv().await {
                 let _change = match &mut command {
                     LibraryCommand::Plugin(_, change) => change.take(),

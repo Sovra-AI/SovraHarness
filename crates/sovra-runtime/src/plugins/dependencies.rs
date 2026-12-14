@@ -4,9 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use sovra_core::plugins::{
-    GitHubHosts, MAX_DEPENDENCY_PACKAGES, PluginLibrary, PluginStore, dependency_order,
-};
+use sovra_core::plugins::{MAX_DEPENDENCY_PACKAGES, PluginLibrary, PluginStore, dependency_order};
 use sovra_core::skills::SkillError;
 
 use super::{Download, github};
@@ -14,7 +12,7 @@ use super::{Download, github};
 pub(super) async fn resolve(
     root: &Download,
     store: Arc<dyn PluginStore>,
-    hosts: &GitHubHosts,
+    reader: &github::Reader,
 ) -> Result<Vec<Download>, SkillError> {
     let package = root.entry.verify_package(&root.bytes)?;
     let mut queue: VecDeque<_> = package
@@ -38,7 +36,6 @@ pub(super) async fn resolve(
     })
     .await
     .map_err(|_| SkillError("The dependency reader stopped. Try again.".into()))??;
-    let reader = github::Reader::new(hosts)?;
     let mut packages = BTreeMap::from([(package.id.clone(), package)]);
     let mut pins = BTreeMap::new();
     if let Some(pin) = &root.github {
