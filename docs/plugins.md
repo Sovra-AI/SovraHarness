@@ -199,7 +199,7 @@ SovraHarness is itself a plugin, laid out like the template. Adding
 | `add-a-sovra-feature` | A new command, helper, tool or connection, from `sovra-core` to the screen, including its Skills page entry |
 | `change-sovra-screens` | Screen changes that follow the styling and responsive-layout rules |
 | `fix-a-sovra-bug` | Reproduce, find the layer, write the failing test first, then fix |
-| `finish-a-sovra-change` | `cargo xtask ci`, a check in the app, the changelog and a gitmoji commit |
+| `finish-a-sovra-change` | Local tests through the built-in Development MCP server, the changelog and a gitmoji commit |
 | `make-a-sovra-plugin` | Making a plugin from the template, with the import rules as a file it can read |
 | `thank-you-note` | The template's example skill, which comes from `examples/plugin-template` |
 

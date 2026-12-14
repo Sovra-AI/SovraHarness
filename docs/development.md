@@ -195,20 +195,27 @@ tests, benchmarks and launches, one heavy job per agent:
 
 ```sh
 ~/.agents/bin/heavy run --who codex:docs-check -- cargo xtask check-docs
-~/.agents/bin/heavy run --who codex:full-gate -- cargo xtask ci
 ```
 
+All tests run locally through the harness built-in MCP server, including on this
+machine. GitHub is not a fallback test path.
+
 Use a name that identifies your tool and task. Do not bypass the queue or
-remove another session's caches. Below 15 GiB free, arrange owner-approved
-GitHub validation as described below. Stop only the apps and background jobs
+remove another session's caches. Stop only the apps and background jobs
 you started when finished. These machine-specific commands are not required
-on an ordinary contributor's computer.
+on an ordinary contributor's computer. All tests still run locally through the
+harness built-in MCP server. GitHub is not a fallback test path.
 
 ## Checks
 
+All tests run locally through the harness built-in MCP server. Launch with
+`cargo xtask dev` so Development mode is on, then connect
+`sovra --development-mcp` as described in [Development MCP](development-mcp.md).
+GitHub is not a fallback test path.
+
 | Command | Purpose |
 | --- | --- |
-| `cargo xtask ci` | All required local gates |
+| `sovra --development-mcp` | Run all tests locally through the harness built-in MCP server |
 | `cargo xtask check-docs` | Documentation link and diagram checks |
 | `cargo xtask check-deps` | Allowed crate dependencies and ownership |
 | `cargo xtask check-styles` | Native styling boundaries |
@@ -217,16 +224,10 @@ on an ordinary contributor's computer.
 | `cargo nextest run -p <crate>` | Test one crate |
 | `cargo bench -p sovra-core --bench search` | Time the search hot paths; see [Performance](performance.md) |
 
-When the owner approves moving the full gate off a resource-constrained development
-machine, dispatch `ci.yml` with `full_gate=true` on the task branch. Its macOS job runs
-`cargo xtask ci` with the existing `macos-ci` test profile; the companion Linux job
-runs the multicast tests that hosted macOS cannot run. Native Development MCP
-verification still happens on the running app.
-
-For UI behavior changes, inspect and exercise the native app using Development
-MCP as required by [AGENTS.md](../AGENTS.md). Headless tests complement that check.
-A local pass does not prove macOS/Windows/Linux installer behavior; CI and release
-verification have their own platform coverage.
+For behavior changes, inspect and exercise the native app using the harness
+built-in MCP server, as required by [AGENTS.md](../AGENTS.md). GitHub is not a
+fallback test path. Installing a package on macOS, Windows, or Linux is a
+separate check from those tests.
 
 ## Monitoring the build cache
 
