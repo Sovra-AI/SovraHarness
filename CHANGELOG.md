@@ -16,6 +16,11 @@ with notes here gets that release immediately ([release guide](docs/releasing.md
 
 ## [Unreleased]
 
+## [0.18.4] — 2026-12-14
+
+- **Skill files are read with a newer YAML parser.** The limits on size and
+  complexity stay the same.
+
 ## [0.18.3] — 2026-12-14
 
 - **Nearby-device discovery and text search use newer patches.** The small
@@ -4870,7 +4875,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.3...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.4...HEAD
+[0.18.4]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.3...v0.18.4
 [0.18.3]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.0...v0.18.1
