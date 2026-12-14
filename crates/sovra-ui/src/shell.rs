@@ -898,6 +898,20 @@ impl Shell {
                         {
                             cx.open_url(url);
                         }
+                        // The chat helper read the message and understood the person
+                        // wants to make software: take them to Code's Start page, as
+                        // words caught before sending do. Only from the chat they are
+                        // looking at; elsewhere the card waits in that chat.
+                        if let sovra_core::Event::AgUiSurface {
+                            session_id,
+                            widget: sovra_core::AgUiWidget::CodeOffer(offer),
+                        } = &event
+                            && *session_id == shell.state.session_id
+                            && shell.state.active_tab == NavTab::Chat
+                        {
+                            let chat_pi = shell.chat_pi_reference();
+                            shell.route_project(offer.project(), chat_pi.as_ref(), cx);
+                        }
                         // Google's consent page opens in the person's own browser.
                         if let sovra_core::Event::Google(event) = &event {
                             if let sovra_core::google::GoogleEvent::OpenSignIn { url } = event {
