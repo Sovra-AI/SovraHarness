@@ -1,1 +1,0 @@
-- **Voice starts reading long replies sooner.** Play and stop a message in place, record directly from the microphone, and see which language Sovra detected above your draft.

@@ -16,6 +16,8 @@ with notes here gets that release immediately ([release guide](docs/releasing.md
 
 ## [Unreleased]
 
+## [0.17.0] — 2026-12-14
+
 ### Security
 
 - A model connection on plain HTTP is accepted only for this computer (`localhost`, a name ending in `.localhost`, or a loopback address). Any other server has to use HTTPS, so prompts and keys are not sent in the clear. Online storage uses the same rule, including a server on a home or office network.
@@ -37,6 +39,60 @@ with notes here gets that release immediately ([release guide](docs/releasing.md
   untouched empty chat is reused. Agents must keep guides matched to the code
   and remove sentences that describe the old behavior
   (`.agents/skills/keep-docs-current/SKILL.md`).
+
+- **Look through a website in a Chrome window you can see.** A task that
+  opens a site, follows links, or reads more than one page uses Google Chrome
+  while you watch. A short lookup still uses the built-in search. Press
+  **Set up Chrome** on Skills, or type `/browse-the-web`, and Sovra installs
+  what it can and opens the one page that still needs you. Sovra will not
+  type a password or a card number. Press **Stop** in Chrome to end it.
+
+- **Adding a plugin from GitHub always answers you.** Pasting the address GitHub's
+  **Code** button gives you, such as `git@github.com:owner/repository.git`, now
+  works like the web address. Pressing Enter adds it, the same as **Add from
+  GitHub**. Any problem shows right under the box instead of at the top of the
+  page. A plugin you add jumps to the top, ready to turn on.
+- **Adding a plugin is quicker when you already have several.** Sovra no
+  longer re-reads every installed plugin to add one that has no dependencies.
+
+- **Sovra updates itself, with one click.** Sovra looks for a new version quietly
+  every few hours. As soon as a newer version is known, the bell says so, including
+  while it is still downloading. One click installs it: the package is checked,
+  chats and settings are saved, and Sovra restarts into that version. Ignoring it
+  is fine: the next time Sovra opens, an already downloaded newer version is
+  applied. Settings has a **Sovra version** section with **Check for updates**, and
+  `/update` does the same. A copy built from source does the same. On Linux that
+  click installs the published AppImage beside your data, so chats and settings
+  stay put.
+  [Notifications and updates](docs/notifications.md)
+
+- **A notification bell.** A small bell at the top right counts what is new and
+  opens a short list: a new version as soon as it is released, and a scheduled task
+  that did not finish (with a quiet note when one finishes). Repeats update one
+  item instead of piling up, dismissed items stay gone, and closing the list marks
+  them read. Only important news also shows as the computer's own notification, and
+  only while Sovra is in the background. `/notifications` opens the list. Paired
+  phones read the same list and count with a new `notifications` data request.
+
+- **Add your own private plugins from GitHub.** Once GitHub is connected on
+  Connections, paste the address of your private plugin repository and it is
+  added like any other. Public repositories are still read without your GitHub
+  connection. See [Plugins](docs/plugins.md#your-own-private-repositories).
+- **Try a plugin from a folder on this computer.** Plugins has a new
+  **Choose folder…** option for a plugin you are making. It is read exactly as it
+  would be from GitHub, and **Check for update** reads the folder again after you
+  change it.
+- **Paste GitHub's SSH address too.** `git@github.com:owner/repository.git`, from
+  GitHub's **Code** button, now adds a plugin like the web address does.
+- **A calmer Plugins page.** Two tabs, **Made by Sovra** and **Your plugins**,
+  replace the row of six filters. The ways to add a plugin wait behind one
+  **Add a plugin** button and close once your plugin is added.
+
+- **Voice starts reading long replies sooner.** Play and stop a message in place, record directly from the microphone, and see which language Sovra detected above your draft.
+
+- **Read aloud starts sooner and stays on the message.** Playing a message
+  speaks the first sentence right away, then the rest, without a preparing
+  panel. Pause, resume, and stop sit beside that message.
 
 ## [0.16.2] — 2026-12-14
 
@@ -4775,7 +4831,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.16.2...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.16.2...v0.17.0
 [0.16.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.15.0...v0.16.0
