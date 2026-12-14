@@ -3,6 +3,7 @@
 //! The UI reaches the runtime exclusively through the [`RuntimeClient`] global
 //! (a [`sovra_runtime::Client`]); it never blocks and never touches tokio.
 
+mod advanced_signin;
 mod agui_widgets;
 mod ai_tiers_view;
 mod app_menu;

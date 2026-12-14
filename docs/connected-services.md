@@ -6,6 +6,19 @@ pasted setup, including the built-in sample server.
 In the app this is the **MCP servers** card in **Connections** (the button is **Add MCP
 server**). The code calls them "services".
 
+## Finding a connection
+
+The Connections page opens with a search box. People type what they want, not the
+card's title: *gmail*, *Outlook*, *photos*, *phone*, *ollama*, *pull request*. Every
+word must match the card's own words, its everyday keywords
+(`CatalogueKind::keywords`), or the name the person gave one of their own links under
+it, such as a bucket called "Family photos" or a server called "Shop stock". A match
+found only through such a name says so on the card ("Matches your link …").
+Sections with no match are hidden. When nothing matches, the page suggests everyday
+words and offers **Add MCP server**, since most other apps reach Sovra that way.
+`/connections email` opens the page with the search already filled in. The matching is
+pure and tested in `sovra-core/src/connection_catalogue/search.rs`.
+
 ## Raspberry Pi plugins
 
 The **Raspberry Pi** choice adds a bundled model-specific plugin through this

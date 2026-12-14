@@ -126,6 +126,13 @@ pub enum CodeToolRequest {
         tool: String,
         arguments: Value,
     },
+    /// Lists a connected service's resources (`uri` `None`) or reads one, as
+    /// `OpenCode`'s MCP resource tools do.
+    ServiceResource {
+        service_id: String,
+        service_name: String,
+        uri: Option<String>,
+    },
     /// Fetches one web page (`OpenCode`'s `webfetch`).
     WebFetch(super::webfetch::WebFetchRequest),
     /// Searches public indexes. Each query is authorized separately; opening a
@@ -221,6 +228,12 @@ impl CodeToolRequest {
                 service_id: service_id.clone(),
                 tool: tool.clone(),
                 read_only: false,
+            }),
+            // Reading what a service offers changes nothing there.
+            Self::ServiceResource { service_id, .. } => Some(ToolAction::Connected {
+                service_id: service_id.clone(),
+                tool: "resources".to_owned(),
+                read_only: true,
             }),
             // The child's own calls are checked against its agent's rules.
             Self::Subagent(task) => Some(ToolAction::Tool {
@@ -327,6 +340,12 @@ impl CodeToolRequest {
             Self::Connected {
                 service_name, tool, ..
             } => format!("Use {service_name}: {tool}"),
+            Self::ServiceResource {
+                service_name, uri, ..
+            } => match uri {
+                Some(uri) => format!("Read {uri} from {service_name}"),
+                None => format!("List what {service_name} offers to read"),
+            },
             Self::Subagent(task) => format!("{}: {}", agent_label(&task.agent), task.description),
         }
     }

@@ -64,7 +64,9 @@ pub enum SkillAction {
     /// List saved MCP servers and the tools currently available in chat.
     ListMcpServers,
     RaspberryPi,
+    LocalSupabase,
     Settings,
+    AdvancedSignIn,
     RemoteControl,
     /// Opens the bell's list of notifications.
     Notifications,

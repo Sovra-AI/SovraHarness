@@ -6,15 +6,19 @@
 //! runtime owns and aborts on Cancel, Disconnect or a new attempt. Keychain work
 //! runs on blocking workers.
 
+mod approvals;
+
 use std::sync::Arc;
 use std::time::Duration;
+
+use approvals::Approvals;
 
 use async_channel::{Receiver, Sender};
 use sovra_adk::GitHubTools;
 use sovra_core::Event;
 use sovra_core::github::{
-    DevicePoll, GitHubAccount, GitHubCommand, GitHubConnector, GitHubError, GitHubEvent, GitHubKey,
-    GitHubState, poll_interval_secs,
+    APPROVAL_WAIT_SECS, DevicePoll, GitHubAccount, GitHubCommand, GitHubConnector, GitHubError,
+    GitHubEvent, GitHubKey, GitHubState, approval_for, poll_interval_secs,
 };
 use tokio::sync::RwLock;
 
@@ -35,6 +39,7 @@ pub(crate) struct GitHubRuntime {
     messages: Sender<Message>,
     state: Arc<RwLock<GitHubState>>,
     connector: Option<Arc<dyn GitHubConnector>>,
+    approvals: Arc<Approvals>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -46,7 +51,12 @@ impl GitHubRuntime {
     ) -> Self {
         let (messages, inbox) = async_channel::bounded(32);
         let state = Arc::new(RwLock::new(GitHubState::Loading));
+        let approvals = Arc::new(Approvals::new(
+            events.clone(),
+            Duration::from_secs(APPROVAL_WAIT_SECS),
+        ));
         let worker = Worker {
+            approvals: approvals.clone(),
             connector: connector.clone(),
             state: state.clone(),
             events,
@@ -60,6 +70,7 @@ impl GitHubRuntime {
             messages,
             state,
             connector,
+            approvals,
             task,
         }
     }
@@ -78,16 +89,29 @@ impl GitHubRuntime {
         }
         let state = self.state.clone();
         let messages = self.messages.clone();
+        let approvals = self.approvals.clone();
         Some(GitHubTools::from_fn(move |request| {
             let connector = connector.clone();
             let state = state.clone();
             let messages = messages.clone();
+            let approvals = approvals.clone();
             async move {
+                const GONE: &str = "GitHub isn't connected any more, so Sovra can't use it.";
                 // Checked again per call: the person may disconnect mid-reply.
                 if !matches!(&*state.read().await, GitHubState::Connected(_)) {
-                    return Err(
-                        "GitHub isn't connected any more, so Sovra can't use it.".to_owned()
-                    );
+                    return Err(GONE.to_owned());
+                }
+                // A change that matters waits for the person's own click; the model's
+                // word is never enough, whatever an issue or file told it.
+                if let Some(card) = approval_for(approvals.next_id(), &request) {
+                    let outcome = approvals.ask(card).await;
+                    tracing::info!(?outcome, "github change answered");
+                    if let Some(refusal) = outcome.refusal() {
+                        return Err(refusal.to_owned());
+                    }
+                    if !matches!(&*state.read().await, GitHubState::Connected(_)) {
+                        return Err(GONE.to_owned());
+                    }
                 }
                 let changes = request.changes_things();
                 match connector.call(request).await {
@@ -127,6 +151,7 @@ impl Drop for Pending {
 }
 
 struct Worker {
+    approvals: Arc<Approvals>,
     connector: Option<Arc<dyn GitHubConnector>>,
     state: Arc<RwLock<GitHubState>>,
     events: Sender<Event>,
@@ -174,6 +199,7 @@ impl Worker {
                 }
                 Message::SignedIn { .. } => {}
                 Message::SignInExpired => {
+                    self.approvals.call_off_all();
                     let current = self.state.read().await.clone();
                     if let GitHubState::Connected(account) = current {
                         self.publish(GitHubState::NeedsSignIn(account)).await;
@@ -239,7 +265,9 @@ impl Worker {
                     self.publish(pending.before.clone()).await;
                 }
             }
+            GitHubCommand::Answer { id, allow } => self.approvals.answer(id, allow),
             GitHubCommand::Disconnect => {
+                self.approvals.call_off_all();
                 if let Some(pending) = self.pending.take() {
                     pending.task.abort();
                     self.attempt += 1;

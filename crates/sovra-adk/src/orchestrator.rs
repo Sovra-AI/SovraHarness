@@ -12,9 +12,10 @@ use adk_core::{Llm, Tool, ToolExecutionStrategy};
 use adk_tool::{AgentTool, AgentToolSessionSnapshot};
 use std::collections::BTreeSet;
 
+use sovra_core::code::entry::OPEN_CODE_TOOL_NAME;
 use sovra_core::{
-    Capability, SpecialistAgentSpec, available_specialists, default_sovra_srx_agents,
-    required_capabilities,
+    CODING_AGENT_ID, Capability, SpecialistAgentSpec, available_specialists,
+    default_sovra_srx_agents, required_capabilities,
 };
 
 use crate::Error;
@@ -233,11 +234,13 @@ pub(crate) fn build(mut parts: OrchestratorParts) -> Result<Arc<dyn Agent>, Erro
         parent_tools.push(tool);
     }
 
-    let routing_rules: Vec<String> = parts
+    let mut routing_rules: Vec<String> = parts
         .providers
         .iter()
         .filter_map(|provider| provider.routing_rule())
         .collect();
+    let parent_tool_names: Vec<&str> = parent_tools.iter().map(|tool| tool.name()).collect();
+    routing_rules.extend(open_code_rule(&parent_tool_names, &selected).map(str::to_owned));
     let instruction = parent_instruction(
         &parts.instruction,
         &selected,
@@ -402,6 +405,27 @@ fn parent_instruction(
     )
 }
 
+/// New software belongs in Code, beside its files, not written out in chat.
+///
+/// The coding specialist also answers "make me a page", so without this rule the
+/// model sent "I want to start a new coding project…" to it and wrote the project
+/// into the chat. Only when the chat can offer Code and that specialist is listed.
+fn open_code_rule(
+    parent_tools: &[&str],
+    delegates: &[&SpecialistAgentSpec],
+) -> Option<&'static str> {
+    (parent_tools.contains(&OPEN_CODE_TOOL_NAME)
+        && delegates.iter().any(|spec| spec.id == CODING_AGENT_ID))
+    .then_some(OPEN_CODE_ROUTING_RULE)
+}
+
+/// The rule [`open_code_rule`] adds.
+const OPEN_CODE_ROUTING_RULE: &str = "Judge what the user means, not their exact words: \
+     typos, everyday phrasing and the earlier conversation all count. When they want software \
+     made or changed that they will keep (a project, website, app, program, script, or one for a \
+     board), call open_code instead of CodingAgent and do not write the project in chat. Use \
+     CodingAgent only to explain code, answer a coding question, or show a short snippet.";
+
 /// The selected procedure's instruction block lists the specialist it may call.
 fn active_skill_requests(instruction: &str, tool: &str) -> bool {
     let Some(value) = skill_block(instruction) else {
@@ -464,7 +488,10 @@ mod tests {
     use sovra_core::skills::SkillCatalog;
     use sovra_core::{AgentConfig, Event, WEB_SEARCH_AGENT_ID, default_sovra_srx_agents};
 
-    use super::{BTreeSet, Capability, available_specialists, parent_instruction};
+    use super::{
+        BTreeSet, Capability, OPEN_CODE_ROUTING_RULE, available_specialists, open_code_rule,
+        parent_instruction,
+    };
     use crate::capabilities::CapabilityProvider as _;
 
     use super::ORCHESTRATOR_ID;
@@ -602,6 +629,23 @@ mod tests {
         let without = parent_instruction("base", &offline, &[], false);
         assert!(without.contains("Web search is off"));
         assert!(!without.contains("- WebSearchAgent"));
+    }
+
+    /// "I want to start a new coding project…" went to `CodingAgent` and the project
+    /// was written into the chat instead of offered in Code.
+    #[test]
+    fn new_projects_go_to_code_when_the_chat_can_offer_it() {
+        let roster = default_sovra_srx_agents();
+        let selected = available_specialists(&roster, &BTreeSet::new());
+        assert!(selected.iter().any(|spec| spec.id == "CodingAgent"));
+        let rule = open_code_rule(&["render_card", "open_code"], &selected);
+        assert_eq!(rule, Some(OPEN_CODE_ROUTING_RULE));
+        let rules = vec![OPEN_CODE_ROUTING_RULE.to_owned()];
+        let instruction = parent_instruction("base", &selected, &rules, false);
+        assert!(instruction.contains("call open_code instead of CodingAgent"));
+        // No Code to offer, or no coding specialist to steer away from: no rule.
+        assert_eq!(open_code_rule(&["render_card"], &selected), None);
+        assert_eq!(open_code_rule(&["open_code"], &[]), None);
     }
 
     #[test]

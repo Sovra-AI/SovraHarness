@@ -31,6 +31,7 @@ pub(crate) fn run(root: &Path, target: &Path) -> anyhow::Result<()> {
     std::fs::create_dir_all(contents.join("Resources"))?;
     std::fs::copy(target.join("debug/sovra"), &binary)
         .context("copy development executable into its app bundle")?;
+    crate::auth_plugin::stage(root, &contents.join("MacOS"))?;
     let template = std::fs::read_to_string(root.join("packaging/macos/Info.plist.in"))?;
     std::fs::write(contents.join("Info.plist"), development_plist(&template))?;
     // A separate, stable development identity never changes release permissions.

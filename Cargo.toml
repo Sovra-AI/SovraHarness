@@ -4,7 +4,7 @@ members = ["crates/*", "xtask"]
 default-members = ["crates/sovra-app"]
 
 [workspace.package]
-version = "0.14.0"
+version = "0.16.0"
 edition = "2024"
 rust-version = "1.99.1"
 license = "LicenseRef-SustainableUse-1.0"
@@ -148,6 +148,9 @@ memchr = "2.8.3"
 # Safe `killpg` and `openpty` so the terminal tool stops a command's whole process
 # group and captures live libc output on a tty (Unix only). `fs` is F_SETFD/CLOEXEC.
 nix = { version = "0.32.0", default-features = false, features = ["signal", "process", "term", "fs"] }
+# The Code page's terminal: a pseudo-terminal (ConPTY on Windows) and the screen it draws.
+portable-pty = "0.9.0"
+vt100 = "0.18.1"
 keyring = { version = "4.2.0", default-features = false, features = ["v1"] }
 # Online storage listings (S3, WebDAV, Azure answer in XML); already in the tree via other crates.
 roxmltree = "0.21.2"

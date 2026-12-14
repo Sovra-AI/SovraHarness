@@ -84,6 +84,7 @@ pub(crate) fn run(root: &Path) -> anyhow::Result<()> {
 
 #[cfg(not(target_os = "macos"))]
 fn launch_direct(root: &Path) -> anyhow::Result<()> {
+    crate::auth_plugin::stage(root, &target_dir(root)?.join("debug"))?;
     let mut command = Command::new(env!("CARGO"));
     command
         .args(["run", "--package", "sovra-app"])

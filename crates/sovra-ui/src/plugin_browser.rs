@@ -66,6 +66,7 @@ pub(crate) struct PluginBrowser {
     confirm_code: Option<String>,
     /// The official plugin whose **Install** is running, so only its button says so.
     installing: Option<String>,
+    start_after_install: Option<String>,
     /// The page column's width, so cards sit side by side only when that column is wide.
     width_class: design::WidthClass,
     /// Which catalogue group the chips are showing. All shows every group.
@@ -135,6 +136,7 @@ impl PluginBrowser {
             confirm_remove: None,
             confirm_code: None,
             installing: None,
+            start_after_install: None,
             width_class: design::WidthClass::Compact,
             filter: PluginFilter::All,
             board: None,
@@ -182,6 +184,37 @@ impl Shell {
         event: &PluginEvent,
         cx: &mut Context<Self>,
     ) {
+        if let Some(id) = self.plugins.start_after_install.as_ref() {
+            let ready = match event {
+                PluginEvent::Added {
+                    id: added, enabled, ..
+                } => added == id && *enabled,
+                PluginEvent::Loaded(library) => library
+                    .installed
+                    .iter()
+                    .any(|item| &item.entry.id == id && item.enabled),
+                _ => false,
+            };
+            if ready {
+                if let Some(id) = self.plugins.start_after_install.take()
+                    && let Some(plugin) = official_plugin(&id)
+                    && let Some(connection) = plugin
+                        .connection
+                        .filter(|connection| connection.host.is_some())
+                {
+                    let _ =
+                        cx.global::<RuntimeClient>()
+                            .0
+                            .send(Command::Mcp(McpCommand::Connect {
+                                name: connection.name.into(),
+                                address: connection.address.into(),
+                                secret: None,
+                            }));
+                }
+            } else if matches!(event, PluginEvent::Error(_) | PluginEvent::Removed { .. }) {
+                self.plugins.start_after_install = None;
+            }
+        }
         match event {
             PluginEvent::Added {
                 id,
@@ -317,6 +350,50 @@ impl Shell {
             }
         }
         cx.notify();
+    }
+
+    pub(crate) fn start_local_plugin(
+        &mut self,
+        plugin: &'static OfficialPlugin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_tab(sovra_core::NavTab::Plugins, cx);
+        self.plugins.filter = PluginFilter::Official;
+        self.plugins
+            .search
+            .update(cx, |input, cx| input.set_value(plugin.title, window, cx));
+        self.plugins.scroll.set_offset(gpui_kit::Point::default());
+        if self.plugins.state.busy {
+            return;
+        }
+        let Some(connection) = plugin
+            .connection
+            .filter(|connection| connection.host.is_some())
+        else {
+            return;
+        };
+        let id = plugin.id();
+        if self
+            .plugins
+            .state
+            .library
+            .installed
+            .iter()
+            .any(|item| item.entry.id == id && item.enabled)
+        {
+            let _ = cx
+                .global::<RuntimeClient>()
+                .0
+                .send(Command::Mcp(McpCommand::Connect {
+                    name: connection.name.into(),
+                    address: connection.address.into(),
+                    secret: None,
+                }));
+        } else {
+            self.plugins.start_after_install = Some(id.clone());
+            self.plugin_command(PluginCommand::InstallOfficial { id }, cx);
+        }
     }
 
     pub(crate) fn plugin_command(&mut self, command: PluginCommand, cx: &mut Context<Self>) {
@@ -1500,9 +1577,34 @@ fn official_card(
             if !saved_service && host_report.is_none() {
                 return None;
             }
+            if service_phase == Some(McpPhase::Failed) {
+                let words = shell
+                    .models()
+                    .read(cx)
+                    .services
+                    .services
+                    .iter()
+                    .find(|service| service.address == connection.address)
+                    .map(|service| service.message.clone())
+                    .unwrap_or_default();
+                return Some(HostFace::Pending {
+                    words,
+                    action: Some(HostButton::Start(format!("Retry {}", connection.name))),
+                });
+            }
             let Some(report) = host_report.as_ref() else {
                 return Some(HostFace::Checking {
-                    words: format!("Checking whether {} is running.", host.name),
+                    words: shell
+                        .models()
+                        .read(cx)
+                        .services
+                        .services
+                        .iter()
+                        .find(|service| service.address == connection.address)
+                        .map_or_else(
+                            || format!("Checking whether {} is running.", host.name),
+                            |service| service.message.clone(),
+                        ),
                 });
             };
             let decision = local_readiness(&host, report.host, report.service);
@@ -1512,7 +1614,10 @@ fn official_card(
             let action = match decision.step {
                 LocalStep::AskInstall { label } => Some(HostButton::Install(label)),
                 LocalStep::AskStart { label } => Some(HostButton::Start(label)),
-                LocalStep::StartHost | LocalStep::StartService | LocalStep::Ready => None,
+                LocalStep::StartService => {
+                    Some(HostButton::Start(format!("Start {}", connection.name)))
+                }
+                LocalStep::StartHost | LocalStep::Ready => None,
             };
             Some(HostFace::Pending {
                 words: decision.words,
@@ -1530,8 +1635,13 @@ fn official_card(
             ) => ("Finish signing in", IconName::Plug),
             Some(McpPhase::Saved | McpPhase::Failed) | None => ("Connect", IconName::Plug),
         };
-        let label = format!("{label} {}", connection.name);
-        let hint = if connected {
+        let local = connection.host.is_some();
+        let label = if local && !connected && phase != Some(McpPhase::Connecting) {
+            format!("Start {} on this computer", connection.name)
+        } else { format!("{label} {}", connection.name) };
+        let hint = if local && !connected {
+            "Start the local service and connect Sovra in one step. The first download takes a few minutes. Your data stays on this computer."
+        } else if connected {
             "Connected. Sovra works through this connection."
         } else {
             "First, connect it. Press the button, then Add server on the page that opens. A service on this computer connects at once; an online one asks you to sign in in your browser."
@@ -1555,10 +1665,18 @@ fn official_card(
         let button = button
             .accessibility_label(if connected {
                 format!("{}: connected", connection.name)
+            } else if local {
+                label
             } else {
                 format!("{label}: open Connections with its address filled in")
             })
             .on_click(cx.listener(move |shell, _, window, cx| {
+                if local {
+                    let _ = cx.global::<RuntimeClient>().0.send(Command::Mcp(McpCommand::Connect {
+                        name: name.clone(), address: address.clone(), secret: None,
+                    }));
+                    return;
+                }
                 shell.present_connections(
                     Some(sovra_core::CatalogueKind::WebAddress),
                     false,
@@ -1586,6 +1704,10 @@ fn official_card(
                 continue;
             }
             let command = plugin.command(action);
+            let local_start = step == 0
+                && plugin
+                    .connection
+                    .is_some_and(|connection| connection.host.is_some());
             // Until the service is really ready, connecting (or starting its host)
             // is the one primary step. A plugin with no service keeps its first
             // action primary.
@@ -1613,18 +1735,34 @@ fn official_card(
             };
             actions = actions.child(
                 button
-                    .accessibility_label(format!("{}: start it in chat", action.label))
-                    .disabled(busy)
+                    .accessibility_label(if local_start {
+                        "Start Supabase on this computer".into()
+                    } else {
+                        format!("{}: start it in chat", action.label)
+                    })
+                    .disabled(busy || (local_start && service_phase == Some(McpPhase::Connecting)))
                     .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.stage_skill(&command, action.prompt, window, cx);
+                        if local_start {
+                            shell.start_local_plugin(plugin, window, cx);
+                        } else {
+                            shell.stage_skill(&command, action.prompt, window, cx);
+                        }
                     })),
             );
         }
     } else if !boards {
-        let (label, icon) = match (installing, installed.is_some()) {
-            (true, _) => ("Installing…", IconName::LoaderCircle),
-            (false, true) => ("Turn on", IconName::Play),
-            (false, false) => ("Install", IconName::Download),
+        let (label, icon) = if plugin
+            .connection
+            .is_some_and(|connection| connection.host.is_some())
+            && !installing
+        {
+            ("Start on this computer", IconName::Play)
+        } else {
+            match (installing, installed.is_some()) {
+                (true, _) => ("Installing…", IconName::LoaderCircle),
+                (false, true) => ("Turn on", IconName::Play),
+                (false, false) => ("Install", IconName::Download),
+            }
         };
         let install_id = id.clone();
         actions = actions.child(
@@ -1634,7 +1772,14 @@ fn official_card(
             )
             .accessibility_label(format!("{label} {title}"))
             .disabled(busy)
-            .on_click(cx.listener(move |shell, _, _, cx| {
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                if plugin
+                    .connection
+                    .is_some_and(|connection| connection.host.is_some())
+                {
+                    shell.start_local_plugin(plugin, window, cx);
+                    return;
+                }
                 shell.plugin_command(
                     PluginCommand::InstallOfficial {
                         id: install_id.clone(),
@@ -1669,8 +1814,13 @@ fn official_card(
                 HostFace::Pending { words, action } => {
                     steps = steps.child(host_status(index, words, cx));
                     if let Some(action) = action {
-                        steps =
-                            steps.child(row().child(host_action(index, plugin, action, busy, cx)));
+                        steps = steps.child(row().child(host_action(
+                            index,
+                            plugin,
+                            action,
+                            busy || service_phase == Some(McpPhase::Connecting),
+                            cx,
+                        )));
                     }
                 }
             }

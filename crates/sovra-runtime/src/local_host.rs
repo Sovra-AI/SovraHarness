@@ -6,6 +6,8 @@
 //! Desktop launchers often leave Homebrew and the app's own tools off `PATH`,
 //! so Docker is looked up in the same kind of places as Ollama, not only by name.
 
+mod supabase;
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -125,24 +127,32 @@ pub(crate) async fn prepare(
     address: &str,
     intent: sovra_core::plugins::StartIntent,
     home: Option<&Path>,
-) -> (HostProbe, ServiceProbe) {
+    service_root: Option<&Path>,
+) -> Result<(HostProbe, ServiceProbe), String> {
     use sovra_core::plugins::{HostBringUp, bring_up};
     let mut probe = probe_host(host.name, home).await;
     match bring_up(&host, true, probe, intent) {
-        HostBringUp::Leave | HostBringUp::Wait { .. } => return (probe, ServiceProbe::Silent),
+        HostBringUp::Leave | HostBringUp::Wait { .. } => return Ok((probe, ServiceProbe::Silent)),
         HostBringUp::Start => {
             tracing::info!(host = host.name, "starting local host");
             if !start_host(host.name, home).await {
-                return (
+                return Ok((
                     HostProbe::Stopped { can_start: false },
                     ServiceProbe::Silent,
-                );
+                ));
             }
             probe = HostProbe::Running;
         }
         HostBringUp::CheckService => {}
     }
-    (probe, wait_for_service(http, address).await)
+    if probe_service(http, address).await == ServiceProbe::Silent
+        && address == "http://127.0.0.1:54321/mcp"
+    {
+        let root = service_root
+            .ok_or("The local service folder is unavailable. Restart Sovra and retry.")?;
+        supabase::start(&root.join("supabase"), home).await?;
+    }
+    Ok((probe, wait_for_service(http, address).await))
 }
 
 async fn wait_for_service(http: &reqwest::Client, address: &str) -> ServiceProbe {
@@ -182,6 +192,15 @@ async fn command_ok(program: &Path, args: &[&str]) -> bool {
 }
 
 async fn command_ok_with_timeout(program: &Path, args: &[&str], limit: Duration) -> bool {
+    command_ok_in(program, args, None, limit).await
+}
+
+async fn command_ok_in(
+    program: &Path,
+    args: &[&str],
+    directory: Option<&Path>,
+    limit: Duration,
+) -> bool {
     let mut command = Command::new(program);
     command
         .args(args)
@@ -189,6 +208,9 @@ async fn command_ok_with_timeout(program: &Path, args: &[&str], limit: Duration)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
+    if let Some(directory) = directory {
+        command.current_dir(directory);
+    }
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);
     matches!(
