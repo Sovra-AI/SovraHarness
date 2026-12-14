@@ -355,6 +355,18 @@
       }
     },
     {
+      "target": "c0de0000000mode1",
+      "label": "Change the Code model",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 275.0,
+        "y": 168.0,
+        "width": 196.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "75ae167b11f2162a",
       "label": "Find a file by name",
       "role": "TextInput",

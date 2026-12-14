@@ -235,6 +235,10 @@ struct OpenPanels {
     rename: bool,
     /// The list of permission modes above the message box.
     modes: ModeList,
+    /// The Code project's model choices.
+    models: ModeList,
+    /// How many of those names are shown before "Show more models".
+    model_shown: usize,
     /// The strip above the conversation, if one is open.
     strip: Strip,
 }
@@ -1416,6 +1420,7 @@ impl CodeView {
         // Sending is a wish to watch the work: the conversation gets its room back.
         self.panels.strip = Strip::None;
         self.panels.modes = ModeList::Closed;
+        self.panels.models = ModeList::Closed;
         self.recalled.remove(session_id);
         if let Some(draft) = self.drafts.get(session_id) {
             draft
@@ -1966,6 +1971,7 @@ impl CodeView {
             // A fresh session starts with the conversation, not a strip.
             self.panels.strip = Strip::None;
             self.panels.modes = ModeList::Closed;
+            self.panels.models = ModeList::Closed;
         }
         if !self.refresh.selection {
             return;
@@ -2841,11 +2847,17 @@ impl CodeView {
         }
         // Who does the coding comes first; what follows belongs to that helper.
         // Side by side when there is room; under each other when narrow.
+        // The model's names sit above that row. More only shows its top half, and
+        // the rest scrolls inside it: a button under the row is clipped before a
+        // phone can press it.
         let engine = session
             .engine
             .as_deref()
             .and_then(sovra_core::code::engine::engine);
         let abilities = EngineAbilities::of(session.engine.as_deref());
+        if abilities.sovra_models {
+            panel = panel.child(self.code_model_list(session, cx));
+        }
         let mut row = h_flex()
             .w_full()
             .min_w_0()
@@ -2880,10 +2892,7 @@ impl CodeView {
                         // never reported: its name says what it is set to.
                         .accessibility_label(readout::setting_label(
                             readout::SETTING_MODEL,
-                            session
-                                .model
-                                .as_ref()
-                                .map_or(readout::CHAT_MODEL, |key| key.model_id.as_str()),
+                            &code_model_setting_value(session.model.as_ref(), &self.choices),
                         ))
                         .disabled(self.pending.is_some())
                         .size_full(),
@@ -4328,6 +4337,180 @@ fn entry_size(entry: &sovra_core::code::CodeEntry) -> usize {
         | sovra_core::code::CodeEntry::Notice { text, .. } => text.len(),
         sovra_core::code::CodeEntry::Reply { text, thinking } => text.len() + thinking.len(),
         sovra_core::code::CodeEntry::Call(call) => call.output.len() + call.state as usize,
+    }
+}
+
+impl CodeView {
+    /// The Code project's model, named the way a phone reads it, and the other models
+    /// the computer can switch that project to.
+    fn code_model_list(
+        &self,
+        session: &CodeSessionSummary,
+        cx: &mut Context<CodeView>,
+    ) -> impl IntoElement + use<> {
+        let open = self.panels.models == ModeList::Open;
+        let label = if open {
+            readout::CANCEL_MODEL_CHANGE
+        } else {
+            readout::CHANGE_CODE_MODEL
+        };
+        let t = design::tokens(cx);
+        let session_id = session.id.clone();
+        let current = session.model.clone();
+        let pending = self.pending.is_some();
+        let rows = code_model_rows(&self.choices);
+        let opener = design::button("code-model-change", label, cx)
+            .ghost()
+            .flex_shrink_0()
+            .selected(open)
+            .accessibility_label(label)
+            .disabled(pending)
+            .on_click(cx.listener(|view, _, _, cx| {
+                if view.panels.models == ModeList::Open {
+                    view.panels.models = ModeList::Closed;
+                } else {
+                    view.panels.models = ModeList::Open;
+                    view.panels.model_shown = readout::MODEL_PAGE;
+                }
+                cx.notify();
+            }));
+        let list = open.then(|| {
+            let model_rows = &rows[1..];
+            let current_index = current.as_ref().and_then(|key| {
+                model_rows
+                    .iter()
+                    .position(|(choice, _)| choice.as_ref() == Some(key))
+            });
+            let page =
+                readout::model_page(model_rows.len(), self.panels.model_shown, current_index);
+            let mut menu = v_flex()
+                .id("code-session-models")
+                .test_support()
+                .role(Role::RadioGroup)
+                .aria_label(readout::CODE_MODELS)
+                .w_full()
+                .min_w_0()
+                .gap(t.space.hair)
+                .p(t.space.compact)
+                .rounded(t.radius.small)
+                .sovra_surface(Surface::Subtle, cx);
+            if model_rows.is_empty() {
+                menu = menu.child(
+                    div()
+                        .id("code-models-empty")
+                        .test_support()
+                        .role(Role::Note)
+                        .aria_label(readout::NO_OTHER_MODELS)
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(readout::NO_OTHER_MODELS),
+                );
+            }
+            let chat_current = current.is_none();
+            menu = menu.child(code_model_choice_button(
+                "code-session-model-chat",
+                readout::CHAT_MODEL,
+                chat_current,
+                pending,
+                session_id.clone(),
+                None,
+                cx,
+            ));
+            for &index in &page {
+                let (key, name) = model_rows[index].clone();
+                let chosen = key.as_ref() == current.as_ref();
+                menu = menu.child(code_model_choice_button(
+                    format!("code-session-model-{index}"),
+                    name,
+                    chosen,
+                    pending,
+                    session_id.clone(),
+                    key,
+                    cx,
+                ));
+            }
+            if readout::model_page_has_more(model_rows.len(), &page) {
+                menu = menu.child(
+                    design::button("code-models-more", readout::SHOW_MORE_MODELS, cx)
+                        .ghost()
+                        .w_full()
+                        .accessibility_label(readout::SHOW_MORE_MODELS)
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.panels.model_shown =
+                                view.panels.model_shown.max(readout::MODEL_PAGE)
+                                    + readout::MODEL_PAGE;
+                            cx.notify();
+                        })),
+                );
+            }
+            menu
+        });
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.compact)
+            .child(opener)
+            .children(list)
+    }
+}
+
+fn code_model_choice_button(
+    id: impl Into<gpui_kit::ElementId>,
+    name: impl Into<String>,
+    current: bool,
+    pending: bool,
+    session_id: String,
+    model: Option<ModelKey>,
+    cx: &mut Context<CodeView>,
+) -> impl IntoElement {
+    let name = name.into();
+    design::button(id, name.clone(), cx)
+        .ghost()
+        .w_full()
+        .selected(current)
+        .toggled(current)
+        .accessibility_label(name)
+        .disabled(pending)
+        .on_click(cx.listener(move |view, _, _, cx| {
+            view.panels.models = ModeList::Closed;
+            view.send(
+                CodeCommand::SetModel {
+                    session_id: session_id.clone(),
+                    model: model.clone(),
+                },
+                cx,
+            );
+            cx.notify();
+        }))
+}
+
+/// `Use the chat model`, then each catalog model under a name a person can tell apart.
+fn code_model_rows(choices: &[CodeModelChoice]) -> Vec<(Option<ModelKey>, String)> {
+    let pairs: Vec<(&str, &str)> = choices
+        .iter()
+        .map(|choice| (choice.name.as_str(), choice.connection.as_str()))
+        .collect();
+    let names = readout::distinct_choice_names(&pairs);
+    let mut rows = vec![(None, readout::CHAT_MODEL.to_owned())];
+    rows.extend(
+        choices
+            .iter()
+            .zip(names)
+            .map(|(choice, name)| (Some(choice.key.clone()), name)),
+    );
+    rows
+}
+
+/// What `Code session model:` says. A known choice uses its recognizable name.
+fn code_model_setting_value(model: Option<&ModelKey>, choices: &[CodeModelChoice]) -> String {
+    match model {
+        None => readout::CHAT_MODEL.to_owned(),
+        Some(key) => code_model_rows(choices)
+            .into_iter()
+            .find(|(choice, _)| choice.as_ref() == Some(key))
+            .map(|(_, name)| name)
+            .unwrap_or_else(|| key.model_id.clone()),
     }
 }
 
