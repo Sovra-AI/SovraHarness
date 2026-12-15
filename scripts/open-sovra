@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Prepare this checkout and open the Sovra desktop app.
+# `--explain` prints the two steps and exits without building or opening a window.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ "${1:-}" == "--explain" ]]; then
+  printf '%s\n' "cargo xtask setup" "cargo xtask dev"
+  exit 0
+fi
+cargo xtask setup
+exec cargo xtask dev

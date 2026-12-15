@@ -35,8 +35,8 @@ const SALES_PROSE_CAP: usize = 32;
 /// One cell in a visible comparison or feature table.
 const SALES_CELL_CAP: usize = 12;
 
-/// Screenshots, icons, headlines, download buttons and installer names the
-/// sales page keeps. Presence is checked in the README source.
+/// Screenshots, icons, headlines and the source-build command the sales page
+/// keeps. Presence is checked in the README source.
 const SALES_ASSETS: &[&str] = &[
     "docs/assets/readme/app-chat.png",
     "docs/assets/readme/app-groups.png",
@@ -49,12 +49,7 @@ const SALES_ASSETS: &[&str] = &[
     "docs/assets/readme/icon-train.svg",
     "docs/assets/readme/headline-dark.svg",
     "docs/assets/readme/headline-light.svg",
-    "docs/assets/readme/download-macos.svg",
-    "docs/assets/readme/download-windows.svg",
-    "docs/assets/readme/download-linux.svg",
-    "SovraHarness-osx-Setup.pkg",
-    "SovraHarness-win-Setup.exe",
-    "SovraHarness.AppImage",
+    "./scripts/open-sovra",
 ];
 
 /// Folders whose Markdown is read, all the way down, besides the checkout's own
@@ -1056,9 +1051,6 @@ mod tests {
         }
         format!(
             "<img src=\"{README_LOGO}\" alt=\"Sovra logo\">\n\n{images}\n\
-             <a href=\"https://example.com/SovraHarness-osx-Setup.pkg\">mac</a>\n\
-             <a href=\"https://example.com/SovraHarness-win-Setup.exe\">windows</a>\n\
-             <a href=\"https://example.com/SovraHarness.AppImage\">linux</a>\n\n\
              {extra}\n\
              <details>\n<summary>For developers</summary>\n\n\
              cargo xtask setup\n\ncargo xtask dev\n\n{mermaid}</details>\n"
@@ -1101,7 +1093,7 @@ mod tests {
             report.contains("docs/assets/readme/app-chat.png"),
             "{report}"
         );
-        assert!(report.contains("SovraHarness-osx-Setup.pkg"), "{report}");
+        assert!(report.contains("./scripts/open-sovra"), "{report}");
         assert!(report.contains(README_LOGO), "{report}");
         eprintln!("{report}");
     }
@@ -1179,14 +1171,12 @@ mod tests {
         fs::write(root.join("README.md"), &readme).unwrap();
         let error = check(&root).expect_err("a missing screenshot must fail");
         assert!(error.to_string().contains("app-groups.png"), "{error:#}");
-        let readme = passing_sales_readme("", minimal_mermaid()).replace(
-            "SovraHarness-osx-Setup.pkg",
-            "SovraHarness-osx-Setup.missing",
-        );
+        let readme = passing_sales_readme("", minimal_mermaid())
+            .replace("./scripts/open-sovra", "./scripts/missing-command");
         fs::write(root.join("README.md"), readme).unwrap();
-        let error = check(&root).expect_err("a missing installer must fail");
+        let error = check(&root).expect_err("a missing source command must fail");
         assert!(
-            error.to_string().contains("SovraHarness-osx-Setup.pkg"),
+            error.to_string().contains("./scripts/open-sovra"),
             "{error:#}"
         );
     }
@@ -1270,5 +1260,110 @@ mod tests {
             "{}",
             shape.report()
         );
+    }
+
+    fn workspace_package_version(manifest: &str) -> String {
+        let mut in_package = false;
+        for line in manifest.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') {
+                in_package = trimmed == "[workspace.package]";
+                continue;
+            }
+            if in_package && let Some(value) = trimmed.strip_prefix("version") {
+                let value = value
+                    .trim()
+                    .trim_start_matches('=')
+                    .trim()
+                    .trim_matches('"');
+                assert!(!value.is_empty(), "workspace package version is empty");
+                return value.to_string();
+            }
+        }
+        panic!("Cargo.toml has no [workspace.package] version");
+    }
+
+    #[test]
+    fn readme_shows_the_workspace_version_and_the_clone_command() {
+        let root = workspace_root();
+        let readme = fs::read_to_string(root.join("README.md")).expect("README");
+        let manifest = fs::read_to_string(root.join("Cargo.toml")).expect("Cargo.toml");
+        let version = workspace_package_version(&manifest);
+        let command = "./scripts/open-sovra";
+        let shown = format!("Version {version}");
+        assert!(
+            readme.contains(&shown),
+            "README must show the workspace version {version}"
+        );
+        assert!(!readme.contains("img.shields.io/github/v/release"));
+        assert!(!readme.contains("releases/latest/download"));
+        assert!(readme.contains("git clone https://github.com/Sovra-AI/SovraHarness.git"));
+        assert!(readme.contains(command));
+        let getting_started =
+            fs::read_to_string(root.join("docs/getting-started.md")).expect("getting started");
+        assert!(!getting_started.contains("releases/latest/download"));
+        assert!(!getting_started.contains("SovraHarness-osx-Setup.pkg"));
+        assert!(!getting_started.contains("SovraHarness-win-Setup.exe"));
+        assert!(!getting_started.contains("SovraHarness.AppImage"));
+        assert!(getting_started.contains("git clone https://github.com/Sovra-AI/SovraHarness.git"));
+        assert!(getting_started.contains(command));
+        let windows = "scripts\\open-sovra.cmd";
+        assert!(readme.contains(windows), "README names the Windows command");
+        assert!(
+            getting_started.contains(windows),
+            "getting started names the Windows command"
+        );
+        let windows_script =
+            fs::read_to_string(root.join("scripts/open-sovra.cmd")).expect("open-sovra.cmd");
+        let windows_setup = windows_script
+            .find("cargo xtask setup")
+            .expect("Windows command calls checkout setup");
+        let windows_launch = windows_script
+            .find("cargo xtask dev")
+            .expect("Windows command calls the desktop launch");
+        assert!(
+            windows_setup < windows_launch,
+            "Windows setup must run before the desktop launch"
+        );
+        println!("package version {version}");
+        println!("command {command}");
+        println!("windows command {windows}");
+        println!("pass");
+    }
+
+    #[test]
+    fn open_sovra_explains_setup_then_the_desktop_launch() {
+        let root = workspace_root();
+        let script = fs::read_to_string(root.join("scripts/open-sovra")).expect("open-sovra");
+        let setup_at = script
+            .find("cargo xtask setup")
+            .expect("script calls checkout setup");
+        let launch_at = script
+            .find("cargo xtask dev")
+            .expect("script calls the desktop launch");
+        assert!(
+            setup_at < launch_at,
+            "setup must run before the desktop launch"
+        );
+        for run in 1..=2 {
+            let output = std::process::Command::new(root.join("scripts/open-sovra"))
+                .arg("--explain")
+                .current_dir(&root)
+                .output()
+                .expect("explain mode runs");
+            assert!(
+                output.status.success(),
+                "explain run {run} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let text = String::from_utf8(output.stdout).expect("explain output is utf-8");
+            assert!(
+                text.contains("cargo xtask setup") && text.contains("cargo xtask dev"),
+                "explain run {run} did not print the launch: {text}"
+            );
+            println!("explain run {run}");
+            println!("{text}");
+        }
+        println!("pass");
     }
 }

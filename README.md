@@ -13,23 +13,21 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest"><img src="https://img.shields.io/github/v/release/Sovra-AI/SovraHarness?label=Version&amp;style=for-the-badge&amp;labelColor=1b1c22&amp;color=7c3aed" alt="Latest version of Sovra" height="112"></a>
+  <b>Version 0.18.7</b>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest/download/SovraHarness-osx-Setup.pkg"><img src="docs/assets/readme/download-macos.svg" alt="Download Sovra for macOS" height="60"></a>
-  &nbsp;
-  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest/download/SovraHarness-win-Setup.exe"><img src="docs/assets/readme/download-windows.svg" alt="Download Sovra for Windows" height="60"></a>
-  &nbsp;
-  <a href="docs/getting-started.md#linux-ubuntu-2404-setup"><img src="docs/assets/readme/download-linux.svg" alt="Linux is not published" height="60"></a>
+  There is no installer download. Clone this repository, then run one command. It prepares the checkout and opens Sovra. You will be running version 0.18.7.
 </p>
 
-<p align="center">
-  <sub>Downloads follow latest release. Free · Mac with an Apple chip · Windows 64-bit · Linux setup (not a normal Windows or Mac download) · <a href="https://github.com/Sovra-AI/SovraHarness/releases">all versions</a> · <a href="CHANGELOG.md">what changed</a></sub>
-</p>
+```sh
+git clone https://github.com/Sovra-AI/SovraHarness.git
+cd SovraHarness
+./scripts/open-sovra
+```
 
 <p align="center">
-  <sub>Windows setup adds the Visual C++ runtime if needed. Workspaces need X11.</sub>
+  <sub>Free. On Windows, use Git Bash or <code>scripts\open-sovra.cmd</code>. <a href="CHANGELOG.md">what changed</a></sub>
 </p>
 
 <p align="center">
@@ -170,7 +168,7 @@ Train a small model from scratch, or download a chat model to teach locally. Pic
 
 ## Start in three steps
 
-1. Download above and open Sovra.
+1. Clone the repository and run `./scripts/open-sovra`.
 2. Type your name. No email and no password.
 3. Choose a free AI on this computer, or one you already use.
 
@@ -194,19 +192,20 @@ Say hello, or press **Start training**.
 <br>
 
 Sovra is a native desktop app written in Rust, with GPUI for the interface. It
-needs no Node.js or Python. This repository is named SovraHarness. The Linux
-installer `SovraHarness.AppImage` is not published until it can be signed.
+needs no Node.js or Python. This repository is named SovraHarness.
 
 **Build from source.** Install Git and Rust through rustup (the toolchain is
 pinned in [rust-toolchain.toml](rust-toolchain.toml)), plus your platform's
 build tools: Xcode command-line tools on macOS, the Visual Studio C++ build
-tools on Windows, or `./scripts/install-linux-deps.sh` on Linux.
+tools on Windows, or `./scripts/install-linux-deps.sh` on Linux. Then clone
+the repository and run `./scripts/open-sovra`. On Windows Command Prompt or
+PowerShell, run `scripts\open-sovra.cmd` instead. Either command runs
+`cargo xtask setup` and then `cargo xtask dev`:
 
 ```sh
 git clone https://github.com/Sovra-AI/SovraHarness.git
 cd SovraHarness
-cargo xtask setup
-cargo xtask dev
+./scripts/open-sovra
 ```
 
 | Command | Purpose |

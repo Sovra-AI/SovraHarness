@@ -7,70 +7,34 @@ model runs on its configured computer.
 
 ## Install Sovra
 
-The [project page](../README.md) has a download button for each system. They
-fetch the newest installer from
-[GitHub Releases](https://github.com/Sovra-AI/SovraHarness/releases):
+There is no installer download. Clone this repository, then run one command.
+It prepares the checkout and opens Sovra. The version on the
+[project page](../README.md) is the version that build runs.
 
-| Your computer | File |
-| --- | --- |
-| Mac with an Apple chip | `SovraHarness-osx-Setup.pkg` |
-| Windows, 64-bit | `SovraHarness-win-Setup.exe` |
-| Linux, 64-bit | Not in the signed download. `SovraHarness.AppImage` is not published until it can be signed. |
+```sh
+git clone https://github.com/Sovra-AI/SovraHarness.git
+cd SovraHarness
+./scripts/open-sovra
+```
 
-On Windows, setup checks for Microsoft Edge WebView2, which displays plugin
-workspaces, and the Visual C++ runtime. It can install either when needed. Keep
-Internet access available during setup. The Linux installer is not on the
-release; the notes below are for a file you already have.
+On macOS, Linux, and Windows Git Bash, that is the only command. On Windows
+Command Prompt or PowerShell, run `scripts\open-sovra.cmd` instead of the last
+line. It runs the same checkout setup and then opens Sovra.
 
-macOS and Windows installers on the release are signed. The Linux installer is
-not published, because this project has no Linux signing secret. Sovra does not check for updates by itself: come back to the
-releases page for a newer version (see the [roadmap](roadmap.md)).
-
-### Linux: Ubuntu 24.04 setup
-
-A future signed Linux download is for 64-bit Intel/AMD computers. It needs some
-system libraries installed separately, including WebKitGTK 4.1 for plugin
-workspaces. Without them, the AppImage may fail before any window appears.
-
-1. Use an **X11** desktop session. Save any open work and sign out. On Ubuntu's
-   sign-in screen, select your name, choose **Ubuntu on Xorg** from the session
-   menu, then sign in. Plugin workspaces do not currently open under Wayland.
-2. Open **Terminal** and run these commands. Ubuntu may ask for your computer's
-   password; this installs the libraries Sovra needs:
-
-   ```sh
-   sudo apt update
-   sudo apt install ca-certificates fonts-dejavu-core libasound2t64 \
-     libfontconfig1 libfuse2t64 libvulkan1 libwayland-client0 \
-     libwebkit2gtk-4.1-0 libx11-xcb1 libxkbcommon-x11-0 libzstd1 \
-     mesa-vulkan-drivers
-   ```
-
-3. When a signed `SovraHarness.AppImage` is published, download it from
-   [GitHub Releases](https://github.com/Sovra-AI/SovraHarness/releases). If it is
-   in your **Downloads** folder, make it executable and open it:
-
-   ```sh
-   chmod +x "$HOME/Downloads/SovraHarness.AppImage"
-   "$HOME/Downloads/SovraHarness.AppImage"
-   ```
+Install Git and Rust first (the toolchain is pinned in
+[rust-toolchain.toml](../rust-toolchain.toml)). On macOS, install the Xcode
+command-line tools. On Windows, install the Visual Studio C++ build tools. On
+Linux, run `./scripts/install-linux-deps.sh` once if the build asks for a
+missing library, then run `./scripts/open-sovra` again. Plugin workspaces need
+an X11 session.
 
 Sovra should show its sign-in screen, where **Continue as guest** lets you try
 it without an account. To try a workspace without connecting an AI, open
 **Skills → Add extra tools, charts and planning boards → Try the example**.
 
-If startup reports a missing `.so` library, finish step 2 and launch again.
-For a FUSE error, check that `libfuse2t64` installed successfully; that is the
-Ubuntu 24.04 package named in the [AppImage FUSE guide](https://docs.appimage.org/user-guide/troubleshooting/fuse.html).
-Other distributions use different package names. See the
-[packaging limitations](releasing.md#release-limitations) before choosing a
-different Linux setup.
-
 ## Launch and sign in
 
-For a source checkout, follow [Native development](development.md) to install
-the build prerequisites and run `cargo xtask dev`. Installed builds can be
-launched normally. The interface starts in English. On the sign-in screen,
+After `./scripts/open-sovra`, the interface starts in English. On the sign-in screen,
 **English** and **العربية** switch the language; Arabic uses a right-to-left
 layout. Other languages, and **Text size** from 75–200%, are in **Settings**.
 **View → Zoom In**, **Zoom Out** and **Actual Size** change that same text size.

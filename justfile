@@ -7,6 +7,10 @@ default: dev
 setup:
     cargo xtask setup
 
+# Prepare this checkout and open Sovra. `just start --explain` prints the steps.
+start *args:
+    ./scripts/open-sovra {{args}}
+
 # One-shot debug build + launch with SOVRA_DEV=1
 dev:
     cargo xtask dev

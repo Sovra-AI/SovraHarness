@@ -119,7 +119,7 @@ work to make room. Do not start that cleanup during an unrelated task.
 | Manual debug launch     | `cargo xtask dev` (one-shot build + launch with `SOVRA_DEV=1`; re-run yourself to reload) |
 | One-off app launch      | `cargo xtask run` (debug build without `SOVRA_DEV`) |
 | Clear build cache       | `just clear-cache` (or `cargo xtask clean-cache reclaim`; only when no `dev` session is running; see `docs/development.md`) |
-| All tests               | The harness built-in MCP server: Development mode, `sovra --development-mcp` ([Development MCP](docs/development-mcp.md)) |
+| All tests               | Local only. `cargo xtask ci`, then the open app's Development MCP server: `sovra --development-mcp` ([Development MCP](docs/development-mcp.md)) |
 | Auto-fix fmt + clippy   | `cargo xtask fix`           |
 | Layering check only     | `cargo xtask check-deps`    |
 | Styling check only      | `cargo xtask check-styles`  |
@@ -132,16 +132,24 @@ work to make room. Do not start that cleanup during an unrelated task.
 | Prepare a release       | `cargo xtask release` (version, lockfile, changelog; then commit and push) |
 | Built-in search model   | `cargo xtask fetch-embedder` (pinned + SHA-256 checked; `dev`, `run`, `ci` and `dist` do it first, once per checkout) |
 
-**Definition of done:** all tests run locally through the harness built-in MCP server.
-Start Development mode with `cargo xtask dev`, then attach `sovra --development-mcp` as
-described in [Development MCP](docs/development-mcp.md). GitHub is not a fallback test path.
-Never report a task complete without running those tests; if they fail, say so and show the output.
+**Definition of done:** all tests run locally through the harness built-in MCP
+server. GitHub is not a fallback test path. GitHub Actions is not a test, and
+it is not how a person gets Sovra.
 
-**GitHub Actions stays on free runners.** Ordinary checks use `ubuntu-24.04` and
-`windows-latest`. Do not put them on `macos-14`, `macos-15`, or `macos-latest`:
-GitHub bills those labels as Actions macOS 3-core, including on this public
-repository. `macos-15` remains in the release workflow, which builds the Apple
-Silicon installer, and in the update rehearsal, which clicks the real Mac update.
+1. `cargo xtask ci` is the local pipeline. It runs format, Clippy, the layering
+   check, styles, docs, the release check, and the crate tests. It must exit 0.
+2. `cargo xtask dev` builds this checkout and opens the desktop app with
+   Development mode on.
+3. Attach `sovra --development-mcp` to that same window, as
+   [Development MCP](docs/development-mcp.md) describes. Inspect, use the real
+   controls, then inspect again. That server is the `sovra` binary speaking
+   MCP through the Rust SDK `rmcp`. A green `cargo xtask ci` does not replace it.
+
+A person gets the app by cloning this repository and running `./scripts/open-sovra`.
+On Windows Command Prompt or PowerShell they run `scripts\open-sovra.cmd`. Do not
+tell them to download a GitHub Release installer. Never report a task complete
+without the local pipeline and the open-window check; if either fails, say so
+and show the output.
 
 ## Commits, Gitmoji & Changelog rule (mandatory for all agents & contributors)
 
@@ -150,7 +158,13 @@ Silicon installer, and in the update rehearsal, which clicks the real Mac update
 - **Docs stay true to the code:** The same change updates every guide that describes the behavior, and deletes sentences that describe what the code no longer does. Follow [keep-docs-current](.agents/skills/keep-docs-current/SKILL.md). A changelog line alone is not enough.
 - **Open pull requests with `cargo xtask pr`:** it refuses a branch without a changelog entry (`--skip-changelog` for a docs-only change with nothing to record), pushes, and opens the pull request. `--draft` for work in progress. A pull request is ready only after all tests have run locally through the harness built-in MCP server. GitHub is not a fallback test path.
 - **Number every pull request:** The title starts with its GitHub number, for example `#96 🔒 fix(security): …`, as soon as the pull request exists. `gh pr create` prints the number; set the title with `gh pr edit` before you report the link. A local branch or worktree is not a pull request. It does not appear on GitHub until it is pushed and a numbered pull request is opened.
-- **Downloadable executables on a push to `main`:** A push to `main` that updates the downloadable executables carries the semantic version in the root `Cargo.toml` above the version already published on the GitHub Release and Velopack feed. The same change moves the matching changelog notes under that version heading, so the changelog and the package version stay together. It builds the three release executables at that version: macOS `sovra` on `macos-15`, Windows `sovra.exe` on `windows-latest`, and Linux `sovra` on `ubuntu-24.04`, with `cargo build --release --locked --package sovra-app`. The package version is never the branch name `main`. The download site stays that GitHub Release and Velopack feed. Signing still skips when its secrets are absent. Installed apps find the new version on that feed by themselves ([Notifications and updates](docs/notifications.md)). A version already on the feed is not published again. Every new merge should at least be a patch, so a merge does not leave the version unchanged.
+- **People build the clone.** Do not offer a GitHub Release installer, and do not
+  treat a push to `main` as the way someone downloads Sovra. The version they
+  run is the workspace package version of the clone. After `cargo xtask release`
+  records that version, write the same number on the README as ordinary text
+  (`Version X.Y.Z`). That line is updated by hand so it stays the version a
+  source build of that clone runs. Every new merge should at least be a patch,
+  so a merge does not leave the version unchanged.
 - **The version is recorded by `cargo xtask release`.** When and how:
   [Versioning and releases](#versioning-and-releases-all-agents).
 
@@ -180,9 +194,10 @@ entry points only point here.
 
 ## Versioning and releases (all agents)
 
-Policy, reasons and sources: [`docs/releasing.md`](docs/releasing.md). Changes on `main`
-reach nobody until a release is cut, and nothing breaks when nobody cuts one: 0.9.0 stayed
-the only download for fifteen days while 173 commits waited. Every agent owns preventing that.
+Policy and the version command: [`docs/releasing.md`](docs/releasing.md). A person
+runs the version in the clone they build with `./scripts/open-sovra`. The README
+states that same version in ordinary text. Every agent keeps those two numbers
+together.
 
 - **Version levels:**
   - MAJOR (2): Incompatible or breaking changes.
@@ -210,13 +225,17 @@ the only download for fifteen days while 173 commits waited. Every agent owns pr
   server:
   1. `cargo xtask release` (`--dry-run` to look first). Choose the level from the rules
      above: patch, minor, or major.
-  2. `git add Cargo.toml Cargo.lock CHANGELOG.md changelog.d`
-  3. `git commit -m "🔖 release: SovraHarness X.Y.Z"`
-  4. `git push origin HEAD:main` (a fast-forward; never force)
+  2. Set the README line to `Version X.Y.Z`, using the number that command wrote
+     in `Cargo.toml`.
+  3. `git add Cargo.toml Cargo.lock CHANGELOG.md changelog.d README.md`
+  4. `git commit -m "🔖 release: SovraHarness X.Y.Z"`
+  5. Push the topic branch the user asked to publish. Push to `main` only when
+     the user asked to land there. Never force-push.
 
-  Step 4 publishes installers for three platforms. Never edit the version by
-  hand, and never mix a release with other changes. Nobody hand-edits the version or republishes a version.
-  A pull request must not lower the workspace version below `origin/main`.
+  `cargo xtask release` records the number in `Cargo.toml`. Do not type a
+  different number by hand. The README line is the written copy of that number,
+  not a badge and not a request to GitHub. Do not mix the release with feature
+  changes. A pull request must not lower the workspace version below `origin/main`.
 - **A version is published once.** Never republish or reuse a version, move or delete a `v*`
   tag, or change a published release's files. A changelog heading is not publication. Do not assume GitHub immutability is configured. A bad release is
   fixed by the next patch release.
@@ -266,8 +285,9 @@ the only download for fifteen days while 173 commits waited. Every agent owns pr
   Never expose secrets, arbitrary code/shell execution, raw domain-command access,
   or unbounded data dumps. Keep the core validation/runtime IO/UI-render boundary,
   local-only authentication, revocation, request limits and owned task cleanup.
-- All tests run locally through this harness built-in MCP server. GitHub is not a
-  fallback test path. If a test cannot be run, report the exact unavailable operation
+- All tests run locally through the harness built-in MCP server: `cargo xtask ci`,
+  then the open window through `sovra --development-mcp`. GitHub is not a fallback
+  test path. If a test cannot be run, report the exact unavailable operation
   and the coverage gap; do not claim it passed.
 - Development control authentication remains separate from credential storage;
   the `cargo xtask dev` startup default does not weaken release keychain storage
