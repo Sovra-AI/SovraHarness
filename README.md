@@ -12,9 +12,16 @@
   <b>Your workspace lives on your computer. No account required.</b>
 </p>
 
-<p align="center">Source version: <strong>0.19.0</strong> <!-- sovra-source-version --></p>
+<table align="center" role="presentation">
+  <tr>
+    <td align="center" bgcolor="#1b1c22">
+      <sub><strong>🟣 GITHUB MAIN · CURRENT VERSION</strong></sub><br>
+      <strong>0.19.0</strong> <!-- sovra-source-version --><br>
+      <sub>Source users can build · no installer downloads</sub>
+    </td>
+  </tr>
+</table>
 <p align="center"><a href="#build-from-source">Build Sovra from source</a> · <a href="CHANGELOG.md">What changed</a></p>
-
 <p align="center">
   <img src="docs/assets/readme/app-chat.png" alt="Sovra's chat page answering a question about a weekend in Lisbon, with Chat, Code, Skills, Plugins, Groups and Training in the menu on the left" width="100%">
 </p>
