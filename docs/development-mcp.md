@@ -93,6 +93,8 @@ A changed executable location requires updating the client command.
 
 The app has one shared window. Multiple clients can attach, but coordinate one
 assistant driving it at a time; do not run input tools in parallel.
+When **Voice controls** opens above the chat composer, inspect it as an
+expanded popup. Scroll its own pane if a control is clipped.
 
 1. Inspect and capture a screenshot to establish the starting screen.
 2. Choose the full `target` returned by inspection. Scroll the relevant container

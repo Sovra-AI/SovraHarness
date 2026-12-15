@@ -150,6 +150,7 @@ impl Shell {
             return;
         }
         self.select_tab(sovra_core::NavTab::Chat, cx);
+        self.skill_menu.notice = None;
         if text.is_some_and(str::is_empty) {
             self.skill_menu.notice = Some("Paste the words to read after /say.".into());
             self.refresh(cx);
@@ -309,18 +310,26 @@ pub(crate) fn microphone(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         .content(move |_, _, cx| {
             view.update(cx, |shell, cx| {
                 let t = design::tokens(cx);
-                v_flex()
-                    .id("voice-panel-scroll")
+                gpui_kit::div()
+                    .id("voice-panel-popup")
                     .test_support()
-                    .w(t.layout.composer_menu_width)
-                    .max_h(if shell.short_window {
-                        t.layout.composer_menu_compact_max_height
-                    } else {
-                        t.layout.composer_menu_max_height
-                    })
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(panel(shell, false, cx))
+                    .aria_label("Voice controls")
+                    // This surface paints outside the composer, while its inner pane scrolls.
+                    .aria_expanded(true)
+                    .child(
+                        v_flex()
+                            .id("voice-panel-scroll")
+                            .test_support()
+                            .w(t.layout.composer_menu_width)
+                            .max_h(if shell.short_window {
+                                t.layout.composer_menu_compact_max_height
+                            } else {
+                                t.layout.composer_menu_max_height
+                            })
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(panel(shell, false, cx)),
+                    )
                     .into_any_element()
             })
             .unwrap_or_else(|_| gpui_kit::div().into_any_element())

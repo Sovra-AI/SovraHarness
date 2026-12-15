@@ -1170,6 +1170,7 @@ fn say_shortcut_uses_voice_and_shows_settings_without_a_model(cx: &mut TestAppCo
             shell.submit_composer(window, cx);
         });
         window.render_frame(cx);
+        assert_eq!(window.find("voice-panel-popup").expanded(), Some(true));
         window.click("reading-voice-adam", cx);
         window.render_frame(cx);
         window.click(("say-speed", 125_usize), cx);
