@@ -1,6 +1,6 @@
 //! Explicit reclaim of Cargo build caches when no `cargo xtask dev` session is live.
 //!
-//! Leaves a running `cargo xtask dev` alone: deletion is gated on `target/dev/watch.lock`.
+//! Leaves a running `cargo xtask dev` alone: deletion requires the locks for both development slots.
 //! Prefer this over hand-written `rm -rf target` so agents and humans share one
 //! safety gate and a measured budget (`SOVRA_TARGET_BUDGET_GIB`, default 30 GiB).
 

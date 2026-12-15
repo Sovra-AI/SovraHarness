@@ -31,6 +31,10 @@ injected in release builds. Renderer screenshots can omit the child browser;
 verify its controls and saved results through inspection and use a window capture
 when checking the embedded page's appearance.
 
+With two development windows open, copy the connection command from the window you
+want to control. The second window uses `--development-mcp --second` and maintains
+its own authenticated endpoint.
+
 ## Connect a coding assistant
 
 Replace `/absolute/path/to/sovra` with the executable shown in Settings. Use an
@@ -91,7 +95,7 @@ A changed executable location requires updating the client command.
 | `sovra_key` | A GPUI keystroke, e.g. `tab`, `enter`, `escape`, `cmd-a` on macOS or `ctrl-a` where supported. |
 | `sovra_scroll` | Native wheel input over an observed container; negative lines scroll down. |
 
-The app has one shared window. Multiple clients can attach, but coordinate one
+Each development endpoint controls its own window. Multiple clients can attach, but coordinate one
 assistant driving it at a time; do not run input tools in parallel.
 
 1. Inspect and capture a screenshot to establish the starting screen.

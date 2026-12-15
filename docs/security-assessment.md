@@ -451,3 +451,10 @@ through its confined media reader, and stores decoded and re-encoded pixels.
 Static previews use visible project files recorded by Code’s successful writes.
 The phone can display these offline from the development server. Each update
 requires the result ID, session and current version to fetch its contents.
+
+### Concurrent development windows
+
+The second development window uses a separate app-data root for credentials, phone
+identities and its authenticated MCP endpoint. An OS lock prevents two windows
+from writing the second profile concurrently. Its debug bridge selects the profile
+with `--development-mcp --second`.

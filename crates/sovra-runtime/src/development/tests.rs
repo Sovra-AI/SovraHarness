@@ -24,6 +24,7 @@ impl Fixture {
             AgentConfig::default(),
             crate::RuntimeServices {
                 development: Some(DevelopmentConfig {
+                    second_instance: false,
                     startup_enabled,
                     directory: self.0.clone(),
                     executable: PathBuf::from("/fixture/sovra"),

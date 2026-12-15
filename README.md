@@ -198,7 +198,7 @@ cargo xtask dev
 
 | Command | Purpose |
 | --- | --- |
-| `cargo xtask dev` | Build and launch once in development mode |
+| `cargo xtask dev` | Build and launch once in development mode. Add `--second` for a second window with its own data and phone pairings. |
 | `cargo xtask run` | Debug launch without development mode |
 | `sovra --development-mcp` | All tests run locally through the harness built-in MCP server ([guide](docs/development-mcp.md)) |
 | `cargo xtask fix` | Apply formatting and Clippy fixes |

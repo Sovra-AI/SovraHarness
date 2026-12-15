@@ -1,0 +1,1 @@
+- **Two development windows.** Run two development windows side by side with separate app data, phone pairings and local control sessions using `cargo xtask dev --second`.

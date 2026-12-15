@@ -43,7 +43,29 @@ fn main() -> anyhow::Result<ExitCode> {
 
     let dirs = directories::ProjectDirs::from("com", "Sovra", "SovraHarness")
         .context("could not resolve the user's home directory")?;
-    let data_dir = data_directory(&dirs);
+    let bridge = std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--development-mcp");
+    let second = if bridge {
+        let mut options = std::env::args_os().skip(2);
+        match (options.next(), options.next()) {
+            (None, None) => false,
+            (Some(flag), None) if cfg!(debug_assertions) && flag == "--second" => true,
+            _ => anyhow::bail!("invalid development bridge arguments for this build"),
+        }
+    } else {
+        cfg!(debug_assertions)
+            && std::env::var_os("SOVRA_SECOND_DEVELOPMENT").is_some_and(|value| value == "1")
+            && std::env::var_os("SOVRA_DEV").is_some_and(|value| value == "1")
+    };
+    let data_dir = if second {
+        directories::ProjectDirs::from("com", "Sovra", "SovraHarnessSecondDevelopment")
+            .context("could not resolve the second development profile")?
+            .data_local_dir()
+            .to_owned()
+    } else {
+        data_directory(&dirs)
+    };
     let development_directory = data_dir.as_path().join("development-control");
     if std::env::args_os()
         .nth(1)
@@ -61,10 +83,7 @@ fn main() -> anyhow::Result<ExitCode> {
         .context("remote reference client failed")
         .map(|()| ExitCode::SUCCESS);
     }
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--development-mcp")
-    {
+    if bridge {
         return sovra_runtime::run_development_mcp(development_directory)
             .context("development MCP server failed")
             .map(|()| ExitCode::SUCCESS);
@@ -96,7 +115,23 @@ fn main() -> anyhow::Result<ExitCode> {
         .context("Raspberry Pi plugin failed")
         .map(|()| ExitCode::SUCCESS);
     }
+    // Several worktrees can share one OS profile. Only its owning GUI may write here.
+    let _second_profile_lock = if second {
+        std::fs::create_dir_all(&data_dir)?;
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(data_dir.join("session.lock"))?;
+        lock.try_lock()
+            .context("the second development profile is already in use")?;
+        Some(lock)
+    } else {
+        None
+    };
     let development = sovra_runtime::DevelopmentConfig {
+        second_instance: second,
         // Watched development is observable by default; installed/release binaries
         // always start with control off, regardless of a retained dev preference.
         startup_enabled: Some(

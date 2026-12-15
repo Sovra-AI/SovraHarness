@@ -37,6 +37,8 @@ pub(super) const MAX_RESPONSE: usize = 8 * 1024 * 1024;
 pub struct DevelopmentConfig {
     /// Composition-root startup policy; None preserves the saved preference.
     pub startup_enabled: Option<bool>,
+    /// Select the isolated second development profile when attaching a bridge.
+    pub second_instance: bool,
     pub directory: PathBuf,
     pub executable: PathBuf,
 }
@@ -86,7 +88,15 @@ async fn run(
     commands: Receiver<DevelopmentCommand>,
 ) {
     let mut state = DevelopmentState {
-        connection_command: format!("\"{}\" --development-mcp", config.executable.display()),
+        connection_command: format!(
+            "\"{}\" --development-mcp{}",
+            config.executable.display(),
+            if config.second_instance {
+                " --second"
+            } else {
+                ""
+            }
+        ),
         ..DevelopmentState::default()
     };
     let loaded = match config.startup_enabled {

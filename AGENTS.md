@@ -85,7 +85,7 @@ A different branch in the primary checkout is not sufficient isolation.
    stash, reset, clean, force-switch or remove them to make room for your task.
    Do not copy credentials or ignored local configuration into a worktree.
    Run builds and checks from the worktree; worktrees do not isolate app data,
-   ports or shared build caches. Follow the single-session dev rules below.
+   ports or shared build caches. Use the separate development slots described below.
 7. At handoff, report the worktree path, branch (or detached HEAD), changes and
    checks. Keep it available for review; do not silently merge into `main` or
    remove the worktree. Changes to these rules reach other checkouts only when
@@ -236,9 +236,8 @@ are the source users build. Every agent owns keeping the source version and chan
   app. Do not invent a competing live-reload workflow.
 - Prefer `cargo xtask dev` over launching `target/.../sovra` directly when you
   need the development credential store and Development-mode startup policy.
-- An OS-held lock at `target/dev/watch.lock` rejects a second concurrent
-  `cargo xtask dev`. Stop the running session before starting another, and
-  before `just clear-cache` / `cargo xtask clean-cache reclaim`.
+- Use `cargo xtask dev --second` for a concurrent window with isolated data and MCP.
+  Each slot has its own OS lock. Stop both sessions before `just clear-cache` / `cargo xtask clean-cache reclaim`.
 - Inspect logs from the terminal where `dev` was started (or tmux scrollback if
   that is where it was launched). Build errors stay visible there until the next
   manual `dev` run.
@@ -254,8 +253,7 @@ are the source users build. Every agent owns keeping the source version and chan
   Never ship automatic development access. Settings can revoke it during a run;
   the next `cargo xtask dev` starts it on again. The explicit top-bar indicator
   must remain visible while enabled. Attach the copied command as a stdio MCP
-  server to Codex, Claude Code, or another MCP client. Do not start another GUI
-  or a file watcher. The MCP bridge must not enable its own access.
+  server to Codex, Claude Code, or another MCP client. Attach to the intended slot using its copied command. The MCP bridge must not enable its own access.
 - Inspect before acting, use current observed target IDs and real controls,
   then inspect/capture the result. Wait for actual completion with a bounded
   deadline; an accepted input is not proof a feature works. After a timeout or

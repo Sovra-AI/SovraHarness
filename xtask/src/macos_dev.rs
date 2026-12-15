@@ -7,13 +7,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) fn run(root: &Path, target: &Path) -> anyhow::Result<()> {
+pub(crate) fn run(root: &Path, target: &Path, state: &Path, second: bool) -> anyhow::Result<()> {
     crate::run(
         Command::new(env!("CARGO"))
             .args(["build", "--package", "sovra-app"])
             .current_dir(root),
     )?;
-    let bundle = target.join("dev/Sovra Development.app");
+    let (name, identifier) = if second {
+        (
+            "Sovra Development 2",
+            "com.sovra.harness.development.second",
+        )
+    } else {
+        ("Sovra Development", "com.sovra.harness.development")
+    };
+    let bundle = state.join(format!("{name}.app"));
     let contents = bundle.join("Contents");
     let binary = contents.join("MacOS/sovra");
     let pattern = process_pattern(&binary);
@@ -33,21 +41,18 @@ pub(crate) fn run(root: &Path, target: &Path) -> anyhow::Result<()> {
         .context("copy development executable into its app bundle")?;
     crate::auth_plugin::stage(root, &contents.join("MacOS"))?;
     let template = std::fs::read_to_string(root.join("packaging/macos/Info.plist.in"))?;
-    std::fs::write(contents.join("Info.plist"), development_plist(&template))?;
+    std::fs::write(
+        contents.join("Info.plist"),
+        development_plist(&template, name, identifier),
+    )?;
     // A separate, stable development identity never changes release permissions.
     crate::run(
         Command::new("/usr/bin/codesign")
-            .args([
-                "--force",
-                "--sign",
-                "-",
-                "--identifier",
-                "com.sovra.harness.development",
-            ])
+            .args(["--force", "--sign", "-", "--identifier", identifier])
             .arg(&bundle),
     )?;
 
-    let log = target.join("dev/app.log");
+    let log = state.join("app.log");
     std::fs::write(&log, [])?;
     println!(
         "Launching Sovra Development. Application log: {}",
@@ -72,6 +77,7 @@ pub(crate) fn run(root: &Path, target: &Path) -> anyhow::Result<()> {
         .arg(&log)
         .arg(&bundle)
         .env("SOVRA_DEV", "1");
+    launch.env("SOVRA_SECOND_DEVELOPMENT", if second { "1" } else { "0" });
     if std::env::var_os("RUST_BACKTRACE").is_none() {
         launch.env("RUST_BACKTRACE", "1");
     }
@@ -104,7 +110,7 @@ pub(crate) fn run(root: &Path, target: &Path) -> anyhow::Result<()> {
     }
 }
 
-fn development_plist(template: &str) -> String {
+fn development_plist(template: &str, name: &str, identifier: &str) -> String {
     template
         .replace("@VERSION@", env!("CARGO_PKG_VERSION"))
         .replace(
@@ -117,11 +123,11 @@ fn development_plist(template: &str) -> String {
         .replace("@ICON@", "DefaultApp.icns")
         .replace(
             "<string>Sovra</string>",
-            "<string>Sovra Development</string>",
+            &format!("<string>{name}</string>"),
         )
         .replace(
             "<string>com.sovra.harness</string>",
-            "<string>com.sovra.harness.development</string>",
+            &format!("<string>{identifier}</string>"),
         )
 }
 
@@ -150,7 +156,11 @@ mod tests {
     use super::*;
     #[test]
     fn development_bundle_retains_microphone_purpose_and_has_its_own_identity() {
-        let plist = development_plist(include_str!("../../packaging/macos/Info.plist.in"));
+        let plist = development_plist(
+            include_str!("../../packaging/macos/Info.plist.in"),
+            "Sovra Development",
+            "com.sovra.harness.development",
+        );
         assert!(plist.contains("NSMicrophoneUsageDescription"));
         assert!(plist.contains("<string>com.sovra.harness.development</string>"));
         assert!(plist.contains("<string>Sovra Development</string>"));

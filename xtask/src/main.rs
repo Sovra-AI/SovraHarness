@@ -35,7 +35,7 @@ const HELP: &str = "\
 cargo xtask <command>
 
   setup        Install pinned CI tools (deny, nextest, shear)
-  dev          One-shot debug build + launch with SOVRA_DEV=1 (re-run yourself to reload)
+  dev [--second]  One-shot debug build + launch with SOVRA_DEV=1 (re-run yourself to reload)
   run          Run the desktop app (debug build, without SOVRA_DEV)
   clean-cache  Report / reclaim Cargo target (and optional ~/.cargo) disk use when idle
                Prefer `just clear-cache` to reclaim reclaimable build artefacts
@@ -90,7 +90,12 @@ fn dispatch(args: &[String]) -> anyhow::Result<ExitCode> {
         Some("setup") => setup()?,
         Some("dev") => {
             embedder::fetch_or_warn(&root()?);
-            dev::run(&root()?)?;
+            let second = match &args[1..] {
+                [] => false,
+                [flag] if flag == "--second" => true,
+                _ => anyhow::bail!("usage: cargo xtask dev [--second]"),
+            };
+            dev::run(&root()?, second)?;
         }
         Some("run") => {
             embedder::fetch_or_warn(&root()?);

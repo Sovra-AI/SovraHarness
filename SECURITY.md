@@ -33,6 +33,7 @@ backport policy.
   separate plaintext files under the app data directory's `dev-credentials/`.
   Unix saves enforce directory mode 0700 and file mode 0600. Release builds ignore
   the flag. No key is copied automatically between stores or included in packages.
+  The second development window has its own credential directory, phone identities, and authenticated control endpoint.
   Secrets must never enter repository files, logs, or commit history.
 - Signing and notarization credentials exist only as GitHub Actions
   secrets consumed by `.github/workflows/release.yml`.
