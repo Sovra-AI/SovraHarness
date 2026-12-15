@@ -1199,10 +1199,17 @@ async fn say_is_available_before_install_success_for_https_and_ssh() {
     let repository = "Sovra-AI/sovra-say-plugin";
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let root = format!("http://{}", listener.local_addr().unwrap());
-    let mut routes = BTreeMap::from([(
-        format!("/api/repos/{repository}/commits/main"),
-        FIRST.as_bytes().to_vec(),
-    )]);
+    let mut routes = BTreeMap::from([
+        (
+            format!("/api/repos/{repository}"),
+            br#"{"default_branch":"main","description":"Read pasted text aloud.","private":false}"#
+                .to_vec(),
+        ),
+        (
+            format!("/api/repos/{repository}/commits/main"),
+            FIRST.as_bytes().to_vec(),
+        ),
+    ]);
     let mut tree = Vec::new();
     for name in ["say", "say-settings"] {
         let path = format!("skills/{name}/SKILL.md");
