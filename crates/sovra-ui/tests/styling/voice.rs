@@ -1133,13 +1133,36 @@ fn say_shortcut_uses_voice_and_shows_settings_without_a_model(cx: &mut TestAppCo
         .unwrap();
     let mut state = VoiceState {
         supported: true,
-        installed: true,
         ..VoiceState::default()
     };
     events
         .send_blocking(Event::Voice(VoiceEvent::Changed(state.clone())))
         .unwrap();
     settle(cx);
+
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft("/say Ready when you are.", window, cx);
+            shell.submit_composer(window, cx);
+        });
+    })
+    .unwrap();
+    let requested: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+    assert!(requested.contains(&Command::Voice(VoiceCommand::Install)));
+    assert!(
+        !requested
+            .iter()
+            .any(|command| matches!(command, Command::Voice(VoiceCommand::Speak { .. })))
+    );
+
+    state.installed = true;
+    events
+        .send_blocking(Event::Voice(VoiceEvent::Changed(state.clone())))
+        .unwrap();
+    settle(cx);
+    assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| {
+        matches!(command, Command::Voice(VoiceCommand::Speak { text, .. }) if text == "Ready when you are.")
+    }));
 
     cx.update_window(window.into(), |_, window, cx| {
         shell.update(cx, |shell, cx| {

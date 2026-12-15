@@ -694,10 +694,11 @@ impl Shell {
                                 Ok(issues) => issues.join("\n"),
                                 Err(error) => error.to_string(),
                             };
-                            if shell.voice.say_panel && !shell.say_enabled() {
-                                shell.voice.say_panel = false;
+                            if shell.voice.say_panel != crate::voice_view::SayPanel::Inactive
+                                && !shell.say_enabled()
+                            {
+                                shell.voice.say_panel = crate::voice_view::SayPanel::Inactive;
                                 shell.voice.open = false;
-                                shell.voice.say_after_setup = false;
                                 shell.voice.selected_message = None;
                                 if shell.voice.state.message_id.as_deref()
                                     == Some(crate::voice_view::SAY_PLAYBACK_ID)
@@ -2345,18 +2346,23 @@ impl Shell {
                     && (state.message_id.is_some() || state.notice.is_some())
                 {
                     self.voice.awaiting_playback = false;
-                    self.voice.open = self.voice.say_panel || state.notice.is_some();
+                    self.voice.open = self.voice.say_panel != crate::voice_view::SayPanel::Inactive
+                        || state.notice.is_some();
                 }
                 if was_playing && state.activity == sovra_core::voice::VoiceActivity::Idle {
-                    self.voice.open = self.voice.say_panel || state.notice.is_some();
+                    self.voice.open = self.voice.say_panel != crate::voice_view::SayPanel::Inactive
+                        || state.notice.is_some();
                 }
                 if state.ready()
-                    && std::mem::take(&mut self.voice.say_after_setup)
-                    && self.say_enabled()
-                    && let Some((id, text)) = self.voice.selected_message.take()
+                    && self.voice.say_panel == crate::voice_view::SayPanel::PlayAfterSetup
                 {
-                    self.read_aloud(id, text, cx);
-                    self.voice.open = true;
+                    self.voice.say_panel = crate::voice_view::SayPanel::Controls;
+                    if self.say_enabled()
+                        && let Some((id, text)) = self.voice.selected_message.take()
+                    {
+                        self.read_aloud(id, text, cx);
+                        self.voice.open = true;
+                    }
                 }
                 if state.activity == sovra_core::voice::VoiceActivity::Recording {
                     self.voice.levels.rotate_left(1);
