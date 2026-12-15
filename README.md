@@ -28,6 +28,8 @@
   <sub>Downloads follow latest release. Free · Mac with an Apple chip · Windows 64-bit · Linux setup (not a normal Windows or Mac download) · <a href="https://github.com/Sovra-AI/SovraHarness/releases">all versions</a> · <a href="CHANGELOG.md">what changed</a></sub>
 </p>
 
+<p align="center"><sub>Current source version on GitHub main: <strong>0.18.7</strong> · This may be newer than the latest downloadable release.</sub></p>
+
 <p align="center">
   <sub>Windows setup adds the Visual C++ runtime if needed. Workspaces need X11.</sub>
 </p>

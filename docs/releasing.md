@@ -217,6 +217,15 @@ publish.
 Never edit the version by hand, bump it in a commit that does other things, or
 bump it without publishing.
 
+### Show the current source version
+
+The app version on GitHub `main` must be visible even when downloads still point
+to an older published release. Whenever `cargo xtask release` changes the app
+version, manually update the source-version value in the root `README.md` and
+`SovraSite/i18n/site.json` (`sourceAppVersion`), then run `npm run build` in
+SovraSite to regenerate every localized page. Keep this label distinct from the
+latest published download version. Verify both repositories before pushing.
+
 ## What the push does
 
 A push to `main` that updates the downloadable executables publishes them.

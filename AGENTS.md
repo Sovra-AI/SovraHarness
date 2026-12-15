@@ -153,6 +153,12 @@ Silicon installer, and in the update rehearsal, which clicks the real Mac update
 - **Downloadable executables on a push to `main`:** A push to `main` that updates the downloadable executables carries the semantic version in the root `Cargo.toml` above the version already published on the GitHub Release and Velopack feed. The same change moves the matching changelog notes under that version heading, so the changelog and the package version stay together. It builds the three release executables at that version: macOS `sovra` on `macos-15`, Windows `sovra.exe` on `windows-latest`, and Linux `sovra` on `ubuntu-24.04`, with `cargo build --release --locked --package sovra-app`. The package version is never the branch name `main`. The download site stays that GitHub Release and Velopack feed. Signing still skips when its secrets are absent. Installed apps find the new version on that feed by themselves ([Notifications and updates](docs/notifications.md)). A version already on the feed is not published again. Every new merge should at least be a patch, so a merge does not leave the version unchanged.
 - **The version is recorded by `cargo xtask release`.** When and how:
   [Versioning and releases](#versioning-and-releases-all-agents).
+- **Manually show the current source version on every version change.** Update the version
+  beside the latest-release badge in the root `README.md`, and update
+  `sourceAppVersion` in the SovraSite repository's `i18n/site.json`. Regenerate all localized
+  pages with `npm run build` and verify the site. Label this as the source version on GitHub
+  `main`; keep the latest published download version separate. Do this on every merge that
+  changes the app version, even when release publishing is held or costs are a concern.
 
 ## Docs stay true to the code (all agents)
 
