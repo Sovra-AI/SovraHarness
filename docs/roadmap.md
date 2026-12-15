@@ -9,7 +9,8 @@ that feature. A **Limits** section is current behavior. It is copied here only
 when a guide says the piece is not built, not on the screen, not measured, or
 not emitted.
 
-The [latest desktop release](https://github.com/Sovra-AI/SovraHarness/releases/latest) has the installers for macOS, Windows and Linux.
+Sovra is currently built from source. The README shows the current source
+version and build steps; binary installers are paused.
 
 ## Groups
 

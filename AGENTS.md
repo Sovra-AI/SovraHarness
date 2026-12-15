@@ -129,7 +129,7 @@ work to make room. Do not start that cleanup during an unrelated task.
 | Speed benchmarks        | `cargo bench -p sovra-core --bench search` (before/after any optimisation; `docs/performance.md`) |
 | Release build + package | `cargo xtask dist`          |
 | Is a release due?       | `cargo xtask release-status` |
-| Prepare a release       | `cargo xtask release` (version, lockfile, changelog; then commit and push) |
+| Prepare a source version | `cargo xtask release` (version, lockfile, README, changelog; then commit and push) |
 | Built-in search model   | `cargo xtask fetch-embedder` (pinned + SHA-256 checked; `dev`, `run`, `ci` and `dist` do it first, once per checkout) |
 
 **Definition of done:** all tests run locally through the harness built-in MCP server.
@@ -137,20 +137,18 @@ Start Development mode with `cargo xtask dev`, then attach `sovra --development-
 described in [Development MCP](docs/development-mcp.md). GitHub is not a fallback test path.
 Never report a task complete without running those tests; if they fail, say so and show the output.
 
-**GitHub Actions stays on free runners.** Ordinary checks use `ubuntu-24.04` and
-`windows-latest`. Do not put them on `macos-14`, `macos-15`, or `macos-latest`:
-GitHub bills those labels as Actions macOS 3-core, including on this public
-repository. `macos-15` remains in the release workflow, which builds the Apple
-Silicon installer, and in the update rehearsal, which clicks the real Mac update.
+**GitHub Actions is paused.** Run checks locally with `cargo xtask ci` and
+Development MCP. Do not start or enable GitHub Actions. Users build Sovra from
+source for now.
 
 ## Commits, Gitmoji & Changelog rule (mandatory for all agents & contributors)
 
 - **Gitmoji commits:** Every commit message must start with a relevant gitmoji (e.g. `✨ feat(routing): …`, `🐛 fix(ui): …`, `📝 docs: …`).
 - **Mandatory changelog entry:** Every commit that adds, changes, fixes, or removes functionality **must** add its entry as part of the commit: a new `changelog.d/<topic>.md` file ([format](changelog.d/README.md); it never conflicts with other pull requests), or an edit under `## [Unreleased]` in `CHANGELOG.md`. Keep `README.md` in sync when user-facing capabilities or workflows change. Never push a commit to `main` without a changelog entry.
 - **Docs stay true to the code:** The same change updates every guide that describes the behavior, and deletes sentences that describe what the code no longer does. Follow [keep-docs-current](.agents/skills/keep-docs-current/SKILL.md). A changelog line alone is not enough.
-- **Open pull requests with `cargo xtask pr`:** it refuses a branch without a changelog entry (`--skip-changelog` for a docs-only change with nothing to record), pushes, and opens the pull request. `--draft` for work in progress. A pull request is ready only after all tests have run locally through the harness built-in MCP server. GitHub is not a fallback test path.
+- **Pull requests when requested:** use `cargo xtask pr`; it refuses a branch without a changelog entry (`--skip-changelog` for docs-only changes), pushes, and opens the pull request. A pull request is ready only after all tests have run locally through the harness built-in MCP server. GitHub Actions is not a test path.
 - **Number every pull request:** The title starts with its GitHub number, for example `#96 🔒 fix(security): …`, as soon as the pull request exists. `gh pr create` prints the number; set the title with `gh pr edit` before you report the link. A local branch or worktree is not a pull request. It does not appear on GitHub until it is pushed and a numbered pull request is opened.
-- **Downloadable executables on a push to `main`:** A push to `main` that updates the downloadable executables carries the semantic version in the root `Cargo.toml` above the version already published on the GitHub Release and Velopack feed. The same change moves the matching changelog notes under that version heading, so the changelog and the package version stay together. It builds the three release executables at that version: macOS `sovra` on `macos-15`, Windows `sovra.exe` on `windows-latest`, and Linux `sovra` on `ubuntu-24.04`, with `cargo build --release --locked --package sovra-app`. The package version is never the branch name `main`. The download site stays that GitHub Release and Velopack feed. Signing still skips when its secrets are absent. Installed apps find the new version on that feed by themselves ([Notifications and updates](docs/notifications.md)). A version already on the feed is not published again. Every new merge should at least be a patch, so a merge does not leave the version unchanged.
+- **Source builds on `main`:** Binary installers, update feeds and GitHub Actions are paused. Push tested source to `main`; users build Sovra from this repository. Every batch pushed to `main` gets one version chosen by the MAJOR/MINOR/PATCH rules below. `cargo xtask release` updates `Cargo.toml`, `Cargo.lock`, `README.md` and `CHANGELOG.md` together. The README source version and package version must agree. Never bump a version by hand.
 - **The version is recorded by `cargo xtask release`.** When and how:
   [Versioning and releases](#versioning-and-releases-all-agents).
 - **Manually show the current source version on every version change.** Update the version
@@ -187,8 +185,7 @@ entry points only point here.
 ## Versioning and releases (all agents)
 
 Policy, reasons and sources: [`docs/releasing.md`](docs/releasing.md). Changes on `main`
-reach nobody until a release is cut, and nothing breaks when nobody cuts one: 0.9.0 stayed
-the only download for fifteen days while 173 commits waited. Every agent owns preventing that.
+are the source users build. Every agent owns keeping the source version and changelog current.
 
 - **Version levels:**
   - MAJOR (2): Incompatible or breaking changes.
@@ -200,38 +197,34 @@ the only download for fifteen days while 173 commits waited. Every agent owns pr
   patch. A merge that adds a backward-compatible feature is a minor. A merge with an
   incompatible or breaking change is a major. Do not leave the version unchanged when
   a change merges. Do not batch several merges into one version.
-- **The version names a prepared or released version.** Record it with `cargo xtask release`
-  (`version` in the root `Cargo.toml`, and the lockfile with it). User-facing notes stay
+- **The version names the current source.** Record it with `cargo xtask release`
+  (`version` in the root `Cargo.toml`, the lockfile and README together). User-facing notes stay
   under `## [Unreleased]` or in `changelog.d` until that release commit.
 - **Check on every task.** Run `cargo xtask release-status` (it needs no network). Quote
-  its first line in your final report. **DUE** means a release was missed for 7 days,
-  **OVERDUE** 14 days. Those words are a backstop. A merged change is at least a patch
-  even when the status says not due yet, unless the user has said to hold releases.
-  Push the release commit to `main` yourself when the user asked for the release or told
-  you to land your work on `main`; otherwise hand it over ready to push
-  ([Worktree first](#worktree-first-every-coding-environment):
-  never merge into `main` silently). Say which version, or why you could not.
-- **One command, its own commit.** In a worktree on its own branch (`release/X.Y.Z`) at the
-  tip of `origin/main`, after all tests have run locally through the harness built-in MCP
-  server:
+  its first line in your final report. It is an advisory count of waiting changelog
+  entries; it does not defer a version bump or replace the required semantic-level choice.
+  Push tested work to `main` yourself when the user asked you to land it. Choose the
+  patch, minor or major level from the changes, then update the source version with
+  `cargo xtask release` in its own commit and push it to `main`. Say which version,
+  or why you could not.
+- **One command, its own commit.** In the task worktree, first commit feature changes and
+  their changelog notes, then complete local tests through the harness built-in MCP server.
+  Prepare the version and recheck the exact version candidate before pushing:
   1. `cargo xtask release` (`--dry-run` to look first). Choose the level from the rules
-     above: patch, minor, or major.
-  2. `git add Cargo.toml Cargo.lock CHANGELOG.md changelog.d`
-  3. `git commit -m "🔖 release: SovraHarness X.Y.Z"`
-  4. `git push origin HEAD:main` (a fast-forward; never force)
+     above: patch, minor, or major. It updates the README source version too.
+  2. `cargo xtask check-release`, `cargo xtask check-docs`, and `cargo xtask ci` on
+     this exact candidate.
+  3. `git add Cargo.toml Cargo.lock README.md CHANGELOG.md changelog.d`
+  4. `git commit -m "🔖 release: SovraHarness X.Y.Z"`
+  5. `git push origin HEAD:main` (a fast-forward; never force). This pushes source only;
+     do not publish installers or enable GitHub Actions.
 
-  Step 4 publishes installers for three platforms. Never edit the version by
-  hand, and never mix a release with other changes. Nobody hand-edits the version or republishes a version.
-  A pull request must not lower the workspace version below `origin/main`.
-- **A version is published once.** Never republish or reuse a version, move or delete a `v*`
-  tag, or change a published release's files. A changelog heading is not publication. Do not assume GitHub immutability is configured. A bad release is
-  fixed by the next patch release.
+  Never edit the version by hand, and never mix a version bump with feature changes.
+- **Source versions are never hand-edited.** Do not create a release tag or publish
+  binaries while source distribution is active. A changelog heading records source history.
 - `cargo xtask check-release` fails when `Cargo.toml`, `Cargo.lock` and
-  the newest version in `CHANGELOG.md` disagree. Offline status is advisory, not proof
-  of publication. `cargo xtask release-watch` verifies GitHub releases, all three feeds,
-  and competing releases. `.github/workflows/release-due.yml` checks daily
-  and prepares one release PR when due; it never merges or publishes. `RELEASE_HOLD=true`
-  pauses automatic preparation. Never create a competing bump while a release PR is open.
+  the newest version in `CHANGELOG.md` or README.md disagree. The release watcher and
+  its scheduled workflow are paused along with binary publishing.
 
 ## Manual development launch (all agents)
 

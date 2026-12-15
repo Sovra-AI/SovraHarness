@@ -12,6 +12,7 @@
   <b>Your workspace lives on your computer. No account required.</b>
 </p>
 
+<<<<<<< HEAD
 <p align="center">
   <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest"><img src="https://img.shields.io/github/v/release/Sovra-AI/SovraHarness?label=Version&amp;style=for-the-badge&amp;labelColor=1b1c22&amp;color=7c3aed" alt="Latest version of Sovra" height="112"></a>
 </p>
@@ -33,6 +34,30 @@
 <p align="center">
   <sub>Windows setup adds the Visual C++ runtime if needed. Workspaces need X11.</sub>
 </p>
+||||||| parent of 5db0ce30 (🔧 chore(release): switch to source versioning)
+<p align="center">
+  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest"><img src="https://img.shields.io/github/v/release/Sovra-AI/SovraHarness?label=Version&amp;style=for-the-badge&amp;labelColor=1b1c22&amp;color=7c3aed" alt="Latest version of Sovra" height="112"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest/download/SovraHarness-osx-Setup.pkg"><img src="docs/assets/readme/download-macos.svg" alt="Download Sovra for macOS" height="60"></a>
+  &nbsp;
+  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest/download/SovraHarness-win-Setup.exe"><img src="docs/assets/readme/download-windows.svg" alt="Download Sovra for Windows" height="60"></a>
+  &nbsp;
+  <a href="docs/getting-started.md#linux-ubuntu-2404-setup"><img src="docs/assets/readme/download-linux.svg" alt="Linux is not published" height="60"></a>
+</p>
+
+<p align="center">
+  <sub>Downloads follow latest release. Free · Mac with an Apple chip · Windows 64-bit · Linux setup (not a normal Windows or Mac download) · <a href="https://github.com/Sovra-AI/SovraHarness/releases">all versions</a> · <a href="CHANGELOG.md">what changed</a></sub>
+</p>
+
+<p align="center">
+  <sub>Windows setup adds the Visual C++ runtime if needed. Workspaces need X11.</sub>
+</p>
+=======
+<p align="center">Source version: <strong>0.18.7</strong> <!-- sovra-source-version --></p>
+<p align="center"><a href="#build-from-source">Build Sovra from source</a> · <a href="CHANGELOG.md">What changed</a></p>
+>>>>>>> 5db0ce30 (🔧 chore(release): switch to source versioning)
 
 <p align="center">
   <img src="docs/assets/readme/app-chat.png" alt="Sovra's chat page answering a question about a weekend in Lisbon, with Chat, Code, Skills, Plugins, Groups and Training in the menu on the left" width="100%">
@@ -182,20 +207,19 @@ Say hello or start training.
 
 - Google: [Connect services →](docs/google.md)
 - Online services see what you send them; local AI does not. [Network details →](docs/network.md)
-- One click on the bell installs updates. [Updates →](docs/notifications.md)
+- To get a newer version, pull the latest source and build it again.
 
 ## Guides
 
 [Getting started](docs/getting-started.md) · [Groups](docs/groups.md) · [Plugins](docs/plugins.md) · [Training](docs/training.md) · [Code](docs/code-tab.md) · [Decisions](docs/decisions.md) · [Company records](docs/company-records.md) · [Every guide](docs/README.md)
 
-<details>
-<summary><b>For developers</b></summary>
+<details id="build-from-source">
+<summary><b>Build from source</b></summary>
 
 <br>
 
 Sovra is a native desktop app written in Rust, with GPUI for the interface. It
-needs no Node.js or Python. This repository is named SovraHarness. The Linux
-installer `SovraHarness.AppImage` is not published until it can be signed.
+needs no Node.js or Python. This repository is named SovraHarness.
 
 **Build from source.** Install Git and Rust through rustup (the toolchain is
 pinned in [rust-toolchain.toml](rust-toolchain.toml)), plus your platform's
@@ -217,7 +241,7 @@ cargo xtask dev
 | `cargo xtask fix` | Apply formatting and Clippy fixes |
 | `cargo xtask check-docs` | Check documentation links and required diagrams |
 | `cargo xtask dist` | Build and verify a native installer |
-| `cargo xtask release-status` | Say whether a release is due and what the next version is |
+| `cargo xtask release-status` | See how many changelog entries await a version bump |
 
 **How it fits together.** Decisions live in `sovra-core`, input and output live
 in adapters, and views live in `sovra-ui`. The interface sends commands and
@@ -245,14 +269,13 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
 - [Coding agent setup](docs/development.md#agent-worktrees): a separate worktree
   for each task, with `AGENTS.md` as the shared rules across coding environments.
 - [Test the running app through MCP](docs/development-mcp.md)
-- [Releasing](docs/releasing.md): every merged pull request with changelog notes
-  gets its own patch, minor, or major. Use `/sovra-release` in Codex, Claude Code,
-  or Grok Build to prepare, verify and publish a complete release.
-  `cargo xtask release` prepares the version, and a push to `main` that carries a
-  new package version publishes the installers. All tests run locally through the
-  harness built-in MCP server. GitHub is not a fallback test path. The daily
-  release watcher verifies publication and CI before preparing a release PR;
-  setup is in the guide.
+- [Releasing](docs/releasing.md): every source change landing on `main` with
+  changelog notes gets its own patch, minor, or major. Use `/sovra-release` in Codex, Claude Code,
+  or Grok Build to prepare the source version. `cargo xtask release` updates the
+  source version in this README, the package manifests and changelog. Push tested
+  source changes to `main`; users build Sovra from source. All tests run locally
+  through the harness built-in MCP server. GitHub is not a fallback test path.
+  GitHub Actions and binary publishing are paused.
 - This repository is also a plugin with skills for working on Sovra. In Sovra,
   paste `Sovra-AI/SovraHarness` into **Plugins → Add from GitHub**. See
   [This repository as a plugin](docs/plugins.md#this-repository-as-a-plugin).

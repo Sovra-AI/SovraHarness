@@ -122,47 +122,20 @@ ignored too: the move to 4.x is a migration with its own licence review.
 
 ## Merging
 
-- Run all tests locally through the harness built-in MCP server before a merge.
-  GitHub is not a fallback test path.
-- Force pushes and deleting `main` stay blocked.
-- The repository allows squash merges and deletes a branch once its pull request
-  merges. Review is requested through `.github/CODEOWNERS`.
-- Every new merge should at least be a patch. See [Releasing](#releasing).
+- Run all tests locally through the harness built-in MCP server before landing
+  changes. GitHub Actions is paused and is not a test path.
+- When the user asks for a direct landing, push the tested source to `main` as a
+  fast-forward. Never force push or delete `main`.
+- Include the matching version commit in the same push. See
+  [Source versions](#source-versions).
 
-## Releasing
+## Source versions
 
-A push to `main` that updates the downloadable executables carries `version` in
-the root `Cargo.toml` above the version already published on the GitHub Release
-and Velopack feed, and moves the waiting changelog entries (`changelog.d/` and **Unreleased**) under that
-same version in the same change. The package version is a semantic version,
-never the branch name `main`. The publish step release-builds the three
-executables — macOS `sovra`, Windows `sovra.exe`, and Linux `sovra` — with
-`cargo build --release --locked --package sovra-app`, and publishes them on
-that existing feed. A matching `vX.Y.Z` tag publishes the same packages when the
-tag equals that package version. Signing is skipped when its secrets are absent.
-Installed copies find and offer the new version by themselves; see
-[Notifications and updates](docs/notifications.md).
-Do not publish the same version twice.
-
-A release is its own commit, prepared by `cargo xtask release` (version,
-lockfile and changelog together) and never by hand. Every new merge should at
-least be a patch. The levels are:
-
-- MAJOR (2): Incompatible or breaking changes.
-- MINOR (4): New, backward-compatible features.
-- PATCH (1): Backward-compatible bug fixes.
-
-The numbers in parentheses are part of these rules. They are not step sizes, and
-they are not an instruction to set the version to 2.4.1. Do not batch merges
-into one version, and do not leave a merge on the previous version. A missed
-release is **due** once the notes have waited 7 days and **overdue** after 14
-days: `cargo xtask release-status` says so, and
-`.github/workflows/release-due.yml` prepares a release pull request when online
-publication checks pass. It never merges or publishes.
-Never move published tags or replace published assets; fix a bad release with
-a new version. Offline status alone does not establish publication. All tests
-for the change run locally through the harness built-in MCP server before the
-release commit. Follow the [release guide](docs/releasing.md):
-[Versioning](docs/releasing.md#versioning),
-[When to release](docs/releasing.md#when-to-release) and
-[Cut a release](docs/releasing.md#cut-a-release).
+Sovra is currently distributed from source; binary installers and GitHub
+Actions are paused. Run all checks locally through Development MCP. When asked
+to land work on `main`, use `cargo xtask release` to bump the correct semantic
+version in `Cargo.toml`, `Cargo.lock`, the README and changelog in a separate
+commit, then push the tested source and version commits as a fast-forward.
+Choose PATCH (1) for backward-compatible fixes, MINOR (4) for new compatible
+features and MAJOR (2) for incompatible changes. See the
+[source version guide](docs/releasing.md).

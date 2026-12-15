@@ -1,43 +1,10 @@
-# Pull requests and pushes to main. Local definition of done remains `cargo xtask ci`.
-# The Release workflow also calls this file, so nothing is published from a
-# revision that fails these jobs.
-#
-# GitHub bills macos-14, macos-15 and macos-latest as "Actions macOS 3-core"
-# (list price $0.062/min) even on a public repository. The first half of
-# December 2026 was 16,903 of those minutes, almost all from the Test job.
-# Do not put a macOS label back in this file. The release workflow still uses
-# macos-15 to build the Apple Silicon installer, and the update rehearsal uses
-# it to click the real Mac update. Both are rare. ubuntu-24.04 and
-# windows-latest are standard runners and were free here in December 2026.
-#
-# Layout:
-#   lint      Ubuntu — fmt, layering, styles, docs, plugin.wasm, release files, deny, shear, clippy
-#   test      Ubuntu — nextest, including headless GPUI UI tests. Runs in the merge
-#             queue (one run per batch of up to 5 pull requests), on unvalidated
-#             pushes to main and on manual runs; a pull request runs it only with
-#             the `full-ci` label
-#   nearby    Ubuntu — same-room code tests, in their own job so the multicast
-#             fixtures stay isolated from the rest of the suite
-#   compile   Windows — cargo check so the shipped OS still builds
-#   workflows Ubuntu — actionlint and zizmor over .github
-#   changelog PR-only — a changelog.d/ entry or CHANGELOG.md edit (label skip-changelog to skip)
-#   CI        aggregator — the single status to require in a ruleset on main
-# Pull requests and pushes to main that only change Markdown, docs/, LICENSES/,
-# or non-CI .github/ files keep lint and workflow checks while skipping the
-# Rust jobs.
-#
-# A job that never reaches a runner is rerun by rerun-stranded.yml.
+# GitHub CI is paused while source changes are tested locally with `cargo xtask ci`.
+# The manual entry point remains for an explicitly requested diagnostic run.
+# Nothing starts on pushes, pull requests, tags or the merge queue.
 name: CI
 
 on:
-  push:
-    branches: [main]
-  # Default types only. A `labeled` trigger starts a second run for the same commit
-  # (`cargo xtask pr` labels on creation); cancelling the first leaves a failed
-  # required `CI` result on that commit that blocks the merge. A label takes effect
-  # from the next push.
-  pull_request:
-  merge_group:
+  # GitHub CI is paused. Run `cargo xtask ci` locally through Development MCP.
   workflow_dispatch:
     inputs:
       full_gate:
@@ -55,11 +22,7 @@ on:
         type: string
         required: false
 
-# A newer push to a pull request, or a newer manual run on the same ref, replaces
-# the older run. Manual runs may validate different SHAs on one branch; the latest
-# request supersedes the stale revision so it cannot hold a scarce macOS runner.
-# Pushes to main and the Release workflow's call (github.workflow is
-# "Release" there) each keep their own group and are never cancelled.
+# Separate any explicitly requested run from other manually started checks.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || (github.workflow == 'CI' && github.event_name == 'workflow_dispatch' && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.workflow == 'CI' && github.event_name == 'workflow_dispatch') }}

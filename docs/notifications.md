@@ -1,5 +1,10 @@
 # Notifications and updates
 
+Binary release publishing is paused while Sovra is distributed from source.
+Existing installs can still check the last published feed; source builds get
+new changes by pulling the repository and rebuilding, not through the Update
+button.
+
 Sovra tells people about a few things while they are doing something else: a new
 version as soon as it is released, and a scheduled task that did not finish. They
 appear behind a small bell at the top right of the window, on paired phones, and,
@@ -85,7 +90,7 @@ flowchart LR
   Sovra to quit; the window then closes the normal way (chats and settings saved)
   and the updater installs and reopens Sovra. `apply_updates_and_restart` is not
   used because it ends the process at once.
-- **A source or dev build** is not a Velopack install, but it still reads the feed.
+- **A source or dev build** is not a Velopack install, but it can still read the feed.
   A newer `X.Y.Z` is one item in the bell as soon as it is known, including while
   it downloads, with one **Restart to update** button. That click installs into
   Sovra's own app folder (`~/.local/lib/sovra` on Linux), not into the data folder,

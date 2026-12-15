@@ -8,12 +8,8 @@
 name: Rerun stranded jobs
 
 on:
-  # Runs from the default branch with a token that may rerun workflows. It never
-  # checks out or runs code from the run it looks at; it only reads that run's
-  # job list through the API.
-  workflow_run: # zizmor: ignore[dangerous-triggers]
-    workflows: [CI, Release]
-    types: [completed]
+  # Automatic reruns are paused with GitHub CI.
+  workflow_dispatch:
 
 permissions: {}
 

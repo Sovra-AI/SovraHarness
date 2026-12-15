@@ -2,17 +2,14 @@
 
 All notable changes to SovraHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
-[Semantic Versioning](https://semver.org/). A push to `main` that updates the downloadable executables bumps the
-package version above the one already published on the GitHub Release and
-Velopack feed (see the [release guide](docs/releasing.md)). A matching
-`vX.Y.Z` tag publishes the same version. The version is never the branch
-name `main`. Installed apps check that feed by themselves and offer the new version.
+[Semantic Versioning](https://semver.org/). Sovra is distributed from source
+for now. Each tested push to `main` records its version in Cargo, this README
+and the changelog with `cargo xtask release` (see the [source version guide](docs/releasing.md)).
 
 Add entries as part of the change that introduces them, preferably as a new file
-in [changelog.d](changelog.d/README.md) (so pull requests never conflict here), or
+in [changelog.d](changelog.d/README.md) (so changes never conflict here), or
 under **Unreleased**. `cargo xtask release` moves both under the new version heading
-in the same commit that bumps the package version. Every merged pull request
-with notes here gets that release immediately ([release guide](docs/releasing.md#when-to-release)).
+in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
