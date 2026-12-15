@@ -584,18 +584,20 @@ impl ModelsView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
+        let service = &form.original.name;
+        let router = form.original.kind == ProviderKind::OpenRouter;
         let saved = form.original.has_credential;
         let has_key = saved || form.original.environment_credential;
         let has_draft = !form.key.read(cx).value().trim().is_empty();
         let saving = self.pending_save.is_some();
         let status = credential_status(&form.original);
         let active_preview = self.active_key_preview(&form.original).map_or_else(
-            || "Active OpenRouter key: None saved yet".to_owned(),
-            |preview| format!("Active OpenRouter key: {preview}"),
+            || format!("Active {service} key: None saved yet"),
+            |preview| format!("Active {service} key: {preview}"),
         );
         let remove = form.original.clone();
         let mut steps = v_flex().gap(t.space.compact);
-        if !has_key {
+        if router && !has_key {
             steps = steps
                 .child(
                     h_flex()
@@ -621,16 +623,16 @@ impl ModelsView {
                     cx,
                 ))
                 .child(caption(
-                    "3. Copy the key (it starts with “sk-or-”) and paste it in the box below.",
+                    "3. Copy the key (it starts with “sk-or-”) and paste it in the key field.",
                     cx,
                 ))
                 .child(caption(
-                    "4. Save your key, then choose “Next: pick a chat model”. Free and paid models are shown with their price.",
+                    "4. Press “Save key” to finish.",
                     cx,
                 ));
         }
         v_flex()
-            .id("settings-key-form")
+            .id(if router { "settings-key-form" } else { "provider-key-form" })
             .test_support()
             .flex_1()
             .min_h_0()
@@ -640,10 +642,15 @@ impl ModelsView {
             .child(
                 div()
                     .sovra_text(TextRole::SectionTitle, cx)
-                    .child("Your OpenRouter API Key"),
+                    .child(format!("Your {service} API key")),
             )
-            .child(caption(
-                "An API key is a connection key from OpenRouter. It lets Sovra use the AI choices in your OpenRouter account.",
+            .child(caption(format!("This key will be used at {}", form.original.base_url), cx)
+                .id("provider-key-destination").test_support().aria_label(form.original.base_url.clone()))
+            .child(field(
+                "connection-key",
+                if router && !has_key { "Paste your OpenRouter key" } else if has_key { "Replace API key" } else { "Paste your API key" },
+                &form.key,
+                "Sovra stores the key on this computer.",
                 cx,
             ))
             .child(
@@ -674,24 +681,6 @@ impl ModelsView {
                     .sovra_text(TextRole::Body, cx)
                     .child("A key is already available. Next, pick the AI you want to chat with — free choices are listed first.")
             }))
-            .child(steps)
-            .child(field(
-                "connection-key",
-                if has_key {
-                    "Replace OpenRouter key"
-                } else {
-                    "Paste your OpenRouter key"
-                },
-                &form.key,
-                if saved {
-                    "Your active key is shown above. Only fill this in if you want to replace it with a different OpenRouter key."
-                } else if form.original.environment_credential {
-                    "You can continue without entering anything. Paste a different key here only if you want Sovra to use it instead of the key from this computer's settings."
-                } else {
-                    "It starts with “sk-or-”. Sovra saves it on this computer and shows a masked preview above."
-                },
-                cx,
-            ))
             .child(
                 h_flex()
                     .gap(t.space.small)
@@ -758,8 +747,9 @@ impl ModelsView {
                     })
                     .child(back_button(cx)),
             )
+            .child(steps)
             .child(caption(
-                "“Check key” only verifies that OpenRouter accepts your key. It doesn't send a chat message or cost anything.",
+                "“Check key” verifies the connection. It doesn't send a chat message or cost anything.",
                 cx,
             ))
     }
@@ -779,23 +769,11 @@ impl ModelsView {
             .connections
             .iter()
             .find(|connection| connection.kind == ProviderKind::OpenRouter)
-            .cloned();
-        let is_new = connection.is_none();
-        self.open_connection(connection, window, cx);
-        if is_new {
-            if let Some(form) = &mut self.connection_form {
-                form.original.id = "openrouter".into();
-                form.original.kind = ProviderKind::OpenRouter;
-            }
-            self.preset(
-                "OpenRouter",
-                ProviderKind::OpenRouter,
-                ProviderKind::OpenRouter.default_url(),
-                Authentication::Bearer,
-                window,
-                cx,
-            );
-        }
+            .cloned()
+            .unwrap_or_else(|| {
+                sovra_core::models::ModelConnection::new("openrouter", ProviderKind::OpenRouter)
+            });
+        self.open_model_key(connection, None, window, cx);
     }
 
     pub fn open_ollama_setup(&mut self, _window: &mut Window, cx: &mut Context<Self>) {

@@ -1391,6 +1391,13 @@ impl CodeView {
             cx.notify();
             return;
         }
+        if !self.is_running(session_id, cx)
+            && let Some(session) = self.active(cx).filter(|session| session.id == session_id)
+            && let Some(connection) = self.missing_model_key(&session, cx)
+        {
+            self.open_provider_key(connection, window, cx);
+            return;
+        }
         let ask = |prompt: String| {
             if queue {
                 CodeCommand::Queue {
@@ -4372,6 +4379,42 @@ fn entry_size(entry: &sovra_core::code::CodeEntry) -> usize {
 }
 
 impl CodeView {
+    fn missing_model_key(
+        &self,
+        session: &CodeSessionSummary,
+        cx: &App,
+    ) -> Option<sovra_core::models::ModelConnection> {
+        if !EngineAbilities::of(session.engine.as_deref()).sovra_models {
+            return None;
+        }
+        let shell = self.shell.upgrade()?;
+        let models = shell.read(cx).models();
+        let state = &models.read(cx).state;
+        let key = session
+            .model
+            .as_ref()
+            .or(state.preferences.active.as_ref())?;
+        state
+            .connections
+            .iter()
+            .find(|c| c.id == key.connection_id && !c.is_ready())
+            .cloned()
+    }
+
+    fn open_provider_key(
+        &self,
+        connection: sovra_core::models::ModelConnection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = self.shell.update(cx, |shell, cx| {
+            shell.select_tab(NavTab::Models, cx);
+            shell.models().update(cx, |models, cx| {
+                models.open_model_key(connection, None, window, cx);
+            });
+        });
+    }
+
     /// The Code project's model, named the way a phone reads it, and the other models
     /// the computer can switch that project to.
     fn code_model_list(
@@ -4481,6 +4524,16 @@ impl CodeView {
             .w_full()
             .min_w_0()
             .gap(t.space.compact)
+            .children(self.missing_model_key(session, cx).map(|connection| {
+                design::button(
+                    "code-model-add-key",
+                    format!("Add {} API key", connection.name),
+                    cx,
+                )
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.open_provider_key(connection.clone(), window, cx);
+                }))
+            }))
             .child(opener)
             .children(list)
     }

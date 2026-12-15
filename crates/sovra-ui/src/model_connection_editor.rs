@@ -28,6 +28,8 @@ use crate::models_view::{
 
 pub(crate) struct ConnectionForm {
     pub(crate) original: ModelConnection,
+    pub(crate) key_entry: bool,
+    pub(crate) use_after_save: Option<sovra_core::models::ModelKey>,
     name: Entity<InputState>,
     url: Entity<InputState>,
     pub(crate) key: Entity<InputState>,
@@ -202,6 +204,25 @@ pub(crate) fn back_button(cx: &mut Context<ModelsView>) -> gpui_kit::component::
 }
 
 impl ModelsView {
+    pub(crate) fn new_connection(&self, kind: ProviderKind) -> ModelConnection {
+        // Bounded in practice: there are finitely many connections, so a free
+        // suffix is always found; the lint cannot see that.
+        #[allow(
+            clippy::maybe_infinite_iter,
+            reason = "terminates at first free suffix"
+        )]
+        let sequence = (1u64..)
+            .find(|n| {
+                !self
+                    .state
+                    .connections
+                    .iter()
+                    .any(|c| c.id == format!("connection-{n}"))
+            })
+            .expect("connection identifiers are finite");
+        ModelConnection::new(&format!("connection-{sequence}"), kind)
+    }
+
     pub(crate) fn open_connection(
         &mut self,
         connection: Option<ModelConnection>,
@@ -209,25 +230,7 @@ impl ModelsView {
         cx: &mut Context<Self>,
     ) {
         let connection = connection.unwrap_or_else(|| {
-            // Bounded in practice: there are finitely many connections, so a free
-            // suffix is always found; the lint cannot see that.
-            #[allow(
-                clippy::maybe_infinite_iter,
-                reason = "terminates at first free suffix"
-            )]
-            let sequence = (1u64..)
-                .find(|n| {
-                    !self
-                        .state
-                        .connections
-                        .iter()
-                        .any(|c| c.id == format!("connection-{n}"))
-                })
-                .expect("connection identifiers are finite");
-            let mut c = ModelConnection::new(
-                &format!("connection-{sequence}"),
-                ProviderKind::OpenAiCompatible,
-            );
+            let mut c = self.new_connection(ProviderKind::OpenAiCompatible);
             c.name = "My model server".into();
             c
         });
@@ -296,6 +299,8 @@ impl ModelsView {
             authentication,
             kind: connection.kind,
             original: connection,
+            key_entry: false,
+            use_after_save: None,
             clear_key: false,
             more_options: false,
         };
@@ -369,6 +374,21 @@ impl ModelsView {
         self.state.error = None;
         self.state.notice = None;
         cx.notify();
+    }
+
+    pub(crate) fn open_model_key(
+        &mut self,
+        connection: ModelConnection,
+        model: Option<sovra_core::models::ModelKey>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_connection(Some(connection), window, cx);
+        if let Some(form) = &mut self.connection_form {
+            form.key_entry = true;
+            form.use_after_save = model;
+            form.key.update(cx, |input, cx| input.focus(window, cx));
+        }
     }
 
     pub(crate) fn preset(

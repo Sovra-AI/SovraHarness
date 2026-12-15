@@ -124,6 +124,32 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
             },
         ))
         .children(crate::voice_view::closed_panel_notice(&shell.voice, cx))
+        .children(
+            (!state.messages.is_empty() && crate::chat_view::needs_setup(state))
+                .then(|| match &state.setup_stage {
+                    sovra_core::models::SetupStage::NeedsModelKey {
+                        connection_name, ..
+                    } => Some(
+                        design::button(
+                            "chat-add-provider-key",
+                            format!("Add {connection_name} API key"),
+                            cx,
+                        )
+                        .on_click(cx.listener(|shell, _, window, cx| {
+                            shell.handle_llm_setup_action("selected-key", window, cx);
+                        })),
+                    ),
+                    sovra_core::models::SetupStage::NeedsConnection => Some(
+                        design::button("chat-provider-keys", "Set up an API key", cx).on_click(
+                            cx.listener(|shell, _, window, cx| {
+                                shell.handle_llm_setup_action("provider-keys", window, cx);
+                            }),
+                        ),
+                    ),
+                    _ => None,
+                })
+                .flatten(),
+        )
         .child(model_controls)
         .children(shell.skill_menu.notice.as_ref().map(|notice| {
             div()

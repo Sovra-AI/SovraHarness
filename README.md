@@ -65,7 +65,7 @@
 
 ## It's yours
 
-Sovra runs on your computer. Start without an account; keys stay in your keychain.
+Sovra runs on your computer. Start without an account. Add keys under **Models → API keys**. Keys stay in your keychain.
 
 A paired phone can show and switch the chat model.
 
