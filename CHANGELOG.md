@@ -16,6 +16,19 @@ with notes here gets that release immediately ([release guide](docs/releasing.md
 
 ## [Unreleased]
 
+## [0.19.0] — 2026-12-15
+
+- **Open Sovra from a clone.** The project page tells you to clone the
+  repository and run `./scripts/open-sovra`. On Windows Command Prompt or
+  PowerShell, run `scripts\open-sovra.cmd`. Either command prepares the
+  checkout and opens the app. The version written on the project page is the
+  version that clone runs.
+
+- **Release guidance now matches local publishing.** The README explains that
+  its version badge and download buttons follow the latest published release.
+  The `/sovra-release` skill is discoverable in Codex and helps verify the
+  published downloads and sovra.ae.
+
 ## [0.18.7] — 2026-12-14
 
 - **Chat helpers use the current agent library.** Tools, cards and replies stay as they are.
@@ -4896,7 +4909,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.7...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.7...v0.19.0
 [0.18.7]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.6...v0.18.7
 [0.18.6]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.5...v0.18.6
 [0.18.5]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.4...v0.18.5

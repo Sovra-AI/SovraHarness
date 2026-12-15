@@ -13,11 +13,11 @@
 </p>
 
 <p align="center">
-  <b>Version 0.18.7</b>
+  <b>Version 0.19.0</b>
 </p>
 
 <p align="center">
-  There is no installer download. Clone this repository, then run one command. It prepares the checkout and opens Sovra. You will be running version 0.18.7.
+  There is no installer download. Clone this repository, then run one command. It prepares the checkout and opens Sovra. You will be running version 0.19.0.
 </p>
 
 ```sh
