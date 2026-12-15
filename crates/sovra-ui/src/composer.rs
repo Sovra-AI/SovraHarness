@@ -87,7 +87,11 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
         .relative()
         .w_full()
         .flex_shrink_0()
-        .pt(t.space.medium)
+        .pt(if shell.short_window {
+            t.space.compact
+        } else {
+            t.space.medium
+        })
         .gap(t.space.compact)
         .capture_key_down(cx.listener(Shell::skill_key))
         .capture_action(cx.listener(

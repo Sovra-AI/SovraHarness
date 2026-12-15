@@ -55,12 +55,7 @@ fn reveal(
         if found.visible() && (inside || (taller && overlaps)) {
             return true;
         }
-        let step = px(24.);
-        let delta = if found.bounds().top() < bounds.top() {
-            step
-        } else {
-            -step
-        };
+        let delta = bounds.center().y - found.bounds().center().y;
         window.scroll(pane, ScrollDelta::Pixels(point(px(0.), delta)), cx);
     }
     false
