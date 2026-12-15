@@ -1,1 +1,0 @@
-- **More room for chat controls.** Short chat windows leave more room for message actions and Raspberry Pi pin controls at large text sizes.

@@ -1,1 +1,0 @@
-- **See visual progress on your phone.** Paired iPhone and Android apps can show a screenshot, drawing or static page in the Code conversation while the helper works.
