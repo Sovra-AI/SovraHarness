@@ -588,6 +588,11 @@ impl WorkspaceState {
     /// the route is left alone, so tests without an auth runtime keep working.
     pub fn apply_auth(&mut self, event: &crate::auth::AuthEvent) {
         self.auth.apply(event);
+        self.google.sign_in_email = self
+            .auth
+            .session()
+            .filter(|session| session.provider == crate::auth::AuthProvider::Google)
+            .map(|session| session.email.clone());
         if matches!(
             event,
             crate::auth::AuthEvent::Server(_) | crate::auth::AuthEvent::AdvancedSetup(_)

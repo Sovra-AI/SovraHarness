@@ -932,8 +932,8 @@ impl Shell {
                         }
                         // Google's consent page opens in the person's own browser.
                         if let sovra_core::Event::Google(event) = &event {
-                            if let sovra_core::google::GoogleEvent::OpenSignIn { url } = event {
-                                cx.open_url(url);
+                            if let sovra_core::google::GoogleEvent::OpenSignIn { .. } = event {
+                                let _ = cx.global::<RuntimeClient>().0.send(Command::Google(sovra_core::google::GoogleCommand::OpenSignInPage));
                             }
                             // The catalogue reads its own copy. The shell state
                             // still folds the same event below.
@@ -1031,10 +1031,10 @@ impl Shell {
                             }
                         }
                         if let sovra_core::Event::Auth(
-                            sovra_core::AuthEvent::GoogleSignInStarted { auth_url },
+                            sovra_core::AuthEvent::GoogleSignInStarted { .. },
                         ) = &event
                         {
-                            cx.open_url(auth_url);
+                            shell.open_google_page(cx);
                         }
                         if matches!(&event, sovra_core::Event::Code(_)) {
                             // With no reader holding the conversation, the
@@ -1052,6 +1052,12 @@ impl Shell {
                             );
                             let _ = cx.global::<RuntimeClient>().0.send(command);
                             shell.report_started_schedule_runs(cx);
+                        }
+                        if matches!(&event, sovra_core::Event::Auth(_)) {
+                            shell.models.update(cx, |models, cx| {
+                                models.google.sign_in_email.clone_from(&shell.state.google.sign_in_email);
+                                cx.notify();
+                            });
                         }
                         if matches!(&event, sovra_core::Event::Auth(_))
                             && shell.state.route != ScreenRoute::MainWorkspace
@@ -2060,6 +2066,13 @@ impl Shell {
             .0
             .send(Command::Auth(sovra_core::AuthCommand::StartGoogleSignIn));
         cx.notify();
+    }
+
+    pub(crate) fn open_google_page(&self, cx: &mut Context<Self>) {
+        let _ = cx
+            .global::<RuntimeClient>()
+            .0
+            .send(Command::Auth(sovra_core::AuthCommand::OpenGoogleSignInPage));
     }
 
     pub fn cancel_google_signin(&mut self, cx: &mut Context<Self>) {

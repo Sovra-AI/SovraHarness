@@ -1925,6 +1925,19 @@ fn default_chrome_is_english_and_choosing_another_language_updates_labels(cx: &m
             window.find("login-google-cancel-btn").label(),
             Some("İptal")
         );
+        window.click("login-google-open-again-btn", cx);
+        let open_requests = std::iter::from_fn(|| commands.try_recv().ok())
+            .filter(|cmd| {
+                matches!(
+                    cmd,
+                    Command::Auth(sovra_core::AuthCommand::OpenGoogleSignInPage)
+                )
+            })
+            .count();
+        assert_eq!(
+            open_requests, 2,
+            "the automatic handoff and retry both open the pending Google page"
+        );
     })
     .unwrap();
     // The external browser owns focus while the person signs in.
@@ -2322,7 +2335,7 @@ fn sign_in_starts_in_english_offers_arabic_and_hides_google_until_set_up(cx: &mu
         window.render_frame(cx);
         let google = window.find("login-google-btn");
         assert!(google.visible());
-        assert!(google.bounds().bottom() <= window.find("login-name-input").bounds().top());
+        assert!(google.bounds().top() >= window.find("login-submit-btn").bounds().bottom());
         window.click("login-google-btn", cx);
     })
     .expect("window exists");

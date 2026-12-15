@@ -126,22 +126,6 @@ fn login_form(
     v_flex()
         .w_full()
         .gap(t.space.small)
-        // Only offered when this copy can sign in with Google; otherwise the button
-        // would lead to an error about setup the person cannot do yet.
-        .when(auth.google_ready, |form| {
-            form.child(
-                design::primary_button(
-                    "login-google-btn",
-                    design::chrome(cx, ChromeKey::LoginGoogle),
-                    cx,
-                )
-                .w_full()
-                .disabled(busy)
-                .on_click(cx.listener(|shell, _, _, cx| {
-                    shell.start_google_signin(cx);
-                })),
-            )
-        })
         .child(
             div()
                 .w_full()
@@ -264,16 +248,12 @@ fn login_form(
             )
         })
         .child(
-            (if auth.google_ready {
-                design::button("login-submit-btn", submit_label, cx)
-            } else {
-                design::primary_button("login-submit-btn", submit_label, cx)
-            })
-            .w_full()
-            .disabled(busy)
-            .on_click(cx.listener(|shell, _, _, cx| {
-                shell.submit_login(cx);
-            })),
+            design::primary_button("login-submit-btn", submit_label, cx)
+                .w_full()
+                .disabled(busy)
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.submit_login(cx);
+                })),
         )
         .child(
             design::button(
@@ -306,6 +286,22 @@ fn login_form(
                 .disabled(busy)
                 .on_click(cx.listener(|shell, _, _, cx| shell.open_advanced_signin(cx))),
         )
+        // Only offered when this copy can sign in with Google; otherwise the button
+        // would lead to an error about setup the person cannot do yet.
+        .when(auth.google_ready, |form| {
+            form.child(
+                design::button(
+                    "login-google-btn",
+                    design::chrome(cx, ChromeKey::LoginGoogle),
+                    cx,
+                )
+                .w_full()
+                .disabled(busy)
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.start_google_signin(cx);
+                })),
+            )
+        })
 }
 
 /// English or Arabic, before anything else, so nobody has to read a language they
@@ -357,7 +353,7 @@ fn language_switch(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
 /// listener finishes the sign-in and this screen updates by itself.
 fn google_waiting(auth_url: &str, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    let auth_url = auth_url.to_owned();
+    let copy_url = auth_url.to_owned();
     v_flex()
         .id("login-google-waiting")
         .test_support()
@@ -391,9 +387,17 @@ fn google_waiting(auth_url: &str, cx: &mut Context<Shell>) -> impl IntoElement +
                         design::chrome(cx, ChromeKey::LoginOpenAgain),
                         cx,
                     )
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.open_url(&auth_url);
-                    })),
+                    .on_click(cx.listener(|shell, _, _, cx| shell.open_google_page(cx))),
+                )
+                .child(
+                    design::button(
+                        "login-google-copy-link",
+                        design::chrome(cx, ChromeKey::LoginCopyLink),
+                        cx,
+                    )
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(copy_url.clone()))
+                    }),
                 )
                 .child(
                     design::button(

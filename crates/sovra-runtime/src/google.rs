@@ -126,6 +126,7 @@ impl Drop for GoogleRuntime {
 
 struct Pending {
     canceller: SignInCanceller,
+    browser_open: Option<tokio::task::JoinHandle<()>>,
     /// What to go back to if this attempt does not finish.
     before: GoogleState,
     adding: Option<GoogleService>,
@@ -137,6 +138,9 @@ struct Pending {
 /// its browser wait must end too: a blocked wait would keep the process alive.
 impl Drop for Pending {
     fn drop(&mut self) {
+        if let Some(task) = self.browser_open.take() {
+            task.abort();
+        }
         (self.canceller)();
         self.task.abort();
     }
@@ -253,8 +257,19 @@ impl Worker {
                     }
                 }
             }
-            GoogleCommand::Connect => {
-                let hint = current.account().map(|a| a.email.clone());
+            GoogleCommand::OpenSignInPage => {
+                if let (Some(pending), GoogleState::Connecting { url, .. }) =
+                    (&mut self.pending, current)
+                {
+                    crate::google_browser::open(url, &mut pending.browser_open, &self.handle);
+                }
+            }
+            GoogleCommand::Connect | GoogleCommand::ConnectSignedInAccount { .. } => {
+                let hint = if let GoogleCommand::ConnectSignedInAccount { email } = command {
+                    Some(email)
+                } else {
+                    current.account().map(|a| a.email.clone())
+                };
                 let all = GoogleService::ALL.into_iter().collect();
                 self.sign_in(&connector, all, hint, None).await;
             }
@@ -404,6 +419,7 @@ impl Worker {
         });
         self.pending = Some(Pending {
             canceller: pending_canceller,
+            browser_open: None,
             before,
             adding,
             task,

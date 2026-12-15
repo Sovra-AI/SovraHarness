@@ -25,7 +25,7 @@ struct Catalog {
 }
 
 // Empty cells use the standard English fallback until wording is translated.
-const WIDTH: usize = 100;
+const WIDTH: usize = 101;
 const _: [(); WIDTH] = [(); super::ChromeKey::ALL.len()];
 
 const PACK_FR: [&str; WIDTH] = [
@@ -129,6 +129,7 @@ const PACK_FR: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Copier le lien de connexion",
 ];
 
 const PACK_ES: [&str; WIDTH] = [
@@ -232,6 +233,7 @@ const PACK_ES: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Copiar enlace de inicio de sesión",
 ];
 
 const PACK_ZH: [&str; WIDTH] = [
@@ -335,6 +337,7 @@ const PACK_ZH: [&str; WIDTH] = [
     "",
     "",
     "",
+    "复制登录链接",
 ];
 
 const PACK_ZH_HANT: [&str; WIDTH] = [
@@ -438,6 +441,7 @@ const PACK_ZH_HANT: [&str; WIDTH] = [
     "",
     "",
     "",
+    "複製登入連結",
 ];
 
 const PACK_JA: [&str; WIDTH] = [
@@ -541,6 +545,7 @@ const PACK_JA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "ログインリンクをコピー",
 ];
 
 const PACK_HI: [&str; WIDTH] = [
@@ -644,6 +649,7 @@ const PACK_HI: [&str; WIDTH] = [
     "",
     "",
     "",
+    "साइन इन लिंक कॉपी करें",
 ];
 
 const PACK_PT: [&str; WIDTH] = [
@@ -747,6 +753,7 @@ const PACK_PT: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Copiar link de acesso",
 ];
 
 const PACK_RU: [&str; WIDTH] = [
@@ -850,6 +857,7 @@ const PACK_RU: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Скопировать ссылку для входа",
 ];
 
 const PACK_DE: [&str; WIDTH] = [
@@ -953,6 +961,7 @@ const PACK_DE: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Anmeldelink kopieren",
 ];
 
 const PACK_IT: [&str; WIDTH] = [
@@ -1056,6 +1065,7 @@ const PACK_IT: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Copia il link di accesso",
 ];
 
 const PACK_KO: [&str; WIDTH] = [
@@ -1159,6 +1169,7 @@ const PACK_KO: [&str; WIDTH] = [
     "",
     "",
     "",
+    "로그인 링크 복사",
 ];
 
 const PACK_TR: [&str; WIDTH] = [
@@ -1262,6 +1273,7 @@ const PACK_TR: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Oturum açma bağlantısını kopyala",
 ];
 
 const PACK_NL: [&str; WIDTH] = [
@@ -1365,6 +1377,7 @@ const PACK_NL: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Aanmeldlink kopiëren",
 ];
 
 const PACK_PL: [&str; WIDTH] = [
@@ -1460,6 +1473,7 @@ const PACK_PL: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Wpisz /help, aby zobaczyć wszystkie dostępne umiejętności.",
+    "",
     "",
     "",
     "",
@@ -1571,6 +1585,7 @@ const PACK_VI: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_TH: [&str; WIDTH] = [
@@ -1666,6 +1681,7 @@ const PACK_TH: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "พิมพ์ /help เพื่อดูทักษะทั้งหมดที่ใช้ได้",
+    "",
     "",
     "",
     "",
@@ -1777,6 +1793,7 @@ const PACK_ID: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_MS: [&str; WIDTH] = [
@@ -1872,6 +1889,7 @@ const PACK_MS: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Taip /help untuk melihat semua kemahiran yang tersedia.",
+    "",
     "",
     "",
     "",
@@ -1983,6 +2001,7 @@ const PACK_UK: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_SV: [&str; WIDTH] = [
@@ -2078,6 +2097,7 @@ const PACK_SV: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Skriv /help för att se alla tillgängliga färdigheter.",
+    "",
     "",
     "",
     "",
@@ -2189,6 +2209,7 @@ const PACK_DA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_FI: [&str; WIDTH] = [
@@ -2284,6 +2305,7 @@ const PACK_FI: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Kirjoita /help nähdäksesi kaikki käytettävissä olevat taidot.",
+    "",
     "",
     "",
     "",
@@ -2395,6 +2417,7 @@ const PACK_NO: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_CS: [&str; WIDTH] = [
@@ -2490,6 +2513,7 @@ const PACK_CS: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Napište /help a uvidíte všechny dostupné dovednosti.",
+    "",
     "",
     "",
     "",
@@ -2601,6 +2625,7 @@ const PACK_EL: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_HE: [&str; WIDTH] = [
@@ -2696,6 +2721,7 @@ const PACK_HE: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "כתבו /help כדי לראות את כל המיומנויות הזמינות.",
+    "",
     "",
     "",
     "",
@@ -2807,6 +2833,7 @@ const PACK_FA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_UR: [&str; WIDTH] = [
@@ -2902,6 +2929,7 @@ const PACK_UR: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "تمام دستیاب مہارتیں دیکھنے کے لیے /help لکھیں۔",
+    "",
     "",
     "",
     "",
@@ -3013,6 +3041,7 @@ const PACK_BN: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_TA: [&str; WIDTH] = [
@@ -3108,6 +3137,7 @@ const PACK_TA: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "கிடைக்கும் அனைத்து திறன்களையும் பார்க்க /help என்று எழுதுங்கள்.",
+    "",
     "",
     "",
     "",
@@ -3219,6 +3249,7 @@ const PACK_TE: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_MR: [&str; WIDTH] = [
@@ -3314,6 +3345,7 @@ const PACK_MR: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "उपलब्ध सर्व कौशल्ये पाहण्यासाठी /help लिहा.",
+    "",
     "",
     "",
     "",
@@ -3425,6 +3457,7 @@ const PACK_GU: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_KN: [&str; WIDTH] = [
@@ -3520,6 +3553,7 @@ const PACK_KN: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "ಲಭ್ಯವಿರುವ ಎಲ್ಲಾ ಕೌಶಲ್ಯಗಳನ್ನು ನೋಡಲು /help ಎಂದು ಬರೆಯಿರಿ.",
+    "",
     "",
     "",
     "",
@@ -3631,6 +3665,7 @@ const PACK_ML: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_PA: [&str; WIDTH] = [
@@ -3726,6 +3761,7 @@ const PACK_PA: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "ਸਾਰੇ ਉਪਲਬਧ ਹੁਨਰ ਦੇਖਣ ਲਈ /help ਲਿਖੋ।",
+    "",
     "",
     "",
     "",
@@ -3837,6 +3873,7 @@ const PACK_SW: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_AM: [&str; WIDTH] = [
@@ -3932,6 +3969,7 @@ const PACK_AM: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "ሁሉንም የሚገኙ ክህሎቶች ለማየት /help ይጻፉ።",
+    "",
     "",
     "",
     "",
@@ -4043,6 +4081,7 @@ const PACK_HA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_YO: [&str; WIDTH] = [
@@ -4138,6 +4177,7 @@ const PACK_YO: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Kọ /help láti rí gbogbo ọgbọ́n tó wà.",
+    "",
     "",
     "",
     "",
@@ -4249,6 +4289,7 @@ const PACK_IG: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_ZU: [&str; WIDTH] = [
@@ -4344,6 +4385,7 @@ const PACK_ZU: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Bhala /help ukuze ubone wonke amakhono atholakalayo.",
+    "",
     "",
     "",
     "",
@@ -4455,6 +4497,7 @@ const PACK_AF: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_RO: [&str; WIDTH] = [
@@ -4550,6 +4593,7 @@ const PACK_RO: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Scrie /help ca să vezi toate abilitățile disponibile.",
+    "",
     "",
     "",
     "",
@@ -4661,6 +4705,7 @@ const PACK_HU: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_BG: [&str; WIDTH] = [
@@ -4756,6 +4801,7 @@ const PACK_BG: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Напишете /help, за да видите всички налични умения.",
+    "",
     "",
     "",
     "",
@@ -4867,6 +4913,7 @@ const PACK_HR: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_SK: [&str; WIDTH] = [
@@ -4962,6 +5009,7 @@ const PACK_SK: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Napíšte /help a uvidíte všetky dostupné zručnosti.",
+    "",
     "",
     "",
     "",
@@ -5073,6 +5121,7 @@ const PACK_SL: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_LT: [&str; WIDTH] = [
@@ -5168,6 +5217,7 @@ const PACK_LT: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Parašykite /help ir pamatysite visus galimus įgūdžius.",
+    "",
     "",
     "",
     "",
@@ -5279,6 +5329,7 @@ const PACK_LV: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_ET: [&str; WIDTH] = [
@@ -5374,6 +5425,7 @@ const PACK_ET: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Kirjuta /help, et näha kõiki saadaolevaid oskusi.",
+    "",
     "",
     "",
     "",
@@ -5485,6 +5537,7 @@ const PACK_SR: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_BS: [&str; WIDTH] = [
@@ -5580,6 +5633,7 @@ const PACK_BS: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Upišite /help da vidite sve dostupne vještine.",
+    "",
     "",
     "",
     "",
@@ -5691,6 +5745,7 @@ const PACK_MK: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_SQ: [&str; WIDTH] = [
@@ -5786,6 +5841,7 @@ const PACK_SQ: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Shkruani /help për të parë të gjitha aftësitë e disponueshme.",
+    "",
     "",
     "",
     "",
@@ -5897,6 +5953,7 @@ const PACK_KA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_HY: [&str; WIDTH] = [
@@ -5992,6 +6049,7 @@ const PACK_HY: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Գրեք /help՝ բոլոր հասանելի հմտությունները տեսնելու համար։",
+    "",
     "",
     "",
     "",
@@ -6103,6 +6161,7 @@ const PACK_AZ: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_KK: [&str; WIDTH] = [
@@ -6198,6 +6257,7 @@ const PACK_KK: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Барлық қолжетімді дағдыларды көру үшін /help деп жазыңыз.",
+    "",
     "",
     "",
     "",
@@ -6309,6 +6369,7 @@ const PACK_UZ: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_MN: [&str; WIDTH] = [
@@ -6404,6 +6465,7 @@ const PACK_MN: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Боломжтой бүх ур чадварыг харахын тулд /help гэж бичээрэй.",
+    "",
     "",
     "",
     "",
@@ -6515,6 +6577,7 @@ const PACK_NE: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_SI: [&str; WIDTH] = [
@@ -6610,6 +6673,7 @@ const PACK_SI: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "ලබා ගත හැකි සියලු කුසලතා බැලීමට /help ලියන්න.",
+    "",
     "",
     "",
     "",
@@ -6721,6 +6785,7 @@ const PACK_MY: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_KM: [&str; WIDTH] = [
@@ -6816,6 +6881,7 @@ const PACK_KM: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "សរសេរ /help ដើម្បីមើលជំនាញទាំងអស់ដែលមាន។",
+    "",
     "",
     "",
     "",
@@ -6927,6 +6993,7 @@ const PACK_LO: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_TL: [&str; WIDTH] = [
@@ -7022,6 +7089,7 @@ const PACK_TL: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Isulat ang /help para makita ang lahat ng magagamit na kasanayan.",
+    "",
     "",
     "",
     "",
@@ -7133,6 +7201,7 @@ const PACK_CA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_EU: [&str; WIDTH] = [
@@ -7228,6 +7297,7 @@ const PACK_EU: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Idatzi /help eskuragarri dauden trebetasun guztiak ikusteko.",
+    "",
     "",
     "",
     "",
@@ -7339,6 +7409,7 @@ const PACK_GL: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_CY: [&str; WIDTH] = [
@@ -7434,6 +7505,7 @@ const PACK_CY: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Ysgrifennwch /help i weld yr holl sgiliau sydd ar gael.",
+    "",
     "",
     "",
     "",
@@ -7545,6 +7617,7 @@ const PACK_GA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_IS: [&str; WIDTH] = [
@@ -7640,6 +7713,7 @@ const PACK_IS: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Skrifaðu /help til að sjá alla tiltæka hæfileika.",
+    "",
     "",
     "",
     "",
@@ -7751,6 +7825,7 @@ const PACK_MT: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_LB: [&str; WIDTH] = [
@@ -7846,6 +7921,7 @@ const PACK_LB: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Schreif /help, fir all disponibel Fäegkeeten ze gesinn.",
+    "",
     "",
     "",
     "",
@@ -7957,6 +8033,7 @@ const PACK_BE: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_PS: [&str; WIDTH] = [
@@ -8052,6 +8129,7 @@ const PACK_PS: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "د ټولو شته مهارتونو د لیدو لپاره /help ولیکئ.",
+    "",
     "",
     "",
     "",
@@ -8163,6 +8241,7 @@ const PACK_SD: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_KU: [&str; WIDTH] = [
@@ -8258,6 +8337,7 @@ const PACK_KU: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Ji bo dîtina hemû jêhatîyên berdest /help binivîse.",
+    "",
     "",
     "",
     "",
@@ -8369,6 +8449,7 @@ const PACK_CKB: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_YI: [&str; WIDTH] = [
@@ -8464,6 +8545,7 @@ const PACK_YI: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "שרײַבט /help צו זען אַלע בנימצא סקילז.",
+    "",
     "",
     "",
     "",
@@ -8575,6 +8657,7 @@ const PACK_DV: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_UG: [&str; WIDTH] = [
@@ -8670,6 +8753,7 @@ const PACK_UG: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "بارلىق ئىشلەتكىلى بولىدىغان ماھارەتلەرنى كۆرۈش ئۈچۈن /help نى يېزىڭ.",
+    "",
     "",
     "",
     "",
@@ -8781,6 +8865,7 @@ const PACK_SO: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_RW: [&str; WIDTH] = [
@@ -8876,6 +8961,7 @@ const PACK_RW: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Andika /help urebe ubumenyi bwose buboneka.",
+    "",
     "",
     "",
     "",
@@ -8987,6 +9073,7 @@ const PACK_HT: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
 ];
 
 const PACK_JV: [&str; WIDTH] = [
@@ -9082,6 +9169,7 @@ const PACK_JV: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Tulis /help kanggo ndeleng kabeh katrampilan sing kasedhiya.",
+    "",
     "",
     "",
     "",

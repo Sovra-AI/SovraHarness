@@ -9,17 +9,23 @@ switch per service afterwards. The agent then gets tools for the services that
 are connected and switched on. Everything is in the single binary: no server,
 sidecar or browser extension.
 
-To enter Sovra, choose **Continue with Google** at the top of the welcome form
+To enter Sovra, choose **Continue with Google** on the welcome form
 and sign in in your browser. When sign-in succeeds, Sovra brings your workspace
-forward. If you close the browser early, choose **Open the page again** or **Cancel** in Sovra.
+forward. If you close the browser early, choose **Open the page again** in Sovra. If your browser stays closed, choose
+**Copy sign-in link** and paste it into your browser. **Cancel** returns to the sign-in form.
 
-To give Sovra access to Google services, start with **Connections → Connect Google**. If this copy has no configured
+After Google sign-in, **Connections → Google** shows **Connected** and the email
+you signed in with. Select **Choose Google services** to allow access to Gmail,
+Calendar, Files, Contacts or To-dos on Google’s consent page.
+
+From a local or guest session, start with **Connections → Connect Google**. If this copy has no configured
 client, use **Use my own Google Cloud client** as described below.
 
 ## What the person sees
 
 | State | Card shows | One action |
 | --- | --- | --- |
+| Signed in to Sovra with Google | Connected, with the signed-in email | **Choose Google services** |
 | Not connected | What Sovra can do, the five services | **Connect Google** |
 | Connecting | "Your web browser has opened Google's sign-in page." | Open the page again · Copy link · Cancel |
 | Connected | Avatar initial, name, email; one row + switch per service; "Try asking…" examples | Switch a service; **Disconnect Google** (asks once more) |

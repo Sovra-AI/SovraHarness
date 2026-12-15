@@ -76,7 +76,8 @@ layout. Other languages, and **Text size** from 75–200%, are in **Settings**.
 **View → Zoom In**, **Zoom Out** and **Actual Size** change that same text size.
 
 If you see **Continue with Google**, select it and sign in with Google in your
-browser. Sovra brings your workspace forward when sign-in succeeds.
+browser. Sovra brings your workspace forward when sign-in succeeds. Your Google account
+appears under **Connections → Google**. Choose **Choose Google services** there to allow access.
 
 To create a local account on a fresh workspace, type your
 name and press **Create account & start**, or choose **Continue as guest** and

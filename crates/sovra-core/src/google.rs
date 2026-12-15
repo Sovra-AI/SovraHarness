@@ -303,9 +303,17 @@ pub enum GoogleCommand {
     Load,
     /// Sign in, asking for every service. Also fixes [`GoogleState::NeedsSignIn`].
     Connect,
+    /// Ask for service permissions using the signed-in Google account as a hint.
+    ConnectSignedInAccount {
+        email: String,
+    },
+    OpenSignInPage,
     /// Switch one service on or off. Turning on a service Google did not allow
     /// asks Google for just that one.
-    SetService { service: GoogleService, on: bool },
+    SetService {
+        service: GoogleService,
+        on: bool,
+    },
     /// Stop waiting for the browser.
     Cancel,
     /// Sign out: Google forgets Sovra's access and the account entry is removed.
@@ -334,10 +342,19 @@ pub enum GoogleEvent {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GoogleConnection {
     pub state: GoogleState,
+    /// Google identity verified for the current Sovra session, independent of service grants.
+    pub sign_in_email: Option<String>,
     pub notice: Option<String>,
 }
 
 impl GoogleConnection {
+    pub fn signed_in_without_services(&self) -> Option<&str> {
+        match self.state {
+            GoogleState::NotConnected => self.sign_in_email.as_deref(),
+            _ => None,
+        }
+    }
+
     pub fn apply(&mut self, event: &GoogleEvent) {
         match event {
             GoogleEvent::Changed(state) => {
@@ -356,7 +373,7 @@ impl GoogleConnection {
                         service_info(*service).product
                     )),
                     (GoogleState::Connected(_), GoogleState::NotConnected) => {
-                        Some("Google is disconnected. Sovra can no longer use it.".into())
+                        Some("Google services are disconnected.".into())
                     }
                     (_, GoogleState::Connecting { .. }) => None,
                     _ => self.notice.take(),
