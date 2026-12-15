@@ -111,16 +111,14 @@ Invite family or teammates with one link; everyone stays connected.
 
 Add public/private GitHub plugins or a folder.
 
-Add public/private GitHub plugins or a folder.
-
 | Plugin | What you can do |
 | --- | --- |
 | [Voice](docs/voice.md) | Speak, and hear messages aloud. |
-| [Raspberry Pi](https://github.com/Sovra-AI/sovra-raspberry-pi) | Build projects for Raspberry Pi and Pico boards. |
-| [BeagleBone](https://github.com/Sovra-AI/sovra-beaglebone) | Build and maintain BeagleBone projects. |
-| [Small boards](https://github.com/Sovra-AI/sovra-microcontrollers) | Program a board plugged into this computer. |
+| [Raspberry Pi](https://github.com/Sovra-AI/sovra-raspberry-pi) | Build for Raspberry Pi and Pico boards. |
+| [BeagleBone](https://github.com/Sovra-AI/sovra-beaglebone) | Build BeagleBone projects. |
+| [Small boards](https://github.com/Sovra-AI/sovra-microcontrollers) | Program a connected board. |
 | [Computer pool](https://github.com/Sovra-AI/sovra-compute-pool) | Join computers into a Linux pool (not a normal Windows or Mac). |
-| [Supabase](https://github.com/Sovra-AI/sovra-supabase) | Add sign-in and files to an app on this computer. |
+| [Supabase](https://github.com/Sovra-AI/sovra-supabase) | Add sign-in and files. |
 | [Claude](https://github.com/Sovra-AI/sovra-claude) | Use Claude for coding in your projects. |
 | [Codex](https://github.com/Sovra-AI/sovra-codex) | Use Codex for coding in your projects. |
 | [Grok](https://github.com/Sovra-AI/sovra-grok) | Use Grok for coding in your projects. |
