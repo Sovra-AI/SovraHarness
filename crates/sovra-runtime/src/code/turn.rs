@@ -77,6 +77,7 @@ pub(super) struct Shared {
     /// this" would save.
     pub(super) waiting: Mutex<HashMap<String, Waiting>>,
     pub(super) checkpoints: Mutex<CheckpointLog>,
+    result_files: Mutex<std::collections::BTreeSet<String>>,
     pub(super) snapshots: AtomicBool,
     /// The turn now running (or last run); checkpoints are recorded under it.
     pub(super) turn: Mutex<u32>,
@@ -159,6 +160,7 @@ impl Shared {
             questions: Mutex::new(HashMap::new()),
             waiting: Mutex::new(HashMap::new()),
             checkpoints: Mutex::new(CheckpointLog::default()),
+            result_files: Mutex::default(),
             snapshots: AtomicBool::new(true),
             turn: Mutex::new(0),
             trees: Mutex::new(Vec::new()),
@@ -530,7 +532,22 @@ impl Shared {
     pub(super) fn begin_turn(&self) -> u32 {
         let mut turn = lock(&self.turn);
         *turn += 1;
+        lock(&self.result_files).clear();
         *turn
+    }
+
+    /// Project-relative paths written through the helper’s file tools this turn.
+    pub(super) fn result_paths(&self) -> Vec<String> {
+        lock(&self.result_files).iter().cloned().collect()
+    }
+
+    pub(super) fn wrote_result(&self, path: &str) {
+        lock(&self.result_files).insert(path.to_owned());
+    }
+
+    pub(super) fn result_trees(&self) -> Option<(String, String)> {
+        let turn = *lock(&self.turn);
+        self.restore_spans(turn).ok()?.pop()
     }
 
     /// Whether the current turn changed files that Undo can restore.
@@ -1198,6 +1215,7 @@ impl Access {
                     })
                     .await?
                 };
+                self.shared.wrote_result(&prepared.path);
                 if let Some(before) = before {
                     lock(&self.shared.checkpoints).record(turn, &prepared.path, before);
                 }

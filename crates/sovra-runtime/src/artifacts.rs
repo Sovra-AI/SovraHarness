@@ -291,6 +291,13 @@ impl ArtifactRuntime {
                 None => missing(),
             },
             ArtifactCommand::Open { id } => match self.get(&id).await {
+                Some(artifact)
+                    if artifact.kind == ArtifactKind::Project
+                        && sovra_core::artifacts::WebsiteProject::parse(&artifact.content)
+                            .is_ok_and(|project| project.is_static()) =>
+                {
+                    self.run_project(&id, &artifact.source.session_id).await
+                }
                 Some(artifact) if artifact.kind == ArtifactKind::Project => ArtifactEvent::Error(
                     "Use Build and open to prepare this website project.".into(),
                 ),
@@ -363,6 +370,36 @@ impl ArtifactRuntime {
         for website in websites.into_values() {
             website.stop().await;
         }
+    }
+
+    /// Re-read the previous site's known assets when a follow-up edits just one file.
+    /// A phone never supplies project paths to the desktop.
+    pub(crate) async fn site_paths(&self, session: &str) -> std::collections::BTreeSet<String> {
+        let held = self.library().await;
+        let Some(site) = held.as_ref().and_then(|library| {
+            library
+                .values()
+                .filter(|item| {
+                    item.source.session_id == session
+                        && matches!(item.kind, ArtifactKind::Project | ArtifactKind::Webpage)
+                })
+                .max_by_key(|item| item.updated_at)
+        }) else {
+            return std::collections::BTreeSet::new();
+        };
+        if site.language == "static-website" {
+            return sovra_core::artifacts::WebsiteProject::parse(&site.content)
+                .map(|project| project.files.into_keys().collect())
+                .unwrap_or_default();
+        }
+        if site.kind == ArtifactKind::Webpage {
+            return std::collections::BTreeSet::from(["index.html".to_string()]);
+        }
+        std::collections::BTreeSet::new()
+    }
+
+    pub(crate) async fn save_code_result(&self, draft: ArtifactDraft) -> Result<(), String> {
+        self.save(draft).await.map(|_| ())
     }
 
     async fn save(&self, draft: ArtifactDraft) -> Result<Artifact, String> {
@@ -452,6 +489,29 @@ impl ArtifactRuntime {
             .into_iter()
             .map(|artifact| (artifact.title.clone(), artifact.content.clone()))
             .collect()
+    }
+
+    pub(crate) async fn phone_outputs(&self, chat: &str) -> Result<serde_json::Value, String> {
+        let held = self.library().await;
+        let library = held.as_ref().ok_or(COULD_NOT_OPEN)?;
+        Ok(sovra_core::remote_control::data::outputs(
+            library.values(),
+            chat,
+        ))
+    }
+
+    pub(crate) async fn phone_output(
+        &self,
+        chat: &str,
+        id: &str,
+        version: i64,
+        offset: usize,
+    ) -> Result<Option<serde_json::Value>, String> {
+        let held = self.library().await;
+        let library = held.as_ref().ok_or(COULD_NOT_OPEN)?;
+        Ok(library.get(id).and_then(|item| {
+            sovra_core::remote_control::data::output(item, chat, id, version, offset)
+        }))
     }
 
     async fn get(&self, id: &str) -> Option<Artifact> {

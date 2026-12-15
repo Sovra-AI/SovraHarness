@@ -552,3 +552,83 @@ async fn a_held_snapshot_does_not_stall_stop_or_other_sessions() {
     assert!(ended_with(&done, None), "{done:?}");
     stop(client).await;
 }
+
+#[tokio::test]
+async fn finished_code_request_keeps_the_approved_website_with_its_session() {
+    use sovra_core::artifacts::{ArtifactEvent, ArtifactKind};
+    const PAGE: &str = "<title>Counter</title><button onclick='this.textContent=1'>Count</button>";
+    let writes = AtomicUsize::new(0);
+    let server = http::Server::new(move |request: &http::Request| {
+        if request.path == "/v1/models" {
+            return http::Reply::json(
+                &json!({"data":[{"id":"goal-model","supported_parameters":["tools"]}]}),
+            );
+        }
+        let stream = request.body["stream"] == true;
+        if request
+            .body
+            .get("tools")
+            .and_then(|tools| tools.as_array())
+            .is_none_or(Vec::is_empty)
+        {
+            return reply(
+                &json!({"role":"assistant", "content":"Counter"}),
+                "stop",
+                stream,
+            );
+        }
+        if writes.fetch_add(1, Ordering::SeqCst) == 0 {
+            let arguments = json!({"path":"index.html","content":PAGE}).to_string();
+            reply(
+                &json!({"role":"assistant","tool_calls":[{"index":0,"id":"write-page","type":"function","function":{"name":"write_file","arguments":arguments}}]}),
+                "tool_calls",
+                stream,
+            )
+        } else {
+            reply(
+                &json!({"role":"assistant","content":"Your counter is ready."}),
+                "stop",
+                stream,
+            )
+        }
+    });
+    let root = tempfile::tempdir().unwrap();
+    let client = model_client(root.path(), &server).await;
+    let session = open(&client, root.path()).await;
+    send(
+        &client,
+        CodeCommand::Send {
+            session_id: session.id.clone(),
+            prompt: "Build a one-button counter website".into(),
+        },
+    );
+    let saved = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            match client.events().recv().await.unwrap() {
+                Event::Code(CodeEvent::Call { session_id, call })
+                    if call.state == sovra_core::code::CallState::Asking =>
+                {
+                    send(
+                        &client,
+                        CodeCommand::Answer {
+                            session_id,
+                            call_id: call.call_id,
+                            answer: sovra_core::code::CodeAnswer::Allow,
+                        },
+                    );
+                }
+                Event::Artifacts(ArtifactEvent::Saved(item)) => break item,
+                Event::Code(CodeEvent::TurnEnded { error, .. }) => {
+                    panic!("Turn ended before its result was saved: {error:?}")
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("completed website");
+    assert_eq!(saved.source.session_id, session.id);
+    assert_eq!(saved.kind, ArtifactKind::Webpage);
+    assert_eq!(saved.content, PAGE);
+    stop(client).await;
+}

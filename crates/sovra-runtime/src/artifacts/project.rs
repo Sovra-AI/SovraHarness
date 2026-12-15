@@ -95,14 +95,6 @@ impl ArtifactRuntime {
             runtime: self.clone(),
             id: id.to_owned(),
         };
-        let _ = self
-            .inner
-            .events
-            .send(Event::Artifacts(ArtifactEvent::BuildStatus {
-                id: id.to_owned(),
-                message: Some("Building website — review the commands in chat.".into()),
-            }))
-            .await;
         let result = self.build_project(id, session).await;
         drop(building);
         result.unwrap_or_else(ArtifactEvent::Error)
@@ -117,6 +109,35 @@ impl ArtifactRuntime {
             return Err("Choose a saved website project.".into());
         }
         let project = WebsiteProject::parse(&artifact.content)?;
+        if project.is_static() {
+            let files = project
+                .files
+                .into_iter()
+                .map(|(path, text)| {
+                    let asset = hosting::Asset {
+                        mime: mime(&path),
+                        bytes: text.into_bytes(),
+                    };
+                    (path, asset)
+                })
+                .collect();
+            let mut websites = self.inner.websites.lock().await;
+            if websites.len() >= 8 && !websites.contains_key(id) {
+                return Err("Stop a running website before starting another.".into());
+            }
+            let url = hosting::host(&mut websites, id, files, false)
+                .await
+                .map_err(|error| error.to_string())?;
+            return Ok(ArtifactEvent::Deployed { id: id.into(), url });
+        }
+        let _ = self
+            .inner
+            .events
+            .send(Event::Artifacts(ArtifactEvent::BuildStatus {
+                id: id.to_owned(),
+                message: Some("Building website — review the commands in chat.".into()),
+            }))
+            .await;
         let terminal = self.inner.terminal.as_ref().ok_or("Enable terminal access in Settings to build framework projects. Node.js and npm must be installed.")?;
         let sequence = self.inner.sequence.fetch_add(1, Ordering::Relaxed);
         // create_dir (not create_dir_all) refuses pre-existing workspaces.

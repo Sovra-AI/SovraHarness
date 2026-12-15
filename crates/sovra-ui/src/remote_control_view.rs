@@ -230,6 +230,7 @@ pub(crate) fn execute(
     request: UiRequest,
     prefix: &str,
     revision: Option<&str>,
+    sessions: Option<(String, Option<String>)>,
     viewport: gpui_kit::Bounds<gpui_kit::Pixels>,
     window: &mut Window,
     cx: &mut App,
@@ -258,6 +259,10 @@ pub(crate) fn execute(
     let request = match request {
         UiRequest::Inspect {} => {
             slim(&mut snapshot);
+            if let Some((chat, code)) = sessions {
+                snapshot["chat_session"] = chat.into();
+                snapshot["code_session"] = code.into();
+            }
             snapshot["revision"] = current.into();
             // `view` names everything the phone is sent, words and positions included,
             // where `revision` only has to guard a press. A phone that sends back the

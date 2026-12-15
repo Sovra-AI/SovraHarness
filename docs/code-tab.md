@@ -93,6 +93,13 @@ start in a project, follow the helper as it works, allow or decline a step, answ
 questions, stop it, undo its changes, and read the files and what it changed. What the
 phone reads of this page is in [Code on a phone](remote-control.md#code-on-a-phone).
 
+After a successful request that creates a static website, tap **Open website** in
+the phone conversation. A single HTML file opens directly. A project with an
+`index.html` and companion text assets can keep its scripts and styles together.
+The result is served on the phone while it is open. The paired computer supplies
+the files. A wider Code pane shows the result beside the conversation, and
+**More results** opens earlier saved work.
+
 ### Starting from a board
 
 On **Plugins**, each board plugin (Raspberry Pi, BeagleBone, Small boards) asks

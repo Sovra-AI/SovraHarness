@@ -1183,10 +1183,15 @@ impl Shell {
                                     .accepts(generation, phone, session)
                         });
                         if allowed && deadline > std::time::Instant::now() {
+                            let sessions = this.upgrade().map(|shell| {
+                                let state = &shell.read(cx).state;
+                                (state.session_id.clone(), state.code.active_session().map(|session| session.id.clone()))
+                            });
                             crate::remote_control_view::execute(
                                 request,
                                 &format!("{}:{}", generation.to_hex(), session.to_hex()),
                                 revision.as_deref(),
+                                sessions,
                                 gpui_kit::Bounds::new(
                                     gpui_kit::Point::default(),
                                     window.viewport_size(),

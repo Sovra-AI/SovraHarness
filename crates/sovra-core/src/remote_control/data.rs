@@ -40,6 +40,17 @@ pub enum DataQuery {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<usize>,
     },
+    /// Saved outputs belonging to a conversation, newest first.
+    Outputs {
+        chat: String,
+    },
+    /// Read one current version; never accept a filesystem path from the phone.
+    Output {
+        chat: String,
+        id: String,
+        updated_at_ms: i64,
+        offset: usize,
+    },
     Schedules {},
     Skills {},
     /// The bell's list, newest first, with the unread count and update state.
@@ -55,12 +66,20 @@ impl DataQuery {
             Self::Chats { limit }
             | Self::Messages { limit, .. }
             | Self::Notifications { limit } => *limit,
-            Self::Schedules {} | Self::Skills {} => None,
+            Self::Schedules {} | Self::Skills {} | Self::Outputs { .. } | Self::Output { .. } => {
+                None
+            }
         };
         if limit.is_some_and(|limit| limit == 0 || limit > MAX_PAGE) {
             return Err(WireError);
         }
-        if let Self::Messages { chat, .. } = self
+        if let Self::Output { id, .. } = self
+            && (id.is_empty() || id.len() > MAX_CHAT_ID_BYTES || id.chars().any(char::is_control))
+        {
+            return Err(WireError);
+        }
+        if let Self::Messages { chat, .. } | Self::Outputs { chat } | Self::Output { chat, .. } =
+            self
             && (chat.is_empty()
                 || chat.len() > MAX_CHAT_ID_BYTES
                 || chat.chars().any(char::is_control))
@@ -183,6 +202,58 @@ pub fn notifications(
     })
 }
 
+/// Saved results are scoped to the chat that produced them. Earlier versions stay on the host.
+pub fn outputs<'a>(
+    items: impl IntoIterator<Item = &'a crate::artifacts::Artifact>,
+    chat: &str,
+) -> Value {
+    let mut results: Vec<_> = items
+        .into_iter()
+        .filter(|item| item.source.session_id == chat)
+        .collect();
+    results.sort_unstable_by(|a, b| {
+        b.updated_at
+            .cmp(&a.updated_at)
+            .then_with(|| b.id.cmp(&a.id))
+    });
+    let rows: Vec<_> = results
+        .into_iter()
+        .take(MAX_PAGE)
+        .map(|item| {
+            json!({
+                "id": item.id, "title": item.title, "kind": if item.kind == crate::artifacts::ArtifactKind::Project && item.language == "static-website" { json!("static_website") } else { json!(item.kind) },
+                "file_name": item.file_name(), "updated_at_ms": item.updated_at.0,
+            })
+        })
+        .collect();
+    json!({ "outputs": rows })
+}
+
+/// UTF-8 byte offsets let a client assemble a file without splitting a character.
+pub fn output(
+    item: &crate::artifacts::Artifact,
+    chat: &str,
+    id: &str,
+    updated_at_ms: i64,
+    offset: usize,
+) -> Option<Value> {
+    if item.source.session_id != chat || item.id != id || item.updated_at.0 != updated_at_ms {
+        return None;
+    }
+    let content = if item.kind == crate::artifacts::ArtifactKind::Table {
+        std::borrow::Cow::Owned(item.export_text())
+    } else {
+        std::borrow::Cow::Borrowed(&item.content)
+    };
+    let rest = content.get(offset..)?;
+    let length = rest.floor_char_boundary(rest.len().min(64 * 1024));
+    let end = offset + length;
+    Some(
+        json!({ "id": id, "updated_at_ms": updated_at_ms, "offset": offset,
+        "text": &rest[..length], "next": (end < content.len()).then_some(end) }),
+    )
+}
+
 /// The same words the Schedules page shows for each task.
 pub fn schedules(book: &ScheduleBook, now: Timestamp, zone: &LocalZone) -> Value {
     let latest = latest_runs(&book.runs);
@@ -231,6 +302,49 @@ pub fn skills(skills: &[Skill]) -> Value {
 mod tests {
     use super::*;
     use crate::agui::ChatMessage;
+
+    #[test]
+    fn output_pages_preserve_a_website_and_reject_stale_or_unrelated_reads() {
+        use crate::artifacts::{Artifact, ArtifactDraft, ArtifactKind, ArtifactSource};
+        let html = format!(
+            "{}🌱<button onclick='this.textContent=1'>Count</button>",
+            " ".repeat(65535)
+        );
+        let draft = ArtifactDraft {
+            title: "Counter".into(),
+            kind: ArtifactKind::Webpage,
+            language: "html".into(),
+            content: html.clone(),
+            source: ArtifactSource {
+                session_id: "chat".into(),
+                ..Default::default()
+            },
+        };
+        let items = [Artifact::from_draft("result".into(), draft, Timestamp(12))];
+        assert_eq!(outputs(&items, "other")["outputs"], json!([]));
+        assert_eq!(
+            outputs(&items, "chat")["outputs"][0]["file_name"],
+            "Counter.html"
+        );
+        let fixture: Value =
+            serde_json::from_str(include_str!("fixtures/outputs-response.json")).unwrap();
+        assert_eq!(outputs(&items, "chat"), fixture);
+        let first = output(&items[0], "chat", "result", 12, 0).unwrap();
+        assert_eq!(first["next"], 65535);
+        let last = output(&items[0], "chat", "result", 12, 65535).unwrap();
+        assert!(last["next"].is_null());
+        assert_eq!(
+            format!(
+                "{}{}",
+                first["text"].as_str().unwrap(),
+                last["text"].as_str().unwrap()
+            ),
+            html
+        );
+        assert!(output(&items[0], "chat", "result", 12, 65536).is_none());
+        assert!(output(&items[0], "chat", "result", 11, 0).is_none());
+        assert!(output(&items[0], "other", "result", 12, 0).is_none());
+    }
 
     #[test]
     fn notifications_match_the_published_phone_fixture() {

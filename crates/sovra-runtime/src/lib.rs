@@ -676,9 +676,17 @@ async fn serve(
         events.clone(),
         &handle,
     );
+    // Browser views are throwaway copies, so the OS temp directory is the right home.
+    let artifact_library = artifacts::ArtifactRuntime::new(
+        memory.clone(),
+        events.clone(),
+        std::env::temp_dir().join("sovra-artifact-views"),
+        terminal.project_access(),
+    );
     let mut code = code::CodeRuntime::start(
         code,
         code::CodeServices {
+            results: Some(artifact_library.clone()),
             harnesses: models.as_ref().map(models::ModelsRuntime::harness_source),
             commands: terminal.command_host(),
             search: Some(search.clone()),
@@ -737,13 +745,6 @@ async fn serve(
         memory_semantic.service.clone(),
         events.clone(),
         &handle,
-    );
-    // Browser views are throwaway copies, so the OS temp directory is the right home.
-    let artifact_library = artifacts::ArtifactRuntime::new(
-        memory.clone(),
-        events.clone(),
-        std::env::temp_dir().join("sovra-artifact-views"),
-        terminal.project_access(),
     );
     training.attach_knowledge(training::MarkedKnowledge {
         index: index.clone(),
@@ -832,6 +833,7 @@ async fn serve(
         events.clone(),
         &handle,
         remote_control::RemoteData {
+            artifacts: Some(artifact_library.clone()),
             memory: memory.clone(),
             skills: Arc::clone(&skills.catalog),
             schedules: Some(schedules.reader()),
