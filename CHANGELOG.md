@@ -13,6 +13,10 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.20.1] — 2026-12-15
+
+- **Find API keys in Models.** Choose a provider under **API keys**, or follow the key button on a model to paste the key for that connection.
+
 ## [0.20.0] — 2026-12-15
 
 - **More room for chat controls.** Short chat windows leave more room for message actions and Raspberry Pi pin controls at large text sizes.
@@ -4918,7 +4922,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.20.1...HEAD
+[0.20.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.7...v0.19.0
 [0.18.7]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.6...v0.18.7
