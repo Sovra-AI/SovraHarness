@@ -106,9 +106,10 @@ async fn run(cancel: bool) {
             release.close();
         }
     };
-    let (result, ()) = Box::pin(tokio::time::timeout(Duration::from_secs(5), async {
-        futures::join!(task, proof)
-    }))
+    let (result, ()) = Box::pin(tokio::time::timeout(
+        Duration::from_secs(5),
+        Box::pin(async { futures::join!(task, proof) }),
+    ))
     .await
     .unwrap();
     if cancel {

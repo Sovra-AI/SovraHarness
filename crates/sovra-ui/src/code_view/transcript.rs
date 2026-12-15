@@ -68,7 +68,7 @@ impl CodeView {
             window.defer(cx, move |_, cx| {
                 if let Some(shell) = shell.upgrade() {
                     shell.update(cx, |shell, cx| {
-                        shell.read_aloud(format!("code-message-{index}"), words, cx);
+                        shell.read_aloud(format!("code-message-{index}"), words, true, cx);
                     });
                 }
             });

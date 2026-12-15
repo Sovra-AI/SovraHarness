@@ -2331,7 +2331,7 @@ impl Shell {
                     && (state.message_id.is_some() || state.notice.is_some())
                 {
                     self.voice.awaiting_playback = false;
-                    self.voice.open = state.notice.is_some();
+                    self.voice.open = state.notice.is_some() || self.voice.open;
                 }
                 if was_playing && state.activity == sovra_core::voice::VoiceActivity::Idle {
                     self.voice.open = state.notice.is_some();
@@ -3112,9 +3112,11 @@ impl Render for Shell {
         .then(|| self.render_title_bar(cx));
         // Linux windows framed by the system have no bar of ours: the bell and the
         // update pill move to the bottom right instead, so they are always there.
-        let status_bell = title_bar.is_none().then(|| {
+        let has_bottom_status_controls = title_bar.is_none();
+        let status_bell = has_bottom_status_controls.then(|| {
             let pill = crate::notifications_view::update_pill(self, cx);
-            let bell = crate::notifications_view::bell(self, gpui_kit::Anchor::BottomRight, cx);
+            let bell =
+                crate::notifications_view::bell(self, gpui_kit::Anchor::BottomRight, false, cx);
             pill.into_iter().chain(std::iter::once(bell))
         });
         v_flex()
@@ -3152,7 +3154,7 @@ impl Render for Shell {
                             .flex_shrink(1.)
                             .truncate()
                             .px(t.space.small)
-                            .child(concat!("Sovra ", env!("CARGO_PKG_VERSION"))),
+                            .child(env!("CARGO_PKG_VERSION")),
                     )
                     // What the open Code project has used, as OpenCode's status shows.
                     .children(self.code_usage(cx).map(|usage| {
@@ -3165,8 +3167,8 @@ impl Render for Shell {
                             .truncate()
                             .child(usage)
                     }))
-                    // The model sits bottom right; a working connection needs no word, but
-                    // a missing one still says so beside it.
+                    // Keep the model label short so notification controls remain visible
+                    // beside it at large text sizes.
                     .child({
                         let model = self.status_model(cx);
                         let foreground = cx.theme().foreground;
@@ -3175,10 +3177,13 @@ impl Render for Shell {
                             RuntimeStatus::Ready { .. } => None,
                             RuntimeStatus::Stopped => Some("Disconnected"),
                         };
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .flex_shrink(1.)
+                        let controls = h_flex().flex_shrink_0();
+                        let controls = if has_bottom_status_controls {
+                            controls.relative().left(-t.space.medium)
+                        } else {
+                            controls
+                        };
+                        controls
                             .items_center()
                             .justify_end()
                             .gap(t.space.small)
@@ -3206,6 +3211,9 @@ impl Render for Shell {
                                         .build(window, cx)
                                     })
                                     .cursor_pointer()
+                                    .min_w_0()
+                                    .max_w(gpui_kit::relative(0.12))
+                                    .truncate()
                                     .rounded(t.radius.small)
                                     .px(t.space.small)
                                     .hover(move |style| style.text_color(foreground))
@@ -3356,6 +3364,7 @@ impl Shell {
             .child(crate::notifications_view::bell(
                 self,
                 gpui_kit::Anchor::TopRight,
+                true,
                 cx,
             ))
     }

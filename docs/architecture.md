@@ -130,17 +130,15 @@ Library boundaries use `thiserror`; the composition root and xtask use `anyhow`.
 Structured logging uses `tracing` and daily rolling logs. The workspace forbids
 unsafe code; this does not claim that third-party dependencies contain none.
 
-## Distribution: Velopack
+## Distribution and updates
 
-`VelopackApp::build().run()` handles installer hooks at the start of `main`.
-`cargo xtask dist` packages the host platform. A versioned release publishes
-installers for macOS, Windows, and Linux ([Releasing](releasing.md)). Signing is
-conditional on configured secrets. All tests run locally through the harness
-built-in MCP server before that release. GitHub is not a fallback test path.
-Installed copies update themselves through the `AppUpdater` port: Velopack in
-`sovra-app`, scheduling in `sovra-core::updates`, one worker in `sovra-runtime`
-([Notifications and updates](notifications.md)). Follow [Releasing](releasing.md).
-The open list is the [roadmap](roadmap.md).
+Sovra is currently distributed from source; binary installers, update feeds
+and GitHub Actions are paused. Users can build the host platform with
+`cargo xtask dev`; the current version and steps are in the [README](../README.md).
+The code still contains Velopack installer hooks and the `AppUpdater` port for
+existing installs, but no new binary releases are published. See
+[Source versions](releasing.md), [Notifications and updates](notifications.md)
+and the [roadmap](roadmap.md).
 
 ## Checks and tests
 

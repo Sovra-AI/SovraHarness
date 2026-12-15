@@ -51,12 +51,12 @@ cargo xtask <command>
                (dev, run, ci and dist do this first; a checkout downloads it once)
   plugin-wasm  Rebuild plugin.wasm (this repository's code plugin) from examples/code-plugin
   check-plugin Check that the committed plugin.wasm is what examples/code-plugin builds to
-  release-status  Say whether a release is due, and what the next version is
-  release-watch   Verify online readiness for an automatic release pull request
-  release      Prepare the release commit: bump the version in Cargo.toml and Cargo.lock and
+  release-status  Show waiting changelog entries and the next source version
+  release-watch   Legacy online check for binary releases (publishing is paused)
+  release      Prepare the source version commit: bump Cargo.toml, Cargo.lock and README.md and
                move Unreleased and changelog.d/ under it in CHANGELOG.md
                ([patch|minor|major] [--dry-run])
-  check-release   Check that Cargo.toml, Cargo.lock and CHANGELOG.md name the same version,
+  check-release   Check that Cargo.toml, Cargo.lock, README.md and CHANGELOG.md name the same version,
                and that every changelog.d/ entry file is well formed
   pr           Push this branch and open its pull request, left open. All tests run locally through the harness built-in MCP server (`sovra --development-mcp`). GitHub is not a fallback test path
                ([--draft] [--skip-changelog] [--no-auto-merge])

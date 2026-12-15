@@ -1,1 +1,0 @@
-- **See the current app version before downloading.** The README and SovraSite show the version on GitHub `main` separately from the latest published download.

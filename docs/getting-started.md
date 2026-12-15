@@ -5,72 +5,22 @@ details and working with your files. Your choice of model determines where chat
 content is processed: a cloud connection sends it to that provider; a local
 model runs on its configured computer.
 
-## Install Sovra
+## Build Sovra from source
 
-The [project page](../README.md) has a download button for each system. They
-fetch the newest installer from
-[GitHub Releases](https://github.com/Sovra-AI/SovraHarness/releases):
+Sovra is distributed from source for now. The [README](../README.md#build-from-source)
+has the current source version, prerequisites for each platform and the build
+commands. On Linux, follow the X11 and system-library setup in
+[Native development](development.md) before building.
 
-| Your computer | File |
-| --- | --- |
-| Mac with an Apple chip | `SovraHarness-osx-Setup.pkg` |
-| Windows, 64-bit | `SovraHarness-win-Setup.exe` |
-| Linux, 64-bit | Not in the signed download. `SovraHarness.AppImage` is not published until it can be signed. |
-
-On Windows, setup checks for Microsoft Edge WebView2, which displays plugin
-workspaces, and the Visual C++ runtime. It can install either when needed. Keep
-Internet access available during setup. The Linux installer is not on the
-release; the notes below are for a file you already have.
-
-macOS and Windows installers on the release are signed. The Linux installer is
-not published, because this project has no Linux signing secret. Sovra does not check for updates by itself: come back to the
-releases page for a newer version (see the [roadmap](roadmap.md)).
-
-### Linux: Ubuntu 24.04 setup
-
-A future signed Linux download is for 64-bit Intel/AMD computers. It needs some
-system libraries installed separately, including WebKitGTK 4.1 for plugin
-workspaces. Without them, the AppImage may fail before any window appears.
-
-1. Use an **X11** desktop session. Save any open work and sign out. On Ubuntu's
-   sign-in screen, select your name, choose **Ubuntu on Xorg** from the session
-   menu, then sign in. Plugin workspaces do not currently open under Wayland.
-2. Open **Terminal** and run these commands. Ubuntu may ask for your computer's
-   password; this installs the libraries Sovra needs:
-
-   ```sh
-   sudo apt update
-   sudo apt install ca-certificates fonts-dejavu-core libasound2t64 \
-     libfontconfig1 libfuse2t64 libvulkan1 libwayland-client0 \
-     libwebkit2gtk-4.1-0 libx11-xcb1 libxkbcommon-x11-0 libzstd1 \
-     mesa-vulkan-drivers
-   ```
-
-3. When a signed `SovraHarness.AppImage` is published, download it from
-   [GitHub Releases](https://github.com/Sovra-AI/SovraHarness/releases). If it is
-   in your **Downloads** folder, make it executable and open it:
-
-   ```sh
-   chmod +x "$HOME/Downloads/SovraHarness.AppImage"
-   "$HOME/Downloads/SovraHarness.AppImage"
-   ```
-
-Sovra should show its sign-in screen, where **Continue as guest** lets you try
-it without an account. To try a workspace without connecting an AI, open
+After `cargo xtask dev` opens the app, **Continue as guest** lets you try it
+without an account. To explore a workspace without connecting an AI, open
 **Skills → Add extra tools, charts and planning boards → Try the example**.
-
-If startup reports a missing `.so` library, finish step 2 and launch again.
-For a FUSE error, check that `libfuse2t64` installed successfully; that is the
-Ubuntu 24.04 package named in the [AppImage FUSE guide](https://docs.appimage.org/user-guide/troubleshooting/fuse.html).
-Other distributions use different package names. See the
-[packaging limitations](releasing.md#release-limitations) before choosing a
-different Linux setup.
 
 ## Launch and sign in
 
 For a source checkout, follow [Native development](development.md) to install
-the build prerequisites and run `cargo xtask dev`. Installed builds can be
-launched normally. The interface starts in English. On the sign-in screen,
+the build prerequisites and run `cargo xtask dev`. The interface starts in
+English. On the sign-in screen,
 **English** and **العربية** switch the language; Arabic uses a right-to-left
 layout. Other languages, and **Text size** from 75–200%, are in **Settings**.
 **View → Zoom In**, **Zoom Out** and **Actual Size** change that same text size.

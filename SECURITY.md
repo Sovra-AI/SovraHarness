@@ -43,18 +43,14 @@ backport policy.
 
 - TLS is rustls only; OpenSSL is banned (`deny.toml`).
 - No git dependencies or wildcard versions; every dependency is pinned
-  through the root `[workspace.dependencies]` and vetted by `cargo-deny`
-  (licenses, advisories) in CI.
+  through the root `[workspace.dependencies]` and vetted by local `cargo xtask ci`
+  (`cargo-deny` checks licenses and advisories).
 - `unsafe` is forbidden across the workspace.
-- The Rust toolchain is pinned (`rust-toolchain.toml`); the release workflow
-  packages with Velopack and signs when signing credentials are configured.
-  Official macOS and Windows installers are uploaded only after their signature
-  checks pass. If a signing secret is missing or the check fails, that platform's
-  installer is not uploaded. This repository has no Linux code-signing secret, so
-  the official Linux installer is not uploaded. A local `cargo xtask dist` package
-  is not a published installer. Installed copies check the published GitHub
-  Release feed every few hours; Velopack verifies each package's hash before
-  applying it after Sovra closes ([Notifications and updates](docs/notifications.md)).
+- The Rust toolchain is pinned (`rust-toolchain.toml`). Sovra is currently
+  distributed from source; binary publishing and GitHub Actions are paused.
+  Previously published installers remain on GitHub and their update checks still
+  verify package hashes. New source changes are not delivered through those feeds;
+  build them from this repository. See [Source versions](docs/releasing.md).
 
 ## Data and execution boundaries
 

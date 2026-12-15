@@ -798,11 +798,20 @@ async fn read_aloud_refuses_empty_long_unready_and_recording_and_keeps_speed() {
     let pid = pid_of(&spoken[0]);
     let mut reap = Reap(pid);
     audio.release.store(true, Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while audio.active.load(Ordering::SeqCst) != 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("held playback returned after release");
+    send(&client, VoiceCommand::SetSpeed(150));
+    let after_playback_exit = state(&client, |s| s.speed_percent == 150).await;
+    assert_eq!(after_playback_exit.activity, VoiceActivity::Idle);
     stage("paced-idle");
-    let idle = state(&client, |s| s.activity == VoiceActivity::Idle).await;
     assert_eq!(audio.playbacks.load(Ordering::SeqCst), 1);
     // The saved speed stays after the message, for the next reading.
-    assert_eq!(idle.speed_percent, 150);
+    assert_eq!(after_playback_exit.speed_percent, 150);
     send(&client, VoiceCommand::Remove);
     state(&client, |s| !s.installed).await;
     wait_until_gone(pid).await;

@@ -1,16 +1,7 @@
-# Push to main, or a matching vX.Y.Z tag → build per OS → sign, verify, then
-# upload. A platform with no signing secret, or a failed signature check, does
-# not upload its official installer and does not block a platform that passed.
-# Velopack feeds and the GitHub Release are published only from those verified
-# installers. Linux has no signing secret, so it is not uploaded.
-# Nothing is published unless CI passes on the exact source revision. A main
-# push already starts CI.yml, so Release waits for that run instead of repeating
-# the full suite. Manually selected candidates and tags run the reusable CI here.
-# The package version comes from Cargo.toml. It is never the branch name.
-# Update feeds are produced here; installed copies read them (docs/notifications.md).
-# A version already published is not published again. A push that leaves the
-# version alone builds it only when its release is missing or incomplete (an
-# earlier run for it failed) and no earlier run is still working on it.
+# Legacy binary packaging. Binary releases are paused while users build from
+# source. This workflow has no push or tag trigger, and publishing requires a
+# push event, so it cannot publish packages under the current configuration.
+# Do not dispatch or re-enable it without changing the source-only policy.
 #
 # Repository settings for sign-in (Settings → Secrets and variables → Actions).
 # Google requires both settings for distribution. The GitHub id is optional.
@@ -31,10 +22,7 @@
 name: Release
 
 on: # zizmor: ignore[concurrency-limits]
-  push:
-    branches: [main]
-    tags: ["v*"]
-  # Build and verify a candidate from the selected branch without publishing.
+  # Binary release publishing is paused while users build from source.
   workflow_dispatch:
 
 # No workflow-level concurrency group: GitHub keeps one waiting run per group
@@ -64,6 +52,7 @@ env:
 jobs:
   prepare:
     name: Select release version
+    if: false # paused; source versions are pushed without binary publishing
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

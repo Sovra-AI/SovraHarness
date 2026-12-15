@@ -100,7 +100,14 @@ fn bell_badge_pill_and_list_fit_and_work_at_every_size(cx: &mut TestAppContext) 
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
                 let bell = window.find("notifications-bell");
+                let model = window.find("status-model").bounds();
+                let version = window.find("status-version").bounds();
+                let pill = window.find("update-ready-pill").bounds();
                 assert!(bell.visible(), "bell at {width}x{height} {scale}%");
+                assert!(bell.bounds().right() <= px(width));
+                assert!(model.right() <= px(width));
+                assert!(version.right() <= px(width));
+                assert!(pill.right() <= px(width));
                 assert!(
                     bell.bounds().right() <= px(width),
                     "{mode:?} bell {:?} at {width}x{height} {scale}%",

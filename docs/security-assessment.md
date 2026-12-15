@@ -247,14 +247,12 @@ platform graphs and reachable inputs; a passing deny gate does not mean zero
 known advisories. No advisory exploitability determination is made here solely
 from an ignore entry.
 Evidence: [workspace lints](../Cargo.toml), [dependency policy](../deny.toml),
-[CI gate](../.github/workflows/ci.yml).
+local `cargo xtask ci`. GitHub Actions is paused.
 
-The release workflow uploads a platform only after its signature check passes.
-A missing signing secret, or a failed check, skips that platform and still
-uploads the platforms that passed. Linux has no code-signing secret, so its
-official installer is not uploaded. A release that was published before this
-change is not rewritten; verify that downloaded file's signature separately.
-Evidence: [release workflow](../.github/workflows/release.yml).
+Binary publishing is paused, and the release workflow has no push or tag
+trigger. Previously published installers remain available and are not changed;
+verify their signatures separately when using one. Current source changes are
+built by users from this repository. Evidence: [source version procedure](releasing.md).
 
 **AI-specific threat model.**
 A malicious document, repository instruction, retrieved fact or tool response
@@ -359,7 +357,7 @@ verification in this review. Sources: [online storage](online-storage.md),
 | --- | --- | --- | --- |
 | High when used remotely | Plain HTTP is only for this computer | Keep refusing every other plain-HTTP server | Regressions cover localhost, loopback, and a refused home-network address |
 | High for hostile code | Ordinary coding/MCP programs are trusted native processes | Provide real OS isolation or clearly scope execution to trusted projects | Platform escape and denied-access tests |
-| High for release assurance | An unsigned installer is not uploaded | A missing signature skips that platform and still uploads the others | The release decision test, plus the signature log from a real release run |
+| High while binaries are paused | Existing installers remain on the old feed; new source changes are not delivered as packages | Users build current source; resume signed packages only after complete platform verification | Local source build and, if binary distribution resumes, signature logs from every platform |
 | Medium, exposure-dependent | Windows private files get an owner-only access list with inheritance off | Keep refusing a grant to anyone else | The access-list decision is tested. A second Windows account was not used |
 | Medium | A sign-in name is resolved before the browser opens | Keep refusing a private, link-local, or loopback answer unless it is the typed address | Injected answers cover 127.0.0.1, a private address, and 169.254.169.254 |
 | Medium, availability | A plugin that runs out of time is reported as too slow | Keep the startup clock, and do not treat a late join as success | Regressions cover a slow start and a late join. The blocking worker is not killed at that instant |
