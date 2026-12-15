@@ -569,6 +569,7 @@ impl Shell {
                 // Words of a reply still being written change the conversation
                 // and nothing else the window shows.
                 let only_streamed_words = batch.iter().all(streams_reply_words);
+                let mut return_from_google = false;
                 let applied = this.update(cx, |shell, cx| {
                     // The meter updates ten times a second. A standalone recording snapshot
                     // only needs the composer redrawn. Mixed batches follow the normal path.
@@ -1016,6 +1017,13 @@ impl Shell {
                             });
                         }
                         if let sovra_core::Event::Auth(auth_event) = &event {
+                            match auth_event {
+                                sovra_core::AuthEvent::SignedIn { .. } => {
+                                    return_from_google = matches!(shell.state.auth.phase, sovra_core::AuthPhase::WaitingForGoogle { .. });
+                                }
+                                sovra_core::AuthEvent::SignedOut => return_from_google = false,
+                                _ => {}
+                            }
                             let form_visible = shell.state.route == ScreenRoute::Login && shell.advanced_signin_open;
                             shell.advanced_signin.update(cx, |view, cx| view.observed(auth_event, form_visible, cx));
                             if let sovra_core::AuthEvent::AdvancedSignInProgress(sovra_core::advanced_signin::SignInProgress::Browser { url }) = auth_event {
@@ -1136,6 +1144,9 @@ impl Shell {
                 }
                 if clear_login_password {
                     let _ = development_window.update(cx, |_, window, cx| {
+                        if return_from_google {
+                            window.activate_window();
+                        }
                         if let Some(shell) = this.upgrade() {
                             shell
                                 .read(cx)

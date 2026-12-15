@@ -1927,6 +1927,10 @@ fn default_chrome_is_english_and_choosing_another_language_updates_labels(cx: &m
         );
     })
     .unwrap();
+    // The external browser owns focus while the person signs in.
+    cx.add_empty_window()
+        .update(|other, _| other.activate_window());
+    assert_ne!(cx.update(|app| app.active_window()), Some(window.into()));
     events
         .send_blocking(Event::Auth(sovra_core::AuthEvent::SignedIn {
             session: sovra_core::AuthSession {
@@ -1942,6 +1946,7 @@ fn default_chrome_is_english_and_choosing_another_language_updates_labels(cx: &m
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(16));
     cx.run_until_parked();
+    assert_eq!(cx.update(|app| app.active_window()), Some(window.into()));
     events
         .send_blocking(Event::Models(ModelEvent::PreferencesChanged(
             ModelPreferences {
@@ -2315,9 +2320,18 @@ fn sign_in_starts_in_english_offers_arabic_and_hides_google_until_set_up(cx: &mu
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.find("login-google-btn").visible());
+        let google = window.find("login-google-btn");
+        assert!(google.visible());
+        assert!(google.bounds().bottom() <= window.find("login-name-input").bounds().top());
+        window.click("login-google-btn", cx);
     })
     .expect("window exists");
+    assert!(
+        std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+            command,
+            Command::Auth(sovra_core::AuthCommand::StartGoogleSignIn)
+        ))
+    );
 }
 
 #[gpui_kit::test]

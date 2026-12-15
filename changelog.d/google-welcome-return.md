@@ -1,0 +1,1 @@
+- **Sign in with Google from the welcome screen.** Choose **Continue with Google** above the local account fields. Sovra brings your workspace forward when sign-in succeeds.

@@ -9,7 +9,11 @@ switch per service afterwards. The agent then gets tools for the services that
 are connected and switched on. Everything is in the single binary: no server,
 sidecar or browser extension.
 
-Start with **Connections → Connect Google**. If this copy has no configured
+To enter Sovra, choose **Continue with Google** at the top of the welcome form
+and sign in in your browser. When sign-in succeeds, Sovra brings your workspace
+forward. If you close the browser early, choose **Open the page again** or **Cancel** in Sovra.
+
+To give Sovra access to Google services, start with **Connections → Connect Google**. If this copy has no configured
 client, use **Use my own Google Cloud client** as described below.
 
 ## What the person sees
