@@ -13,6 +13,21 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.19.0] — 2026-12-15
+
+- **Microsoft Foundry is on the way.** Connections now shows a greyed-out
+  **Microsoft Foundry (Azure)** card marked **Coming soon**, for the AI models
+  an organization runs on Microsoft Azure. It cannot be opened yet; the plan is
+  in the [roadmap](docs/roadmap.md).
+
+- **Build Sovra from source.** The README shows the current source version and
+  links to the steps for building it. Binary releases are paused.
+- **Source versions stay in sync.** `cargo xtask release` updates the README,
+  package manifests and changelog together.
+
+- **Status controls stay visible at large text sizes.** The notification bell and model label remain inside the window on small displays.
+- **Pause and stop stay available while listening to a skill or code reply.** The playback controls now open when the words do not belong to a chat message.
+
 ## [0.18.7] — 2026-12-14
 
 - **Chat helpers use the current agent library.** Tools, cards and replies stay as they are.
@@ -4893,7 +4908,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.7...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.7...v0.19.0
 [0.18.7]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.6...v0.18.7
 [0.18.6]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.5...v0.18.6
 [0.18.5]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.4...v0.18.5

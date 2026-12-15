@@ -1,2 +1,0 @@
-- **Status controls stay visible at large text sizes.** The notification bell and model label remain inside the window on small displays.
-- **Pause and stop stay available while listening to a skill or code reply.** The playback controls now open when the words do not belong to a chat message.

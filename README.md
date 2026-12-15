@@ -12,52 +12,8 @@
   <b>Your workspace lives on your computer. No account required.</b>
 </p>
 
-<<<<<<< HEAD
-<p align="center">
-  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest"><img src="https://img.shields.io/github/v/release/Sovra-AI/SovraHarness?label=Version&amp;style=for-the-badge&amp;labelColor=1b1c22&amp;color=7c3aed" alt="Latest version of Sovra" height="112"></a>
-</p>
-
-<p align="center">
-  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest/download/SovraHarness-osx-Setup.pkg"><img src="docs/assets/readme/download-macos.svg" alt="Download Sovra for macOS" height="60"></a>
-  &nbsp;
-  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest/download/SovraHarness-win-Setup.exe"><img src="docs/assets/readme/download-windows.svg" alt="Download Sovra for Windows" height="60"></a>
-  &nbsp;
-  <a href="docs/getting-started.md#linux-ubuntu-2404-setup"><img src="docs/assets/readme/download-linux.svg" alt="Linux is not published" height="60"></a>
-</p>
-
-<p align="center">
-  <sub>Downloads follow latest release. Free · Mac with an Apple chip · Windows 64-bit · Linux setup (not a normal Windows or Mac download) · <a href="https://github.com/Sovra-AI/SovraHarness/releases">all versions</a> · <a href="CHANGELOG.md">what changed</a></sub>
-</p>
-
-<p align="center"><sub>Current source version on GitHub main: <strong>0.18.7</strong> · This may be newer than the latest downloadable release.</sub></p>
-
-<p align="center">
-  <sub>Windows setup adds the Visual C++ runtime if needed. Workspaces need X11.</sub>
-</p>
-||||||| parent of 5db0ce30 (🔧 chore(release): switch to source versioning)
-<p align="center">
-  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest"><img src="https://img.shields.io/github/v/release/Sovra-AI/SovraHarness?label=Version&amp;style=for-the-badge&amp;labelColor=1b1c22&amp;color=7c3aed" alt="Latest version of Sovra" height="112"></a>
-</p>
-
-<p align="center">
-  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest/download/SovraHarness-osx-Setup.pkg"><img src="docs/assets/readme/download-macos.svg" alt="Download Sovra for macOS" height="60"></a>
-  &nbsp;
-  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest/download/SovraHarness-win-Setup.exe"><img src="docs/assets/readme/download-windows.svg" alt="Download Sovra for Windows" height="60"></a>
-  &nbsp;
-  <a href="docs/getting-started.md#linux-ubuntu-2404-setup"><img src="docs/assets/readme/download-linux.svg" alt="Linux is not published" height="60"></a>
-</p>
-
-<p align="center">
-  <sub>Downloads follow latest release. Free · Mac with an Apple chip · Windows 64-bit · Linux setup (not a normal Windows or Mac download) · <a href="https://github.com/Sovra-AI/SovraHarness/releases">all versions</a> · <a href="CHANGELOG.md">what changed</a></sub>
-</p>
-
-<p align="center">
-  <sub>Windows setup adds the Visual C++ runtime if needed. Workspaces need X11.</sub>
-</p>
-=======
-<p align="center">Source version: <strong>0.18.7</strong> <!-- sovra-source-version --></p>
+<p align="center">Source version: <strong>0.19.0</strong> <!-- sovra-source-version --></p>
 <p align="center"><a href="#build-from-source">Build Sovra from source</a> · <a href="CHANGELOG.md">What changed</a></p>
->>>>>>> 5db0ce30 (🔧 chore(release): switch to source versioning)
 
 <p align="center">
   <img src="docs/assets/readme/app-chat.png" alt="Sovra's chat page answering a question about a weekend in Lisbon, with Chat, Code, Skills, Plugins, Groups and Training in the menu on the left" width="100%">
