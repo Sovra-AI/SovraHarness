@@ -694,6 +694,17 @@ impl Shell {
                                 Ok(issues) => issues.join("\n"),
                                 Err(error) => error.to_string(),
                             };
+                            if shell.voice.say_panel && !shell.say_enabled() {
+                                shell.voice.say_panel = false;
+                                shell.voice.open = false;
+                                shell.voice.say_after_setup = false;
+                                shell.voice.selected_message = None;
+                                if shell.voice.state.message_id.as_deref()
+                                    == Some(crate::voice_view::SAY_PLAYBACK_ID)
+                                {
+                                    shell.voice_command(sovra_core::voice::VoiceCommand::Stop, cx);
+                                }
+                            }
                             shell.skill_library.observe_save(event, cx);
                         }
                         if let sovra_core::Event::FilePrepared(prepared) = &event {
@@ -2317,6 +2328,14 @@ impl Shell {
         self.refresh(cx);
     }
 
+    fn say_enabled(&self) -> bool {
+        self.skills.find("say").is_some_and(|skill| {
+            skill.enabled
+                && skill.kind
+                    == sovra_core::skills::SkillKind::Action(sovra_core::skills::SkillAction::Say)
+        })
+    }
+
     fn observe_voice(&mut self, event: &sovra_core::voice::VoiceEvent, cx: &mut Context<Self>) {
         let was_playing = self.voice.state.message_id.is_some();
         self.voice.state.apply(event);
@@ -2326,10 +2345,18 @@ impl Shell {
                     && (state.message_id.is_some() || state.notice.is_some())
                 {
                     self.voice.awaiting_playback = false;
-                    self.voice.open = state.notice.is_some();
+                    self.voice.open = self.voice.say_panel || state.notice.is_some();
                 }
                 if was_playing && state.activity == sovra_core::voice::VoiceActivity::Idle {
-                    self.voice.open = state.notice.is_some();
+                    self.voice.open = self.voice.say_panel || state.notice.is_some();
+                }
+                if state.ready()
+                    && std::mem::take(&mut self.voice.say_after_setup)
+                    && self.say_enabled()
+                    && let Some((id, text)) = self.voice.selected_message.take()
+                {
+                    self.read_aloud(id, text, cx);
+                    self.voice.open = true;
                 }
                 if state.activity == sovra_core::voice::VoiceActivity::Recording {
                     self.voice.levels.rotate_left(1);

@@ -38,7 +38,8 @@ While a plugin of your own is being added, the page says what is happening
 reach"). When it is added, a pop-up says so wherever you are in Sovra, the add
 forms close, and the new plugin is listed first: one click on **Turn on** (or
 **Allow and turn on** for a plugin with code, whose access is already shown)
-starts it. If adding fails, the page explains why and a pop-up says so too; it
+starts it. [Say](voice.md#read-pasted-text-with-say) switches on as soon as it
+is added because it supplies only two built-in Voice controls. If adding fails, the page explains why and a pop-up says so too; it
 stays until you close it.
 
 ### Add a plugin from chat or Skills
@@ -88,7 +89,7 @@ of jargon.
 
 | Plugin | Page | What you can do |
 | --- | --- | --- |
-| Voice | [Voice](voice.md) | Speak instead of typing, and hear messages read aloud. |
+| Voice | [Voice](voice.md) | Speak instead of typing, hear messages aloud, or add the Say shortcut for pasted text. |
 | Raspberry Pi | [Sovra-AI/sovra-raspberry-pi](https://github.com/Sovra-AI/sovra-raspberry-pi) | Build things for a Raspberry Pi or Pico, put them on the board, and keep the board healthy. |
 | BeagleBone | [Sovra-AI/sovra-beaglebone](https://github.com/Sovra-AI/sovra-beaglebone) | Build things for a BeagleBone, put them on the board, and keep the board healthy. |
 | Small boards | [Sovra-AI/sovra-microcontrollers](https://github.com/Sovra-AI/sovra-microcontrollers) | Program a small board plugged into this computer, and send your project to it. |

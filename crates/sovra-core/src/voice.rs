@@ -22,6 +22,75 @@ pub enum VoiceCommand {
     Resume,
     Stop,
     SetSpeed(u16),
+    SetReadingVoice(ReadingVoice),
+}
+
+/// Voices from the pinned English Kokoro package.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReadingVoice {
+    #[default]
+    Heart,
+    Bella,
+    Adam,
+}
+
+impl ReadingVoice {
+    pub const ALL: [Self; 3] = [Self::Heart, Self::Bella, Self::Adam];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Heart => "Heart",
+            Self::Bella => "Bella",
+            Self::Adam => "Adam",
+        }
+    }
+
+    pub const fn speaker_id(self) -> u8 {
+        match self {
+            Self::Heart => 3,
+            Self::Bella => 2,
+            Self::Adam => 11,
+        }
+    }
+}
+
+/// Choices published with the Say settings skill. Saved preferences stay local.
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadingChoices {
+    pub voices: Vec<ReadingVoice>,
+    pub speeds: Vec<u16>,
+}
+
+impl Default for ReadingChoices {
+    fn default() -> Self {
+        Self {
+            voices: ReadingVoice::ALL.to_vec(),
+            speeds: vec![75, 100, 125, 150],
+        }
+    }
+}
+
+impl ReadingChoices {
+    pub(crate) const METADATA_KEY: &'static str = "sovra-say-settings";
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        let choices: Self = serde_json::from_str(value).ok()?;
+        let mut voices = choices.voices.clone();
+        voices.sort_by_key(|voice| voice.speaker_id());
+        voices.dedup();
+        let mut speeds = choices.speeds.clone();
+        speeds.sort_unstable();
+        speeds.dedup();
+        (!voices.is_empty()
+            && voices.len() == choices.voices.len()
+            && !speeds.is_empty()
+            && speeds.len() <= 4
+            && speeds.len() == choices.speeds.len()
+            && speeds.iter().all(|speed| (75..=150).contains(speed)))
+        .then_some(choices)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -66,6 +135,7 @@ pub struct VoiceState {
     pub activity: VoiceActivity,
     pub message_id: Option<String>,
     pub speed_percent: u16,
+    pub reading_voice: ReadingVoice,
     pub notice: Option<String>,
     pub can_retry: bool,
     /// The accepted recording request, retained through completion or a retryable error.
@@ -87,6 +157,7 @@ impl Default for VoiceState {
             activity: VoiceActivity::Idle,
             message_id: None,
             speed_percent: 100,
+            reading_voice: ReadingVoice::default(),
             notice: None,
             can_retry: false,
             recording_request: None,

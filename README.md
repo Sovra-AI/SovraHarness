@@ -111,6 +111,8 @@ Invite your family or team with a link. Tell them once. Everyone's Sovra knows.
 
 Plugins you add stay apart from plugins made by Sovra. Add a GitHub web or SSH address, a folder on this computer, or private repos once GitHub is connected.
 
+Add [Say](docs/voice.md#read-pasted-text-with-say) to hear pasted text aloud.
+
 | Sovra-made plugins |
 | --- |
 | [Voice](docs/voice.md) |

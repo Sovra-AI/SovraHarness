@@ -1160,6 +1160,45 @@ pub fn builtin_skills() -> Vec<Skill> {
     skills
 }
 
+/// Projects the two native shortcuts after installation, using the same verified
+/// source and content checks for every installation path.
+pub fn say_plugin_skills(
+    plugin: &crate::plugins::InstalledPlugin,
+    package: &crate::plugins::PluginPackage,
+) -> Vec<Skill> {
+    if !package.is_say(plugin) {
+        return package.skills(plugin.enabled);
+    }
+    package
+        .skills
+        .iter()
+        .zip(package.skills(plugin.enabled))
+        .map(|(source, skill)| {
+            let action = match source.name.as_str() {
+                "say" => SkillAction::Say,
+                "say-settings" => SkillAction::SaySettings,
+                _ => return skill,
+            };
+            let mut metadata = skill.metadata;
+            if action == SkillAction::SaySettings
+                && let Some(settings) = source.resources.get("settings.json")
+                && let Some(choices) = crate::voice::ReadingChoices::parse(settings)
+                && let Ok(settings) = serde_json::to_string(&choices)
+            {
+                metadata.insert(crate::voice::ReadingChoices::METADATA_KEY.into(), settings);
+            }
+            Skill {
+                name: source.name.clone(),
+                kind: SkillKind::Action(action),
+                metadata,
+                builtin: true,
+                auto_apply: false,
+                ..skill
+            }
+        })
+        .collect()
+}
+
 fn action(
     name: &str,
     title: &str,

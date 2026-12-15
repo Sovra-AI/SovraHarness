@@ -1093,3 +1093,106 @@ fn recording_wave_and_permission_recovery_fit_without_covering_the_draft(cx: &mu
         }
     }
 }
+
+#[gpui_kit::test]
+fn say_shortcut_uses_voice_and_shows_settings_without_a_model(cx: &mut TestAppContext) {
+    use sovra_core::{
+        skills::{SkillAction, SkillEvent, SkillKind, builtin_skills},
+        voice::ReadingVoice,
+    };
+
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut entity = None;
+    let window = cx.open_window(size(px(1100.), px(900.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        entity = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    let shell = entity.unwrap();
+    let mut skills = builtin_skills();
+    let mut say = skills
+        .iter()
+        .find(|skill| skill.name == "read-aloud")
+        .unwrap()
+        .clone();
+    say.name = "say".into();
+    say.aliases.clear();
+    say.kind = SkillKind::Action(SkillAction::Say);
+    let settings = sovra_core::skills::Skill {
+        name: "say-settings".into(),
+        kind: SkillKind::Action(SkillAction::SaySettings),
+        ..say.clone()
+    };
+    skills.extend([say, settings]);
+    events
+        .send_blocking(Event::Skills(SkillEvent::Loaded {
+            skills,
+            issues: vec![],
+        }))
+        .unwrap();
+    let mut state = VoiceState {
+        supported: true,
+        installed: true,
+        ..VoiceState::default()
+    };
+    events
+        .send_blocking(Event::Voice(VoiceEvent::Changed(state.clone())))
+        .unwrap();
+    settle(cx);
+
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft("/say-settings ", window, cx);
+            shell.submit_composer(window, cx);
+        });
+        window.render_frame(cx);
+        window.click("reading-voice-adam", cx);
+        window.render_frame(cx);
+        window.click(("say-speed", 125_usize), cx);
+    })
+    .unwrap();
+    let requested: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+    assert!(
+        requested.contains(&Command::Voice(VoiceCommand::SetReadingVoice(
+            ReadingVoice::Adam
+        )))
+    );
+    assert!(requested.contains(&Command::Voice(VoiceCommand::SetSpeed(125))));
+
+    state.reading_voice = ReadingVoice::Adam;
+    state.speed_percent = 125;
+    events
+        .send_blocking(Event::Voice(VoiceEvent::Changed(state.clone())))
+        .unwrap();
+    settle(cx);
+    let text = "Dinner will be ready at seven.\nBring the salad.";
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft(&format!("/say {text}"), window, cx);
+            shell.submit_composer(window, cx);
+        });
+    })
+    .unwrap();
+    assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| {
+        matches!(command, Command::Voice(VoiceCommand::Speak { text: spoken, .. }) if spoken == text)
+    }));
+
+    state.activity = VoiceActivity::Speaking;
+    state.message_id = Some("say-playback".into());
+    events
+        .send_blocking(Event::Voice(VoiceEvent::Changed(state)))
+        .unwrap();
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("voice-stop").visible());
+        window.click("voice-stop", cx);
+        window.remove_window();
+    })
+    .unwrap();
+    assert!(
+        std::iter::from_fn(|| commands.try_recv().ok())
+            .any(|command| command == Command::Voice(VoiceCommand::Stop))
+    );
+}

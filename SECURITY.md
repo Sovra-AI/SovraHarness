@@ -76,6 +76,14 @@ and revocation in Settings. Debug `cargo xtask dev` starts it on; ordinary and
 release launches start it off. The bridge cannot enable its own access. See
 [Development MCP](docs/development-mcp.md) for the control boundary.
 
+[Say](docs/voice.md#read-pasted-text-with-say) registers two user-invoked
+shortcuts for the desktop Voice controls when installed from the designated
+public repository, its catalog package, or a matching local plugin folder.
+The app checks that the package contributes only those two controls before
+turning it on automatically. Playback uses the
+same local engine and process-argument handling as built-in read-aloud.
+Repository settings describe available voices and speeds.
+
 ## Known limits
 
 These remain true after the connection, sign-in, file-permission, split-secret,

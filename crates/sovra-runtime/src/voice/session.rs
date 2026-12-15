@@ -9,6 +9,7 @@
 
 use super::engine::cancelled;
 use super::package;
+use sovra_core::voice::ReadingVoice;
 use std::{
     path::{Path, PathBuf},
     process::Stdio,
@@ -31,6 +32,7 @@ pub(super) struct SpeechEngine {
 }
 
 struct SpeechSession {
+    accepts_voice: bool,
     child: Child,
     stdin: ChildStdin,
     stdout: BufReader<tokio::process::ChildStdout>,
@@ -80,6 +82,7 @@ impl SpeechEngine {
         &self,
         text: &str,
         speed: u16,
+        voice: ReadingVoice,
         wav: &Path,
         signal: &AtomicU8,
     ) -> Result<(), String> {
@@ -87,15 +90,17 @@ impl SpeechEngine {
         let Some(session) = guard.as_mut() else {
             return Err("The voice engine stopped unexpectedly.".into());
         };
-        let result = session.request(text, speed, wav, signal).await;
+        let result = session.request(text, speed, voice, wav, signal).await;
         if result.is_err() && !session.alive() {
             drop(guard.take());
         }
         result
     }
 
-    pub(super) async fn ready(&self) -> bool {
-        self.usable().await
+    pub(super) async fn ready(&self, voice: ReadingVoice) -> bool {
+        self.current.lock().await.as_mut().is_some_and(|session| {
+            (session.accepts_voice || voice == ReadingVoice::Heart) && session.alive()
+        })
     }
 
     async fn usable(&self) -> bool {
@@ -143,6 +148,7 @@ impl SpeechSession {
         &mut self,
         text: &str,
         speed: u16,
+        voice: ReadingVoice,
         wav: &Path,
         signal: &AtomicU8,
     ) -> Result<(), String> {
@@ -156,7 +162,15 @@ impl SpeechSession {
             return Err("Couldn't save temporary audio. Check free disk space.".into());
         };
         let bytes = text.as_bytes();
-        let header = format!("SYNTH {speed} {}\n{path}\n", bytes.len());
+        let header = if self.accepts_voice {
+            format!(
+                "SYNTH {speed} {} {}\n{path}\n",
+                voice.speaker_id(),
+                bytes.len()
+            )
+        } else {
+            format!("SYNTH {speed} {}\n{path}\n", bytes.len())
+        };
         self.stdin
             .write_all(header.as_bytes())
             .await
@@ -233,10 +247,12 @@ async fn handshake(
         }
         None => read.await,
     };
-    if ready.is_some_and(|n| n > 0 && line.trim() == "READY")
+    let accepts_voice = line.trim() == "READY 2";
+    if ready.is_some_and(|n| n > 0 && (accepts_voice || line.trim() == "READY"))
         && matches!(child.try_wait(), Ok(None))
     {
         return Ok(SpeechSession {
+            accepts_voice,
             child,
             stdin,
             stdout,
@@ -274,8 +290,7 @@ fn helper_command(root: &Path) -> Option<Command> {
         .env("SOVRA_TTS_VOICES", model.join("voices.bin"))
         .env("SOVRA_TTS_TOKENS", model.join("tokens.txt"))
         .env("SOVRA_TTS_LEXICON", model.join("lexicon-us-en.txt"))
-        .env("SOVRA_TTS_THREADS", "2")
-        .env("SOVRA_TTS_SID", "3");
+        .env("SOVRA_TTS_THREADS", "2");
     Some(command)
 }
 

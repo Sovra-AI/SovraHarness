@@ -256,7 +256,6 @@ int main(void) {
     WriteWaveFn write_wave;
     SherpaOnnxOfflineTtsConfig config;
     const SherpaOnnxOfflineTts *tts;
-    int sid = env_int("SOVRA_TTS_SID", 3);
 
     if (lib_dir == NULL || lib_path == NULL || getenv("SOVRA_TTS_MODEL") == NULL ||
         getenv("SOVRA_TTS_VOICES") == NULL || getenv("SOVRA_TTS_TOKENS") == NULL) {
@@ -301,7 +300,7 @@ int main(void) {
     if (tts == NULL) {
         return 1;
     }
-    if (say("READY\n") != 0) {
+    if (say("READY 2\n") != 0) {
         destroy(tts);
         return 1;
     }
@@ -313,8 +312,10 @@ int main(void) {
         char *text = NULL;
         unsigned long speed_percent = 100;
         unsigned long length = 0;
+        unsigned long sid;
         char *speed_end = NULL;
         char *length_end = NULL;
+        char *sid_end = NULL;
         const SherpaOnnxGeneratedAudio *audio;
         float speed;
         int line = read_line(header, sizeof(header));
@@ -337,8 +338,13 @@ int main(void) {
             say("ERR\n");
             continue;
         }
-        length = strtoul(speed_end + 1, &length_end, 10);
-        if (length_end == speed_end + 1 || *length_end != '\0' || length > 200000) {
+        sid = strtoul(speed_end + 1, &sid_end, 10);
+        if (sid_end == speed_end + 1 || *sid_end != ' ' || sid > 53) {
+            say("ERR\n");
+            continue;
+        }
+        length = strtoul(sid_end + 1, &length_end, 10);
+        if (length_end == sid_end + 1 || *length_end != '\0' || length > 200000) {
             say("ERR\n");
             continue;
         }
@@ -359,7 +365,7 @@ int main(void) {
         }
         /* SherpaOnnxOfflineTtsGenerate: values above 1 are faster. */
         speed = (float)speed_percent / 100.0f;
-        audio = generate(tts, text, sid, speed);
+        audio = generate(tts, text, (int)sid, speed);
         free(text);
         if (audio == NULL || audio->samples == NULL || audio->n <= 0 ||
             write_wave(audio->samples, audio->n, audio->sample_rate, wave) != 1) {
