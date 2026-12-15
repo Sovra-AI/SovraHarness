@@ -210,7 +210,25 @@ pub(crate) fn execute(
             let elements = elements.into_iter().take(MAX_ELEMENTS).map(|element| {
                 let bounds = element.bounds();
                 let role = element.role().map(|role| format!("{role:?}"));
+                let composer_action = element.path().iter().rev().find_map(|id| {
+                    use gpui_kit::ElementId;
+                    let name = match id {
+                        ElementId::Name(name) | ElementId::NamedInteger(name, _) => name.as_ref(),
+                        _ => return None,
+                    };
+                    match name {
+                        "composer-options" => Some("options"),
+                        "composer-send-btn" => Some("send"),
+                        "composer-team-mode" => Some("helpers"),
+                        "attachment-choose-model" => Some("picture_model"),
+                        "composer-thinking-option" => Some("thinking"),
+                        "composer-add-files" => Some("files"),
+                        "remove-attachment" => Some("remove"),
+                        _ => None,
+                    }
+                });
                 json!({
+                    "composer_action": composer_action,
                     "target": target_id(&element, generation), "label": element.label().map(|label| labels.bound(role.as_deref(), label)),
                     "role": role,
                     "visible": element.visible(), "disabled": element.disabled(),
@@ -223,6 +241,9 @@ pub(crate) fn execute(
             Ok(
                 json!({"elements": elements, "total": total, "truncated": total > MAX_ELEMENTS, "input_values": "omitted for privacy", "appearance": if cx.theme().is_dark() { "dark" } else { "light" }, "interface_scale_percent": design::interface_scale(cx).percent()}),
             )
+        }
+        UiRequest::AttachPhoto { .. } => {
+            return Err("Photos require a paired phone and an open chat.".into());
         }
         UiRequest::Click { target: id } => {
             let element = target(window, &id, generation)?;
@@ -318,7 +339,7 @@ pub(crate) fn execute_with_workspace(
             }
             UiRequest::Type { .. } | UiRequest::Key { .. } => view.read(cx).development_focused(),
             UiRequest::Inspect {} => true,
-            UiRequest::Screenshot {} => false,
+            UiRequest::AttachPhoto { .. } | UiRequest::Screenshot {} => false,
         };
         if browser_target {
             if !view.read(cx).development_ready() {

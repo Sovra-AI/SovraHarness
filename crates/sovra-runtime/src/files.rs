@@ -16,6 +16,11 @@ use tokio::task::JoinSet;
 use crate::ActiveRun;
 use crate::models::{FileModel, ModelExecution};
 
+enum AttachmentInput {
+    Path(std::path::PathBuf),
+    Photo(sovra_core::files::PhotoBytes),
+}
+
 pub(crate) struct FileRuntime {
     commands: Sender<FileCommand>,
     task: tokio::task::JoinHandle<()>,
@@ -36,7 +41,16 @@ impl FileRuntime {
             loop {
                 tokio::select! {
                     command = receiver.recv() => match command {
-                        Ok(FileCommand::Prepare { session_id, id, path }) => {
+                        Ok(command) => {
+                            let (session_id, id, input) = match command {
+                                FileCommand::Prepare { session_id, id, path } => (session_id, id, AttachmentInput::Path(path)),
+                                FileCommand::PreparePhoto { session_id, id, jpeg } => (session_id, id, AttachmentInput::Photo(jpeg)),
+                                FileCommand::Discard { id } => {
+                                    if active.contains(&id) { cancelled.insert(id); }
+                                    else { discard(&store, id).await; }
+                                    continue;
+                                }
+                            };
                             if active.contains(&id) { continue; }
                             if active.len() >= 16 {
                                 let _ = events.send(Event::FilePrepared(FilePrepared { session_id, id, result: Err(FileError("Please wait for the current files to finish, then add this file again.".into())) })).await;
@@ -49,15 +63,14 @@ impl FileRuntime {
                                 let permit = slots.acquire_owned().await;
                                 let file_id = id.clone();
                                 let result = if permit.is_ok() {
-                                    tokio::task::spawn_blocking(move || store.prepare(&file_id, &path)).await
+                                    tokio::task::spawn_blocking(move || match input {
+                                        AttachmentInput::Path(path) => store.prepare(&file_id, &path),
+                                        AttachmentInput::Photo(jpeg) => store.prepare_photo(&file_id, &jpeg.0),
+                                    }).await
                                         .unwrap_or_else(|_| Err(FileError("This file couldn't be prepared. Please try exporting another copy.".into())))
                                 } else { Err(FileError("File reading has stopped. Please try again.".into())) };
                                 (session_id, id, result)
                             });
-                        }
-                        Ok(FileCommand::Discard { id }) => {
-                            if active.contains(&id) { cancelled.insert(id); }
-                            else { discard(&store, id).await; }
                         }
                         Err(_) => break,
                     },

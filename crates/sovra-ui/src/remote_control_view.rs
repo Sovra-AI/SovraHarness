@@ -230,7 +230,7 @@ pub(crate) fn execute(
     request: UiRequest,
     prefix: &str,
     revision: Option<&str>,
-    sessions: Option<(String, Option<String>)>,
+    shell: Option<gpui_kit::Entity<Shell>>,
     viewport: gpui_kit::Bounds<gpui_kit::Pixels>,
     window: &mut Window,
     cx: &mut App,
@@ -244,7 +244,10 @@ pub(crate) fn execute(
             "Could not inspect this window.",
         ));
     };
-    // Controls, their names and states, and the keyboard: not the text being written.
+    if let Some(shell) = &shell {
+        snapshot["chat_session"] = shell.read(cx).state.session_id.clone().into();
+    }
+    // Include the active chat so identical-looking composers cannot share a revision.
     let current = sovra_core::remote_control::observation_revision(
         &snapshot,
         &format!("{:?}", window.focused(cx)),
@@ -259,8 +262,26 @@ pub(crate) fn execute(
     let request = match request {
         UiRequest::Inspect {} => {
             slim(&mut snapshot);
-            if let Some((chat, code)) = sessions {
-                snapshot["chat_session"] = chat.into();
+            if let Some(shell) = shell {
+                let state = &shell.read(cx).state;
+                let chat = state.session_id.clone();
+                let code = state.code.active_session().map(|s| s.id.clone());
+                if state.active_tab == NavTab::Chat {
+                    snapshot["photo_input"] = true.into();
+                    if let Some(setup) = &state.file_setup {
+                        snapshot["attachment_notice"] = setup.message.clone().into();
+                    }
+                    if let Some(draft) = state.file_drafts.get(&chat) {
+                        use sovra_core::files::AttachmentState;
+                        if let Some(message) = draft.files.iter().find_map(|file| match file {
+                            AttachmentState::Preparing { .. } => Some("Getting attachments ready…"),
+                            AttachmentState::Failed { message, .. } => Some(message.as_str()),
+                            AttachmentState::Ready(_) => None,
+                        }) {
+                            snapshot["attachment_notice"] = message.into();
+                        }
+                    }
+                }
                 snapshot["code_session"] = code.into();
             }
             snapshot["revision"] = current.into();
@@ -279,13 +300,33 @@ pub(crate) fn execute(
             snapshot["view"] = view.into();
             return Ok(Output::Data(snapshot));
         }
-        UiRequest::Click { .. }
+        UiRequest::AttachPhoto { .. }
+        | UiRequest::Click { .. }
         | UiRequest::Type { .. }
         | UiRequest::Key { .. }
         | UiRequest::Scroll { .. }
             if !observed =>
         {
             return Err(stale());
+        }
+        UiRequest::AttachPhoto { chat, jpeg } => {
+            let shell = shell.ok_or_else(stale)?;
+            if !snapshot["elements"].as_array().is_some_and(|elements| {
+                elements
+                    .iter()
+                    .any(|e| e["composer_action"] == "send" && e["visible"] == true)
+            }) || shell.read(cx).state.session_id != chat
+                || shell.read(cx).state.active_tab != NavTab::Chat
+            {
+                return Err(failure(
+                    ErrorCode::InvalidRequest,
+                    "Open the original chat before adding this photo.",
+                ));
+            }
+            shell
+                .update(cx, |shell, cx| shell.add_phone_photo(&chat, jpeg, cx))
+                .map_err(|message| failure(ErrorCode::InvalidRequest, message))?;
+            return Ok(Output::Data(serde_json::json!({"attached": true})));
         }
         UiRequest::Screenshot {} | UiRequest::Type { .. } | UiRequest::Key { .. } => request,
         UiRequest::Click { target } => UiRequest::Click {

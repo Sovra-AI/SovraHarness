@@ -212,6 +212,41 @@ fn phone_composes_a_chat_and_local_stop_rejects_queued_state_and_input(cx: &mut 
 }
 
 #[gpui_kit::test]
+fn phone_photo_targets_the_open_chat_and_appears_in_the_draft(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let _window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        Root::new(shell, window, cx)
+    });
+    deliver(cx, &events, RemoteEvent::State(active()));
+    let view = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    assert_eq!(view["photo_input"], true);
+    let photo = |chat: &str| UiRequest::AttachPhoto {
+        chat: chat.into(),
+        jpeg: sovra_core::development::PhonePhoto("/9j/".into()),
+    };
+    let revision = view["revision"].as_str();
+    assert_eq!(
+        request(cx, &events, &commands, revision, photo("wrong-chat"))
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidRequest
+    );
+    let chat = view["chat_session"].as_str().unwrap();
+    request(cx, &events, &commands, revision, photo(chat)).unwrap();
+    let draft = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    assert_eq!(draft["attachment_notice"], "Getting attachments ready…");
+    assert!(
+        draft["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["composer_action"] == "remove")
+    );
+}
+
+#[gpui_kit::test]
 fn remote_control_skill_starts_without_a_model(cx: &mut TestAppContext) {
     let (client, commands, _) = Client::loopback();
     cx.update(|cx| sovra_ui::init(client, cx));

@@ -166,6 +166,19 @@ impl FileStore for LocalFileStore {
         prepare_bytes("connected-document", name, bytes)
     }
 
+    fn prepare_photo(&self, id: &str, jpeg: &[u8]) -> Result<Attachment, FileError> {
+        self.location(id)?;
+        if jpeg.len() > 168 * 1024 || !jpeg.starts_with(&[0xff, 0xd8, 0xff]) {
+            return Err(FileError("Choose a smaller JPEG photo.".into()));
+        }
+        let content = prepare_bytes(id, "Phone photo.jpg", jpeg)?;
+        if content.attachment.mime_type != "image/jpeg" || content.media.is_empty() {
+            return Err(FileError("This photo could not be read.".into()));
+        }
+        self.save(&content, None)?;
+        Ok(content.attachment)
+    }
+
     fn prepare(&self, id: &str, path: &Path) -> Result<Attachment, FileError> {
         self.location(id)?;
         if !fs::metadata(path)
@@ -935,6 +948,24 @@ mod tests {
         assert_eq!(result.attachment.purpose, ModelPurpose::Images);
         assert_eq!(result.media[0].mime_type, "image/png");
         assert_ne!(result.attachment.thumbnail, Vec::<u8>::new());
+    }
+
+    #[test]
+    fn phone_photo_is_stored_as_model_readable_media_and_bad_input_leaves_no_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = LocalFileStore::new(directory.path().join("managed"));
+        let mut jpeg = Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(16, 12)
+            .write_to(&mut jpeg, ImageFormat::Jpeg)
+            .unwrap();
+        let attachment = store.prepare_photo("phone-1", jpeg.get_ref()).unwrap();
+        assert_eq!(attachment.purpose, ModelPurpose::Images);
+        assert_eq!(
+            store.load("phone-1").unwrap().media[0].mime_type,
+            "image/png"
+        );
+        assert!(store.prepare_photo("bad", &[0xff, 0xd8, 0xff, 0]).is_err());
+        assert!(store.load("bad").is_err());
     }
 
     #[test]

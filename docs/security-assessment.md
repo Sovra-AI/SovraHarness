@@ -458,3 +458,5 @@ The second development window uses a separate app-data root for credentials, pho
 identities and its authenticated MCP endpoint. An OS lock prevents two windows
 from writing the second profile concurrently. Its debug bridge selects the profile
 with `--development-mcp --second`.
+
+A paired phone can stage a user-selected JPEG in the currently observed chat. The desktop checks the session, revision, chat identity and size, decodes the image using the normal attachment reader, and chooses its own storage ID. Sending the draft uses the normal chat and model path. Phone dictation uses the phone’s speech service and supplies editable text.

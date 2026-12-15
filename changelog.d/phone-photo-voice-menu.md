@@ -1,0 +1,1 @@
+- **Take pictures and dictate in phone chat.** The phone’s plus menu offers the camera, photo library and desktop chat options. The microphone adds words you can edit before sending.
