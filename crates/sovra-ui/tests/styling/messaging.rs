@@ -250,16 +250,26 @@ fn messaging_review_and_settings_work_at_minimum_wide_and_double_size(cx: &mut T
                         break;
                     }
                     let delta = if action.bounds().top() < pane.top() {
-                        80.
+                        pane.top() - action.bounds().top()
                     } else {
-                        -80.
+                        pane.bottom() - action.bounds().bottom()
                     };
                     window.scroll(
                         "connections-scroll",
-                        ScrollDelta::Pixels(point(px(0.), px(delta))),
+                        ScrollDelta::Pixels(point(px(0.), delta)),
                         cx,
                     );
                 }
+                let action = window.find("connection-action-whatsapp");
+                let pane = window.find("connections-scroll").bounds();
+                assert!(
+                    action.visible()
+                        && action.bounds().top() >= pane.top()
+                        && action.bounds().bottom() <= pane.bottom(),
+                    "{mode:?} {width}x{height} at {scale}%: WhatsApp action {:?}, pane {:?}",
+                    action.bounds(),
+                    pane
+                );
                 window.click("connection-action-whatsapp", cx);
                 window.render_frame(cx);
                 assert!(window.try_find("whatsapp-send-test-btn").is_none());
