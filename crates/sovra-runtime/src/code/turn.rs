@@ -77,6 +77,7 @@ pub(super) struct Shared {
     /// this" would save.
     pub(super) waiting: Mutex<HashMap<String, Waiting>>,
     pub(super) checkpoints: Mutex<CheckpointLog>,
+    pub(super) visual_revision: AtomicU64,
     result_files: Mutex<std::collections::BTreeSet<String>>,
     pub(super) snapshots: AtomicBool,
     /// The turn now running (or last run); checkpoints are recorded under it.
@@ -161,6 +162,7 @@ impl Shared {
             waiting: Mutex::new(HashMap::new()),
             checkpoints: Mutex::new(CheckpointLog::default()),
             result_files: Mutex::default(),
+            visual_revision: AtomicU64::default(),
             snapshots: AtomicBool::new(true),
             turn: Mutex::new(0),
             trees: Mutex::new(Vec::new()),
@@ -533,6 +535,7 @@ impl Shared {
         let mut turn = lock(&self.turn);
         *turn += 1;
         lock(&self.result_files).clear();
+        self.visual_revision.store(0, Ordering::Release);
         *turn
     }
 
@@ -543,6 +546,9 @@ impl Shared {
 
     pub(super) fn wrote_result(&self, path: &str) {
         lock(&self.result_files).insert(path.to_owned());
+        if super::preview::visual_path(path) {
+            self.visual_revision.fetch_add(1, Ordering::Release);
+        }
     }
 
     pub(super) fn result_trees(&self) -> Option<(String, String)> {

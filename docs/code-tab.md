@@ -93,6 +93,13 @@ start in a project, follow the helper as it works, allow or decline a step, answ
 questions, stop it, undo its changes, and read the files and what it changed. What the
 phone reads of this page is in [Code on a phone](remote-control.md#code-on-a-phone).
 
+While Code works on a visual task, a compatible paired phone shows the latest
+preview in the conversation. The helper can capture a running page or generated
+picture with its available tools. For HTML and SVG written with Code’s file tools,
+Sovra can also prepare a passive preview directly from the saved files. Changes
+update the same card. You can keep typing, read an earlier step, or reconnect and
+see the last saved preview. A backend-only edit does not create a preview.
+
 After a successful request that creates a static website, tap **Open website** in
 the phone conversation. A single HTML file opens directly. A project with an
 `index.html` and companion text assets can keep its scripts and styles together.

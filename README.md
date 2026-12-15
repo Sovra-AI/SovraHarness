@@ -152,7 +152,7 @@ Train a small model from scratch, or download a chat model to teach locally. Pic
 <table>
   <tr>
     <td width="33%" valign="top"><b>Skills</b><br>Ready-made tasks. Try one in chat.</td>
-    <td width="33%" valign="top"><b>Code</b><br>Build a website and open it on your phone.</td>
+    <td width="33%" valign="top"><b>Code</b><br>See visual progress on your paired phone while Code works.</td>
     <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed.</td>
   </tr>
   <tr>

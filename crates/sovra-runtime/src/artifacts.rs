@@ -381,6 +381,7 @@ impl ArtifactRuntime {
                 .values()
                 .filter(|item| {
                     item.source.session_id == session
+                        && item.source.message_id != sovra_core::artifacts::CODE_PREVIEW_MESSAGE
                         && matches!(item.kind, ArtifactKind::Project | ArtifactKind::Webpage)
                 })
                 .max_by_key(|item| item.updated_at)
@@ -400,6 +401,42 @@ impl ArtifactRuntime {
 
     pub(crate) async fn save_code_result(&self, draft: ArtifactDraft) -> Result<(), String> {
         self.save(draft).await.map(|_| ())
+    }
+
+    /// A running turn owns one replaceable preview. A person editing or deleting
+    /// the saved copy ends that ownership; the next frame gets a fresh record.
+    pub(crate) async fn save_code_preview(
+        &self,
+        draft: ArtifactDraft,
+        previous: Option<&(String, sovra_core::Timestamp)>,
+    ) -> Result<(String, sovra_core::Timestamp), String> {
+        if let Some((id, version)) = previous {
+            let mut held = self.library().await;
+            if let Some(library) = held.as_mut()
+                && let Some(saved) = library.get(id)
+                && saved.updated_at == *version
+                && saved.source == draft.source
+            {
+                let mut next = saved.clone();
+                next.kind = draft.kind;
+                next.language = draft.language;
+                next.content = draft.content;
+                next.updated_at =
+                    crate::now().max(sovra_core::Timestamp(version.0.saturating_add(1)));
+                self.persist(&next).await?;
+                let revision = (id.clone(), next.updated_at);
+                library.put(next.clone());
+                drop(held);
+                let _ = self
+                    .inner
+                    .events
+                    .send(Event::Artifacts(ArtifactEvent::Saved(Box::new(next))))
+                    .await;
+                return Ok(revision);
+            }
+        }
+        let saved = self.save(draft).await?;
+        Ok((saved.id, saved.updated_at))
     }
 
     async fn save(&self, draft: ArtifactDraft) -> Result<Artifact, String> {

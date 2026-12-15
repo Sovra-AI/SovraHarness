@@ -284,6 +284,14 @@ new phone is being paired. `query.kind` is one of:
 | `outputs` | `chat` (chat or Code session id) | `outputs`, up to 200 saved results, newest first. Each has an id, title, kind, suggested file name and version timestamp. |
 | `output` | `chat`, `id`, `updated_at_ms`, `offset` | Up to 64 KiB of exported UTF-8 text. The reply echoes id, version and byte offset. Use `next` as the following offset until it is null. A missing item, wrong session, changed version or invalid offset is refused. A `static_website` result carries a JSON object with text files keyed by relative path and an `index.html` entry point. |
 
+An optional `previews` list contains up to 32 recent Code preview cards, newest first.
+Code previews use the same session and version checks as other outputs. A
+`preview_png` body contains standard-base64 PNG pixels. A `preview_html` body
+contains static HTML and a `preview_website` body contains its bundled files.
+A successful update replaces the current frame. A client fetching an older
+version can refresh the list and read the latest one. Clients present the frame
+at the matching preview notice in the Code transcript.
+
 The current inspect reply can include `chat_session` and `code_session`, the opaque ids of the current chat and Code project conversation. An older computer can omit it. Treat it as a record id. The computer decides which saved files it can return.
 
 A `messages` read for a chat this computer does not have returns `invalid_request`;

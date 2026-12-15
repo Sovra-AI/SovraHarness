@@ -14,6 +14,7 @@ mod instructions;
 mod knowledge;
 mod mention;
 mod patch;
+mod preview;
 mod project_config;
 mod shadow;
 mod skill_files;
@@ -2817,6 +2818,13 @@ impl Actor {
         } else {
             self.attached.remove(&session_id).unwrap_or_default()
         };
+        let mut preview = self.turn_preview().await;
+        if let Some(preview) = &preview {
+            instructions.push(sovra_core::code::ProjectInstruction {
+                path: "Sending visual progress".into(),
+                text: preview.instruction(),
+            });
+        }
         let live = self.live(&session, &loaded.config).await?;
         // The turn whose "before" picture the task takes; a continuation after
         // background work belongs to the turn already open.
@@ -2974,7 +2982,9 @@ impl Actor {
                 }
             };
             let run = async {
-                let result = helper.run_turn(&turn, &deltas).await;
+                let result = preview::during(
+                    &mut preview, &shared, &events, Box::pin(helper.run_turn(&turn, &deltas)),
+                ).await;
                 deltas.close();
                 result
             };
@@ -3006,6 +3016,9 @@ impl Actor {
             }
             if let Some(data) = &snapshots {
                 capture_after(&shared, data).await;
+                if result.is_ok() && let Some(preview) = &mut preview {
+                    preview.after_commands(&shared, &events, data).await;
+                }
             }
             let _ = finished
                 .send(Finished {
@@ -3169,15 +3182,7 @@ impl Actor {
             return;
         };
         let root = live.shared.root.clone();
-        let mut paths = live.shared.result_paths();
-        if let Some((before, after)) = live.shared.result_trees()
-            && before != after
-            && let Ok(changed) = shadow::Shadow::new(&config.directory, Path::new(&root))
-                .changed_paths(&before, &after)
-                .await
-        {
-            paths.extend(changed);
-        }
+        let mut paths = preview::changed_paths(&live.shared, &config.directory).await;
         if paths.is_empty() {
             return;
         }
@@ -3290,7 +3295,11 @@ impl Actor {
         {
             let run = live.run.take();
             let error = done.error.clone();
-            if error.is_none() && run.as_ref().is_some_and(|run| !run.stopping) {
+            if error.is_none()
+                && run
+                    .as_ref()
+                    .is_some_and(|run| run.capture_files && !run.stopping)
+            {
                 self.save_turn_results(&done.session_id).await;
             }
             self.end_turn(&done.session_id, done.error, false).await;
@@ -4355,6 +4364,7 @@ impl Actor {
             self.titled.clone(),
             self.spawner.clone(),
         );
+        let mut preview = self.turn_preview().await;
         let live = self.live(&session, config).await?;
         live.shared.set_mode(session.mode);
         let before_turn = if automatic {
@@ -4461,17 +4471,20 @@ impl Actor {
                         .then(|| sovra_core::code::acp::recap(&earlier))
                         .flatten(),
                 );
-                let result = engine
-                    .run(engine::Turn {
+                let context = context.into_iter()
+                    .chain(preview.as_ref().map(preview::Preview::instruction))
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                let run = engine.run(engine::Turn {
                         shared: Arc::clone(&shared),
                         events: events.clone(),
                         mode: session.mode,
                         os,
-                        context,
+                        context: (!context.is_empty()).then_some(context),
                         prompt: request.clone(),
                         named: named.clone(),
-                    })
-                    .await;
+                    });
+                let result = preview::during(&mut preview, &shared, &events, run).await;
                 // A pay-as-you-go key in the person's shell settings wins over their
                 // plan sign-in. When that key has no credit, the same request is
                 // sent again without it, once, and the project keeps doing so.
@@ -4511,6 +4524,9 @@ impl Actor {
             }
             if let Some(data) = &snapshots {
                 capture_after(&shared, data).await;
+                if result.is_ok() && let Some(preview) = &mut preview {
+                    preview.after_commands(&shared, &events, data).await;
+                }
             }
             let _ = finished
                 .send(Finished {

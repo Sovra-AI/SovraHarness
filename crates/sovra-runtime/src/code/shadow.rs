@@ -333,7 +333,17 @@ impl Shadow {
         before: &str,
         after: &str,
     ) -> Result<Vec<String>, String> {
-        Ok(self.changes(before, after).await?.into_keys().collect())
+        // Results read file contents. A removed path, submodule or symbolic link
+        // in an engine's output must never become a result read.
+        Ok(self
+            .changes(before, after)
+            .await?
+            .into_iter()
+            .filter_map(|(path, change)| {
+                let mode = change.expected.as_deref()?.split_once(' ')?.0;
+                matches!(mode, "100644" | "100755").then_some(path)
+            })
+            .collect())
     }
 
     async fn changes(
@@ -475,6 +485,25 @@ mod tests {
             "ignored files are neither saved nor restored"
         );
         assert_eq!(shadow.restore(&before).await.unwrap(), [] as [String; 0]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn result_paths_exclude_removed_files_and_links() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("removed.html"), "before").unwrap();
+        let shadow = Shadow::new(&temp.path().join("code"), &root);
+        let before = shadow.snapshot().await.unwrap();
+        std::fs::remove_file(root.join("removed.html")).unwrap();
+        std::fs::write(root.join("index.html"), "new page").unwrap();
+        std::os::unix::fs::symlink("index.html", root.join("alias.html")).unwrap();
+        let after = shadow.snapshot().await.unwrap();
+        assert_eq!(
+            shadow.changed_paths(&before, &after).await.unwrap(),
+            ["index.html"]
+        );
     }
 
     #[tokio::test]

@@ -442,3 +442,14 @@ Verification: local source links resolve and `git diff --check` passed.
 The full repository CI suite was not run for this documentation-only assessment:
 the shared machine lacked sufficient free disk to start the queued check.
 No test pass, live security validation or release-status verdict is claimed.
+
+
+### Code progress pictures
+
+The paired phone can read previews for its authorized Code session through the existing
+authenticated result transfer. The helper can place a picture in a private,
+turn-specific temporary directory. Its path is included in the coding helper’s instructions. Sovra accepts a bounded regular file, reads it
+through its confined media reader, and stores decoded and re-encoded pixels.
+Static previews use visible project files recorded by Code’s successful writes.
+The phone can display these offline from the development server. Each update
+requires the result ID, session and current version to fetch its contents.
