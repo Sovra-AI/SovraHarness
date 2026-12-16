@@ -24,6 +24,7 @@ use sovra_runtime::Client;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 
 mod development;
+mod embed;
 
 const SCHEME: &str = "sovra-workspace";
 use sovra_core::plugins::{WORKSPACE_BRIDGE as BRIDGE, WORKSPACE_POLICY as POLICY};
@@ -100,6 +101,7 @@ impl Placement {
         })
     }
 
+    #[cfg(not(target_os = "linux"))]
     fn rect(self) -> wry::Rect {
         wry::Rect {
             position: wry::dpi::PhysicalPosition::new(self.x, self.y).into(),
@@ -118,7 +120,7 @@ pub(crate) struct WorkspaceView {
     session: u64,
     package: Arc<PluginWorkspace>,
     client: Client,
-    browser: Option<wry::WebView>,
+    browser: Option<embed::Page>,
     signal: async_channel::Sender<NativeEvent>,
     ipc: Rc<Cell<IpcState>>,
     visible: bool,
@@ -247,7 +249,7 @@ impl WorkspaceView {
             && self.shown != Some(show)
         {
             self.shown = Some(show);
-            if let Err(error) = browser.set_visible(show) {
+            if let Err(error) = browser.show(show) {
                 tracing::warn!(%error, "workspace visibility could not change");
             }
         }
@@ -451,7 +453,7 @@ impl WorkspaceView {
             return;
         };
         if self.browser.is_none() && self.problem.is_none() {
-            match self.build(placement.rect(), window, cx) {
+            match self.build(placement, window, cx) {
                 Ok(browser) => {
                     self.browser = Some(browser);
                     self.shown = None;
@@ -469,22 +471,18 @@ impl WorkspaceView {
         // Showing first matters: GTK drops a size given to a hidden widget.
         self.sync_visibility();
         if let Some(browser) = &self.browser {
-            if let Err(error) = browser.set_bounds(placement.rect()) {
+            if let Err(error) = browser.place(placement, scale) {
                 tracing::warn!(%error, "workspace bounds could not change");
-            }
-            #[cfg(target_os = "linux")]
-            if let Err(error) = browser.zoom(page_zoom(browser, scale)) {
-                tracing::warn!(%error, "workspace zoom could not change");
             }
         }
     }
 
     fn build(
         &self,
-        bounds: wry::Rect,
+        placement: Placement,
         window: &Window,
         cx: &gpui_kit::App,
-    ) -> Result<wry::WebView, String> {
+    ) -> Result<embed::Page, String> {
         self.package.validate().map_err(|error| error.to_string())?;
         #[cfg(target_os = "linux")]
         gtk::init().map_err(|_| "The system webview could not start. Install WebKitGTK 4.1 and use an X11 session to open plugin workspaces.".to_owned())?;
@@ -546,7 +544,6 @@ impl WorkspaceView {
                     let _ = loaded.try_send(NativeEvent::Loaded);
                 }
             })
-            .with_bounds(bounds)
             // The pane's own colour, so opening never flashes white.
             .with_background_color(design::browser_background(cx))
             .with_visible(self.visible)
@@ -561,7 +558,7 @@ impl WorkspaceView {
                 let _ = failed.try_send(NativeEvent::Failed("The workspace stopped unexpectedly. Choose Reopen; your saved data is kept.".into()));
             })
         };
-        builder.build_as_child(window).map_err(|error| {
+        embed::Page::open(builder, window, placement).map_err(|error| {
             tracing::warn!(%error, "plugin workspace webview could not open");
             "This computer's webview could not open the workspace. On Windows, install Microsoft Edge WebView2 Runtime; on Linux, use WebKitGTK 4.1 under X11. Your saved data is kept.".into()
         })
@@ -586,6 +583,8 @@ impl Render for WorkspaceView {
             if let Some(browser) = &self.browser {
                 let _ = browser.set_background_color(design::browser_background(cx));
                 let _ = browser.evaluate_script(&format!("window.__sovraTheme({theme})"));
+                #[cfg(target_os = "linux")]
+                browser.style_lists(window, cx);
             }
             self.theme = Some(theme);
         }
@@ -647,15 +646,6 @@ impl Render for WorkspaceView {
                     ),
             )
     }
-}
-
-/// WebKitGTK draws one CSS pixel per GTK pixel and knows no fractional scale, so
-/// the page is zoomed by whatever part of the display scale GTK does not cover.
-#[cfg(target_os = "linux")]
-fn page_zoom(browser: &wry::WebView, scale: f32) -> f64 {
-    use gtk::prelude::WidgetExt as _;
-    use wry::WebViewExtUnix as _;
-    f64::from(scale) / f64::from(browser.webview().scale_factor().max(1))
 }
 
 fn origin(session: u64, windows: bool) -> String {

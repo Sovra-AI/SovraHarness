@@ -5,7 +5,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, Selectable as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
     button::ButtonVariants as _,
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -121,7 +121,7 @@ pub(crate) struct PluginBrowser {
     workspace_opening: Option<(String, u64)>,
     next_workspace_open: u64,
     workspace_exit: Option<WorkspaceExit>,
-    workspace_leaving: gpui_kit::Task<()>,
+    workspace_leaving: Task<()>,
     open_after_approval: Option<String>,
     scroll: gpui_kit::ScrollHandle,
     pub(crate) state: PluginState,
@@ -225,7 +225,7 @@ impl PluginBrowser {
             workspace_opening: None,
             next_workspace_open: 0,
             workspace_exit: None,
-            workspace_leaving: gpui_kit::Task::ready(()),
+            workspace_leaving: Task::ready(()),
             open_after_approval: None,
             scroll: gpui_kit::ScrollHandle::new(),
             state: PluginState::default(),
@@ -839,8 +839,7 @@ impl Shell {
 /// their own page instead of living inside Skills or Connections.
 pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
-    if let Some((id, view)) = &shell.plugins.workspace {
-        let id = id.clone();
+    if let Some((_, view)) = &shell.plugins.workspace {
         if let Some(exit) = shell.plugins.workspace_exit.clone() {
             // Give the confirmation the pane while retaining the browser entity
             // and its draft. Its actions must fit even at 200% in a short window.
@@ -848,18 +847,36 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .size_full()
                 .min_w_0()
                 .min_h_0()
+                .items_center()
+                .justify_center()
                 .p(t.space.small)
-                .gap(t.space.small)
+                .child(v_flex()
+                .w_full()
+                .max_w(t.layout.dialog_width)
+                .max_h_full()
+                .min_h_0()
+                .p(t.space.medium)
+                .gap(t.space.medium)
+                .rounded(t.radius.panel)
+                .border_1()
+                .border_color(cx.theme().border)
+                .sovra_surface(Surface::Elevated, cx)
                 .child(
-                    div()
+                    v_flex()
                         .id("plugin-workspace-exit-message")
                         .test_support()
-                        .flex_1()
                         .min_w_0()
                         .min_h_0()
+                        .gap(t.space.small)
                         .overflow_y_scroll()
-                        .sovra_text(TextRole::Body, cx)
-                        .child("This page may have changes it has not saved. Keep working to save them, or continue without them."),
+                        .child(
+                            div()
+                                .sovra_text(TextRole::SectionTitle, cx)
+                                .child("Leave without saving?"),
+                        )
+                        .child(div().sovra_text(TextRole::Body, cx).child(
+                            "This page may have changes it has not saved. Keep working to save them.",
+                        )),
                 )
                 .child(
                     h_flex()
@@ -869,7 +886,7 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         .flex_shrink_0()
                         .gap(t.space.small)
                         .child(
-                            design::button("plugin-workspace-keep", "Keep working", cx).on_click(
+                            design::primary_button("plugin-workspace-keep", "Keep working", cx).on_click(
                                 cx.listener(|shell, _, _, cx| {
                                     shell.plugins.workspace_exit = None;
                                     cx.notify();
@@ -880,9 +897,9 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                             design::button(
                                 "plugin-workspace-confirm-exit",
                                 match &exit {
-                                    WorkspaceExit::Switch(_) => "Open other workspace",
-                                    WorkspaceExit::Back => "Close workspace",
-                                    WorkspaceExit::Reopen => "Reopen workspace",
+                                    WorkspaceExit::Switch(_) => "Open the other page",
+                                    WorkspaceExit::Back => "Leave without saving",
+                                    WorkspaceExit::Reopen => "Reopen without saving",
                                 },
                                 cx,
                             )
@@ -893,7 +910,7 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                                 },
                             )),
                         ),
-                )
+                ))
                 .into_any_element();
         }
         return v_flex()

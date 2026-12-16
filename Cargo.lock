@@ -16501,6 +16501,7 @@ version = "0.20.0"
 dependencies = [
  "async-channel",
  "base64 0.23.1",
+ "gdkx11",
  "gpui-bidi",
  "gpui-kit",
  "gtk",
