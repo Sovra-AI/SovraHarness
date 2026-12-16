@@ -73,6 +73,8 @@ pub enum SkillAction {
     LocalSupabase,
     /// Sets up Google Chrome and, when words follow, starts that web task.
     BrowseWeb,
+    /// Installs the Sovra Chrome plugin and finishes setup on this computer.
+    InstallChromePlugin,
     Settings,
     AdvancedSignIn,
     RemoteControl,
@@ -82,6 +84,17 @@ pub enum SkillAction {
     Updates,
     /// Opens the Groups page on one of its pages.
     Groups(crate::group::GroupPage),
+    /// Looks through what has already happened on this computer. It does not
+    /// teach a model or send those records anywhere.
+    DiscoverPatterns,
+    /// Adds a helper that was offered from that history. Nothing is added until
+    /// this explicit step.
+    ConfirmHelper,
+    /// Names the helper that has worked more often.
+    TryHelperFirst,
+    /// Marks saved material as ready to teach, needing care, or out of date.
+    /// It does not start teaching.
+    LabelTeaching,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,9 +156,28 @@ pub struct SkillListing {
 pub enum SkillCommand {
     Refresh,
     Save(Box<Skill>),
-    Import { directory: std::path::PathBuf },
-    Remove { name: String },
-    SetEnabled { name: String, enabled: bool },
+    Import {
+        directory: std::path::PathBuf,
+    },
+    Remove {
+        name: String,
+    },
+    SetEnabled {
+        name: String,
+        enabled: bool,
+    },
+    /// Find patterns in the local history. `query` is optional everyday wording.
+    Discover {
+        query: String,
+    },
+    /// Confirm one offered helper by name. This is the explicit add.
+    ConfirmHelper {
+        name: String,
+    },
+    /// Which existing helper to try first, from successes and failures.
+    RecommendHelper,
+    /// How saved material on this computer stands for teaching.
+    LabelTeaching,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +189,12 @@ pub enum SkillEvent {
     /// A requested save completed and its catalogue refresh succeeded.
     Saved(Box<Skill>),
     Error(String),
+    /// Pattern discovery finished. The catalogue is unchanged.
+    /// `offer` is a helper name the person may add later. It is not a skill yet.
+    Found {
+        message: String,
+        offer: Option<String>,
+    },
 }
 
 /// Persistence is supplied by the composition root; calls run on a blocking worker.
@@ -259,7 +297,7 @@ impl SkillCatalog {
                 Ok(issues.clone())
             }
             SkillEvent::Error(message) => Err(SkillError(message.clone())),
-            SkillEvent::Saved(_) => Ok(Vec::new()),
+            SkillEvent::Saved(_) | SkillEvent::Found { .. } => Ok(Vec::new()),
         }
     }
 

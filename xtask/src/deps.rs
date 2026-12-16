@@ -37,7 +37,15 @@ const LAYERS: &[(&str, &[&str])] = &[
     ("sovra-providers", &["sovra-core"]),
     (
         "sovra-runtime",
-        &["sovra-core", "sovra-adk", "sovra-providers"],
+        &[
+            "sovra-core",
+            "sovra-adk",
+            "sovra-providers",
+            // Dev-dependency only. The plugin mining test loads WasmCodeEngine,
+            // the sealed box production uses. The runtime library still receives
+            // that engine from sovra-app and does not name wasmi.
+            "sovra-wasm",
+        ],
     ),
     ("sovra-store-surreal", &["sovra-core"]),
     // The WhatsApp Web client (its own crypto, protobuf and credential-store dependency

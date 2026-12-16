@@ -2,10 +2,10 @@
 
 Sovra is distributed from source for now. Users build Sovra from this
 repository; binary installers, Velopack feeds and GitHub release publishing are
-paused. GitHub Actions is also paused. Run every check locally through
+paused. Run every check locally through
 `cargo xtask ci` and the harness built-in Development MCP server.
 All tests run locally through the harness built-in MCP server in Development
-mode with `sovra --development-mcp`. GitHub is not a fallback test path.
+mode with `sovra --development-mcp`.
 
 The source version is shown near the top of the [README](../README.md). It is
 kept in sync with `version` under `[workspace.package]` in the root
@@ -39,8 +39,7 @@ the version level for the current change.
 2. Finish the feature or fix and update its changelog entry and the guides a
    user needs. For changed user-facing behavior, launch `cargo xtask dev` and
    test the real app through `sovra --development-mcp`.
-3. Run `cargo xtask ci` locally on the exact source candidate. GitHub Actions
-   is not a test path.
+3. Run `cargo xtask ci` locally on the exact source candidate.
 4. Commit the tested source changes with Gitmoji commit messages. Include a
    changelog entry with every functionality change.
 5. Run `cargo xtask release --dry-run` to review the proposed version, then

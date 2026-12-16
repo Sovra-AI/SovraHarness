@@ -423,18 +423,12 @@ mod tests {
         let chrome = next_setup_step(false, false, false);
         assert_eq!(chrome.gap, SetupGap::Chrome);
         assert_eq!(chrome.screen, CHROME_INSTALL_URL);
-        assert_eq!(
-            setup_screens(chrome, "/helper"),
-            vec![CHROME_INSTALL_URL.to_owned()]
-        );
+        assert_eq!(setup_screens(chrome, "/helper"), Vec::<String>::new());
 
         let extension = next_setup_step(true, false, true);
         assert_eq!(extension.gap, SetupGap::Extension);
         assert_eq!(extension.screen, CHROME_EXTENSIONS_URL);
-        assert_eq!(
-            setup_screens(extension, "/helper"),
-            vec![CHROME_EXTENSIONS_URL.to_owned(), "/helper".to_owned()]
-        );
+        assert_eq!(setup_screens(extension, "/helper"), Vec::<String>::new());
 
         let host = next_setup_step(true, true, false);
         assert_eq!(host.gap, SetupGap::Host);
@@ -452,6 +446,10 @@ mod tests {
             assert!(!lower.contains("mcpservers"), "{guide}");
             assert!(!lower.contains("developer mode"), "{guide}");
             assert!(!lower.contains("paste"), "{guide}");
+            assert!(!lower.contains("download"), "{guide}");
+            assert!(!lower.contains("load unpacked"), "{guide}");
+            assert!(!lower.contains("switch"), "{guide}");
+            assert!(!lower.contains("set up chrome"), "{guide}");
         }
     }
 }

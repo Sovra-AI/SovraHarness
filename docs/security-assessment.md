@@ -48,7 +48,12 @@ Input and output are each capped at 256 KiB. Fuel accounting limits executed
 instructions; resumable tool execution additionally checks a 45-second elapsed-time
 budget between fuel slices. These controls reduce direct filesystem/process access
 and resource exhaustion by plugin code. They do not establish the safety of data
-sent to an allowed network destination.
+sent to an allowed network destination. A plugin may ask the host for patterns in
+its own in-scope activity through the `sovra.mining` import. The host returns
+measures and status only, including groups, unusual steps, recurrence, change,
+out-of-date steps, and flow. That import does not let the plugin read another
+plugin's records, excluded activity, or private reasoning, and it does not use
+the network. The plugin cannot widen its consent.
 
 Evidence: [interpreter implementation](../crates/sovra-wasm/src/lib.rs), especially
 `WasmCodeEngine::load`, `LoadedCode::call`, `WasmCode::run`, and `link`.
@@ -247,7 +252,7 @@ platform graphs and reachable inputs; a passing deny gate does not mean zero
 known advisories. No advisory exploitability determination is made here solely
 from an ignore entry.
 Evidence: [workspace lints](../Cargo.toml), [dependency policy](../deny.toml),
-local `cargo xtask ci`. GitHub Actions is paused.
+local `cargo xtask ci`.
 
 Binary publishing is paused, and the release workflow has no push or tag
 trigger. Previously published installers remain available and are not changed;
@@ -416,6 +421,7 @@ Evidence: [static hosting](../crates/sovra-runtime/src/artifacts/hosting.rs),
 | Use a local model | App → configured local server | Avoids a hosted inference destination, but other enabled tools may still use the network |
 | Call a connected tool | App → external service or local process | Its credentials and implementation define additional access |
 | Enable plugin network access | WebAssembly → approved destinations | Sandboxing does not prevent disclosure to a destination deliberately allowed |
+| Ask for mined patterns | Plugin → local activity recorded for that plugin | The answer is measures and status for that plugin's own in-scope activity, including groups, unusual steps, recurrence, change, out-of-date steps, and flow. Raw records, other plugins, and excluded activity are not returned. Discovery stays on this computer |
 | Pair a phone | Desktop → authenticated device | Device trust includes authorized observations and record reads |
 | Share group content | Local records → authorized member devices | Previously received data cannot be recalled by removing membership |
 | Train or export a model | Source records → model artifact | Treat resulting artifacts as potentially sensitive |

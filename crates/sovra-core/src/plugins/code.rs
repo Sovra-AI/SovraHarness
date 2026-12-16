@@ -242,7 +242,10 @@ fn check_module(module: &[u8]) -> Result<(), SkillError> {
 
 /// Functions Sovra links into plugin code, from the `sovra` import module.
 const IMPORT_MODULE: &str = "sovra";
-const NETWORK_IMPORTS: [&str; 2] = ["fetch", "take_reply"];
+/// Linked for every module. `take_reply` copies the latest mining or fetch reply.
+const LOCAL_IMPORTS: [&str; 3] = ["log", "mining", "take_reply"];
+/// Linked only when the plugin lists addresses.
+const NETWORK_IMPORTS: [&str; 1] = ["fetch"];
 const REQUIRED_EXPORTS: [(&str, u8); 3] = [("memory", 2), ("sovra_alloc", 0), ("sovra_call", 0)];
 
 /// Checks what the module asks for and offers, so a module the sandbox would
@@ -255,7 +258,8 @@ fn check_interface(module: &[u8], network: bool) -> Result<(), SkillError> {
     for (module_name, name, is_function) in &interface.imports {
         let allowed = module_name == IMPORT_MODULE
             && *is_function
-            && (name == "log" || (network && NETWORK_IMPORTS.contains(&name.as_str())));
+            && (LOCAL_IMPORTS.contains(&name.as_str())
+                || (network && NETWORK_IMPORTS.contains(&name.as_str())));
         if !allowed {
             return Err(refused(
                 if module_name == IMPORT_MODULE
@@ -656,9 +660,20 @@ pub fn public_address(address: std::net::IpAddr) -> bool {
     }
 }
 
-/// What the runtime gives a running tool call: the network, through the checks above.
+/// What the runtime gives a running tool call: the network, through the checks above,
+/// and a look at that plugin's own pattern measures.
 pub trait CodeHost: Send + Sync {
     fn fetch(&self, request: CodeFetch) -> Result<CodeFetchReply, String>;
+
+    /// Measures for this plugin's own allowed activity. The default refuses, so a
+    /// host that only serves the network cannot be asked to widen the look.
+    fn mining(
+        &self,
+        query: &crate::mining::HostQuery,
+    ) -> Result<crate::mining::HostAnswer, String> {
+        let _ = query;
+        Err("This plugin cannot look up patterns.".into())
+    }
 }
 
 /// A plugin module ready to answer tool calls. Each call starts from a fresh copy,
@@ -747,6 +762,8 @@ mod tests {
     fn the_module_interface_is_checked_when_the_plugin_is_added() {
         assert!(check_interface(&module(), false).is_ok());
         assert!(check_interface(&with_import("sovra", "log"), false).is_ok());
+        assert!(check_interface(&with_import("sovra", "mining"), false).is_ok());
+        assert!(check_interface(&with_import("sovra", "take_reply"), false).is_ok());
         let wasi = check_interface(&with_import("wasi_snapshot_preview1", "fd_write"), true);
         assert!(
             wasi.unwrap_err()

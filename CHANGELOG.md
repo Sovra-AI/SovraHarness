@@ -13,6 +13,30 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.22.0] — 2026-12-16
+
+- **One click installs the Chrome plugin.** On Plugins, or with
+  `/install-chrome-plugin`, Sovra installs Google Chrome if it is missing,
+  loads helper 0.2.0, and writes the connection. The Chrome window stays open
+  with that helper. There is nothing else to choose or turn on.
+
+## [0.21.0] — 2026-12-16
+
+- **Sovra can find patterns in what you have already done.** Open Knowledge
+  and choose Look at what happened, or open Skills and choose Find patterns in
+  what you have done, or type `/find-patterns`. Sovra shows steps that often
+  happen together, steps that follow, groups, a step that fails more than the
+  rest, a step that keeps happening or has changed or looks out of date, and
+  the usual flow. This stays on this computer for the current run. It does not
+  teach a model or send the history away. A plugin can ask about its own
+  allowed activity, including one whose tools run in the sealed box, and
+  receives only the measures and status, not someone else's records.
+- **A helper from those patterns waits for you.** Add this helper, or
+  `/confirm-helper`, is the only way to add it. `/try-first` names the helper
+  that has succeeded more often. `/what-to-teach` says whether material already
+  saved on this computer is ready to teach, needs more care, or is out of date.
+  None of these start teaching or send anything off this computer.
+
 ## [0.20.1] — 2026-12-15
 
 - **Find API keys in Models.** Choose a provider under **API keys**, or follow the key button on a model to paste the key for that connection.
@@ -4922,7 +4946,9 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.20.1...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.21.0...v0.22.0
+[0.21.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.20.1...v0.21.0
 [0.20.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.7...v0.19.0

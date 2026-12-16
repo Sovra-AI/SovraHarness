@@ -44,6 +44,9 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 crate::skill_library::skill_icon(skill),
             )
         });
+    // A short window gives this padding to the conversation. The review
+    // actions have to fit in that pane, and the message box was taking it.
+    let short = shell.short_window;
     let mut bar = h_flex()
         .id("sovra-composer-bar")
         .w_full()
@@ -51,7 +54,7 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
         .gap(t.space.hair)
         .pl(t.space.medium)
         .pr(t.space.small)
-        .py(t.space.small)
+        .py(if short { t.space.hair } else { t.space.small })
         .bg(c.composer_background)
         .rounded(c.composer_radius)
         .border_1()
@@ -87,12 +90,12 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
         .relative()
         .w_full()
         .flex_shrink_0()
-        .pt(if shell.short_window {
+        .pt(if short {
             t.space.compact
         } else {
             t.space.medium
         })
-        .gap(t.space.compact)
+        .gap(if short { t.space.hair } else { t.space.compact })
         .capture_key_down(cx.listener(Shell::skill_key))
         .capture_action(cx.listener(
             |shell, _: &gpui_kit::component::input::IndentInline, window, cx| {
@@ -384,21 +387,28 @@ fn chat_model_controls(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEleme
         readout::chat_model_chip_label(&current_name)
     };
     let t = design::tokens(cx);
-    let chip = design::button("chat-model-chip", chip_label.clone(), cx)
+    let mut chip = design::button("chat-model-chip", chip_label.clone(), cx)
         .ghost()
         .flex_shrink_0()
         .selected(open)
         .accessibility_label(chip_label)
-        .disabled(pending)
-        .on_click(cx.listener(|shell, _, _, cx| {
-            if shell.chat_models_open {
-                shell.chat_models_open = false;
-            } else {
-                shell.chat_models_open = true;
-                shell.chat_models_shown = readout::MODEL_PAGE;
-            }
-            cx.notify();
-        }));
+        .disabled(pending);
+    if shell.short_window {
+        // One line. A wrapped chip is another row the conversation cannot spare.
+        chip = chip
+            .h(t.layout.compact_control_height)
+            .min_h(t.layout.compact_control_height)
+            .px(t.space.small);
+    }
+    let chip = chip.on_click(cx.listener(|shell, _, _, cx| {
+        if shell.chat_models_open {
+            shell.chat_models_open = false;
+        } else {
+            shell.chat_models_open = true;
+            shell.chat_models_shown = readout::MODEL_PAGE;
+        }
+        cx.notify();
+    }));
     let list = open.then(|| {
         let current_index = active
             .as_ref()

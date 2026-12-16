@@ -132,23 +132,25 @@ work to make room. Do not start that cleanup during an unrelated task.
 | Prepare a source version | `cargo xtask release` (version, lockfile, README, changelog; then commit and push) |
 | Built-in search model   | `cargo xtask fetch-embedder` (pinned + SHA-256 checked; `dev`, `run`, `ci` and `dist` do it first, once per checkout) |
 
-**Definition of done:** all tests run locally through the harness built-in MCP server.
-Start Development mode with `cargo xtask dev`, then attach `sovra --development-mcp` as
-described in [Development MCP](docs/development-mcp.md). GitHub is not a fallback test path.
-Never report a task complete without running those tests; if they fail, say so and show the output.
+**Definition of done:** testing is local, in two steps, and both must pass.
 
-**GitHub Actions is paused.** Run checks locally with `cargo xtask ci` and
-Development MCP. Do not start or enable GitHub Actions. Users build Sovra from
-source for now.
+1. `cargo xtask ci` on the exact tree that has the changes.
+2. The agent opens a version of Sovra built from that tree with `cargo xtask dev` and
+   tests the changes in it through the built-in MCP server (`sovra --development-mcp`,
+   see [Development MCP](docs/development-mcp.md)).
+
+Never report a task complete without running both; if they fail, say so and show the output.
+There is no GitHub pipeline: do not start one, wait for one or report its state. Users build
+Sovra from source for now.
 
 ## Commits, Gitmoji & Changelog rule (mandatory for all agents & contributors)
 
 - **Gitmoji commits:** Every commit message must start with a relevant gitmoji (e.g. `✨ feat(routing): …`, `🐛 fix(ui): …`, `📝 docs: …`).
 - **Mandatory changelog entry:** Every commit that adds, changes, fixes, or removes functionality **must** add its entry as part of the commit: a new `changelog.d/<topic>.md` file ([format](changelog.d/README.md); it never conflicts with other pull requests), or an edit under `## [Unreleased]` in `CHANGELOG.md`. Keep `README.md` in sync when user-facing capabilities or workflows change. Never push a commit to `main` without a changelog entry.
 - **Docs stay true to the code:** The same change updates every guide that describes the behavior, and deletes sentences that describe what the code no longer does. Follow [keep-docs-current](.agents/skills/keep-docs-current/SKILL.md). A changelog line alone is not enough.
-- **Pull requests when requested:** use `cargo xtask pr`; it refuses a branch without a changelog entry (`--skip-changelog` for docs-only changes), pushes, and opens the pull request. A pull request is ready only after all tests have run locally through the harness built-in MCP server. GitHub Actions is not a test path.
+- **Pull requests when requested:** use `cargo xtask pr`; it refuses a branch without a changelog entry (`--skip-changelog` for docs-only changes), pushes, and opens the pull request. A pull request is ready once both local steps above have passed.
 - **Number every pull request:** The title starts with its GitHub number, for example `#96 🔒 fix(security): …`, as soon as the pull request exists. `gh pr create` prints the number; set the title with `gh pr edit` before you report the link. A local branch or worktree is not a pull request. It does not appear on GitHub until it is pushed and a numbered pull request is opened.
-- **Source builds on `main`:** Binary installers, update feeds and GitHub Actions are paused. Push tested source to `main`; users build Sovra from this repository. Every batch pushed to `main` gets one version chosen by the MAJOR/MINOR/PATCH rules below. `cargo xtask release` updates `Cargo.toml`, `Cargo.lock`, `README.md` and `CHANGELOG.md` together. The README source version and package version must agree. Never bump a version by hand.
+- **Source builds on `main`:** Binary installers and update feeds are paused. Push tested source to `main`; users build Sovra from this repository. Every batch pushed to `main` gets one version chosen by the MAJOR/MINOR/PATCH rules below. `cargo xtask release` updates `Cargo.toml`, `Cargo.lock`, `README.md` and `CHANGELOG.md` together. The README source version and package version must agree. Never bump a version by hand.
 - **The version is recorded by `cargo xtask release`.** When and how:
   [Versioning and releases](#versioning-and-releases-all-agents).
 - **Manually show the current source version on every version change.** Update the version
@@ -217,7 +219,7 @@ are the source users build. Every agent owns keeping the source version and chan
   3. `git add Cargo.toml Cargo.lock README.md CHANGELOG.md changelog.d`
   4. `git commit -m "🔖 release: SovraHarness X.Y.Z"`
   5. `git push origin HEAD:main` (a fast-forward; never force). This pushes source only;
-     do not publish installers or enable GitHub Actions.
+     do not publish installers.
 
   Never edit the version by hand, and never mix a version bump with feature changes.
 - **Source versions are never hand-edited.** Do not create a release tag or publish
@@ -263,8 +265,7 @@ are the source users build. Every agent owns keeping the source version and chan
   Never expose secrets, arbitrary code/shell execution, raw domain-command access,
   or unbounded data dumps. Keep the core validation/runtime IO/UI-render boundary,
   local-only authentication, revocation, request limits and owned task cleanup.
-- All tests run locally through this harness built-in MCP server. GitHub is not a
-  fallback test path. If a test cannot be run, report the exact unavailable operation
+- All tests run locally through this harness built-in MCP server. If a test cannot be run, report the exact unavailable operation
   and the coverage gap; do not claim it passed.
 - Development control authentication remains separate from credential storage;
   the `cargo xtask dev` startup default does not weaken release keychain storage

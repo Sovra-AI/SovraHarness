@@ -27,6 +27,70 @@ An explicit shortcut selects a procedure before model execution. Some actions,
 such as opening a page, do not need a model call. Model procedures keep your
 request separate from their instruction text.
 
+## Find patterns in what you have done
+
+Four Skills cards cover this. Each one has **Try in chat**. That button runs
+the card immediately, clears the message box, and does not wait for **Send**.
+
+| Card | Shortcut | Where the result opens |
+| --- | --- | --- |
+| Find patterns in what you have done | `/find-patterns` | Skills |
+| Choose which helper to try first | `/try-first` | Knowledge |
+| See what is ready to teach | `/what-to-teach` | Knowledge |
+| Add the helper you were offered | `/confirm-helper` | Knowledge |
+
+**Find patterns in what you have done** looks through what you and your plugins
+have already done on this computer during this run. It shows steps that often
+happen together, steps that follow, groups of similar steps, a step that fails
+more than the rest, a step that keeps happening or has changed or looks out of
+date, and the usual flow of a piece of work.
+
+**Look at what happened** on Knowledge, and `/find-patterns` with no extra
+words, look at every recorded step. On this card, **Try in chat** and **Try
+the example** use the example printed on the card, so they look for steps that
+include research. `/find-patterns research` is that same narrower look. You
+can replace research with another step name. `/find-patterns` switches to
+**Skills** and shows the result there. It does not put a draft in the message
+box.
+
+While Sovra is looking, it says **Looking through what has already happened.**
+If nothing qualifies, it says **Nothing has been found yet.** If it cannot
+look, it says **Sovra could not look for patterns just now. Nothing was sent
+off this computer.** Closing Sovra clears this history. The next time you open
+it, before anything new happens, the empty sentence is back.
+
+The same section is [What has happened](knowledge.md#what-has-happened). Each
+line is a suggestion. The note there says these are suggestions, not saved
+facts and not new skills. Nothing is taught to a model, and nothing leaves
+this computer. A pattern drops out when a source it relied on is withdrawn or
+replaced, or when that use is no longer allowed.
+
+**Choose which helper to try first** (`/try-first`) names the helper that has
+succeeded more often than every other helper, and says how many times it
+succeeded and how many times it failed. If no helper has succeeded, or two
+helpers share the highest success count, it says **Nothing has been found
+yet.** The helper stays as it is. Teaching stays off.
+
+**See what is ready to teach** (`/what-to-teach`) says whether work already
+saved on this computer is ready to teach, needs more care before teaching, or
+is out of date for teaching. A ready line ends with **Nothing starts until you
+teach it yourself.** If nothing qualifies, it says **Nothing has been found
+yet.** Teaching starts only when you start it on **Training**.
+
+When a look offers a helper, Knowledge shows **Add this helper**. The status
+says **A helper is ready for you to add:** the helper's title. **It is not
+added until you choose Add this helper.** **Add the helper you were offered**
+(`/confirm-helper` with no extra words) is that same choice. After you add it,
+Sovra says **You added** the helper's title. **It is a helper now. Nothing was
+taught to a model, and nothing left this computer.** If there is no offer, it
+says **Choose Add this helper in Knowledge. Nothing was added.**
+
+A plugin can ask the same kind of question about its own allowed activity. The
+answer is the measures and whether similar steps succeeded or failed. It does
+not include the original records, another plugin's activity, or anything
+excluded from this use. The plugin cannot grant itself a wider look.
+The record, the floors, and that answer are in [Data mining](data-mining.md).
+
 ## Build or change something
 
 In an ordinary chat, say what you want in everyday words, for example “Build a

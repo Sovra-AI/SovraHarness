@@ -21,6 +21,7 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 | Discover capabilities and create reusable instructions | [Skills and folder knowledge](skills-and-file-knowledge.md) |
 | Read documents, images, or recordings | [Files in chat](files.md) |
 | Review and correct saved knowledge | [Knowledge](knowledge.md) |
+| Find patterns in what you have already done | [What has happened](knowledge.md#what-has-happened) |
 | Work with helpers and save their output | [Teams and artifacts](teams-and-artifacts.md) |
 | Keep company decisions, evidence and acceptance | [Decision records](decisions.md) |
 | Keep outside parties, separate pieces of work, packs and plans | [Company records](company-records.md) |
@@ -66,6 +67,7 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 - [OpenCode implementation audit](opencode-implementation-audit.md): historical source-backed findings and acceptance scenarios from the recorded audit baseline.
 - [OpenCode implementation progress](opencode-implementation-progress.md): historical finding-by-finding ledger for the audit baseline, including that batch's benchmarks and checks. A failed check there is not the current `main` CI result. Current use is [Code tab](code-tab.md).
 - [Memory capture and recall](memory-capture-and-recall.md): evidence, extraction, retrieval, and withdrawal.
+- [Data mining](data-mining.md): how a recorded activity becomes a candidate pattern, the floors, and the plugin answer.
 - [File understanding](file-ontology.md): classification and bounded folder scanning.
 - [Phone control protocol](remote-control.md): desktop transport and reference client; phone app repositories and pairing steps are linked in the guide.
 - [Audit and training internals](swarm.md): signed group history plus training internals (model shapes, work packets, merge rules, saved files, group messages, and tests). To train, use [Training](training.md).

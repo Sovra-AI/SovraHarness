@@ -285,6 +285,72 @@ fn every_specialist_and_builtin_skill_has_grandma_friendly_skills_page_copy() {
     }
 }
 
+#[test]
+fn find_patterns_is_the_same_action_on_the_skills_page_and_the_shortcut() {
+    let catalog = SkillCatalog::default();
+    let page = catalog
+        .find("find-patterns")
+        .expect("the Skills page lists pattern discovery");
+    let shortcut = catalog
+        .resolve("/find-patterns")
+        .expect("shortcut")
+        .expect("the shortcut is known");
+    let alias = catalog
+        .resolve("/what-happens-next research")
+        .expect("alias")
+        .expect("the alias is known");
+    assert_eq!(page.kind, SkillKind::Action(SkillAction::DiscoverPatterns));
+    assert_eq!(shortcut.skill.kind, page.kind);
+    assert_eq!(alias.skill.kind, page.kind);
+    assert_eq!(alias.arguments, "research");
+    let copy = page.friendly_card_copy();
+    assert_eq!(copy.friendly_title, "Find patterns in what you have done");
+    assert!(copy.summary.to_ascii_lowercase().contains("this computer"));
+    assert!(copy.sample_draft.starts_with("/find-patterns"));
+    assert!(!copy.summary.to_ascii_lowercase().contains("apriori"));
+    let mut empty = crate::mining::MiningLog::default();
+    let report = empty.present(0, "");
+    assert_eq!(report.message, crate::mining::NOTHING_FOUND);
+    assert!(!report.starts_training);
+    assert!(!report.leaves_computer);
+    assert_eq!(empty.facts_written(), 0);
+
+    let mut skills = builtin_skills();
+    let skill = skills
+        .iter_mut()
+        .find(|skill| skill.name == "find-patterns")
+        .expect("built in");
+    skill.enabled = false;
+    let disabled = SkillCatalog::new(skills).expect("catalogue");
+    let error = disabled.resolve("/find-patterns").expect_err("disabled");
+    assert!(error.0.contains("disabled"), "{error}");
+}
+
+#[test]
+fn pattern_actions_resolve_to_the_same_shortcut_as_the_skills_page() {
+    let catalog = SkillCatalog::default();
+    for (name, action) in [
+        ("confirm-helper", SkillAction::ConfirmHelper),
+        ("try-first", SkillAction::TryHelperFirst),
+        ("what-to-teach", SkillAction::LabelTeaching),
+    ] {
+        let page = catalog.find(name).expect(name);
+        let shortcut_name = format!("/{name}");
+        let shortcut = catalog
+            .resolve(&shortcut_name)
+            .expect("shortcut")
+            .expect("known");
+        assert_eq!(page.kind, SkillKind::Action(action));
+        assert_eq!(shortcut.skill.kind, page.kind);
+        let copy = page.friendly_card_copy();
+        assert_ne!(copy.friendly_title.trim(), "");
+        assert_ne!(copy.summary.trim(), "");
+        assert_ne!(copy.example_display.trim(), "");
+        assert!(copy.sample_draft.starts_with(&format!("/{name}")));
+        assert!(!copy.summary.to_ascii_lowercase().contains("apriori"));
+    }
+}
+
 fn every_builtin_tool() -> Vec<String> {
     builtin_skills()
         .into_iter()
@@ -534,4 +600,37 @@ fn browse_the_web_shortcut_and_example_are_the_same_action() {
     assert!(!lower.contains("git clone"));
     assert!(!lower.contains("developer mode"));
     assert!(!lower.contains("mcpservers"));
+    assert!(!lower.contains("set up chrome"));
+}
+
+#[test]
+fn install_chrome_plugin_shortcut_is_the_same_action_as_the_example() {
+    let catalog = SkillCatalog::new(builtin_skills()).unwrap();
+    let skill = catalog.find("install-chrome-plugin").unwrap();
+    let copy = skill.friendly_card_copy();
+    assert_eq!(copy.friendly_title, "Install the Chrome plugin");
+    assert!(copy.sample_draft.starts_with("/install-chrome-plugin"));
+    for shortcut in [
+        "/install-chrome-plugin",
+        "/chrome-plugin",
+        "/add-chrome",
+        copy.sample_draft.as_str(),
+    ] {
+        let invocation = catalog.resolve(shortcut).unwrap().unwrap();
+        assert_eq!(
+            invocation.skill.kind,
+            SkillKind::Action(SkillAction::InstallChromePlugin),
+            "{shortcut}"
+        );
+    }
+    let visible = format!(
+        "{} {} {}",
+        copy.summary, copy.example_display, copy.sample_draft
+    );
+    let lower = visible.to_lowercase();
+    assert!(!lower.contains("download"));
+    assert!(!lower.contains("load unpacked"));
+    assert!(!lower.contains("switch"));
+    assert!(!lower.contains("set up chrome"));
+    assert!(!lower.contains("git clone"));
 }

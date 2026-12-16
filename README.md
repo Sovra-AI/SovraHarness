@@ -16,7 +16,7 @@
   <tr>
     <td align="center" bgcolor="#1b1c22">
       <sub><strong>🟣 GITHUB MAIN · CURRENT VERSION</strong></sub><br>
-      <strong>0.20.1</strong> <!-- sovra-source-version --><br>
+      <strong>0.22.0</strong> <!-- sovra-source-version --><br>
       <sub>Source users can build · no installer downloads</sub>
     </td>
   </tr>
@@ -141,7 +141,7 @@ Train a small model or teach a downloaded chat model with your text.
   <tr>
     <td width="33%" valign="top"><b>Skills</b><br>Ready-made tasks. Try one in chat.</td>
     <td width="33%" valign="top"><b>Code</b><br>See visual progress on your paired phone while Code works.</td>
-    <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed.</td>
+    <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed. See patterns.</td>
   </tr>
   <tr>
     <td width="33%" valign="top"><b>Helpers</b><br>A team for the bigger jobs.</td>
@@ -176,7 +176,7 @@ Say hello or start training.
 
 ## Guides
 
-[Getting started](docs/getting-started.md) · [Groups](docs/groups.md) · [Plugins](docs/plugins.md) · [Training](docs/training.md) · [Code](docs/code-tab.md) · [Decisions](docs/decisions.md) · [Company records](docs/company-records.md) · [Every guide](docs/README.md)
+[Getting started](docs/getting-started.md) · [Groups](docs/groups.md) · [Plugins](docs/plugins.md) · [Training](docs/training.md) · [Code](docs/code-tab.md) · [Decisions](docs/decisions.md) · [Company records](docs/company-records.md) · [What happened](docs/knowledge.md#what-has-happened) · [Every guide](docs/README.md)
 
 <details id="build-from-source">
 <summary><b>Build from source</b></summary>
@@ -239,8 +239,8 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
   or Grok Build to prepare the source version. `cargo xtask release` updates the
   source version in this README, the package manifests and changelog. Push tested
   source changes to `main`; users build Sovra from source. All tests run locally
-  through the harness built-in MCP server. GitHub is not a fallback test path.
-  GitHub Actions and binary publishing are paused.
+  through the harness built-in MCP server.
+  Binary publishing is paused.
 - This repository is also a plugin with skills for working on Sovra. In Sovra,
   paste `Sovra-AI/SovraHarness` into **Plugins → Add from GitHub**. See
   [This repository as a plugin](docs/plugins.md#this-repository-as-a-plugin).

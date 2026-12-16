@@ -36,6 +36,7 @@ pub mod knowledge_map;
 pub mod mcp;
 mod memory;
 pub mod microsoft;
+pub mod mining;
 pub mod models;
 pub mod notifications;
 pub mod oauth;

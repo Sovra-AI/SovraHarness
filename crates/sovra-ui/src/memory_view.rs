@@ -1366,9 +1366,14 @@ mod tests {
         .unwrap();
         let before = cx
             .update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let viewport = window.find("sovra-knowledge-view").bounds();
+                let status_top = window.find("conversation-memory-status").bounds().top();
+                // What has happened sits above this section, so clear it by
+                // measuring rather than assuming an 80px nudge is enough.
                 window.scroll(
                     "sovra-knowledge-view",
-                    ScrollDelta::Pixels(point(px(0.), px(-80.))),
+                    ScrollDelta::Pixels(point(px(0.), viewport.top() - status_top - px(24.))),
                     cx,
                 );
                 window.render_frame(cx);

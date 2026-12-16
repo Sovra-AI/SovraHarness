@@ -52,7 +52,7 @@ Read before writing code:
 
 - **Definition of done:** all tests run locally through the harness built-in MCP
   server (Development mode, `sovra --development-mcp`,
-  [Development MCP](docs/development-mcp.md)). GitHub is not a fallback test path.
+  [Development MCP](docs/development-mcp.md)).
 - **Decide in core, IO in adapters, render in UI.** New capabilities flow
   end-to-end: `Command`/`Event` variants in `sovra-core`, handling in
   `sovra-runtime`, a pure reducer in `sovra-core`, rendering in `sovra-ui`.
@@ -73,8 +73,7 @@ Read before writing code:
 
 Several people work on this repository. Day-to-day work goes through pull
 requests so local tests, the changelog, and review happen before `main` moves.
-All tests run locally through the harness built-in MCP server. GitHub is not a
-fallback test path.
+All tests run locally through the harness built-in MCP server.
 
 1. Branch from the latest upstream `main`. Keep the branch short-lived and focused.
    Name it `feat/<topic>`, `fix/<topic>`, `docs/<topic>`, or `chore/<topic>`.
@@ -96,8 +95,7 @@ fallback test path.
    titled after the first commit. From a fork, open it on GitHub and fill in the
    template. Record the tests run locally through the harness built-in MCP server,
    and any failures.
-5. Do not merge until those local tests have passed. GitHub is not a fallback
-   test path. If GitHub reports a conflict, rebase and push again.
+5. Do not merge until those local tests have passed. If GitHub reports a conflict, rebase and push again.
 
 Do not force-push `main`. Do not commit to `main` on your laptop except for
 an agreed hotfix; even then, run all tests locally through the harness built-in
@@ -112,7 +110,7 @@ plain-English title, description, and example prompt.
 All tests run locally through the harness built-in MCP server. Launch the app
 with `cargo xtask dev` so Development mode is on, then connect
 `sovra --development-mcp` as described in
-[Development MCP](docs/development-mcp.md). GitHub is not a fallback test path.
+[Development MCP](docs/development-mcp.md).
 A change is not done until those local tests have run.
 
 Dependabot opens weekly grouped pull requests for dependency patches, for
@@ -123,7 +121,7 @@ ignored too: the move to 4.x is a migration with its own licence review.
 ## Merging
 
 - Run all tests locally through the harness built-in MCP server before landing
-  changes. GitHub Actions is paused and is not a test path.
+  changes.
 - When the user asks for a direct landing, push the tested source to `main` as a
   fast-forward. Never force push or delete `main`.
 - Include the matching version commit in the same push. See

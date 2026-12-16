@@ -252,7 +252,12 @@ impl Shell {
                 | SkillAction::CodeFork
                 | SkillAction::CodeSave
                 | SkillAction::BrowseWeb
+                | SkillAction::InstallChromePlugin
                 | SkillAction::Plugins
+                | SkillAction::DiscoverPatterns
+                | SkillAction::ConfirmHelper
+                | SkillAction::TryHelperFirst
+                | SkillAction::LabelTeaching
         ) {
             self.fill_composer_draft(arguments, window, cx);
         }
@@ -444,15 +449,28 @@ impl Shell {
                     ));
                 let request = arguments.trim();
                 if request.is_empty() {
-                    self.skill_menu.notice = Some(
-                        "Setting up Chrome. Sovra will open the one page that still needs you."
-                            .to_owned(),
-                    );
+                    self.clear_composer(window, cx);
+                    self.select_tab(NavTab::Plugins, cx);
+                    self.plugins.begin_chrome_install();
                     cx.notify();
                 } else {
                     self.select_tab(NavTab::Chat, cx);
                     self.send_prompt_text(request, window, cx);
                 }
+            }
+            SkillAction::InstallChromePlugin => {
+                // Extra words never become a chat turn. Setup is this action.
+                let _ = arguments;
+                self.clear_composer(window, cx);
+                self.select_tab(NavTab::Plugins, cx);
+                let _ = cx
+                    .global::<crate::RuntimeClient>()
+                    .0
+                    .send(sovra_core::Command::Chrome(
+                        sovra_core::chrome_helper::ChromeCommand::Prepare,
+                    ));
+                self.plugins.begin_chrome_install();
+                cx.notify();
             }
             SkillAction::RemoteControl => {
                 if !crate::remote_control_view::is_remote_input(cx) {
@@ -477,6 +495,26 @@ impl Shell {
                 self.select_tab(NavTab::Groups, cx);
                 self.models()
                     .update(cx, |models, cx| models.open_group_page(page, cx));
+            }
+            SkillAction::DiscoverPatterns => {
+                self.clear_composer(window, cx);
+                self.select_tab(NavTab::Skills, cx);
+                self.look_for_patterns(arguments, cx);
+            }
+            SkillAction::ConfirmHelper => {
+                self.clear_composer(window, cx);
+                self.select_tab(NavTab::Knowledge, cx);
+                self.confirm_offered_helper(arguments, cx);
+            }
+            SkillAction::TryHelperFirst => {
+                self.clear_composer(window, cx);
+                self.select_tab(NavTab::Knowledge, cx);
+                self.ask_which_helper(cx);
+            }
+            SkillAction::LabelTeaching => {
+                self.clear_composer(window, cx);
+                self.select_tab(NavTab::Knowledge, cx);
+                self.ask_what_to_teach(cx);
             }
         }
     }
