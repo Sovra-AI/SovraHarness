@@ -26,6 +26,7 @@ mod plugin_compiler;
 mod pr;
 mod release;
 mod styles;
+mod test_layout;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -42,10 +43,11 @@ cargo xtask <command>
   run          Run the desktop app (debug build, without SOVRA_DEV)
   clean-cache  Report / reclaim Cargo target (and optional ~/.cargo) disk use when idle
                Prefer `just clear-cache` to reclaim reclaimable build artefacts
-  ci           Every gate CI runs: fmt, clippy, check-deps, check-styles, check-docs, check-plugin,
-               check-release, deny, shear, tests; then says whether a release is due
+  ci           Every gate CI runs: fmt, clippy, check-deps, check-tests, check-styles, check-docs,
+               check-plugin, check-release, deny, shear, tests; then says whether a release is due
   fix          Auto-fix: cargo fmt + clippy --fix
   check-deps   Enforce the crate layering rules (see xtask/src/deps.rs)
+  check-tests  Check that every tests/*.rs file is a module of its crate's one test binary
   check-styles Enforce the UI colour boundary and single SVG brand asset
   check-docs   Enforce README mermaid graphs and that docs markdown links resolve
   hook         Agent post-edit hook: reads hook JSON on stdin, checks the edited file
@@ -110,6 +112,7 @@ fn dispatch(args: &[String]) -> anyhow::Result<ExitCode> {
         Some("ci") => ci()?,
         Some("fix") => fix()?,
         Some("check-deps") => deps::check(&root()?)?,
+        Some("check-tests") => test_layout::check(&root()?)?,
         Some("check-styles") => styles::check(&root()?)?,
         Some("check-docs") => docs::check(&root()?)?,
         Some("hook") => return Ok(hook::run(&root()?)),
@@ -169,17 +172,27 @@ fn ci() -> anyhow::Result<()> {
         ])
     })?;
     step("check-deps", || deps::check(&root()?))?;
+    step("check-tests", || test_layout::check(&root()?))?;
     step("check-styles", || styles::check(&root()?))?;
     step("check-docs", || docs::check(&root()?))?;
     step("check-plugin", || plugin::check(&root()?))?;
     step("check-release", || release::check(&root()?))?;
     step("deny", || cargo(&["deny", "--all-features", "check"]))?;
     step("shear", || cargo(&["shear"]))?;
+    // `--tests` skips linking the example programs: clippy `--all-targets` above
+    // already proves they compile, and each one links most of the app again.
     step("test", || {
         if has_cargo_subcommand("nextest") {
-            cargo(&["nextest", "run", "--workspace", "--no-tests", "pass"])
+            cargo(&[
+                "nextest",
+                "run",
+                "--workspace",
+                "--tests",
+                "--no-tests",
+                "pass",
+            ])
         } else {
-            cargo(&["test", "--workspace"])
+            cargo(&["test", "--workspace", "--tests"])
         }
     })?;
     println!("\nxtask ci: all gates passed");

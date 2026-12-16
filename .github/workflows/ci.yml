@@ -178,6 +178,7 @@ jobs:
           tool: cargo-deny@0.20.2,cargo-shear@1.14.0
       - run: cargo fmt --all --check
       - run: cargo xtask check-deps
+      - run: cargo xtask check-tests
       - run: cargo xtask check-styles
       - run: cargo xtask check-docs
       - run: cargo xtask check-plugin
@@ -239,7 +240,7 @@ jobs:
           cargo xtask fetch-embedder || echo "::warning title=Built-in search helper::The model could not be downloaded, so the tests that compare it with its reference did not run."
       # Same-room code tests run in the nearby job so the multicast fixtures
       # stay isolated (.config/nextest.toml).
-      - run: cargo nextest run --workspace --locked --no-tests pass --profile ci
+      - run: cargo nextest run --workspace --tests --locked --no-tests pass --profile ci
         if: inputs.full_gate != true
       - name: Full xtask gate
         if: inputs.full_gate == true
@@ -273,7 +274,7 @@ jobs:
       # The profile runs two tests: one in sovra-mesh's unit tests (`--lib`) and one
       # in sovra-app's two_computers. Naming those targets keeps cargo from linking
       # the eight other whole-application test executables only to run nothing in them.
-      - run: cargo nextest run --locked --package sovra-app --package sovra-mesh --lib --test two_computers --profile nearby
+      - run: cargo nextest run --locked --package sovra-app --package sovra-mesh --lib --test integration --profile nearby
 
   compile:
     name: Compile (${{ matrix.os }})

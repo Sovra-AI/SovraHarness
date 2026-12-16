@@ -1,7 +1,7 @@
 //! Knowledge tab: the explanation is on screen, and the chat transcript is not.
 
 #[path = "support/knowledge.rs"]
-mod knowledge;
+mod knowledge_support;
 #[path = "support/nav.rs"]
 mod nav;
 
@@ -40,7 +40,7 @@ fn knowledge_keeps_search_collections_and_their_evidence_on_one_page(cx: &mut Te
             "knowledge-relationships",
             "knowledge-taxonomy",
         ] {
-            knowledge::reveal(window, id, cx);
+            knowledge_support::reveal(window, id, cx);
             window.click(id, cx);
         }
         window.render_frame(cx);
@@ -55,7 +55,7 @@ fn knowledge_keeps_search_collections_and_their_evidence_on_one_page(cx: &mut Te
             assert!(window.try_find(id).is_some(), "{id} stays on the page");
         }
         let depends_on = ("knowledge-predicate", 4usize);
-        knowledge::reveal(window, depends_on, cx);
+        knowledge_support::reveal(window, depends_on, cx);
         window.click(depends_on, cx);
         window.render_frame(cx);
         let filter = window.find("knowledge-current-predicate");
@@ -118,9 +118,9 @@ fn knowledge_sections_stay_reachable_at_minimum_wide_and_double_text_sizes(
             for mode in [ThemeMode::Dark, ThemeMode::Light] {
                 Theme::change(mode, Some(window), cx);
                 assert!(window.try_find("knowledge-auto-status").is_none());
-                knowledge::reveal(window, "knowledge-relationships", cx);
+                knowledge_support::reveal(window, "knowledge-relationships", cx);
                 window.click("knowledge-relationships", cx);
-                knowledge::reveal(window, "knowledge-auto-status", cx);
+                knowledge_support::reveal(window, "knowledge-auto-status", cx);
                 assert_eq!(
                     window.find("knowledge-auto-status").label(),
                     Some("2 files sorted · 5 findings")
@@ -135,9 +135,9 @@ fn knowledge_sections_stay_reachable_at_minimum_wide_and_double_text_sizes(
                     ("knowledge-people", "people-empty"),
                     ("knowledge-help", "knowledge-intro"),
                 ] {
-                    knowledge::reveal(window, section, cx);
+                    knowledge_support::reveal(window, section, cx);
                     window.click(section, cx);
-                    knowledge::reveal(window, content, cx);
+                    knowledge_support::reveal(window, content, cx);
                     let bounds = window.find(content).bounds();
                     assert!(
                         bounds.left() >= px(0.) && bounds.right() <= px(width),
@@ -145,7 +145,7 @@ fn knowledge_sections_stay_reachable_at_minimum_wide_and_double_text_sizes(
                     );
                     assert!(window.find("knowledge-overview").visible());
                     window.click("knowledge-overview", cx);
-                    knowledge::reveal(window, "explore-query", cx);
+                    knowledge_support::reveal(window, "explore-query", cx);
                     assert!(window.find("explore-query").visible());
                 }
             }
@@ -209,7 +209,7 @@ fn memory_search_consent_discloses_destination_and_fits_each_layout(cx: &mut Tes
             cx.run_until_parked();
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
-                knowledge::reveal(window, "knowledge-memories", cx);
+                knowledge_support::reveal(window, "knowledge-memories", cx);
                 window.click("knowledge-memories", cx);
                 window.render_frame(cx);
                 for id in [gpui_kit::ElementId::from("memory-choose-semantic"), ("memory-enable-semantic", 0usize).into()] {
@@ -324,7 +324,7 @@ fn the_built_in_search_helper_is_offered_first_and_shown_while_in_use(cx: &mut T
                 };
             let request_id = cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
-                knowledge::reveal(window, "knowledge-memories", cx);
+                knowledge_support::reveal(window, "knowledge-memories", cx);
                 window.click("knowledge-memories", cx);
                 window.render_frame(cx);
                 bring(window, "memory-choose-semantic", cx);
@@ -428,7 +428,7 @@ fn knowledge_tab_shows_the_memory_story_not_the_chat(cx: &mut TestAppContext) {
         window.render_frame(cx);
         nav::click_in_sidebar(window, "nav-knowledge", cx);
         window.render_frame(cx);
-        knowledge::reveal(window, "knowledge-help", cx);
+        knowledge_support::reveal(window, "knowledge-help", cx);
         window.click("knowledge-help", cx);
         window.render_frame(cx);
 
@@ -568,7 +568,7 @@ fn semantic_folder_choice_discloses_the_destination_and_fits_each_layout(cx: &mu
                     cx,
                 );
                 if window.try_find("file-index-panel").is_none() {
-                    knowledge::reveal(window, "knowledge-files", cx);
+                    knowledge_support::reveal(window, "knowledge-files", cx);
                     window.click("knowledge-files", cx);
                 }
                 window.render_frame(cx);
@@ -638,9 +638,9 @@ fn semantic_folder_choice_discloses_the_destination_and_fits_each_layout(cx: &mu
                         target: Some(target.clone().into())
                     }))
                 );
-                knowledge::reveal(window, "choose-semantic-folder", cx);
+                knowledge_support::reveal(window, "choose-semantic-folder", cx);
                 window.click("choose-semantic-folder", cx);
-                knowledge::reveal(window, "folder-enable-built-in", cx);
+                knowledge_support::reveal(window, "folder-enable-built-in", cx);
                 window.click("folder-enable-built-in", cx);
                 let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
                 assert!(
@@ -690,10 +690,10 @@ fn live_memory_status_and_service_disclosure_fit_all_layouts(cx: &mut TestAppCon
                     shell.update(cx, |shell, cx| shell.select_tab(NavTab::Knowledge, cx));
                     window.render_frame(cx);
                     if window.try_find("conversation-memory-status").is_none() {
-                        knowledge::reveal(window, "knowledge-memories", cx);
+                        knowledge_support::reveal(window, "knowledge-memories", cx);
                         window.click("knowledge-memories", cx);
                     }
-                    knowledge::reveal(window, "conversation-memory-status", cx);
+                    knowledge_support::reveal(window, "conversation-memory-status", cx);
                     window.render_frame(cx);
                     let card = window.find("conversation-memory-status");
                     assert!(card.visible());
