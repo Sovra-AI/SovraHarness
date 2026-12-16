@@ -101,6 +101,26 @@ closed depends on the phone; see [Notifications](notifications.md#phones).
   itself, so a beginner never meets a branch.
 - **A copy comes back by a button, one at a time**, and never half-merged.
 
+- **Phones read the same card and the same notifications.** They ask the computer
+  every few seconds over the paired connection, then use Android's or iOS's own
+  notifications. Nothing goes through another company's server.
+
+### What has been checked
+
+| Part | Checked (2026-12-16) | Still to check |
+| --- | --- | --- |
+| Computer | All automated tests. By hand with Claude, Codex and Grok running together: allowing from the list, an agent in its own copy, one agent messaging another, bringing a copy in, opening an agent from the bell. | OpenCode in this layout by hand |
+| Android | Unit tests. By hand on an Android 15 emulator paired with a computer: a notification with the app closed and with it open on another page, opening the agent from it, **Allow**, starting an agent, reconnecting after Sovra restarted. | A physical phone; the notification permission question |
+| iPhone | Shared code and its tests with a Swift compiler on Linux. Screens only against stand-ins for Apple's frameworks. | Everything below |
+
+To finish the iPhone check, on a Mac with Xcode and a paired iPhone:
+
+1. Build the app and run all its tests.
+2. Open **Code → Agents**. Allow a step, answer a question and start an agent.
+3. Turn notifications on. With the app open on another page, let an agent finish: a
+   notification appears, and tapping it opens that agent.
+4. Leave the app and note when, if at all, a waiting agent is announced.
+
 ### Where it lives
 
 | Part | File |
