@@ -12,32 +12,22 @@
   <b>Your workspace lives on your computer. No account required.</b>
 </p>
 
-<p align="center">
-  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest"><img src="https://img.shields.io/github/v/release/Sovra-AI/SovraHarness?label=Version&amp;style=for-the-badge&amp;labelColor=1b1c22&amp;color=7c3aed" alt="Latest version of Sovra" height="112"></a>
-</p>
-
-<p align="center">
-  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest/download/SovraHarness-osx-Setup.pkg"><img src="docs/assets/readme/download-macos.svg" alt="Download Sovra for macOS" height="60"></a>
-  &nbsp;
-  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest/download/SovraHarness-win-Setup.exe"><img src="docs/assets/readme/download-windows.svg" alt="Download Sovra for Windows" height="60"></a>
-  &nbsp;
-  <a href="docs/getting-started.md#linux-ubuntu-2404-setup"><img src="docs/assets/readme/download-linux.svg" alt="Linux is not published" height="60"></a>
-</p>
-
-<p align="center">
-  <sub>Downloads follow latest release. Free · Mac with an Apple chip · Windows 64-bit · Linux setup (not a normal Windows or Mac download) · <a href="https://github.com/Sovra-AI/SovraHarness/releases">all versions</a> · <a href="CHANGELOG.md">what changed</a></sub>
-</p>
-
-<p align="center">
-  <sub>Windows setup adds the Visual C++ runtime if needed. Workspaces need X11.</sub>
-</p>
-
+<table align="center" role="presentation">
+  <tr>
+    <td align="center" bgcolor="#1b1c22">
+      <sub><strong>🟣 GITHUB MAIN · CURRENT VERSION</strong></sub><br>
+      <strong>0.20.0</strong> <!-- sovra-source-version --><br>
+      <sub>Source users can build · no installer downloads</sub>
+    </td>
+  </tr>
+</table>
+<p align="center"><a href="#build-from-source">Build Sovra from source</a> · <a href="CHANGELOG.md">What changed</a></p>
 <p align="center">
   <img src="docs/assets/readme/app-chat.png" alt="Sovra's chat page answering a question about a weekend in Lisbon, with Chat, Code, Skills, Plugins, Groups and Training in the menu on the left" width="100%">
 </p>
 
 <p align="center">
-  <sub>A free AI answering locally.</sub>
+  <sub>A free AI answering on your computer.</sub>
 </p>
 
 <br>
@@ -75,9 +65,7 @@
 
 ## It's yours
 
-Most AI lives elsewhere. Sovra lives on yours.
-
-Type your name and start. A free AI can run here. Keys stay in your keychain.
+Sovra runs on your computer. Start without an account; keys stay in your keychain.
 
 A paired phone can show and switch the chat model.
 
@@ -87,7 +75,7 @@ A paired phone can show and switch the chat model.
 
 ## Share what you know
 
-Invite your family or team with a link. Tell them once. Everyone's Sovra knows.
+Invite family or teammates with one link; everyone stays connected.
 
 <p align="center">
   <img src="docs/assets/readme/app-groups.png" alt="Sovra's Groups page: start a new group or join one, then share notes, letters and lists, ask each other, or borrow an AI" width="100%">
@@ -109,23 +97,23 @@ Invite your family or team with a link. Tell them once. Everyone's Sovra knows.
   <img src="docs/assets/readme/app-plugins.png" alt="Sovra's Plugins page listing plugins made by Sovra, starting with Raspberry Pi and BeagleBone" width="100%">
 </p>
 
-Plugins you add stay apart from plugins made by Sovra. Add a GitHub web or SSH address, a folder on this computer, or private repos once GitHub is connected.
+Add public/private GitHub plugins or a folder.
 
-| Sovra-made plugins |
-| --- |
-| [Voice](docs/voice.md) |
-| [Raspberry Pi](docs/plugins.md#official-plugins) |
-| [BeagleBone](docs/plugins.md#official-plugins) |
-| [Small boards](docs/plugins.md#official-plugins) |
-| [Claude](docs/plugins.md#official-plugins) |
-| [Codex](docs/plugins.md#official-plugins) |
-| [Grok](docs/plugins.md#official-plugins) |
-| [OpenCode](docs/plugins.md#official-plugins) |
-| [Computer pool](https://github.com/Sovra-AI/sovra-compute-pool) |
-| [Supabase](https://github.com/Sovra-AI/sovra-supabase) |
-| [Markets and practice trading](https://github.com/Sovra-AI/sovra-trading-plugin) |
+| Plugin | What you can do |
+| --- | --- |
+| [Voice](docs/voice.md) | Speak, and hear messages aloud. |
+| [Raspberry Pi](https://github.com/Sovra-AI/sovra-raspberry-pi) | Build for Raspberry Pi and Pico boards. |
+| [BeagleBone](https://github.com/Sovra-AI/sovra-beaglebone) | Build BeagleBone projects. |
+| [Small boards](https://github.com/Sovra-AI/sovra-microcontrollers) | Program a connected board. |
+| [Computer pool](https://github.com/Sovra-AI/sovra-compute-pool) | Join computers into a Linux pool (not a normal Windows or Mac). |
+| [Supabase](https://github.com/Sovra-AI/sovra-supabase) | Add sign-in and files. |
+| [Claude](https://github.com/Sovra-AI/sovra-claude) | Use Claude for coding in your projects. |
+| [Codex](https://github.com/Sovra-AI/sovra-codex) | Use Codex for coding in your projects. |
+| [Grok](https://github.com/Sovra-AI/sovra-grok) | Use Grok for coding in your projects. |
+| [OpenCode](https://github.com/Sovra-AI/sovra-opencode) | Use OpenCode, which works with many AI services, for coding. |
+| [Markets and practice trading](https://github.com/Sovra-AI/sovra-trading-plugin) | Explore currency charts and practise with sample money. |
 
-[Plugin sandboxes →](docs/plugin-workspaces.md) · [How plugins work →](docs/plugins.md) · [Make your own →](https://github.com/Sovra-AI/sovra-plugin-template)
+[Plugins](docs/plugins.md) · [Sandboxes](docs/plugin-workspaces.md) · [Make your own](https://github.com/Sovra-AI/sovra-plugin-template)
 
 <p align="center">
   <img src="docs/assets/readme/icon-train.svg" alt="Train your own AI" width="48">
@@ -133,7 +121,7 @@ Plugins you add stay apart from plugins made by Sovra. Add a GitHub web or SSH a
 
 ## Train your own AI
 
-Train a small model from scratch, or download a chat model to teach locally. Pick your text.
+Train a small model or teach a downloaded chat model with your text.
 
 <p align="center">
   <img src="docs/assets/readme/app-training.png" alt="Sovra's Training page part-way through a run, with a chart of the model learning, the round, speed and time left" width="100%">
@@ -150,7 +138,7 @@ Train a small model from scratch, or download a chat model to teach locally. Pic
 <table>
   <tr>
     <td width="33%" valign="top"><b>Skills</b><br>Ready-made tasks. Try one in chat.</td>
-    <td width="33%" valign="top"><b>Code</b><br>Say what to build. It asks first.</td>
+    <td width="33%" valign="top"><b>Code</b><br>See visual progress on your paired phone while Code works.</td>
     <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed.</td>
   </tr>
   <tr>
@@ -174,28 +162,27 @@ Train a small model from scratch, or download a chat model to teach locally. Pic
 2. Type your name. No email and no password.
 3. Choose a free AI on this computer, or one you already use.
 
-Say hello, or press **Start training**.
+Say hello or start training.
 
 [Getting started →](docs/getting-started.md)
 
 ## Good to know
 
 - Google: [Connect services →](docs/google.md)
-- An online service sees what you send it. An AI on this computer does not. [What goes over the network →](docs/network.md)
-- A newer version is noticed quietly. One click on the bell installs it. [Updates →](docs/notifications.md)
+- Online services see what you send them; local AI does not. [Network details →](docs/network.md)
+- To get a newer version, pull the latest source and build it again.
 
 ## Guides
 
 [Getting started](docs/getting-started.md) · [Groups](docs/groups.md) · [Plugins](docs/plugins.md) · [Training](docs/training.md) · [Code](docs/code-tab.md) · [Decisions](docs/decisions.md) · [Company records](docs/company-records.md) · [Every guide](docs/README.md)
 
-<details>
-<summary><b>For developers</b></summary>
+<details id="build-from-source">
+<summary><b>Build from source</b></summary>
 
 <br>
 
 Sovra is a native desktop app written in Rust, with GPUI for the interface. It
-needs no Node.js or Python. This repository is named SovraHarness. The Linux
-installer `SovraHarness.AppImage` is not published until it can be signed.
+needs no Node.js or Python. This repository is named SovraHarness.
 
 **Build from source.** Install Git and Rust through rustup (the toolchain is
 pinned in [rust-toolchain.toml](rust-toolchain.toml)), plus your platform's
@@ -211,13 +198,13 @@ cargo xtask dev
 
 | Command | Purpose |
 | --- | --- |
-| `cargo xtask dev` | Build and launch once in development mode |
+| `cargo xtask dev` | Build and launch once in development mode. Add `--second` for a second window with its own data and phone pairings. |
 | `cargo xtask run` | Debug launch without development mode |
 | `sovra --development-mcp` | All tests run locally through the harness built-in MCP server ([guide](docs/development-mcp.md)) |
 | `cargo xtask fix` | Apply formatting and Clippy fixes |
 | `cargo xtask check-docs` | Check documentation links and required diagrams |
 | `cargo xtask dist` | Build and verify a native installer |
-| `cargo xtask release-status` | Say whether a release is due and what the next version is |
+| `cargo xtask release-status` | See how many changelog entries await a version bump |
 
 **How it fits together.** Decisions live in `sovra-core`, input and output live
 in adapters, and views live in `sovra-ui`. The interface sends commands and
@@ -245,14 +232,13 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
 - [Coding agent setup](docs/development.md#agent-worktrees): a separate worktree
   for each task, with `AGENTS.md` as the shared rules across coding environments.
 - [Test the running app through MCP](docs/development-mcp.md)
-- [Releasing](docs/releasing.md): every merged pull request with changelog notes
-  gets its own patch, minor, or major. Use `/sovra-release` in Codex, Claude Code,
-  or Grok Build to prepare, verify and publish a complete release.
-  `cargo xtask release` prepares the version, and a push to `main` that carries a
-  new package version publishes the installers. All tests run locally through the
-  harness built-in MCP server. GitHub is not a fallback test path. The daily
-  release watcher verifies publication and CI before preparing a release PR;
-  setup is in the guide.
+- [Releasing](docs/releasing.md): every source change landing on `main` with
+  changelog notes gets its own patch, minor, or major. Use `/sovra-release` in Codex, Claude Code,
+  or Grok Build to prepare the source version. `cargo xtask release` updates the
+  source version in this README, the package manifests and changelog. Push tested
+  source changes to `main`; users build Sovra from source. All tests run locally
+  through the harness built-in MCP server. GitHub is not a fallback test path.
+  GitHub Actions and binary publishing are paused.
 - This repository is also a plugin with skills for working on Sovra. In Sovra,
   paste `Sovra-AI/SovraHarness` into **Plugins → Add from GitHub**. See
   [This repository as a plugin](docs/plugins.md#this-repository-as-a-plugin).

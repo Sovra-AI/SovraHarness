@@ -9,7 +9,9 @@ use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, TestAppContext, px, size};
 use sovra_core::NavTab;
-use sovra_core::connection_catalogue::{first_screen_asks_for_secret, whatsapp_phase};
+use sovra_core::connection_catalogue::{
+    UPCOMING, UpcomingCopy, first_screen_asks_for_secret, whatsapp_phase,
+};
 use sovra_core::connections::{ConnectionEvent, LinkedDevice, TelegramStatus, WhatsAppStatus};
 use sovra_core::google::{GoogleAccount, GoogleEvent, GoogleState};
 use sovra_core::mcp::McpService;
@@ -132,6 +134,35 @@ fn connections_lists_every_shipped_kind_and_settings_does_not(cx: &mut TestAppCo
                 assert_eq!(action.label(), Some(card.action), "{slug}");
                 labels.push((card.title, card.sentence, card.phase.label(), card.action));
             }
+            for copy in &UPCOMING {
+                let slug = copy.slug;
+                let group = window.find(format!("connections-group-{}", copy.group.slug()));
+                assert!(group.visible(), "{slug} section");
+                let title = window.find(format!("connection-title-{slug}"));
+                assert!(title.visible(), "{slug} title");
+                assert_eq!(title.label(), Some(copy.title), "{slug}");
+                assert_eq!(
+                    window.find(format!("connection-sentence-{slug}")).label(),
+                    Some(copy.sentence),
+                    "{slug}"
+                );
+                assert_eq!(
+                    window.find(format!("connection-status-{slug}")).label(),
+                    Some(UpcomingCopy::STATUS),
+                    "{slug}"
+                );
+                assert_eq!(
+                    window.find(format!("connection-action-{slug}")).label(),
+                    Some(UpcomingCopy::STATUS),
+                    "{slug}"
+                );
+                labels.push((
+                    copy.title,
+                    copy.sentence,
+                    UpcomingCopy::STATUS,
+                    UpcomingCopy::STATUS,
+                ));
+            }
             for id in [
                 "connection-key",
                 "telegram-token-input",
@@ -147,6 +178,22 @@ fn connections_lists_every_shipped_kind_and_settings_does_not(cx: &mut TestAppCo
             seen.push(labels);
         }
         assert_eq!(seen[0], seen[1], "both themes show the same catalogue");
+
+        // A planned link is greyed out: clicking it opens nothing.
+        for copy in &UPCOMING {
+            window.click(format!("connection-action-{}", copy.slug), cx);
+            window.render_frame(cx);
+            assert!(
+                window.try_find("connections-back").is_none(),
+                "{}",
+                copy.slug
+            );
+            assert!(
+                window.find("connections-refresh").visible(),
+                "{}",
+                copy.slug
+            );
+        }
 
         window.click("connection-action-whatsapp", cx);
         window.render_frame(cx);

@@ -133,6 +133,7 @@ pub(crate) type OpenChat = Arc<std::sync::Mutex<Option<String>>>;
 /// the composition root. Missing pieces answer with empty lists, not errors.
 #[derive(Clone)]
 pub(crate) struct RemoteData {
+    pub(crate) artifacts: Option<crate::artifacts::ArtifactRuntime>,
     pub(crate) memory: Option<Arc<dyn MemoryStore>>,
     pub(crate) skills: Arc<tokio::sync::RwLock<Arc<SkillCatalog>>>,
     pub(crate) schedules: Option<ScheduleReader>,
@@ -149,6 +150,7 @@ impl RemoteData {
     pub(crate) fn none() -> Self {
         Self {
             memory: None,
+            artifacts: None,
             skills: Arc::new(tokio::sync::RwLock::new(Arc::new(SkillCatalog::default()))),
             schedules: None,
             notifications: None,
@@ -159,8 +161,9 @@ impl RemoteData {
     }
 
     async fn answer(self, query: DataQuery) -> RemoteResponse {
+        let memory = self.memory.as_ref();
         let threads = |limit: usize| async move {
-            match &self.memory {
+            match memory {
                 Some(memory) => memory
                     .list_chat_threads(limit)
                     .await
@@ -195,6 +198,35 @@ impl RemoteData {
                 },
                 Err(error) => Err(error),
             },
+            DataQuery::Outputs { chat } => match &self.artifacts {
+                Some(library) => library.phone_outputs(&chat).await,
+                None => Ok(data::outputs([], &chat)),
+            },
+            DataQuery::Output {
+                chat,
+                id,
+                updated_at_ms,
+                offset,
+            } => {
+                let result = match &self.artifacts {
+                    Some(library) => {
+                        library
+                            .phone_output(&chat, &id, updated_at_ms, offset)
+                            .await
+                    }
+                    None => Ok(None),
+                };
+                match result {
+                    Ok(Some(value)) => Ok(value),
+                    Ok(None) => {
+                        return failure(
+                            ErrorCode::InvalidRequest,
+                            "This result changed or is unavailable. Open it again.",
+                        );
+                    }
+                    Err(error) => Err(error),
+                }
+            }
             DataQuery::Schedules {} => match &self.schedules {
                 Some(reader) => reader()
                     .await

@@ -163,7 +163,9 @@ model preferences.
 
 Open **Connections**. **An online AI** is OpenRouter. **An AI on this computer**
 is local Ollama. **Another compatible service** is Anthropic, Ollama cloud, and
-any OpenAI-compatible server. Service type (protocol),
+any OpenAI-compatible server. **Microsoft Foundry (Azure)** is greyed out as
+**Coming soon** and cannot be opened yet ([roadmap](roadmap.md#model-connections)).
+Service type (protocol),
 how the key is sent (authentication), wait time and other headers sit behind
 **Show technical options**. Use the API base, not a web dashboard URL. Reverse-proxy path
 prefixes are preserved. Common full endpoint suffixes are normalized.

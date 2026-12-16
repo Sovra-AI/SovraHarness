@@ -16,6 +16,8 @@ it, such as a bucket called "Family photos" or a server called "Shop stock". A m
 found only through such a name says so on the card ("Matches your link …").
 Sections with no match are hidden. When nothing matches, the page suggests everyday
 words and offers **Add MCP server**, since most other apps reach Sovra that way.
+A planned link, such as **Microsoft Foundry (Azure)**, is found the same way. Its card is
+greyed out, says **Coming soon** and cannot be opened.
 `/connections email` opens the page with the search already filled in. The matching is
 pure and tested in `sovra-core/src/connection_catalogue/search.rs`.
 

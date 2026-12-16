@@ -34,10 +34,15 @@ pub(crate) fn watch_state_dir(root: &Path) -> PathBuf {
         .join("dev")
 }
 
-/// Acquire the dev-session lock, or fail if another `xtask dev` already holds it.
+/// Acquire both development slots for cache maintenance, or fail if either is in use.
 /// Callers that reclaim `target/` must hold this across the clean.
-pub(crate) fn try_watch_lock(root: &Path) -> anyhow::Result<WatchLock> {
-    let lock_path = WatchLock::path(root);
+pub(crate) fn try_watch_lock(root: &Path) -> anyhow::Result<(WatchLock, WatchLock)> {
+    let first = acquire_lock(&WatchLock::path(root))?;
+    let second = acquire_lock(&watch_state_dir(root).join("second/watch.lock"))?;
+    Ok((first, second))
+}
+
+fn acquire_lock(lock_path: &Path) -> anyhow::Result<WatchLock> {
     let state = lock_path
         .parent()
         .context("watch.lock path missing parent directory")?;
@@ -47,12 +52,12 @@ pub(crate) fn try_watch_lock(root: &Path) -> anyhow::Result<WatchLock> {
         .truncate(false)
         .read(true)
         .write(true)
-        .open(&lock_path)
+        .open(lock_path)
         .context("open dev runner lock")?;
     match file.try_lock() {
         Ok(()) => Ok(WatchLock { _file: file }),
         Err(TryLockError::WouldBlock) => {
-            bail!("a live `cargo xtask dev` session holds target/dev/watch.lock")
+            bail!("a live development session holds {}", lock_path.display())
         }
         Err(TryLockError::Error(error)) => Err(error).context("lock dev runner lock"),
     }
@@ -60,35 +65,48 @@ pub(crate) fn try_watch_lock(root: &Path) -> anyhow::Result<WatchLock> {
 
 /// One-shot: report disk usage, then build and launch the app with `SOVRA_DEV=1`.
 /// No file watching — re-run `cargo xtask dev` to reload after edits.
-pub(crate) fn run(root: &Path) -> anyhow::Result<()> {
-    let lock = try_watch_lock(root).context(
-        "another `cargo xtask dev` already owns this checkout; stop it before starting again",
-    )?;
+pub(crate) fn run(root: &Path, second: bool) -> anyhow::Result<()> {
+    let target = target_dir(root)?;
+    let mut state = target.join("dev");
+    if second {
+        state.push("second");
+    }
+    let lock = acquire_lock(&state.join("watch.lock"))?;
 
     println!("Sovra dev: one-shot build and launch (no auto-reload).");
-    println!("Re-run `cargo xtask dev` yourself after edits to pick up changes.");
+    let slot = if second { " --second" } else { "" };
+    println!("Re-run `cargo xtask dev{slot}` after edits to pick up changes.");
     println!(
         "Target directory warning threshold: {} GiB (override with {BUDGET_ENV}).",
         budget_gib()
     );
 
-    report_budget(&target_dir(root)?, budget_bytes());
+    report_budget(&target, budget_bytes());
 
     #[cfg(target_os = "macos")]
-    let result = crate::macos_dev::run(root, &target_dir(root)?);
+    let result = crate::macos_dev::run(root, &target, &state, second);
     #[cfg(not(target_os = "macos"))]
-    let result = launch_direct(root);
+    let result = launch_direct(root, &target, &state, second);
     drop(lock); // Held for this session; the OS releases it even after a crash.
     result
 }
 
 #[cfg(not(target_os = "macos"))]
-fn launch_direct(root: &Path) -> anyhow::Result<()> {
-    crate::auth_plugin::stage(root, &target_dir(root)?.join("debug"))?;
-    let mut command = Command::new(env!("CARGO"));
-    command
-        .args(["run", "--package", "sovra-app"])
-        .current_dir(root);
+fn launch_direct(root: &Path, target: &Path, state: &Path, second: bool) -> anyhow::Result<()> {
+    crate::run(
+        Command::new(env!("CARGO"))
+            .args(["build", "--package", "sovra-app"])
+            .current_dir(root),
+    )?;
+    // A running Windows executable cannot be replaced by the other slot's rebuild.
+    let name = format!("sovra{}", std::env::consts::EXE_SUFFIX);
+    let binary = state.join(&name);
+    std::fs::copy(target.join("debug").join(name), &binary)
+        .context("copy the development executable to its launch slot")?;
+    crate::auth_plugin::stage(root, state)?;
+    let mut command = Command::new(binary);
+    command.current_dir(root);
+    command.env("SOVRA_SECOND_DEVELOPMENT", if second { "1" } else { "0" });
     // Dev rebuilds change the binary signature; skip the keychain so reloads never prompt.
     command.env("SOVRA_DEV", "1");
     if std::env::var_os("RUST_BACKTRACE").is_none() {
@@ -186,6 +204,20 @@ mod tests {
         let size = dir_size(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(size, 123);
+    }
+
+    #[test]
+    fn development_windows_have_independent_slots_and_both_block_cache_reclaim() {
+        let root = std::env::temp_dir().join(format!("sovra-dev-slots-{}", std::process::id()));
+        let primary = acquire_lock(&WatchLock::path(&root)).unwrap();
+        let path = watch_state_dir(&root).join("second/watch.lock");
+        let second = acquire_lock(&path).unwrap();
+        assert!(acquire_lock(&path).is_err());
+        drop(primary);
+        assert!(try_watch_lock(&root).is_err());
+        drop(second);
+        drop(try_watch_lock(&root).unwrap());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

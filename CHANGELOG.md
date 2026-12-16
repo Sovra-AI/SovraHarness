@@ -2,19 +2,41 @@
 
 All notable changes to SovraHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
-[Semantic Versioning](https://semver.org/). A push to `main` that updates the downloadable executables bumps the
-package version above the one already published on the GitHub Release and
-Velopack feed (see the [release guide](docs/releasing.md)). A matching
-`vX.Y.Z` tag publishes the same version. The version is never the branch
-name `main`. Installed apps check that feed by themselves and offer the new version.
+[Semantic Versioning](https://semver.org/). Sovra is distributed from source
+for now. Each tested push to `main` records its version in Cargo, this README
+and the changelog with `cargo xtask release` (see the [source version guide](docs/releasing.md)).
 
 Add entries as part of the change that introduces them, preferably as a new file
-in [changelog.d](changelog.d/README.md) (so pull requests never conflict here), or
+in [changelog.d](changelog.d/README.md) (so changes never conflict here), or
 under **Unreleased**. `cargo xtask release` moves both under the new version heading
-in the same commit that bumps the package version. Every merged pull request
-with notes here gets that release immediately ([release guide](docs/releasing.md#when-to-release)).
+in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
+
+## [0.20.0] — 2026-12-15
+
+- **More room for chat controls.** Short chat windows leave more room for message actions and Raspberry Pi pin controls at large text sizes.
+
+- **See visual progress on your phone.** Paired iPhone and Android apps can show a screenshot, drawing or static page in the Code conversation while the helper works.
+
+- **Open a result on your paired phone.** Code keeps supported files from a completed request with its conversation so you can open a static website or save a document from a compatible phone app. Follow-up edits keep linked styles and scripts with the page.
+
+- **Two development windows.** Run two development windows side by side with separate app data, phone pairings and local control sessions using `cargo xtask dev --second`.
+
+## [0.19.0] — 2026-12-15
+
+- **Microsoft Foundry is on the way.** Connections now shows a greyed-out
+  **Microsoft Foundry (Azure)** card marked **Coming soon**, for the AI models
+  an organization runs on Microsoft Azure. It cannot be opened yet; the plan is
+  in the [roadmap](docs/roadmap.md).
+
+- **Build Sovra from source.** The README shows the current source version and
+  links to the steps for building it. Binary releases are paused.
+- **Source versions stay in sync.** `cargo xtask release` updates the README,
+  package manifests and changelog together.
+
+- **Status controls stay visible at large text sizes.** The notification bell and model label remain inside the window on small displays.
+- **Pause and stop stay available while listening to a skill or code reply.** The playback controls now open when the words do not belong to a chat message.
 
 ## [0.18.7] — 2026-12-14
 
@@ -4896,7 +4918,9 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.7...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.19.0...v0.20.0
+[0.19.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.7...v0.19.0
 [0.18.7]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.6...v0.18.7
 [0.18.6]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.5...v0.18.6
 [0.18.5]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.4...v0.18.5

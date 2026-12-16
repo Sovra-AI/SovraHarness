@@ -5,7 +5,7 @@
 //! everyday words that lead to it, and each card the names of the person's own
 //! links under it, so a search finds the card that does the job.
 
-use super::{CatalogueCard, CatalogueKind, ConnectionCatalogue};
+use super::{CatalogueCard, CatalogueKind, ConnectionCatalogue, UPCOMING, UpcomingCopy};
 
 impl CatalogueKind {
     /// Everyday words, product names and nicknames that lead to this card. Never
@@ -160,6 +160,21 @@ impl ConnectionCatalogue {
     }
 }
 
+/// The planned links matching `query`, by the same rules as the shipped cards.
+pub fn search_upcoming(query: &str) -> Vec<&'static UpcomingCopy> {
+    let words = words_of(query);
+    UPCOMING
+        .iter()
+        .filter(|copy| {
+            let mut own_words = words_of(copy.title);
+            own_words.extend(words_of(copy.sentence));
+            own_words.extend(words_of(copy.group.title()));
+            own_words.extend(copy.keywords.iter().flat_map(|keyword| words_of(keyword)));
+            words.iter().all(|word| finds(&own_words, word))
+        })
+        .collect()
+}
+
 fn words_of(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
@@ -241,6 +256,22 @@ mod tests {
             kinds(&catalogue, "phone"),
             [CatalogueKind::WhatsApp, CatalogueKind::Telegram]
         );
+    }
+
+    #[test]
+    fn planned_links_are_found_by_name_and_hidden_by_other_words() {
+        let slugs = |query: &str| -> Vec<&str> {
+            search_upcoming(query)
+                .iter()
+                .map(|copy| copy.slug)
+                .collect()
+        };
+        assert_eq!(search_upcoming("").len(), UPCOMING.len());
+        for query in ["azure", "Foundry", "azure ai foundry"] {
+            assert_eq!(slugs(query), ["microsoft-foundry"], "{query}");
+        }
+        assert_eq!(slugs("gmail"), [] as [&str; 0]);
+        assert_eq!(slugs("zebra"), [] as [&str; 0]);
     }
 
     #[test]

@@ -330,29 +330,40 @@ fn four_extractions_hold_leases_while_the_fifth_waits_and_ping_remains_live() {
             return Reply::json(&json!({"data":[{"id":"memory-fixture"}]}));
         }
         let extraction = is_extraction(request);
-        let mut reply = if extraction {
-            Reply::json(
-                &json!({"id":"fixture","object":"chat.completion","created":1,
-                "model":"memory-fixture","choices":[{"index":0,"message":{"role":"assistant",
-                "content":"{\"memories\":[]}"},"finish_reason":"stop"}]}),
-            )
+        let content = if extraction {
+            "{\"memories\":[]}"
         } else {
+            "Fixture answer."
+        };
+        let should_hold = extraction && !held.swap(true, std::sync::atomic::Ordering::SeqCst);
+        if request.body["stream"] == true {
+            let body = format!(
+                "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+                json!({"id":"fixture","object":"chat.completion.chunk","created":1,"model":"memory-fixture","choices":[{"index":0,"delta":{"role":"assistant","content":content},"finish_reason":null}]}),
+                json!({"id":"fixture","object":"chat.completion.chunk","created":1,"model":"memory-fixture","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]})
+            );
             Reply {
                 status: 200,
                 content_type: "text/event-stream",
-                tail: None,
-                body: format!(
-                    "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
-                    json!({"id":"fixture","object":"chat.completion.chunk","created":1,"model":"memory-fixture","choices":[{"index":0,"delta":{"role":"assistant","content":"Fixture answer."},"finish_reason":null}]}),
-                    json!({"id":"fixture","object":"chat.completion.chunk","created":1,"model":"memory-fixture","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]})
-                ),
+                body: if should_hold {
+                    String::new()
+                } else {
+                    body.clone()
+                },
+                tail: should_hold.then(|| (gate.clone(), body)),
             }
-        };
-        if extraction && !held.swap(true, std::sync::atomic::Ordering::SeqCst) {
-            let body = std::mem::take(&mut reply.body);
-            reply.tail = Some((gate.clone(), body));
+        } else {
+            let mut reply = Reply::json(
+                &json!({"id":"fixture","object":"chat.completion","created":1,
+            "model":"memory-fixture","choices":[{"index":0,"message":{"role":"assistant",
+            "content":content},"finish_reason":"stop"}]}),
+            );
+            if should_hold {
+                let body = std::mem::take(&mut reply.body);
+                reply.tail = Some((gate.clone(), body));
+            }
+            reply
         }
-        reply
     }));
     let mut driver = fixture.start();
     for index in 0..5 {

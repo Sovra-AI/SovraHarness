@@ -254,6 +254,10 @@ pub struct ArtifactSource {
     pub shared_from: String,
 }
 
+/// Source message used by Code's live preview notice. Chat message IDs are
+/// generated independently. The originating session still controls every read.
+pub const CODE_PREVIEW_MESSAGE: &str = "code-visual-preview";
+
 /// An artifact before the library assigned it an id and time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactDraft {

@@ -33,6 +33,7 @@ backport policy.
   separate plaintext files under the app data directory's `dev-credentials/`.
   Unix saves enforce directory mode 0700 and file mode 0600. Release builds ignore
   the flag. No key is copied automatically between stores or included in packages.
+  The second development window has its own credential directory, phone identities, and authenticated control endpoint.
   Secrets must never enter repository files, logs, or commit history.
 - Signing and notarization credentials exist only as GitHub Actions
   secrets consumed by `.github/workflows/release.yml`.
@@ -43,18 +44,14 @@ backport policy.
 
 - TLS is rustls only; OpenSSL is banned (`deny.toml`).
 - No git dependencies or wildcard versions; every dependency is pinned
-  through the root `[workspace.dependencies]` and vetted by `cargo-deny`
-  (licenses, advisories) in CI.
+  through the root `[workspace.dependencies]` and vetted by local `cargo xtask ci`
+  (`cargo-deny` checks licenses and advisories).
 - `unsafe` is forbidden across the workspace.
-- The Rust toolchain is pinned (`rust-toolchain.toml`); the release workflow
-  packages with Velopack and signs when signing credentials are configured.
-  Official macOS and Windows installers are uploaded only after their signature
-  checks pass. If a signing secret is missing or the check fails, that platform's
-  installer is not uploaded. This repository has no Linux code-signing secret, so
-  the official Linux installer is not uploaded. A local `cargo xtask dist` package
-  is not a published installer. Installed copies check the published GitHub
-  Release feed every few hours; Velopack verifies each package's hash before
-  applying it after Sovra closes ([Notifications and updates](docs/notifications.md)).
+- The Rust toolchain is pinned (`rust-toolchain.toml`). Sovra is currently
+  distributed from source; binary publishing and GitHub Actions are paused.
+  Previously published installers remain on GitHub and their update checks still
+  verify package hashes. New source changes are not delivered through those feeds;
+  build them from this repository. See [Source versions](docs/releasing.md).
 
 ## Data and execution boundaries
 
@@ -119,3 +116,14 @@ and plugin-deadline checks:
   A browser preview of a site hosted on this computer can run that site's scripts.
 - Dependency advisory exceptions in `deny.toml` are reviewed on purpose and are
   not a ban on `unsafe` inside third-party libraries.
+
+
+### Code progress pictures
+
+The paired phone can read previews for its authorized Code session through the existing
+authenticated result transfer. The helper can place a picture in a private,
+turn-specific temporary directory. Its path is included in the coding helper’s instructions. Sovra accepts a bounded regular file, reads it
+through its confined media reader, and stores decoded and re-encoded pixels.
+Static previews use visible project files recorded by Code’s successful writes.
+The phone can display these offline from the development server. Each update
+requires the result ID, session and current version to fetch its contents.

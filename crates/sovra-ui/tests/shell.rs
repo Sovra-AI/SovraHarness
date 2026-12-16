@@ -2419,14 +2419,13 @@ fn whatsapp_personal_qr_pairing_and_message_bridge_work_end_to_end(cx: &mut Test
         for _ in 0..40 {
             window.render_frame(cx);
             let item = window.find(id);
-            if item.visible() {
+            let pane = window.find("connections-scroll").bounds();
+            let bounds = item.bounds();
+            // GPUI clicks the centre. A partially painted button can still miss the click.
+            if item.visible() && bounds.top() >= pane.top() && bounds.bottom() <= pane.bottom() {
                 return;
             }
-            let delta = if item.bounds().top() < window.find("connections-scroll").bounds().top() {
-                80.
-            } else {
-                -80.
-            };
+            let delta = if bounds.top() < pane.top() { 80. } else { -80. };
             window.scroll(
                 "connections-scroll",
                 ScrollDelta::Pixels(point(px(0.), px(delta))),

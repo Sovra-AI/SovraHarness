@@ -90,7 +90,13 @@ impl Shell {
         self.refresh(cx);
     }
 
-    pub(crate) fn read_aloud(&mut self, id: String, text: String, cx: &mut Context<Self>) {
+    pub(crate) fn read_aloud(
+        &mut self,
+        id: String,
+        text: String,
+        controls_in_panel: bool,
+        cx: &mut Context<Self>,
+    ) {
         if crate::remote_control_view::is_remote_input(cx) {
             return;
         }
@@ -99,8 +105,9 @@ impl Shell {
         if self.voice.state.ready() {
             self.voice.selected_message = None;
             self.voice.awaiting_playback = true;
-            self.voice.open =
-                self.voice.state.can_retry || is_dictating(&self.voice.state.activity);
+            self.voice.open = self.voice.state.can_retry
+                || is_dictating(&self.voice.state.activity)
+                || controls_in_panel;
             self.voice_command(
                 VoiceCommand::Speak {
                     message_id: id,
@@ -138,7 +145,7 @@ impl Shell {
                 Some(("voice-skill".into(), arguments.to_owned()))
             };
             if let Some((id, text)) = text {
-                self.read_aloud(id, text, cx);
+                self.read_aloud(id.clone(), text, id == "voice-skill", cx);
             } else {
                 self.voice.state.notice = Some(
                     "Add words after /read-aloud, or choose Read aloud beside a message.".into(),
@@ -165,17 +172,10 @@ pub(crate) fn microphone(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         || shell.voice.state.can_retry
         || shell.voice.pending.is_some()
         || shell.voice.state.activity != VoiceActivity::Idle;
-    if shell.voice.state.message_id.is_some() {
-        return design::round_icon_button("voice-microphone", design::tokens(cx).chat.send_size)
-            .ghost()
-            .icon(IconName::Mic)
-            .tooltip("Stop reading to record")
-            .accessibility_label("Stop reading to record")
-            .disabled(true)
-            .into_any_element();
-    }
     let label = if recording {
         "Finish recording and add words to draft"
+    } else if shell.voice.state.message_id.is_some() {
+        "Open reading controls"
     } else if inline {
         "Voice is working; cancel beside the message box"
     } else if busy {
@@ -429,7 +429,7 @@ pub(crate) fn read_button_at(
     )
     .on_click(cx.listener(move |shell, _, _, cx| {
         if let Some(text) = crate::chat_view::message_words(&shell.state, &id) {
-            shell.read_aloud(id.clone(), text, cx);
+            shell.read_aloud(id.clone(), text, false, cx);
         }
     }))
 }
@@ -734,7 +734,7 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
             actions = actions.child(
                 design::button("voice-read-selected", "Read selected message", cx).on_click(
                     cx.listener(move |shell, _, _, cx| {
-                        shell.read_aloud(id.clone(), text.clone(), cx);
+                        shell.read_aloud(id.clone(), text.clone(), true, cx);
                     }),
                 ),
             );

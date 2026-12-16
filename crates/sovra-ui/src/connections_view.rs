@@ -4,7 +4,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _,
     button::ButtonVariants as _,
     h_flex,
     input::{Input, InputState},
@@ -19,7 +19,7 @@ use gpui_kit::{
 use sovra_core::Command;
 use sovra_core::connection_catalogue::{
     CatalogueCard, CatalogueGroup, CatalogueKind, CatalogueSources, ConnectionCatalogue, KINDS,
-    LinkPhase, catalogue_from, whatsapp_phase,
+    LinkPhase, UpcomingCopy, catalogue_from, search_upcoming, whatsapp_phase,
 };
 use sovra_core::connections::{
     ChannelKind, ConnectionCommand, ConnectionsState, TelegramSettings, TelegramStatus,
@@ -1112,6 +1112,7 @@ impl ModelsView {
 
         let query = self.connection_search.read(cx).value().to_string();
         let found = catalogue.search(&query);
+        let planned = search_upcoming(&query);
         page = page.child(
             div().w_full().max_w(t.layout.reading_width).child(
                 Input::new(&self.connection_search)
@@ -1125,23 +1126,24 @@ impl ModelsView {
                     .cleanable(true),
             ),
         );
-        if found.is_empty() {
+        if found.is_empty() && planned.is_empty() {
             return page
                 .child(Self::render_no_connection_found(&query, cx))
                 .into_any_element();
         }
         for group in CatalogueGroup::ALL {
-            let cells: Vec<AnyElement> = found
-                .iter()
-                .filter(|hit| hit.kind.group() == group)
-                .map(|hit| {
-                    Self::render_catalogue_card(
-                        catalogue.card(hit.kind),
-                        hit.because_of.as_deref(),
-                        cx,
-                    )
-                })
-                .collect();
+            let mut cells: Vec<AnyElement> = Vec::new();
+            for hit in found.iter().filter(|hit| hit.kind.group() == group) {
+                cells.push(Self::render_catalogue_card(
+                    catalogue.card(hit.kind),
+                    hit.because_of.as_deref(),
+                    cx,
+                ));
+            }
+            // Planned links sit after the shipped ones in their section.
+            for copy in planned.iter().filter(|copy| copy.group == group) {
+                cells.push(Self::render_upcoming_card(copy, cx));
+            }
             // A search hides sections with nothing in them.
             if cells.is_empty() {
                 continue;
@@ -1356,6 +1358,101 @@ impl ModelsView {
                 ),
         )
         .into_any_element()
+    }
+
+    /// A planned link, greyed out: readable, but it cannot be opened yet.
+    ///
+    /// Greyed with the neutral tile and secondary text rather than lowered opacity,
+    /// so the words keep the theme's readable contrast in both themes.
+    fn render_upcoming_card(copy: &UpcomingCopy, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let slug = copy.slug;
+        let status = UpcomingCopy::STATUS;
+        v_flex()
+            .id(gpui_kit::SharedString::from(format!(
+                "connection-card-{slug}"
+            )))
+            .test_support()
+            .size_full()
+            .min_w_0()
+            .p(t.space.medium)
+            .gap(t.space.small)
+            .sovra_surface(Surface::Matte, cx)
+            .bg(t.subtle)
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_start()
+                    .gap(t.space.medium)
+                    .child(crate::skill_library::tile(
+                        IconName::Cloud,
+                        t.tiles.neutral,
+                        cx,
+                    ))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(t.space.hair)
+                            .child(
+                                div()
+                                    .id(gpui_kit::SharedString::from(format!(
+                                        "connection-title-{slug}"
+                                    )))
+                                    .aria_label(copy.title)
+                                    .test_support()
+                                    .min_w_0()
+                                    .sovra_text(TextRole::SectionTitle, cx)
+                                    .text_color(t.text_secondary)
+                                    .child(copy.title),
+                            )
+                            .child(
+                                h_flex()
+                                    .id(gpui_kit::SharedString::from(format!(
+                                        "connection-status-{slug}"
+                                    )))
+                                    .aria_label(status)
+                                    .test_support()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap(t.space.compact)
+                                    .text_color(t.text_secondary)
+                                    .child(design::status_icon(IconName::CalendarClock, |icon| {
+                                        icon.size(t.layout.icon_small)
+                                    }))
+                                    .child(div().sovra_text(TextRole::Caption, cx).child(status)),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .id(gpui_kit::SharedString::from(format!(
+                        "connection-sentence-{slug}"
+                    )))
+                    .aria_label(copy.sentence)
+                    .test_support()
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Body, cx)
+                    .text_color(t.text_secondary)
+                    .child(copy.sentence),
+            )
+            .child(div().flex_1())
+            .child(
+                h_flex().w_full().min_w_0().justify_end().child(
+                    design::button(
+                        gpui_kit::SharedString::from(format!("connection-action-{slug}")),
+                        status,
+                        cx,
+                    )
+                    .disabled(true)
+                    .tooltip("Not ready yet. It will appear here when it is.")
+                    .flex_shrink_0(),
+                ),
+            )
+            .into_any_element()
     }
 
     fn render_open_connection(

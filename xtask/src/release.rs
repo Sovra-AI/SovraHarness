@@ -1,10 +1,5 @@
-//! Versioning and release cadence. One place knows when a release is due, what
-//! the next version is, and how the package version, the lockfile and the
-//! changelog move together. The policy and its sources: `docs/releasing.md`.
-//!
-//! Finished changes on `main` reach nobody until the version is bumped, and
-//! nothing used to say when that was overdue. `release-status` says it, `release`
-//! does the bump in one step, and `check-release` keeps the three files agreeing.
+//! Source versioning. One place computes the next semantic version and keeps
+//! Cargo, README and changelog metadata together. The policy is in `docs/releasing.md`.
 
 use std::fmt;
 use std::fs;
@@ -17,16 +12,15 @@ use anyhow::{Context as _, bail, ensure};
 mod watch;
 pub(crate) use watch::watch;
 
-/// Changes that have waited this long are due for release: a weekly rhythm keeps
-/// each release small enough to check and to explain.
+/// Retained for the dormant online release watcher.
 const DUE_AFTER_DAYS: i64 = 7;
-/// Twice the rhythm. Past this the reminder says overdue.
+/// Retained for the dormant online release watcher.
 const OVERDUE_AFTER_DAYS: i64 = 14;
 
 const REPOSITORY: &str = "https://github.com/Sovra-AI/SovraHarness";
 const UNRELEASED: &str = "## [Unreleased]";
 const UNRELEASED_LINK: &str = "[Unreleased]: ";
-/// Entries can also wait here, one file per change, so pull requests never edit
+/// Entries can also wait here, one file per change, so changes never edit
 /// the same lines of `CHANGELOG.md` and never conflict over it. `release` folds
 /// them under the new version and removes the files in the same commit.
 const FRAGMENTS: &str = "changelog.d";
@@ -385,15 +379,6 @@ impl Verdict {
         matches!(self, Self::Due | Self::Overdue)
     }
 
-    const fn label(self) -> &'static str {
-        match self {
-            Self::NothingWaiting => "nothing waiting",
-            Self::NotDue => "not due yet",
-            Self::Due => "DUE",
-            Self::Overdue => "OVERDUE",
-        }
-    }
-
     const fn slug(self) -> &'static str {
         match self {
             Self::NothingWaiting => "nothing-waiting",
@@ -534,9 +519,16 @@ impl Status {
     fn render(&self) -> String {
         let Released { version, date } = self.published;
         let mut lines = vec![
-            format!("Release status: {}", self.verdict.label()),
             format!(
-                "  Recorded   {version} on {date} ({} ago; publication not checked)",
+                "Source version status: {}",
+                if self.waiting == 0 {
+                    "up to date"
+                } else {
+                    "version bump needed"
+                }
+            ),
+            format!(
+                "  Recorded   {version} on {date} ({} ago)",
                 days(self.days_since_release)
             ),
         ];
@@ -571,18 +563,11 @@ impl Status {
                     .to_string(),
             );
         }
-        lines.push(match self.verdict {
-            Verdict::Due | Verdict::Overdue => format!(
-                "  Do         `cargo xtask release` on a green main, then commit and push \
-                 (docs/releasing.md). Due after {DUE_AFTER_DAYS} days, overdue after \
-                 {OVERDUE_AFTER_DAYS}."
-            ),
-            Verdict::NotDue | Verdict::NothingWaiting => format!(
-                "  Do         Nothing yet: due {} after the last release. A fix people are \
-                 waiting for can go sooner (`cargo xtask release`).",
-                days(DUE_AFTER_DAYS)
-            ),
-        });
+        lines.push(
+            "  Do         Choose the semantic level and run `cargo xtask release` before \
+             pushing source to main (docs/releasing.md)."
+                .to_string(),
+        );
         lines.join("\n")
     }
 
@@ -646,8 +631,8 @@ pub(crate) fn remind(root: &Path) {
     }
 }
 
-/// `cargo xtask check-release`: the package version, the lockfile and the
-/// changelog describe the same release.
+/// `cargo xtask check-release`: the package version, lockfile, README and
+/// changelog describe the same source version.
 pub(crate) fn check(root: &Path) -> anyhow::Result<()> {
     let version = consistent(root)?;
     let waiting = fragments(root)?;
@@ -655,7 +640,7 @@ pub(crate) fn check(root: &Path) -> anyhow::Result<()> {
         fragment.validate()?;
     }
     println!(
-        "checked version {version}: Cargo.toml, Cargo.lock and CHANGELOG.md agree; {} in \
+        "checked version {version}: Cargo.toml, Cargo.lock, README.md and CHANGELOG.md agree; {} in \
          {FRAGMENTS}/ well formed",
         plural(waiting.len(), "entry file")
     );
@@ -670,6 +655,12 @@ fn consistent(root: &Path) -> anyhow::Result<Version> {
     ensure!(
         latest == manifest_version,
         "Cargo.toml is at {manifest_version} but the newest version in CHANGELOG.md is {latest}. \
+         They move together: use `cargo xtask release` (docs/releasing.md)."
+    );
+    let readme_version = readme_version(&read(root, "README.md")?)?;
+    ensure!(
+        readme_version == manifest_version,
+        "Cargo.toml is at {manifest_version} but README.md source version is {readme_version}. \
          They move together: use `cargo xtask release` (docs/releasing.md)."
     );
     let stale = stale_lock_packages(&read(root, "Cargo.lock")?, manifest_version);
@@ -730,6 +721,7 @@ pub(crate) fn prepare(root: &Path, args: &[String]) -> anyhow::Result<()> {
     );
 
     let manifest = set_manifest_version(&read(root, "Cargo.toml")?, current, next)?;
+    let readme = set_readme_version(&read(root, "README.md")?, current, next)?;
     let (lock, moved) = set_lock_versions(&read(root, "Cargo.lock")?, current, next);
     ensure!(
         moved > 0,
@@ -742,6 +734,7 @@ pub(crate) fn prepare(root: &Path, args: &[String]) -> anyhow::Result<()> {
     let folded = fold_fragments(&read(root, "CHANGELOG.md")?, &waiting)?;
     let changelog = cut_changelog(&folded, current, next, today)?;
     write(root, "Cargo.toml", &manifest)?;
+    write(root, "README.md", &readme)?;
     write(root, "Cargo.lock", &lock)?;
     write(root, "CHANGELOG.md", &changelog)?;
     for fragment in &waiting {
@@ -752,11 +745,11 @@ pub(crate) fn prepare(root: &Path, args: &[String]) -> anyhow::Result<()> {
 
     println!(
         "\nNext, from a `main` whose CI is green:\n  \
-         git add Cargo.toml Cargo.lock CHANGELOG.md {FRAGMENTS}\n  \
+         git add Cargo.toml Cargo.lock README.md CHANGELOG.md {FRAGMENTS}\n  \
          git commit -m \"🔖 release: SovraHarness {next}\"\n  \
          git push origin HEAD:main\n\
-         That push builds and publishes {next} for macOS, Windows and Linux \
-         (.github/workflows/release.yml). Watch it with `gh run watch`."
+         That push updates the source version for {next}; users build from source. \
+         GitHub Actions and binary publishing are paused."
     );
     Ok(())
 }
@@ -809,6 +802,73 @@ fn set_manifest_version(manifest: &str, from: Version, to: Version) -> anyhow::R
         &manifest[..start],
         &manifest[start + line.len()..]
     ))
+}
+
+fn readme_version(readme: &str) -> anyhow::Result<Version> {
+    const MARKER: &str = "<!-- sovra-source-version -->";
+    let mut marker = readme.match_indices(MARKER);
+    let (marker_start, _) = marker
+        .next()
+        .context("README.md has no `sovra-source-version` marker")?;
+    ensure!(
+        marker.next().is_none(),
+        "README.md must have exactly one `sovra-source-version` marker"
+    );
+    let before = &readme[..marker_start];
+    let strong_start = before
+        .rfind("<strong>")
+        .context("README.md source version must be inside a `<strong>` element")?
+        + "<strong>".len();
+    let text = before[strong_start..]
+        .split_once("</strong>")
+        .map(|(version, _)| version)
+        .context("README.md source version has no closing `</strong>`")?;
+    Version::parse(text)
+        .with_context(|| format!("README.md source version must be plain X.Y.Z, got `{text}`"))
+}
+
+fn set_readme_version(readme: &str, from: Version, to: Version) -> anyhow::Result<String> {
+    const MARKER: &str = "<!-- sovra-source-version -->";
+    let current = readme_version(readme)?;
+    ensure!(
+        current == from,
+        "README.md is at source version {current}, expected {from}"
+    );
+    let marker_start = readme
+        .find(MARKER)
+        .context("README.md has no `sovra-source-version` marker")?;
+    let strong_start = readme[..marker_start]
+        .rfind("<strong>")
+        .context("README.md source version must be inside a `<strong>` element")?
+        + "<strong>".len();
+    let version_end = strong_start + from.to_string().len();
+    Ok(format!(
+        "{}{to}{}",
+        &readme[..strong_start],
+        &readme[version_end..]
+    ))
+}
+
+#[cfg(test)]
+mod readme_version_tests {
+    use super::{readme_version, set_readme_version};
+    use crate::release::Version;
+
+    #[test]
+    fn source_version_is_checked_and_bumped_in_the_readme() {
+        let readme =
+            "<p>Source version: <strong>0.18.7</strong> <!-- sovra-source-version --></p>\n";
+        let current = Version::parse("0.18.7").unwrap();
+        let next = Version::parse("0.18.8").unwrap();
+
+        assert_eq!(readme_version(readme).unwrap(), current);
+        assert_eq!(
+            set_readme_version(readme, current, next).unwrap(),
+            "<p>Source version: <strong>0.18.8</strong> <!-- sovra-source-version --></p>\n"
+        );
+        assert!(set_readme_version(readme, next, current).is_err());
+        assert!(readme_version("no marker").is_err());
+    }
 }
 
 /// A lockfile entry without a `source` is one of this workspace's own packages.
@@ -1100,8 +1160,8 @@ Intro text.
         assert_eq!(status.next, version(0, 10, 0));
         let text = status.render();
         for needle in [
-            "Release status: OVERDUE",
-            "0.9.0 on 2026-11-24 (15 days ago; publication not checked)",
+            "Source version status: version bump needed",
+            "0.9.0 on 2026-11-24 (15 days ago)",
             "2 changelog entries under Unreleased",
             "173 commits since v0.9.0 (87 features, 38 fixes)",
             "0.10.0 (minor: features or behavior changes are waiting)",
@@ -1117,7 +1177,7 @@ Intro text.
 
         let fresh = Status::of(&changelog, date("2026-11-26"), None);
         assert_eq!(fresh.verdict, Verdict::NotDue);
-        assert!(fresh.render().contains("Nothing yet"));
+        assert!(fresh.render().contains("Choose the semantic level"));
         assert_eq!(fresh.outputs().lines().nth(1), Some("due=false"));
 
         let empty = Changelog::parse(&SAMPLE.replace("- **", "**")).unwrap();
@@ -1289,10 +1349,13 @@ Intro text.
         let before = read(&root, "CHANGELOG.md").unwrap();
         let waiting = Changelog::parse(&before).unwrap().waiting;
         let cut = cut_changelog(&before, current, next, date("2030-01-01")).unwrap();
+        let readme = read(&root, "README.md").unwrap();
+        let bumped_readme = set_readme_version(&readme, current, next).unwrap();
         let after = Changelog::parse(&cut).unwrap();
         assert_eq!(after.latest().version, next);
         assert_eq!(after.waiting, 0);
         assert!(cut.lines().any(|line| line == unreleased_link(next)));
+        assert_eq!(readme_version(&bumped_readme).unwrap(), next);
         assert_eq!(cut.lines().count(), before.lines().count() + 3);
         assert!(waiting > 0 || cut.contains("## [Unreleased]\n\n## ["));
     }
@@ -1335,14 +1398,15 @@ Intro text.
         );
     }
 
-    /// The pieces outside this file that keep a release from stalling unseen.
+    /// The local source versioning rules and dormant workflow state are wired.
     #[test]
     fn the_reminder_the_release_notes_and_the_rules_are_wired() {
         let root = crate::root().expect("release test runs from the invoked workspace");
         let reminder = read(&root, ".github/workflows/release-due.yml").unwrap();
         assert!(reminder.contains("cargo xtask release-watch --github-output"));
-        assert!(reminder.contains("schedule:"));
-        assert!(reminder.contains("pull-requests: write"));
+        assert!(reminder.contains("if: false"));
+        assert!(!reminder.contains("schedule:"));
+        assert!(reminder.contains("source versions are pushed directly to main"));
         assert!(
             reminder.contains("fetch-depth: 0"),
             "the tags say what landed since"
@@ -1351,10 +1415,10 @@ Intro text.
         let ci = read(&root, ".github/workflows/ci.yml").unwrap();
         assert!(ci.contains("cargo xtask check-release"));
 
-        // The release page carries this version's changelog section.
+        // Binary releases are not started by pushing source or a tag.
         let release = read(&root, ".github/workflows/release.yml").unwrap();
-        assert!(release.contains("heading=\"## [$version]\""));
-        assert!(release.contains("--notes-file notes.md"));
+        assert!(release.contains("Binary releases are paused"));
+        assert!(!release.contains("branches: [main]"));
 
         let rules = read(&root, "AGENTS.md").unwrap();
         for needle in [
@@ -1365,8 +1429,8 @@ Intro text.
             assert!(rules.contains(needle), "AGENTS.md must name `{needle}`");
         }
         let guide = read(&root, "docs/releasing.md").unwrap();
-        assert!(guide.contains(&format!("{DUE_AFTER_DAYS} days")));
-        assert!(guide.contains(&format!("{OVERDUE_AFTER_DAYS} days")));
+        assert!(guide.contains("distributed from source"));
+        assert!(guide.contains("README source version"));
     }
 
     /// The written rules name the built-in MCP server as the test path and the

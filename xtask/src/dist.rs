@@ -312,7 +312,7 @@ mod tests {
     }
 
     #[test]
-    fn main_push_builds_three_os_executables_at_the_package_version() {
+    fn binary_publishing_has_no_automatic_triggers_while_source_builds_are_current() {
         let (manifest, workflow) = shipped_release_sources();
         let version = workspace_package_version(&manifest);
         assert_ne!(
@@ -323,136 +323,20 @@ mod tests {
             semver_triple(&version) > (0, 3, 0),
             "shipped version {version} must be greater than 0.3.0"
         );
-        assert!(
-            workflow.contains("branches: [main]"),
-            "a push to main runs the release workflow"
-        );
-        for row in [
-            "{ os: macos-15, channel: osx, exe: sovra }",
-            "{ os: windows-latest, channel: win, exe: sovra.exe }",
-            "{ os: ubuntu-24.04, channel: linux, exe: sovra }",
-        ] {
-            assert!(workflow.contains(row), "missing matrix row {row}");
-        }
-        assert!(workflow.contains("cargo build --release --locked --package sovra-app"));
-        assert!(workflow.contains("[workspace.package]"));
-        assert!(workflow.contains("workflow_dispatch:"));
+        let triggers = workflow
+            .split_once("permissions:")
+            .expect("workflow triggers")
+            .0;
+        assert!(triggers.contains("workflow_dispatch:"));
+        assert!(!triggers.contains("branches: [main]"));
+        assert!(!triggers.contains("tags: [\"v*\"]"));
+        assert!(workflow.contains("Binary releases are paused"));
         let publish_job = &workflow[workflow.find("  publish:\n").expect("publish job")..];
         assert!(
             publish_job.contains("github.event_name == 'push'"),
             "a manually dispatched candidate build must never publish"
         );
-        assert!(
-            publish_job.contains("needs.package.result == 'success'")
-                && publish_job
-                    .contains("(needs.verify.result == 'success' || needs.verify.result == 'skipped')")
-                && publish_job.contains(
-                    "(needs.verify_main.result == 'success' || needs.verify_main.result == 'skipped')"
-                ),
-            "publishing requires successful packages and the applicable CI gate"
-        );
-        assert!(
-            workflow.contains("github.ref_name == 'main'")
-                && workflow.contains("github.event_name != 'push'"),
-            "only a main push reuses its standalone CI run; candidates keep the reusable gate"
-        );
-        assert!(
-            workflow.contains("\"$EVENT_NAME\" == \"push\""),
-            "manual builds have no previous push to compare"
-        );
-        assert!(workflow.contains("version = "));
-        assert!(workflow.contains("packVersion \"$version\""));
-        assert!(workflow.contains("tag=\"v$version\""));
-        assert!(workflow.contains("gh release create \"$tag\""));
-        assert!(workflow.contains("--verify-tag --draft"));
-        assert!(workflow.contains("path: target/release/${{ matrix.exe }}"));
-        assert!(!workflow.contains("VERSION=\"${GITHUB_REF_NAME#v}\""));
-        assert!(!workflow.contains("--tag \"$GITHUB_REF_NAME\""));
-        assert!(workflow.contains("HAS_MAC_SIGNING"));
-        assert!(workflow.contains("HAS_WIN_SIGNING"));
-        assert!(workflow.contains("runner.os == 'macOS' && env.HAS_MAC_SIGNING == 'true'"));
-        assert!(workflow.contains("runner.os == 'Windows' && env.HAS_WIN_SIGNING == 'true'"));
-        // A release tag with a missing executable must not count as done.
-        assert!(
-            !workflow.contains("is already published. The same version is not published again."),
-            "tag existence alone must not skip publishing"
-        );
-        // One list of what a complete release carries, read by the job that decides
-        // whether to build and by the job that publishes, so they cannot disagree.
-        let required = workflow
-            .find("RELEASE_ASSETS: >-\n    sovra-macos sovra.exe\n")
-            .expect("the release lists macOS sovra and Windows sovra.exe");
-        assert_eq!(
-            workflow
-                .matches("read -r -a required <<< \"${RELEASE_ASSETS//@VERSION@/$version}\"")
-                .count(),
-            2,
-            "prepare and publish both read the one asset list"
-        );
-        let assets_check = workflow
-            .find("--json assets")
-            .expect("publishing looks at release assets");
-        let skip_when_complete = workflow
-            .find("already has the macOS and Windows executables")
-            .expect("a complete release is not published again");
-        let exit_ok = workflow[skip_when_complete..]
-            .find("exit 0")
-            .expect("complete draft returns success")
-            + skip_when_complete;
-        assert!(
-            required < assets_check
-                && assets_check < skip_when_complete
-                && skip_when_complete < exit_ok
-        );
-        let upload = workflow
-            .find("gh release upload")
-            .expect("uploads all three executables onto the version release");
-        let public_guard = workflow
-            .find("if jq -e '.draft == false'")
-            .expect("public releases are checked before any publishing mutation");
-        let public_done = workflow
-            .find("is already public and complete")
-            .expect("a complete public release is left unchanged");
-        assert!(public_guard < public_done && public_done < upload);
-        let guard = &workflow[public_guard..public_done];
-        assert!(guard.contains(".state == \"uploaded\" and .size > 0"));
-        assert!(
-            guard.contains("exit 1"),
-            "an incomplete public release requires a new version"
-        );
-        for copy in [
-            "cp dist/executable-osx/sovra named/sovra-macos",
-            "cp dist/executable-win/sovra.exe named/sovra.exe",
-            "cp dist/executable-linux/sovra named/sovra-linux",
-        ] {
-            let rename = workflow.find(copy).expect("unique executable asset name");
-            assert!(rename < upload, "asset is named before upload: {copy}");
-        }
-        assert!(workflow[upload..].contains("--clobber named/*"));
-        let decide = workflow
-            .find("sh .github/scripts/verified-channels.sh dist")
-            .expect("publish asks the signature script which channels may upload");
-        assert!(
-            decide < upload,
-            "a channel is chosen from its signature marker before upload"
-        );
-        let missing = workflow
-            .find("Release $tag is missing")
-            .expect("a missing release asset fails the publish step");
-        let exit_missing = workflow[missing..]
-            .find("exit 1")
-            .expect("missing executable is a failed publish");
-        assert!(exit_ok < upload && upload < missing && exit_missing > 0);
-        assert!(!workflow.contains("--merge --publish"));
-        for asset in [
-            "SovraHarness-osx-Setup.pkg",
-            "SovraHarness-win-Setup.exe",
-            "releases.osx.json",
-            "releases.win.json",
-        ] {
-            assert!(workflow[required..assets_check].contains(asset));
-        }
-        assert!(workflow[missing..].contains("publish_draft"));
+        assert!(publish_job.contains("github.event_name == 'push'"));
     }
 
     /// A push that leaves the version alone must still build it when its release

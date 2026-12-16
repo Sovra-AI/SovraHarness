@@ -15,6 +15,11 @@ fn default_output() -> String {
 }
 
 impl WebsiteProject {
+    /// A saved static website serves its files directly without a build command.
+    pub fn is_static(&self) -> bool {
+        self.output_dir.is_empty() && self.files.contains_key("index.html")
+    }
+
     /// Validate before any source is written to a managed build directory.
     pub fn parse(content: &str) -> Result<Self, String> {
         if content.len() > 8 * 1024 * 1024 {
@@ -25,7 +30,9 @@ impl WebsiteProject {
         if project.files.is_empty() || project.files.len() > 128 {
             return Err("A website project needs between 1 and 128 source files.".into());
         }
-        if !safe_path(&project.output_dir) || project.output_dir.contains('/') {
+        if !project.is_static()
+            && (!safe_path(&project.output_dir) || project.output_dir.contains('/'))
+        {
             return Err(
                 "The build output must be a folder name such as dist, build or out.".into(),
             );
@@ -38,6 +45,9 @@ impl WebsiteProject {
             {
                 return Err(format!("Use a relative source file name, not {path}."));
             }
+        }
+        if project.is_static() {
+            return Ok(project);
         }
         let package: serde_json::Value =
             serde_json::from_str(project.files.get("package.json").ok_or(
@@ -72,6 +82,36 @@ fn safe_path(path: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_static_site_keeps_its_relative_scripts_without_requiring_a_build() {
+        let mut workspace = crate::CodeWorkspace::default();
+        workspace
+            .write(
+                "index.html",
+                "<title>Counter</title><script src='js/count.js'></script>",
+            )
+            .unwrap();
+        workspace
+            .write(
+                "js/count.js",
+                "document.body.onclick=()=>document.body.textContent=1",
+            )
+            .unwrap();
+        let saved = crate::package_code(&workspace, "Counter")
+            .unwrap()
+            .remove(0);
+        assert_eq!(saved.title, "Counter");
+        let site = WebsiteProject::parse(&saved.content).unwrap();
+        assert!(site.is_static());
+        assert_eq!(
+            site.files["js/count.js"],
+            workspace.read("js/count.js").unwrap()
+        );
+        let mut invalid = site;
+        invalid.files.insert("../outside".into(), "private".into());
+        assert!(WebsiteProject::parse(&serde_json::to_string(&invalid).unwrap()).is_err());
+    }
 
     #[test]
     fn projects_keep_multiple_sources_and_reject_escaping_paths() {

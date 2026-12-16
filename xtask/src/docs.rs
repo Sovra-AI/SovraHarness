@@ -35,8 +35,8 @@ const SALES_PROSE_CAP: usize = 32;
 /// One cell in a visible comparison or feature table.
 const SALES_CELL_CAP: usize = 12;
 
-/// Screenshots, icons, headlines, download buttons and installer names the
-/// sales page keeps. Presence is checked in the README source.
+/// Screenshots, icons, headlines and the source-version marker the sales page
+/// keeps. Presence is checked in the README source.
 const SALES_ASSETS: &[&str] = &[
     "docs/assets/readme/app-chat.png",
     "docs/assets/readme/app-groups.png",
@@ -49,12 +49,8 @@ const SALES_ASSETS: &[&str] = &[
     "docs/assets/readme/icon-train.svg",
     "docs/assets/readme/headline-dark.svg",
     "docs/assets/readme/headline-light.svg",
-    "docs/assets/readme/download-macos.svg",
-    "docs/assets/readme/download-windows.svg",
-    "docs/assets/readme/download-linux.svg",
-    "SovraHarness-osx-Setup.pkg",
-    "SovraHarness-win-Setup.exe",
-    "SovraHarness.AppImage",
+    "<!-- sovra-source-version -->",
+    "Build Sovra from source",
 ];
 
 /// Folders whose Markdown is read, all the way down, besides the checkout's own
@@ -1048,19 +1044,20 @@ mod tests {
         use std::fmt::Write as _;
         let mut images = String::new();
         for asset in SALES_ASSETS {
-            // Installer names are bare filenames. Picture paths contain a slash.
-            if !asset.contains('/') {
+            if !asset.contains('/') && !asset.starts_with("<!--") {
                 continue;
             }
-            writeln!(images, "<img src=\"{asset}\" alt=\"{asset}\">").unwrap();
+            if asset.starts_with("<!--") {
+                writeln!(images, "Source version: <strong>0.1.0</strong> {asset}").unwrap();
+            } else {
+                writeln!(images, "<img src=\"{asset}\" alt=\"{asset}\">").unwrap();
+            }
         }
         format!(
             "<img src=\"{README_LOGO}\" alt=\"Sovra logo\">\n\n{images}\n\
-             <a href=\"https://example.com/SovraHarness-osx-Setup.pkg\">mac</a>\n\
-             <a href=\"https://example.com/SovraHarness-win-Setup.exe\">windows</a>\n\
-             <a href=\"https://example.com/SovraHarness.AppImage\">linux</a>\n\n\
+             <a href=\"#build-from-source\">Build Sovra from source</a>\n\n\
              {extra}\n\
-             <details>\n<summary>For developers</summary>\n\n\
+             <details id=\"build-from-source\">\n<summary>Build from source</summary>\n\n\
              cargo xtask setup\n\ncargo xtask dev\n\n{mermaid}</details>\n"
         )
     }
@@ -1101,7 +1098,7 @@ mod tests {
             report.contains("docs/assets/readme/app-chat.png"),
             "{report}"
         );
-        assert!(report.contains("SovraHarness-osx-Setup.pkg"), "{report}");
+        assert!(report.contains("sovra-source-version"), "{report}");
         assert!(report.contains(README_LOGO), "{report}");
         eprintln!("{report}");
     }
@@ -1169,7 +1166,7 @@ mod tests {
     }
 
     #[test]
-    fn sales_page_missing_screenshot_or_installer_fails_check() {
+    fn sales_page_missing_screenshot_or_source_version_fails_check() {
         let root = scratch();
         write_minimal_graphs(&root);
         let readme = passing_sales_readme("", minimal_mermaid()).replace(
@@ -1180,13 +1177,13 @@ mod tests {
         let error = check(&root).expect_err("a missing screenshot must fail");
         assert!(error.to_string().contains("app-groups.png"), "{error:#}");
         let readme = passing_sales_readme("", minimal_mermaid()).replace(
-            "SovraHarness-osx-Setup.pkg",
-            "SovraHarness-osx-Setup.missing",
+            "<!-- sovra-source-version -->",
+            "<!-- sovra-version-missing -->",
         );
         fs::write(root.join("README.md"), readme).unwrap();
-        let error = check(&root).expect_err("a missing installer must fail");
+        let error = check(&root).expect_err("a missing source version must fail");
         assert!(
-            error.to_string().contains("SovraHarness-osx-Setup.pkg"),
+            error.to_string().contains("sovra-source-version"),
             "{error:#}"
         );
     }

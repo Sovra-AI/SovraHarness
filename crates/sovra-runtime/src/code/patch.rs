@@ -196,6 +196,7 @@ impl Access {
         // As after an edit: the formatter runs, and the card shows its result.
         let mut changes = Vec::with_capacity(patch_files.len());
         for file in &patch_files {
+            self.shared.wrote_result(&file.path);
             let mut change = file.change.clone();
             if file.after.is_some()
                 && self.formatters.enabled()

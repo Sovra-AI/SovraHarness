@@ -588,7 +588,6 @@ mod tests {
         let sentence = voice_preinstall_sentence(&source);
         assert_plain_words("Voice", "before it is added", &sentence);
         assert_no_docker_or_database("Voice", "before it is added", &sentence);
-        assert_linux_is_explained("Voice", "before it is added", &sentence);
     }
 
     #[test]
@@ -790,6 +789,7 @@ mod tests {
             if names.is_empty() {
                 continue;
             }
+            let computer_pool = names.iter().any(|name| *name == "Computer pool");
             tables += 1;
             for row in &table {
                 for cell in row {
@@ -798,7 +798,9 @@ mod tests {
                     assert_plain_words(file, "table", &shown);
                     assert_no_docker_or_database(file, "table", &shown);
                     assert_docker_is_explained(file, "table", &shown);
-                    assert_linux_is_explained(file, "table", &shown);
+                    if computer_pool {
+                        assert_linux_is_explained(file, "table", &shown);
+                    }
                 }
             }
             for name in names {

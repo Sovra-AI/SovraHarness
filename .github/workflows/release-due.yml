@@ -1,9 +1,7 @@
-# Verify publication and CI before preparing a release PR. Never merge or publish.
+# Paused: source versions are pushed directly to main; no release PR is prepared.
 name: Release due
 
 on:
-  schedule:
-    - cron: "17 5 * * *" # 12:17 Asia/Bangkok; scheduled runs can be delayed
   workflow_dispatch:
 
 permissions: {}
@@ -14,7 +12,7 @@ concurrency:
 
 jobs:
   inspect:
-    if: github.repository == 'Sovra-AI/SovraHarness' && github.ref == 'refs/heads/main'
+    if: false # paused; source version changes are prepared and pushed locally
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
