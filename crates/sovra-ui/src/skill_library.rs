@@ -187,6 +187,7 @@ impl SkillLibrary {
                 self.notice = format!("Your changes are still here. Try saving again. {message}");
             }
             SkillEvent::Loaded { .. } | SkillEvent::Saved(_) => self.notice = "Saving…".into(),
+            SkillEvent::Found { .. } => {}
         }
     }
 
@@ -1214,6 +1215,7 @@ fn card(
         .split_once(char::is_whitespace)
         .map_or("", |(_, args)| args)
         .to_owned();
+    let chat_query = example_arguments.clone();
     let coding_draft = (skill.name == sovra_core::CODING_SKILL).then(|| skill.composer_draft());
     let show_example = coding_draft.is_none()
         && (!example_arguments.trim().is_empty()
@@ -1361,6 +1363,19 @@ fn card(
                         );
                         return;
                     }
+                    if run_name == "find-patterns" {
+                        shell.run_skill_action(
+                            sovra_core::skills::SkillAction::DiscoverPatterns,
+                            &chat_query,
+                            window,
+                            cx,
+                        );
+                        return;
+                    }
+                    if let Some(action) = pattern_action(&run_name) {
+                        shell.run_skill_action(action, &chat_query, window, cx);
+                        return;
+                    }
                     let draft = shell.composer_input.read(cx).value();
                     let arguments =
                         crate::widgets::skill_pill::leading_skill(&shell.skills, &draft)
@@ -1399,6 +1414,15 @@ fn card(
                             window,
                             cx,
                         );
+                    } else if example_name == "find-patterns" {
+                        shell.run_skill_action(
+                            sovra_core::skills::SkillAction::DiscoverPatterns,
+                            &example_arguments,
+                            window,
+                            cx,
+                        );
+                    } else if let Some(action) = pattern_action(&example_name) {
+                        shell.run_skill_action(action, &example_arguments, window, cx);
                     } else if let Some(action) = code_action(&example_name) {
                         shell.run_skill_action(action, &example_arguments, window, cx);
                     } else {
@@ -1539,6 +1563,16 @@ fn card(
             );
     }
     card
+}
+
+fn pattern_action(name: &str) -> Option<sovra_core::skills::SkillAction> {
+    use sovra_core::skills::SkillAction;
+    match name {
+        "confirm-helper" => Some(SkillAction::ConfirmHelper),
+        "try-first" => Some(SkillAction::TryHelperFirst),
+        "what-to-teach" => Some(SkillAction::LabelTeaching),
+        _ => None,
+    }
 }
 
 /// The Skills-page entries that open Code with one of its commands ready instead of

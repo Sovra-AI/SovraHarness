@@ -99,8 +99,13 @@ and plugin-deadline checks:
   program running as the same person.
 - A plugin cannot read the disk or start a program, and it cannot contact a
   host its manifest did not list. It can still send data to a host that was
-  listed. A catalog digest from the same publisher does not prove anyone else
-  reviewed those bytes.
+  listed. A plugin can ask for patterns in activity it was allowed to record.
+  The answer is measures and status for that plugin only, including groups,
+  unusual steps, recurrence, change, out-of-date steps, and flow. It cannot read raw
+  records, another plugin's activity, excluded activity, or private reasoning,
+  and it cannot widen that consent. Pattern discovery stays on this computer
+  and does not teach a model. A catalog digest from the same publisher does not
+  prove anyone else reviewed those bytes.
 - A keychain value that is too long for one entry is saved in parts tied to one
   write. A crash between those parts leaves no usable secret; it is not a
   single atomic store transaction.

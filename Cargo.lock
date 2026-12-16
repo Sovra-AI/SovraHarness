@@ -16418,6 +16418,7 @@ dependencies = [
  "sovra-adk",
  "sovra-core",
  "sovra-providers",
+ "sovra-wasm",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -16426,6 +16427,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "vt100",
+ "wat",
 ]
 
 [[package]]

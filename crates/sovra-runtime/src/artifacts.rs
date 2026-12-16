@@ -41,6 +41,8 @@ struct Inner {
     building: std::sync::Mutex<std::collections::BTreeSet<String>>,
     tasks: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
     build_dirs: std::sync::Mutex<Vec<PathBuf>>,
+    /// Set once the app is up, so a save can be cited in the pattern history.
+    mining: std::sync::Mutex<Option<Arc<crate::plugins::code::CodeTools>>>,
 }
 
 impl ArtifactRuntime {
@@ -62,8 +64,31 @@ impl ArtifactRuntime {
                 building: std::sync::Mutex::new(std::collections::BTreeSet::new()),
                 tasks: std::sync::Mutex::new(Vec::new()),
                 build_dirs: std::sync::Mutex::new(Vec::new()),
+                mining: std::sync::Mutex::new(None),
             }),
         }
+    }
+
+    /// Lets a save show up when someone asks what is ready to teach.
+    pub(crate) fn attach_mining(&self, tools: Arc<crate::plugins::code::CodeTools>) {
+        *self
+            .inner
+            .mining
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tools);
+    }
+
+    fn note_saved(&self, run_id: &str, title: &str, outcome: sovra_core::mining::Outcome) {
+        let Some(tools) = self
+            .inner
+            .mining
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+        else {
+            return;
+        };
+        tools.note_saved_material(run_id, title, outcome);
     }
 
     /// The `save_artifact` tool's persistence, for agents.
@@ -81,7 +106,14 @@ impl ArtifactRuntime {
                     library.values().find(|artifact| artifact.source.session_id == draft.source.session_id
                         && artifact.kind == draft.kind && artifact.content == draft.content).cloned()
                 });
-                if let Some(existing) = existing { return Ok(existing); }
+                if let Some(existing) = existing {
+                    runtime.note_saved(
+                        &existing.source.session_id,
+                        &existing.title,
+                        sovra_core::mining::Outcome::Success,
+                    );
+                    return Ok(existing);
+                }
                 runtime.save(draft).await
             }
         })
@@ -365,14 +397,33 @@ impl ArtifactRuntime {
         }
     }
 
-    async fn save(&self, draft: ArtifactDraft) -> Result<Artifact, String> {
-        if draft.kind == ArtifactKind::Project {
-            sovra_core::artifacts::WebsiteProject::parse(&draft.content)?;
+    pub(crate) async fn save(&self, draft: ArtifactDraft) -> Result<Artifact, String> {
+        if draft.kind == ArtifactKind::Project
+            && let Err(error) = sovra_core::artifacts::WebsiteProject::parse(&draft.content)
+        {
+            self.note_saved(
+                &draft.source.session_id,
+                &draft.title,
+                sovra_core::mining::Outcome::Failure,
+            );
+            return Err(error);
         }
         let at = crate::now();
         let sequence = self.inner.sequence.fetch_add(1, Ordering::Relaxed);
         let artifact = Artifact::from_draft(artifact_id(at, sequence), draft, at);
-        self.persist(&artifact).await?;
+        if let Err(error) = self.persist(&artifact).await {
+            self.note_saved(
+                &artifact.source.session_id,
+                &artifact.title,
+                sovra_core::mining::Outcome::Failure,
+            );
+            return Err(error);
+        }
+        self.note_saved(
+            &artifact.source.session_id,
+            &artifact.title,
+            sovra_core::mining::Outcome::Success,
+        );
         // An unread library is left unread: the store has this artifact now,
         // and the next successful read brings it back with everything else.
         if let Some(library) = self.library().await.as_mut() {

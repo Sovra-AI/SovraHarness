@@ -139,7 +139,7 @@ Train a small model or teach a downloaded chat model with your text.
   <tr>
     <td width="33%" valign="top"><b>Skills</b><br>Ready-made tasks. Try one in chat.</td>
     <td width="33%" valign="top"><b>Code</b><br>Say what to build. It asks first.</td>
-    <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed.</td>
+    <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed. See patterns.</td>
   </tr>
   <tr>
     <td width="33%" valign="top"><b>Helpers</b><br>A team for the bigger jobs.</td>
@@ -174,7 +174,7 @@ Say hello or start training.
 
 ## Guides
 
-[Getting started](docs/getting-started.md) · [Groups](docs/groups.md) · [Plugins](docs/plugins.md) · [Training](docs/training.md) · [Code](docs/code-tab.md) · [Decisions](docs/decisions.md) · [Company records](docs/company-records.md) · [Every guide](docs/README.md)
+[Getting started](docs/getting-started.md) · [Groups](docs/groups.md) · [Plugins](docs/plugins.md) · [Training](docs/training.md) · [Code](docs/code-tab.md) · [Decisions](docs/decisions.md) · [Company records](docs/company-records.md) · [What happened](docs/knowledge.md#what-has-happened) · [Every guide](docs/README.md)
 
 <details id="build-from-source">
 <summary><b>Build from source</b></summary>

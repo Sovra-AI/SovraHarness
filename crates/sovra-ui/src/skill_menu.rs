@@ -251,6 +251,10 @@ impl Shell {
                 | SkillAction::CodeSave
                 | SkillAction::BrowseWeb
                 | SkillAction::Plugins
+                | SkillAction::DiscoverPatterns
+                | SkillAction::ConfirmHelper
+                | SkillAction::TryHelperFirst
+                | SkillAction::LabelTeaching
         ) {
             self.fill_composer_draft(arguments, window, cx);
         }
@@ -461,6 +465,26 @@ impl Shell {
                 self.select_tab(NavTab::Groups, cx);
                 self.models()
                     .update(cx, |models, cx| models.open_group_page(page, cx));
+            }
+            SkillAction::DiscoverPatterns => {
+                self.clear_composer(window, cx);
+                self.select_tab(NavTab::Skills, cx);
+                self.look_for_patterns(arguments, cx);
+            }
+            SkillAction::ConfirmHelper => {
+                self.clear_composer(window, cx);
+                self.select_tab(NavTab::Knowledge, cx);
+                self.confirm_offered_helper(arguments, cx);
+            }
+            SkillAction::TryHelperFirst => {
+                self.clear_composer(window, cx);
+                self.select_tab(NavTab::Knowledge, cx);
+                self.ask_which_helper(cx);
+            }
+            SkillAction::LabelTeaching => {
+                self.clear_composer(window, cx);
+                self.select_tab(NavTab::Knowledge, cx);
+                self.ask_what_to_teach(cx);
             }
         }
     }

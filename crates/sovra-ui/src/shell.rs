@@ -172,6 +172,9 @@ pub struct Shell {
     _login_password_events: Subscription,
     pub(crate) knowledge_times_open: bool,
     pub(crate) knowledge_open: std::collections::BTreeSet<crate::knowledge_view::KnowledgeSection>,
+    pub(crate) pattern_place: crate::knowledge_view::PatternPlace,
+    pub(crate) pattern_offer: Option<String>,
+    pub(crate) pattern_added: Option<String>,
     pub(crate) knowledge_vocabulary_open: bool,
     pub(crate) knowledge_scroll: gpui_kit::ScrollHandle,
     pub(crate) people_message_input: Entity<InputState>,
@@ -690,11 +693,36 @@ impl Shell {
                             }
                         }
                         if let sovra_core::Event::Skills(event) = &event {
-                            shell.skill_library.notice = match shell.skills.apply(event) {
-                                Ok(issues) => issues.join("\n"),
-                                Err(error) => error.to_string(),
-                            };
-                            shell.skill_library.observe_save(event, cx);
+                            if let sovra_core::skills::SkillEvent::Found { message, offer } = event
+                            {
+                                shell.skill_library.notice.clone_from(message);
+                                shell.skill_menu.notice = Some(message.clone());
+                                shell.pattern_offer.clone_from(offer);
+                                shell.pattern_place =
+                                    if message == sovra_core::mining::NOTHING_FOUND {
+                                        crate::knowledge_view::PatternPlace::Empty
+                                    } else if message == sovra_core::mining::COULD_NOT_LOOK {
+                                        crate::knowledge_view::PatternPlace::Unavailable
+                                    } else {
+                                        crate::knowledge_view::PatternPlace::Found(message.clone())
+                                    };
+                            } else {
+                                shell.skill_library.notice = match shell.skills.apply(event) {
+                                    Ok(issues) => issues.join("\n"),
+                                    Err(error) => error.to_string(),
+                                };
+                                if let sovra_core::skills::SkillEvent::Saved(skill) = event
+                                    && shell.pattern_offer.as_deref() == Some(skill.name.as_str())
+                                {
+                                    let added = format!(
+                                        "You added {}. It is a helper now. Nothing was taught to a model, and nothing left this computer.",
+                                        skill.title
+                                    );
+                                    shell.pattern_offer = None;
+                                    shell.pattern_added = Some(added);
+                                }
+                                shell.skill_library.observe_save(event, cx);
+                            }
                         }
                         if let sovra_core::Event::FilePrepared(prepared) = &event {
                             let applied = shell
@@ -1402,6 +1430,9 @@ impl Shell {
             _login_password_events: login_password_events,
             knowledge_times_open: false,
             knowledge_open: std::collections::BTreeSet::new(),
+            pattern_place: crate::knowledge_view::PatternPlace::Empty,
+            pattern_offer: None,
+            pattern_added: None,
             knowledge_vocabulary_open: false,
             knowledge_scroll: gpui_kit::ScrollHandle::new(),
             people_message_input,

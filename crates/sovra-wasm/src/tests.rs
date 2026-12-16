@@ -1,7 +1,8 @@
 use std::sync::Mutex;
 
 use serde_json::json;
-use sovra_core::plugins::CodeFetchReply;
+use sovra_core::mining::HostQuery;
+use sovra_core::plugins::{CodeFetch, CodeFetchReply};
 
 use super::*;
 
@@ -37,7 +38,7 @@ impl Drop for RestoreClock {
 const PRELUDE: &str = r#"
     (memory (export "memory") 1)
     (global $next (mut i32) (i32.const 4096))
-    (func (export "sovra_alloc") (param $len i32) (result i32)
+    (func $sovra_alloc (export "sovra_alloc") (param $len i32) (result i32)
       (local $at i32)
       (local.set $at (global.get $next))
       (global.set $next (i32.add (global.get $next) (local.get $len)))
@@ -135,6 +136,16 @@ fn only_sovras_own_imports_are_linked_and_the_network_needs_listed_addresses() {
     let error = engine.load(&fetching, false).unwrap_err();
     assert!(error.0.contains("lists no addresses"), "{error}");
     assert!(engine.load(&fetching, true).is_ok());
+
+    let mining = module(
+        r#"(import "sovra" "mining" (func (param i32 i32) (result i32)))
+           (import "sovra" "take_reply" (func (param i32)))"#,
+        ECHO,
+    );
+    assert!(
+        engine.load(&mining, false).is_ok(),
+        "a pattern question does not need listed addresses"
+    );
 
     let memory_import = module(r#"(import "sovra" "log" (memory 1))"#, ECHO);
     assert!(engine.load(&memory_import, false).is_err());
@@ -364,4 +375,162 @@ fn the_repositorys_date_helper_runs_in_the_sealed_box() {
     assert!(error.contains("not a real date"), "{error}");
     let error = ask("launch", json!({})).unwrap_err();
     assert!(error.contains("no tool by that name"), "{error}");
+}
+
+/// Forwards the tool arguments to `sovra.mining` and returns the host's reply.
+const ASKING: &str = r#"
+    (import "sovra" "mining" (func $mining (param i32 i32) (result i32)))
+    (import "sovra" "take_reply" (func $take (param i32)))
+"#;
+
+const ASK_BODY: &str = r#"
+    (func (export "sovra_call") (param i32 i32 i32 i32) (result i64)
+      (local $len i32) (local $at i32)
+      (local.set $len (call $mining (local.get 2) (local.get 3)))
+      (local.set $at (call $sovra_alloc (local.get $len)))
+      (call $take (local.get $at))
+      (call $pack (local.get $at) (local.get $len)))
+"#;
+
+struct PatternHost {
+    log: Mutex<sovra_core::mining::MiningLog>,
+    calls: std::sync::atomic::AtomicUsize,
+    plugin_id: String,
+}
+
+impl PatternHost {
+    fn seeded() -> Self {
+        use sovra_core::mining::{
+            ActorKind, ConsentScope, ObservationDraft, Outcome, PluginKind, SourceRef,
+        };
+        let plugin_id = "io.example.fixture".to_owned();
+        let mut log = sovra_core::mining::MiningLog::default();
+        let mut note =
+            |id: &str, run: &str, activity: &str, plugin: &str, outcome, source: &str| {
+                log.record(ObservationDraft {
+                    id: id.to_owned(),
+                    run_id: run.to_owned(),
+                    at_ms: 1,
+                    activity: activity.to_owned(),
+                    actor: ActorKind::Plugin(PluginKind::Code),
+                    plugin_id: Some(plugin.to_owned()),
+                    model_id: None,
+                    tool_id: None,
+                    duration_ms: Some(1),
+                    token_usage: None,
+                    outcome,
+                    consent: ConsentScope::Local,
+                    source_refs: vec![SourceRef {
+                        id: source.to_owned(),
+                        revision: 1,
+                    }],
+                    reasoning: None,
+                })
+                .expect("seeded observation");
+            };
+        note(
+            "m1",
+            "run-a",
+            "research",
+            &plugin_id,
+            Outcome::Success,
+            "notes",
+        );
+        note(
+            "m2",
+            "run-a",
+            "report",
+            &plugin_id,
+            Outcome::Success,
+            "notes",
+        );
+        note(
+            "m3",
+            "run-b",
+            "research",
+            &plugin_id,
+            Outcome::Failure,
+            "notes",
+        );
+        note(
+            "m4",
+            "run-b",
+            "report",
+            &plugin_id,
+            Outcome::Success,
+            "notes",
+        );
+        note(
+            "m5",
+            "other",
+            "secret",
+            "io.example.other",
+            Outcome::Success,
+            "secret-file",
+        );
+        Self {
+            log: Mutex::new(log),
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            plugin_id,
+        }
+    }
+}
+
+impl CodeHost for PatternHost {
+    fn fetch(&self, _request: CodeFetch) -> Result<CodeFetchReply, String> {
+        Err("This plugin has no network.".into())
+    }
+
+    fn mining(&self, query: &HostQuery) -> Result<sovra_core::mining::HostAnswer, String> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut log = self.log.lock().expect("test lock is never poisoned");
+        log.answer(&self.plugin_id, query, 0)
+            .map_err(|error| error.to_string())
+    }
+}
+
+#[test]
+fn a_module_asks_for_pattern_measures_through_the_real_import() {
+    let code = load(&module(ASKING, ASK_BODY), false);
+    let host = Arc::new(PatternHost::seeded());
+    let reply = code
+        .call(
+            "pattern_query",
+            &json!({"text": "report", "experience": "research"}),
+            host.clone(),
+        )
+        .expect("measures");
+    assert!(host.calls.load(std::sync::atomic::Ordering::SeqCst) >= 1);
+    assert!(!reply.contains("secret"), "{reply}");
+    assert!(!reply.contains("secret-file"), "{reply}");
+    assert!(!reply.contains("private"), "{reply}");
+    let parsed: sovra_core::mining::HostAnswer =
+        serde_json::from_str(&reply).expect("measures json");
+    assert_ne!(parsed.patterns.len(), 0);
+    for pattern in &parsed.patterns {
+        assert_eq!(pattern.status, "candidate");
+        assert!(pattern.support.contains('/'), "{}", pattern.support);
+        assert!(!pattern.description.contains("secret"));
+    }
+    let experience = parsed.experience.expect("experience");
+    assert_eq!(experience.succeeded, 1);
+    assert_eq!(experience.failed, 1);
+
+    let widened = code
+        .call(
+            "pattern_query",
+            &json!({"text": "report", "include_excluded": true}),
+            host.clone(),
+        )
+        .expect_err("wider consent");
+    assert!(widened.contains("cannot widen"), "{widened}");
+    let foreign = code
+        .call(
+            "pattern_query",
+            &json!({"text": "secret", "other_plugin": "io.example.other"}),
+            host.clone(),
+        )
+        .expect_err("other plugin");
+    assert!(foreign.contains("cannot widen"), "{foreign}");
+    assert!(host.calls.load(std::sync::atomic::Ordering::SeqCst) >= 3);
 }
