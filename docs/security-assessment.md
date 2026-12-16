@@ -459,4 +459,6 @@ identities and its authenticated MCP endpoint. An OS lock prevents two windows
 from writing the second profile concurrently. Its debug bridge selects the profile
 with `--development-mcp --second`.
 
-A paired phone can stage a user-selected JPEG in the currently observed chat. The desktop checks the session, revision, chat identity and size, decodes the image using the normal attachment reader, and chooses its own storage ID. Sending the draft uses the normal chat and model path. Phone dictation uses the phone’s speech service and supplies editable text.
+A paired phone can stage a user-selected JPEG in the currently observed chat. The desktop checks the session, revision, chat identity and size, decodes the image using the normal attachment reader, and chooses its own storage ID. Sending the draft uses the saved picture model, or the active chat model when it supports image input and no picture model was assigned. Phone dictation uses the phone’s speech service and supplies editable text.
+
+A paired phone can fetch a sent attachment by its chat and attachment IDs. Each chunk requires a live authenticated session and a matching attachment on a message in an active chat. The phone cannot supply a filesystem path. iPhone previews a temporary private copy. Android grants read access to the selected viewer for that file.

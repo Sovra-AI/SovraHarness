@@ -67,7 +67,7 @@
 
 Sovra runs on your computer. Start without an account. Add keys under **Models → API keys**. Keys stay in your keychain.
 
-On your paired phone, switch chat models, dictate a draft, or tap **+** for the camera, photos and chat options.
+On a paired phone, switch models, dictate, or tap **+** for camera, photos and chat options.
 
 <p align="center">
   <img src="docs/assets/readme/icon-share.svg" alt="Share what you know" width="48">

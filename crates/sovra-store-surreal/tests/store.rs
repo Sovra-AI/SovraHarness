@@ -904,6 +904,10 @@ async fn chat_threads_save_list_and_soft_delete() {
         .await
         .expect("save thread2");
 
+    assert_eq!(
+        store.chat_thread("chat-1").await.unwrap(),
+        Some(thread1.clone())
+    );
     let listed = store.list_chat_threads(10).await.expect("list threads");
     assert_eq!(listed.len(), 2);
     assert_eq!(listed[0].id, "sched-run-1");
@@ -918,6 +922,7 @@ async fn chat_threads_save_list_and_soft_delete() {
         .delete_chat_thread("chat-1", Timestamp(5_000))
         .await
         .expect("soft delete");
+    assert!(store.chat_thread("chat-1").await.unwrap().is_none());
     let after_delete = store
         .list_chat_threads(10)
         .await

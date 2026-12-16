@@ -51,6 +51,13 @@ pub enum DataQuery {
         updated_at_ms: i64,
         offset: usize,
     },
+    Attachment {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        thumbnail: bool,
+        chat: String,
+        id: String,
+        offset: usize,
+    },
     Schedules {},
     Skills {},
     /// The bell's list, newest first, with the unread count and update state.
@@ -66,20 +73,24 @@ impl DataQuery {
             Self::Chats { limit }
             | Self::Messages { limit, .. }
             | Self::Notifications { limit } => *limit,
-            Self::Schedules {} | Self::Skills {} | Self::Outputs { .. } | Self::Output { .. } => {
-                None
-            }
+            Self::Schedules {}
+            | Self::Skills {}
+            | Self::Outputs { .. }
+            | Self::Attachment { .. }
+            | Self::Output { .. } => None,
         };
         if limit.is_some_and(|limit| limit == 0 || limit > MAX_PAGE) {
             return Err(WireError);
         }
-        if let Self::Output { id, .. } = self
+        if let Self::Output { id, .. } | Self::Attachment { id, .. } = self
             && (id.is_empty() || id.len() > MAX_CHAT_ID_BYTES || id.chars().any(char::is_control))
         {
             return Err(WireError);
         }
-        if let Self::Messages { chat, .. } | Self::Outputs { chat } | Self::Output { chat, .. } =
-            self
+        if let Self::Messages { chat, .. }
+        | Self::Outputs { chat }
+        | Self::Attachment { chat, .. }
+        | Self::Output { chat, .. } = self
             && (chat.is_empty()
                 || chat.len() > MAX_CHAT_ID_BYTES
                 || chat.chars().any(char::is_control))
@@ -129,6 +140,14 @@ pub fn chats(threads: &[ChatThread], limit: Option<usize>, open: Option<&str>) -
     json!({ "chats": chats, "total": total, "open": open })
 }
 
+/// Lightweight references used by both live chat bubbles and history pages.
+pub fn attachment_refs(files: &[crate::files::Attachment]) -> Vec<Value> {
+    files
+        .iter()
+        .map(|f| json!({"id":f.id,"name":f.name,"mime":f.mime_type}))
+        .collect()
+}
+
 /// One page of a chat, oldest first within the page. `before` in the reply is the
 /// position to ask for next to go further back, absent at the beginning.
 pub fn messages(thread: &ChatThread, before: Option<usize>, limit: Option<usize>) -> Value {
@@ -144,6 +163,7 @@ pub fn messages(thread: &ChatThread, before: Option<usize>, limit: Option<usize>
                     MessageRole::User => "you",
                     MessageRole::Assistant => "sovra",
                 },
+                "attachments": attachment_refs(&message.attachments),
                 "author": message.author,
                 "text": message.text,
                 "timestamp": message.timestamp,
@@ -529,6 +549,25 @@ mod tests {
             chats(&threads, Some(1), None)["total"],
             3,
             "the count says what is not shown"
+        );
+    }
+
+    #[test]
+    fn sent_files_are_listed_on_their_message_without_inline_bytes() {
+        let mut chat = thread("photo-chat", 1, false, 1);
+        chat.messages[0].attachments.push(crate::files::Attachment {
+            id: "file-1".into(),
+            name: "Phone photo.jpg".into(),
+            mime_type: "image/jpeg".into(),
+            size_bytes: 12,
+            purpose: crate::files::ModelPurpose::Images,
+            sections: 0,
+            note: None,
+            thumbnail: vec![1, 2, 3],
+        });
+        assert_eq!(
+            messages(&chat, None, None)["messages"][0]["attachments"],
+            json!([{"id":"file-1","name":"Phone photo.jpg","mime":"image/jpeg"}])
         );
     }
 

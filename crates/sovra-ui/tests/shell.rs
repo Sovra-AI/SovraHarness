@@ -2176,7 +2176,13 @@ fn file_setup_flow(
     };
     let key = model.key("pictures");
     let mut preferences = ModelPreferences {
-        active: Some(key.clone()),
+        active: Some(
+            ModelInfo {
+                id: "text".into(),
+                ..ModelInfo::default()
+            }
+            .key("pictures"),
+        ),
         appearance,
         ..ModelPreferences::default()
     };
@@ -2190,7 +2196,15 @@ fn file_setup_flow(
         .send_blocking(Event::Models(ModelEvent::CatalogLoaded {
             connection_id: "pictures".into(),
             snapshot: CatalogSnapshot {
-                models: vec![model],
+                models: vec![
+                    model,
+                    ModelInfo {
+                        id: "text".into(),
+                        input_modalities: vec!["text".into()],
+                        output_modalities: vec!["text".into()],
+                        ..ModelInfo::default()
+                    },
+                ],
                 ..CatalogSnapshot::default()
             },
             cached: false,
@@ -2256,7 +2270,7 @@ fn file_setup_flow(
         // a person would before choosing it.
         let page = window.find("sovra-models-view").bounds();
         for _ in 0..20 {
-            let choose = window.find(("model-use-row", 0usize)).bounds();
+            let choose = window.find(("model-row", 0usize)).bounds();
             if choose.bottom() <= page.bottom() {
                 break;
             }
@@ -2267,9 +2281,9 @@ fn file_setup_flow(
             );
             window.render_frame(cx);
         }
-        let choose = window.find(("model-use-row", 0usize)).bounds();
+        let choose = window.find(("model-row", 0usize)).bounds();
         assert!(choose.top() >= page.top() && choose.bottom() <= page.bottom());
-        window.click(("model-use-row", 0usize), cx);
+        window.click(("model-row", 0usize), cx);
     })
     .expect("file setup test fixture succeeds");
     assert!(

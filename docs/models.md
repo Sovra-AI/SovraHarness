@@ -32,7 +32,7 @@ message cost and advertised strengths. **Go to chat** is the primary action.
 closes it without changing your selection. A choice stays pending until the runtime
 confirms it. Switching starts fresh provider history, explained beside the choice.
 **Models for files (optional)** reveals the existing picture, audio and document
-assignments. The tour stays in the page header. **Browse all models** opens the
+assignments. A chat model with image input handles pictures automatically unless you choose a separate picture model. The tour stays in the page header. **Browse all models** opens the
 advanced catalogue, including connections, filters, favourites and comparisons.
 
 ## Find and choose a model

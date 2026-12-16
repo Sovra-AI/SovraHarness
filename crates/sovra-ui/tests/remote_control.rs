@@ -318,7 +318,18 @@ fn the_window_tells_a_phone_which_conversation_it_shows(cx: &mut TestAppContext)
     );
 
     let mut saved = sovra_core::ChatThread::new("saved-chat", sovra_core::Timestamp(1));
-    saved.messages = vec![sovra_core::ChatMessage::user("u1", "Plan my week", "")];
+    let mut message = sovra_core::ChatMessage::user("u1", "Plan my week", "");
+    message.attachments.push(sovra_core::files::Attachment {
+        id: "plan".into(),
+        name: "Weekly plan.pdf".into(),
+        mime_type: "application/pdf".into(),
+        size_bytes: 27,
+        purpose: sovra_core::files::ModelPurpose::Documents,
+        sections: 1,
+        note: None,
+        thumbnail: vec![],
+    });
+    saved.messages = vec![message];
     events
         .send_blocking(Event::ChatHistoryLoaded {
             threads: vec![saved],
@@ -341,6 +352,17 @@ fn the_window_tells_a_phone_which_conversation_it_shows(cx: &mut TestAppContext)
     })
     .unwrap();
     assert_eq!(shown(), ["saved-chat"], "switching reports the new one");
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let bubble = snapshot["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["role"] == "Comment" && e["label"] == "Plan my week")
+        .unwrap();
+    assert_eq!(
+        bubble["attachments"],
+        serde_json::json!([{"id":"plan","name":"Weekly plan.pdf","mime":"application/pdf"}])
+    );
 }
 
 #[gpui_kit::test]

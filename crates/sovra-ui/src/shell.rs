@@ -2253,7 +2253,7 @@ impl Shell {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(jpeg.0)
             .map_err(|_| "This photo could not be read.")?;
-        if !bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        if !bytes.starts_with(b"\xff\xd8\xff") {
             return Err("Choose a JPEG photo.");
         }
         let id = self.next_file_id();

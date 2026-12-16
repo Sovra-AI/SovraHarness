@@ -1122,6 +1122,43 @@ async fn purpose_assignment_keeps_chat_model_and_sends_real_images_and_document_
         connection_id: "files".into(),
         model_id: "vision".into(),
     };
+    // A fresh installation can send a photo through its active vision model
+    // before anyone visits the file-model settings.
+    send(
+        &client,
+        ModelCommand::Activate {
+            key: vision.clone(),
+        },
+    );
+    event(&client, |event| matches!(event, Event::Models(ModelEvent::PreferencesChanged(preferences)) if preferences.active.as_ref() == Some(&vision))).await;
+    client
+        .send(Command::RunWithFiles {
+            context: None,
+            session_id: "active-picture".into(),
+            prompt: "Read the picture.".into(),
+            attachment_ids: vec!["test-image".into()],
+        })
+        .unwrap();
+    let result = event(&client, |e| {
+        matches!(e, Event::AgentCompleted { .. } | Event::AgentError { .. })
+    })
+    .await;
+    assert!(matches!(result, Event::AgentCompleted { .. }), "{result:?}");
+    assert!(fixture.repo.load().unwrap().preferences.purposes.is_empty());
+    {
+        let mut requests = server.requests.lock().unwrap();
+        let call = requests
+            .iter()
+            .find(|r| r.path.ends_with("chat/completions"))
+            .unwrap();
+        assert_eq!(call.body["model"], "vision");
+        assert!(
+            call.body
+                .to_string()
+                .contains("data:image/png;base64,iVBORw==")
+        );
+        requests.clear();
+    }
     send(&client, ModelCommand::Activate { key: chat.clone() });
     event(&client, |event| matches!(event, Event::Models(ModelEvent::PreferencesChanged(preferences)) if preferences.active.as_ref() == Some(&chat))).await;
     send(

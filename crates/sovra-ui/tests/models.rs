@@ -179,6 +179,11 @@ fn search_filters_favorites_and_non_chat_details(cx: &mut TestAppContext) {
         window.click("models-clear-filters", cx);
         window.click(("model-scope", 4usize), cx);
         assert_eq!(shell.read(cx).models().read(cx).visible_models(), &[alpha]);
+        window.click(("model-scope", 0usize), cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(("model-scope", 0usize)).checked(), Some(true));
+        assert_eq!(window.find(("model-scope", 4usize)).checked(), Some(false));
+        assert!(shell.read(cx).models().read(cx).visible_models().len() > 1);
         window.click(("model-scope", 1usize), cx);
         shell.read(cx).models().update(cx, |view, cx| {
             view.set_search("video", window, cx);

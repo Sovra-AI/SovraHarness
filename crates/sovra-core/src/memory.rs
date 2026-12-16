@@ -720,6 +720,18 @@ pub trait MemoryStore: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Read a single active conversation when a phone opens one of its files.
+    async fn chat_thread(
+        &self,
+        session: &str,
+    ) -> Result<Option<crate::chat_history::ChatThread>, MemoryError> {
+        Ok(self
+            .list_chat_threads(crate::remote_control::MAX_PAGE)
+            .await?
+            .into_iter()
+            .find(|t| t.id == session && t.is_active()))
+    }
+
     /// Soft-deletes a conversation thread as of `at` (sets `deleted_at`; never hard-deletes).
     async fn delete_chat_thread(
         &self,

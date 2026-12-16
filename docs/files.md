@@ -12,12 +12,12 @@ names remain visible in saved messages.
 ## Choosing the right model
 
 Model purposes are **Read documents**, **Understand pictures**, **Listen to audio**,
-and **Watch videos**. Documents fall back to the active chat model. Media needs an
-explicit saved choice. The same model may fill several purposes; choosing a purpose
+and **Watch videos**. Pictures use the active chat model when its catalog entry lists image input and it can answer in text. A saved picture-model choice takes priority. Documents also fall back to the chat model. Audio and video need a saved choice. The same model may fill several purposes; choosing a purpose
 does not change the chat model.
 
 Missing setup appears beside the attachment, with a **Help me choose an AI** action.
 The question and files stay in the composer while Models shows compatible models.
+The picker starts on **All models**, including compatible models on the computer and online. Select a model by its name. **Details** opens its information.
 Saving the choice returns to chat, where the user still controls when to send.
 Unknown capability metadata does not qualify a media model. Manual-model settings
 allow users to enter capabilities confirmed by their service.
@@ -318,8 +318,7 @@ Stored passages include their path and section.
 ## Storage and ownership
 
 The app creates `attachments/` inside its OS data directory. Each attachment has
-an opaque validated ID, a manifest, extracted text and normalized media. Inspection
-attachments also retain `source.bin`; older manifests without this field still load. Writes
+an opaque validated ID, a manifest, extracted text and normalized media. New imports keep the attached bytes so a paired phone can open the file from the sent message. Inspection attachments use `source.bin`, text-layer PDFs use `original.pdf`, and other imports store `original.bin`. For older attachments without an original, Sovra offers the saved image, media or extracted text. Writes
 use a staging directory and atomic rename. Unix directories/files are owner-only
 (0700/0600). Original file paths are not persisted in chat messages. Prepared
 content can be loaded again even after the original is moved or removed.

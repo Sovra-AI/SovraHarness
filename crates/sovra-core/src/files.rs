@@ -277,6 +277,14 @@ pub trait FileStore: Send + Sync {
 
     fn prepare(&self, id: &str, path: &Path) -> Result<Attachment, FileError>;
     fn load(&self, id: &str) -> Result<FileContent, FileError>;
+    /// Up to 48 KiB of a managed original or an older attachment's saved representation.
+    fn attachment_chunk(
+        &self,
+        _id: &str,
+        _offset: usize,
+    ) -> Result<(String, Vec<u8>, bool), FileError> {
+        Err(FileError("This attachment is unavailable.".into()))
+    }
     fn discard(&self, id: &str) -> Result<(), FileError>;
 
     /// Printed pages in a stored attachment that can be shown as pictures
@@ -778,7 +786,7 @@ mod tests {
     }
 
     #[test]
-    fn media_setup_requires_an_explicit_choice_and_preserves_the_chat_choice() {
+    fn photos_use_the_capable_chat_model_and_respect_file_overrides() {
         use crate::models::*;
         let mut connection = ModelConnection::new("test", ProviderKind::OpenRouter);
         connection.has_credential = true;
@@ -805,6 +813,21 @@ mod tests {
             },
         );
         state.preferences.active = Some(key.clone());
+        assert_eq!(state.model_for_files(&[attachment()]).unwrap(), key);
+        let text_model = ModelInfo {
+            id: "text-only".into(),
+            input_modalities: vec!["text".into()],
+            output_modalities: vec!["text".into()],
+            ..ModelInfo::default()
+        };
+        state.preferences.active = Some(text_model.key("test"));
+        state
+            .catalogs
+            .get_mut("test")
+            .unwrap()
+            .snapshot
+            .models
+            .push(text_model);
         assert_eq!(
             state.model_for_files(&[attachment()]).unwrap_err().purpose,
             ModelPurpose::Images
@@ -825,9 +848,8 @@ mod tests {
         assert_eq!(
             state
                 .model_for_files(&[attachment(), recording.clone()])
-                .unwrap_err()
-                .purpose,
-            ModelPurpose::Images
+                .unwrap(),
+            key
         );
         state
             .preferences
@@ -845,7 +867,10 @@ mod tests {
                 .message
                 .contains("key")
         );
-        assert_eq!(state.preferences.active, Some(key));
+        assert_eq!(
+            state.preferences.active.as_ref().unwrap().model_id,
+            "text-only"
+        );
         let legacy: ModelPreferences =
             serde_json::from_str(r#"{"favorites":[],"active":null}"#).unwrap();
         assert!(legacy.purposes.is_empty());

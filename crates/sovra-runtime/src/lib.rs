@@ -834,6 +834,7 @@ async fn serve(
         &handle,
         remote_control::RemoteData {
             artifacts: Some(artifact_library.clone()),
+            files: files.clone(),
             memory: memory.clone(),
             skills: Arc::clone(&skills.catalog),
             schedules: Some(schedules.reader()),

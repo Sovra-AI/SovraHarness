@@ -247,7 +247,9 @@ async fn run(
         .unwrap_or(ModelPurpose::Documents);
     let models = job.models.read().await;
     for required in attachments.iter().map(|file| file.purpose) {
-        if required != ModelPurpose::Documents && !models.contains_key(&required) {
+        if matches!(required, ModelPurpose::Audio | ModelPurpose::Video)
+            && !models.contains_key(&required)
+        {
             return Err(FileError(format!(
                 "Choose a model for '{}' in Models, then send your message again.",
                 required.label()

@@ -268,6 +268,22 @@ pub(crate) fn execute(
                 let code = state.code.active_session().map(|s| s.id.clone());
                 if state.active_tab == NavTab::Chat {
                     snapshot["photo_input"] = true.into();
+                    if let Some(elements) = snapshot["elements"].as_array_mut() {
+                        for element in elements {
+                            if let Some(message) = element["chat_message_index"]
+                                .as_u64()
+                                .and_then(|i| usize::try_from(i).ok())
+                                .and_then(|i| state.messages.get(i))
+                                && !message.attachments.is_empty()
+                            {
+                                element["attachments"] =
+                                    sovra_core::remote_control::data::attachment_refs(
+                                        &message.attachments,
+                                    )
+                                    .into();
+                            }
+                        }
+                    }
                     if let Some(setup) = &state.file_setup {
                         snapshot["attachment_notice"] = setup.message.clone().into();
                     }

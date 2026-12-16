@@ -470,8 +470,10 @@ The final encoded reply is also subject to the 8 MiB transport limit.
 
 ## Photos and voice in phone chat
 
-Tap **+** in the phone chat box to take a picture or select one from the photo library. The phone sends a resized JPEG to the paired computer and shows the attachment in the open draft. Add a question or send the picture on its own. Use the attachment’s Remove button to change your mind. If the computer needs a picture-reading AI, tap **Help me choose an AI**. The photo stays in the draft while you choose.
+Tap **+** in the phone chat box to take a picture or select one from the photo library. The phone sends a resized JPEG to the paired computer and shows the attachment in the open draft. Add a question or send the picture on its own. Use the attachment’s Remove button to change your mind. If your chat model accepts pictures, you can send the photo directly. A saved picture-model choice takes priority. If a compatible model is still needed, the phone opens the compatible model list. Use **Show more** below the list to reach further models, then tap a model's name to use it for pictures. Tap **Choose a picture model** in the draft to reopen it. The photo stays in the draft while you choose.
 
 **Files, helpers and thinking** opens the computer’s chat options. The microphone on the phone dictates into the draft. Review or edit the words before pressing **Send**. Speech recognition follows the phone’s language and permission settings.
 
 A compatible desktop advertises `photo_input` in a Chat inspection. The authenticated `attach_photo` control carries the observed chat ID and at most 224 KiB of base64 JPEG in the existing sequenced, revision-checked request. It stages a draft attachment through the normal file preparation worker.
+
+Tap a filename or photo in a sent message to open it. The phone reads the file from its paired computer in chunks. iPhone previews supported formats and offers **Save or open in another app**. Android opens the installed app for the file type and offers **Save a copy** when a viewer is unavailable. Earlier attachments can open as their saved picture or extracted text when the original was not retained.
