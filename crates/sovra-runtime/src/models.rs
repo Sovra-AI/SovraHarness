@@ -581,7 +581,7 @@ impl ModelActor {
             *self.execution.write().await = ModelExecution::Legacy;
         } else {
             *self.execution.write().await = ModelExecution::Unavailable(
-                "No AI model is active yet. Add an OpenRouter key in Settings, set up free local Ollama, or connect an OpenAI-compatible URL, then pick a model in Models.".into(),
+                "No AI model is active yet. Open Models → API keys to add a provider key, set up free local Ollama, or connect an OpenAI-compatible URL, then pick a model in Models.".into(),
             );
         }
         self.publish_memory().await;

@@ -57,11 +57,7 @@ impl ModelsView {
             || self.state.preferences.active.as_ref() == Some(key),
             |purpose| self.state.preferences.purposes.get(&purpose) == Some(key),
         );
-        let missing_key = connection.is_some_and(|c| {
-            c.authentication != sovra_core::models::Authentication::None
-                && !c.has_credential
-                && !c.environment_credential
-        });
+        let missing_key = connection.is_some_and(|c| !c.is_ready());
         let action_label = if !model.can_chat() {
             "Can't be used in chat"
         } else if missing_key {
@@ -76,7 +72,7 @@ impl ModelsView {
         let status_summary = if let Some(reason) = model.chat_unavailable_reason() {
             reason
         } else if missing_key {
-            "Ready to connect — add your key once in Connections to start chatting."
+            "Ready to connect — add your API key to use this model."
         } else if self.choosing_purpose.is_some() {
             "This choice will be saved for this kind of file. Your everyday chat AI stays the same."
         } else if active {
@@ -118,7 +114,7 @@ impl ModelsView {
             .child(h_flex().flex_wrap().gap(t.space.compact)
                 .child(design::primary_button("model-activate",action_label,cx).disabled(!model.can_chat() || (active && !missing_key && self.choosing_purpose.is_none()))
                     .on_click(cx.listener(move |view,_,window,cx| {
-                        if missing_key { view.open_connection(edit_connection.clone(),window,cx); }
+                        if missing_key { if let Some(conn) = edit_connection.clone() { view.open_model_key(conn, Some(activate_key.clone()),window,cx); } }
                         else { view.choose_model(&activate_key,cx); }
                     })))
                 .children((active && !missing_key && model.can_chat()).then(|| {

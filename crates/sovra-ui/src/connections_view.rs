@@ -1462,6 +1462,14 @@ impl ModelsView {
     ) -> AnyElement {
         let t = design::tokens(cx);
         let editor = match kind {
+            CatalogueKind::LocalAi | CatalogueKind::CompatibleService
+                if self
+                    .connection_form
+                    .as_ref()
+                    .is_some_and(|form| form.key_entry) =>
+            {
+                self.render_online_editor(cx)
+            }
             CatalogueKind::OnlineAi => self.render_online_editor(cx),
             CatalogueKind::CompatibleService => self.render_connection_form(cx).into_any_element(),
             CatalogueKind::LocalAi => Self::render_local_editor(cx),
@@ -1484,7 +1492,7 @@ impl ModelsView {
         };
         let feedback = matches!(
             kind,
-            CatalogueKind::OnlineAi | CatalogueKind::CompatibleService
+            CatalogueKind::OnlineAi | CatalogueKind::CompatibleService | CatalogueKind::LocalAi
         )
         .then(|| {
             if let Some(error) = &self.state.error {
@@ -1565,18 +1573,13 @@ impl ModelsView {
             .into_any_element()
     }
 
-    fn render_online_editor(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        // The key form needs the draft and the view together. Take the draft out
-        // so both borrows can exist, then put it back for the next edit.
-        let Some(form) = self.connection_form.take() else {
+    fn render_online_editor(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(form) = &self.connection_form else {
             return caption("Open this link again to add an online AI.", cx).into_any_element();
         };
-        if form.original.kind == ProviderKind::OpenRouter {
-            let element = self.render_key_form(&form, cx).into_any_element();
-            self.connection_form = Some(form);
-            element
+        if form.key_entry || form.original.kind == ProviderKind::OpenRouter {
+            self.render_key_form(form, cx).into_any_element()
         } else {
-            self.connection_form = Some(form);
             self.render_connection_form(cx).into_any_element()
         }
     }

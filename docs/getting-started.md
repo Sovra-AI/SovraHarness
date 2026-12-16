@@ -79,7 +79,8 @@ into the box.
 
 1. Press **Connect an AI**, or **Use a free AI on this computer**. You can also
    open **Models**. The guided path offers OpenRouter; local servers and
-   compatible services are also supported.
+   compatible services are also supported. To enter a provider key directly, open
+   **Models → API keys** and choose the service.
 2. When a service is connected, press **Pick your AI**, choose a chat model,
    then **Use this model**. If the model still needs a key, press **Add your key**.
 3. Ask a simple question in Chat. A successful connection check alone does not

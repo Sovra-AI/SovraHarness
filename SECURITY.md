@@ -33,6 +33,7 @@ backport policy.
   separate plaintext files under the app data directory's `dev-credentials/`.
   Unix saves enforce directory mode 0700 and file mode 0600. Release builds ignore
   the flag. No key is copied automatically between stores or included in packages.
+  The second development window has its own credential directory, phone identities, and authenticated control endpoint.
   Secrets must never enter repository files, logs, or commit history.
 - Signing and notarization credentials exist only as GitHub Actions
   secrets consumed by `.github/workflows/release.yml`.
@@ -120,3 +121,14 @@ and plugin-deadline checks:
   A browser preview of a site hosted on this computer can run that site's scripts.
 - Dependency advisory exceptions in `deny.toml` are reviewed on purpose and are
   not a ban on `unsafe` inside third-party libraries.
+
+
+### Code progress pictures
+
+The paired phone can read previews for its authorized Code session through the existing
+authenticated result transfer. The helper can place a picture in a private,
+turn-specific temporary directory. Its path is included in the coding helper’s instructions. Sovra accepts a bounded regular file, reads it
+through its confined media reader, and stores decoded and re-encoded pixels.
+Static previews use visible project files recorded by Code’s successful writes.
+The phone can display these offline from the development server. Each update
+requires the result ID, session and current version to fetch its contents.

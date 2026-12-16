@@ -1211,10 +1211,15 @@ impl Shell {
                                     .accepts(generation, phone, session)
                         });
                         if allowed && deadline > std::time::Instant::now() {
+                            let sessions = this.upgrade().map(|shell| {
+                                let state = &shell.read(cx).state;
+                                (state.session_id.clone(), state.code.active_session().map(|session| session.id.clone()))
+                            });
                             crate::remote_control_view::execute(
                                 request,
                                 &format!("{}:{}", generation.to_hex(), session.to_hex()),
                                 revision.as_deref(),
+                                sessions,
                                 gpui_kit::Bounds::new(
                                     gpui_kit::Point::default(),
                                     window.viewport_size(),
@@ -2182,7 +2187,6 @@ impl Shell {
         if text.trim().is_empty() {
             return;
         }
-        self.clear_composer(window, cx);
         // Building or changing code happens beside the files, so Code takes it.
         let coding_enabled = self
             .skills
@@ -2194,10 +2198,12 @@ impl Shell {
             let earlier: Vec<&str> = earlier.iter().map(String::as_str).collect();
             match sovra_core::code::entry::code_entry(&text, &earlier, coding_enabled) {
                 Some(sovra_core::code::entry::CodeEntry::Open) => {
+                    self.clear_composer(window, cx);
                     self.open_empty_code(cx);
                     return;
                 }
                 Some(sovra_core::code::entry::CodeEntry::NewProject(project)) => {
+                    self.clear_composer(window, cx);
                     let chat_pi = self.chat_pi_reference();
                     self.route_project(project, chat_pi.as_ref(), cx);
                     return;
@@ -2205,6 +2211,16 @@ impl Shell {
                 None => {}
             }
         }
+        if crate::chat_view::needs_setup(&self.state)
+            && matches!(
+                self.state.setup_stage,
+                sovra_core::models::SetupStage::NeedsModelKey { .. }
+            )
+        {
+            self.handle_llm_setup_action("selected-key", window, cx);
+            return;
+        }
+        self.clear_composer(window, cx);
         self.send_prompt_text(&text, window, cx);
     }
 
@@ -2322,6 +2338,21 @@ impl Shell {
         self.select_tab(NavTab::Models, cx);
         self.models.update(cx, |models, cx| {
             models.open_for_purpose(purpose, window, cx);
+            let preferences = &models.state.preferences;
+            let key = preferences.purposes.get(&purpose).or_else(|| {
+                (purpose == sovra_core::files::ModelPurpose::Documents)
+                    .then_some(preferences.active.as_ref())
+                    .flatten()
+            });
+            if let Some(key) = key
+                && let Some(connection) = models
+                    .state
+                    .connections
+                    .iter()
+                    .find(|c| c.id == key.connection_id && !c.is_ready())
+            {
+                models.open_model_key(connection.clone(), Some(key.clone()), window, cx);
+            }
         });
     }
 
@@ -2890,6 +2921,13 @@ impl Shell {
             }
             "open-ollama-web" => {
                 cx.open_url("https://ollama.com/download");
+            }
+            "provider-keys" => {
+                self.select_tab(NavTab::Models, cx);
+                self.models.update(cx, |models, cx| {
+                    models.connections_open = true;
+                    cx.notify();
+                });
             }
             "openrouter-key" => {
                 self.models.update(cx, |models, _| models.setup_flow = true);

@@ -597,14 +597,33 @@ impl CodeWorkspace {
         self.write(path, &updated)
     }
 
+    /// A phone or browser can open this snapshot without a build tool. Relative
+    /// links keep their original paths, including links between scripts and styles.
+    fn static_website(&self) -> Option<SavedCode> {
+        let html = self.files.get("index.html")?;
+        if self.files.len() < 2 {
+            return None;
+        }
+        let project = WebsiteProject {
+            files: self.files.clone(),
+            output_dir: String::new(),
+        };
+        Some(SavedCode {
+            title: html_title(html).unwrap_or_else(|| "Website".into()),
+            kind: ArtifactKind::Project,
+            language: "static-website".into(),
+            content: serde_json::to_string(&project).ok()?,
+        })
+    }
+
     fn total_bytes(&self) -> usize {
         self.files.values().map(String::len).sum()
     }
 }
 
 /// Turn the workspace into library items. A framework site with a build script
-/// becomes one website project. A page becomes a web page, and any extra files
-/// are saved beside it. Other source is saved file by file.
+/// becomes one website project. A static site keeps its companion assets together.
+/// A standalone page can open directly, and other source is saved file by file.
 pub fn package_code(workspace: &CodeWorkspace, request: &str) -> Result<Vec<SavedCode>, String> {
     if workspace.files.is_empty() {
         return Err("No files were written.".into());
@@ -624,6 +643,9 @@ pub fn package_code(workspace: &CodeWorkspace, request: &str) -> Result<Vec<Save
                 content,
             }]);
         }
+    }
+    if let Some(site) = workspace.static_website() {
+        return Ok(vec![site]);
     }
     let html_key = workspace
         .files
@@ -692,6 +714,8 @@ pub fn language_for_path(path: &str) -> &'static str {
     {
         "html" | "htm" => "html",
         "css" => "css",
+        "csv" => "csv",
+        "mmd" | "mermaid" => "mermaid",
         "js" | "mjs" | "cjs" | "jsx" => "javascript",
         "ts" | "tsx" => "typescript",
         "rs" => "rust",
@@ -984,9 +1008,12 @@ mod tests {
             .unwrap();
         page.write("styles.css", "body{color:green}").unwrap();
         let saved = package_code(&page, "Build a garden club website").unwrap();
-        assert_eq!(saved[0].kind, ArtifactKind::Webpage);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].kind, ArtifactKind::Project);
         assert_eq!(saved[0].title, "Garden club");
-        assert_eq!(saved[1].language, "css");
+        let site = WebsiteProject::parse(&saved[0].content).unwrap();
+        assert!(site.is_static());
+        assert_eq!(site.files["styles.css"], "body{color:green}");
 
         let mut project = CodeWorkspace::default();
         project

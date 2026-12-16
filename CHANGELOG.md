@@ -13,6 +13,20 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.20.1] — 2026-12-15
+
+- **Find API keys in Models.** Choose a provider under **API keys**, or follow the key button on a model to paste the key for that connection.
+
+## [0.20.0] — 2026-12-15
+
+- **More room for chat controls.** Short chat windows leave more room for message actions and Raspberry Pi pin controls at large text sizes.
+
+- **See visual progress on your phone.** Paired iPhone and Android apps can show a screenshot, drawing or static page in the Code conversation while the helper works.
+
+- **Open a result on your paired phone.** Code keeps supported files from a completed request with its conversation so you can open a static website or save a document from a compatible phone app. Follow-up edits keep linked styles and scripts with the page.
+
+- **Two development windows.** Run two development windows side by side with separate app data, phone pairings and local control sessions using `cargo xtask dev --second`.
+
 ## [0.19.0] — 2026-12-15
 
 - **Microsoft Foundry is on the way.** Connections now shows a greyed-out
@@ -4908,7 +4922,9 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.20.1...HEAD
+[0.20.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.20.0...v0.20.1
+[0.20.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.7...v0.19.0
 [0.18.7]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.6...v0.18.7
 [0.18.6]: https://github.com/Sovra-AI/SovraHarness/compare/v0.18.5...v0.18.6

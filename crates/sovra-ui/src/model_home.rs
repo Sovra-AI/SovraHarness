@@ -122,14 +122,66 @@ impl ModelsView {
         self.settings_open = false;
         self.home_open = false;
         self.open_kind = Some(kind);
-        if kind == sovra_core::CatalogueKind::LocalAi {
+        if kind == sovra_core::CatalogueKind::LocalAi && connection.is_ready() {
             self.connection_form = None;
             self.form_subscriptions.clear();
             cx.notify();
             return true;
         }
-        self.open_connection(Some(connection), window, cx);
+        self.open_model_key(connection, None, window, cx);
         true
+    }
+
+    fn provider_keys(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        use sovra_core::models::{Authentication, CONNECTION_PRESETS};
+        let mut row = h_flex()
+            .id("models-provider-keys")
+            .test_support()
+            .flex_wrap()
+            .gap(design::tokens(cx).space.small);
+        for connection in self
+            .state
+            .connections
+            .iter()
+            .filter(|c| c.authentication != Authentication::None)
+        {
+            let connection = connection.clone();
+            let label = format!("{} API key", connection.name);
+            row = row.child(
+                design::button(format!("models-key-{}", connection.id), label, cx).on_click(
+                    cx.listener(move |view, _, window, cx| {
+                        view.open_model_key(connection.clone(), None, window, cx);
+                    }),
+                ),
+            );
+        }
+        for preset in CONNECTION_PRESETS.iter().filter(|preset| {
+            preset.authentication != Authentication::None
+                && !self.state.connections.iter().any(|c| {
+                    c.kind == preset.kind
+                        && c.authentication != Authentication::None
+                        && c.base_url.trim_end_matches('/') == preset.url.trim_end_matches('/')
+                })
+        }) {
+            row = row.child(
+                design::button(
+                    format!("models-key-preset-{}", preset.name),
+                    format!("{} API key", preset.name),
+                    cx,
+                )
+                .disabled(!self.state.loaded)
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    let mut connection = view.new_connection(preset.kind);
+                    connection.name = preset.name.into();
+                    connection.base_url = preset.url.into();
+                    connection.authentication = preset.authentication;
+                    connection.streaming = preset.streaming;
+                    connection.token_limit_field = preset.token_limit_field;
+                    view.open_model_key(connection, None, window, cx);
+                })),
+            );
+        }
+        row
     }
 
     pub(crate) fn open_model_home(&mut self, cx: &mut Context<Self>) {
@@ -408,6 +460,14 @@ impl ModelsView {
                                 },
                             )
                             .child(
+                                design::button("models-api-keys", "API keys", cx)
+                                    .small()
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.connections_open = !view.connections_open;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
                                 design::button("models-browse-all", "Browse all models", cx)
                                     .small()
                                     .on_click(
@@ -421,6 +481,9 @@ impl ModelsView {
                     .then(|| Self::render_setup_stepper(any_connected, cx)),
             );
 
+        if self.connections_open {
+            content = content.child(self.provider_keys(cx));
+        }
         if let Some(error) = &self.state.error {
             content = content.child(caption(error.clone(), cx).text_color(cx.theme().danger));
         }
@@ -761,7 +824,7 @@ impl ModelsView {
                         .child(
                             design::primary_button(
                                 "models-home-connect",
-                                "Connect OpenRouter",
+                                "Add OpenRouter key",
                                 cx,
                             )
                             .on_click(cx.listener(|view, _, window, cx| {

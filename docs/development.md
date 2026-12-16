@@ -159,7 +159,13 @@ file watcher, save-triggered rebuild, or automatic relaunch. Close the running
 session and rerun the command after source changes. Do not start `cargo watch`
 or a competing reload loop.
 
-An OS-held lock at `target/dev/watch.lock` prevents concurrent dev sessions.
+To open a second development window, run `cargo xtask dev --second`. Both windows
+reuse the build cache. The second has its own persistent SovraHarnessSecondDevelopment
+app-data directory, credentials, phone pairings and Development MCP endpoint. On macOS
+its bundle and log live under `target/dev/second/`. Its **Copy connection command**
+includes `--development-mcp --second`. Use that command to inspect the second window.
+
+Each slot holds its own OS lock. Stop both windows before reclaiming the build cache.
 The operating system releases it when the owner exits; do not delete the file
 to bypass a running session. Inspect build and runtime output in the launching
 terminal. Daily application logs also live under the [app data root](configuration.md).
@@ -273,20 +279,8 @@ Implementation: `sovra-core::auth`, `sovra-providers::auth`,
 
 ## Two Sovra computers on one machine
 
-Groups can be exercised with two isolated debug instances. The dev lock permits
-one launcher, so use its built binary for the second instance:
-
-1. Run `SOVRA_GROUP_REACH=local cargo xtask dev` for the first instance.
-2. Launch a second instance from the same build with a separate data directory:
-
-   ```sh
-   SOVRA_DEV=1 SOVRA_GROUP_REACH=local \
-   SOVRA_DATA_DIR=/absolute/path/to/sovra-second-data target/debug/sovra
-   ```
-
-   Adjust the binary path if using `CARGO_TARGET_DIR`; Windows uses `sovra.exe`.
-3. Start a group in one instance and join it from the other.
-
-Each instance has its own identity, data, and Development MCP endpoint. This
-explicit multi-computer test is separate from the normal single-window workflow.
+To test groups locally, launch `SOVRA_GROUP_REACH=local cargo xtask dev` in one
+terminal and `SOVRA_GROUP_REACH=local cargo xtask dev --second` in another.
+Start a group in one window and join from the other. Each has its own identity,
+data and Development MCP endpoint.
 It does not establish two-device Internet connectivity or production relay availability.

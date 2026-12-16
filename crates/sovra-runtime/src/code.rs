@@ -14,6 +14,7 @@ mod instructions;
 mod knowledge;
 mod mention;
 mod patch;
+mod preview;
 mod project_config;
 mod shadow;
 mod skill_files;
@@ -73,6 +74,7 @@ pub struct CodeConfig {
 /// Runtime services a Code turn needs from elsewhere in the runtime.
 #[derive(Default)]
 pub(crate) struct CodeServices {
+    pub(crate) results: Option<crate::artifacts::ArtifactRuntime>,
     pub(crate) harnesses: Option<crate::models::HarnessSource>,
     pub(crate) commands: Option<crate::terminal::CommandHost>,
     /// Keyless web search, offered while the app-wide web search switch is on.
@@ -2816,6 +2818,13 @@ impl Actor {
         } else {
             self.attached.remove(&session_id).unwrap_or_default()
         };
+        let mut preview = self.turn_preview().await;
+        if let Some(preview) = &preview {
+            instructions.push(sovra_core::code::ProjectInstruction {
+                path: "Sending visual progress".into(),
+                text: preview.instruction(),
+            });
+        }
         let live = self.live(&session, &loaded.config).await?;
         // The turn whose "before" picture the task takes; a continuation after
         // background work belongs to the turn already open.
@@ -2973,7 +2982,9 @@ impl Actor {
                 }
             };
             let run = async {
-                let result = helper.run_turn(&turn, &deltas).await;
+                let result = preview::during(
+                    &mut preview, &shared, &events, Box::pin(helper.run_turn(&turn, &deltas)),
+                ).await;
                 deltas.close();
                 result
             };
@@ -3005,6 +3016,9 @@ impl Actor {
             }
             if let Some(data) = &snapshots {
                 capture_after(&shared, data).await;
+                if result.is_ok() && let Some(preview) = &mut preview {
+                    preview.after_commands(&shared, &events, data).await;
+                }
             }
             let _ = finished
                 .send(Finished {
@@ -3156,6 +3170,122 @@ impl Actor {
         self.emit(ending).await;
     }
 
+    async fn save_turn_results(&self, session_id: &str) {
+        let (Some(library), Some(config), Some(live)) = (
+            &self.services.results,
+            &self.config,
+            self.live.get(session_id),
+        ) else {
+            return;
+        };
+        let Some(files) = config.files.clone() else {
+            return;
+        };
+        let root = live.shared.root.clone();
+        let mut paths = preview::changed_paths(&live.shared, &config.directory).await;
+        if paths.is_empty() {
+            return;
+        }
+        let previous = library.site_paths(session_id).await;
+        if paths.iter().any(|path| {
+            previous.contains(path)
+                || (previous.contains("index.html")
+                    && Path::new(path).extension().is_some_and(|ext| {
+                        ["css", "js", "mjs"]
+                            .iter()
+                            .any(|suffix| ext.eq_ignore_ascii_case(suffix))
+                    }))
+        }) {
+            paths.extend(previous);
+        }
+        paths.sort();
+        paths.dedup();
+        let packaged = tokio::task::spawn_blocking(move || {
+            let mut workspace = sovra_core::CodeWorkspace::default();
+            for path in paths {
+                if sovra_core::code::is_hidden(&path)
+                    || !matches!(
+                        Path::new(&path)
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .map(str::to_ascii_lowercase)
+                            .as_deref(),
+                        Some(
+                            "html"
+                                | "htm"
+                                | "css"
+                                | "js"
+                                | "mjs"
+                                | "svg"
+                                | "md"
+                                | "csv"
+                                | "txt"
+                                | "json"
+                                | "py"
+                                | "rs"
+                                | "mmd"
+                                | "jsx"
+                                | "tsx"
+                                | "ts"
+                        )
+                    )
+                {
+                    continue;
+                }
+                if let Ok(text) = files.read_text(&root, &path) {
+                    workspace.write(&path, &text)?;
+                }
+            }
+            if workspace.is_empty() {
+                Ok(Vec::new())
+            } else {
+                let paths = workspace.list();
+                let title = match paths.as_slice() {
+                    [path] => path.as_str(),
+                    _ => "Project result",
+                };
+                sovra_core::package_code(&workspace, title)
+            }
+        })
+        .await;
+        let results = match packaged {
+            Ok(Ok(results)) => results,
+            Ok(Err(error)) => {
+                self.emit(CodeEvent::Notice {
+                    session_id: session_id.into(),
+                    text: format!("Your files are in the project. The phone preview couldn't be prepared. {error}"),
+                }).await;
+                return;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "Code result collection was interrupted");
+                return;
+            }
+        };
+        // The main page should be the first result a phone offers.
+        for result in results.into_iter().rev() {
+            let draft = sovra_core::artifacts::ArtifactDraft {
+                title: result.title,
+                kind: result.kind,
+                language: result.language,
+                content: result.content,
+                source: sovra_core::artifacts::ArtifactSource {
+                    session_id: session_id.into(),
+                    author: "Sovra".into(),
+                    ..Default::default()
+                },
+            };
+            if let Err(error) = library.save_code_result(draft).await {
+                tracing::warn!(%error, "could not save a Code result for the paired phone");
+                self.emit(CodeEvent::Notice {
+                    session_id: session_id.into(),
+                    text: "Your files are in the project. Sovra couldn't save a copy to open from your phone.".into(),
+                }).await;
+                break;
+            }
+        }
+    }
+
     async fn finished(&mut self, done: Finished) {
         if let Some(live) = self.live.get_mut(&done.session_id)
             && live
@@ -3165,6 +3295,13 @@ impl Actor {
         {
             let run = live.run.take();
             let error = done.error.clone();
+            if error.is_none()
+                && run
+                    .as_ref()
+                    .is_some_and(|run| run.capture_files && !run.stopping)
+            {
+                self.save_turn_results(&done.session_id).await;
+            }
             self.end_turn(&done.session_id, done.error, false).await;
             if error.is_some() {
                 self.hold_inbox(&done.session_id).await;
@@ -4227,6 +4364,7 @@ impl Actor {
             self.titled.clone(),
             self.spawner.clone(),
         );
+        let mut preview = self.turn_preview().await;
         let live = self.live(&session, config).await?;
         live.shared.set_mode(session.mode);
         let before_turn = if automatic {
@@ -4333,17 +4471,20 @@ impl Actor {
                         .then(|| sovra_core::code::acp::recap(&earlier))
                         .flatten(),
                 );
-                let result = engine
-                    .run(engine::Turn {
+                let context = context.into_iter()
+                    .chain(preview.as_ref().map(preview::Preview::instruction))
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                let run = engine.run(engine::Turn {
                         shared: Arc::clone(&shared),
                         events: events.clone(),
                         mode: session.mode,
                         os,
-                        context,
+                        context: (!context.is_empty()).then_some(context),
                         prompt: request.clone(),
                         named: named.clone(),
-                    })
-                    .await;
+                    });
+                let result = preview::during(&mut preview, &shared, &events, run).await;
                 // A pay-as-you-go key in the person's shell settings wins over their
                 // plan sign-in. When that key has no credit, the same request is
                 // sent again without it, once, and the project keeps doing so.
@@ -4383,6 +4524,9 @@ impl Actor {
             }
             if let Some(data) = &snapshots {
                 capture_after(&shared, data).await;
+                if result.is_ok() && let Some(preview) = &mut preview {
+                    preview.after_commands(&shared, &events, data).await;
+                }
             }
             let _ = finished
                 .send(Finished {

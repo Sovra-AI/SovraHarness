@@ -182,7 +182,10 @@ fn pool_cards_stay_readable_and_the_button_sends_its_label(cx: &mut TestAppConte
                         .any(|fact| fact.contains("Progress 40%"))
                 );
                 assert!(running.facts().iter().any(|fact| fact.contains("RTX 4090")));
-                assert!(window.find("pool-progress-2").visible());
+                assert!(
+                    reveal(window, "pool-progress-2", cx),
+                    "{label}: progress is unreachable"
+                );
             })
             .unwrap();
 

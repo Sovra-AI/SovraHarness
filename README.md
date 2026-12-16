@@ -16,7 +16,7 @@
   <tr>
     <td align="center" bgcolor="#1b1c22">
       <sub><strong>🟣 GITHUB MAIN · CURRENT VERSION</strong></sub><br>
-      <strong>0.19.0</strong> <!-- sovra-source-version --><br>
+      <strong>0.20.1</strong> <!-- sovra-source-version --><br>
       <sub>Source users can build · no installer downloads</sub>
     </td>
   </tr>
@@ -65,7 +65,7 @@
 
 ## It's yours
 
-Sovra runs on your computer. Start without an account; keys stay in your keychain.
+Sovra runs on your computer. Start without an account. Add keys under **Models → API keys**. Keys stay in your keychain.
 
 A paired phone can show and switch the chat model.
 
@@ -138,7 +138,7 @@ Train a small model or teach a downloaded chat model with your text.
 <table>
   <tr>
     <td width="33%" valign="top"><b>Skills</b><br>Ready-made tasks. Try one in chat.</td>
-    <td width="33%" valign="top"><b>Code</b><br>Say what to build. It asks first.</td>
+    <td width="33%" valign="top"><b>Code</b><br>See visual progress on your paired phone while Code works.</td>
     <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed. See patterns.</td>
   </tr>
   <tr>
@@ -198,7 +198,7 @@ cargo xtask dev
 
 | Command | Purpose |
 | --- | --- |
-| `cargo xtask dev` | Build and launch once in development mode |
+| `cargo xtask dev` | Build and launch once in development mode. Add `--second` for a second window with its own data and phone pairings. |
 | `cargo xtask run` | Debug launch without development mode |
 | `sovra --development-mcp` | All tests run locally through the harness built-in MCP server ([guide](docs/development-mcp.md)) |
 | `cargo xtask fix` | Apply formatting and Clippy fixes |
