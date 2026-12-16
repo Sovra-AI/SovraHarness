@@ -136,7 +136,7 @@ pub(crate) struct WorkspaceView {
     pending_copy: Option<String>,
     copy_number: u32,
     copy_notice: String,
-    _copy_notice_timer: Task<()>,
+    copy_notice_timer: Task<()>,
     _native: Task<()>,
     _deadline: Task<()>,
     #[cfg(target_os = "linux")]
@@ -229,7 +229,7 @@ impl WorkspaceView {
             pending_copy: None,
             copy_number: 0,
             copy_notice: String::new(),
-            _copy_notice_timer: Task::ready(()),
+            copy_notice_timer: Task::ready(()),
             _native: native,
             _deadline: deadline,
             #[cfg(target_os = "linux")]
@@ -255,9 +255,10 @@ impl WorkspaceView {
         }
     }
 
-    /// True when leaving cannot lose anything: the page already stopped.
-    pub(crate) fn stopped(&self) -> bool {
-        self.problem.is_some()
+    /// True when leaving cannot lose anything: the page stopped, or never finished
+    /// opening, so nobody has worked in it.
+    pub(crate) fn nothing_to_lose(&self) -> bool {
+        self.problem.is_some() || !self.loaded
     }
 
     /// Asks the page whether it holds changes it has not saved. `None` when there
@@ -295,14 +296,14 @@ impl WorkspaceView {
             design::button("plugin-workspace-save-copy", "Save a copy", cx)
                 .disabled(this.pending_copy.is_some())
                 .accessibility_label("Save the last saved workspace data to your saved work")
-                .on_click(move |_, _, cx| target.update(cx, |view, cx| view.save_copy(cx))),
+                .on_click(move |_, _, cx| target.update(cx, Self::save_copy)),
         )
     }
 
     /// Shows a line about the copy, then gives its space back to the page.
     fn notice(&mut self, text: String, cx: &mut Context<Self>) {
         self.copy_notice = text;
-        self._copy_notice_timer = if self.pending_copy.is_some() {
+        self.copy_notice_timer = if self.pending_copy.is_some() {
             Task::ready(())
         } else {
             cx.spawn(async move |view, cx| {
@@ -470,10 +471,10 @@ impl WorkspaceView {
         self.placed = Some((placement, scale));
         // Showing first matters: GTK drops a size given to a hidden widget.
         self.sync_visibility();
-        if let Some(browser) = &self.browser {
-            if let Err(error) = browser.place(placement, scale) {
-                tracing::warn!(%error, "workspace bounds could not change");
-            }
+        if let Some(browser) = &self.browser
+            && let Err(error) = browser.place(placement, scale)
+        {
+            tracing::warn!(%error, "workspace bounds could not change");
         }
     }
 
