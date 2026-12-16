@@ -269,9 +269,15 @@ impl RemoteData {
                     .as_ref()
                     .map(|(board, _)| board.borrow().projects())
                     .unwrap_or_default();
+                // `invalid_request` to the first read means an older Sovra to a phone.
+                let refused = if path.is_some() {
+                    ErrorCode::InvalidRequest
+                } else {
+                    ErrorCode::StorageUnavailable
+                };
                 return match folders::read(path, self.home, projects).await {
                     Ok(value) => RemoteResponse::Result { value },
-                    Err(error) => failure(ErrorCode::InvalidRequest, &error),
+                    Err(error) => failure(refused, &error),
                 };
             }
             DataQuery::Notifications { limit } => {
