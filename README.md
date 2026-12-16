@@ -69,7 +69,7 @@ Sovra runs on your computer. Start without an account. Add keys under **Models �
 
 A paired phone can show and switch the chat model.
 
-[Run many coding agents at once →](docs/coding-agents.md)
+[Many coding agents →](docs/coding-agents.md)
 
 <p align="center">
   <img src="docs/assets/readme/icon-share.svg" alt="Share what you know" width="48">
@@ -239,8 +239,7 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
   or Grok Build to prepare the source version. `cargo xtask release` updates the
   source version in this README, the package manifests and changelog. Push tested
   source changes to `main`; users build Sovra from source. All tests run locally
-  through the harness built-in MCP server.
-  Binary publishing is paused.
+  through the harness built-in MCP server. Binary publishing is paused.
 - This repository is also a plugin with skills for working on Sovra. In Sovra,
   paste `Sovra-AI/SovraHarness` into **Plugins → Add from GitHub**. See
   [This repository as a plugin](docs/plugins.md#this-repository-as-a-plugin).
