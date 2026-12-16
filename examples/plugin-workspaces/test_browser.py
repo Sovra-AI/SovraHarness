@@ -116,9 +116,13 @@ async def board_journey(browser):
     context, page, errors, unexpected = await open_example(browser, "project-board", host)
     try:
         await assert_ready(page)
+        # Sovra asks before leaving only while this is true.
+        assert await page.evaluate("window.__sovraUnsaved()") is False
         await page.get_by_label("New task", exact=True).fill("Choose a venue")
+        assert await page.evaluate("window.__sovraUnsaved()") is True
         await page.get_by_label("New task", exact=True).press("Enter")
         await assert_saved(page)
+        assert await page.evaluate("window.__sovraUnsaved()") is False
         assert host.value == {"tasks": [{"title": "Choose a venue", "stage": 0}]}
         move = page.get_by_role("button", name="Move Choose a venue to In progress")
         await move.focus()

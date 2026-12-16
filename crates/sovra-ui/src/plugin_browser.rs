@@ -445,7 +445,7 @@ impl Shell {
         let Some((_, view)) = &self.plugins.workspace else {
             return;
         };
-        if view.read(cx).stopped() {
+        if view.read(cx).nothing_to_lose() {
             self.finish_workspace(exit, cx);
             return;
         }
@@ -3592,4 +3592,84 @@ fn catalog_section(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
             ),
     );
     Some(section.into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::component::{Root, Theme, ThemeMode};
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{TestAppContext, px, size};
+    use sovra_runtime::Client;
+
+    #[gpui_kit::test]
+    fn the_leave_question_fits_and_keep_working_returns_to_the_same_page(cx: &mut TestAppContext) {
+        for (width, height, scale) in [
+            (640., 420., 100),
+            (640., 420., 200),
+            (2560., 1440., 100),
+            (2560., 1440., 200),
+        ] {
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                let (client, _commands, _events) = Client::loopback();
+                let view_client = client.clone();
+                cx.update(|cx| {
+                    crate::init(client, cx);
+                    Theme::change(mode, None, cx);
+                    design::set_interface_scale(
+                        sovra_core::models::InterfaceScale::from_percent(scale),
+                        cx,
+                    );
+                });
+                let example = WorkspaceExample::ProjectBoard;
+                let (entry, bytes) = example.package().unwrap();
+                let package = entry.verify_package(&bytes).unwrap().workspace.unwrap();
+                let mut shell = None;
+                let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                    let view = cx.new(|cx| Shell::new(0, window, cx));
+                    view.update(cx, |shell, cx| {
+                        shell.select_tab(sovra_core::NavTab::Plugins, cx);
+                        let page = cx.new(|cx| {
+                            crate::plugin_workspace::WorkspaceView::new(
+                                7,
+                                std::sync::Arc::new(package),
+                                view_client,
+                                cx,
+                            )
+                        });
+                        shell.plugins.workspace = Some((entry.id.clone(), page));
+                        shell.plugins.workspace_exit = Some(WorkspaceExit::Back);
+                    });
+                    shell = Some(view.clone());
+                    Root::new(view, window, cx)
+                });
+                let shell = shell.unwrap();
+                let page = cx.read(|cx| {
+                    let (_, page) = shell.read(cx).plugins.workspace.as_ref().unwrap();
+                    page.entity_id()
+                });
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.render_frame(cx);
+                    for id in ["plugin-workspace-keep", "plugin-workspace-confirm-exit"] {
+                        let bounds = window.find(id).bounds();
+                        assert!(
+                            bounds.left() >= px(0.)
+                                && bounds.right() <= px(width)
+                                && bounds.top() >= px(0.)
+                                && bounds.bottom() <= px(height),
+                            "{id} is outside the window at {scale}% {mode:?}: {bounds:?}"
+                        );
+                    }
+                    assert!(window.try_find("plugin-workspace-view").is_none());
+                    window.click("plugin-workspace-keep", cx);
+                    window.render_frame(cx);
+                    assert!(window.try_find("plugin-workspace-view").is_some());
+                    let (_, kept) = shell.read(cx).plugins.workspace.as_ref().unwrap();
+                    assert_eq!(kept.entity_id(), page, "the draft's page is not rebuilt");
+                    window.remove_window();
+                })
+                .unwrap();
+            }
+        }
+    }
 }

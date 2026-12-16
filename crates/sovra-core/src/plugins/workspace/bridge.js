@@ -64,6 +64,7 @@
   Object.defineProperty(window, "__sovraTheme", { value: theme => {
     if (!document.documentElement) return;
     for (const [name, value] of Object.entries(theme.colors)) document.documentElement.style.setProperty(name, value);
+    document.documentElement.style.accentColor = theme.colors["--sovra-primary"] || "auto";
     document.documentElement.style.fontSize = theme.font_size + "px";
     // WebKitGTK reports whole scales only; canvases need the display's real one.
     if (theme.pixel_ratio > 0) Object.defineProperty(window, "devicePixelRatio", { value: theme.pixel_ratio, configurable: true });
