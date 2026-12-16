@@ -749,7 +749,7 @@ pub(crate) fn prepare(root: &Path, args: &[String]) -> anyhow::Result<()> {
          git commit -m \"🔖 release: SovraHarness {next}\"\n  \
          git push origin HEAD:main\n\
          That push updates the source version for {next}; users build from source. \
-         GitHub Actions and binary publishing are paused."
+         Binary publishing is paused."
     );
     Ok(())
 }
@@ -1457,6 +1457,9 @@ Intro text.
             "full-ci",
             "gh workflow run",
             "gh run list --workflow ci.yml",
+            // Testing is local, and that is all there is to say about it.
+            "fallback test path",
+            "github actions is paused",
         ];
         for relative in files {
             let text = read(&root, relative).unwrap();
@@ -1469,10 +1472,6 @@ Intro text.
             assert!(
                 flat.contains("sovra --development-mcp"),
                 "{relative} must name `sovra --development-mcp`"
-            );
-            assert!(
-                flat.contains("github is not a fallback test path"),
-                "{relative} must say GitHub is not a fallback test path"
             );
             for phrase in forbidden {
                 assert!(

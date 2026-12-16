@@ -132,7 +132,8 @@ work to make room. Do not start that cleanup during an unrelated task.
 | Prepare a source version | `cargo xtask release` (version, lockfile, README, changelog; then commit and push) |
 | Built-in search model   | `cargo xtask fetch-embedder` (pinned + SHA-256 checked; `dev`, `run`, `ci` and `dist` do it first, once per checkout) |
 
-**Definition of done:** testing is local, in two steps, and both must pass.
+**Definition of done:** all tests run locally through the harness built-in MCP server.
+There are two steps, and both must pass.
 
 1. `cargo xtask ci` on the exact tree that has the changes.
 2. The agent opens a version of Sovra built from that tree with `cargo xtask dev` and

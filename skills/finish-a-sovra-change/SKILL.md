@@ -8,7 +8,7 @@ metadata:
 
 # Finish a change to Sovra
 
-A change is done only when all tests run locally through the harness built-in MCP server. Launch Development mode with `cargo xtask dev`, then attach `sovra --development-mcp` as described in `docs/development-mcp.md`. GitHub is not a fallback test path. Never call it finished without running those tests,
+A change is done only when all tests run locally through the harness built-in MCP server. Launch Development mode with `cargo xtask dev`, then attach `sovra --development-mcp` as described in `docs/development-mcp.md`. Never call it finished without running those tests,
 and if they fail, show the failure.
 
 1. **Tidy.** Run `cargo xtask fix` for formatting and clippy suggestions. Fix

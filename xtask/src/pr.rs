@@ -1,8 +1,7 @@
 //! `cargo xtask pr`: push a finished branch and open its pull request.
 //!
 //! The pull request stays open. All tests run locally through the harness
-//! built-in MCP server (`sovra --development-mcp`). GitHub is not a fallback
-//! test path. This command does not merge the pull request.
+//! built-in MCP server (`sovra --development-mcp`). This command does not merge the pull request.
 
 use std::path::Path;
 use std::process::Command;
@@ -58,8 +57,7 @@ fn body(subjects: &str) -> String {
         .collect();
     format!(
         "## What\n\n{}\n\n## Validation\n\nAll tests run locally through the harness built-in \
-         MCP server (Development mode, `sovra --development-mcp`). GitHub is not a fallback \
-         test path. Opened with `cargo xtask pr` and left open.\n\n## Version\n\n\
+         MCP server (Development mode, `sovra --development-mcp`). Opened with `cargo xtask pr` and left open.\n\n## Version\n\n\
          - MAJOR (2): Incompatible or breaking changes.\n\
          - MINOR (4): New, backward-compatible features.\n\
          - PATCH (1): Backward-compatible bug fixes.\n\n\
@@ -131,7 +129,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> anyhow::Result<()> {
     };
     println!(
         "Left {url} open. All tests run locally through the harness built-in MCP server \
-         (`sovra --development-mcp`). GitHub is not a fallback test path."
+         (`sovra --development-mcp`)."
     );
     Ok(())
 }
@@ -207,7 +205,7 @@ mod tests {
         );
         assert!(text.contains("All tests run locally through the harness built-in MCP server"));
         assert!(text.contains("sovra --development-mcp"));
-        assert!(text.contains("GitHub is not a fallback test path"));
+        assert!(!text.contains("GitHub"));
         assert!(text.contains("MAJOR (2): Incompatible or breaking changes."));
         assert!(text.contains("Every new merge should at least be a patch."));
         assert!(text.contains("left open"));
