@@ -147,6 +147,16 @@ fn workspace_samples_require_review_and_open_at_supported_sizes(cx: &mut TestApp
                     assert!(bounds.left() >= px(0.) && bounds.right() <= px(width));
                     assert!(bounds.top() >= px(0.) && bounds.bottom() <= px(height));
                 }
+                // The page gets exactly the space below its toolbar, never the
+                // controls above it and never past the window.
+                let page = window.find("plugin-workspace-page").bounds();
+                let toolbar = window.find("plugin-workspace-back").bounds();
+                assert!(
+                    page.top() >= toolbar.bottom() && page.bottom() <= px(height),
+                    "the page leaves its pane at {scale}% {mode:?}: {page:?} {toolbar:?}"
+                );
+                assert!(page.left() >= px(0.) && page.right() <= px(width));
+                assert!(page.size.width > px(0.) && page.size.height > px(0.));
                 for trigger in ["plugin-workspace-back", "plugin-workspace-reopen"] {
                     window.click(trigger, cx);
                     window.render_frame(cx);
