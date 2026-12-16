@@ -679,7 +679,8 @@ impl Shell {
                             }
                         }
                         if let sovra_core::Event::Chrome(status) = &event {
-                            shell.skill_menu.notice = Some(status.guide.clone());
+                            shell.plugins.note_chrome(status);
+                            shell.skill_menu.notice = None;
                             shell.refresh(cx);
                         }
                         if let sovra_core::Event::Plugins(event) = &event {

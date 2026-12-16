@@ -76,6 +76,7 @@ impl Skill {
             "raspberry-pi" => "Set up and use your Raspberry Pi",
             "start-supabase" => "Start a database and sign-in on this computer",
             "browse-the-web" => "Look through a website",
+            "install-chrome-plugin" => "Install the Chrome plugin",
             "web-search" => "Search the live web",
             "save-artifact" => "Save work to your library",
             "deploy-website" => "Run your website on this computer",
@@ -449,6 +450,10 @@ impl Skill {
             "browse-the-web" => sample_pair(
                 "browse-the-web",
                 "Open the library website, search for botany, and tell me what the first result says.",
+            ),
+            "install-chrome-plugin" => sample_pair(
+                "install-chrome-plugin",
+                "Add Chrome and finish setup on this computer",
             ),
             "storage" => sample_pair(
                 "storage",
@@ -886,9 +891,16 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "browse-the-web",
             "Look through a website",
-            "Opens Google Chrome so Sovra can go to a site, type in a search box, follow links and read the pages while you watch. It will not type a password or a card number. Press Stop in Chrome to end it. Press Set up Chrome if Chrome or the helper is missing.",
+            "Opens Google Chrome so Sovra can go to a site, type in a search box, follow links and read the pages while you watch. It will not type a password or a card number. Press Stop in Chrome to end it. If the Chrome plugin is not ready, install it from Plugins or with /install-chrome-plugin.",
             SkillAction::BrowseWeb,
             &["chrome", "look-online"],
+        ),
+        action(
+            "install-chrome-plugin",
+            "Install the Chrome plugin",
+            "Adds Google Chrome if it is missing, loads Sovra's helper, and writes the connection. When it finishes, Chrome is ready. You do not choose a folder or turn anything on.",
+            SkillAction::InstallChromePlugin,
+            &["chrome-plugin", "add-chrome"],
         ),
         // Saving and web search are already offered by their own tool and route; only the
         // file procedures below add guidance the model would otherwise lack.

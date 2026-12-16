@@ -52,42 +52,56 @@ pub(crate) fn render(
     message: &OutboundMessage,
     index: usize,
     trusted: bool,
+    short: bool,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    let mut actions = h_flex().w_full().flex_wrap().gap(t.space.small);
+    // A second action row is taller than the conversation on a short window.
+    // Tail-follow then clips Send, and a 30px scroll step cannot land on a
+    // control that is only a few pixels shorter than the pane.
+    let mut actions = h_flex().w_full().gap(if short {
+        t.space.compact
+    } else {
+        t.space.small
+    });
+    actions = if short {
+        actions.flex_nowrap()
+    } else {
+        actions.flex_wrap()
+    };
     if message.delivery == MessageDelivery::Review {
         for (send, label) in [(true, "Send"), (false, "Cancel")] {
             let id = message.id.clone();
             let session_id = message.session_id.clone();
-            actions = actions.child(
-                design::button(
-                    (
-                        if send {
-                            "message-review-send"
-                        } else {
-                            "message-review-cancel"
-                        },
-                        index,
-                    ),
-                    label,
-                    cx,
-                )
-                .accessibility_label(if send {
-                    "Send this exact message to the shown recipient"
-                } else {
-                    "Cancel this message without sending"
-                })
-                .on_click(move |_, _, cx| {
-                    let _ = cx.global::<RuntimeClient>().0.send(Command::Connections(
-                        ConnectionCommand::ReviewMessage {
-                            id: id.clone(),
-                            session_id: session_id.clone(),
-                            send,
-                        },
-                    ));
-                }),
-            );
+            let mut button = design::button(
+                (
+                    if send {
+                        "message-review-send"
+                    } else {
+                        "message-review-cancel"
+                    },
+                    index,
+                ),
+                label,
+                cx,
+            )
+            .accessibility_label(if send {
+                "Send this exact message to the shown recipient"
+            } else {
+                "Cancel this message without sending"
+            });
+            if short {
+                button = button.flex_1().min_w_0();
+            }
+            actions = actions.child(button.on_click(move |_, _, cx| {
+                let _ = cx.global::<RuntimeClient>().0.send(Command::Connections(
+                    ConnectionCommand::ReviewMessage {
+                        id: id.clone(),
+                        session_id: session_id.clone(),
+                        send,
+                    },
+                ));
+            }));
         }
     }
     let trust = trust_prompt(message, trusted).map(|(question, label)| {
@@ -128,10 +142,14 @@ pub(crate) fn render(
             )
     });
     let (save_id, save_session) = (message.id.clone(), message.session_id.clone());
+    let mut save = design::button(("message-review-save", index), "Save", cx)
+        .ghost()
+        .accessibility_label("Save this message and its receipt");
+    if short {
+        save = save.flex_1().min_w_0();
+    }
     actions = actions.child(
-        design::button(("message-review-save", index), "Save", cx)
-            .ghost()
-            .accessibility_label("Save this message and its receipt")
+        save
             // The receipt is written when Save is pressed, from the message as
             // it is then; drawing the card copies no text.
             .on_click(cx.listener(move |shell, _, _, cx| {
@@ -165,8 +183,12 @@ pub(crate) fn render(
         .w_full()
         .min_w_0()
         .sovra_surface(Surface::Subtle, cx)
-        .p(t.space.medium)
-        .gap(t.space.small)
+        .p(if short { t.space.small } else { t.space.medium })
+        .gap(if short {
+            t.space.compact
+        } else {
+            t.space.small
+        })
         .child(
             div()
                 .sovra_text(TextRole::SectionTitle, cx)

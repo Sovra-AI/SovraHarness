@@ -146,10 +146,10 @@ async function share() {
     session.port = chrome.runtime.connectNative("ai.sovra.chrome");
     session.port.onDisconnect.addListener(() => {
       const error = chrome.runtime.lastError;
-      end(session, error ? "Could not reach Sovra. Press Set up Chrome in Sovra, then start again." : "Stopped.");
+      end(session, error ? "Could not reach Sovra. Open Sovra, then start again." : "Stopped.");
     });
     session.port.onMessage.addListener(request => onRequest(session, request));
-    session.connectTimer = setTimeout(() => end(session, "Connection timed out. Press Set up Chrome in Sovra."), 5000);
+    session.connectTimer = setTimeout(() => end(session, "Connection timed out. Open Sovra, then start again."), 5000);
   } catch (error) {
     end(session, error.message);
   }

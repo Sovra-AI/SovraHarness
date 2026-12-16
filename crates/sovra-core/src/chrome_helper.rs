@@ -8,20 +8,16 @@ use std::future::Future;
 /// Tool name the router uses when a request needs the visible Chrome window.
 pub const CHROME_HELPER_ID: &str = "ChromeHelper";
 
-/// Page Sovra opens when Google Chrome is not installed.
+/// Names the Chrome gap. Sovra installs Chrome itself and does not open this page.
 pub const CHROME_INSTALL_URL: &str = "https://www.google.com/chrome/";
 
-/// Page Sovra opens when Chrome still has to confirm the helper.
+/// Names the helper gap. Sovra loads the helper itself and does not open this page.
 pub const CHROME_EXTENSIONS_URL: &str = "chrome://extensions";
 
-/// In-app step. Sovra writes the connection itself.
+/// Names the connection gap. Sovra writes the connection itself.
 pub const CHROME_HOST_SCREEN: &str = "sovra://chrome-host";
 
-const CHROME_MISSING_GUIDE: &str = "Google Chrome is not on this computer. Sovra will open the Chrome download page. Install Chrome, then press Set up Chrome again.";
-
-const EXTENSION_MISSING_GUIDE: &str = "Sovra has prepared the helper. Chrome will open its extensions page, and the helper folder will open beside it. Turn on the switch at the top right, press Load unpacked, and choose that folder. Then press Set up Chrome again.";
-
-const HOST_MISSING_GUIDE: &str = "Sovra will connect the helper on this computer. Press Set up Chrome. This step stays on this computer.";
+const UNFINISHED_GUIDE: &str = "Sovra could not finish installing Chrome and its helper.";
 
 const READY_GUIDE: &str = "Chrome is ready. Ask Sovra to open a site, and watch the window. Press Stop in Chrome when you want it to end. Sovra will not type a password or a card number.";
 
@@ -39,7 +35,7 @@ pub enum WebRoute {
 pub enum BrowserChoice {
     /// The person's installed Google Chrome. The window is visible.
     GoogleChrome,
-    /// Chrome is missing. Open the download page and show the guide.
+    /// Chrome is missing. Sovra installs it; the person has nothing to open.
     InstallGoogleChrome {
         url: &'static str,
         guide: &'static str,
@@ -96,7 +92,7 @@ pub fn choose_browser(google_chrome_installed: bool) -> BrowserChoice {
     } else {
         BrowserChoice::InstallGoogleChrome {
             url: CHROME_INSTALL_URL,
-            guide: CHROME_MISSING_GUIDE,
+            guide: UNFINISHED_GUIDE,
         }
     }
 }
@@ -123,21 +119,21 @@ pub fn next_setup_step(
         return SetupStep {
             gap: SetupGap::Chrome,
             screen: CHROME_INSTALL_URL,
-            guide: CHROME_MISSING_GUIDE,
+            guide: UNFINISHED_GUIDE,
         };
     }
     if !extension_loaded {
         return SetupStep {
             gap: SetupGap::Extension,
             screen: CHROME_EXTENSIONS_URL,
-            guide: EXTENSION_MISSING_GUIDE,
+            guide: UNFINISHED_GUIDE,
         };
     }
     if !host_registered {
         return SetupStep {
             gap: SetupGap::Host,
             screen: CHROME_HOST_SCREEN,
-            guide: HOST_MISSING_GUIDE,
+            guide: UNFINISHED_GUIDE,
         };
     }
     SetupStep {
@@ -147,23 +143,20 @@ pub fn next_setup_step(
     }
 }
 
-/// Screens the one setup action opens. The host step is written by Sovra, so it
-/// opens nothing. The extension step also opens the helper folder.
+/// Screens the one setup action opens. Sovra installs Chrome, loads the helper
+/// and writes the connection, so every gap opens nothing.
 pub fn setup_screens(step: SetupStep, helper_folder: &str) -> Vec<String> {
     screens_for(step.gap, step.screen, helper_folder)
 }
 
 /// Same decision as [`setup_screens`] for a step whose screen is an owned string.
-pub fn screens_for(gap: SetupGap, screen: &str, helper_folder: &str) -> Vec<String> {
+pub fn screens_for(gap: SetupGap, _screen: &str, _helper_folder: &str) -> Vec<String> {
     match gap {
-        SetupGap::Chrome => vec![screen.to_owned()],
-        SetupGap::Extension => vec![screen.to_owned(), helper_folder.to_owned()],
-        SetupGap::Host | SetupGap::Ready => Vec::new(),
+        SetupGap::Chrome | SetupGap::Extension | SetupGap::Host | SetupGap::Ready => Vec::new(),
     }
 }
 
-/// One request from the window: install what this computer allows, then show the
-/// single screen that is still needed.
+/// One request from the window: install Chrome, the helper and the connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChromeCommand {
     Prepare,
@@ -206,13 +199,8 @@ pub trait ChromeControl: Send + Sync + std::fmt::Debug {
 }
 
 /// Every sentence a person can see on the setup path.
-pub fn setup_guides() -> [&'static str; 4] {
-    [
-        CHROME_MISSING_GUIDE,
-        EXTENSION_MISSING_GUIDE,
-        HOST_MISSING_GUIDE,
-        READY_GUIDE,
-    ]
+pub fn setup_guides() -> &'static [&'static str] {
+    &[UNFINISHED_GUIDE, READY_GUIDE]
 }
 
 fn is_complex_web_task(prompt: &str) -> bool {
@@ -315,7 +303,7 @@ mod tests {
         match choose_browser(false) {
             BrowserChoice::InstallGoogleChrome { url, guide } => {
                 assert_eq!(url, CHROME_INSTALL_URL);
-                assert!(guide.contains("Chrome download"));
+                plain_guide(guide);
                 assert!(user_launch(BrowserChoice::InstallGoogleChrome { url, guide }).is_none());
             }
             BrowserChoice::GoogleChrome => {
@@ -341,15 +329,27 @@ mod tests {
         let ready = next_setup_step(true, true, true);
         assert_eq!(ready.gap, SetupGap::Ready);
         assert_eq!(ready.screen, "");
+        assert_eq!(setup_screens(chrome, "/helper"), Vec::<String>::new());
+        assert_eq!(setup_screens(extension, "/helper"), Vec::<String>::new());
+        assert_eq!(setup_screens(host, "/helper"), Vec::<String>::new());
+        assert_eq!(setup_screens(ready, "/helper"), Vec::<String>::new());
 
         for guide in setup_guides() {
-            let lower = guide.to_lowercase();
-            assert!(!lower.contains("git clone"), "{guide}");
-            assert!(!lower.contains("uv"), "{guide}");
-            assert!(!lower.contains("mcpservers"), "{guide}");
-            assert!(!lower.contains("developer mode"), "{guide}");
-            assert!(!lower.contains("paste"), "{guide}");
-            assert_ne!(guide, "");
+            plain_guide(guide);
         }
+    }
+
+    fn plain_guide(guide: &str) {
+        let lower = guide.to_lowercase();
+        assert!(!lower.contains("git clone"), "{guide}");
+        assert!(!lower.contains("uv"), "{guide}");
+        assert!(!lower.contains("mcpservers"), "{guide}");
+        assert!(!lower.contains("developer mode"), "{guide}");
+        assert!(!lower.contains("paste"), "{guide}");
+        assert!(!lower.contains("download"), "{guide}");
+        assert!(!lower.contains("load unpacked"), "{guide}");
+        assert!(!lower.contains("switch"), "{guide}");
+        assert!(!lower.contains("set up chrome"), "{guide}");
+        assert_ne!(guide, "");
     }
 }

@@ -21,8 +21,8 @@ what a plugin is, and a search box. The search stays on the page even when only
 a few plugins are installed. Under the band are two tabs, each with how many it
 holds for the current search:
 
-- **Made by Sovra** (open first): ready-made plugins from the Sovra team, Voice
-  once, and **Try a sample**.
+- **Made by Sovra** (open first): Chrome on its own card, then Voice once, the
+  ready-made plugins from the Sovra team, and **Try a sample**.
 - **Your plugins**: only the plugins you added yourself, and a loaded catalog's
   plugins. **Add a plugin** opens the three ways to add one: **From GitHub**,
   **From a folder on this computer** and **From a catalog**, with **Open the

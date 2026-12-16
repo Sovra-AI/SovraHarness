@@ -69,6 +69,8 @@ pub enum SkillAction {
     LocalSupabase,
     /// Sets up Google Chrome and, when words follow, starts that web task.
     BrowseWeb,
+    /// Installs the Sovra Chrome plugin and finishes setup on this computer.
+    InstallChromePlugin,
     Settings,
     AdvancedSignIn,
     RemoteControl,

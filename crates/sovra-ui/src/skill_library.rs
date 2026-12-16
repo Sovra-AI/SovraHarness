@@ -1214,6 +1214,7 @@ fn card(
         .split_once(char::is_whitespace)
         .map_or("", |(_, args)| args)
         .to_owned();
+    let browse_example = example_arguments.clone();
     let coding_draft = (skill.name == sovra_core::CODING_SKILL).then(|| skill.composer_draft());
     let show_example = coding_draft.is_none()
         && (!example_arguments.trim().is_empty()
@@ -1222,6 +1223,7 @@ fn card(
                 SkillKind::Action(
                     sovra_core::skills::SkillAction::Plugins
                         | sovra_core::skills::SkillAction::LocalSupabase
+                        | sovra_core::skills::SkillAction::InstallChromePlugin
                 )
             ));
     let mut visible = format!(
@@ -1239,7 +1241,9 @@ fn card(
     } else if skill.name == "raspberry-pi" {
         "Open now"
     } else if skill.name == "browse-the-web" {
-        "Set up Chrome"
+        "Try in chat"
+    } else if skill.name == "install-chrome-plugin" {
+        "Install Chrome"
     } else {
         "Try in chat"
     };
@@ -1355,6 +1359,15 @@ fn card(
                     if run_name == "browse-the-web" {
                         shell.run_skill_action(
                             sovra_core::skills::SkillAction::BrowseWeb,
+                            &browse_example,
+                            window,
+                            cx,
+                        );
+                        return;
+                    }
+                    if run_name == "install-chrome-plugin" {
+                        shell.run_skill_action(
+                            sovra_core::skills::SkillAction::InstallChromePlugin,
                             "",
                             window,
                             cx,
@@ -1396,6 +1409,13 @@ fn card(
                         shell.run_skill_action(
                             sovra_core::skills::SkillAction::BrowseWeb,
                             &example_arguments,
+                            window,
+                            cx,
+                        );
+                    } else if example_name == "install-chrome-plugin" {
+                        shell.run_skill_action(
+                            sovra_core::skills::SkillAction::InstallChromePlugin,
+                            "",
                             window,
                             cx,
                         );

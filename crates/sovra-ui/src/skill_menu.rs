@@ -250,6 +250,7 @@ impl Shell {
                 | SkillAction::CodeFork
                 | SkillAction::CodeSave
                 | SkillAction::BrowseWeb
+                | SkillAction::InstallChromePlugin
                 | SkillAction::Plugins
         ) {
             self.fill_composer_draft(arguments, window, cx);
@@ -428,15 +429,28 @@ impl Shell {
                     ));
                 let request = arguments.trim();
                 if request.is_empty() {
-                    self.skill_menu.notice = Some(
-                        "Setting up Chrome. Sovra will open the one page that still needs you."
-                            .to_owned(),
-                    );
+                    self.clear_composer(window, cx);
+                    self.select_tab(NavTab::Plugins, cx);
+                    self.plugins.begin_chrome_install();
                     cx.notify();
                 } else {
                     self.select_tab(NavTab::Chat, cx);
                     self.send_prompt_text(request, window, cx);
                 }
+            }
+            SkillAction::InstallChromePlugin => {
+                // Extra words never become a chat turn. Setup is this action.
+                let _ = arguments;
+                self.clear_composer(window, cx);
+                self.select_tab(NavTab::Plugins, cx);
+                let _ = cx
+                    .global::<crate::RuntimeClient>()
+                    .0
+                    .send(sovra_core::Command::Chrome(
+                        sovra_core::chrome_helper::ChromeCommand::Prepare,
+                    ));
+                self.plugins.begin_chrome_install();
+                cx.notify();
             }
             SkillAction::RemoteControl => {
                 if !crate::remote_control_view::is_remote_input(cx) {

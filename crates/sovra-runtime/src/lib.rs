@@ -10,6 +10,7 @@ mod artifacts;
 mod auth;
 mod chat_history;
 mod chrome;
+pub use chrome::install_chrome_plugin;
 mod code;
 mod server;
 pub use code::{CodeConfig, run_code_headless};

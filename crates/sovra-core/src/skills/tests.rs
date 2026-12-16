@@ -534,4 +534,37 @@ fn browse_the_web_shortcut_and_example_are_the_same_action() {
     assert!(!lower.contains("git clone"));
     assert!(!lower.contains("developer mode"));
     assert!(!lower.contains("mcpservers"));
+    assert!(!lower.contains("set up chrome"));
+}
+
+#[test]
+fn install_chrome_plugin_shortcut_is_the_same_action_as_the_example() {
+    let catalog = SkillCatalog::new(builtin_skills()).unwrap();
+    let skill = catalog.find("install-chrome-plugin").unwrap();
+    let copy = skill.friendly_card_copy();
+    assert_eq!(copy.friendly_title, "Install the Chrome plugin");
+    assert!(copy.sample_draft.starts_with("/install-chrome-plugin"));
+    for shortcut in [
+        "/install-chrome-plugin",
+        "/chrome-plugin",
+        "/add-chrome",
+        copy.sample_draft.as_str(),
+    ] {
+        let invocation = catalog.resolve(shortcut).unwrap().unwrap();
+        assert_eq!(
+            invocation.skill.kind,
+            SkillKind::Action(SkillAction::InstallChromePlugin),
+            "{shortcut}"
+        );
+    }
+    let visible = format!(
+        "{} {} {}",
+        copy.summary, copy.example_display, copy.sample_draft
+    );
+    let lower = visible.to_lowercase();
+    assert!(!lower.contains("download"));
+    assert!(!lower.contains("load unpacked"));
+    assert!(!lower.contains("switch"));
+    assert!(!lower.contains("set up chrome"));
+    assert!(!lower.contains("git clone"));
 }
