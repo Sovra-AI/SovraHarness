@@ -13,6 +13,15 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.23.0] — 2026-12-16
+
+- **Models keeps the next step in view in a small window.** In a narrow window the
+  header's **Take a tour**, **API keys** and **Browse all models** buttons are a
+  size smaller, so they no longer push **Use this model** or **Go to chat** below
+  the visible page.
+
+- **Take pictures and dictate in phone chat.** The phone’s plus menu offers the camera, photo library and desktop chat options. The microphone adds words you can edit before sending. Photos that need a picture model open the picker, where selecting a compatible model by name returns to the chat. Pictures use the current chat model when it supports image input. The model picker shows which source is selected. Sent photos and documents stay on their message and open on the paired phone.
+
 ## [0.22.0] — 2026-12-16
 
 - **One click installs the Chrome plugin.** On Plugins, or with
@@ -4946,7 +4955,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.20.1...v0.21.0
 [0.20.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.20.0...v0.20.1
