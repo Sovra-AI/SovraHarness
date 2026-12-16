@@ -13,6 +13,13 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.22.0] — 2026-12-16
+
+- **One click installs the Chrome plugin.** On Plugins, or with
+  `/install-chrome-plugin`, Sovra installs Google Chrome if it is missing,
+  loads helper 0.2.0, and writes the connection. The Chrome window stays open
+  with that helper. There is nothing else to choose or turn on.
+
 ## [0.21.0] — 2026-12-16
 
 - **Sovra can find patterns in what you have already done.** Open Knowledge
@@ -4939,7 +4946,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.20.1...v0.21.0
 [0.20.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.19.0...v0.20.0
