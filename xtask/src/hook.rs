@@ -1,7 +1,8 @@
 //! Post-edit hook shared by Claude Code (`PostToolUse`) and Cursor (`afterFileEdit`).
 //!
 //! Reads the hook's JSON payload on stdin, then for the edited file:
-//! - `*.rs`: rustfmt it, then clippy its crate with warnings denied;
+//! - `*.rs`: rustfmt it, then clippy its crate with warnings denied (and, under
+//!   `tests/`, check the file is declared in its crate's one test binary);
 //! - `Cargo.toml`: re-check the crate layering rules.
 //!
 //! Exit code 2 + stderr is the Claude Code convention for "feed this back to the agent".
@@ -29,7 +30,15 @@ pub(crate) fn run(root: &Path) -> ExitCode {
 
     let result = match file.extension().and_then(|e| e.to_str()) {
         Some("rs") => check_rust_file(root, &file)
-            .and_then(|()| crate::styles::check(root).map_err(|e| format!("{e:#}"))),
+            .and_then(|()| crate::styles::check(root).map_err(|e| format!("{e:#}")))
+            .and_then(|()| {
+                // A new test file compiles only once tests/integration.rs declares it.
+                if file.components().any(|c| c.as_os_str() == "tests") {
+                    crate::test_layout::check(root).map_err(|e| format!("{e:#}"))
+                } else {
+                    Ok(())
+                }
+            }),
         Some("svg") => crate::styles::check(root).map_err(|e| format!("{e:#}")),
         _ if file.file_name().is_some_and(|n| n == "Cargo.toml") => {
             crate::deps::check(root).map_err(|e| format!("{e:#}"))

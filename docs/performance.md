@@ -75,7 +75,7 @@ measured 34.83–45.22 µs across those runs and the 64-row sensor table measure
 
 ```sh
 SOVRA_FILE_BENCH_OUTPUT=/tmp/sovra-file-run.json cargo test -p sovra-files --lib file_capture_and_search_measurements -- --ignored
-cargo test -p sovra-app --test memory_lifecycle connected_source_query_latency -- --ignored --nocapture
+cargo test -p sovra-app --test integration memory_lifecycle::performance::connected_source_query_latency -- --ignored --nocapture
 cargo bench -p sovra-core --bench search -- knowledge
 ```
 

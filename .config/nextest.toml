@@ -5,7 +5,7 @@
 mesh-network = { max-threads = 1 }
 
 [[profile.default.overrides]]
-filter = 'package(sovra-mesh) | (package(sovra-app) & (binary(two_computers) | binary(training_grid)))'
+filter = 'package(sovra-mesh) | (package(sovra-app) & binary(integration) & test(/^(two_computers|training_grid)::/))'
 test-group = 'mesh-network'
 
 # Same-room codes find computers by multicast on the local network. They stay in

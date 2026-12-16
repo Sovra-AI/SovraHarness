@@ -371,6 +371,10 @@ architecture. Changing it requires a stated reason in the same change.
 - UI: headless GPUI tests with `#[gpui_kit::test]` and `Client::loopback()` to script events
   (see `crates/sovra-ui/tests/shell.rs`).
 - Bug fix ⇒ regression test first.
+- `sovra-core`, `sovra-runtime`, `sovra-ui` and `sovra-app` build **one** integration-test
+  binary each (`autotests = false`). A new `tests/<name>.rs` needs a `mod <name>;` line in
+  that crate's `tests/integration.rs`; `cargo xtask check-tests` fails until it has one.
+  Run one file's tests with `cargo nextest run -p <crate> --test integration <name>::`.
 
 ## Never
 

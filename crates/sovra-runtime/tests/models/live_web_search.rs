@@ -6,7 +6,7 @@
 //! query, so the test proves a search really ran in each turn rather than the
 //! model answering from memory.
 //!
-//! `cargo test -p sovra-runtime --test models live_ -- --ignored --nocapture`
+//! `cargo test -p sovra-runtime --test integration models::live_web_search -- --ignored --nocapture`
 //! (model: `SOVRA_LIVE_MODEL`, default `qwen2.5-coder:7b`).
 
 use super::*;

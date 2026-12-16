@@ -6,7 +6,7 @@
 //! depend on. The observations are also kept in `tests/fixtures/phone/`, which the
 //! phone apps copy and test their readers against; a fixture that no longer says what
 //! the page says fails here. Rewrite them with
-//! `SOVRA_WRITE_PHONE_FIXTURES=1 cargo test -p sovra-ui --test styling code_phone`.
+//! `SOVRA_WRITE_PHONE_FIXTURES=1 cargo test -p sovra-ui --test integration styling::code_phone`.
 
 use super::code_workspace::deliver;
 use super::knowledge_profile::settle;

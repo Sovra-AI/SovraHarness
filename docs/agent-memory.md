@@ -18,7 +18,7 @@ natural-language recall, the search helper, or answer accuracy.
 
 ```sh
 SOVRA_RUNTIME_BENCH_OUTPUT=/tmp/sovra-runtime-benchmark \
-cargo nextest run -p sovra-app --test memory_lifecycle --run-ignored only \
+cargo nextest run -p sovra-app --test integration --run-ignored only \
   -E 'test(synthetic_runtime_retrieval_measurements)'
 ```
 
@@ -48,7 +48,7 @@ First configure and select a model through a debug development launch
 SOVRA_MEMORY_EVAL_DEV_DATA=/path/to/development/app-data \
 SOVRA_MEMORY_EVAL_OUTPUT=/tmp/sovra-memory-evaluation \
 SOVRA_MEMORY_EVAL_SUITE=general \
-cargo nextest run -p sovra-app --test memory_lifecycle --run-ignored only \
+cargo nextest run -p sovra-app --test integration --run-ignored only \
   -E 'test(synthetic_selected_model_evaluation)'
 ```
 

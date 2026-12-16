@@ -225,15 +225,32 @@ GitHub is not a fallback test path.
 | `cargo xtask check-docs` | Documentation link and diagram checks |
 | `cargo xtask check-deps` | Allowed crate dependencies and ownership |
 | `cargo xtask check-styles` | Native styling boundaries |
+| `cargo xtask check-tests` | Every `tests/*.rs` file is a module of its crate's one test binary |
 | `cargo xtask fix` | Apply formatting and Clippy fixes; review the diff afterward |
 | `cargo xtask fetch-embedder` | Download and verify the built-in search helper's model; needed for `sovra-embed`'s reference tests |
 | `cargo nextest run -p <crate>` | Test one crate |
+| `cargo nextest run -p <crate> --test integration <file>::` | Run one integration-test file of `sovra-core`, `sovra-runtime`, `sovra-ui` or `sovra-app` |
 | `cargo bench -p sovra-core --bench search` | Time the search hot paths; see [Performance](performance.md) |
 
 For behavior changes, inspect and exercise the native app using the harness
 built-in MCP server, as required by [AGENTS.md](../AGENTS.md). GitHub is not a
 fallback test path. Installing a package on macOS, Windows, or Linux is a
 separate check from those tests.
+
+### One test binary per crate
+
+`sovra-core`, `sovra-runtime`, `sovra-ui` and `sovra-app` set `autotests = false`
+and build a single integration-test binary from `tests/integration.rs`; every
+other `tests/*.rs` file is a module of it. Cargo used to link a separate
+executable for each of those 46 files, each carrying the whole dependency graph
+(80–220 MB apiece). Linking them dominated `cargo xtask ci` time and disk. A
+new test file needs a `mod <name>;` line in `tests/integration.rs`;
+`cargo xtask check-tests`, the edit hook and CI fail until it has one. Test
+names now start with the file's module (`styling::…`, `two_computers::…`), so
+`--exact` filters need that prefix.
+
+The test step of `cargo xtask ci` and CI passes `--tests`, so the example
+programs are type-checked by Clippy but no longer linked.
 
 ## Monitoring the build cache
 
