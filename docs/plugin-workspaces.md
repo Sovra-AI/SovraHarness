@@ -19,8 +19,12 @@ Node, package manager or local web server. Publishers bundle their page in advan
 
 Sovra owns the surrounding controls, permission review, saved data and recovery.
 **Back to Plugins** returns to the library. **Reopen** creates a fresh view of the
-currently approved package. Save unfinished changes inside the page first.
-**Save a copy** puts the workspace's last saved data in saved work as JSON. It
+currently approved package. Both happen at once when the page has saved everything;
+otherwise Sovra asks first, so a draft is never lost by accident.
+The page fills the pane below these controls and never covers them. While a Sovra
+dialog, the notification list or the menu drawer is open, the page steps aside and
+comes back unchanged afterwards.
+**Save a copy** appears once the page has saved something. It puts the workspace's last saved data in saved work as JSON. It
 waits for the ordinary artifact-save result and does not execute that copy.
 
 ## Install once, open from Skills
@@ -118,6 +122,14 @@ call. Any network access uses the existing checked HTTPS
 host broker, with cancellation tied to the workspace. This bridge does not add
 authenticated stock feeds, broker orders or other account connectors.
 
+### Say when something is unsaved
+
+Sovra asks before leaving when the person has typed, clicked or pressed a key
+since the last successful `saveState`. A page that saves by itself can be exact
+instead: `sovra.setUnsaved?.(false)` after everything is saved, and
+`sovra.setUnsaved?.(true)` while a draft is not. The last value wins. If the page
+does not answer within 0.4 seconds, Sovra asks.
+
 ### Optional enterprise stats (Alpha)
 
 `await sovra.prepareStats({ tasks_completed: 12 })` queues a native preview in
@@ -147,6 +159,10 @@ The host supplies the current native colors as `--sovra-background`,
 `--sovra-chart-two`, `--sovra-positive` and `--sovra-negative`. It also sets root text size, color scheme and
 `data-reduce-motion`, and dispatches `sovra-theme` on changes. Theme values come
 from the native design system, not an independent browser theme.
+
+One CSS pixel is one Sovra pixel on every display, including monitors with a
+fractional scale such as 142%. `devicePixelRatio` is the display's real scale, so a
+canvas sized with it is sharp.
 
 Use semantic HTML controls with visible labels, keyboard focus, status messages
 and alternatives to graphics. Adapt to the containing pane and use rem-based
