@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 
 use async_channel::{Receiver, Sender};
+use sovra_core::code::{CodeEvent, board::AgentBoard};
 use sovra_core::notifications::{
     Derived, Deriver, Inbox, NotificationCommand, NotificationEvent, Posted, alerts,
 };
@@ -21,6 +22,7 @@ const MAX_FILE_BYTES: u64 = 512 * 1024;
 pub(crate) struct NotificationsRuntime {
     commands: Sender<NotificationCommand>,
     inbox: watch::Receiver<Inbox>,
+    agents: watch::Receiver<AgentBoard>,
 }
 
 impl NotificationsRuntime {
@@ -34,19 +36,28 @@ impl NotificationsRuntime {
         let (tap, tapped) = async_channel::unbounded::<Event>();
         let (commands, inbox_commands) = async_channel::bounded(64);
         let (published, inbox) = watch::channel(Inbox::default());
+        let (board, agents) = watch::channel(AgentBoard::default());
         drop(
             handle.spawn(
                 Worker {
                     directory,
                     downstream,
                     published,
+                    agents: board,
                     inbox: Inbox::default(),
                     deriver: Deriver::default(),
                 }
                 .run(tapped, inbox_commands),
             ),
         );
-        (Self { commands, inbox }, tap)
+        (
+            Self {
+                commands,
+                inbox,
+                agents,
+            },
+            tap,
+        )
     }
 
     pub(crate) fn send(&self, command: NotificationCommand) {
@@ -59,12 +70,18 @@ impl NotificationsRuntime {
     pub(crate) fn reader(&self) -> watch::Receiver<Inbox> {
         self.inbox.clone()
     }
+
+    /// Every coding agent at a glance, for paired phones.
+    pub(crate) fn agents(&self) -> watch::Receiver<AgentBoard> {
+        self.agents.clone()
+    }
 }
 
 struct Worker {
     directory: Option<PathBuf>,
     downstream: Sender<Event>,
     published: watch::Sender<Inbox>,
+    agents: watch::Sender<AgentBoard>,
     inbox: Inbox,
     deriver: Deriver,
 }
@@ -72,6 +89,7 @@ struct Worker {
 impl Worker {
     async fn run(mut self, events: Receiver<Event>, commands: Receiver<NotificationCommand>) {
         self.inbox = self.load().await;
+        self.inbox.drop_stale_agents();
         self.inbox.prune(crate::now());
         // The window starts with an empty list: only a saved one is news.
         if !self.inbox.items().is_empty() {
@@ -85,6 +103,10 @@ impl Worker {
                     let Ok(event) = event else { break };
                     let now = crate::now();
                     let derived = self.deriver.observe(&event, now);
+                    // Streamed words change no card a phone lists; everything else may.
+                    if matches!(&event, Event::Code(code) if !matches!(code, CodeEvent::Delta { .. })) {
+                        self.agents.send_replace(self.deriver.agents().clone());
+                    }
                     // Forward first, so the window sees the change before the news of it.
                     if self.downstream.send(event).await.is_err() {
                         break;
@@ -120,6 +142,11 @@ impl Worker {
                     }
                 }
                 Derived::Retract(key) => changed |= self.inbox.retract(&key),
+                Derived::Read(key) => {
+                    changed |= self
+                        .inbox
+                        .apply(&NotificationCommand::MarkRead { key }, now);
+                }
             }
         }
         if changed {

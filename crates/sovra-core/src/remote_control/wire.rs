@@ -56,6 +56,14 @@ pub enum RemoteOperation {
         sequence: u32,
         request: super::WorkspaceOperation,
     },
+    /// Something for one coding agent, by its id in the `agents` read: an answer, a
+    /// message, stop, open or a new one. Never replayed, like a control.
+    Agent {
+        generation: DeviceId,
+        session: DeviceId,
+        sequence: u32,
+        request: super::AgentOperation,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -227,6 +235,8 @@ mod tests {
             include_str!("fixtures/data-request.json"),
             include_str!("fixtures/notifications-request.json"),
             include_str!("fixtures/workspace-request.json"),
+            include_str!("fixtures/agents-request.json"),
+            include_str!("fixtures/agent-answer-request.json"),
         ] {
             let request: RemoteRequest = serde_json::from_str(text).unwrap();
             assert_eq!(request.version, PROTOCOL_VERSION);

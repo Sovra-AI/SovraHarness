@@ -446,6 +446,7 @@ mod tests {
             device: None,
             language: None,
             worktree_root: None,
+            project: None,
         };
         let deliver = |event: CodeEvent, cx: &mut TestAppContext| {
             events

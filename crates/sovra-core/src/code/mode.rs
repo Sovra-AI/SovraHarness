@@ -22,6 +22,18 @@ pub enum PermissionMode {
 }
 
 impl PermissionMode {
+    /// How much an agent may do without asking, least first. Used to notice one agent
+    /// handing work to another that asks less.
+    pub fn freedom(self) -> u8 {
+        match self {
+            Self::Plan => 0,
+            Self::Manual => 1,
+            Self::AcceptEdits => 2,
+            Self::Auto => 3,
+            Self::Bypass => 4,
+        }
+    }
+
     pub const ALL: [Self; 5] = [
         Self::Manual,
         Self::AcceptEdits,

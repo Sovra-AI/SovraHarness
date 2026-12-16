@@ -110,6 +110,7 @@ pub(super) fn context(
     language: Option<&str>,
     device: Option<String>,
     knowledge: bool,
+    neighbours: bool,
     recap: Option<String>,
 ) -> Option<String> {
     let mut parts = Vec::new();
@@ -124,6 +125,9 @@ pub(super) fn context(
             "The `search_knowledge` tool from the sovra server searches what Sovra remembers about this person and their work: preferences, decisions, notes and knowledge they added. Use it before asking something they may already have told Sovra."
                 .to_owned(),
         );
+    }
+    if neighbours {
+        parts.push(sovra_core::code::agent_talk::INSTRUCTION.to_owned());
     }
     parts.extend(recap);
     (!parts.is_empty()).then(|| parts.join("\n\n"))

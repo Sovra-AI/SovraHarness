@@ -142,6 +142,10 @@ pub enum CodeToolRequest {
     Skill { id: String },
     /// Searches what Sovra remembers (facts, notes, gathered knowledge) by text.
     Knowledge { query: String, limit: usize },
+    /// Lists the other agents working on this project (`agent_talk`).
+    ListAgents,
+    /// Sends one of them a message.
+    MessageAgent { agent: String, message: String },
     /// Asks the developer questions and waits for the answers (`OpenCode`'s
     /// `question`).
     Question {
@@ -150,6 +154,15 @@ pub enum CodeToolRequest {
     /// Hands a task to a helper agent and waits for its report (`OpenCode`'s
     /// `subagent`).
     Subagent(super::subagent::SubagentRequest),
+}
+
+/// How talking to another agent in the project is judged.
+pub(super) fn talk_action() -> ToolAction {
+    ToolAction::Tool {
+        action: "agents".to_owned(),
+        resource: "*".to_owned(),
+        read_only: true,
+    }
 }
 
 impl CodeToolRequest {
@@ -204,6 +217,9 @@ impl CodeToolRequest {
                 resource: query.clone(),
                 read_only: true,
             }),
+            // Neither changes a file here; what the receiving agent then does is
+            // judged by that agent's own rules.
+            Self::ListAgents | Self::MessageAgent { .. } => Some(talk_action()),
             Self::WebSearch { queries } => queries.first().map(|query| ToolAction::Tool {
                 action: "websearch".into(),
                 resource: query.clone(),
@@ -333,6 +349,11 @@ impl CodeToolRequest {
             Self::WebSearch { queries } => format!("Search the web: {}", queries.join("; ")),
             Self::Skill { id } => format!("Load the {id} skill"),
             Self::Knowledge { query, .. } => format!("Search memory for {query}"),
+            Self::ListAgents => "See who else is working on this project".to_owned(),
+            Self::MessageAgent { message, .. } => format!(
+                "Tell another agent: {}",
+                message.lines().next().unwrap_or_default()
+            ),
             Self::Question { questions } => match questions.as_slice() {
                 [only] => format!("Ask: {}", only.header),
                 many => format!("Ask {} questions", many.len()),

@@ -16,6 +16,7 @@ use crate::{
 };
 
 use super::WireError;
+pub use super::agents::agents;
 
 /// Most items one reply carries. A phone pages for more.
 pub const MAX_PAGE: usize = 200;
@@ -53,6 +54,11 @@ pub enum DataQuery {
     },
     Schedules {},
     Skills {},
+    /// Every coding agent on this computer, what needs the person first.
+    Agents {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+    },
     /// The bell's list, newest first, with the unread count and update state.
     Notifications {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -65,6 +71,7 @@ impl DataQuery {
         let limit = match self {
             Self::Chats { limit }
             | Self::Messages { limit, .. }
+            | Self::Agents { limit }
             | Self::Notifications { limit } => *limit,
             Self::Schedules {} | Self::Skills {} | Self::Outputs { .. } | Self::Output { .. } => {
                 None

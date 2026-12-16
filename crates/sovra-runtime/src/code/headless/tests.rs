@@ -30,6 +30,7 @@ fn session() -> CodeSessionSummary {
         device: None,
         language: None,
         worktree_root: None,
+        project: None,
     }
 }
 

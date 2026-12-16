@@ -83,6 +83,7 @@ fn session(id: &str) -> CodeSessionSummary {
         device: None,
         language: None,
         worktree_root: None,
+        project: None,
     }
 }
 

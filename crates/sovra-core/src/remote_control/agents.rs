@@ -1,0 +1,279 @@
+//! The coding agents on a paired phone: the list it shows, and the few things it may
+//! do to one of them. Everything here could already be pressed in the window; naming
+//! the agent instead means a phone never has to turn the window's pages to answer one,
+//! and never presses a button that belongs to another agent.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::WireError;
+use crate::code::board::{AgentAsk, AgentBoard, AgentCard, AgentState};
+use crate::code::question::QuestionReply;
+use crate::code::{AgentStart, CodeAnswer, CodeCommand, PermissionMode, engine};
+
+const MAX_ID_BYTES: usize = 256;
+const MAX_TEXT_BYTES: usize = 64 * 1024;
+const MAX_ANSWERS: usize = 16;
+
+/// What a phone may ask of one agent. There is no "always allow" and no way to give an
+/// agent more freedom than it has: those stay with the person at the computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "act", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AgentOperation {
+    /// Show this agent on the computer, so the Code screen is about it.
+    Open {
+        agent: String,
+    },
+    /// Its news has been read on the phone.
+    Seen {
+        agent: String,
+    },
+    /// Answers one step that waits: run it this once, or don't.
+    Answer {
+        agent: String,
+        call: String,
+        allow: bool,
+    },
+    /// Answers its question: one list of answers per question, or none to skip.
+    Reply {
+        agent: String,
+        call: String,
+        answers: Vec<Vec<String>>,
+    },
+    Send {
+        agent: String,
+        text: String,
+    },
+    Stop {
+        agent: String,
+    },
+    /// Starts an agent in a project that is already on the board. It asks before it
+    /// changes anything.
+    Start {
+        project: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        helper: Option<String>,
+        own_copy: bool,
+    },
+}
+
+impl AgentOperation {
+    pub fn validate(&self) -> Result<(), WireError> {
+        let id = |value: &str| {
+            !value.is_empty() && value.len() <= MAX_ID_BYTES && !value.chars().any(char::is_control)
+        };
+        let text = |value: &str| !value.trim().is_empty() && value.len() <= MAX_TEXT_BYTES;
+        let valid = match self {
+            Self::Open { agent } | Self::Seen { agent } | Self::Stop { agent } => id(agent),
+            Self::Answer { agent, call, .. } => id(agent) && id(call),
+            Self::Reply {
+                agent,
+                call,
+                answers,
+            } => {
+                id(agent)
+                    && id(call)
+                    && answers.len() <= MAX_ANSWERS
+                    && answers.iter().flatten().map(String::len).sum::<usize>() <= MAX_TEXT_BYTES
+            }
+            Self::Send { agent, text: words } => id(agent) && text(words),
+            Self::Start {
+                project,
+                text: words,
+                helper,
+                ..
+            } => {
+                !project.is_empty()
+                    && project.len() <= 4096
+                    && text(words)
+                    && helper
+                        .as_deref()
+                        .is_none_or(|helper| engine::engine(helper).is_some())
+            }
+        };
+        if valid { Ok(()) } else { Err(WireError) }
+    }
+
+    /// The command this stands for, checked against what the agents are doing now. The
+    /// error is for the person holding the phone.
+    pub fn command(&self, board: &AgentBoard) -> Result<CodeCommand, &'static str> {
+        const GONE: &str = "That agent is no longer on this computer.";
+        let known = |id: &str| board.get(id).filter(|card| !card.archived).ok_or(GONE);
+        let waiting = |id: &str, call: &str| {
+            known(id)?
+                .asks
+                .iter()
+                .find(|ask| ask.call_id() == call)
+                .ok_or("That was already answered.")
+        };
+        Ok(match self {
+            Self::Open { agent } => {
+                known(agent)?;
+                CodeCommand::Resume {
+                    session_id: agent.clone(),
+                }
+            }
+            Self::Seen { agent } => {
+                known(agent)?;
+                CodeCommand::Seen {
+                    session_id: agent.clone(),
+                }
+            }
+            Self::Answer { agent, call, allow } => {
+                if !matches!(waiting(agent, call)?, AgentAsk::Step { .. }) {
+                    return Err("That is a question. Choose an answer.");
+                }
+                CodeCommand::Answer {
+                    session_id: agent.clone(),
+                    call_id: call.clone(),
+                    answer: if *allow {
+                        CodeAnswer::Allow
+                    } else {
+                        CodeAnswer::Decline
+                    },
+                }
+            }
+            Self::Reply {
+                agent,
+                call,
+                answers,
+            } => {
+                let AgentAsk::Question { questions, .. } = waiting(agent, call)? else {
+                    return Err("That step needs Allow or Decline.");
+                };
+                if !answers.is_empty() && answers.len() != questions.len() {
+                    return Err("Answer every question, or skip them all.");
+                }
+                CodeCommand::AnswerQuestion {
+                    session_id: agent.clone(),
+                    call_id: call.clone(),
+                    reply: if answers.is_empty() {
+                        QuestionReply::Dismissed { note: None }
+                    } else {
+                        QuestionReply::Answered(answers.clone())
+                    },
+                }
+            }
+            Self::Send { agent, text } => {
+                known(agent)?;
+                CodeCommand::Send {
+                    session_id: agent.clone(),
+                    prompt: text.clone(),
+                }
+            }
+            Self::Stop { agent } => {
+                known(agent)?;
+                CodeCommand::Stop {
+                    session_id: agent.clone(),
+                }
+            }
+            Self::Start {
+                project,
+                text,
+                helper,
+                own_copy,
+            } => {
+                if !board.projects().iter().any(|known| known == project) {
+                    return Err("Open that project on the computer first.");
+                }
+                CodeCommand::StartAgent(AgentStart {
+                    folder: project.clone(),
+                    prompt: text.clone(),
+                    engine: helper.clone(),
+                    mode: PermissionMode::Manual,
+                    own_copy: *own_copy,
+                })
+            }
+        })
+    }
+}
+
+/// `{"agents": [...], "needs_you": n, "working": n, "projects": [...], "helpers": [...],
+/// "loading": bool}`, in the board's own order. `loading` means the computer is still
+/// reading its saved agents; ask again shortly.
+pub fn agents(board: &AgentBoard, limit: Option<usize>) -> Value {
+    let cards = board.cards();
+    let helpers = std::iter::once(json!({ "id": null, "name": engine::BUILT_IN_NAME })).chain(
+        engine::ENGINES
+            .iter()
+            .filter(|known| board.helpers.iter().any(|id| id == known.id))
+            .map(|known| json!({ "id": known.id, "name": known.name })),
+    );
+    json!({
+        "agents": cards
+            .iter()
+            .take(limit.unwrap_or(super::DEFAULT_PAGE).clamp(1, super::MAX_PAGE))
+            .map(|card| agent(board, card))
+            .collect::<Vec<_>>(),
+        "total": cards.len(),
+        "needs_you": board.count(AgentState::NeedsYou),
+        "working": board.count(AgentState::Working),
+        "projects": board
+            .projects()
+            .iter()
+            .map(|folder| json!({
+                "folder": folder,
+                "name": crate::code::board::folder_name(folder),
+                "busy": board.folder_in_use(folder),
+            }))
+            .collect::<Vec<_>>(),
+        "helpers": helpers.collect::<Vec<_>>(),
+        "loading": !board.loaded,
+    })
+}
+
+fn agent(board: &AgentBoard, card: &AgentCard) -> Value {
+    json!({
+        "id": card.id,
+        "title": card.title,
+        "project": card.project_name(),
+        "branch": card.branch,
+        "helper": card.helper(),
+        "own_copy": card.own_copy,
+        "state": card.state,
+        "label": card.state.label(),
+        "since_ms": card.since.0,
+        "doing": card.doing,
+        "steps": card.steps,
+        "plan": card.plan.map(|(done, total)| json!({ "done": done, "total": total })),
+        "files_changed": card.files.len(),
+        "shared_files": board.overlaps(&card.id).len(),
+        "last_words": card.last_words,
+        "asks": card.asks.iter().map(ask).collect::<Vec<_>>(),
+    })
+}
+
+fn ask(ask: &AgentAsk) -> Value {
+    match ask {
+        AgentAsk::Step {
+            call_id,
+            summary,
+            why,
+        } => json!({ "kind": "step", "call": call_id, "summary": summary, "why": why }),
+        AgentAsk::Question { call_id, questions } => json!({
+            "kind": "question",
+            "call": call_id,
+            "questions": questions
+                .iter()
+                .map(|question| json!({
+                    "header": question.header,
+                    "question": question.question,
+                    "multiple": question.multiple,
+                    "options": question
+                        .options
+                        .iter()
+                        .map(|option| json!({
+                            "label": option.label,
+                            "description": option.description,
+                        }))
+                        .collect::<Vec<_>>(),
+                }))
+                .collect::<Vec<_>>(),
+        }),
+    }
+}
+
+#[cfg(test)]
+#[path = "agents_tests.rs"]
+mod tests;

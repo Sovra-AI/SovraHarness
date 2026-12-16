@@ -723,6 +723,7 @@ mod tests {
             device: None,
             language: None,
             worktree_root: None,
+            project: None,
             thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
             engine: None,
             agent: None,

@@ -838,6 +838,7 @@ async fn serve(
             skills: Arc::clone(&skills.catalog),
             schedules: Some(schedules.reader()),
             notifications: Some(notifications.reader()),
+            agents: Some((notifications.agents(), code.sender())),
             updates: Some(updates.reader()),
             open_chat: Arc::clone(&open_chat),
             workspaces: Some(skills.workspaces.host.clone()),

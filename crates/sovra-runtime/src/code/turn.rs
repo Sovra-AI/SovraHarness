@@ -586,6 +586,8 @@ pub(super) struct Access {
     pub(super) remote: Option<Arc<dyn sovra_core::mcp::RemoteToolCaller>>,
     /// What Sovra remembers; `None` when memory is off or unavailable.
     pub(super) knowledge: Option<super::knowledge::Knowledge>,
+    /// The way to the project's other agents; `None` for a subagent.
+    pub(super) talk: Option<super::agents::Talk>,
     /// Runs background commands as owned tasks.
     pub(super) spawner: tokio::runtime::Handle,
     /// Call ids whose command moved to the background, so the row stays running.
@@ -709,6 +711,8 @@ fn kind(request: &CodeToolRequest) -> CallKind {
         | CodeToolRequest::WebSearch { .. }
         | CodeToolRequest::Skill { .. }
         | CodeToolRequest::Knowledge { .. }
+        | CodeToolRequest::ListAgents
+        | CodeToolRequest::MessageAgent { .. }
         | CodeToolRequest::Question { .. }
         | CodeToolRequest::Subagent(_) => CallKind::Look,
         CodeToolRequest::Edit { .. }
@@ -918,6 +922,7 @@ impl Access {
             remote: None,
             // A child may read memory too; it is read-only.
             knowledge: self.knowledge.clone(),
+            talk: None,
             agent: Some(agent.clone()),
             models: None,
             harness: Mutex::new(None),
@@ -1282,6 +1287,10 @@ impl Access {
             }
             CodeToolRequest::Skill { id } => self.skill(&id).await,
             CodeToolRequest::Knowledge { query, limit } => self.knowledge(&query, limit).await,
+            CodeToolRequest::ListAgents => Ok(self.talk()?.list()),
+            CodeToolRequest::MessageAgent { agent, message } => {
+                self.talk()?.tell(agent, message).await
+            }
             CodeToolRequest::Connected {
                 service_id,
                 tool,
@@ -1485,6 +1494,12 @@ impl Access {
     }
 
     /// What Sovra remembers about `query`, searched as chat searches it.
+    fn talk(&self) -> Result<&super::agents::Talk, String> {
+        self.talk
+            .as_ref()
+            .ok_or_else(|| "Other agents can't be reached from here.".to_owned())
+    }
+
     async fn knowledge(&self, query: &str, limit: usize) -> Result<String, String> {
         match &self.knowledge {
             Some(knowledge) => knowledge.search(query, limit).await,
