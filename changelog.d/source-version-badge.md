@@ -1,0 +1,1 @@
+- **See the current source version at a glance.** The README badge is updated to match the 0.28.2 source version.
