@@ -916,14 +916,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(config.mcp_servers.len(), 2);
-        let db = &config.mcp_servers[0];
-        assert_eq!(db.name(), "db");
+        // Map order depends on serde_json's features in the build, so look up by name.
+        let named = |name: &str| {
+            config
+                .mcp_servers
+                .iter()
+                .find(|service| service.name() == name)
+                .expect("listed")
+        };
+        let db = named("db");
         assert_eq!(db.summary(), "runs npx db-mcp with TOKEN");
         assert!(!db.summary().contains("secret-value"));
-        assert_eq!(
-            config.mcp_servers[1].summary(),
-            "at https://docs.example.com/mcp"
-        );
+        assert_eq!(named("docs").summary(), "at https://docs.example.com/mcp");
         assert_eq!(config.unsupported, Vec::<String>::new());
         // OpenCode 1 put the servers straight under `mcp`; odd entries are skipped.
         let old = parse_config(
