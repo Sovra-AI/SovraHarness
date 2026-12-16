@@ -250,7 +250,7 @@ fn copies_belong_to_their_project_and_overlaps_are_named() {
         session_id: "b".into(),
         into: "main".into(),
     });
-    assert!(desk.board.overlaps("a").is_empty());
+    assert_eq!(desk.board.overlaps("a"), []);
 }
 
 #[test]

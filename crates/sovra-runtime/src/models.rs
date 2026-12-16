@@ -938,6 +938,16 @@ impl ModelActor {
                 ))
                 .await;
             }
+            ModelCommand::SetCodeBoxLines { lines } => {
+                let mut saved = self.saved.clone();
+                saved.preferences.code_box_lines = lines;
+                self.persist(saved.clone()).await?;
+                self.saved = saved;
+                self.emit(ModelEvent::PreferencesChanged(
+                    self.saved.preferences.clone(),
+                ))
+                .await;
+            }
             ModelCommand::SetAgentSettings { settings } => {
                 let mut saved = self.saved.clone();
                 saved.preferences.agent_settings = settings;

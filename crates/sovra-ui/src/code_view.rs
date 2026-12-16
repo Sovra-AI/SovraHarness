@@ -2,12 +2,15 @@
 //! call and change, approval cards, and a composer with durable drafts. Domain state
 //! belongs to the shell; this view only renders it and sends commands.
 
+mod agents;
 mod attach;
+mod box_size;
 mod console;
 mod files;
 mod git;
 mod goal;
 mod inbox;
+mod new_agent;
 mod review;
 mod transcript;
 
@@ -49,6 +52,7 @@ use crate::{
     design::{self, SovraStyled as _, Surface, TextRole},
     widgets::select::{Choice, Selector, selector},
 };
+use agents::SessionRow;
 
 /// The picker's value for Sovra's own helper; every other value is an engine id.
 const BUILT_IN_HELPER: &str = "sovra";
@@ -62,6 +66,8 @@ gpui_kit::actions!(
     code_workspace,
     [
         OpenProject,
+        NewAgent,
+        ShowAgents,
         ToggleSessions,
         ClosePanel,
         ToggleFiles,
@@ -73,6 +79,24 @@ gpui_kit::actions!(
 
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-shift-n"
+            } else {
+                "ctrl-shift-n"
+            },
+            NewAgent,
+            Some("CodeWorkspace"),
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-shift-a"
+            } else {
+                "ctrl-shift-a"
+            },
+            ShowAgents,
+            Some("CodeWorkspace"),
+        ),
         KeyBinding::new(
             if cfg!(target_os = "macos") {
                 "cmd-shift-o"
@@ -126,18 +150,6 @@ pub(crate) fn init(cx: &mut App) {
 struct Draft {
     input: Entity<TextareaState>,
     _events: Subscription,
-}
-
-#[derive(Clone)]
-struct SessionRow {
-    id: String,
-    title: String,
-    folder: String,
-    archived: bool,
-    /// A turn is running: sessions work in parallel, so the list shows which.
-    running: bool,
-    /// Tells sessions on the same project's worktrees apart.
-    branch: Option<String>,
 }
 
 struct SubmittedGoal {
@@ -226,11 +238,14 @@ enum Page {
     Session,
     /// Open another folder or pick a board.
     Start,
+    /// Every agent at a glance.
+    Agents,
+    /// Say what a new agent should do.
+    New,
 }
 
 #[derive(Default)]
 struct OpenPanels {
-    sessions: bool,
     instructions: bool,
     rename: bool,
     /// The list of permission modes above the message box.
@@ -285,6 +300,8 @@ impl Strip {
 struct ControlRefresh {
     models: bool,
     selection: bool,
+    /// The saved height of the message box may have changed.
+    box_lines: bool,
 }
 
 /// The shared conversation a frame renders from; see `CodeView::session_transcript`.
@@ -300,6 +317,18 @@ pub(crate) struct CodeView {
     width_class: design::WidthClass,
     panels: OpenPanels,
     page: Page,
+    /// The list of agents: `None` follows the room there is, `Some` is the person's
+    /// own choice.
+    rail_open: Option<bool>,
+    /// The agent the person asked for that has not opened yet.
+    opening: Option<String>,
+    /// The news last reported as read: the agent, and when it happened.
+    seen: Option<(String, sovra_core::Timestamp)>,
+    new_agent: new_agent::NewAgent,
+    /// Lines the message box was dragged to; `None` lets it follow its text.
+    box_lines: Option<u8>,
+    box_drag: Option<box_size::BoxDrag>,
+    box_edge_focus: gpui_kit::FocusHandle,
     archived: bool,
     pending: Option<CodeCommand>,
     retry: Option<CodeCommand>,
@@ -636,13 +665,22 @@ impl CodeView {
                 },
             ),
         ];
+        let new_agent = new_agent::NewAgent::new(window, cx);
         let mut subscriptions = subscriptions;
         subscriptions.extend(device_events);
+        subscriptions.extend(new_agent.events(window, cx));
         Self {
             shell,
             width_class: design::WidthClass::Compact,
             panels: OpenPanels::default(),
             page: Page::Session,
+            rail_open: None,
+            opening: None,
+            seen: None,
+            new_agent,
+            box_lines: None,
+            box_drag: None,
+            box_edge_focus: cx.focus_handle(),
             archived: false,
             pending: None,
             retry: None,
@@ -664,6 +702,7 @@ impl CodeView {
             refresh: ControlRefresh {
                 models: true,
                 selection: true,
+                box_lines: true,
             },
             selected: None,
             drafts: BTreeMap::new(),
@@ -735,6 +774,13 @@ impl CodeView {
         self.width_class >= design::WidthClass::Expanded
     }
 
+    /// Whether the Files pane shows: the person's choice, or on its own only where
+    /// there is room for it beside the list of agents, the file and the conversation.
+    fn files_shown(&self) -> bool {
+        self.files_open
+            .unwrap_or(self.width_class == design::WidthClass::ExtraLarge)
+    }
+
     fn active(&self, cx: &App) -> Option<CodeSessionSummary> {
         self.shell
             .upgrade()?
@@ -788,22 +834,7 @@ impl CodeView {
                 .cloned()
                 .unwrap_or_default(),
             active,
-            rows: state
-                .sessions
-                .iter()
-                .map(|s| SessionRow {
-                    id: s.id.clone(),
-                    title: s.title.clone(),
-                    folder: s.folder.clone(),
-                    archived: s.archived,
-                    running: state.transcripts.get(&s.id).is_some_and(|t| t.running),
-                    branch: state
-                        .git
-                        .get(&s.id)
-                        .and_then(|git| git.status.as_ref())
-                        .and_then(|status| status.branch.clone()),
-                })
-                .collect(),
+            rows: agents::rows(state),
             sandboxed: state.sandboxed,
             loaded: state.loaded,
             error: state.error.clone(),
@@ -952,7 +983,9 @@ impl CodeView {
     /// last project reopening on its own, however often, stays behind it.
     fn show_start(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Start;
-        self.panels.sessions = false;
+        if !self.rail_fits() {
+            self.rail_open = None;
+        }
         self.panels.strip = Strip::None;
         self.notice = None;
         if !self.asking_where_to_save() {
@@ -981,6 +1014,7 @@ impl CodeView {
 
     pub(crate) fn models_changed(&mut self, cx: &mut Context<Self>) {
         self.refresh.models = true;
+        self.refresh.box_lines = true;
         cx.notify();
     }
 
@@ -1018,18 +1052,27 @@ impl CodeView {
                 }
             }
             CodeEvent::Error(_) => {
+                self.opening = None;
                 self.submitted_goals
                     .retain(|_, submitted| submitted.accepted);
                 self.refresh.selection = true;
             }
             CodeEvent::Loaded { .. } => {
                 self.refresh.selection = true;
-                if let Some(id) = &state.active {
+                self.new_agent.refresh = true;
+                // An agent the person just asked for (from the bell, say) is not
+                // swapped for the one that was open last.
+                if let Some(id) = self.opening.as_ref().or(state.active.as_ref()) {
                     self.resume_quietly(id.clone(), cx);
                 }
             }
+            CodeEvent::AgentNotStarted { message, .. } => self.agent_not_started(message),
             CodeEvent::Opened(session) => {
-                self.panels.sessions = false;
+                if !self.rail_fits() {
+                    self.rail_open = None;
+                }
+                let chosen = chosen || self.opening.take_if(|id| *id == session.id).is_some();
+                self.agent_started(session);
                 // The Start page gives way only to the project the person chose
                 // there. A project that opened without being chosen stays behind it,
                 // so a request from chat is never sent to an old project.
@@ -1088,7 +1131,9 @@ impl CodeView {
                             .insert(files::folder_key(session_id, folder));
                         folder = folder.rsplit_once('/').map_or("", |(folder, _)| folder);
                     }
-                    if self.width_class.fits_detail_pane() {
+                    // Only for someone watching the files: otherwise the conversation
+                    // already shows each change where it happened.
+                    if self.width_class.fits_detail_pane() && self.files_shown() {
                         self.tab_body = TabBody::Changes;
                         let previous = self
                             .followed_path
@@ -1136,6 +1181,10 @@ impl CodeView {
                     self.folder_fill = Some(folder.clone());
                 }
             }
+            CodeEvent::EnginesFound { .. } => {
+                self.refresh.selection = true;
+                self.new_agent.refresh = true;
+            }
             CodeEvent::ModeChanged { .. }
             | CodeEvent::ModelChanged { .. }
             | CodeEvent::LanguageChanged { .. }
@@ -1147,7 +1196,6 @@ impl CodeView {
             | CodeEvent::Redone { .. }
             | CodeEvent::Attached { .. }
             | CodeEvent::EngineOptions { .. }
-            | CodeEvent::EnginesFound { .. }
             | CodeEvent::EngineInstall { .. }
             | CodeEvent::DeviceChanged { .. } => self.refresh.selection = true,
             CodeEvent::GoalChanged { .. }
@@ -1172,6 +1220,8 @@ impl CodeView {
             | CodeEvent::Inbox { .. }
             | CodeEvent::Usage { .. }
             | CodeEvent::ConversationRestored { .. }
+            | CodeEvent::Seen { .. }
+            | CodeEvent::BroughtIn { .. }
             | CodeEvent::Undone { .. } => {}
             // Summarising and carrying on after a background command are work too.
             CodeEvent::TurnStarted { session_id, .. }
@@ -1668,7 +1718,9 @@ impl CodeView {
             Builtin::Compact => self.dispatch(CodeCommand::Compact { session_id: id }, cx),
             Builtin::New => {
                 self.page = Page::Start;
-                self.panels.sessions = false;
+                if !self.rail_fits() {
+                    self.rail_open = None;
+                }
                 self.panels.strip = Strip::None;
             }
             Builtin::Rename(Some(title)) => self.dispatch(
@@ -1956,6 +2008,9 @@ impl CodeView {
                 self.suggested_folder = None;
             }
         }
+        if std::mem::take(&mut self.refresh.box_lines) {
+            self.load_box_lines(cx);
+        }
         if self.refresh.models {
             let choices = self
                 .shell
@@ -2150,11 +2205,12 @@ impl CodeView {
         if let Some(draft) = self.drafts.get(&session.id) {
             return draft.input.clone();
         }
+        let (least, most) = box_size::lines_shown(self.box_lines);
         let input = cx.new(|cx| {
             let mut state = TextareaState::new(window, cx)
                 .placeholder("Ask for a change, a fix or an explanation…")
                 .submit_on_enter(true)
-                .auto_grow(2, 8);
+                .auto_grow(least, most);
             state.set_value(session.draft.clone(), window, cx);
             state
         });
@@ -2219,260 +2275,20 @@ impl CodeView {
         input
     }
 
-    fn sessions(&mut self, snapshot: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
-        let query = self.search.read(cx).value().to_lowercase();
-        let rows: Vec<_> = snapshot
-            .rows
-            .iter()
-            .filter(|row| {
-                row.archived == self.archived
-                    && format!("{} {}", row.title, row.folder)
-                        .to_lowercase()
-                        .contains(&query)
-            })
-            .cloned()
-            .collect();
-        let ids: Vec<_> = rows.iter().map(|row| row.id.clone()).collect();
-        if ids != self.shown_sessions {
-            self.session_list.reset(rows.len() + 1);
-            self.shown_sessions = ids;
-        }
-        let active = snapshot.active.as_ref().map(|session| session.id.clone());
-        div()
-            .id("code-session-list")
-            .test_support()
-            .role(Role::List)
-            .aria_label(readout::PROJECTS)
-            .size_full()
-            .min_w_0()
-            .min_h_0()
-            .sovra_surface(Surface::Chrome, cx)
-            .overflow_hidden()
-            .child(
-                list(
-                    self.session_list.clone(),
-                    cx.processor(move |view, index, _, cx| {
-                        if index == 0 {
-                            view.session_header(rows.is_empty(), cx)
-                        } else if let Some(row) = rows.get(index - 1) {
-                            view.session_row(row, active.as_deref() == Some(&row.id), cx)
-                        } else {
-                            div().into_any_element()
-                        }
-                    }),
-                )
-                .size_full(),
-            )
-            .into_any_element()
-    }
-
-    fn session_header(&self, empty: bool, cx: &mut Context<Self>) -> AnyElement {
-        let t = design::tokens(cx);
-        let mut header = v_flex()
-            .w_full()
-            .min_w_0()
-            .min_h_0()
-            .gap(t.space.small)
-            .p(t.space.medium)
-            .sovra_surface(Surface::Chrome, cx)
-            .child(
-                h_flex()
-                    .min_w_0()
-                    .flex_wrap()
-                    .gap(t.space.small)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .sovra_text(TextRole::SectionTitle, cx)
-                            .child("Projects"),
-                    )
-                    .child(
-                        design::button("code-new", "New", cx)
-                            .ghost()
-                            .icon(IconName::Plus)
-                            .accessibility_label("Start something new")
-                            .tooltip("Open another folder or connect a board")
-                            .selected(self.page == Page::Start)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.page = match view.page {
-                                    Page::Session => Page::Start,
-                                    Page::Start => {
-                                        // Going back is not choosing that project for
-                                        // a request from chat: its words wait in the
-                                        // box there and are not sent.
-                                        if let Some(carried) = &mut view.carried {
-                                            carried.send = false;
-                                        }
-                                        Page::Session
-                                    }
-                                };
-                                // In a narrow pane the list is an overlay; the start
-                                // page must take its place to be seen.
-                                if !view.width_class.fits_detail_pane() {
-                                    view.panels.sessions = false;
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        design::button("code-close-sessions", "Close", cx)
-                            .ghost()
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.panels.sessions = false;
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(
-                Input::new(&self.search)
-                    .id("code-session-search")
-                    .aria_label("Find a Code session")
-                    .w_full(),
-            )
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap(t.space.compact)
-                    .child(
-                        design::button("code-recent", "Recent", cx)
-                            .ghost()
-                            .selected(!self.archived)
-                            .toggled(!self.archived)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.archived = false;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        design::button("code-archived", "Archived", cx)
-                            .ghost()
-                            .selected(self.archived)
-                            .toggled(self.archived)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.archived = true;
-                                cx.notify();
-                            })),
-                    ),
-            );
-
-        if empty {
-            header = header.child(
-                div()
-                    .whitespace_normal()
-                    .sovra_text(TextRole::Caption, cx)
-                    .child(if self.search.read(cx).value().is_empty() {
-                        "No sessions here yet."
-                    } else {
-                        "No matching sessions."
-                    }),
-            );
-        }
-        header.into_any_element()
-    }
-
-    fn session_row(&self, row: &SessionRow, active: bool, cx: &mut Context<Self>) -> AnyElement {
-        let t = design::tokens(cx);
-        let id = row.id.clone();
-        let remove_id = row.id.clone();
-        h_flex()
-            .w_full()
-            .min_w_0()
-            .items_start()
-            .gap(t.space.hair)
-            .px(t.space.medium)
-            .pb(t.space.compact)
-            .children((!row.archived).then(|| {
-                design::button(format!("code-session-remove-{}", row.id), "", cx)
-                    .ghost()
-                    .icon(IconName::Close)
-                    .accessibility_label(format!("Remove {} from the list", row.title))
-                    .tooltip("Remove from the list (it moves to Archived; the folder stays)")
-                    .disabled(self.pending.is_some())
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.send(
-                            CodeCommand::Archive {
-                                session_id: remove_id.clone(),
-                            },
-                            cx,
-                        );
-                    }))
-            }))
-            .child(
-                design::button(format!("code-session-{id}"), "", cx)
-                    .ghost()
-                    .selected(active)
-                    .toggled(active)
-                    .flex_1()
-                    .min_w_0()
-                    .h_auto()
-                    .min_h(t.layout.control_height)
-                    .py(t.space.compact)
-                    .accessibility_label(format!(
-                        "{} {}{}",
-                        if row.archived { "Restore" } else { "Resume" },
-                        row.title,
-                        if row.running { ", working" } else { "" }
-                    ))
-                    .disabled(self.pending.is_some())
-                    .child(
-                        v_flex()
-                            .min_w_0()
-                            .w_full()
-                            .items_start()
-                            .gap(t.space.hair)
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .min_w_0()
-                                    .gap(t.space.compact)
-                                    .children(row.running.then(|| {
-                                        design::spinner(
-                                            Icon::new(IconName::LoaderCircle)
-                                                .text_color(t.text_secondary),
-                                        )
-                                    }))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .sovra_text(TextRole::Body, cx)
-                                            .child(row.title.clone()),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .w_full()
-                                    .min_w_0()
-                                    .truncate()
-                                    .sovra_text(TextRole::Caption, cx)
-                                    .text_color(t.text_secondary)
-                                    .child(match &row.branch {
-                                        Some(branch) => format!("{branch} · {}", row.folder),
-                                        None => row.folder.clone(),
-                                    }),
-                            ),
-                    )
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.send(
-                            CodeCommand::Resume {
-                                session_id: id.clone(),
-                            },
-                            cx,
-                        );
-                    })),
-            )
-            .into_any_element()
-    }
-
+    /// The main pane. `beside`: the settings already stand in their own pane.
     fn project(
         &mut self,
         snapshot: &Snapshot,
+        beside: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
+        match self.page {
+            Page::Agents => return self.agents_page(snapshot, cx),
+            Page::New => return self.new_agent_page(snapshot, window, cx),
+            Page::Start | Page::Session => {}
+        }
         let Some(session) = snapshot
             .active
             .clone()
@@ -2508,6 +2324,8 @@ impl CodeView {
         // as a long turn kept the newest output in view, so More looked like it did
         // nothing.
         let strip = match self.panels.strip {
+            // Beside the conversation instead; see `render`.
+            Strip::More if beside => None,
             Strip::Connect => Some(self.connect_panel(cx)),
             Strip::Review => Some(self.review_strip(&session, cx)),
             Strip::Console => Some(self.console_strip(&session, cx)),
@@ -2572,7 +2390,8 @@ impl CodeView {
                             }
                         }),
                 )
-            }));
+            }))
+            .children(self.copy_note(&session.id, cx));
         // While More or the board panel is open the conversation is what gives way:
         // each may take half the pane, and a floor under the conversation as well
         // pushed the message box under the window's edge in a short window at a
@@ -2893,6 +2712,7 @@ impl CodeView {
             .as_deref()
             .and_then(sovra_core::code::engine::engine);
         let abilities = EngineAbilities::of(session.engine.as_deref());
+        panel = panel.child(section("code-more-helper", "Helper", cx));
         if abilities.sovra_models {
             panel = panel.child(self.code_model_list(session, cx));
         }
@@ -3143,7 +2963,9 @@ impl CodeView {
                     }),
             );
         }
-        panel = panel.child(extras);
+        panel = panel
+            .child(section("code-more-conversation", "Conversation", cx))
+            .child(extras);
         if self.panels.instructions {
             panel = panel.child(
                 div()
@@ -3176,12 +2998,7 @@ impl CodeView {
                     .w_full()
                     .min_w_0()
                     .gap(t.space.hair)
-                    .child(
-                        div()
-                            .sovra_text(TextRole::Caption, cx)
-                            .text_color(t.text_secondary)
-                            .child("Git"),
-                    )
+                    .child(section("code-more-git", "Git", cx))
                     .child(self.git.clone()),
             )
             .into_any_element()
@@ -3663,7 +3480,12 @@ impl CodeView {
             .min_w_0()
             .flex_shrink_0()
             // In a short window the conversation keeps at least half the height.
-            .max_h(gpui_kit::relative(0.5))
+            // Someone who dragged the box taller asked for more than that.
+            .max_h(gpui_kit::relative(if self.box_lines.is_some() {
+                0.8
+            } else {
+                0.5
+            }))
             .overflow_y_scroll()
             .border_t_1()
             .border_color(cx.theme().border)
@@ -3690,8 +3512,8 @@ impl CodeView {
                         .min_w_0()
                         .gap(t.space.small)
                         .px(t.space.medium)
-                        .pt(t.space.small)
                         .pb(t.space.medium)
+                        .child(self.box_edge(window, cx))
                         .children(slash_menu)
                         .children(mention_menu)
                         .children(modes)
@@ -3913,6 +3735,26 @@ impl CodeView {
             })
         });
         let chip_width = t.layout.detail_width;
+        let rail = self.rail_shown(snapshot, cx);
+        let waiting = snapshot
+            .rows
+            .iter()
+            .filter(|row| row.state == sovra_core::code::board::AgentState::NeedsYou)
+            .count();
+        // Words beside the icons only where they don't crowd the project's name.
+        let wordless = self.width_class < design::WidthClass::Large;
+        let badge = |cx: &App| {
+            (waiting > 0).then(|| {
+                div()
+                    .flex_shrink_0()
+                    .px(t.space.compact)
+                    .rounded(t.radius.pill)
+                    .bg(t.nav_active_background)
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(cx.theme().link)
+                    .child(waiting.to_string())
+            })
+        };
         let mut bar = h_flex()
             .w_full()
             .min_w_0()
@@ -3924,39 +3766,62 @@ impl CodeView {
             .border_b_1()
             .border_color(cx.theme().border)
             .child(
-                design::button(
-                    "code-toggle-sessions",
-                    if compact { "" } else { "Projects" },
-                    cx,
-                )
-                .ghost()
-                .icon(IconName::PanelLeftOpen)
-                .accessibility_label("Projects")
-                .tooltip("Your projects")
-                .selected(self.panels.sessions)
-                .toggled(self.panels.sessions)
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.panels.sessions = !view.panels.sessions;
-                    cx.notify();
-                })),
+                design::button("code-toggle-sessions", "", cx)
+                    .ghost()
+                    .icon(if rail {
+                        IconName::PanelLeftClose
+                    } else {
+                        IconName::PanelLeftOpen
+                    })
+                    .accessibility_label("Projects")
+                    .tooltip("Your agents and projects")
+                    .selected(rail)
+                    .toggled(rail)
+                    .children(badge(cx).filter(|_| compact))
+                    .on_click(cx.listener(|view, _, _, cx| view.toggle_rail(cx))),
             );
+        // A narrow bar keeps one row: the list has All agents, and that page New agent.
+        if !compact {
+            bar = bar
+                .child(
+                    design::button("code-agents-open", "Agents", cx)
+                        .ghost()
+                        .icon(IconName::LayoutGrid)
+                        .accessibility_label(agents::summary(&snapshot.rows).map_or_else(
+                            || "Agents".to_owned(),
+                            |summary| format!("Agents: {summary}"),
+                        ))
+                        .tooltip("What every agent is doing")
+                        .selected(self.page == Page::Agents)
+                        .toggled(self.page == Page::Agents)
+                        .children(badge(cx))
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            if view.page == Page::Agents {
+                                view.page = Page::Session;
+                                cx.notify();
+                            } else {
+                                view.show_agents(cx);
+                            }
+                        })),
+                )
+                .child(
+                    design::button("code-new-agent-open", "New agent", cx)
+                        .ghost()
+                        .icon(IconName::Plus)
+                        .accessibility_label("New agent")
+                        .tooltip("Give a new agent something to do")
+                        .selected(self.page == Page::New)
+                        .on_click(
+                            cx.listener(|view, _, window, cx| view.show_new_agent(window, cx)),
+                        ),
+                );
+        }
         let Some(session) = session else {
             return bar.into_any_element();
         };
-        if !compact {
-            // A narrow bar keeps one row; the Projects rail has New there.
-            bar = bar.child(
-                design::button("code-new-project", "New", cx)
-                    .ghost()
-                    .icon(IconName::Plus)
-                    .accessibility_label("New project")
-                    .tooltip("Start a new project in another folder")
-                    .on_click(cx.listener(|view, _, _, cx| view.show_start(cx))),
-            );
-        }
-        let shown = self.files_open.unwrap_or(self.files_dock());
+        let shown = self.files_shown();
         bar = bar.child(
-            design::button("code-toggle-files", if compact { "" } else { "Files" }, cx)
+            design::button("code-toggle-files", if wordless { "" } else { "Files" }, cx)
                 .ghost()
                 .icon(IconName::Folder)
                 .accessibility_label("Files")
@@ -4023,24 +3888,28 @@ impl CodeView {
         // More there.
         if !compact {
             bar = bar.child(
-                design::button("code-console-open", "Terminal", cx)
-                    .ghost()
-                    .icon(IconName::SquareTerminal)
-                    .accessibility_label("Terminal: your own shell in the project folder")
-                    .tooltip("Your own shell in the project folder")
-                    .selected(self.panels.strip == Strip::Console)
-                    .toggled(self.panels.strip == Strip::Console)
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        if view.panels.strip == Strip::Console {
-                            view.panels.strip = Strip::None;
-                            cx.notify();
-                        } else {
-                            view.open_console(&console_id, window, cx);
-                        }
-                    })),
+                design::button(
+                    "code-console-open",
+                    if wordless { "" } else { "Terminal" },
+                    cx,
+                )
+                .ghost()
+                .icon(IconName::SquareTerminal)
+                .accessibility_label("Terminal: your own shell in the project folder")
+                .tooltip("Your own shell in the project folder")
+                .selected(self.panels.strip == Strip::Console)
+                .toggled(self.panels.strip == Strip::Console)
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    if view.panels.strip == Strip::Console {
+                        view.panels.strip = Strip::None;
+                        cx.notify();
+                    } else {
+                        view.open_console(&console_id, window, cx);
+                    }
+                })),
             );
             bar = bar.child(
-            design::button("code-review", "Review", cx)
+            design::button("code-review", if wordless { "" } else { "Review" }, cx)
                 .ghost()
                 .icon(IconName::Eye)
                 .accessibility_label("Review changes: every file that differs from the last commit")
@@ -4060,7 +3929,7 @@ impl CodeView {
             );
         }
         bar = bar.child(
-            design::button("code-more", if compact { "" } else { "More" }, cx)
+            design::button("code-more", if wordless { "" } else { "More" }, cx)
                 .ghost()
                 .icon(IconName::Settings)
                 .accessibility_label("More: name, model, thinking, language, instructions and git")
@@ -4126,6 +3995,50 @@ impl CodeView {
         bar.into_any_element()
     }
 
+    /// Whether the list of agents shows: the person's choice, or on its own where it
+    /// fits beside everything else that is open.
+    fn rail_shown(&self, snapshot: &Snapshot, cx: &App) -> bool {
+        self.rail_open.unwrap_or_else(|| {
+            let session = snapshot
+                .active
+                .as_ref()
+                .filter(|_| self.page == Page::Session);
+            let beside = session.map_or(0, |session| {
+                let file = self.front == Front::Pins || self.has_open_file(&session.id, cx);
+                let settings = self.panels.strip == Strip::More && !file;
+                usize::from(self.files_shown()) + usize::from(file) + usize::from(settings)
+            });
+            self.rail_fits()
+                // Choosing where a project lives is one question at a time.
+                && self.page != Page::Start
+                && snapshot.rows.iter().any(|row| !row.archived)
+                && match self.width_class {
+                    design::WidthClass::Compact | design::WidthClass::Medium => false,
+                    design::WidthClass::Expanded => beside == 0,
+                    design::WidthClass::Large => beside <= 1,
+                    design::WidthClass::ExtraLarge => true,
+                }
+        })
+    }
+
+    fn has_open_file(&self, session_id: &str, cx: &App) -> bool {
+        self.shell.upgrade().is_some_and(|shell| {
+            shell
+                .read(cx)
+                .state
+                .code
+                .files
+                .get(session_id)
+                .is_some_and(|files| files.active.is_some())
+        })
+    }
+
+    fn toggle_rail(&mut self, cx: &mut Context<Self>) {
+        let shown = self.rail_shown(&self.snapshot(cx), cx);
+        self.rail_open = Some(!shown);
+        cx.notify();
+    }
+
     fn open_clicked(
         &mut self,
         _: &gpui_kit::ClickEvent,
@@ -4141,6 +4054,8 @@ impl Render for CodeView {
         let t = design::tokens(cx);
         let snapshot = self.snapshot(cx);
         self.sync_controls(&snapshot, window, cx);
+        self.sync_new_agent(&snapshot, window, cx);
+        self.note_seen(&snapshot, window, cx);
         let docked = self.width_class.fits_detail_pane();
         // A one-line toolbar leaves short windows room for the sessions list.
         let compact = self.width_class == design::WidthClass::Compact;
@@ -4161,11 +4076,23 @@ impl Render for CodeView {
             )
             .on_action(cx.listener(|view, _: &SaveOpenFile, _, cx| view.save_open_file(cx)))
             .on_action(cx.listener(|view, _: &ToggleSessions, _, cx| {
-                view.panels.sessions = !view.panels.sessions;
-                cx.notify();
+                view.toggle_rail(cx);
             }))
+            .on_action(cx.listener(|view, _: &NewAgent, window, cx| {
+                view.show_new_agent(window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &ShowAgents, _, cx| view.show_agents(cx)))
+            .on_mouse_move(cx.listener(|view, event, window, cx| {
+                view.drag_box(event, window, cx);
+            }))
+            .on_mouse_up(
+                gpui_kit::MouseButton::Left,
+                cx.listener(|view, _, _, cx| view.end_box_drag(cx)),
+            )
             .on_action(cx.listener(|view, _: &ClosePanel, _, cx| {
-                view.panels.sessions = false;
+                if !view.rail_fits() {
+                    view.rail_open = None;
+                }
                 view.panels.rename = false;
                 view.panels.modes = ModeList::Closed;
                 view.panels.strip = Strip::None;
@@ -4192,8 +4119,7 @@ impl Render for CodeView {
                 }
             }))
             .on_action(cx.listener(|view, _: &ToggleFiles, _, cx| {
-                let shown = view.files_open.unwrap_or(view.files_dock());
-                view.files_open = Some(!shown);
+                view.files_open = Some(!view.files_shown());
                 cx.notify();
             }))
             .on_action(cx.listener(|view, _: &FindFile, window, cx| {
@@ -4294,7 +4220,8 @@ impl Render for CodeView {
             .active
             .clone()
             .filter(|_| self.page == Page::Session);
-        let files_open = session.is_some() && self.files_open.unwrap_or(side);
+        let files_open = session.is_some() && self.files_shown();
+        let rail_open = self.rail_shown(&snapshot, cx);
         let mut panes = h_flex().flex_1().min_w_0().min_h_0();
         let rail = |pane: AnyElement, cx: &mut Context<Self>| {
             div()
@@ -4308,7 +4235,7 @@ impl Render for CodeView {
         };
         let main = |pane: AnyElement| div().flex_1().min_w_0().min_h_0().h_full().child(pane);
         if side {
-            if self.panels.sessions && docked {
+            if rail_open {
                 let sessions = self.sessions(&snapshot, cx);
                 panes = panes.child(rail(sessions, cx));
             }
@@ -4319,13 +4246,16 @@ impl Render for CodeView {
             let editor = session.as_ref().and_then(|session| match self.front {
                 Front::Pins => self.pins_pane(session, docked, cx),
                 Front::File => self.editor_pane(session, docked, window, cx),
-                Front::Chat if docked => self.editor_pane(session, docked, window, cx),
+                // The conversation has the page to itself until a file is open.
+                Front::Chat if docked && self.has_open_file(&session.id, cx) => {
+                    self.editor_pane(session, docked, window, cx)
+                }
                 Front::Chat => None,
             });
             match editor {
                 // Cursor's shape: the file in the middle, the conversation at the right.
                 Some(editor) if docked => {
-                    let chat = self.project(&snapshot, window, cx);
+                    let chat = self.project(&snapshot, false, window, cx);
                     panes = panes.child(main(editor)).child(
                         div()
                             .w(t.layout.companion_width)
@@ -4339,17 +4269,28 @@ impl Render for CodeView {
                 }
                 Some(editor) => panes = panes.child(main(editor)),
                 None => {
-                    let chat = self.project(&snapshot, window, cx);
-                    panes = panes.child(main(chat));
+                    let settings = session
+                        .as_ref()
+                        .filter(|_| docked && self.panels.strip == Strip::More)
+                        .map(|session| self.more_strip(session, &snapshot, cx));
+                    let chat = self.project(&snapshot, settings.is_some(), window, cx);
+                    panes = panes.child(main(chat)).children(settings.map(|settings| {
+                        div()
+                            .id("code-strip-scroll")
+                            .test_support()
+                            .w(t.layout.companion_width)
+                            .h_full()
+                            .min_h_0()
+                            .flex_shrink_0()
+                            .overflow_y_scroll()
+                            .border_l_1()
+                            .border_color(cx.theme().border)
+                            .child(settings)
+                    }));
                 }
             }
-            if self.panels.sessions && !docked {
-                // Not enough room beside the files: the list takes the whole pane.
-                let sessions = self.sessions(&snapshot, cx);
-                panes = h_flex().flex_1().min_w_0().min_h_0().child(main(sessions));
-            }
         } else {
-            let pane = if self.panels.sessions {
+            let pane = if rail_open {
                 self.sessions(&snapshot, cx)
             } else if let Some(session) = session.as_ref().filter(|_| files_open) {
                 self.files_pane(session, true, cx)
@@ -4360,7 +4301,7 @@ impl Render for CodeView {
             }) {
                 editor
             } else {
-                self.project(&snapshot, window, cx)
+                self.project(&snapshot, false, window, cx)
             };
             panes = panes.child(main(pane));
         }
@@ -4802,6 +4743,25 @@ fn mode_hint(mode: PermissionMode) -> &'static str {
 }
 
 /// A choice in More under the words that say what it chooses.
+/// The heading of one part of More, with a line above it.
+fn section(id: &'static str, title: &'static str, cx: &App) -> AnyElement {
+    let t = design::tokens(cx);
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Heading)
+        .aria_label(title)
+        .w_full()
+        .min_w_0()
+        .pt(t.space.small)
+        .border_t_1()
+        .border_color(t.material_border)
+        .sovra_text(TextRole::Caption, cx)
+        .text_color(t.text_secondary)
+        .child(title)
+        .into_any_element()
+}
+
 fn labelled(
     id: &'static str,
     label: impl Into<gpui_kit::SharedString>,

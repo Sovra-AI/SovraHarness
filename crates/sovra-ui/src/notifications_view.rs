@@ -81,7 +81,18 @@ impl Shell {
                 self.set_notifications_open(false, cx);
                 self.select_tab(NavTab::Schedules, cx);
             }
+            NotificationAction::OpenAgent { session_id } => {
+                self.set_notifications_open(false, cx);
+                self.open_coding_agent(session_id, cx);
+            }
         }
+    }
+
+    /// Shows one coding agent, from the bell, a computer notification or a phone.
+    pub(crate) fn open_coding_agent(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        self.code_view
+            .update(cx, |view, cx| view.open_agent(session_id, cx));
+        self.select_tab(NavTab::Code, cx);
     }
 
     /// The **Update** pill: one click restarts into the new version, unless a
@@ -97,7 +108,7 @@ impl Shell {
 
 /// Shows fresh important news with the computer's own notifications while
 /// Sovra's window is not the one in front. Clicking it brings Sovra forward
-/// with the list open.
+/// with the list open, or on the coding agent it is about.
 pub(crate) fn alert(
     shell: gpui_kit::WeakEntity<Shell>,
     notification: &Notification,
@@ -108,13 +119,20 @@ pub(crate) fn alert(
     if window.is_window_active() {
         return;
     }
+    let action = notification.action.clone();
     let toast = Toast::new()
         .id1::<SovraAlert>(gpui_kit::SharedString::from(notification.key.clone()))
         .title(notification.title.clone())
         .message(notification.body.clone())
         .system()
         .on_click(move |_, _, cx| {
-            let _ = shell.update(cx, Shell::open_notifications);
+            let _ = shell.update(cx, |shell, cx| match &action {
+                // An agent that needs an answer is one click away, not two.
+                Some(action @ NotificationAction::OpenAgent { .. }) => {
+                    shell.run_notification_action(action, cx);
+                }
+                _ => shell.open_notifications(cx),
+            });
         });
     window.push_notification(toast, cx);
 }
@@ -124,10 +142,11 @@ fn kind_icon(kind: NotificationKind) -> IconName {
         NotificationKind::Update => IconName::Download,
         NotificationKind::Schedule => IconName::CalendarClock,
         NotificationKind::General => IconName::Info,
+        NotificationKind::Agent => IconName::Bot,
     }
 }
 
-fn now() -> Timestamp {
+pub(crate) fn now() -> Timestamp {
     let millis = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| {
@@ -422,13 +441,15 @@ fn row(
                 .loading(installing)
                 .disabled(installing || !offered)
             }
-            NotificationAction::OpenSchedules => design::button(
-                gpui_kit::SharedString::from(format!("notification-action-{index}")),
-                label,
-                cx,
-            )
-            .outline()
-            .small(),
+            NotificationAction::OpenSchedules | NotificationAction::OpenAgent { .. } => {
+                design::button(
+                    gpui_kit::SharedString::from(format!("notification-action-{index}")),
+                    label,
+                    cx,
+                )
+                .outline()
+                .small()
+            }
         };
         button
             .accessibility_label(format!("{label}: {}", item.title))

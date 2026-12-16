@@ -1182,6 +1182,7 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
     assert!(!has(&closed, "Group", readout::MORE));
 
     // Files, beside the conversation at this width: the tree and what the helper changed.
+    let opened = desk.press(cx, "Button", readout::FILES);
     assert!(has(&opened, "Group", readout::FILES));
     assert!(has(&opened, "Button", "Folder src"));
     assert!(has(&opened, "Button", "Open README.md"));

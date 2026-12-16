@@ -467,7 +467,7 @@ mod agents {
     #[test]
     fn an_agent_that_needs_the_person_says_so_and_takes_it_back_once_answered() {
         let mut bell = Bell::new();
-        assert!(bell.see(started("a")).is_empty());
+        assert_eq!(bell.see(started("a")), []);
         assert_eq!(
             bell.see(call("a", "1", CallState::Asking, None)),
             ["Agent a needs your OK"]
@@ -482,9 +482,9 @@ mod agents {
             })
         );
         // The same request repeated (its row redrawn) does not ring again.
-        assert!(bell.see(call("a", "1", CallState::Asking, None)).is_empty());
+        assert_eq!(bell.see(call("a", "1", CallState::Asking, None)), []);
         bell.see(call("a", "1", CallState::Running, None));
-        assert!(bell.inbox.items().is_empty());
+        assert_eq!(bell.inbox.items(), []);
     }
 
     #[test]
@@ -503,8 +503,8 @@ mod agents {
             ["Agent a couldn’t finish"]
         );
         bell.see(started("a"));
-        assert!(bell.see(ended("a", Some(STOPPED))).is_empty());
-        assert!(bell.inbox.items().is_empty());
+        assert_eq!(bell.see(ended("a", Some(STOPPED))), []);
+        assert_eq!(bell.inbox.items(), []);
     }
 
     #[test]
@@ -513,7 +513,7 @@ mod agents {
         bell.see(started("a"));
         bell.see(call("a", "1", CallState::Asking, None));
         assert!(bell.inbox.drop_stale_agents());
-        assert!(bell.inbox.items().is_empty());
+        assert_eq!(bell.inbox.items(), []);
         assert!(!bell.inbox.drop_stale_agents());
     }
 }

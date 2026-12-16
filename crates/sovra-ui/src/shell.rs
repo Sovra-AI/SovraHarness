@@ -1034,6 +1034,9 @@ impl Shell {
                             shell
                                 .code_view
                                 .update(cx, |view, _| view.release_transcript());
+                            // When an agent began waiting or finished is told by
+                            // this computer's clock.
+                            shell.state.code.clock = crate::notifications_view::now();
                         }
                         if let Some(command) = shell.state.apply_event(&event) {
                             threads_to_persist.insert(

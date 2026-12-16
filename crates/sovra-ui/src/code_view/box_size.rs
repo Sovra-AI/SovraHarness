@@ -1,0 +1,220 @@
+//! The message box's height: drag its top edge, or focus the edge and use the arrow
+//! keys. A double click lets it follow its text again. The size is kept for every
+//! agent and the next time Sovra opens.
+
+use super::*;
+use gpui_kit::{MouseButton, MouseDownEvent, MouseMoveEvent, Pixels};
+use sovra_core::models::ModelCommand;
+
+/// Lines the box grows between on its own.
+const AUTO_LINES: (usize, usize) = (2, 8);
+/// The least and most lines it can be dragged to.
+const MIN_LINES: usize = 2;
+const MAX_LINES: usize = 40;
+
+/// A drag in progress.
+#[derive(Clone, Copy)]
+pub(super) struct BoxDrag {
+    from_y: Pixels,
+    from_lines: usize,
+    /// The most lines that leave the conversation some room.
+    most: usize,
+}
+
+/// The least and most lines the box shows for a chosen height.
+pub(super) fn lines_shown(chosen: Option<u8>) -> (usize, usize) {
+    chosen.map_or(AUTO_LINES, |lines| {
+        let lines = usize::from(lines).clamp(MIN_LINES, MAX_LINES);
+        (lines, lines)
+    })
+}
+
+impl CodeView {
+    /// The height saved earlier, or chosen in another window.
+    pub(super) fn load_box_lines(&mut self, cx: &mut Context<Self>) {
+        let saved = self.shell.upgrade().and_then(|shell| {
+            shell
+                .read(cx)
+                .models()
+                .read(cx)
+                .state
+                .preferences
+                .code_box_lines
+        });
+        if self.box_drag.is_none() && saved != self.box_lines {
+            self.apply_box_lines(saved, cx);
+        }
+    }
+
+    fn apply_box_lines(&mut self, lines: Option<u8>, cx: &mut Context<Self>) {
+        self.box_lines = lines;
+        let (least, most) = lines_shown(lines);
+        for draft in self.drafts.values() {
+            draft
+                .input
+                .update(cx, |input, cx| input.set_auto_grow(least, most, cx));
+        }
+        cx.notify();
+    }
+
+    fn save_box_lines(&mut self, cx: &mut Context<Self>) {
+        let command = Command::Models(ModelCommand::SetCodeBoxLines {
+            lines: self.box_lines,
+        });
+        if let Err(error) = cx.global::<RuntimeClient>().0.send(command) {
+            tracing::warn!(%error, "could not save the message box size");
+        }
+    }
+
+    /// Lines on show now, for a box that still follows its text.
+    fn lines_now(&self, cx: &App) -> usize {
+        if let Some(lines) = self.box_lines {
+            return usize::from(lines);
+        }
+        self.active(cx)
+            .and_then(|session| self.drafts.get(&session.id))
+            .map_or(AUTO_LINES.0, |draft| {
+                draft.input.read(cx).value().lines().count()
+            })
+            .clamp(AUTO_LINES.0, AUTO_LINES.1)
+    }
+
+    /// The most lines the box can have while the conversation keeps a strip to read.
+    fn most_lines(&self, now: usize, window: &Window, cx: &App) -> usize {
+        let t = design::tokens(cx);
+        let line = t.chat.composer_line.to_pixels(window.rem_size());
+        let mut spare = self.scroll.bounds().size.height
+            - t.layout.control_height.to_pixels(window.rem_size()) * 2.;
+        let mut most = now;
+        while most < MAX_LINES && line <= spare {
+            spare -= line;
+            most += 1;
+        }
+        most
+    }
+
+    fn step_box(&mut self, taller: bool, window: &Window, cx: &mut Context<Self>) {
+        let now = self.lines_now(cx);
+        let next = if taller {
+            (now + 1).min(self.most_lines(now, window, cx))
+        } else {
+            now.saturating_sub(1).max(MIN_LINES)
+        };
+        self.apply_box_lines(u8::try_from(next).ok(), cx);
+        self.save_box_lines(cx);
+    }
+
+    /// Follows the pointer while the edge is held. Called by the page, so a fast drag
+    /// that leaves the thin edge keeps working.
+    pub(super) fn drag_box(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.box_drag else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            // Released outside the window.
+            self.end_box_drag(cx);
+            return;
+        }
+        let line = design::tokens(cx)
+            .chat
+            .composer_line
+            .to_pixels(window.rem_size());
+        let moved = ((drag.from_y - event.position.y) / line).round();
+        let mut lines = drag.from_lines;
+        // Whole lines, one at a time: no float is ever turned into a count.
+        let mut left = moved.abs();
+        for _ in 0..MAX_LINES {
+            if left < 1. {
+                break;
+            }
+            left -= 1.;
+            lines = if moved > 0. {
+                lines + 1
+            } else {
+                lines.saturating_sub(1)
+            };
+        }
+        let lines = u8::try_from(lines.clamp(MIN_LINES, drag.most)).ok();
+        if moved != 0. && lines != self.box_lines {
+            self.apply_box_lines(lines, cx);
+        }
+    }
+
+    pub(super) fn end_box_drag(&mut self, cx: &mut Context<Self>) {
+        if self.box_drag.take().is_some() {
+            self.save_box_lines(cx);
+            cx.notify();
+        }
+    }
+
+    /// The edge above the box that is dragged.
+    pub(super) fn box_edge(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let lines = self.lines_now(cx);
+        let held = self.box_drag.is_some() || self.box_edge_focus.is_focused(window);
+        h_flex()
+            .id("code-composer-resize")
+            .test_support()
+            .track_focus(&self.box_edge_focus)
+            .tab_index(0)
+            .role(Role::Splitter)
+            .aria_label(format!(
+                "Message box height, {lines} lines. Up and down arrows change it"
+            ))
+            .w_full()
+            .h(t.space.medium)
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .cursor_row_resize()
+            .child(
+                div()
+                    .w(t.layout.control_height)
+                    .h(t.space.hair)
+                    .rounded(t.radius.pill)
+                    .bg(if held {
+                        cx.theme().ring
+                    } else {
+                        t.material_border_strong
+                    }),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|view, event: &MouseDownEvent, window, cx| {
+                    if event.click_count == 2 {
+                        view.box_drag = None;
+                        view.apply_box_lines(None, cx);
+                        view.save_box_lines(cx);
+                        return;
+                    }
+                    let from_lines = view.lines_now(cx);
+                    view.box_drag = Some(BoxDrag {
+                        from_y: event.position.y,
+                        from_lines,
+                        most: view.most_lines(from_lines, window, cx),
+                    });
+                    cx.notify();
+                }),
+            )
+            .on_key_down(
+                cx.listener(|view, event: &gpui_kit::KeyDownEvent, window, cx| {
+                    match event.keystroke.key.as_str() {
+                        "up" => view.step_box(true, window, cx),
+                        "down" => view.step_box(false, window, cx),
+                        "home" => {
+                            view.apply_box_lines(None, cx);
+                            view.save_box_lines(cx);
+                        }
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                }),
+            )
+            .into_any_element()
+    }
+}

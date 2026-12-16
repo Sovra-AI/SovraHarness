@@ -177,6 +177,12 @@ impl AgentOperation {
                 if !board.projects().iter().any(|known| known == project) {
                     return Err("Open that project on the computer first.");
                 }
+                if helper
+                    .as_ref()
+                    .is_some_and(|helper| !board.helpers.contains(helper))
+                {
+                    return Err("That helper is not set up on the computer yet.");
+                }
                 CodeCommand::StartAgent(AgentStart {
                     folder: project.clone(),
                     prompt: text.clone(),

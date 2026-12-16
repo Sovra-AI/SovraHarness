@@ -1076,8 +1076,6 @@ impl CodeState {
     pub fn apply(&mut self, event: &CodeEvent) {
         self.board.apply(event, self.clock);
         match event {
-            CodeEvent::Seen { .. } => {}
-            CodeEvent::AgentNotStarted { message, .. } => self.error = Some(message.clone()),
             CodeEvent::BroughtIn { session_id, into } => {
                 self.git.entry(session_id.clone()).or_default().error = None;
                 self.transcript(session_id)
@@ -1323,7 +1321,10 @@ impl CodeState {
             }
             // A suggested folder fills the Start page's folder box; no project
             // changes until the person accepts a folder.
-            CodeEvent::SessionIdle { .. } | CodeEvent::FolderSuggested { .. } => {}
+            CodeEvent::SessionIdle { .. }
+            | CodeEvent::FolderSuggested { .. }
+            // The board has already taken this in.
+            | CodeEvent::Seen { .. } => {}
             CodeEvent::Inbox {
                 session_id,
                 messages,
@@ -1483,7 +1484,9 @@ impl CodeState {
                 self.board_access
                     .insert(address.trim().to_owned(), access.clone());
             }
-            CodeEvent::Error(message) => self.error = Some(message.clone()),
+            CodeEvent::AgentNotStarted { message, .. } | CodeEvent::Error(message) => {
+                self.error = Some(message.clone());
+            }
         }
     }
 

@@ -150,13 +150,20 @@ fn a_phone_answers_only_what_is_still_asked() {
 
 #[test]
 fn a_phone_starts_agents_only_in_known_projects_and_they_ask_first() {
-    let board = board();
+    let mut board = board();
     let start = |project: &str, helper: Option<&str>| AgentOperation::Start {
         project: project.into(),
         text: "Tidy up".into(),
         helper: helper.map(str::to_owned),
         own_copy: true,
     };
+    assert!(
+        start("/home/me/shop", Some("codex"))
+            .command(&board)
+            .is_err(),
+        "only a helper this computer has"
+    );
+    board.helpers = vec!["codex".into()];
     let Ok(CodeCommand::StartAgent(asked)) = start("/home/me/shop", Some("codex")).command(&board)
     else {
         panic!("starts");

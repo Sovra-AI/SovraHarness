@@ -69,6 +69,8 @@ Sovra runs on your computer. Start without an account. Add keys under **Models â
 
 A paired phone can show and switch the chat model.
 
+Run many coding agents at once. [See them in one place â†’](docs/coding-agents.md)
+
 <p align="center">
   <img src="docs/assets/readme/icon-share.svg" alt="Share what you know" width="48">
 </p>

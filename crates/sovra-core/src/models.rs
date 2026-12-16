@@ -701,6 +701,9 @@ pub struct ModelPreferences {
     pub language: UiLanguage,
     #[serde(default)]
     pub interface_scale: InterfaceScale,
+    /// Lines the Code message box was dragged to; `None` lets it follow its text.
+    #[serde(default)]
+    pub code_box_lines: Option<u8>,
     /// Standing context, tone, memory, tool, and safety preferences for the agent.
     #[serde(default)]
     pub agent_settings: AgentSettings,
@@ -1504,6 +1507,9 @@ pub enum ModelCommand {
     },
     SetInterfaceScale {
         scale: InterfaceScale,
+    },
+    SetCodeBoxLines {
+        lines: Option<u8>,
     },
     SetAgentSettings {
         settings: AgentSettings,

@@ -422,6 +422,14 @@ fn nav_context_badge(
             sovra_core::models::chrome(&state.language, ChromeKey::NavSetupBadge).to_owned(),
             true,
         )),
+        // Coding agents waiting for the person, wherever they are in Sovra.
+        NavTab::Code => {
+            let waiting = state
+                .code
+                .board
+                .count(sovra_core::code::board::AgentState::NeedsYou);
+            (waiting > 0).then(|| (waiting.to_string(), true))
+        }
         NavTab::Artifacts if !state.artifacts.artifacts.is_empty() => {
             Some((state.artifacts.artifacts.len().to_string(), false))
         }

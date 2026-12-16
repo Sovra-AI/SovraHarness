@@ -127,3 +127,22 @@ through its confined media reader, and stores decoded and re-encoded pixels.
 Static previews use visible project files recorded by Code’s successful writes.
 The phone can display these offline from the development server. Each update
 requires the result ID, session and current version to fetch its contents.
+
+### Many coding agents
+
+Coding agents can list the other agents in their project and send them short messages.
+Each agent's connection to Sovra's local tool server has its own secret, so the sender
+is known and cannot be claimed. A message is labelled as another agent's words and never
+as the person's approval. It stays inside one project, cannot wake an agent the person
+stopped, and is held for the person when the receiver may do more without asking than
+the sender. Counts limit how many are sent between two of the person's own requests.
+The label is a convention the receiving model reads, not an enforced barrier: an agent
+can still be persuaded by what another one writes, within its own permission mode.
+An agent's own copy (a Git worktree) keeps edits apart. It is not a sandbox.
+
+A paired phone can read the list of agents (titles, project folders, file names and the
+start of each reply) and allow or decline one waiting step, answer, message, stop or
+start an agent. It cannot choose "always allow", change a permission mode, start work in
+a project the computer does not already list, or start an agent that acts without
+asking first. Anyone holding an unlocked paired phone can do these things; remove a lost
+phone under **Remote control**.

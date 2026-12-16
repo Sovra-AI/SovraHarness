@@ -6,7 +6,8 @@ new changes by pulling the repository and rebuilding, not through the Update
 button.
 
 Sovra tells people about a few things while they are doing something else: a new
-version as soon as it is released, and a scheduled task that did not finish. They
+version as soon as it is released, a scheduled task that did not finish, and a coding
+agent that needs an answer, finished or got stuck. They
 appear behind a small bell at the top right of the window, on paired phones, and,
 for important news while Sovra is in the background, as the computer's own
 notification. One click installs the new version. If it is still downloading, that
@@ -34,8 +35,13 @@ settings live outside the folder the installer replaces.
 - **Skills.** `/notifications` (**See what's new**) opens the list; `/update`
   (**Update Sovra**) opens it and looks for a new version now.
 - **The computer's notification.** Only for high-priority items (a scheduled task
-  that failed) and a new version, only once per item, and only while Sovra's window
-  is not the one in front. Clicking it brings Sovra forward with the list open.
+  that failed), a new version and coding agents, only once per item, and only while
+  Sovra's window is not the one in front. Clicking it brings Sovra forward with the
+  list open, or on the agent it is about.
+- **Coding agents.** One item per agent, replaced as its news changes: "needs your OK"
+  and "has a question", "couldn't finish", "finished". Looking at the agent marks it
+  read, and answering it anywhere takes the request away. The **Code** page in the
+  sidebar shows how many are waiting. See [Many coding agents at once](coding-agents.md).
 
 ## Rules, and why
 
@@ -139,12 +145,26 @@ uses. The request and reply are pinned by
 and
 [`notifications-response.json`](../crates/sovra-core/src/remote_control/fixtures/notifications-response.json).
 
-There is no push service: a phone asks when it opens and while it is connected
-(every minute is plenty), and shows the list with the computer's count. iOS can
-only wake a closed app through Apple's push servers, and Android without Google
-needs a UnifiedPush distributor ([UnifiedPush in Nextcloud Talk](https://nextcloud.com/blog/unifiedpush-android-nextcloud-talk/));
-both would send what Sovra has to say through someone else's server, so a phone
-learns news when it next connects. A phone never installs an update: installing
+While a phone is connected, the computer tells it the moment the list changes, and
+the phone asks for the new one. The phone apps can show what is new as the phone's
+**own notifications**, once each; reading an item on the computer takes it off
+the phone. This is off until the person presses the
+button that turns it on, which is also when the phone asks for permission. Tapping
+one opens the agent it is about.
+
+There is no push service, so what a phone can say after you leave the app depends on
+the phone:
+
+- **Android** can stay connected with **Keep connected for notifications** in its
+  settings. It is off by default, shows a quiet notification with **Stop** while it
+  is on, and uses some battery.
+- **iPhone** keeps the connection for a few seconds after you leave the app, and iOS
+  allows an occasional look after that, at times it chooses. With the app closed, an
+  iPhone may say nothing until you open it.
+
+iOS can only wake a closed app through Apple's push servers, and Android without
+Google needs a UnifiedPush distributor ([UnifiedPush in Nextcloud Talk](https://nextcloud.com/blog/unifiedpush-android-nextcloud-talk/));
+both would send what Sovra has to say through someone else's server. A phone never installs an update: installing
 closes the window it is watching, so it asks the person to restart Sovra on the
 computer.
 

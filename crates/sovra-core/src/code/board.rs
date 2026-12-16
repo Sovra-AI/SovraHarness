@@ -118,6 +118,10 @@ impl AgentAsk {
 
 /// One session on the board.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts, each from its own event; the one state they add up to is `state()`"
+)]
 pub struct AgentCard {
     pub id: String,
     pub title: String,
@@ -148,6 +152,9 @@ pub struct AgentCard {
     pub last_words: String,
     /// It has worked since Sovra started, so other agents may be told about it.
     pub active: bool,
+    /// Its place among the saved sessions, newest first: what orders cards that
+    /// nothing has happened to yet.
+    place: i64,
     /// Steps running now, so `doing` falls back to the right one.
     running: BTreeMap<String, String>,
     goal_active: bool,
@@ -274,7 +281,7 @@ impl AgentCard {
         self.running.clear();
         match error {
             Some(STOPPED | STOPPED_BY_CLOSING) => {
-                self.doing = "Stopped".to_owned();
+                "Stopped".clone_into(&mut self.doing);
                 self.enter(AgentState::Quiet, now);
             }
             Some(error) => {
@@ -284,7 +291,7 @@ impl AgentCard {
             // The goal's review or the next queued message follows at once: saying
             // "Finished" now would call the person over for nothing.
             None if self.goal_active || self.queued => {
-                self.doing = "Carrying on…".to_owned();
+                "Carrying on…".clone_into(&mut self.doing);
                 self.enter(AgentState::Working, now);
             }
             None => self.finish(now),
@@ -336,7 +343,7 @@ impl AgentBoard {
                     AgentState::NeedsYou => a.since.cmp(&b.since),
                     _ => b.since.cmp(&a.since),
                 })
-                .then_with(|| a.title.cmp(&b.title))
+                .then_with(|| a.place.cmp(&b.place))
         });
         cards
     }
@@ -409,8 +416,11 @@ impl AgentBoard {
                 self.loaded = true;
                 self.cards
                     .retain(|id, _| sessions.iter().any(|session| session.id == *id));
-                for session in sessions {
+                for (place, session) in (0i64..).zip(sessions) {
                     self.describe(session, now);
+                    if let Some(card) = self.card(&session.id) {
+                        card.place = place;
+                    }
                 }
                 None
             }
