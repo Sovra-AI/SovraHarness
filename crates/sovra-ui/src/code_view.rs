@@ -458,7 +458,7 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a session…"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find an agent…"));
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("Session name"));
         let model = selector(Vec::new(), window, cx);
         let device = selector(Vec::new(), window, cx);
@@ -1939,12 +1939,16 @@ impl CodeView {
         self.picking = true;
         self.picker = Some(cx.spawn_in(window, async move |this, cx| {
             let result = selection.await;
-            let _ = this.update_in(cx, |view, _, cx| {
+            let _ = this.update_in(cx, |view, window, cx| {
                 view.picking = false;
                 match result {
                     Ok(Ok(Some(paths))) => {
                         if let Some(path) = paths.first() {
                             if let Some(folder) = path.to_str() {
+                                if view.page == Page::New {
+                                    view.new_agent_in(folder, window, cx);
+                                    return;
+                                }
                                 view.send(
                                     CodeCommand::Open {
                                         folder: folder.to_owned(),
@@ -2594,6 +2598,17 @@ impl CodeView {
                             ),
                     )
                     .child(
+                        design::button("code-more-close", "", cx)
+                            .ghost()
+                            .icon(IconName::Close)
+                            .accessibility_label("Close More")
+                            .tooltip("Back to the conversation (Esc)")
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.panels.strip = Strip::None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
                         design::button("code-rename", "Rename", cx)
                             .ghost()
                             .disabled(self.pending.is_some())
@@ -2641,17 +2656,6 @@ impl CodeView {
                                     },
                                     cx,
                                 );
-                            })),
-                    )
-                    .child(
-                        design::button("code-more-close", "", cx)
-                            .ghost()
-                            .icon(IconName::Close)
-                            .accessibility_label("Close More")
-                            .tooltip("Back to the conversation (Esc)")
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.panels.strip = Strip::None;
-                                cx.notify();
                             })),
                     ),
             );
@@ -3684,16 +3688,6 @@ impl CodeView {
         } else {
             body.child(actions).child(folder)
         };
-        let body = body.child(
-            div()
-                .whitespace_normal()
-                .text_center()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child(
-                    "Your projects are under Projects. The model and the language are under More.",
-                ),
-        );
         div()
             .id("code-workspace-scroll")
             .test_support()

@@ -311,6 +311,59 @@ fn a_new_agent_starts_from_one_box_and_gets_its_own_copy_when_one_is_busy(cx: &m
     }
 }
 
+#[gpui_kit::test]
+fn the_first_agent_is_given_its_folder_on_the_same_page(cx: &mut TestAppContext) {
+    for at in SIZES {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(at.2), cx);
+        });
+        let window = cx.open_window(size(px(at.0), px(at.1)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        let desk = Desk {
+            window: window.into(),
+            commands,
+            events,
+        };
+        desk.deliver(
+            CodeEvent::Loaded {
+                sessions: Vec::new(),
+                sandboxed: false,
+            },
+            cx,
+        );
+        desk.drain();
+        desk.draw(cx, |window, cx| {
+            show_all(window, cx);
+            reveal(window, "code-agents", "code-agents-new", cx);
+            window.click("code-agents-new", cx);
+            window.render_frame(cx);
+            window.input("Make a shop page", cx);
+            reveal(window, "code-new-agent", "code-new-agent-path", cx);
+            window.click("code-new-agent-path", cx);
+            window.input("~/Projects/shop", cx);
+            window.render_frame(cx);
+            reveal(window, "code-new-agent", "code-new-agent-start", cx);
+            window.click("code-new-agent-start", cx);
+        });
+        assert!(
+            desk.drain().iter().any(|command| matches!(
+                command,
+                Command::Code(CodeCommand::StartAgent(AgentStart { folder, prompt, own_copy: false, .. }))
+                    if folder == "~/Projects/shop" && prompt == "Make a shop page"
+            )),
+            "it starts in the typed folder at {at:?}"
+        );
+    }
+}
+
 fn git_status(id: &str) -> CodeEvent {
     CodeEvent::Git {
         session_id: id.into(),

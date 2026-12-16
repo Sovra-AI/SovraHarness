@@ -246,11 +246,17 @@ fn copies_belong_to_their_project_and_overlaps_are_named() {
         desk.board.overlaps("a"),
         [("src/lib.rs".to_owned(), "Agent b".to_owned())]
     );
+    assert!(desk.board.get("b").unwrap().to_bring_in);
+    assert!(!desk.board.get("main").unwrap().to_bring_in);
     desk.see(&CodeEvent::BroughtIn {
         session_id: "b".into(),
         into: "main".into(),
     });
+    assert!(!desk.board.get("b").unwrap().to_bring_in);
     assert_eq!(desk.board.overlaps("a"), []);
+    // More work, even by commands that name no files, can be brought in again.
+    desk.see(&started("b"));
+    assert!(desk.board.get("b").unwrap().to_bring_in);
 }
 
 #[test]

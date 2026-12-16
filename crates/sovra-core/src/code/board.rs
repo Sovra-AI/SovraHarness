@@ -148,6 +148,9 @@ pub struct AgentCard {
     pub plan: Option<(usize, usize)>,
     /// Project-relative files it changed in this run of Sovra.
     pub files: BTreeSet<String>,
+    /// Its own copy may hold work the project does not have. Not read from `files`: a
+    /// command can change files without Sovra seeing which.
+    pub to_bring_in: bool,
     /// The end of its last reply.
     pub last_words: String,
     /// It has worked since Sovra started, so other agents may be told about it.
@@ -172,6 +175,8 @@ impl AgentCard {
             ..Self::default()
         };
         card.describe(session);
+        // What it did before this run of Sovra is not known, so it can be offered.
+        card.to_bring_in = card.own_copy;
         card
     }
 
@@ -229,6 +234,7 @@ impl AgentCard {
     }
 
     fn started(&mut self, now: Timestamp) {
+        self.to_bring_in = self.own_copy;
         self.turn = true;
         self.active = true;
         self.replying = false;
@@ -549,7 +555,9 @@ impl AgentBoard {
             }
             // Its changes are in the project now; they overlap with nobody.
             CodeEvent::BroughtIn { session_id, .. } => {
-                self.card(session_id)?.files.clear();
+                let card = self.card(session_id)?;
+                card.files.clear();
+                card.to_bring_in = false;
                 Some(session_id)
             }
             CodeEvent::EnginesFound { engines } => {

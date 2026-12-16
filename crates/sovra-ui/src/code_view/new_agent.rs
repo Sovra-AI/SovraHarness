@@ -6,11 +6,11 @@ use sovra_core::code::AgentStart;
 use sovra_core::code::board;
 
 impl CodeView {
-    /// Opens New agent. Without a project to work in it becomes the Start page; see
-    /// [`Self::sync_new_agent`].
+    /// Opens New agent.
     pub(crate) fn show_new_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.new_agent.own_copy = None;
         self.new_agent.problem = None;
+        self.new_agent.elsewhere = false;
         self.page = Page::New;
         self.panels.strip = Strip::None;
         if !self.rail_fits() {
@@ -47,6 +47,31 @@ impl CodeView {
             .unwrap_or_default()
     }
 
+    /// The folder the new agent will work in.
+    fn target(&self, cx: &App) -> Option<String> {
+        if self.new_agent.elsewhere {
+            let typed = self.new_agent.folder.read(cx).value().trim().to_owned();
+            (!typed.is_empty()).then_some(typed)
+        } else {
+            self.new_agent.project.clone()
+        }
+    }
+
+    /// A folder picked for the new agent.
+    pub(super) fn new_agent_in(
+        &mut self,
+        folder: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.new_agent.elsewhere = true;
+        self.new_agent.own_copy = None;
+        self.new_agent.folder.update(cx, |input, cx| {
+            input.set_value(folder.to_owned(), window, cx);
+        });
+        cx.notify();
+    }
+
     /// Whether the new agent gets its own copy: the person's choice, or yes when
     /// another agent is busy in that project and it is kept in git.
     fn wants_copy(&self, cx: &App) -> bool {
@@ -56,17 +81,17 @@ impl CodeView {
     }
 
     fn folder_busy(&self, cx: &App) -> bool {
-        let Some(project) = &self.new_agent.project else {
+        let Some(project) = self.target(cx) else {
             return false;
         };
         self.shell
             .upgrade()
-            .is_some_and(|shell| shell.read(cx).state.code.board.folder_in_use(project))
+            .is_some_and(|shell| shell.read(cx).state.code.board.folder_in_use(&project))
     }
 
     /// Whether an agent already told Sovra this project has branches.
     fn in_git(&self, cx: &App) -> bool {
-        let Some(project) = &self.new_agent.project else {
+        let Some(project) = self.target(cx) else {
             return false;
         };
         self.shell.upgrade().is_some_and(|shell| {
@@ -77,7 +102,7 @@ impl CodeView {
                 .board
                 .cards()
                 .iter()
-                .any(|card| card.project == *project && card.branch.is_some())
+                .any(|card| card.project == project && card.branch.is_some())
         })
     }
 
@@ -98,17 +123,9 @@ impl CodeView {
         self.new_agent.refresh = false;
         let known = self.known_projects(cx);
         if known.is_empty() {
-            // The first project: what was typed goes along, and starts there.
-            let prompt = self.new_agent.prompt.read(cx).value().trim().to_owned();
-            if prompt.is_empty() {
-                self.show_start(cx);
-            } else {
-                self.new_agent
-                    .prompt
-                    .update(cx, |input, cx| input.set_value("", window, cx));
-                self.carry_request(prompt, cx);
-            }
-            return;
+            // The first project: its folder is asked for here.
+            self.new_agent.elsewhere = true;
+            self.new_agent.project = None;
         }
         if self
             .new_agent
@@ -187,12 +204,7 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) {
         let prompt = self.new_agent.prompt.read(cx).value().trim().to_owned();
-        let Some(folder) = self
-            .new_agent
-            .project
-            .clone()
-            .filter(|_| !prompt.is_empty())
-        else {
+        let Some(folder) = self.target(cx).filter(|_| !prompt.is_empty()) else {
             return;
         };
         let engine = self
@@ -232,10 +244,14 @@ impl CodeView {
             .new_agent
             .started
             .take_if(|started| started.title == session.title)
-            && started.follow
-            && self.page == Page::New
         {
-            self.page = Page::Session;
+            // Its folder is one of the projects now.
+            self.new_agent.elsewhere = false;
+            self.new_agent.project = Some(board::project_of(session));
+            self.new_agent.refresh = true;
+            if started.follow && self.page == Page::New {
+                self.page = Page::Session;
+            }
         }
     }
 
@@ -261,8 +277,8 @@ impl CodeView {
                 .prompt
                 .update(cx, |input, cx| input.set_value(prompt, window, cx));
         }
-        let ready = self.new_agent.project.is_some()
-            && !self.new_agent.prompt.read(cx).value().trim().is_empty();
+        let ready =
+            self.target(cx).is_some() && !self.new_agent.prompt.read(cx).value().trim().is_empty();
         let busy = self.folder_busy(cx);
         let own_copy = self.wants_copy(cx);
         let body = v_flex()
@@ -303,22 +319,36 @@ impl CodeView {
                     .flex_wrap()
                     .items_end()
                     .gap(t.space.small)
-                    .child(labelled(
-                        "code-new-agent-project-field",
-                        "Project",
-                        Select::new(&self.new_agent.projects)
-                            .cursor_pointer()
-                            .id("code-new-agent-project")
-                            .accessibility_label(format!(
-                                "Project: {}",
-                                self.new_agent
-                                    .project
-                                    .as_deref()
-                                    .map_or("none", board::folder_name)
-                            ))
-                            .size_full(),
-                        cx,
-                    ))
+                    .child(if self.new_agent.elsewhere {
+                        labelled(
+                            "code-new-agent-project-field",
+                            "Project folder",
+                            Input::new(&self.new_agent.folder)
+                                .id("code-new-agent-path")
+                                .aria_label("Project folder, for example ~/Projects/my-app")
+                                .size_full(),
+                            cx,
+                        )
+                        .into_any_element()
+                    } else {
+                        labelled(
+                            "code-new-agent-project-field",
+                            "Project",
+                            Select::new(&self.new_agent.projects)
+                                .cursor_pointer()
+                                .id("code-new-agent-project")
+                                .accessibility_label(format!(
+                                    "Project: {}",
+                                    self.new_agent
+                                        .project
+                                        .as_deref()
+                                        .map_or("none", board::folder_name)
+                                ))
+                                .size_full(),
+                            cx,
+                        )
+                        .into_any_element()
+                    })
                     .child(labelled(
                         "code-new-agent-mode-field",
                         "How much it asks first",
@@ -333,10 +363,44 @@ impl CodeView {
                         cx,
                     ))
                     .child(
-                        design::button("code-new-agent-folder", "Another folder…", cx)
-                            .ghost()
-                            .icon(IconName::FolderOpen)
-                            .on_click(cx.listener(|view, _, _, cx| view.show_start(cx))),
+                        design::button(
+                            "code-new-agent-folder",
+                            if self.new_agent.elsewhere {
+                                "Choose a folder…"
+                            } else {
+                                "Another folder…"
+                            },
+                            cx,
+                        )
+                        .ghost()
+                        .icon(IconName::FolderOpen)
+                        .tooltip("Any folder on this computer; a new one is made if it isn't there")
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            if view.new_agent.elsewhere {
+                                view.choose_folder(window, cx);
+                            } else {
+                                view.new_agent.elsewhere = true;
+                                view.new_agent.own_copy = None;
+                                view.new_agent
+                                    .folder
+                                    .read(cx)
+                                    .focus_handle(cx)
+                                    .focus(window, cx);
+                                cx.notify();
+                            }
+                        })),
+                    )
+                    .children(
+                        (self.new_agent.elsewhere && self.new_agent.project.is_some()).then(|| {
+                            design::button("code-new-agent-known", "My projects", cx)
+                                .ghost()
+                                .tooltip("Back to the projects you already use")
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.new_agent.elsewhere = false;
+                                    view.new_agent.own_copy = None;
+                                    cx.notify();
+                                }))
+                        }),
                     ),
             )
             .child(copy_choice(own_copy, busy, cx))
@@ -520,6 +584,9 @@ pub(super) struct NewAgent {
     pub(super) projects: Entity<Selector>,
     pub(super) modes: Entity<Selector>,
     pub(super) project: Option<String>,
+    /// A folder that is not one of the projects yet, and the box it is typed in.
+    elsewhere: bool,
+    pub(super) folder: Entity<InputState>,
     engine: Option<String>,
     pub(super) mode: PermissionMode,
     /// The person's own choice; `None` decides from who else is working there.
@@ -542,6 +609,8 @@ impl NewAgent {
             projects: selector(Vec::new(), window, cx),
             modes: selector(Vec::new(), window, cx),
             project: None,
+            elsewhere: false,
+            folder: cx.new(|cx| InputState::new(window, cx).placeholder("~/Projects/my-app")),
             engine: None,
             mode: PermissionMode::Manual,
             own_copy: None,
@@ -565,6 +634,14 @@ impl NewAgent {
                     InputEvent::PressEnter { shift: false, .. } => {
                         view.start_agent(false, window, cx);
                     }
+                    _ => cx.notify(),
+                },
+            ),
+            cx.subscribe_in(
+                &self.folder,
+                window,
+                |view, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => view.start_agent(false, window, cx),
                     _ => cx.notify(),
                 },
             ),

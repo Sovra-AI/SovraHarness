@@ -391,7 +391,7 @@ conversation. A press needs a visible target; scroll the conversation to it firs
 
 `Projects` shows the list of agents and projects, which stands beside the conversation
 in a wide window from the start. `Start something new` in it begins a new project.
-`Archived` in it shows the ones put away, and is named `Recent` while they show.
+Once something has been archived, `Recent` and `Archived` in it choose which ones show.
 
 In a window too narrow for them side by side, Code shows one of the projects list, the
 files, the file viewer or the conversation. A phone reads whichever is there and uses

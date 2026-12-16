@@ -467,7 +467,7 @@ mod agents {
     #[test]
     fn an_agent_that_needs_the_person_says_so_and_takes_it_back_once_answered() {
         let mut bell = Bell::new();
-        assert_eq!(bell.see(started("a")), []);
+        assert_eq!(bell.see(started("a")).len(), 0);
         assert_eq!(
             bell.see(call("a", "1", CallState::Asking, None)),
             ["Agent a needs your OK"]
@@ -482,7 +482,7 @@ mod agents {
             })
         );
         // The same request repeated (its row redrawn) does not ring again.
-        assert_eq!(bell.see(call("a", "1", CallState::Asking, None)), []);
+        assert_eq!(bell.see(call("a", "1", CallState::Asking, None)).len(), 0);
         bell.see(call("a", "1", CallState::Running, None));
         assert_eq!(bell.inbox.items(), []);
     }
@@ -503,7 +503,7 @@ mod agents {
             ["Agent a couldn’t finish"]
         );
         bell.see(started("a"));
-        assert_eq!(bell.see(ended("a", Some(STOPPED))), []);
+        assert_eq!(bell.see(ended("a", Some(STOPPED))).len(), 0);
         assert_eq!(bell.inbox.items(), []);
     }
 

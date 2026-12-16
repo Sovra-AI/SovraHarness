@@ -24,6 +24,14 @@ pub(super) enum RailItem {
     Row(Box<SessionRow>),
 }
 
+/// Whether an agent works in its own copy, and if that holds work to bring in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OwnCopy {
+    No,
+    BroughtIn,
+    ToBringIn,
+}
+
 /// One agent as this page draws it.
 #[derive(Clone)]
 pub(super) struct SessionRow {
@@ -39,7 +47,7 @@ pub(super) struct SessionRow {
     asks: Vec<AgentAsk>,
     /// `my-app · feat/login · Claude`.
     place: String,
-    own_copy: bool,
+    copy: OwnCopy,
     plan: Option<(usize, usize)>,
     files: usize,
     last_words: String,
@@ -58,10 +66,15 @@ impl SessionRow {
             doing: card.doing.clone(),
             asks: card.asks.clone(),
             place: card.place(),
-            own_copy: card.own_copy,
+            copy: match (card.own_copy, card.to_bring_in) {
+                (false, _) => OwnCopy::No,
+                (true, false) => OwnCopy::BroughtIn,
+                (true, true) => OwnCopy::ToBringIn,
+            },
             plan: card.plan,
             files: card.files.len(),
-            last_words: card.last_words.clone(),
+            // Shown as plain words, so without the marks of a formatted reply.
+            last_words: card.last_words.replace("**", "").replace('`', ""),
         }
     }
 
@@ -222,6 +235,7 @@ impl CodeView {
             .cloned()
             .collect();
         let empty = rows.is_empty();
+        let any_archived = snapshot.rows.iter().any(|row| row.archived);
         // Headings appear once something is going on; a plain list needs none.
         let grouped = !self.archived && rows.iter().any(|row| row.state != AgentState::Quiet);
         let mut items = vec![RailItem::Header];
@@ -242,7 +256,7 @@ impl CodeView {
         let keys: Vec<_> = items
             .iter()
             .map(|item| match item {
-                RailItem::Header => String::new(),
+                RailItem::Header => format!("{any_archived}{}", self.archived),
                 RailItem::Group(state, count) => format!("{state:?}{count}"),
                 RailItem::Row(row) => row.key(),
             })
@@ -275,7 +289,7 @@ impl CodeView {
                 list(
                     self.session_list.clone(),
                     cx.processor(move |view, index, _, cx| match items.get(index) {
-                        Some(RailItem::Header) => view.session_header(empty, cx),
+                        Some(RailItem::Header) => view.session_header(empty, any_archived, cx),
                         Some(RailItem::Group(state, count)) => group_heading(*state, *count, cx),
                         Some(RailItem::Row(row)) => {
                             view.session_row(row, active.as_deref() == Some(&row.id), cx)
@@ -288,7 +302,12 @@ impl CodeView {
             .into_any_element()
     }
 
-    fn session_header(&self, empty: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn session_header(
+        &self,
+        empty: bool,
+        any_archived: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = design::tokens(cx);
         let mut header = v_flex()
             .w_full()
@@ -354,38 +373,39 @@ impl CodeView {
                     ),
             )
             .child(
+                h_flex().w_full().min_w_0().gap(t.space.compact).child(
+                    div().flex_1().min_w_0().child(
+                        Input::new(&self.search)
+                            .id("code-session-search")
+                            .aria_label("Find a Code session")
+                            .w_full(),
+                    ),
+                ),
+            );
+        // Only once something was put away. Both choices show at the same time, which is
+        // also how a paired phone reads them.
+        if self.archived || any_archived {
+            let choice = |id: &'static str, label: &'static str, archived: bool| {
+                design::button(id, label, cx)
+                    .small()
+                    .ghost()
+                    .selected(self.archived == archived)
+                    .toggled(self.archived == archived)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.archived = archived;
+                        cx.notify();
+                    }))
+            };
+            header = header.child(
                 h_flex()
                     .w_full()
                     .min_w_0()
+                    .flex_wrap()
                     .gap(t.space.compact)
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(&self.search)
-                                .id("code-session-search")
-                                .aria_label("Find a Code session")
-                                .w_full(),
-                        ),
-                    )
-                    .child(
-                        // Named for what it shows next; phones press it by that name.
-                        if self.archived {
-                            design::button("code-recent", "", cx)
-                                .icon(IconName::ArchiveRestore)
-                                .accessibility_label("Recent")
-                                .tooltip("Back to the agents you use")
-                        } else {
-                            design::button("code-archived", "", cx)
-                                .icon(IconName::Archive)
-                                .accessibility_label("Archived")
-                                .tooltip("See the ones you put away")
-                        }
-                        .ghost()
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.archived = !view.archived;
-                            cx.notify();
-                        })),
-                    ),
+                    .child(choice("code-recent", "Recent", false))
+                    .child(choice("code-archived", "Archived", true)),
             );
+        }
         if empty {
             header = header.child(
                 div()
@@ -729,7 +749,7 @@ impl CodeView {
             1 => facts.push("1 file changed".to_owned()),
             files => facts.push(format!("{files} files changed")),
         }
-        if row.own_copy {
+        if row.copy != OwnCopy::No {
             facts.push("In its own copy".to_owned());
         }
         facts.push(sovra_core::notifications::when(
@@ -863,7 +883,7 @@ impl CodeView {
             AgentState::NeedsYou => None,
             AgentState::Finished | AgentState::Stuck | AgentState::Quiet => {
                 let id = row.id.clone();
-                let bring = (row.own_copy && row.files > 0)
+                let bring = (row.copy == OwnCopy::ToBringIn)
                     .then(|| Self::bring_in_button("card", &row.id, &row.title, cx));
                 Some(
                     actions
@@ -927,7 +947,7 @@ impl CodeView {
             .into_iter()
             .find(|row| row.id == session_id)?;
         let shared = self.shared_files(session_id, cx);
-        let ready = row.own_copy && row.files > 0 && !row.running;
+        let ready = row.copy == OwnCopy::ToBringIn && !row.running;
         if !ready && shared.is_none() {
             return None;
         }

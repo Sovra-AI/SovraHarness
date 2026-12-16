@@ -13,6 +13,7 @@ what was decided and what is still open. The rest of the Code tab is in
    work, and press **Start**. The project and how much the agent asks first are filled
    in from the last agent in that project. **Start and add another** keeps the page
    open for the next one. `/new-agent fix the login page` does the same from chat.
+   With no project yet, the same page asks for its folder.
 2. **Its own copy.** When another agent is already busy in that project, the switch
    **Give it its own copy of the project** turns itself on. The agent then works in a
    separate folder on its own branch (a Git worktree), so two agents never write
@@ -25,8 +26,9 @@ what was decided and what is still open. The rest of the Code tab is in
 4. **Notifications.** The bell, the computer's own notification and a connected
    phone say when an agent needs your OK, has a question, finished or got stuck.
    Clicking one opens that agent. Looking at an agent clears its news.
-5. **Bring into project.** When a copy is ready, this adds its changes to the
-   project. Uncommitted work is committed first. If the changes do not fit
+5. **Bring into project.** Offered each time an agent in its own copy finishes, on
+   its card and under its conversation, this adds its changes to the project. If it
+   changed nothing, Sovra says there is nothing new to bring in. Uncommitted work is committed first. If the changes do not fit
    together, the project is left exactly as it was and Sovra says why. A card warns
    early when two agents changed the same file.
 

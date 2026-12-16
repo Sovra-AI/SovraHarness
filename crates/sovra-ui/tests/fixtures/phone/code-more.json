@@ -267,7 +267,7 @@
         "x": 865.0,
         "y": 87.0,
         "width": 415.0,
-        "height": 692.5
+        "height": 787.5
       }
     },
     {
@@ -276,8 +276,20 @@
       "bounds": {
         "x": 882.0,
         "y": 104.0,
-        "width": 290.0,
+        "width": 250.0,
         "height": 22.5
+      }
+    },
+    {
+      "target": "56039d0f527c158e",
+      "label": "Close More",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 1140.0,
+        "y": 106.0,
+        "width": 32.0,
+        "height": 36.0
       }
     },
     {
@@ -438,18 +450,6 @@
       }
     },
     {
-      "target": "56039d0f527c158e",
-      "label": "Close More",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 981.0,
-        "y": 196.5,
-        "width": 32.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "88a20c195a32b4bf",
       "label": "Plugins",
       "role": "Button",
@@ -506,15 +506,15 @@
       }
     },
     {
-      "target": "13f0b13c3c790613",
-      "label": "Change the Code model",
-      "role": "Button",
+      "target": "8c439b32ecc7e610",
+      "label": "Helper",
+      "role": "Heading",
       "visible": true,
       "bounds": {
         "x": 882.0,
         "y": 248.5,
         "width": 381.0,
-        "height": 36.0
+        "height": 27.0
       }
     },
     {
@@ -561,13 +561,15 @@
       }
     },
     {
-      "target": "812096e4d0e24afc",
+      "target": "13f0b13c3c790613",
+      "label": "Change the Code model",
+      "role": "Button",
       "visible": true,
       "bounds": {
         "x": 882.0,
-        "y": 300.5,
+        "y": 291.5,
         "width": 381.0,
-        "height": 56.0
+        "height": 36.0
       }
     },
     {
@@ -604,29 +606,6 @@
       }
     },
     {
-      "target": "197c3e5a2e396d15",
-      "visible": true,
-      "bounds": {
-        "x": 882.0,
-        "y": 320.5,
-        "width": 381.0,
-        "height": 39.0
-      }
-    },
-    {
-      "target": "02a7b1b4e95265fc",
-      "label": "Who does the coding: Sovra",
-      "role": "ComboBox",
-      "visible": true,
-      "expanded": false,
-      "bounds": {
-        "x": 882.0,
-        "y": 320.5,
-        "width": 381.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "1e8384be8f938ca0",
       "label": "Groups",
       "role": "Button",
@@ -660,6 +639,16 @@
       }
     },
     {
+      "target": "812096e4d0e24afc",
+      "visible": true,
+      "bounds": {
+        "x": 882.0,
+        "y": 343.5,
+        "width": 381.0,
+        "height": 56.0
+      }
+    },
+    {
       "target": "5e8c5a270f000e94",
       "visible": true,
       "bounds": {
@@ -670,34 +659,24 @@
       }
     },
     {
-      "target": "2958ea23545983f1",
+      "target": "197c3e5a2e396d15",
       "visible": true,
       "bounds": {
         "x": 882.0,
-        "y": 364.5,
-        "width": 381.0,
-        "height": 56.0
-      }
-    },
-    {
-      "target": "3199ed00bc155d53",
-      "visible": true,
-      "bounds": {
-        "x": 882.0,
-        "y": 384.5,
+        "y": 363.5,
         "width": 381.0,
         "height": 39.0
       }
     },
     {
-      "target": "c29c545c46051dc7",
-      "label": "Code session model: Use the chat model",
+      "target": "02a7b1b4e95265fc",
+      "label": "Who does the coding: Sovra",
       "role": "ComboBox",
       "visible": true,
       "expanded": false,
       "bounds": {
         "x": 882.0,
-        "y": 384.5,
+        "y": 363.5,
         "width": 381.0,
         "height": 36.0
       }
@@ -736,6 +715,16 @@
       }
     },
     {
+      "target": "2958ea23545983f1",
+      "visible": true,
+      "bounds": {
+        "x": 882.0,
+        "y": 407.5,
+        "width": 381.0,
+        "height": 56.0
+      }
+    },
+    {
       "target": "ea561b5c64a2bfe0",
       "label": "Training",
       "role": "Button",
@@ -769,34 +758,24 @@
       }
     },
     {
-      "target": "f5bcbc1528a48aeb",
+      "target": "3199ed00bc155d53",
       "visible": true,
       "bounds": {
         "x": 882.0,
-        "y": 428.5,
-        "width": 381.0,
-        "height": 56.0
-      }
-    },
-    {
-      "target": "30b910922df13821",
-      "visible": true,
-      "bounds": {
-        "x": 882.0,
-        "y": 448.5,
+        "y": 427.5,
         "width": 381.0,
         "height": 39.0
       }
     },
     {
-      "target": "25da29fe5957b1d9",
-      "label": "How much the helper thinks: Think a little",
+      "target": "c29c545c46051dc7",
+      "label": "Code session model: Use the chat model",
       "role": "ComboBox",
       "visible": true,
       "expanded": false,
       "bounds": {
         "x": 882.0,
-        "y": 448.5,
+        "y": 427.5,
         "width": 381.0,
         "height": 36.0
       }
@@ -835,6 +814,16 @@
       }
     },
     {
+      "target": "f5bcbc1528a48aeb",
+      "visible": true,
+      "bounds": {
+        "x": 882.0,
+        "y": 471.5,
+        "width": 381.0,
+        "height": 56.0
+      }
+    },
+    {
       "target": "5929d1f078652cd3",
       "visible": true,
       "bounds": {
@@ -842,6 +831,29 @@
         "y": 489.0,
         "width": 239.0,
         "height": 200.0
+      }
+    },
+    {
+      "target": "30b910922df13821",
+      "visible": true,
+      "bounds": {
+        "x": 882.0,
+        "y": 491.5,
+        "width": 381.0,
+        "height": 39.0
+      }
+    },
+    {
+      "target": "25da29fe5957b1d9",
+      "label": "How much the helper thinks: Think a little",
+      "role": "ComboBox",
+      "visible": true,
+      "expanded": false,
+      "bounds": {
+        "x": 882.0,
+        "y": 491.5,
+        "width": 381.0,
+        "height": 36.0
       }
     },
     {
@@ -855,16 +867,6 @@
       }
     },
     {
-      "target": "44d6c29c63e9a813",
-      "visible": true,
-      "bounds": {
-        "x": 882.0,
-        "y": 492.5,
-        "width": 381.0,
-        "height": 56.0
-      }
-    },
-    {
       "target": "708e43dd8b54795e",
       "label": "Search chats",
       "role": "TextInput",
@@ -874,29 +876,6 @@
         "y": 494.0,
         "width": 189.0,
         "height": 20.0
-      }
-    },
-    {
-      "target": "30a86b6373cfe451",
-      "visible": true,
-      "bounds": {
-        "x": 882.0,
-        "y": 512.5,
-        "width": 381.0,
-        "height": 39.0
-      }
-    },
-    {
-      "target": "969279de0a922540",
-      "label": "Agent: Project default",
-      "role": "ComboBox",
-      "visible": true,
-      "expanded": false,
-      "bounds": {
-        "x": 882.0,
-        "y": 512.5,
-        "width": 381.0,
-        "height": 36.0
       }
     },
     {
@@ -936,13 +915,36 @@
       }
     },
     {
-      "target": "71ecb207871da75c",
+      "target": "44d6c29c63e9a813",
       "visible": true,
       "bounds": {
         "x": 882.0,
-        "y": 556.5,
+        "y": 535.5,
         "width": 381.0,
         "height": 56.0
+      }
+    },
+    {
+      "target": "30a86b6373cfe451",
+      "visible": true,
+      "bounds": {
+        "x": 882.0,
+        "y": 555.5,
+        "width": 381.0,
+        "height": 39.0
+      }
+    },
+    {
+      "target": "969279de0a922540",
+      "label": "Agent: Project default",
+      "role": "ComboBox",
+      "visible": true,
+      "expanded": false,
+      "bounds": {
+        "x": 882.0,
+        "y": 555.5,
+        "width": 381.0,
+        "height": 36.0
       }
     },
     {
@@ -978,26 +980,13 @@
       }
     },
     {
-      "target": "71b947bd1d580642",
+      "target": "71ecb207871da75c",
       "visible": true,
       "bounds": {
         "x": 882.0,
-        "y": 576.5,
+        "y": 599.5,
         "width": 381.0,
-        "height": 39.0
-      }
-    },
-    {
-      "target": "ef8539b9b44f0a1c",
-      "label": "Language for new code: Let the helper decide",
-      "role": "ComboBox",
-      "visible": true,
-      "expanded": false,
-      "bounds": {
-        "x": 882.0,
-        "y": 576.5,
-        "width": 381.0,
-        "height": 36.0
+        "height": 56.0
       }
     },
     {
@@ -1013,26 +1002,25 @@
       }
     },
     {
-      "target": "1355b46d35b43eef",
-      "label": "Set up a model",
-      "role": "Button",
+      "target": "71b947bd1d580642",
       "visible": true,
       "bounds": {
         "x": 882.0,
-        "y": 628.5,
-        "width": 150.0,
-        "height": 36.0
+        "y": 619.5,
+        "width": 381.0,
+        "height": 39.0
       }
     },
     {
-      "target": "f18fc81c7832aa5f",
-      "label": "Instructions · 0",
-      "role": "Button",
+      "target": "ef8539b9b44f0a1c",
+      "label": "Language for new code: Let the helper decide",
+      "role": "ComboBox",
       "visible": true,
+      "expanded": false,
       "bounds": {
-        "x": 1040.0,
-        "y": 628.5,
-        "width": 167.0,
+        "x": 882.0,
+        "y": 619.5,
+        "width": 381.0,
         "height": 36.0
       }
     },
@@ -1069,31 +1057,19 @@
       }
     },
     {
-      "target": "8ac7b349122c0f3a",
-      "label": "Show thinking",
-      "role": "Button",
+      "target": "856456a5dfa9dae7",
+      "label": "Conversation",
+      "role": "Heading",
       "visible": true,
       "bounds": {
         "x": 882.0,
-        "y": 672.5,
-        "width": 142.0,
-        "height": 36.0
+        "y": 671.5,
+        "width": 381.0,
+        "height": 27.0
       }
     },
     {
-      "target": "d5c0338e557a6edc",
-      "label": "Copy draft",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 1032.0,
-        "y": 672.5,
-        "width": 141.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "131053e7de3e3774",
+      "target": "ddbc9be085b4d951",
       "label": "Describe your next code change",
       "role": "MultilineTextInput",
       "visible": true,
@@ -1105,7 +1081,7 @@
       }
     },
     {
-      "target": "3ba112d52745e911",
+      "target": "e7833936b910bb92",
       "visible": true,
       "bounds": {
         "x": 289.0,
@@ -1133,6 +1109,30 @@
         "x": 8.0,
         "y": 702.0,
         "width": 239.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "1355b46d35b43eef",
+      "label": "Set up a model",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 882.0,
+        "y": 714.5,
+        "width": 150.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "f18fc81c7832aa5f",
+      "label": "Instructions · 0",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 1040.0,
+        "y": 714.5,
+        "width": 167.0,
         "height": 36.0
       }
     },
@@ -1210,13 +1210,27 @@
       }
     },
     {
-      "target": "536bdaea9fdf4aac",
+      "target": "8ac7b349122c0f3a",
+      "label": "Show thinking",
+      "role": "Button",
       "visible": true,
       "bounds": {
         "x": 882.0,
-        "y": 744.5,
-        "width": 381.0,
-        "height": 18.0
+        "y": 758.5,
+        "width": 142.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "d5c0338e557a6edc",
+      "label": "Copy draft",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 1032.0,
+        "y": 758.5,
+        "width": 141.0,
+        "height": 36.0
       }
     },
     {
@@ -1544,6 +1558,28 @@
       }
     },
     {
+      "target": "72dfd5ba06d1ac98",
+      "label": "Git",
+      "role": "Heading",
+      "visible": false,
+      "bounds": {
+        "x": 882.0,
+        "y": 810.5,
+        "width": 381.0,
+        "height": 27.0
+      }
+    },
+    {
+      "target": "536bdaea9fdf4aac",
+      "visible": false,
+      "bounds": {
+        "x": 882.0,
+        "y": 839.5,
+        "width": 381.0,
+        "height": 18.0
+      }
+    },
+    {
       "target": "bac67344a4d63eba",
       "label": "Ask: Sign-ups · Done",
       "role": "ListItem",
@@ -1628,13 +1664,13 @@
       }
     }
   ],
-  "total": 143,
+  "total": 146,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
   "chat_session": "chat-00000000000000000000000000000000-0",
   "code_session": "garden",
-  "revision": "73ddc567c5280da8",
-  "view": "e8c90348fb623353"
+  "revision": "a6f8163555d11cb3",
+  "view": "fce8a172bc3c6f6d"
 }

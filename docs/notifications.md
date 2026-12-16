@@ -145,8 +145,7 @@ uses. The request and reply are pinned by
 and
 [`notifications-response.json`](../crates/sovra-core/src/remote_control/fixtures/notifications-response.json).
 
-While a phone is connected, the computer tells it the moment the list changes, and
-the phone asks for the new one. The phone apps can show what is new as the phone's
+A connected phone asks for the list every few seconds. The phone apps can show what is new as the phone's
 **own notifications**, once each; reading an item on the computer takes it off
 the phone. This is off until the person presses the
 button that turns it on, which is also when the phone asks for permission. Tapping

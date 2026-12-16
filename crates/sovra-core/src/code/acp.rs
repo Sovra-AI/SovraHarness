@@ -888,10 +888,13 @@ fn names_knowledge_tool(name: &str) -> bool {
 }
 
 /// One of Sovra's tools for talking to other agents, by the name an engine gives a
-/// tool from a server (`mcp__sovra__list_agents`). The server's own name must be
+/// tool from a server (`mcp__sovra__list_agents`, or Codex's `sovra: list_agents`). The server's own name must be
 /// there too: another server may well have a `list_agents`.
 fn talk_request(name: &str, raw: Option<&Value>) -> Option<CodeToolRequest> {
     let name = name.trim().trim_matches('`');
+    let name = name
+        .strip_prefix("sovra: ")
+        .map_or_else(|| name.to_owned(), |tool| format!("sovra:{tool}"));
     if name.contains(char::is_whitespace) {
         return None;
     }

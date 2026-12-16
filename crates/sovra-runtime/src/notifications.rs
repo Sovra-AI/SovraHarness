@@ -91,10 +91,10 @@ impl Worker {
         self.inbox = self.load().await;
         self.inbox.drop_stale_agents();
         self.inbox.prune(crate::now());
-        // The window starts with an empty list: only a saved one is news.
-        if !self.inbox.items().is_empty() {
-            self.publish(Vec::new()).await;
-        }
+        // The window starts with an empty list: only a saved one is news. It follows
+        // the first event, so it never reaches the window before Ready does.
+        let mut saved = !self.inbox.items().is_empty();
+        self.published.send_replace(self.inbox.clone());
         let mut commands_open = true;
         loop {
             tokio::select! {
@@ -110,6 +110,9 @@ impl Worker {
                     // Forward first, so the window sees the change before the news of it.
                     if self.downstream.send(event).await.is_err() {
                         break;
+                    }
+                    if std::mem::take(&mut saved) {
+                        self.publish(Vec::new()).await;
                     }
                     if !derived.is_empty() {
                         self.absorb(derived, now).await;
@@ -265,7 +268,13 @@ mod tests {
         while ui.recv().await.is_ok() {}
 
         let (downstream, ui) = async_channel::unbounded();
-        let (_runtime, _tap) = NotificationsRuntime::start(Some(folder), downstream, &handle);
+        let (_runtime, tap) = NotificationsRuntime::start(Some(folder), downstream, &handle);
+        tap.send(Event::Pong).await.expect("tap open");
+        assert_eq!(
+            ui.recv().await.expect("event"),
+            Event::Pong,
+            "the saved list never comes before the first event"
+        );
         let reloaded = next_inbox(&ui).await;
         assert_eq!(reloaded.items().len(), 1);
         assert_eq!(reloaded.unread(), 0);

@@ -406,7 +406,7 @@ fn empty(cx: &Context<Shell>) -> impl IntoElement + use<> {
                 .text_center()
                 .sovra_text(TextRole::Caption, cx)
                 .text_color(cx.theme().muted_foreground)
-                .child("New versions of Sovra and scheduled tasks that need you show up here."),
+                .child("Agents that need you, scheduled tasks that didn’t finish and new versions of Sovra show up here."),
         )
 }
 
