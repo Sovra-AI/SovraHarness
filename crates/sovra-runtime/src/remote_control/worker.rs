@@ -55,7 +55,7 @@ pub(super) async fn serve(
                 generation,
                 id,
                 peer: connection.peer(),
-                request: incoming.request,
+                request: Box::new(incoming.request),
                 reply,
             })
             .is_err()

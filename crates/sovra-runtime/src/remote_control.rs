@@ -363,7 +363,7 @@ pub(super) enum WorkerMessage {
         generation: DeviceId,
         id: u64,
         peer: DeviceId,
-        request: RemoteRequest,
+        request: Box<RemoteRequest>,
         reply: oneshot::Sender<RemoteResponse>,
     },
 }
@@ -539,7 +539,7 @@ impl Actor {
                                 } else if over {
                                     let _ = reply.send(failure(ErrorCode::Busy, "Too many requests. Wait briefly."));
                                 } else {
-                                    self.incoming(id, peer, request, reply).await;
+                                    self.incoming(id, peer, *request, reply).await;
                                 }
                             }
                         }
@@ -1075,7 +1075,7 @@ impl Actor {
         let (command, folder, commands) = match self.agent_command(id, peer, envelope) {
             Ok(ready) => ready,
             Err(refused) => {
-                let _ = reply.send(refused);
+                let _ = reply.send(*refused);
                 return;
             }
         };
@@ -1099,16 +1099,19 @@ impl Actor {
             return;
         }
         self.queries.spawn(async move {
-            let response =
-                match tokio::time::timeout(DATA_TIMEOUT, folders::prepare(folder, new_folder)).await
-                {
-                    Ok(Ok(())) => hand_over(),
-                    Ok(Err(message)) => failure(ErrorCode::InvalidRequest, &message),
-                    Err(_) => failure(
-                        ErrorCode::OutcomeUnknown,
-                        "That folder is taking too long to answer. Look again before retrying.",
-                    ),
-                };
+            let response = match tokio::time::timeout(
+                DATA_TIMEOUT,
+                folders::prepare(folder, new_folder),
+            )
+            .await
+            {
+                Ok(Ok(())) => hand_over(),
+                Ok(Err(message)) => failure(ErrorCode::InvalidRequest, &message),
+                Err(_) => failure(
+                    ErrorCode::OutcomeUnknown,
+                    "That folder is taking too long to answer. Look again before retrying.",
+                ),
+            };
             let _ = reply.send(response);
         });
     }
@@ -1118,22 +1121,19 @@ impl Actor {
         id: u64,
         peer: DeviceId,
         envelope: &RemoteRequest,
-    ) -> Result<AgentRequest, RemoteResponse> {
+    ) -> Result<AgentRequest, Box<RemoteResponse>> {
         let RemoteOperation::Agent { generation, .. } = &envelope.operation else {
-            return Err(failure(
-                ErrorCode::InvalidRequest,
-                "Not an agent request.",
-            ));
+            return Err(refusal(ErrorCode::InvalidRequest, "Not an agent request."));
         };
         self.policy
             .authorize(envelope.version, peer, &generation.0)
-            .map_err(access_failure)?;
+            .map_err(|error| Box::new(access_failure(error)))?;
         let owner = self
             .controller
             .as_mut()
             .filter(|owner| owner.connection == id && owner.phone == peer)
             .ok_or_else(|| {
-                failure(
+                refusal(
                     ErrorCode::StaleSession,
                     "Connect with Hello before reaching an agent.",
                 )
@@ -1141,22 +1141,22 @@ impl Actor {
         let request = owner
             .guard
             .admit_agent(envelope)
-            .map_err(|code| failure(code, "Ask for the agents again, then retry."))?;
+            .map_err(|code| refusal(code, "Ask for the agents again, then retry."))?;
         if self.state.invitation.is_some() {
-            return Err(failure(
+            return Err(refusal(
                 ErrorCode::Busy,
                 "Agents wait while a phone is being paired.",
             ));
         }
         let (board, commands) = self.data.agents.as_ref().ok_or_else(|| {
-            failure(
+            refusal(
                 ErrorCode::StorageUnavailable,
                 "Coding agents are unavailable in this session.",
             )
         })?;
         let command = request
             .command(&board.borrow())
-            .map_err(|message| failure(ErrorCode::StaleObservation, message))?;
+            .map_err(|message| refusal(ErrorCode::StaleObservation, message))?;
         let folder = request
             .folder()
             .map(|(folder, name)| (folder.to_owned(), name.map(str::to_owned)));
@@ -1419,6 +1419,11 @@ async fn accept(
         Some(endpoint) => endpoint.accept().await,
         None => std::future::pending().await,
     }
+}
+
+/// [`failure`] as a small error, for checks that stop at the first one.
+fn refusal(code: ErrorCode, message: &str) -> Box<RemoteResponse> {
+    Box::new(failure(code, message))
 }
 
 pub(super) fn failure(code: ErrorCode, message: &str) -> RemoteResponse {

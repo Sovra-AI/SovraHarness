@@ -90,7 +90,9 @@ impl AgentOperation {
             Self::Send { agent, text: words } => id(agent) && text(words),
             Self::OpenProject { folder, new_folder } => {
                 folders::is_folder_path(folder)
-                    && new_folder.as_deref().is_none_or(folders::is_new_folder_name)
+                    && new_folder
+                        .as_deref()
+                        .is_none_or(folders::is_new_folder_name)
             }
             Self::Start {
                 project,
