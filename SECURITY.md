@@ -133,6 +133,10 @@ Static previews use visible project files recorded by Code’s successful writes
 The phone can display these offline from the development server. Each update
 requires the result ID, session and current version to fetch its contents.
 
+A paired phone can stage a user-selected JPEG in the currently observed chat. The desktop checks the session, revision, chat identity and size, decodes the image using the normal attachment reader, and chooses its own storage ID. Sending the draft uses the saved picture model, or the active chat model when it supports image input and no picture model was assigned. Phone dictation uses the phone’s speech service and supplies editable text.
+
+A paired phone can fetch a sent attachment by its chat and attachment IDs. Each chunk requires a live authenticated session and a matching attachment on a message in an active chat. The phone cannot supply a filesystem path. iPhone previews a temporary private copy. Android grants read access to the selected viewer for that file.
+
 ### Many coding agents
 
 Coding agents can list the other agents in their project and send them short messages.
@@ -150,5 +154,5 @@ start of each reply) and allow or decline one waiting step, answer, message, sto
 start an agent. It can read the names of this computer's folders, never of files, to
 choose where a project is, make one new folder for a new project, and start an agent in
 any folder you can open. It cannot choose "always allow", change a permission mode, or
-start an agent that acts without asking first. Anyone holding an unlocked paired phone can do these things; remove a lost
-phone under **Remote control**.
+start an agent that acts without asking first. Anyone holding an unlocked paired phone can
+do these things; remove a lost phone under **Remote control**.

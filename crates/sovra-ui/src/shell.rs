@@ -1215,15 +1215,11 @@ impl Shell {
                                     .accepts(generation, phone, session)
                         });
                         if allowed && deadline > std::time::Instant::now() {
-                            let sessions = this.upgrade().map(|shell| {
-                                let state = &shell.read(cx).state;
-                                (state.session_id.clone(), state.code.active_session().map(|session| session.id.clone()))
-                            });
                             crate::remote_control_view::execute(
                                 request,
                                 &format!("{}:{}", generation.to_hex(), session.to_hex()),
                                 revision.as_deref(),
-                                sessions,
+                                this.upgrade(),
                                 gpui_kit::Bounds::new(
                                     gpui_kit::Point::default(),
                                     window.viewport_size(),
@@ -2282,6 +2278,51 @@ impl Shell {
         self.add_files_to_session(&self.state.session_id.clone(), paths, cx);
     }
 
+    pub(crate) fn add_phone_photo(
+        &mut self,
+        session_id: &str,
+        jpeg: sovra_core::development::PhonePhoto,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
+        use base64::Engine as _;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(jpeg.0)
+            .map_err(|_| "This photo could not be read.")?;
+        if !bytes.starts_with(b"\xff\xd8\xff") {
+            return Err("Choose a JPEG photo.");
+        }
+        let id = self.next_file_id();
+        let draft = self.state.file_drafts.entry(session_id.into()).or_default();
+        if !draft.begin(id.clone(), "Phone photo.jpg".into()) {
+            return Err("Remove an attachment before adding another photo.");
+        }
+        if cx
+            .global::<RuntimeClient>()
+            .0
+            .send(Command::Files(
+                sovra_core::files::FileCommand::PreparePhoto {
+                    session_id: session_id.into(),
+                    id: id.clone(),
+                    jpeg: bytes.into(),
+                },
+            ))
+            .is_err()
+        {
+            draft.remove(&id);
+            return Err("The file reader is unavailable.");
+        }
+        self.refresh(cx);
+        Ok(())
+    }
+
+    fn next_file_id(&mut self) -> String {
+        self.next_attachment_id += 1;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |time| time.as_nanos());
+        format!("file-{stamp}-{}", self.next_attachment_id)
+    }
+
     fn add_files_to_session(
         &mut self,
         session_id: &str,
@@ -2289,11 +2330,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         for path in paths {
-            self.next_attachment_id += 1;
-            let stamp = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |time| time.as_nanos());
-            let id = format!("file-{stamp}-{}", self.next_attachment_id);
+            let id = self.next_file_id();
             let name = path
                 .file_name()
                 .map_or_else(|| "File".into(), |name| name.to_string_lossy().into_owned());

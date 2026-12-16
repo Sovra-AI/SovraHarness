@@ -42,6 +42,7 @@ pub fn observation_revision(snapshot: &Value, focus: &str) -> String {
     // What is on screen is reported first, so scrolling reorders the report.
     facts.sort_unstable();
     let mut hash = std::collections::hash_map::DefaultHasher::new();
+    snapshot["chat_session"].as_str().hash(&mut hash);
     facts.hash(&mut hash);
     focus.hash(&mut hash);
     format!("{:016x}", hash.finish())
@@ -114,6 +115,9 @@ mod tests {
             ]
         };
         let revision = observation_revision(&view(&base()), "box");
+        let mut switched = view(&base());
+        switched["chat_session"] = "other".into();
+        assert_ne!(revision, observation_revision(&switched, "box"));
         // The keyboard moved.
         assert_ne!(revision, observation_revision(&view(&base()), "search"));
         // A control was renamed: the same place now does something else.

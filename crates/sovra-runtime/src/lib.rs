@@ -837,6 +837,7 @@ async fn serve(
         &handle,
         remote_control::RemoteData {
             artifacts: Some(artifact_library.clone()),
+            files: files.clone(),
             memory: memory.clone(),
             skills: Arc::clone(&skills.catalog),
             schedules: Some(schedules.reader()),
@@ -1105,8 +1106,10 @@ async fn serve(
             Command::Files(command) => {
                 if let Some(jobs) = &file_jobs {
                     jobs.send(command);
-                } else if let sovra_core::files::FileCommand::Prepare { session_id, id, .. } =
-                    command
+                } else if let sovra_core::files::FileCommand::Prepare { session_id, id, .. }
+                | sovra_core::files::FileCommand::PreparePhoto {
+                    session_id, id, ..
+                } = command
                 {
                     let _ = events
                         .send(Event::FilePrepared(sovra_core::files::FilePrepared {

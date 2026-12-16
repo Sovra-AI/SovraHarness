@@ -1049,6 +1049,18 @@ impl MemoryStore for SurrealStore {
         rows.into_iter().map(ChatThreadRow::into_thread).collect()
     }
 
+    async fn chat_thread(&self, session: &str) -> Result<Option<ChatThread>, MemoryError> {
+        let mut found = self.query(
+            "SELECT session_id, title, kind, schedule_id, pinned, created_at, updated_at, last_message_preview, messages_json, deleted_at, room_json FROM chat_thread WHERE session_id = $chat_id AND deleted_at IS NONE LIMIT 1;",
+            ("chat_id", session.to_owned()),
+        ).await?;
+        let rows: Vec<ChatThreadRow> = found.take(0).map_err(|e| backend(&e))?;
+        rows.into_iter()
+            .next()
+            .map(ChatThreadRow::into_thread)
+            .transpose()
+    }
+
     async fn delete_chat_thread(&self, session_id: &str, at: Timestamp) -> Result<(), MemoryError> {
         let record_id = self
             .record_key("chat_thread", "session_id", session_id)

@@ -25,6 +25,9 @@ impl WorkspaceView {
         }
         let namespace = format!("{generation}:workspace:{}", self.session);
         match request {
+            UiRequest::AttachPhoto { .. } => {
+                return Err("Photos require a paired phone and an open chat.".into());
+            }
             UiRequest::Click { target } | UiRequest::Scroll { target, .. }
                 if !target.starts_with(&format!("{namespace}:")) =>
             {

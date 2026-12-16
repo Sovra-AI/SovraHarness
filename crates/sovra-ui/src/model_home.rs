@@ -397,6 +397,15 @@ impl ModelsView {
         } else {
             t.space.medium
         };
+        // In a narrow pane the header's three actions take the extra-small size, so
+        // they do not push the next setup step below the visible page.
+        let compact = |button: gpui_kit::component::button::Button| {
+            if narrow {
+                button.xsmall()
+            } else {
+                button.small()
+            }
+        };
         let stage = self.state.setup_stage();
         let any_connected = matches!(
             stage,
@@ -450,29 +459,34 @@ impl ModelsView {
                                 self.state.loaded && !self.state.preferences.onboarding_completed,
                                 |row| {
                                     row.child(
-                                        design::button("models-start-tour", "Take a tour", cx)
-                                            .small()
-                                            .ghost()
-                                            .on_click(
-                                                cx.listener(|_, _, _, cx| cx.emit(StartSystemTour)),
-                                            ),
+                                        compact(design::button(
+                                            "models-start-tour",
+                                            "Take a tour",
+                                            cx,
+                                        ))
+                                        .ghost()
+                                        .on_click(
+                                            cx.listener(|_, _, _, cx| cx.emit(StartSystemTour)),
+                                        ),
                                     )
                                 },
                             )
                             .child(
-                                design::button("models-api-keys", "API keys", cx)
-                                    .small()
+                                compact(design::button("models-api-keys", "API keys", cx))
                                     .on_click(cx.listener(|view, _, _, cx| {
                                         view.connections_open = !view.connections_open;
                                         cx.notify();
                                     })),
                             )
                             .child(
-                                design::button("models-browse-all", "Browse all models", cx)
-                                    .small()
-                                    .on_click(
-                                        cx.listener(|view, _, _, cx| view.open_model_catalog(cx)),
-                                    ),
+                                compact(design::button(
+                                    "models-browse-all",
+                                    "Browse all models",
+                                    cx,
+                                ))
+                                .on_click(
+                                    cx.listener(|view, _, _, cx| view.open_model_catalog(cx)),
+                                ),
                             ),
                     ),
             )
@@ -917,7 +931,16 @@ impl ModelsView {
                             let key = self.state.preferences.purposes.get(&purpose);
                             let name = key.map_or_else(
                                 || {
-                                    if purpose == sovra_core::files::ModelPurpose::Documents {
+                                    if self.state.preferences.file_model(purpose).is_some_and(
+                                        |key| {
+                                            self.state.model(key).is_some_and(|model| {
+                                                self.state.connections.iter().any(|c| {
+                                                    c.id == key.connection_id
+                                                        && purpose.accepts(model, c.kind)
+                                                })
+                                            })
+                                        },
+                                    ) {
                                         "Uses your chat AI".to_owned()
                                     } else {
                                         "Choose when you need it".to_owned()

@@ -161,7 +161,7 @@ impl Skill {
             "train-on-marked" => ("In Knowledge, switch on OK to train on for your Recipes folder. Then open Training, choose Use what I marked and press Start training. Or press Make ready for a computer pool and ask Sovra to train on your pool.".to_owned(), "/train-on-marked".to_owned()),
             "teach-real-model" => ("Open Training, paste your grandmother's recipes, then press Download and teach on Small and quick. When it finishes, press Talk to it and ask how to make her apple pie, with the original AI model's answer shown beside it.".to_owned(), "/teach-real-model".to_owned()),
             "files" => (
-                "Opens your computer's file picker so you can attach documents or pictures."
+                "Choose files on your computer. In phone chat, tap + to take a photo or choose one from your library."
                     .to_owned(),
                 "/files ".to_owned(),
             ),

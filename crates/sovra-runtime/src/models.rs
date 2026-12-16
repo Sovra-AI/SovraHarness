@@ -1294,17 +1294,7 @@ impl ModelActor {
     async fn rebuild_file_models(&mut self) {
         let mut executions = BTreeMap::new();
         for purpose in ModelPurpose::ALL {
-            let key = self
-                .saved
-                .preferences
-                .purposes
-                .get(&purpose)
-                .or_else(|| {
-                    (purpose == ModelPurpose::Documents)
-                        .then_some(self.saved.preferences.active.as_ref())
-                        .flatten()
-                })
-                .cloned();
+            let key = self.saved.preferences.file_model(purpose).cloned();
             let Some(key) = key else {
                 continue;
             };

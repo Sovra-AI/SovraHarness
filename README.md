@@ -16,7 +16,7 @@
   <tr>
     <td align="center" bgcolor="#1b1c22">
       <sub><strong>🟣 GITHUB MAIN · CURRENT VERSION</strong></sub><br>
-      <strong>0.22.0</strong> <!-- sovra-source-version --><br>
+      <strong>0.23.0</strong> <!-- sovra-source-version --><br>
       <sub>Source users can build · no installer downloads</sub>
     </td>
   </tr>
@@ -67,9 +67,7 @@
 
 Sovra runs on your computer. Start without an account. Add keys under **Models → API keys**. Keys stay in your keychain.
 
-A paired phone can show and switch the chat model.
-
-[Many coding agents →](docs/coding-agents.md)
+Paired phones support dictation, model switching, and **+** for camera, photos and chat options.
 
 <p align="center">
   <img src="docs/assets/readme/icon-share.svg" alt="Share what you know" width="48">
@@ -140,7 +138,7 @@ Train a small model or teach a downloaded chat model with your text.
 <table>
   <tr>
     <td width="33%" valign="top"><b>Skills</b><br>Ready-made tasks. Try one in chat.</td>
-    <td width="33%" valign="top"><b>Code</b><br>See visual progress on your paired phone while Code works.</td>
+    <td width="33%" valign="top"><b>Code</b><br><a href="docs/coding-agents.md">Run many coding agents</a>. Follow them on your paired phone.</td>
     <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed. See patterns.</td>
   </tr>
   <tr>
