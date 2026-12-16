@@ -168,6 +168,23 @@ pub struct AgentCard {
 }
 
 impl AgentCard {
+    /// What it said last, as plain words: cards show it without formatting, so a reply's
+    /// marks would only be noise.
+    #[must_use]
+    pub fn said_last(&self) -> String {
+        self.last_words
+            .lines()
+            .map(|line| match line.trim_start_matches('#') {
+                // Only a heading's marks: "#12" stays as it is.
+                heading if heading.starts_with(' ') && heading.len() < line.len() => heading.trim(),
+                _ => line,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            .replace("**", "")
+            .replace('`', "")
+    }
+
     fn new(session: &CodeSessionSummary, now: Timestamp) -> Self {
         let mut card = Self {
             id: session.id.clone(),

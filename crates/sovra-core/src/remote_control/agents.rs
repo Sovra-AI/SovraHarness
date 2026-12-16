@@ -245,7 +245,7 @@ fn agent(board: &AgentBoard, card: &AgentCard) -> Value {
         "plan": card.plan.map(|(done, total)| json!({ "done": done, "total": total })),
         "files_changed": card.files.len(),
         "shared_files": board.overlaps(&card.id).len(),
-        "last_words": card.last_words,
+        "last_words": card.said_last(),
         "asks": card.asks.iter().map(ask).collect::<Vec<_>>(),
     })
 }

@@ -73,8 +73,7 @@ impl SessionRow {
             },
             plan: card.plan,
             files: card.files.len(),
-            // Shown as plain words, so without the marks of a formatted reply.
-            last_words: card.last_words.replace("**", "").replace('`', ""),
+            last_words: card.said_last(),
         }
     }
 

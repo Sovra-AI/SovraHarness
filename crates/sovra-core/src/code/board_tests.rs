@@ -108,6 +108,7 @@ fn an_agent_goes_from_working_to_needs_you_to_finished_to_quiet() {
     assert_eq!(desk.see(&ended("a", None)), AgentState::Finished);
     let card = desk.board.get("a").unwrap();
     assert_eq!((card.doing.as_str(), card.steps), ("All done", 1));
+    assert_eq!(card.said_last(), "All done");
     let seen = CodeEvent::Seen {
         session_id: "a".into(),
     };
