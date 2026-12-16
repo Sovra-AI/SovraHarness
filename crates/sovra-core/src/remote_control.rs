@@ -15,6 +15,7 @@ pub use data::{DEFAULT_PAGE, DataQuery, MAX_PAGE};
 pub use observation::observation_revision;
 pub use state::{RemoteCommand, RemoteEvent, RemoteFailure, RemoteState};
 mod agents;
+pub mod folders;
 mod transport;
 mod wire;
 mod workspace;

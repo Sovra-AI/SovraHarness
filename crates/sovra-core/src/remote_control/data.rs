@@ -59,6 +59,12 @@ pub enum DataQuery {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<usize>,
     },
+    /// The folders inside `path` (the person's own folder when left out), to choose
+    /// where a project is or goes. Names of folders only, never files.
+    Folders {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+    },
     /// The bell's list, newest first, with the unread count and update state.
     Notifications {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -73,11 +79,18 @@ impl DataQuery {
             | Self::Messages { limit, .. }
             | Self::Agents { limit }
             | Self::Notifications { limit } => *limit,
-            Self::Schedules {} | Self::Skills {} | Self::Outputs { .. } | Self::Output { .. } => {
-                None
-            }
+            Self::Schedules {}
+            | Self::Skills {}
+            | Self::Outputs { .. }
+            | Self::Output { .. }
+            | Self::Folders { .. } => None,
         };
         if limit.is_some_and(|limit| limit == 0 || limit > MAX_PAGE) {
+            return Err(WireError);
+        }
+        if let Self::Folders { path: Some(path) } = self
+            && !super::folders::is_folder_path(path)
+        {
             return Err(WireError);
         }
         if let Self::Output { id, .. } = self

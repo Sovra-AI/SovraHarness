@@ -472,9 +472,10 @@ An agent's own copy (a Git worktree) keeps edits apart. It is not a sandbox.
 
 A paired phone can read the list of agents (titles, project folders, file names and the
 start of each reply) and allow or decline one waiting step, answer, message, stop or
-start an agent. It cannot choose "always allow", change a permission mode, start work in
-a project the computer does not already list, or start an agent that acts without
-asking first. Anyone holding an unlocked paired phone can do these things; remove a lost
+start an agent. It can read the names of this computer's folders, never of files, to
+choose where a project is, make one new folder for a new project, and start an agent in
+any folder you can open. It cannot choose "always allow", change a permission mode, or
+start an agent that acts without asking first. Anyone holding an unlocked paired phone can do these things; remove a lost
 phone under **Remote control**.
 
 ### Concurrent development windows

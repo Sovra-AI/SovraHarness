@@ -690,6 +690,7 @@ async fn serve(
     // out what to tell. Ready goes through it too and stays ahead of the saved list.
     let (notifications, events) =
         notifications::NotificationsRuntime::start(notifications_directory, events, &handle);
+    let home_folder = code.as_ref().and_then(|config| config.home.clone());
     let mut code = code::CodeRuntime::start(
         code,
         code::CodeServices {
@@ -844,6 +845,7 @@ async fn serve(
             updates: Some(updates.reader()),
             open_chat: Arc::clone(&open_chat),
             workspaces: Some(skills.workspaces.host.clone()),
+            home: home_folder,
         },
     );
     while let Ok(command) = commands.recv().await {

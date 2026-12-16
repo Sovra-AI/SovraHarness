@@ -3,6 +3,7 @@
 - Agents on the same project can see each other and send short messages, whichever program they run on. Messages are labelled as coming from another agent, never count as your approval, and are limited so agents cannot keep each other busy without you.
 - Sovra notifies you when an agent needs your OK, has a question, finishes or gets stuck. Clicking the notification opens that agent.
 - A paired phone can read the same list of agents and answer, message, stop or start them.
+- From a paired phone you can choose a folder on your computer, like in a file explorer, to open a project you already have or to start a new one there. Needs the updated phone app.
 - The message box in Code can be resized: drag its top edge, or focus the edge and use the arrow keys. Double-click it to go back to automatic.
 - **More** opens beside the conversation instead of pushing it down, and is split into plain sections.
 - The conversation is the main part of the page until you open a file; Files, Terminal and Review come when you ask for them.

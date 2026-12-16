@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::WireError;
+use super::{WireError, folders};
 use crate::code::board::{AgentAsk, AgentBoard, AgentCard, AgentState};
 use crate::code::question::QuestionReply;
 use crate::code::{AgentStart, CodeAnswer, CodeCommand, PermissionMode, engine};
@@ -47,10 +47,20 @@ pub enum AgentOperation {
     Stop {
         agent: String,
     },
-    /// Starts an agent in a project that is already on the board. It asks before it
-    /// changes anything.
+    /// Opens a folder as a project on the computer without giving it a task yet.
+    OpenProject {
+        folder: String,
+        /// Make a new folder of this name inside `folder` and open that.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        new_folder: Option<String>,
+    },
+    /// Starts an agent in a project on the board, or in any folder of this computer. It
+    /// asks before it changes anything.
     Start {
         project: String,
+        /// Make a new folder of this name inside `project` and work in that.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        new_folder: Option<String>,
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         helper: Option<String>,
@@ -78,14 +88,21 @@ impl AgentOperation {
                     && answers.iter().flatten().map(String::len).sum::<usize>() <= MAX_TEXT_BYTES
             }
             Self::Send { agent, text: words } => id(agent) && text(words),
+            Self::OpenProject { folder, new_folder } => {
+                folders::is_folder_path(folder)
+                    && new_folder.as_deref().is_none_or(folders::is_new_folder_name)
+            }
             Self::Start {
                 project,
+                new_folder,
                 text: words,
                 helper,
-                ..
+                own_copy,
             } => {
-                !project.is_empty()
-                    && project.len() <= 4096
+                folders::is_folder_path(project)
+                    && new_folder.as_deref().is_none_or(folders::is_new_folder_name)
+                    // There is nothing to copy in a folder that does not exist yet.
+                    && !(new_folder.is_some() && *own_copy)
                     && text(words)
                     && helper
                         .as_deref()
@@ -93,6 +110,25 @@ impl AgentOperation {
             }
         };
         if valid { Ok(()) } else { Err(WireError) }
+    }
+
+    /// The folder this works in and, for a new project, the name to make inside it: the
+    /// runtime checks the one and makes the other before anything starts.
+    pub fn folder(&self) -> Option<(&str, Option<&str>)> {
+        match self {
+            Self::OpenProject { folder, new_folder }
+            | Self::Start {
+                project: folder,
+                new_folder,
+                ..
+            } => Some((folder, new_folder.as_deref())),
+            Self::Open { .. }
+            | Self::Seen { .. }
+            | Self::Answer { .. }
+            | Self::Reply { .. }
+            | Self::Send { .. }
+            | Self::Stop { .. } => None,
+        }
     }
 
     /// The command this stands for, checked against what the agents are doing now. The
@@ -168,15 +204,16 @@ impl AgentOperation {
                     session_id: agent.clone(),
                 }
             }
+            Self::OpenProject { folder, new_folder } => CodeCommand::Open {
+                folder: folders::target(folder, new_folder.as_deref()),
+            },
             Self::Start {
                 project,
+                new_folder,
                 text,
                 helper,
                 own_copy,
             } => {
-                if !board.projects().iter().any(|known| known == project) {
-                    return Err("Open that project on the computer first.");
-                }
                 if helper
                     .as_ref()
                     .is_some_and(|helper| !board.helpers.contains(helper))
@@ -184,7 +221,7 @@ impl AgentOperation {
                     return Err("That helper is not set up on the computer yet.");
                 }
                 CodeCommand::StartAgent(AgentStart {
-                    folder: project.clone(),
+                    folder: folders::target(project, new_folder.as_deref()),
                     prompt: text.clone(),
                     engine: helper.clone(),
                     mode: PermissionMode::Manual,

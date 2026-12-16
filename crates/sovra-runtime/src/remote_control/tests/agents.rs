@@ -135,5 +135,40 @@ async fn a_paired_phone_lists_agents_and_reaches_one_by_name() {
         ),
         "the same request never runs twice"
     );
+    // Any folder of the computer, or a new one made in it, starts a project.
+    let RemoteResponse::Result { value } = phone
+        .call(RemoteOperation::Data {
+            generation,
+            session,
+            sequence: 4,
+            query: DataQuery::Folders {
+                path: Some(work.path().display().to_string()),
+            },
+        })
+        .await
+    else {
+        panic!("folders")
+    };
+    assert!(value["folders"].to_string().contains("garden"), "{value}");
+    let new_project = |name: &str| AgentOperation::OpenProject {
+        folder: work.path().display().to_string(),
+        new_folder: Some(name.into()),
+    };
+    assert!(matches!(
+        phone
+            .call(ask(5, generation, session, new_project("My shop")))
+            .await,
+        RemoteResponse::Result { .. }
+    ));
+    opened(&client).await;
+    assert!(work.path().join("My shop").is_dir());
+    let RemoteResponse::Error { code, message } = phone
+        .call(ask(6, generation, session, new_project("garden")))
+        .await
+    else {
+        panic!("a folder that is there is not taken")
+    };
+    assert_eq!(code, ErrorCode::InvalidRequest);
+    assert!(message.contains("already"), "{message}");
     stop(&client, &fixture).await;
 }

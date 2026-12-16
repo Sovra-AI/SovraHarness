@@ -149,10 +149,11 @@ fn a_phone_answers_only_what_is_still_asked() {
 }
 
 #[test]
-fn a_phone_starts_agents_only_in_known_projects_and_they_ask_first() {
+fn agents_started_from_a_phone_ask_first() {
     let board = board();
     let start = |project: &str, helper: Option<&str>| AgentOperation::Start {
         project: project.into(),
+        new_folder: None,
         text: "Tidy up".into(),
         helper: helper.map(str::to_owned),
         own_copy: true,
@@ -169,9 +170,42 @@ fn a_phone_starts_agents_only_in_known_projects_and_they_ask_first() {
     };
     assert_eq!(asked.mode, PermissionMode::Manual);
     assert_eq!(asked.engine.as_deref(), Some("codex"));
-    assert!(start("/etc", None).command(&board).is_err());
     assert!(start("/home/me/shop", Some("rm")).validate().is_err());
     assert!(start("", None).validate().is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_phone_chooses_any_folder_or_names_a_new_one() {
+    let board = board();
+    let start = |new_folder: Option<&str>, own_copy: bool| AgentOperation::Start {
+        project: "/home/me/code".into(),
+        new_folder: new_folder.map(str::to_owned),
+        text: "Make a shop".into(),
+        helper: None,
+        own_copy,
+    };
+    let new = start(Some("My shop"), false);
+    assert!(new.validate().is_ok());
+    assert_eq!(new.folder(), Some(("/home/me/code", Some("My shop"))));
+    let Ok(CodeCommand::StartAgent(asked)) = new.command(&board) else {
+        panic!("starts");
+    };
+    assert_eq!(asked.folder, "/home/me/code/My shop");
+    assert!(start(None, true).validate().is_ok());
+    assert!(start(Some("My shop"), true).validate().is_err());
+    assert!(start(Some("../x"), false).validate().is_err());
+    let open = AgentOperation::OpenProject {
+        folder: "/home/me/code/shop".into(),
+        new_folder: None,
+    };
+    assert!(open.validate().is_ok());
+    assert_eq!(
+        open.command(&board),
+        Ok(CodeCommand::Open {
+            folder: "/home/me/code/shop".into()
+        })
+    );
 }
 
 #[test]

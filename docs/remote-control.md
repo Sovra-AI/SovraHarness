@@ -179,7 +179,7 @@ current app and sends observed target IDs for clicks, not arbitrary coordinates
 or internal commands. Phone controls must support composing chats, sending,
 viewing replies and stopping ongoing work through real app controls. Coding agents
 are the one exception, because a person running several must reach one that is not on
-screen: a phone sends one of seven typed actions, described under *Coding agents*. Sensitive
+screen: a phone sends one of eight typed actions, described under *Coding agents*. Sensitive
 entry retains desktop masking. This is not a general filesystem, shell, raw
 `Command` or credential API; existing confirmations remain visible and required.
 
@@ -285,6 +285,7 @@ new phone is being paired. `query.kind` is one of:
 | `skills` | none | `skills`: `[{name, title, description, argument_hint, workspace}]`, enabled ones only. `workspace` is the plugin id when the skill opens a plugin workspace, otherwise `null` |
 | `notifications` | `limit` (1–200, default 50) | `notifications`: `[{key, kind: "update"\|"schedule"\|"general"\|"agent", priority: "low"\|"normal"\|"high", title, body, at_ms, read, count, action: {label, detail}\|null}]` newest first; `unread` (the bell's count: unread normal and high items); `total`; `update`: `{current, status, summary}` or null |
 | `agents` | `limit` (1–200, default 50) | `agents`: one card per coding agent, the ones that need the person first: `id`, `title`, `project`, `branch`, `helper`, `own_copy`, `state` (`needs_you`, `stuck`, `finished`, `working` or `quiet`), `label` (the word to show), `since_ms`, `doing`, `steps`, `plan` (`{done, total}` or null), `files_changed`, `shared_files`, `last_words` and `asks`. Also `total`, `needs_you`, `working`, `projects` (`{folder, name, busy}`), `helpers` (`{id, name}`, where a null id is Sovra's own) and `loading`, true while the computer still reads its sessions |
+| `folders` | `path` (optional; the person's own folder when left out) | The folders inside `path`, to choose where a project is or goes: `path`, `name`, `parent` (null at the top), `repository`, `folders` (`{path, name, repository}`, at most 500, by name, hidden ones left out), `more` when the list was cut, and `places` (`{path, name}`): the person's folder, where their projects are, other disks. Never files. A folder that cannot be opened is `invalid_request` with words for the person |
 | `outputs` | `chat` (chat or Code session id) | `outputs`, up to 200 saved results, newest first. Each has an id, title, kind, suggested file name and version timestamp. |
 | `output` | `chat`, `id`, `updated_at_ms`, `offset` | Up to 64 KiB of exported UTF-8 text. The reply echoes id, version and byte offset. Use `next` as the following offset until it is null. A missing item, wrong session, changed version or invalid offset is refused. A `static_website` result carries a JSON object with text files keyed by relative path and an `index.html` entry point. |
 
@@ -317,19 +318,26 @@ and the reply [`notifications-response.json`](../crates/sovra-core/src/remote_co
 | `reply` | `agent`, `call`, `answers` (a list of answers per question) | Answers its question |
 | `send` | `agent`, `text` | Sends it a message, as the person |
 | `stop` | `agent` | Stops it |
-| `start` | `project`, `text`, `helper` (optional), `own_copy` | Starts a new one |
+| `start` | `project`, `new_folder` (optional), `text`, `helper` (optional), `own_copy` | Starts a new one in `project`, any folder of the computer, or in a new folder of that name made inside it (then `own_copy` is false) |
+| `open_project` | `folder`, `new_folder` (optional) | Opens a folder, or a new one made inside it, as a project without a task |
 
 What a phone cannot do this way is part of the contract, in
 [`agents.rs`](../crates/sovra-core/src/remote_control/agents.rs): there is no "always
 allow" and no change of permission mode; a step or question is answered only while that
-exact one is waiting; an agent is started only in a project the computer already has on
-its list, only with a helper installed there, and always in **Ask first**. Unknown
+exact one is waiting; an agent is started only with a helper installed there, and always
+in **Ask first**. A new folder never takes one that is already there, and its name is one
+plain name of 1 to 80 characters. Paths are the computer's own: a phone sends back what
+it was given and never builds one. Unknown
 actions and fields are refused. A `doing` or `summary` that ends in `…` was shortened:
 offer to open the agent so the person sees the whole step before allowing it.
 Fixtures: [`agents-request.json`](../crates/sovra-core/src/remote_control/fixtures/agents-request.json),
 [`agents-response.json`](../crates/sovra-core/src/remote_control/fixtures/agents-response.json) and
-[`agent-answer-request.json`](../crates/sovra-core/src/remote_control/fixtures/agent-answer-request.json).
-An older computer answers `invalid_request`; hide the list then.
+[`agent-answer-request.json`](../crates/sovra-core/src/remote_control/fixtures/agent-answer-request.json),
+[`agent-start-request.json`](../crates/sovra-core/src/remote_control/fixtures/agent-start-request.json),
+[`agent-open-project-request.json`](../crates/sovra-core/src/remote_control/fixtures/agent-open-project-request.json),
+[`folders-request.json`](../crates/sovra-core/src/remote_control/fixtures/folders-request.json) and
+[`folders-response.json`](../crates/sovra-core/src/remote_control/fixtures/folders-response.json).
+An older computer answers `invalid_request`; hide the list, or the folder choice, then.
 
 ## Code on a phone
 
