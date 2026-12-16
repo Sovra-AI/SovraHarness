@@ -1910,6 +1910,19 @@ pub(crate) fn select_control(
     placeholder: &'static str,
     cx: &App,
 ) -> gpui_kit::Div {
+    named_select_control(state, label, label.into(), placeholder, cx)
+}
+
+/// A picker whose element ID stays `id` while its accessible name changes, such as
+/// `Chat AI thinking: Think hard`. What a picker shows is never reported, so a phone
+/// learns its current choice only from the name.
+pub(crate) fn named_select_control(
+    state: &Entity<Selector>,
+    id: &'static str,
+    name: SharedString,
+    placeholder: &'static str,
+    cx: &App,
+) -> gpui_kit::Div {
     // The pinned Select fills its outer wrapper; styling Select itself only
     // sizes its inner input. Bound the wrapper so its hitbox cannot cover rows.
     div()
@@ -1919,8 +1932,8 @@ pub(crate) fn select_control(
         .cursor_pointer()
         .child(
             Select::new(state)
-                .id(label)
-                .accessibility_label(label)
+                .id(id)
+                .accessibility_label(name)
                 .placeholder(placeholder)
                 .cursor_pointer()
                 .size_full(),
