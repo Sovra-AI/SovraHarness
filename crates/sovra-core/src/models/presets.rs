@@ -173,6 +173,14 @@ pub const CONNECTION_PRESETS: &[ConnectionPreset] = &[
         token_limit_field: TokenLimitField::MaxTokens,
         authentication: Authentication::None,
     },
+    ConnectionPreset {
+        name: "Ollama cloud",
+        kind: ProviderKind::Ollama,
+        url: "https://ollama.com",
+        streaming: true,
+        token_limit_field: TokenLimitField::MaxTokens,
+        authentication: Authentication::Bearer,
+    },
 ];
 
 #[cfg(test)]
@@ -211,7 +219,11 @@ mod tests {
                 ProviderKind::Ollama | ProviderKind::OpenAiCompatible
             ) {
                 assert_eq!(preset.kind.default_timeout_seconds(), 600);
-                assert_eq!(preset.authentication, Authentication::None);
+                if preset.url.starts_with("http://") {
+                    assert_eq!(preset.authentication, Authentication::None);
+                } else {
+                    assert_eq!(preset.authentication, Authentication::Bearer);
+                }
             }
         }
         assert_eq!(ProviderKind::OpenRouter.default_timeout_seconds(), 60);

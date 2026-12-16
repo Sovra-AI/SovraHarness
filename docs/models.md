@@ -9,7 +9,9 @@ that a service can answer with your account and available credit.
 1. Open **Models**. Use the guided OpenRouter setup or configure a local/compatible
    service from Connections. Sovra starts installed local Ollama servers when
    needed; start other local servers in their own programs.
-2. Save a connection key if required. **Check key** checks whether OpenRouter
+2. For a service that needs a key, open **Models → API keys**, choose the provider
+   or named connection, check its address, then paste and save the key. You can
+   also open the key field directly from a model that needs it. **Check key** checks whether OpenRouter
    accepts it; saving a key and checking a key are distinct actions. A saved key
    is not proof of successful inference.
 3. Choose **Next: pick a chat model**, then **Use this model** on a suitable choice.
@@ -174,8 +176,8 @@ prefixes are preserved. Common full endpoint suffixes are normalized.
 | --- | --- | --- | --- | --- |
 | OpenRouter | An online AI | `https://openrouter.ai/api/v1` | OpenRouter | Bearer API key for chat |
 | Ollama on this computer | An AI on this computer | `http://localhost:11434` | Ollama | None by default |
-| Ollama cloud | Another compatible service, then Ollama | `https://ollama.com` | Ollama | Bearer API key |
-| Anthropic Messages | Another compatible service | `https://api.anthropic.com` | Anthropic | `x-api-key` |
+| Ollama cloud | Models → API keys → Ollama cloud API key | `https://ollama.com` | Ollama | Bearer API key |
+| Anthropic Messages | Models → API keys → Anthropic API key | `https://api.anthropic.com` | Anthropic | `x-api-key` |
 | Other OpenAI-compatible server | Another compatible service | `https://your-server.example/prefix/v1` | OpenAI-compatible | None, Bearer, or a named API-key header |
 
 Compatible servers use `/models` for discovery and `/chat/completions` for chat.

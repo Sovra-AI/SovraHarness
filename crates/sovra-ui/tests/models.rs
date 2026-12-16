@@ -927,6 +927,104 @@ fn setup_first_action_fits_minimum_dark_window(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn model_waits_for_its_own_key_to_save_before_activation(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    let (window, _) = open_shell(cx, client, 1600., 900.);
+    let chat = model("example/chat", "Example chat", "text", true);
+    let chosen = chat.key("router");
+    for event in fixture_events(vec![chat]) {
+        events.send_blocking(Event::Models(event)).unwrap();
+    }
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        nav::click_in_sidebar(window, "nav-models", cx);
+        window.click("models-browse-all", cx);
+        window.click(("model-use-row", 0usize), cx);
+        window.click("connection-key", cx);
+        window.input("test-key", cx);
+        window.click("connection-save", cx);
+    })
+    .unwrap();
+    let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+    assert!(sent.iter().any(|c| matches!(c, Command::Models(ModelCommand::SaveConnection { connection, .. }) if connection.id == "router")));
+    assert!(
+        !sent
+            .iter()
+            .any(|c| matches!(c, Command::Models(ModelCommand::Activate { .. })))
+    );
+    events
+        .send_blocking(Event::Models(ModelEvent::ConnectionSaved {
+            id: "different".into(),
+        }))
+        .unwrap();
+    cx.run_until_parked();
+    assert!(
+        !std::iter::from_fn(|| commands.try_recv().ok())
+            .any(|c| matches!(c, Command::Models(ModelCommand::Activate { .. })))
+    );
+    events
+        .send_blocking(Event::Models(ModelEvent::ConnectionSaved {
+            id: "router".into(),
+        }))
+        .unwrap();
+    cx.run_until_parked();
+    assert!(
+        std::iter::from_fn(|| commands.try_recv().ok())
+            .any(|c| matches!(c, Command::Models(ModelCommand::Activate { key }) if key == chosen))
+    );
+}
+
+#[gpui_kit::test]
+fn models_key_menu_targets_the_named_service_and_skips_keyless_servers(cx: &mut TestAppContext) {
+    let (client, _, events) = Client::loopback();
+    let (window, _) = open_shell(cx, client, 1280., 820.);
+    let mut custom = ModelConnection::new("work", ProviderKind::OpenAiCompatible);
+    custom.name = "Work service".into();
+    custom.base_url = "https://work.example.test/v1".into();
+    custom.authentication = sovra_core::models::Authentication::ApiKey;
+    events
+        .send_blocking(Event::Models(ModelEvent::Loaded {
+            connections: vec![custom, ModelConnection::new("local", ProviderKind::Ollama)],
+            preferences: ModelPreferences::default(),
+        }))
+        .expect("connections delivered");
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        nav::click_in_sidebar(window, "nav-models", cx);
+        window.click("models-api-keys", cx);
+        assert!(window.find("models-key-preset-OpenRouter").visible());
+        assert!(window.find("models-key-preset-Anthropic").visible());
+        assert!(window.find("models-key-preset-Ollama cloud").visible());
+        assert!(window.try_find("models-key-local").is_none());
+        for (button, endpoint) in [
+            (
+                "models-key-preset-OpenRouter",
+                "https://openrouter.ai/api/v1",
+            ),
+            ("models-key-preset-Anthropic", "https://api.anthropic.com"),
+            ("models-key-preset-Ollama cloud", "https://ollama.com"),
+        ] {
+            window.click(button, cx);
+            assert!(window.find("connection-key").visible());
+            assert_eq!(
+                window.find("provider-key-destination").label(),
+                Some(endpoint)
+            );
+            window.click("connection-cancel", cx);
+        }
+        window.click("models-key-work", cx);
+        assert!(window.find("connection-key").visible());
+        assert_eq!(
+            window.find("provider-key-destination").label(),
+            Some("https://work.example.test/v1")
+        );
+    })
+    .expect("window exists");
+}
+
+#[gpui_kit::test]
 fn selected_custom_connection_setup_asks_for_its_own_key(cx: &mut TestAppContext) {
     let (client, _commands, events) = Client::loopback();
     let (window, shell) = open_shell(cx, client, 1280., 820.);
@@ -959,7 +1057,7 @@ fn selected_custom_connection_setup_asks_for_its_own_key(cx: &mut TestAppContext
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
-            window.find("connection-url").value(),
+            window.find("provider-key-destination").label(),
             Some("https://models.example.test/v1")
         );
         assert!(
@@ -971,7 +1069,7 @@ fn selected_custom_connection_setup_asks_for_its_own_key(cx: &mut TestAppContext
         });
         window.render_frame(cx);
         assert_eq!(
-            window.find("connection-url").value(),
+            window.find("provider-key-destination").label(),
             Some("https://models.example.test/v1")
         );
     })

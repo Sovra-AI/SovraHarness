@@ -549,7 +549,16 @@ impl ModelsView {
             && self.pending_save.as_ref() == Some(id)
         {
             let stage = self.state.setup_stage();
-            if self.choosing_purpose.is_some() {
+            if let Some(key) = self
+                .connection_form
+                .as_mut()
+                .filter(|form| form.original.id == *id)
+                .and_then(|form| form.use_after_save.take())
+            {
+                self.connection_form = None;
+                self.form_subscriptions.clear();
+                self.choose_model(&key, cx);
+            } else if self.choosing_purpose.is_some() {
                 self.settings_open = false;
                 self.connections_open = false;
                 self.connection_form = None;
@@ -575,9 +584,10 @@ impl ModelsView {
                 } else {
                     cx.emit(ShowModels);
                 }
-            } else if (self.settings_open || self.connections_page)
-                && self.connection_form.is_some()
-            {
+            } else if self.connection_form.as_ref().is_some_and(|form| {
+                form.original.id == *id
+                    && (self.settings_open || self.connections_page || form.key_entry)
+            }) {
                 // Stay on the open card and show the saved key without the secret.
                 self.saved_form_refresh = Some(id.clone());
             } else {
@@ -980,10 +990,7 @@ impl ModelsView {
         let (headline, summary, status_text, needs_key) =
             match (active_key.as_ref(), active_model, active_conn) {
                 (Some(_), Some(model), Some(conn)) => {
-                    let missing_key = conn.authentication
-                        != sovra_core::models::Authentication::None
-                        && !conn.has_credential
-                        && !conn.environment_credential;
+                    let missing_key = !conn.is_ready();
                     let status = if missing_key {
                         format!("{} · Needs API key to chat", conn.name)
                     } else {
@@ -1006,7 +1013,7 @@ impl ModelsView {
                     "Selected for your Personal AI. Refresh the catalog to load full details."
                         .to_owned(),
                     format!("Connection: {}", key.connection_id),
-                    false,
+                    active_conn.is_some_and(|connection| !connection.is_ready()),
                 ),
                 (None, _, _) => (
                     "Choose an AI before chatting".to_owned(),
@@ -1104,7 +1111,9 @@ impl ModelsView {
                 design::primary_button("models-active-connect", "Add API key", cx)
                     .small()
                     .on_click(cx.listener(move |view, _, window, cx| {
-                        view.open_connection(conn.clone(), window, cx);
+                        if let Some(conn) = conn.clone() {
+                            view.open_model_key(conn, None, window, cx);
+                        }
                     })),
             );
         }
@@ -1408,11 +1417,7 @@ impl ModelsView {
             .iter()
             .find(|c| c.id == key.connection_id);
         let connection = connection_obj.map_or("", |c| c.name.as_str());
-        let needs_key = connection_obj.is_some_and(|c| {
-            c.authentication != sovra_core::models::Authentication::None
-                && !c.has_credential
-                && !c.environment_credential
-        });
+        let needs_key = connection_obj.is_some_and(|c| !c.is_ready());
         let mut capability_tags = Vec::new();
         if model.supports("tools") {
             capability_tags.push("Tools");
@@ -1509,10 +1514,21 @@ impl ModelsView {
                                 !can_chat
                                     || (active && !needs_key && self.choosing_purpose.is_none()),
                             )
-                            .accessibility_label(format!("Use {} in chat", model.id))
+                            .accessibility_label(if needs_key {
+                                format!("Add {connection} key to use {}", model.id)
+                            } else {
+                                format!("Use {} in chat", model.id)
+                            })
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 if needs_key {
-                                    view.open_connection(edit_conn.clone(), window, cx);
+                                    if let Some(conn) = edit_conn.clone() {
+                                        view.open_model_key(
+                                            conn,
+                                            Some(use_key.clone()),
+                                            window,
+                                            cx,
+                                        );
+                                    }
                                 } else {
                                     view.choose_model(&use_key, cx);
                                 }
@@ -1609,7 +1625,7 @@ impl ModelsView {
             } else if self.filter.scope == CatalogScope::Custom {
                 "Nothing here yet. Use Connections to add another service, such as LM Studio."
             } else {
-                "Try clearing the filters or pressing Refresh. To use online models, add your key in Connections."
+                "Try clearing the filters or pressing Refresh. To use online models, open Models → API keys."
             };
             content = content.child(
                 v_flex()
@@ -1677,7 +1693,15 @@ impl ModelsView {
             // This discards the secret draft while keeping management controls visible.
             let notice = self.state.notice.clone();
             let error = self.state.error.clone();
-            self.open_connection(Some(connection), window, cx);
+            if self
+                .connection_form
+                .as_ref()
+                .is_some_and(|form| form.key_entry)
+            {
+                self.open_model_key(connection, None, window, cx);
+            } else {
+                self.open_connection(Some(connection), window, cx);
+            }
             self.state.notice = notice;
             self.state.error = error;
         }
@@ -1692,6 +1716,21 @@ impl ModelsView {
         }
         if self.settings_open {
             return self.render_settings(cx).into_any_element();
+        }
+        if let Some(form) = &self.connection_form
+            && form.key_entry
+        {
+            let feedback = self.state.error.as_ref().or(self.state.notice.as_ref());
+            return v_flex()
+                .id("models-key-editor")
+                .test_support()
+                .size_full()
+                .min_h_0()
+                .min_w_0()
+                .p(design::tokens(cx).space.medium)
+                .children(feedback.map(|text| caption(text.clone(), cx)))
+                .child(self.render_key_form(form, cx))
+                .into_any_element();
         }
         if self.home_open {
             return self

@@ -16,7 +16,7 @@
   <tr>
     <td align="center" bgcolor="#1b1c22">
       <sub><strong>🟣 GITHUB MAIN · CURRENT VERSION</strong></sub><br>
-      <strong>0.20.0</strong> <!-- sovra-source-version --><br>
+      <strong>0.20.1</strong> <!-- sovra-source-version --><br>
       <sub>Source users can build · no installer downloads</sub>
     </td>
   </tr>
@@ -65,7 +65,7 @@
 
 ## It's yours
 
-Sovra runs on your computer. Start without an account; keys stay in your keychain.
+Sovra runs on your computer. Start without an account. Add keys under **Models → API keys**. Keys stay in your keychain.
 
 A paired phone can show and switch the chat model.
 
