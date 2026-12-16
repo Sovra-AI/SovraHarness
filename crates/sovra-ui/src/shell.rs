@@ -3189,6 +3189,8 @@ impl Render for Shell {
             let visible = !(self.state.route != ScreenRoute::MainWorkspace
                 || self.state.active_tab != NavTab::Plugins
                 || self.plugins.workspace_confirmation_open()
+                // A native page covers anything Sovra draws over it.
+                || self.notifications_ui.open
                 || window.has_active_dialog(cx)
                 || window.has_active_sheet(cx)
                 || (self.history_compact && self.history_overlay_open));

@@ -121,6 +121,7 @@ pub(crate) struct PluginBrowser {
     workspace_opening: Option<(String, u64)>,
     next_workspace_open: u64,
     workspace_exit: Option<WorkspaceExit>,
+    workspace_leaving: gpui_kit::Task<()>,
     open_after_approval: Option<String>,
     scroll: gpui_kit::ScrollHandle,
     pub(crate) state: PluginState,
@@ -241,6 +242,7 @@ impl PluginBrowser {
             workspace_opening: None,
             next_workspace_open: 0,
             workspace_exit: None,
+            workspace_leaving: gpui_kit::Task::ready(()),
             open_after_approval: None,
             scroll: gpui_kit::ScrollHandle::new(),
             state: PluginState::default(),
@@ -449,13 +451,62 @@ impl Shell {
     pub(crate) fn open_plugin_workspace(&mut self, id: String, cx: &mut Context<Self>) {
         if let Some((current, _)) = &self.plugins.workspace {
             if *current != id {
-                self.plugins.workspace_exit = Some(WorkspaceExit::Switch(id));
+                self.leave_workspace(WorkspaceExit::Switch(id), cx);
             }
             self.select_tab(sovra_core::NavTab::Plugins, cx);
             cx.notify();
             return;
         }
         self.start_plugin_workspace(id, cx);
+    }
+
+    /// Leaves the open page at once when nothing can be lost, and asks otherwise.
+    fn leave_workspace(&mut self, exit: WorkspaceExit, cx: &mut Context<Self>) {
+        let Some((_, view)) = &self.plugins.workspace else {
+            return;
+        };
+        if view.read(cx).stopped() {
+            self.finish_workspace(exit, cx);
+            return;
+        }
+        let Some(unsaved) = view.read(cx).unsaved(cx) else {
+            self.plugins.workspace_exit = Some(exit);
+            cx.notify();
+            return;
+        };
+        let asked = view.entity_id();
+        self.plugins.workspace_leaving = cx.spawn(async move |shell, cx| {
+            let unsaved = unsaved.recv().await.unwrap_or(true);
+            let _ = shell.update(cx, |shell: &mut Self, cx| {
+                let same = shell
+                    .plugins
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|(_, view)| view.entity_id() == asked);
+                if !same {
+                    return;
+                }
+                if unsaved {
+                    shell.plugins.workspace_exit = Some(exit);
+                    cx.notify();
+                } else {
+                    shell.finish_workspace(exit, cx);
+                }
+            });
+        });
+    }
+
+    fn finish_workspace(&mut self, exit: WorkspaceExit, cx: &mut Context<Self>) {
+        match exit {
+            WorkspaceExit::Back => self.close_plugin_workspace(),
+            WorkspaceExit::Switch(next) => self.start_plugin_workspace(next, cx),
+            WorkspaceExit::Reopen => {
+                if let Some((id, _)) = &self.plugins.workspace {
+                    self.start_plugin_workspace(id.clone(), cx);
+                }
+            }
+        }
+        cx.notify();
     }
 
     fn start_plugin_workspace(&mut self, id: String, cx: &mut Context<Self>) {
@@ -828,7 +879,7 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         .min_h_0()
                         .overflow_y_scroll()
                         .sovra_text(TextRole::Body, cx)
-                        .child("Save unfinished changes in the workspace before continuing."),
+                        .child("This page may have changes it has not saved. Keep working to save them, or continue without them."),
                 )
                 .child(
                     h_flex()
@@ -858,16 +909,7 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                             .on_click(cx.listener(
                                 move |shell, _, _, cx| {
                                     // A listener can run more than once, so it keeps `exit`.
-                                    match &exit {
-                                        WorkspaceExit::Switch(next) => {
-                                            shell.start_plugin_workspace(next.clone(), cx);
-                                        }
-                                        WorkspaceExit::Back => shell.close_plugin_workspace(),
-                                        WorkspaceExit::Reopen => {
-                                            shell.start_plugin_workspace(id.clone(), cx);
-                                        }
-                                    }
-                                    cx.notify();
+                                    shell.finish_workspace(exit.clone(), cx);
                                 },
                             )),
                         ),
@@ -883,13 +925,17 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                     .w_full()
                     .min_w_0()
                     .flex_wrap()
-                    .p(t.space.small)
+                    .flex_shrink_0()
+                    .items_center()
+                    .px(t.space.medium)
+                    .py(t.space.small)
                     .gap(t.space.small)
+                    .border_b_1()
+                    .border_color(cx.theme().border)
                     .child(
                         design::button("plugin-workspace-back", "Back to Plugins", cx).on_click(
                             cx.listener(|shell, _, _, cx| {
-                                shell.plugins.workspace_exit = Some(WorkspaceExit::Back);
-                                cx.notify();
+                                shell.leave_workspace(WorkspaceExit::Back, cx);
                             }),
                         ),
                     )
@@ -901,16 +947,27 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                             .sovra_text(TextRole::SectionTitle, cx)
                             .child(view.read(cx).title().to_owned()),
                     )
+                    .children(crate::plugin_workspace::WorkspaceView::copy_button(
+                        view, cx,
+                    ))
                     .child(
                         design::button("plugin-workspace-reopen", "Reopen", cx).on_click(
                             cx.listener(move |shell, _, _, cx| {
-                                shell.plugins.workspace_exit = Some(WorkspaceExit::Reopen);
-                                cx.notify();
+                                shell.leave_workspace(WorkspaceExit::Reopen, cx);
                             }),
                         ),
                     ),
             )
-            .child(view.clone())
+            // The page gets what the toolbar leaves, never the full height again.
+            .child(
+                div()
+                    .flex_1()
+                    .w_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(view.clone()),
+            )
             .into_any_element();
     }
     if shell.plugins.workspace_opening.is_some() {

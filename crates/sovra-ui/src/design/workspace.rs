@@ -4,6 +4,18 @@
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, Hsla, Window};
 
+/// The colour behind a packaged page until it paints its own.
+pub(crate) fn browser_background(cx: &App) -> (u8, u8, u8, u8) {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a colour channel is clamped to 0..=1 before it becomes a byte"
+    )]
+    let byte = |channel: f32| (channel.clamp(0., 1.) * 255.).round() as u8;
+    let color = cx.theme().background.to_rgb();
+    (byte(color.r), byte(color.g), byte(color.b), u8::MAX)
+}
+
 pub(crate) fn browser_theme(window: &Window, cx: &App) -> serde_json::Value {
     let theme = cx.theme();
     let css = |color: Hsla| {
@@ -17,6 +29,7 @@ pub(crate) fn browser_theme(window: &Window, cx: &App) -> serde_json::Value {
     };
     serde_json::json!({
         "font_size": f32::from(window.rem_size()),
+        "pixel_ratio": window.scale_factor(),
         "dark": theme.is_dark(),
         "reduce_motion": cx.reduce_motion(),
         "colors": {

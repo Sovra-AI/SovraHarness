@@ -1,0 +1,2 @@
+- **Plugin pages fill their own space and stay inside it.** On large or high-resolution monitors a plugin's page could be drawn too small, in the wrong place and on top of the menu. It now fits the space below its toolbar on every display scale, follows the app's text size, and opens without a white flash. Nothing in Sovra hides behind it any more, including the notification list.
+- **Leaving a plugin page only asks when something is unsaved.** **Back to Plugins** and **Reopen** work at once when the page has saved everything. **Save a copy** now sits in the same toolbar.

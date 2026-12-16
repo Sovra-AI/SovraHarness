@@ -11,7 +11,7 @@ mod spinner;
 mod styles;
 mod tokens;
 mod workspace;
-pub(crate) use workspace::browser_theme;
+pub(crate) use workspace::{browser_background, browser_theme};
 
 use std::rc::Rc;
 
