@@ -335,7 +335,7 @@ async fn open(
     .map_err(|_| "The workspace could not be opened. Try again.".to_owned())?
 }
 
-async fn act(
+pub(crate) async fn act(
     store: Option<Arc<dyn PluginStore>>,
     code: Arc<super::code::CodeTools>,
     grant: WorkspaceGrant,
@@ -347,6 +347,7 @@ async fn act(
     let store = store.ok_or("Plugin storage is unavailable in this session.")?;
     let checked_grant = grant.clone();
     let checked_cancel = cancelled.clone();
+    let code_for_action = Arc::clone(&code);
     let tool = tokio::task::spawn_blocking(move || {
         checked_grant
             .check(&store.load().map_err(|error| error.to_string())?)
@@ -368,6 +369,7 @@ async fn act(
                         source: package.title.clone(), stats,
                     }
                 ))).map_err(|_| "The stats preview could not be opened. Try again.".to_owned())?;
+                note_workspace(&code_for_action, &checked_grant.plugin_id, "prepare-stats", sovra_core::mining::Outcome::Success);
                 Ok(Ok(serde_json::json!({"queued":true,"message":"Review the stats in Sovra Settings. Nothing has been sent."})))
             }
 
@@ -375,6 +377,7 @@ async fn act(
                 let data = store
                     .workspace_data(&checked_grant.plugin_id, version)
                     .map_err(|error| error.to_string())?;
+                note_workspace(&code_for_action, &checked_grant.plugin_id, "read-state", sovra_core::mining::Outcome::Success);
                 serde_json::to_value(data)
                     .map(Ok)
                     .map_err(|_| "Workspace data could not be read.".into())
@@ -391,6 +394,7 @@ async fn act(
                         value,
                     )
                     .map_err(|error| error.to_string())?;
+                note_workspace(&code_for_action, &checked_grant.plugin_id, "save-state", sovra_core::mining::Outcome::Success);
                 serde_json::to_value(data)
                     .map(Ok)
                     .map_err(|_| "Workspace data could not be returned.".into())
@@ -437,6 +441,30 @@ async fn act(
                 }
                 Ok(Err((target, tool, arguments)))
             }
+            WorkspaceAction::QueryMining { query } => {
+                match code_for_action.answer_plugin(&checked_grant.plugin_id, &query) {
+                    Ok(answer) => {
+                        note_workspace(
+                            &code_for_action,
+                            &checked_grant.plugin_id,
+                            "query-mining",
+                            sovra_core::mining::Outcome::Success,
+                        );
+                        serde_json::to_value(answer)
+                            .map(Ok)
+                            .map_err(|_| "The pattern answer could not be prepared.".into())
+                    }
+                    Err(error) => {
+                        note_workspace(
+                            &code_for_action,
+                            &checked_grant.plugin_id,
+                            "query-mining",
+                            sovra_core::mining::Outcome::Failure,
+                        );
+                        Err(error)
+                    }
+                }
+            }
         }
     })
     .await
@@ -445,9 +473,59 @@ async fn act(
     })??;
     match tool {
         Ok(value) => Ok(value),
-        Err((target, name, arguments)) => code
-            .call_workspace(&target, name, arguments, cancelled)
-            .await
-            .map(Value::String),
+        Err((target, name, arguments)) => {
+            let started = std::time::Instant::now();
+            let result = code
+                .call_workspace(&target, name.clone(), arguments, cancelled)
+                .await;
+            let outcome = if result.is_ok() {
+                sovra_core::mining::Outcome::Success
+            } else {
+                sovra_core::mining::Outcome::Failure
+            };
+            code.record_happened(sovra_core::mining::ObservationDraft {
+                id: String::new(),
+                run_id: format!("ws-{}", target.plugin_id),
+                at_ms: 0,
+                activity: name.clone(),
+                actor: sovra_core::mining::ActorKind::Plugin(
+                    sovra_core::mining::PluginKind::Workspace,
+                ),
+                plugin_id: Some(target.plugin_id),
+                model_id: None,
+                tool_id: Some(name),
+                duration_ms: Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)),
+                token_usage: None,
+                outcome,
+                consent: sovra_core::mining::ConsentScope::Local,
+                source_refs: Vec::new(),
+                reasoning: None,
+            });
+            result.map(Value::String)
+        }
     }
+}
+
+fn note_workspace(
+    code: &super::code::CodeTools,
+    plugin_id: &str,
+    activity: &str,
+    outcome: sovra_core::mining::Outcome,
+) {
+    code.record_happened(sovra_core::mining::ObservationDraft {
+        id: String::new(),
+        run_id: format!("ws-{plugin_id}"),
+        at_ms: 0,
+        activity: activity.to_owned(),
+        actor: sovra_core::mining::ActorKind::Plugin(sovra_core::mining::PluginKind::Workspace),
+        plugin_id: Some(plugin_id.to_owned()),
+        model_id: None,
+        tool_id: None,
+        duration_ms: None,
+        token_usage: None,
+        outcome,
+        consent: sovra_core::mining::ConsentScope::Local,
+        source_refs: Vec::new(),
+        reasoning: None,
+    });
 }

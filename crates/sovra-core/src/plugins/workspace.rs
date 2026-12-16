@@ -359,6 +359,11 @@ pub enum WorkspaceAction {
         name: String,
         arguments: Value,
     },
+    /// Measures for this plugin's own allowed activity. The host supplies the
+    /// plugin identity; the request cannot name a wider consent.
+    QueryMining {
+        query: crate::mining::HostQuery,
+    },
 }
 
 impl WorkspaceRequest {
@@ -391,6 +396,25 @@ impl WorkspaceRequest {
                     || serde_json::to_vec(arguments).map_or(true, |bytes| bytes.len() > 16 * 1024)
                 {
                     return Err(error("The workspace tool request is not valid."));
+                }
+            }
+            WorkspaceAction::QueryMining { query } => {
+                if query.include_excluded || query.other_plugin.is_some() || query.text.len() > 200
+                {
+                    return Err(error(
+                        "A plugin cannot widen its consent or read another plugin's observations.",
+                    ));
+                }
+                if query.experience.as_ref().is_some_and(|activity| {
+                    activity.is_empty()
+                        || activity.len() > 64
+                        || !activity.bytes().all(|byte| {
+                            byte.is_ascii_lowercase()
+                                || byte.is_ascii_digit()
+                                || matches!(byte, b'-' | b'_' | b'.' | b':')
+                        })
+                }) {
+                    return Err(error("The pattern question was not valid."));
                 }
             }
         }

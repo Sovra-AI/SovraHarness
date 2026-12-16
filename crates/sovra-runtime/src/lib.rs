@@ -684,6 +684,7 @@ async fn serve(
         std::env::temp_dir().join("sovra-artifact-views"),
         terminal.project_access(),
     );
+    artifact_library.attach_mining(Arc::clone(&code_tools));
     let mut code = code::CodeRuntime::start(
         code,
         code::CodeServices {
@@ -1713,6 +1714,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
     let slot = Arc::new(std::sync::RwLock::new(harness.clone()));
     let harness_slot = Arc::clone(&slot);
     let interactive = model_priority::interactive();
+    let runtime = handle.clone();
     let task = handle.spawn(async move {
         let _interactive = interactive;
         // The message as it was typed decides its difficulty. A tier that has
@@ -1735,6 +1737,25 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 return;
             }
         };
+        let (events, _helper_turn) = plugins::code::CodeTools::watch_helper_turn(
+            &runtime,
+            events,
+            Arc::clone(&remote_caller.code),
+            session_id.clone(),
+            skill.as_ref().map(|skill| skill.name.clone()),
+        );
+        // Record that a turn started. The words themselves are not the mining
+        // history, and private reasoning is not stored.
+        remote_caller.code.note_agent_turn(&session_id);
+        if let Some(skill) = skill.as_ref()
+            && let Some(plugin_id) = skill
+                .metadata
+                .get(sovra_core::plugins::PLUGIN_METADATA_KEY)
+        {
+            remote_caller
+                .code
+                .note_instruction(&session_id, plugin_id, &skill.name);
+        }
         let deep_research = skill.as_ref().is_some_and(|skill| {
             sovra_core::is_deep_research_skill(&skill.name)
                 || sovra_core::skill_requests_deep_research(&skill.tools)

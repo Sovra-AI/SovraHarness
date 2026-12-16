@@ -25,7 +25,10 @@ use crate::shell::Shell;
 
 mod discoveries;
 pub(crate) mod parts;
+mod patterns;
 mod vocabulary;
+
+pub(crate) use patterns::PatternPlace;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum KnowledgeSection {
@@ -243,6 +246,7 @@ pub(crate) fn render_knowledge_view(
                     .test_support()
                     .child(crate::knowledge_explorer::render(shell, cx)),
             );
+            page = page.child(patterns::render(shell, cx));
             continue;
         }
         let summary = section.summary(shell);
