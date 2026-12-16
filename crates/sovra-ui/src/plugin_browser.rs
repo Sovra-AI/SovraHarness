@@ -166,6 +166,12 @@ pub(crate) struct PluginBrowser {
     board_exact: Option<String>,
     /// The open "Choose folder" dialog for adding a plugin from this computer.
     folder_picker: Option<Task<()>>,
+    /// The Sovra Chrome plugin finished setup.
+    chrome_ready: bool,
+    /// The one install action is running.
+    chrome_installing: bool,
+    /// The last sentence from that install. Empty until it reports.
+    chrome_note: Option<String>,
     _search: Subscription,
     _board_model: Subscription,
     _github: Subscription,
@@ -175,6 +181,17 @@ pub(crate) struct PluginBrowser {
 impl PluginBrowser {
     pub(crate) fn workspace_confirmation_open(&self) -> bool {
         self.workspace_exit.is_some()
+    }
+
+    pub(crate) fn note_chrome(&mut self, status: &sovra_core::chrome_helper::ChromeStatus) {
+        self.chrome_installing = false;
+        self.chrome_ready = status.gap == sovra_core::chrome_helper::SetupGap::Ready;
+        self.chrome_note = Some(status.guide.clone());
+    }
+
+    /// The Plugins card and `/install-chrome-plugin` share this one start.
+    pub(crate) fn begin_chrome_install(&mut self) {
+        self.chrome_installing = true;
     }
 
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
@@ -256,6 +273,9 @@ impl PluginBrowser {
             board_model,
             board_exact: None,
             folder_picker: None,
+            chrome_ready: false,
+            chrome_installing: false,
+            chrome_note: None,
             _search: subscription,
             _board_model: board_model_subscription,
             _github: github_subscription,
@@ -1549,15 +1569,17 @@ fn summary_line(
     cx: &Context<Shell>,
 ) -> AnyElement {
     let t = design::tokens(cx);
+    let text = text.into();
     div()
         .id(id.into())
         .test_support()
+        .aria_label(text.clone())
         .w_full()
         .min_w_0()
         .whitespace_normal()
         .sovra_text(TextRole::Body, cx)
         .text_color(t.text_secondary)
-        .child(text.into())
+        .child(text)
         .into_any_element()
 }
 
@@ -1696,6 +1718,10 @@ fn official_section(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
     let query = search_query(shell, cx);
     let mut cards: Vec<AnyElement> = Vec::new();
+    // Chrome is one card, so it cannot share the catalogue grid. On a wide
+    // window that grid has three columns; a leading card would leave Raspberry
+    // Pi at the end of the first row and BeagleBone at the start of the next.
+    let chrome = chrome_matches(&query).then(|| chrome_card(shell, cx).into_any_element());
     if voice_matches(&query) {
         cards.push(voice_card(shell, cx).into_any_element());
     }
@@ -1718,9 +1744,10 @@ fn official_section(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             None => cards.push(official_card(*index, plugin, shell, cx).into_any_element()),
         }
     }
-    if cards.is_empty() {
+    if chrome.is_none() && cards.is_empty() {
         return v_flex().into_any_element();
     }
+    let across = columns(shell.plugins.width_class);
     v_flex()
         .id("plugin-official")
         .test_support()
@@ -1731,7 +1758,8 @@ fn official_section(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             "Ready-made plugins from the Sovra team. One click installs everything and turns it on.",
             cx,
         ))
-        .child(grid(cards, columns(shell.plugins.width_class), cx))
+        .children(chrome.map(|card| grid(vec![card], across, cx).into_any_element()))
+        .children((!cards.is_empty()).then(|| grid(cards, across, cx).into_any_element()))
         .into_any_element()
 }
 
@@ -1767,6 +1795,57 @@ fn manage_card(
         )
         .child(plugin_card(MANAGED_INDEX + index, installed, shell, cx))
         .into_any_element()
+}
+
+/// Sovra's Chrome plugin. One click installs Chrome, the helper and the connection.
+fn chrome_card(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    let browser = &shell.plugins;
+    let status = if browser.chrome_ready {
+        "Ready"
+    } else if browser.chrome_installing {
+        "Installing"
+    } else {
+        "Install"
+    };
+    let action = if browser.chrome_ready {
+        "Ready"
+    } else if browser.chrome_installing {
+        "Installing"
+    } else {
+        "Install Chrome"
+    };
+    let summary = "Sovra adds Google Chrome, loads the helper, and writes the connection.";
+    let note = browser.chrome_note.clone();
+    card(cx)
+        .id("plugin-chrome-card")
+        .test_support()
+        .aria_label(format!("Chrome. {status}. {summary}"))
+        .child(card_title(
+            "Chrome",
+            IconName::Globe,
+            t.tiles.categories[1],
+            status,
+            cx,
+        ))
+        .child(summary_line("plugin-chrome-summary", summary, cx))
+        .child(summary_line("plugin-chrome-status", status, cx))
+        .children(note.map(|note| summary_line("plugin-chrome-note", note, cx)))
+        .child(
+            design::primary_button("plugin-chrome-install", action, cx)
+                .disabled(browser.chrome_installing || browser.chrome_ready)
+                .accessibility_label("Install the Sovra Chrome plugin")
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    if shell.plugins.chrome_installing || shell.plugins.chrome_ready {
+                        return;
+                    }
+                    shell.plugins.chrome_installing = true;
+                    let _ = cx.global::<RuntimeClient>().0.send(Command::Chrome(
+                        sovra_core::chrome_helper::ChromeCommand::Prepare,
+                    ));
+                    cx.notify();
+                })),
+        )
 }
 
 /// Voice stays in Made by Sovra, once, in the same card chrome as the other plugins.
@@ -2301,6 +2380,15 @@ fn official_matches(plugin: &OfficialPlugin, query: &str) -> bool {
     ];
     parts.extend(plugin.does.iter().copied());
     hits(query, &parts)
+}
+
+/// Chrome is part of Made by Sovra. A search keeps it when the words are about the browser.
+fn chrome_matches(query: &str) -> bool {
+    const WORDS: [&str; 4] = ["chrome", "browser", "google", "helper"];
+    query.is_empty()
+        || WORDS
+            .iter()
+            .any(|word| query.split_whitespace().any(|part| part == *word))
 }
 
 /// Voice is part of Made by Sovra. A search keeps it when the words are about speaking.

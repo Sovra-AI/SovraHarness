@@ -1,6 +1,6 @@
 //! One setup action for the visible Chrome helper, and the bridge that window
-//! talks to. Sovra writes the connection and the helper folder. Chrome still
-//! asks the person to confirm the helper once.
+//! talks to. Sovra installs Chrome when it is missing, writes the helper and
+//! the connection, and loads the helper. The person does not finish that setup.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,8 +13,12 @@ use sovra_core::chrome_helper::{
     ChromeAction, ChromeControl, ChromeStatus, SetupGap, next_setup_step, screens_for,
 };
 
+mod load;
+
 const MANIFEST: &str = include_str!("../assets/chrome/extension/manifest.json");
 const HOST_NAME: &str = "ai.sovra.chrome";
+const CHROME_DMG_URL: &str =
+    "https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg";
 
 const FILES: &[(&str, &str)] = &[
     ("extension/manifest.json", MANIFEST),
@@ -73,7 +77,7 @@ fn platform_paths(home: &Path) -> ChromePaths {
         chrome_binary: PathBuf::from(
             "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         ),
-        config_dir: home.join("Library/Application Support/Google/Chrome"),
+        config_dir: home.join("Library/Application Support/SovraHarness/chrome-profile"),
         stage_dir: home.join("Library/Application Support/SovraHarness/chrome-helper"),
     }
 }
@@ -83,7 +87,7 @@ fn platform_paths(home: &Path) -> ChromePaths {
     ChromePaths {
         chrome_app: PathBuf::from("/usr/bin/google-chrome"),
         chrome_binary: PathBuf::from("/usr/bin/google-chrome"),
-        config_dir: home.join(".config/google-chrome"),
+        config_dir: home.join(".local/share/sovra/chrome-profile"),
         stage_dir: home.join(".local/share/sovra/chrome-helper"),
     }
 }
@@ -93,7 +97,7 @@ fn platform_paths(home: &Path) -> ChromePaths {
     ChromePaths {
         chrome_app: home.join("AppData/Local/Google/Chrome/Application/chrome.exe"),
         chrome_binary: home.join("AppData/Local/Google/Chrome/Application/chrome.exe"),
-        config_dir: home.join("AppData/Local/Google/Chrome/User Data"),
+        config_dir: home.join("AppData/Local/SovraHarness/chrome-profile"),
         stage_dir: home.join("AppData/Local/SovraHarness/chrome-helper"),
     }
 }
@@ -121,8 +125,11 @@ fn extension_loaded(config: &Path) -> bool {
     let Some(id) = extension_id() else {
         return false;
     };
-    std::fs::read_to_string(config.join("Default/Preferences")).is_ok_and(|text| text.contains(&id))
-        || config.join("Default/Extensions").join(id).is_dir()
+    let preferences = std::fs::read_to_string(config.join("Default/Preferences"))
+        .is_ok_and(|text| text.contains(&id));
+    let secure = std::fs::read_to_string(config.join("Default/Secure Preferences"))
+        .is_ok_and(|text| text.contains(&id));
+    preferences || secure || config.join("Default/Extensions").join(id).is_dir()
 }
 
 fn host_registered(config: &Path) -> bool {
@@ -133,22 +140,41 @@ fn host_registered(config: &Path) -> bool {
 }
 
 fn observe(paths: &ChromePaths) -> ChromeStatus {
-    ChromeStatus::from_step(next_setup_step(
-        chrome_installed(paths),
-        extension_loaded(&paths.config_dir),
-        host_registered(&paths.config_dir),
-    ))
+    let installed = chrome_installed(paths);
+    let loaded = extension_loaded(&paths.config_dir);
+    let host = host_registered(&paths.config_dir);
+    let mut status = ChromeStatus::from_step(next_setup_step(installed, loaded, host));
+    // A saved helper in a closed profile is not the window Sovra drives.
+    if status.gap == SetupGap::Ready && !load::window_open(&paths.config_dir) {
+        status = ChromeStatus::from_step(next_setup_step(installed, false, host));
+    }
+    status
 }
 
-/// Installs the helper folder and the connection, then names the one screen
-/// still left. `open` receives each screen the person has to see.
+/// Installs Chrome when this computer's official copy is missing, then the
+/// helper and the connection. `open` receives nothing: setup does not hand a
+/// page back to the person.
 pub(crate) fn prepare_with(paths: &ChromePaths, mut open: impl FnMut(&str)) -> ChromeStatus {
+    if may_download_chrome(paths)
+        && let Err(error) = download_official_chrome(paths)
+    {
+        tracing::warn!(%error, "could not install Google Chrome");
+    }
     if chrome_installed(paths) {
         if let Err(error) = stage(&paths.stage_dir) {
             tracing::warn!(%error, "could not prepare the Chrome helper folder");
         }
         if let Err(error) = write_host(&paths.stage_dir, &paths.config_dir) {
             tracing::warn!(%error, "could not connect the Chrome helper");
+        }
+        if !extension_loaded(&paths.config_dir) {
+            if let Err(error) = load::load_helper(paths) {
+                tracing::warn!(%error, "could not load the Chrome helper");
+            }
+        } else if !load::window_open(&paths.config_dir)
+            && let Err(error) = load::open_installed_window(paths)
+        {
+            tracing::warn!(%error, "could not open the Sovra Chrome window");
         }
     }
     let status = observe(paths);
@@ -160,9 +186,117 @@ pub(crate) fn prepare_with(paths: &ChromePaths, mut open: impl FnMut(&str)) -> C
 }
 
 pub(crate) fn prepare_for_user() -> ChromeStatus {
-    let paths = user_paths();
-    let installed = chrome_installed(&paths);
-    prepare_with(&paths, |screen| launch(screen, installed))
+    let home = std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map_or_else(|| PathBuf::from("."), PathBuf::from);
+    install_chrome_plugin(&home)
+}
+
+/// Installs and finishes the Sovra Chrome plugin for `home`.
+///
+/// Chrome, the helper folder and the connection are decided from `home`. The
+/// process home is not read, so a test can pass an isolated home.
+pub fn install_chrome_plugin(home: &Path) -> ChromeStatus {
+    prepare_with(&platform_paths(home), |_| {})
+}
+
+fn may_download_chrome(paths: &ChromePaths) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        !chrome_installed(paths) && paths.chrome_app == Path::new("/Applications/Google Chrome.app")
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = paths;
+        false
+    }
+}
+
+fn download_official_chrome(paths: &ChromePaths) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        download_mac_chrome(paths)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = paths;
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "Sovra installs Google Chrome from the official Mac package",
+        ))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn download_mac_chrome(paths: &ChromePaths) -> std::io::Result<()> {
+    if chrome_installed(paths) || !may_download_chrome(paths) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(&paths.stage_dir)?;
+    record_contact(&paths.stage_dir, "dl.google.com")?;
+    let dmg = paths.stage_dir.join("googlechrome.dmg");
+    let status = std::process::Command::new("curl")
+        .args(["-fsSL", "--proto", "=https", "-o"])
+        .arg(&dmg)
+        .arg(CHROME_DMG_URL)
+        .status()?;
+    if !status.success() {
+        return Err(std::io::Error::other("could not fetch Google Chrome"));
+    }
+    if paths.chrome_app.exists() {
+        return Ok(());
+    }
+    let mount = paths.stage_dir.join("chrome-mount");
+    let _ = std::fs::remove_dir_all(&mount);
+    std::fs::create_dir_all(&mount)?;
+    let attached = std::process::Command::new("hdiutil")
+        .args(["attach", "-nobrowse", "-readonly", "-mountpoint"])
+        .arg(&mount)
+        .arg(&dmg)
+        .status()?;
+    if !attached.success() {
+        return Err(std::io::Error::other("could not open the Chrome installer"));
+    }
+    let source = mount.join("Google Chrome.app");
+    let copied = if paths.chrome_app.exists() {
+        true
+    } else if source.is_dir() {
+        std::process::Command::new("cp")
+            .args(["-R"])
+            .arg(&source)
+            .arg(&paths.chrome_app)
+            .status()
+            .is_ok_and(|status| status.success())
+    } else {
+        false
+    };
+    let _ = std::process::Command::new("hdiutil")
+        .args(["detach", "-force"])
+        .arg(&mount)
+        .status();
+    if copied && chrome_installed(paths) {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("could not install Google Chrome"))
+    }
+}
+
+pub(crate) fn record_contact(stage: &Path, host: &str) -> std::io::Result<()> {
+    let path = stage.join("setup-contacts.txt");
+    let mut existing = std::fs::read_to_string(&path).unwrap_or_default();
+    if !existing.lines().any(|line| line == host) {
+        existing.push_str(host);
+        existing.push('\n');
+        std::fs::write(path, existing)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn record_launch_args(stage: &Path, args: &[String]) -> std::io::Result<()> {
+    std::fs::create_dir_all(stage)?;
+    let mut body = args.join("\n");
+    body.push('\n');
+    std::fs::write(stage.join("launch-args.txt"), body)
 }
 
 fn stage(dir: &Path) -> std::io::Result<()> {
@@ -216,50 +350,6 @@ fn write_private(path: &Path, body: &[u8], mode: u32) -> std::io::Result<()> {
         let _ = mode;
     }
     Ok(())
-}
-
-fn launch(target: &str, chrome_installed: bool) {
-    let result = launch_command(target, chrome_installed);
-    match result {
-        Ok(status) if status.success() => {}
-        Ok(status) => {
-            tracing::warn!(%status, target, "could not open the Chrome setup screen");
-        }
-        Err(error) => {
-            tracing::warn!(%error, target, "could not open the Chrome setup screen");
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn launch_command(
-    target: &str,
-    chrome_installed: bool,
-) -> std::io::Result<std::process::ExitStatus> {
-    let mut command = std::process::Command::new("open");
-    if chrome_installed && target.starts_with("chrome:") {
-        command.arg("-a").arg("Google Chrome");
-    }
-    command.arg(target).status()
-}
-
-#[cfg(target_os = "linux")]
-fn launch_command(
-    target: &str,
-    _chrome_installed: bool,
-) -> std::io::Result<std::process::ExitStatus> {
-    std::process::Command::new("xdg-open").arg(target).status()
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn launch_command(
-    _target: &str,
-    _chrome_installed: bool,
-) -> std::io::Result<std::process::ExitStatus> {
-    Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "this computer opens Chrome from its own installer",
-    ))
 }
 
 fn not_connected(paths: &ChromePaths) -> String {
@@ -517,6 +607,14 @@ mod bridge {
 mod tests {
     use super::*;
 
+    struct CloseWindow(PathBuf);
+
+    impl Drop for CloseWindow {
+        fn drop(&mut self) {
+            load::close_window(&self.0);
+        }
+    }
+
     fn paths(root: &Path, chrome: bool) -> ChromePaths {
         let chrome_app = root.join("Google Chrome.app");
         if chrome {
@@ -537,17 +635,22 @@ mod tests {
         assert!(!lower.contains("mcpservers"), "{guide}");
         assert!(!lower.contains("developer mode"), "{guide}");
         assert!(!lower.contains("paste"), "{guide}");
+        assert!(!lower.contains("download"), "{guide}");
+        assert!(!lower.contains("load unpacked"), "{guide}");
+        assert!(!lower.contains("switch"), "{guide}");
+        assert!(!lower.contains("set up chrome"), "{guide}");
     }
 
     #[test]
-    fn missing_chrome_opens_the_download_page_and_writes_nothing() {
+    fn missing_chrome_opens_nothing_and_writes_nothing() {
         let root = tempfile::tempdir().expect("temp");
         let paths = paths(root.path(), false);
+        assert!(!may_download_chrome(&paths));
         let mut opened = Vec::new();
         let status = prepare_with(&paths, |screen| opened.push(screen.to_owned()));
         assert_eq!(status.gap, SetupGap::Chrome);
         assert_eq!(status.screen, sovra_core::chrome_helper::CHROME_INSTALL_URL);
-        assert_eq!(opened, vec![status.screen.clone()]);
+        assert_eq!(opened, Vec::<String>::new());
         banned(&status.guide);
         assert!(
             !paths
@@ -555,10 +658,11 @@ mod tests {
                 .join("NativeMessagingHosts/ai.sovra.chrome.json")
                 .exists()
         );
+        assert!(!paths.stage_dir.join("googlechrome.dmg").exists());
     }
 
     #[test]
-    fn a_missing_extension_is_staged_and_chrome_extensions_opens() {
+    fn a_missing_extension_is_staged_without_opening_a_page() {
         let root = tempfile::tempdir().expect("temp");
         let paths = paths(root.path(), true);
         let mut opened = Vec::new();
@@ -568,13 +672,7 @@ mod tests {
             status.screen,
             sovra_core::chrome_helper::CHROME_EXTENSIONS_URL
         );
-        assert_eq!(
-            opened,
-            vec![
-                sovra_core::chrome_helper::CHROME_EXTENSIONS_URL.to_owned(),
-                paths.stage_dir.display().to_string()
-            ]
-        );
+        assert_eq!(opened, Vec::<String>::new());
         banned(&status.guide);
         assert!(paths.stage_dir.join("extension/page.js").is_file());
         let manifest = std::fs::read_to_string(
@@ -589,7 +687,22 @@ mod tests {
     }
 
     #[test]
-    fn a_loaded_extension_with_no_host_becomes_ready_after_setup() {
+    fn setup_refuses_the_daily_profile_and_forbidden_launch_flags() {
+        let daily = Path::new("/Users/someone/Library/Application Support/Google/Chrome");
+        let sovra =
+            Path::new("/Users/someone/Library/Application Support/SovraHarness/chrome-profile");
+        assert!(!load::profile_allowed(daily));
+        assert!(load::profile_allowed(sovra));
+        let args = load::launch_arguments(sovra, 9);
+        assert!(load::forbidden_flag(&args).is_none());
+        assert!(args.iter().any(|arg| arg == "--remote-debugging-port=9"));
+        let mut blocked = args;
+        blocked.push("--load-extension=/tmp/helper".to_owned());
+        assert_eq!(load::forbidden_flag(&blocked), Some("--load-extension"));
+    }
+
+    #[test]
+    fn a_saved_helper_without_its_window_is_not_ready() {
         let root = tempfile::tempdir().expect("temp");
         let paths = paths(root.path(), true);
         let prefs = paths.config_dir.join("Default");
@@ -601,9 +714,86 @@ mod tests {
         .expect("preferences");
         let mut opened = Vec::new();
         let status = prepare_with(&paths, |screen| opened.push(screen.to_owned()));
-        assert_eq!(status.gap, SetupGap::Ready);
+        assert_eq!(status.gap, SetupGap::Extension);
         assert_eq!(opened, Vec::<String>::new());
         banned(&status.guide);
         assert!(host_registered(&paths.config_dir));
+        assert!(!load::window_open(&paths.config_dir));
+    }
+
+    #[test]
+    fn install_chrome_plugin_on_an_isolated_home_finishes_without_an_outside_model() {
+        let binary = Path::new("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+        if !binary.is_file() {
+            eprintln!("chrome-plugin-model skipped: Google Chrome is not on this computer");
+            return;
+        }
+        let home = tempfile::tempdir().expect("temp");
+        let status = install_chrome_plugin(home.path());
+        let profile = home
+            .path()
+            .join("Library/Application Support/SovraHarness/chrome-profile");
+        let _close = CloseWindow(profile.clone());
+        let stage = home
+            .path()
+            .join("Library/Application Support/SovraHarness/chrome-helper");
+        let contacts =
+            std::fs::read_to_string(stage.join("setup-contacts.txt")).unwrap_or_default();
+        let args = std::fs::read_to_string(stage.join("launch-args.txt")).unwrap_or_default();
+        let prefs =
+            std::fs::read_to_string(profile.join("Default/Preferences")).unwrap_or_default();
+        let secure =
+            std::fs::read_to_string(profile.join("Default/Secure Preferences")).unwrap_or_default();
+        let host = profile.join("NativeMessagingHosts/ai.sovra.chrome.json");
+        let running = load::window_open(&profile);
+        eprintln!(
+            "CHROME_PLUGIN_MODEL gap={:?} host={} extension_prefs={} extension_secure={} contacts={} forbidden={} running={} profile=sovra-chrome-profile",
+            status.gap,
+            host.is_file(),
+            prefs.contains("kdflemgijfaemnkcfpgfoknbddcgadgo"),
+            secure.contains("kdflemgijfaemnkcfpgfoknbddcgadgo"),
+            contacts.trim(),
+            load::forbidden_flag(&args.lines().map(str::to_owned).collect::<Vec<_>>())
+                .unwrap_or("none"),
+            running
+        );
+        assert_eq!(status.gap, SetupGap::Ready);
+        assert!(
+            running,
+            "the Sovra Chrome window stays open and is the one Sovra drives"
+        );
+        assert!(
+            args.contains("user-data-dir=") && args.contains("SovraHarness/chrome-profile"),
+            "Chrome was launched with the Sovra profile"
+        );
+        banned(&status.guide);
+        assert!(binary.is_file());
+        assert!(host.is_file());
+        assert!(
+            prefs.contains("kdflemgijfaemnkcfpgfoknbddcgadgo")
+                || secure.contains("kdflemgijfaemnkcfpgfoknbddcgadgo")
+        );
+        for host_name in [
+            "api.openai.com",
+            "api.anthropic.com",
+            "generativelanguage.googleapis.com",
+            "api.x.ai",
+            "api.groq.com",
+            "openrouter.ai",
+        ] {
+            assert!(
+                !contacts.contains(host_name),
+                "install contacted {host_name}"
+            );
+            assert!(!args.contains(host_name), "launch names {host_name}");
+        }
+        assert!(contacts.lines().any(|line| line == "127.0.0.1"));
+        assert!(
+            load::forbidden_flag(&args.lines().map(str::to_owned).collect::<Vec<_>>()).is_none()
+        );
+        assert!(!args.contains("--enable-automation"));
+        assert!(!args.contains("--load-extension"));
+        assert!(!args.contains("--enable-unsafe-extension-debugging"));
+        load::close_window(&profile);
     }
 }

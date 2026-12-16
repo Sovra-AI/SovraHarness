@@ -41,6 +41,10 @@ impl Skill {
             "models" => "Choose or connect your AI",
             "explore-knowledge" => "Explore your connected sources",
             "knowledge" => "See what Sovra remembers",
+            "find-patterns" => "Find patterns in what you have done",
+            "confirm-helper" => "Add the helper you were offered",
+            "try-first" => "Choose which helper to try first",
+            "what-to-teach" => "See what is ready to teach",
             "schedules" => "One-time and repeating tasks that run on their own",
             "agents" => "Use a cheap AI for easy questions and a strong one for hard ones",
             "development" => "Test Sovra while developing",
@@ -76,6 +80,7 @@ impl Skill {
             "raspberry-pi" => "Set up and use your Raspberry Pi",
             "start-supabase" => "Start a database and sign-in on this computer",
             "browse-the-web" => "Look through a website",
+            "install-chrome-plugin" => "Install the Chrome plugin",
             "web-search" => "Search the live web",
             "save-artifact" => "Save work to your library",
             "deploy-website" => "Run your website on this computer",
@@ -177,6 +182,22 @@ impl Skill {
             "knowledge" => (
                 "See what Sovra knows about you — your name, what you like, the people in your life — which your helpers keep in mind in every chat. Read the original message behind each detail, follow changes over time, edit or remove a detail, or browse your connected files.".to_owned(),
                 "/knowledge ".to_owned(),
+            ),
+            "find-patterns" => (
+                "See which steps often follow your research, such as writing a report.".to_owned(),
+                "/find-patterns research".to_owned(),
+            ),
+            "confirm-helper" => (
+                "Add the helper Sovra offered after looking at your research notes.".to_owned(),
+                "/confirm-helper".to_owned(),
+            ),
+            "try-first" => (
+                "See whether your letter helper or your budget helper has worked more often.".to_owned(),
+                "/try-first".to_owned(),
+            ),
+            "what-to-teach" => (
+                "See whether your saved recipes are ready to teach, need more care, or are out of date.".to_owned(),
+                "/what-to-teach".to_owned(),
             ),
             "schedules" => (
                 "Opens Schedules so you can set a one-time or repeating task in plain words (in 1 minute, just once, or every morning at 6:15), including a WhatsApp or Telegram text that goes out at that time, different messages that take turns each run, a set number of messages spaced apart (ten notes, one every 10 minutes), a web search whose short note goes to one WhatsApp group, or one new looked-up note to a saved person each time.".to_owned(),
@@ -450,6 +471,10 @@ impl Skill {
                 "browse-the-web",
                 "Open the library website, search for botany, and tell me what the first result says.",
             ),
+            "install-chrome-plugin" => sample_pair(
+                "install-chrome-plugin",
+                "Add Chrome and finish setup on this computer",
+            ),
             "storage" => sample_pair(
                 "storage",
                 "Find last year's tax receipts in my storage bucket and add up the totals",
@@ -630,6 +655,34 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Open the knowledge and memory view.",
             SkillAction::Knowledge,
             &[],
+        ),
+        action(
+            "find-patterns",
+            "Find patterns in what you have done",
+            "Looks through what you and your plugins have already done on this computer. On Knowledge, under What has happened, you see steps that often happen together, steps that follow, groups, unusual steps, what keeps happening or has gone quiet, and the usual flow. Nothing is taught to a model, and nothing is sent off this computer.",
+            SkillAction::DiscoverPatterns,
+            &["patterns", "what-happens-next"],
+        ),
+        action(
+            "confirm-helper",
+            "Add the helper you were offered",
+            "Adds the helper Sovra offered from what you have already done. Nothing is added until you choose this. It does not teach a model and it does not send anything off this computer.",
+            SkillAction::ConfirmHelper,
+            &["add-the-helper"],
+        ),
+        action(
+            "try-first",
+            "Choose which helper to try first",
+            "Names the helper that has succeeded more often than the others, from what has already happened on this computer. It does not change the helper and it does not start teaching.",
+            SkillAction::TryHelperFirst,
+            &["which-helper"],
+        ),
+        action(
+            "what-to-teach",
+            "See what is ready to teach",
+            "Looks at material already saved on this computer and says whether it is ready to teach, needs more care, or is out of date. It does not start teaching and it does not send that material anywhere.",
+            SkillAction::LabelTeaching,
+            &["ready-to-teach"],
         ),
         action(
             "schedules",
@@ -886,9 +939,16 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "browse-the-web",
             "Look through a website",
-            "Opens Google Chrome so Sovra can go to a site, type in a search box, follow links and read the pages while you watch. It will not type a password or a card number. Press Stop in Chrome to end it. Press Set up Chrome if Chrome or the helper is missing.",
+            "Opens Google Chrome so Sovra can go to a site, type in a search box, follow links and read the pages while you watch. It will not type a password or a card number. Press Stop in Chrome to end it. If the Chrome plugin is not ready, install it from Plugins or with /install-chrome-plugin.",
             SkillAction::BrowseWeb,
             &["chrome", "look-online"],
+        ),
+        action(
+            "install-chrome-plugin",
+            "Install the Chrome plugin",
+            "Adds Google Chrome if it is missing, loads Sovra's helper, and writes the connection. When it finishes, Chrome is ready. You do not choose a folder or turn anything on.",
+            SkillAction::InstallChromePlugin,
+            &["chrome-plugin", "add-chrome"],
         ),
         // Saving and web search are already offered by their own tool and route; only the
         // file procedures below add guidance the model would otherwise lack.
@@ -1172,6 +1232,7 @@ fn action(
         "dictate" => "Optional starting words for your draft",
         "read-aloud" => "Words to read, or leave blank for the latest message",
         "connections" => "Optional words to find, like email or photos",
+        "find-patterns" => "Optional words, like research",
         "install-plugin" => "A GitHub address (https or SSH) or a folder's full path",
         _ => "",
     }

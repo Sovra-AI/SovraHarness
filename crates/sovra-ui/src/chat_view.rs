@@ -879,17 +879,27 @@ fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl Into
             }
             None => (div().into_any_element(), Rems::ZERO, Rems::ZERO),
         },
-        Some(Row::Outbound { index }) => (
-            {
-                let message = &state.connections.outbound_messages[index];
-                let trusted = state
-                    .connections
-                    .is_trusted(message.channel, &message.recipient);
-                crate::message_review::render(message, index, trusted, cx).into_any_element()
-            },
-            message_gap,
-            message_gap,
-        ),
+        Some(Row::Outbound { index }) => {
+            // The gap under a review card is part of what tail-follow keeps on
+            // screen. A short window cannot spend it and still show Send.
+            let gap = if shell.short_window {
+                t.space.compact
+            } else {
+                message_gap
+            };
+            (
+                {
+                    let message = &state.connections.outbound_messages[index];
+                    let trusted = state
+                        .connections
+                        .is_trusted(message.channel, &message.recipient);
+                    crate::message_review::render(message, index, trusted, shell.short_window, cx)
+                        .into_any_element()
+                },
+                gap,
+                gap,
+            )
+        }
         Some(Row::Terminal { index }) => match state.terminal.call_at(index) {
             Some(view) => (
                 crate::terminal_card::render(

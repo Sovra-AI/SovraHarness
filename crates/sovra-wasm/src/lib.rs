@@ -1,13 +1,15 @@
 //! The sealed box plugin code runs in: the core `PluginCodeEngine` port on the
 //! `wasmi` WebAssembly interpreter.
 //!
-//! A plugin module sees only what this crate links in: `sovra.log` always, and
-//! `sovra.fetch` / `sovra.take_reply` when its plugin lists internet addresses (the
-//! runtime's `CodeHost` then checks every request against that list). There is no
-//! WASI, so no files, clock, environment, randomness or programs. Every tool call
-//! gets a fresh instance with an instruction budget and a memory cap, so a stuck
-//! or greedy module stops instead of holding the computer, and nothing it does in
-//! one call survives into the next.
+//! A plugin module sees only what this crate links in: `sovra.log`, `sovra.mining`
+//! and `sovra.take_reply` always, and `sovra.fetch` when its plugin lists internet
+//! addresses (the runtime's `CodeHost` then checks every request against that list).
+//! `mining` asks for measures and status for this plugin's own allowed activity.
+//! The host decides which plugin is asking. There is no WASI, so no files, clock,
+//! environment, randomness or programs. Every tool call gets a fresh instance with
+//! an instruction budget and a memory cap, so a stuck or greedy module stops
+//! instead of holding the computer, and nothing it does in one call survives into
+//! the next.
 //!
 //! The module's side of the contract (documented in `docs/plugins.md`):
 //!
@@ -16,14 +18,20 @@
 //! - `sovra_call` receives the tool name and its JSON arguments in memory it
 //!   allocated, and returns `(ptr << 32) | len` of a UTF-8 JSON reply,
 //!   `{"text": "…"}` or `{"error": "…"}`;
+//! - `mining(ptr, len: i32) -> i32` takes a JSON question (`text`, and optionally
+//!   `experience`) and returns the length of a JSON reply: `{"text"}` whose text
+//!   is the measures and status, or `{"error"}` when the question is refused.
+//!   `take_reply(ptr: i32)` copies that reply into memory the module allocated.
+//!   It also copies a fetch reply. Mining does not grant the network.
 //! - `fetch(ptr, len: i32) -> i32` takes a JSON request (`url`, `method`,
 //!   `headers`, `body`) and returns the length of the JSON reply
-//!   (`{"status", "body"}` or `{"error"}`), which `take_reply(ptr: i32)` copies into
-//!   memory the module allocated.
+//!   (`{"status", "body"}` or `{"error"}`). It is linked only when the plugin
+//!   lists addresses.
 
 use std::sync::Arc;
 
 use serde_json::{Value, json};
+use sovra_core::mining::HostQuery;
 use sovra_core::plugins::{
     CodeFetch, CodeHost, LoadedCode, MAX_FETCH_BODY_BYTES, MAX_FETCHES_PER_CALL, MAX_MODULE_BYTES,
     PluginCodeEngine,
@@ -54,6 +62,9 @@ const MAX_TABLE_ELEMENTS: usize = 10_000;
 /// Largest internet request a module may hand over: the body Sovra allows, room
 /// for JSON escaping of it, and the address and headers.
 const MAX_FETCH_REQUEST_BYTES: usize = MAX_FETCH_BODY_BYTES * 2 + 64 * 1024;
+/// Largest pattern question read from guest memory. The host still refuses a
+/// wider consent or another plugin; this only bounds the copy.
+const MAX_MINING_REQUEST_BYTES: usize = 8 * 1024;
 const MAX_LOG_LINES: usize = 32;
 const MAX_LOG_BYTES: usize = 300;
 const IMPORT_MODULE: &str = "sovra";
@@ -89,8 +100,8 @@ impl PluginCodeEngine for WasmCodeEngine {
         for import in module.imports() {
             let allowed = import.module() == IMPORT_MODULE
                 && match import.name() {
-                    "log" => true,
-                    "fetch" | "take_reply" => network,
+                    "log" | "mining" | "take_reply" => true,
+                    "fetch" => network,
                     _ => false,
                 };
             if !allowed || !matches!(import.ty(), ExternType::Func(_)) {
@@ -133,7 +144,7 @@ fn refused(reason: &str) -> SkillError {
     SkillError(format!("The plugin's code cannot run: {reason}."))
 }
 
-/// What one call's store holds: its limits, the network gate and the pending reply.
+/// What one call's store holds: its limits, the host gate and the pending reply.
 struct Guest {
     limits: StoreLimits,
     host: Arc<dyn CodeHost>,
@@ -386,6 +397,39 @@ fn read_guest(
     Ok(bytes)
 }
 
+/// JSON the module returns from `sovra_call`: the measures as text, or a refusal.
+fn pattern_envelope(host: &dyn CodeHost, request: &[u8]) -> Vec<u8> {
+    let Ok(query) = serde_json::from_slice::<HostQuery>(request) else {
+        return tool_error("The pattern question was not in the form Sovra expects.");
+    };
+    match host.mining(&query) {
+        Ok(answer) => match serde_json::to_string(&answer) {
+            Ok(encoded) => {
+                serde_json::to_vec(&json!({"text": encoded})).unwrap_or_else(|_| tool_error(BROKEN))
+            }
+            Err(_) => tool_error(BROKEN),
+        },
+        Err(error) => tool_error(&error),
+    }
+}
+
+fn tool_error(message: &str) -> Vec<u8> {
+    serde_json::to_vec(&json!({"error": message})).unwrap_or_else(|_| {
+        br#"{"error":"The plugin's code did not follow Sovra's plugin rules."}"#.to_vec()
+    })
+}
+
+fn remember_reply(caller: &mut Caller<'_, Guest>, reply: Vec<u8>) -> Result<i32, wasmi::Error> {
+    let reply = if reply.len() > MAX_OUTPUT_BYTES {
+        tool_error("The pattern answer was too long.")
+    } else {
+        reply
+    };
+    let length = i32::try_from(reply.len()).map_err(|_| wasmi::Error::new(BROKEN))?;
+    caller.data_mut().reply = Some(reply);
+    Ok(length)
+}
+
 fn link(linker: &mut Linker<Guest>, network: bool) -> Result<(), wasmi::Error> {
     linker.func_wrap(
         IMPORT_MODULE,
@@ -399,6 +443,34 @@ fn link(linker: &mut Linker<Guest>, network: bool) -> Result<(), wasmi::Error> {
             let line = read_guest(&caller, pointer, length, MAX_LOG_BYTES)?;
             tracing::debug!(line = %String::from_utf8_lossy(&line), "plugin code");
             Ok(())
+        },
+    )?;
+    // Local question. The host supplies the plugin identity and refuses a wider look.
+    linker.func_wrap(
+        IMPORT_MODULE,
+        "mining",
+        |mut caller: Caller<'_, Guest>, pointer: i32, length: i32| -> Result<i32, wasmi::Error> {
+            let request = read_guest(&caller, pointer, length, MAX_MINING_REQUEST_BYTES)?;
+            let reply = pattern_envelope(caller.data().host.as_ref(), &request);
+            remember_reply(&mut caller, reply)
+        },
+    )?;
+    linker.func_wrap(
+        IMPORT_MODULE,
+        "take_reply",
+        |mut caller: Caller<'_, Guest>, pointer: i32| -> Result<(), wasmi::Error> {
+            let reply = caller
+                .data_mut()
+                .reply
+                .take()
+                .ok_or_else(|| wasmi::Error::new(BROKEN))?;
+            let Some(Extern::Memory(memory)) = caller.get_export("memory") else {
+                return Err(wasmi::Error::new(BROKEN));
+            };
+            let pointer = usize::try_from(pointer).map_err(|_| wasmi::Error::new(BROKEN))?;
+            memory
+                .write(&mut caller, pointer, &reply)
+                .map_err(|_| wasmi::Error::new(BROKEN))
         },
     )?;
     if !network {
@@ -426,24 +498,6 @@ fn link(linker: &mut Linker<Guest>, network: bool) -> Result<(), wasmi::Error> {
             let length = i32::try_from(reply.len()).map_err(|_| wasmi::Error::new(BROKEN))?;
             caller.data_mut().reply = Some(reply);
             Ok(length)
-        },
-    )?;
-    linker.func_wrap(
-        IMPORT_MODULE,
-        "take_reply",
-        |mut caller: Caller<'_, Guest>, pointer: i32| -> Result<(), wasmi::Error> {
-            let reply = caller
-                .data_mut()
-                .reply
-                .take()
-                .ok_or_else(|| wasmi::Error::new(BROKEN))?;
-            let Some(Extern::Memory(memory)) = caller.get_export("memory") else {
-                return Err(wasmi::Error::new(BROKEN));
-            };
-            let pointer = usize::try_from(pointer).map_err(|_| wasmi::Error::new(BROKEN))?;
-            memory
-                .write(&mut caller, pointer, &reply)
-                .map_err(|_| wasmi::Error::new(BROKEN))
         },
     )?;
     Ok(())

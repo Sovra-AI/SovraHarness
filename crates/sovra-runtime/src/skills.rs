@@ -60,6 +60,94 @@ impl SkillsRuntime {
         let task = handle.spawn(async move {
             let mut session = crate::plugins::PluginSession::new(hosts, github);
             while let Ok(mut command) = receiver.recv().await {
+                let confirm_name = match &command {
+                    LibraryCommand::Skill(SkillCommand::ConfirmHelper { name }) => {
+                        Some(name.clone())
+                    }
+                    _ => None,
+                };
+                if let Some(name) = confirm_name {
+                    let mining = Arc::clone(&code);
+                    match tokio::task::spawn_blocking(move || mining.confirm_helper(&name)).await {
+                        Ok(Ok(skill)) => {
+                            command = LibraryCommand::Skill(SkillCommand::Save(Box::new(skill)));
+                        }
+                        Ok(Err(message)) => {
+                            let _ = output
+                                .send(Event::Skills(SkillEvent::Found {
+                                    message,
+                                    offer: None,
+                                }))
+                                .await;
+                            continue;
+                        }
+                        Err(_) => {
+                            let _ = output
+                                .send(Event::Skills(SkillEvent::Found {
+                                    message: sovra_core::mining::COULD_NOT_LOOK.into(),
+                                    offer: None,
+                                }))
+                                .await;
+                            continue;
+                        }
+                    }
+                }
+                if let LibraryCommand::Skill(SkillCommand::RecommendHelper) = &command {
+                    let mining = Arc::clone(&code);
+                    let helpers = helper_names(&current).await;
+                    let report =
+                        tokio::task::spawn_blocking(move || mining.recommend_for_person(&helpers))
+                            .await
+                            .unwrap_or_else(|_| missed_look());
+                    let _ = output
+                        .send(Event::Skills(SkillEvent::Found {
+                            message: report.message,
+                            offer: None,
+                        }))
+                        .await;
+                    continue;
+                }
+                if let LibraryCommand::Skill(SkillCommand::LabelTeaching) = &command {
+                    let mining = Arc::clone(&code);
+                    let report = tokio::task::spawn_blocking(move || mining.teaching_for_person())
+                        .await
+                        .unwrap_or_else(|_| missed_look());
+                    let _ = output
+                        .send(Event::Skills(SkillEvent::Found {
+                            message: report.message,
+                            offer: None,
+                        }))
+                        .await;
+                    continue;
+                }
+                if let LibraryCommand::Skill(SkillCommand::Discover { query }) = &command {
+                    let query = query.clone();
+                    let mining = Arc::clone(&code);
+                    let helpers = helper_names(&current).await;
+                    let report = match tokio::task::spawn_blocking(move || {
+                        mining.discover_for_person(&query, &helpers)
+                    })
+                    .await
+                    {
+                        Ok(report) => report,
+                        Err(_) => sovra_core::mining::DiscoveryReport {
+                            message: sovra_core::mining::COULD_NOT_LOOK.into(),
+                            starts_training: false,
+                            leaves_computer: false,
+                            insight_count: 0,
+                            offer: None,
+                        },
+                    };
+                    // Discovery only reports measures. It does not start training
+                    // or send the history anywhere.
+                    let _ = output
+                        .send(Event::Skills(SkillEvent::Found {
+                            message: report.message,
+                            offer: report.offer,
+                        }))
+                        .await;
+                    continue;
+                }
                 let _change = match &mut command {
                     LibraryCommand::Plugin(_, change) => change.take(),
                     LibraryCommand::Skill(_) => None,
@@ -236,6 +324,27 @@ impl SkillsRuntime {
     }
 }
 
+async fn helper_names(catalog: &Arc<RwLock<Arc<SkillCatalog>>>) -> Vec<String> {
+    catalog
+        .read()
+        .await
+        .skills()
+        .iter()
+        .filter(|skill| skill.enabled)
+        .map(|skill| skill.name.clone())
+        .collect()
+}
+
+fn missed_look() -> sovra_core::mining::DiscoveryReport {
+    sovra_core::mining::DiscoveryReport {
+        message: sovra_core::mining::COULD_NOT_LOOK.into(),
+        starts_training: false,
+        leaves_computer: false,
+        insight_count: 0,
+        offer: None,
+    }
+}
+
 fn update_skill(
     command: SkillCommand,
     store: Option<&dyn SkillStore>,
@@ -258,7 +367,12 @@ fn update_skill(
         SkillCommand::Remove { name } | SkillCommand::SetEnabled { name, .. } => {
             Some(name.as_str())
         }
-        SkillCommand::Refresh | SkillCommand::Import { .. } => None,
+        SkillCommand::Refresh
+        | SkillCommand::Import { .. }
+        | SkillCommand::Discover { .. }
+        | SkillCommand::RecommendHelper
+        | SkillCommand::LabelTeaching
+        | SkillCommand::ConfirmHelper { .. } => None,
     };
     if name.is_some_and(|name| owned.iter().any(|skill| skill.name == name)) {
         return Err(SkillError(
@@ -294,6 +408,14 @@ fn update_skill(
             }
         }
         SkillCommand::Remove { name } => store.remove(&name)?,
+        SkillCommand::Discover { .. }
+        | SkillCommand::RecommendHelper
+        | SkillCommand::LabelTeaching
+        | SkillCommand::ConfirmHelper { .. } => {
+            return Err(SkillError(
+                "Pattern discovery does not change saved skills.".into(),
+            ));
+        }
         SkillCommand::SetEnabled { name, enabled } => {
             let mut skill = store
                 .list()?

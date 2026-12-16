@@ -21,8 +21,8 @@ what a plugin is, and a search box. The search stays on the page even when only
 a few plugins are installed. Under the band are two tabs, each with how many it
 holds for the current search:
 
-- **Made by Sovra** (open first): ready-made plugins from the Sovra team, Voice
-  once, and **Try a sample**.
+- **Made by Sovra** (open first): Chrome on its own card, then Voice once, the
+  ready-made plugins from the Sovra team, and **Try a sample**.
 - **Your plugins**: only the plugins you added yourself, and a loaded catalog's
   plugins. **Add a plugin** opens the three ways to add one: **From GitHub**,
   **From a folder on this computer** and **From a catalog**, with **Open the
@@ -219,7 +219,8 @@ answer, like counting the days between two dates. Their code is one WebAssembly
 module that Sovra runs in a **sealed box**:
 
 - It cannot see your files, your other programs, the clock, or anything else on
-  this computer. Sovra gives it nothing but the tool's request.
+  this computer. Sovra gives it the tool's request. It can also ask for the
+  pattern measures in the next paragraph, and nothing else.
 - It can use the internet only if its plugin lists addresses, and then only those
   addresses, over HTTPS. A listed name that points at this computer or your local
   network is refused.
@@ -227,6 +228,19 @@ module that Sovra runs in a **sealed box**:
   (about a few seconds of instructions), a 45-second limit, 64 MB of memory,
   and at most eight internet requests. A tool that runs over is stopped and
   the helper is told why. Sovra also stops waiting after 60 seconds.
+
+A switched-on plugin can ask about its own past steps. Sovra answers with
+measures for steps that happen together, steps that follow, groups, a step that
+fails more than the rest, a step that keeps happening or has changed or is out
+of date, and the usual flow, plus whether similar steps succeeded or failed.
+The answer is still only those measures and a status. It does not include the
+original records, another plugin's activity, or anything excluded from this
+use. The plugin cannot grant itself a wider look.
+Asking does not teach a model or send the history off this computer. Plugin code
+asks with the `sovra.mining` import. Sovra answers with the measures and a
+status, or a short refusal. That import does not open files, start a program,
+or use the network. The measures and the refusal are specified in
+[Data mining](data-mining.md).
 
 The top of the **Plugins** page sums this up in one line, with **How the sealed
 box works** linking back to this section.
@@ -320,12 +334,19 @@ The module's side, checked when the plugin is added and again before it runs:
   JSON reply: `{"text": "…"}` for the answer, or `{"error": "…"}` for a sentence
   the helper can pass on. Replies are at most 256 KB.
 - **Imports:** only from the module `sovra`. `log(ptr, len: i32)` writes a line
-  to Sovra's log (32 lines per call, each at most 300 bytes). With `network` addresses listed, also
+  to Sovra's log (32 lines per call, each at most 300 bytes).
+  `mining(ptr, len: i32) -> i32` reads a JSON question (`text`, and optionally
+  `experience`) of at most 8 KB. Sovra decides which plugin is asking. The
+  question cannot name another plugin or a wider consent. The call returns the
+  length of a JSON reply: `{"text"}` whose text is the measures and status, or
+  `{"error"}` when the question is refused. `take_reply(ptr: i32)` copies that
+  reply into memory from `sovra_alloc`. Mining does not need listed addresses,
+  and the reply stays on this computer. With `network` addresses listed, also
   `fetch(ptr, len: i32) -> i32`, which takes a JSON request (`url`, and
   optionally `method` GET/POST/PUT/PATCH/DELETE, `headers` and a text `body` up
   to 256 KB) and returns the length of the JSON reply, `{"status", "body"}` or
-  `{"error"}`; then `take_reply(ptr: i32)` copies that reply into memory from
-  `sovra_alloc`. Redirects are not followed, replies are cut off at 1 MB, and
+  `{"error"}`. `take_reply` copies a fetch reply the same way. Redirects are
+  not followed, replies are cut off at 1 MB, and
   headers such as `Host` and `Cookie` cannot be set (at most 32 headers).
   Requests ignore system proxy settings, use HTTPS on the default port only,
   and an address that leads to this computer or the local network,

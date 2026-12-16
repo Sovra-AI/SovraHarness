@@ -46,8 +46,12 @@ nix = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 rmcp = { workspace = true, features = ["client"] }
 serde_json = { workspace = true }
+# The mining test drives the production sealed box. The library does not depend
+# on it; sovra-app still supplies the engine.
+sovra-wasm = { workspace = true }
 tracing-subscriber = { workspace = true }
 url = { workspace = true }
+wat = { workspace = true }
 
 [lints]
 workspace = true
