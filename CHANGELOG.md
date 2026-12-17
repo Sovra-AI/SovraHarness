@@ -13,6 +13,17 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.26.0] — 2026-12-17
+
+- **Run many coding agents at once from one page.** Code now opens on **Agents**: every Claude, Codex, Grok, OpenCode and Sovra agent in one list, grouped by what needs you, what finished and what is still working. Allow a step or answer a question right in the list. `/coding-agents` opens it, and the count beside Code says how many are waiting.
+- **New agent** asks one question, "What should it do?", and starts; `/new-agent` does the same. When another agent is already busy in that project, the new one gets its own copy (a Git worktree and branch), so they never overwrite each other. **Bring into project**, on the agent's card and under its conversation, merges a finished copy back. You are told when two agents changed the same files.
+- Agents on the same project can see each other and send short messages, whichever program they run on. Messages are labelled as coming from another agent, never count as your approval, and are limited so agents cannot keep each other busy without you.
+- Sovra notifies you when an agent needs your OK, has a question, finishes or gets stuck. Clicking the notification opens that agent.
+- A paired phone can read the same list of agents and answer, message, stop or start them.
+- The message box in Code can be resized: drag its top edge, or focus the edge and use the arrow keys. Double-click it to go back to automatic.
+- **More** opens beside the conversation instead of pushing it down, and is split into plain sections.
+- The conversation is the main part of the page until you open a file; Files, Terminal and Review come when you ask for them.
+
 ## [0.25.0] — 2026-12-17
 
 - **Read pasted text aloud with Say.** Add it from GitHub, a local folder or its
@@ -4989,7 +5000,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.24.2...v0.25.0
 [0.24.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.24.1...v0.24.2
 [0.24.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.24.0...v0.24.1
