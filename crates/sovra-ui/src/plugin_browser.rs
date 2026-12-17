@@ -978,9 +978,12 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         ),
                     ),
             )
-            // The page gets what the toolbar leaves, never the full height again.
+            // The page gets what the toolbar leaves, never the full height again. A
+            // column, so the view below fills exactly that height and what it shows
+            // above its page (a problem, a notice) shrinks instead of pushing the page
+            // out of the window.
             .child(
-                div()
+                v_flex()
                     .flex_1()
                     .w_full()
                     .min_w_0()

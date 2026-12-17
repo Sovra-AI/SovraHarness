@@ -671,6 +671,7 @@ impl Render for WorkspaceView {
         v_flex()
             .id("plugin-workspace-view")
             .test_support()
+            .flex_1()
             .size_full()
             .min_w_0()
             .min_h_0()
@@ -679,7 +680,10 @@ impl Render for WorkspaceView {
                 div()
                     .id("plugin-workspace-notice")
                     .test_support()
-                    .flex_shrink_0()
+                    // With no room under a wrapped toolbar, a line shrinks instead of
+                    // pushing the page out of the window.
+                    .min_h_0()
+                    .overflow_hidden()
                     .px(t.space.medium)
                     .py(t.space.small)
                     .sovra_text(TextRole::Caption, cx)
@@ -697,7 +701,8 @@ impl Render for WorkspaceView {
             }))
             .children((!self.loaded && self.problem.is_none()).then(|| {
                 div()
-                    .flex_shrink_0()
+                    .min_h_0()
+                    .overflow_hidden()
                     .px(t.space.medium)
                     .py(t.space.small)
                     .sovra_text(TextRole::Caption, cx)
