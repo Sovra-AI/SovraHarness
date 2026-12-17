@@ -771,20 +771,43 @@ fn an_update_names_new_tools_and_new_addresses() {
     assert_eq!(first_code.code.tools_added, ["Add days to a date"]);
 }
 
+/// Refusing a huge repository costs time in step with its size, never more.
+///
+/// A fixed time limit fails whenever the computer is busy, so this compares a
+/// repository ten times bigger with a smaller one in the same run: work that grew
+/// with the square of the size would take about a hundred times as long.
 #[test]
 fn a_repository_with_far_too_many_skills_is_refused_quickly() {
-    let mut paths: Vec<(String, u64)> = (0..10_000)
-        .map(|index| (format!("skills/s{index}/SKILL.md"), 10))
-        .collect();
-    paths.extend((0..100_000).map(|index| (format!("skills/s{}/f{index}.md", index % 10_000), 10)));
-    let borrowed: Vec<(&str, u64)> = paths
-        .iter()
-        .map(|(path, size)| (path.as_str(), *size))
-        .collect();
-    let started = std::time::Instant::now();
-    let error = plan_repository(&tree_of(&borrowed)).unwrap_err();
-    assert!(error.0.contains("10000 skills"), "{}", error.0);
-    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    fn refusal_time(skills: usize) -> std::time::Duration {
+        let mut paths: Vec<(String, u64)> = (0..skills)
+            .map(|index| (format!("skills/s{index}/SKILL.md"), 10))
+            .collect();
+        paths.extend(
+            (0..skills * 10).map(|index| (format!("skills/s{}/f{index}.md", index % skills), 10)),
+        );
+        let borrowed: Vec<(&str, u64)> = paths
+            .iter()
+            .map(|(path, size)| (path.as_str(), *size))
+            .collect();
+        let tree = tree_of(&borrowed);
+        // The fastest of a few tries is the least disturbed by other work.
+        (0..3)
+            .map(|_| {
+                let started = std::time::Instant::now();
+                let error = plan_repository(&tree).unwrap_err();
+                let elapsed = started.elapsed();
+                assert!(error.0.contains(&format!("{skills} skills")), "{}", error.0);
+                elapsed
+            })
+            .min()
+            .expect("three tries")
+    }
+    let small = refusal_time(1_000);
+    let large = refusal_time(10_000);
+    assert!(
+        large < small * 40 + std::time::Duration::from_millis(20),
+        "10 times the skills took {large:?} against {small:?}"
+    );
 }
 
 #[test]
