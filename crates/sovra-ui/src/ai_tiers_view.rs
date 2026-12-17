@@ -177,9 +177,7 @@ impl AiTiersView {
         let chat_thinking = new_selector(thinking_choices(), window, cx);
         let tier_models = [(); 3].map(|()| new_selector(Vec::new(), window, cx));
         let tier_thinking = [(); 3].map(|()| new_selector(thinking_choices(), window, cx));
-        let test_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(TEST_QUESTION)
-        });
+        let test_input = cx.new(|cx| InputState::new(window, cx).placeholder(TEST_QUESTION));
         let mut subscriptions = vec![
             cx.observe_in(&models, window, |view, _, window, cx| view.sync(window, cx)),
             cx.subscribe_in(
@@ -422,17 +420,19 @@ impl AiTiersView {
                 cx,
             )))
             .child(caption("Thinking", cx))
-            .child(div().w_full().child(named_select_control(
-                &self.tier_thinking[index],
-                thinking_label(tier),
-                setting_label(
+            .child(
+                div().w_full().child(named_select_control(
+                    &self.tier_thinking[index],
                     thinking_label(tier),
-                    shown_thinking(&self.tier_thinking[index], cx),
-                )
-                .into(),
-                AI_DECIDES,
-                cx,
-            )))
+                    setting_label(
+                        thinking_label(tier),
+                        shown_thinking(&self.tier_thinking[index], cx),
+                    )
+                    .into(),
+                    AI_DECIDES,
+                    cx,
+                )),
+            )
             .child(said(
                 ("tier-thinking-meaning", index),
                 self.routing(cx).choice(tier).thinking.description(),
