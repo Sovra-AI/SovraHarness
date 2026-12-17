@@ -39,7 +39,8 @@ and are designed for someone with no technical experience.
    someone else is the stronger match. Turn on **Ask everyone** when you want
    the whole group to answer. **Ask Sovra only** returns to a normal chat.
    Each chat keeps its own helpers. A later round only calls helpers who are
-   already in that chat.
+   already in that chat. History names each team chat from its first message
+   and can refine the title after the team answers.
 3. When several helpers speak, Alex joins. From the second round, Alex stops if
    the next round repeats the last one, adds little, or they are unsure. Watch
    the **Waiting / Working / Done** board. A helper with nothing to add is named

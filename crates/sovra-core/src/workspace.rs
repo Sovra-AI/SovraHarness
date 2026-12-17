@@ -1205,6 +1205,17 @@ impl WorkspaceState {
     }
 
     fn append_user_turn(&mut self, prompt: &str) {
+        if self.messages.is_empty()
+            && !self.user_renamed_threads.contains(&self.session_id)
+            && let Some(placeholder) = crate::teams::room_title(&self.room, &self.team.members)
+            && let Some(thread) = self
+                .threads
+                .iter_mut()
+                .find(|thread| thread.id == self.session_id)
+            && thread.title == placeholder
+        {
+            thread.title = crate::chat_history::derive_chat_title(prompt);
+        }
         let user_id = self.fresh_message_id("user");
         let mut message = ChatMessage::user(user_id, prompt, "Just now");
         message.occurred_at = Some(self.observed_at);
@@ -3097,6 +3108,27 @@ mod tests {
             ),
             "Sovra"
         );
+    }
+
+    #[test]
+    fn a_team_chat_uses_the_first_message_as_its_title() {
+        let mut state = WorkspaceState::new(0);
+        let team = state.open_distinct_room(crate::teams::TeamRoom::all_helpers());
+        assert_eq!(team.title, "My team");
+        assert!(
+            state
+                .submit_prompt("Plan a neighbourhood book swap")
+                .is_some()
+        );
+        assert_eq!(
+            state.active_thread().unwrap().title,
+            "Plan a neighbourhood book swap"
+        );
+
+        let renamed = state.open_distinct_room(crate::teams::TeamRoom::all_helpers());
+        state.rename_thread(&renamed.id, "My team").unwrap();
+        assert!(state.submit_prompt("Plan a weekend picnic").is_some());
+        assert_eq!(state.active_thread().unwrap().title, "My team");
     }
 
     #[test]

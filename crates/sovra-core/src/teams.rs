@@ -14,6 +14,8 @@ mod profile;
 mod roster;
 mod route;
 pub use profile::{HelperPersonality, HelperVoice};
+pub(crate) const TEAM_DRAFT_TITLE: &str = "My team";
+
 pub use route::{
     Confidence, TeamRoom, chat_members, continue_hands_back, room_blurb, room_from_json,
     room_title, room_to_json, round_signature, route_speakers,
