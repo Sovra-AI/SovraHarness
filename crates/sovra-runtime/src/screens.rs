@@ -800,7 +800,7 @@ impl ScreenMaker for ScreenRuntime {
         spec.packages = self
             .inner
             .packages
-            .gather(&wanted, spec.look.fonts(), &[])
+            .gather(&wanted, &spec.basic_packages(), &[])
             .await?;
         self.inner.packages.load(&spec.packages).await?;
         let screen = self
@@ -867,7 +867,7 @@ impl ScreenMaker for ScreenRuntime {
         next.packages = self
             .inner
             .packages
-            .gather(&wanted, look.fonts(), &now.packages)
+            .gather(&wanted, &next.basic_packages(), &now.packages)
             .await?;
         self.inner.packages.load(&next.packages).await?;
         let title = change.title.unwrap_or_else(|| screen.title.clone());

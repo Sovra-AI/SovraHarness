@@ -243,6 +243,7 @@ fn a_second_layer_of_escaping_is_undone_only_when_it_is_certain() {
         "await ui.load(\\\"#cases\\\", go);\nconst a = 'one\\ntwo';",
     );
     assert_eq!(broken.html, r#"<div id="cases"></div>"#);
+    assert_eq!(spec("<p>a</p>\"", "go()").html, "<p>a</p>");
     assert_eq!(
         broken.script,
         "await ui.load(\"#cases\", go);\nconst a = 'one\\ntwo';"

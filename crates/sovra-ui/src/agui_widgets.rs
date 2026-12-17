@@ -1103,15 +1103,9 @@ fn render_clarify_chips(
                 .children(chips.iter().enumerate().map(|(chip_idx, chip)| {
                     let prompt = chip.prompt.clone();
                     let label = chip.label.clone();
-                    div()
-                        .id(("agui-chip", widget_idx * 100 + chip_idx))
-                        .cursor_pointer()
-                        .px(t.space.small)
-                        .py(t.space.compact)
+                    design::button(("agui-chip", widget_idx * 100 + chip_idx), label, cx)
+                        .small()
                         .rounded(t.radius.pill)
-                        .bg(t.nav_active_background)
-                        .sovra_text(TextRole::Caption, cx)
-                        .child(label)
                         .on_click(cx.listener(move |shell, _, window, cx| {
                             shell.send_prompt_text(&prompt, window, cx);
                         }))

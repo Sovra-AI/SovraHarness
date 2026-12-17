@@ -43,7 +43,7 @@ input, select, textarea { min-height: 2.75rem; border: 1px solid var(--line); ba
 input[type="checkbox"], input[type="radio"] { min-height: 0; width: 1.15rem; height: 1.15rem; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 ::placeholder { color: var(--dim); }
-button { display: inline-flex; align-items: center; justify-content: center; gap: var(--s2); min-height: 2.5rem; padding: .45rem 1rem; cursor: pointer; font-weight: 600; border: 1px solid var(--line); background: var(--surface); transition: background .15s, transform .1s, box-shadow .15s; }
+button { white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: var(--s2); min-height: 2.5rem; padding: .45rem 1rem; cursor: pointer; font-weight: 600; border: 1px solid var(--line); background: var(--surface); transition: background .15s, transform .1s, box-shadow .15s; }
 button:hover { background: color-mix(in srgb, var(--fg) 6%, var(--surface)); } button:active { transform: scale(.98); }
 button.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
 button.primary:hover { background: color-mix(in srgb, var(--accent) 88%, var(--fg)); }
@@ -51,6 +51,15 @@ button.quiet { border-color: transparent; background: transparent; color: var(--
 button.danger { color: var(--bad); }
 button:disabled { opacity: .55; cursor: default; }
 
+select { appearance: none; padding-inline-end: 2.4rem; background: var(--surface) linear-gradient(45deg, transparent 50%, var(--dim) 50%) calc(100% - 1.25rem) 55% / .4rem .4rem no-repeat, var(--surface) linear-gradient(-45deg, transparent 50%, var(--dim) 50%) calc(100% - .9rem) 55% / .4rem .4rem no-repeat; background-color: var(--surface); }
+input[type="number"] { appearance: textfield; font-variant-numeric: tabular-nums; } input[type="number"]::-webkit-inner-spin-button { display: none; }
+.field { display: grid; gap: .35rem; min-width: 0; } .field > span { font-weight: 600; font-size: .9375rem; } .field > :is(input, select, textarea) { width: 100%; }
+.fields, form { display: grid; gap: var(--s3) var(--s4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); align-items: end; }
+.card .stack { gap: var(--s3); }
+/* Space between pieces wherever a screen puts them; containers with their own gap opt out. */
+:where(.header, .hero, .stats, .section, .fields, form, .card, .list, .timeline, .board, .scroll, .notice, .chart, .progress) + :where(*), :where(*) + :where(.hero, .stats, .section, .fields, form, .card, .list, .timeline, .board, .scroll, .notice, .chart, .progress) { margin-top: var(--s5); }
+:where(.row, .stack, .grid, .split, .stats, .fields, form, .board, .board > section, .hero, .field, .header) > :where(*) { margin-top: 0; }
+.words ~ .row:not(:first-child) button.quiet:first-child, .card > button.quiet { margin-inline-start: -.75rem; }
 .icon { width: 1.15em; height: 1.15em; flex: none; stroke-width: 2; }
 .row { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: center; }
 .stack { display: grid; gap: var(--s5); min-width: 0; } .stack > * { min-width: 0; }

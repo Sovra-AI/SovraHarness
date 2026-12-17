@@ -11,10 +11,24 @@ pub fn design_notes(spec: &ScreenSpec) -> Vec<String> {
     let (script, all) = (&spec.script, format!("{}\n{}", spec.html, spec.script));
     let uses = |words: &[&str]| words.iter().any(|word| all.contains(word));
     let mut notes = Vec::new();
-    if spec.sources.is_empty() && !uses(&["ui.rows(", "ui.stat("]) {
-        // A tool the person types into, not a view of records: only its polish counts.
-        if spec.css.trim().is_empty() && !uses(&["ui.header(", "class=", "class:"]) {
-            notes.push("It has no design yet. Give it a `ui.header`, group related fields, and show the result large with `ui.hero`.".to_owned());
+    if spec.sources.is_empty() {
+        // Something the person types into. It has to look finished while it is still empty.
+        if !uses(&["ui.header(", "<h1"]) {
+            notes.push("It has no heading. Open with `ui.header`: what this is in their words, and one line on what it does for them.".to_owned());
+        }
+        if !uses(&[
+            "ui.hero(",
+            "ui.chart(",
+            "ui.progress(",
+            "new Chart(",
+            "echarts.",
+            "<svg",
+        ]) {
+            notes.push("The result is not the star. Show it large with `ui.hero`, above the fields, from the first moment, even at zero. Add `ui.progress` or `ui.chart` when it has parts or a limit.".to_owned());
+        }
+        if uses(&["<input", "\"input\"", "'input'"]) && !uses(&["ui.field(", "<label", "\"label\""])
+        {
+            notes.push("Fields need visible labels: use `ui.field(label, input)` inside a `fields` group, so short ones sit side by side.".to_owned());
         }
         return notes;
     }
@@ -93,14 +107,14 @@ mod tests {
     }
 
     #[test]
-    fn a_small_tool_is_not_asked_for_charts() {
-        let tool = ScreenSpec::new(
-            "",
-            "<div class='stack'><input></div>",
-            "",
-            "go()",
-            Vec::new(),
-        );
-        assert!(design_notes(&tool.expect("a tool")).is_empty());
+    fn a_tool_to_type_into_needs_a_heading_a_result_and_labels() {
+        let tool = |script: &str| {
+            design_notes(
+                &ScreenSpec::new("", "<div id='a'></div>", "", script, Vec::new()).expect("a tool"),
+            )
+        };
+        assert_eq!(tool("ui.h('input')").len(), 3);
+        let good = "ui.header('Trip'); ui.hero('Left', 0); ui.field('Cost', ui.h('input'))";
+        assert_eq!(tool(good), Vec::<String>::new());
     }
 }

@@ -122,6 +122,7 @@ const ui = (() => {
     const part = Math.min(1, Math.max(0, Number(value) / (Number(max) || 1) || 0));
     return h("div", { class: "progress", role: "progressbar", "aria-valuenow": Math.round(part * 100), "aria-valuemin": 0, "aria-valuemax": 100, "aria-label": label }, h("span", {}, h("span", {}, label), h("span", {}, `${Math.round(part * 100)}%`)), h("i", {}, h("i", { style: { width: `${part * 100}%` } })));
   }
+  const field = (label, input, hint) => h("label", { class: "field" }, h("span", {}, label), input, hint && h("small", { class: "dim" }, hint));
   function search(placeholder, action) {
     return h("label", { class: "find" }, icon("search"), h("input", { type: "search", placeholder, "aria-label": placeholder, oninput: event => action(event.target.value.trim().toLowerCase()) }));
   }
@@ -232,5 +233,5 @@ const ui = (() => {
   window.addEventListener("sovra-changed", () => { const before = started; setTimeout(() => { if (started === before) refresh(); }, 400); });
   // The browser's own message box cannot open here, so its words go on the page.
   window.alert = toast;
-  return Object.freeze({ h, show, load, refresh, start, icon, header, section, hero, list, timeline, progress, search, tabs, toast, chart, when, rows, table, stat, card, badge, empty, button, bars, line, board, date, number, money, daysUntil, title });
+  return Object.freeze({ h, show, load, refresh, start, icon, header, section, hero, list, timeline, progress, field, search, tabs, toast, chart, when, rows, table, stat, card, badge, empty, button, bars, line, board, date, number, money, daysUntil, title });
 })();

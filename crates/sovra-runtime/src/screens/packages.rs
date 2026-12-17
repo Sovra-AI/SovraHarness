@@ -42,11 +42,16 @@ fn client() -> Result<reqwest::Client, String> {
 }
 
 async fn get(url: &str, limit: usize) -> Result<Reply, String> {
-    let mut response = client()?
-        .get(url)
-        .send()
-        .await
-        .map_err(|_| format!("{url} could not be reached."))?;
+    let client = client()?;
+    // One more try: a dropped connection would otherwise cost a screen its font for good.
+    let sent = match client.get(url).send().await {
+        Ok(response) => Ok(response),
+        Err(_) => {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            client.get(url).send().await
+        }
+    };
+    let mut response = sent.map_err(|_| format!("{url} could not be reached."))?;
     if !response.status().is_success() {
         return Err(format!(
             "{url} does not exist (answer {}). Check the package name and file.",

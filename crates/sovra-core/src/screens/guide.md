@@ -53,6 +53,7 @@ types it in and keep it with `sovra.remember`.
 - `ui.chart({type: "bar" | "line" | "area" | "doughnut", labels, series: [{name, values}], height, show: v => ui.money(v, "GBP")})`.
 - `ui.progress(value, max, label)`, `ui.badge(text, "good" | "warn" | "bad" | "accent")`, `ui.icon("calendar")` (Lucide names), `ui.card(heading, …)`
 - `ui.button(label, action, {primary, quiet, danger, icon})`, `ui.search(placeholder, text => …)`, `ui.tabs([{label, show: () => …}])`, `ui.toast("Case closed")`, `ui.empty(text, icon)`
+- `ui.field(label, input, hint)`: a labelled input. Put several in `ui.h("form", {onsubmit: …}, …)` or a `fields` group; short ones sit side by side.
 - `ui.date(v)`, `ui.when(v)` ("in 3 days", "2 days late"), `ui.number(v)`, `ui.money(v, "GBP")`, `ui.daysUntil(v)`
 - `ui.refresh()`: fills every `ui.load` again. Runs by itself after a change the person confirmed.
 - Classes: `row`, `grid`, `split` (2 to 1 columns), `stack`, `card`, `dim`, `good`, `warn`, `bad`.
@@ -86,6 +87,10 @@ await ui.load("#top", () => sovra.data("cases"), answer => {
   ];
 });
 ```
+
+A screen someone types into (a budget, a planner, a calculator) starts with `ui.header`, then
+the result large in `ui.hero` even at zero, then a compact form, then what they entered as a
+`ui.list` with a way to remove each one. Save with `sovra.remember` after every change.
 
 That is one shape, not a template. Choose the shape from what this person asked for.
 

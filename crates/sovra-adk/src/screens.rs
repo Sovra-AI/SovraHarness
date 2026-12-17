@@ -281,7 +281,7 @@ impl Tool for ScreenTool {
                 } } }
             } }),
             Job::Build => {
-                json!({ "type": "object", "required": ["title", "html", "script"], "properties": {
+                json!({ "type": "object", "required": ["title", "html", "script", "look"], "properties": {
                 "title": part("A short plain name, like \"My open cases\"."),
                 "summary": part("One plain sentence: what it shows."),
                 "html": part("The body's markup, without scripts."),
@@ -426,7 +426,8 @@ mod tests {
 
     #[test]
     fn a_model_is_told_what_was_wrong_with_its_call() {
-        let message = parse::<ScreenDraft>(json!({ "html": "<p>" })).expect_err("no title");
+        let message =
+            parse::<ScreenDraft>(json!({ "html": "<p>", "look": "calm" })).expect_err("no title");
         assert!(message.contains("title"));
     }
 

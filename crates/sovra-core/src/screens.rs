@@ -99,6 +99,8 @@ impl ScreenLook {
     }
 }
 
+/// Icons for the built-in pieces, so every screen has them without asking.
+const ICONS: &str = "lucide@1";
 pub const SCREEN_FORMAT: u32 = 1;
 pub const MAX_SCREEN_PART_BYTES: usize = 256 * 1024;
 pub const MAX_SCREEN_SOURCES: usize = 16;
@@ -180,7 +182,11 @@ impl ScreenSpec {
     /// Every package this screen needs, as written: its look's fonts, what the AI asked
     /// for, what it linked in the markup by habit, and libraries it used but forgot.
     pub fn wanted_packages(&self, asked: &[String], linked: Vec<String>) -> Vec<String> {
-        let mut wanted: Vec<String> = self.look.fonts().iter().map(|&f| f.to_owned()).collect();
+        let mut wanted: Vec<String> = self
+            .basic_packages()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
         for name in asked.iter().cloned().chain(linked) {
             if !wanted.contains(&name) {
                 wanted.push(name);
@@ -190,6 +196,13 @@ impl ScreenSpec {
             wanted.push(name.to_owned());
         }
         wanted
+    }
+
+    /// What every screen of this look comes with. It still opens if one cannot be had.
+    pub fn basic_packages(&self) -> Vec<&'static str> {
+        let mut basic = self.look.fonts().to_vec();
+        basic.push(ICONS);
+        basic
     }
 
     /// Web addresses of scripts and stylesheets written into the markup or styles.
@@ -640,7 +653,7 @@ pub struct ScreenDraft {
     pub script: String,
     #[serde(default)]
     pub data: Vec<SourceDraft>,
-    #[serde(default)]
+    /// Required: a model that could leave it out forgets what the person chose.
     pub look: ScreenLook,
     /// Packages from the web: npm names, `font:…`, or library site addresses.
     #[serde(default)]

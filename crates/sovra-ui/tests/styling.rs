@@ -63,6 +63,8 @@ mod remote_control;
 mod research_board;
 #[path = "styling/schedules.rs"]
 mod schedules;
+#[path = "styling/screen_questions.rs"]
+mod screen_questions;
 #[path = "styling/screens.rs"]
 mod screens;
 #[path = "styling/skills_example.rs"]

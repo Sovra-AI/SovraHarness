@@ -157,6 +157,12 @@ pub(super) fn split_document(html: &str) -> (String, Vec<String>, Vec<String>) {
         }
         None => &html,
     };
+    // A quote left over from how the model wrapped its text would show on the page.
+    let body = body.trim();
+    let body = body
+        .strip_suffix(['"', '\'', '`'])
+        .filter(|rest| rest.trim_end().ends_with('>'))
+        .unwrap_or(body);
     (body.trim().to_owned(), styles, scripts)
 }
 
