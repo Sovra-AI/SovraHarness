@@ -3,8 +3,9 @@
 The sealed box plugin code runs in: `sovra_core::plugins::PluginCodeEngine` on the
 `wasmi` interpreter. The only crate naming `wasmi`.
 
-- Never add WASI or a new host import. Plugin code gets `sovra.log`, and
-  `sovra.fetch`/`sovra.take_reply` only when its plugin lists addresses. A new
+- Never add WASI. Plugin code gets `sovra.log`, `sovra.mining` and
+  `sovra.take_reply`. `sovra.fetch` is linked only when its plugin lists
+  addresses. `take_reply` copies the latest mining or fetch reply. A further
   import also needs core `check_interface`, `docs/plugins.md` and a test here.
 - Network policy is not decided here: `fetch` hands every request to the runtime's
   `CodeHost`, which applies core `check_fetch` and the public-address filter.

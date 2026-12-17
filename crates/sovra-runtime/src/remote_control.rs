@@ -133,6 +133,7 @@ pub(crate) type OpenChat = Arc<std::sync::Mutex<Option<String>>>;
 /// the composition root. Missing pieces answer with empty lists, not errors.
 #[derive(Clone)]
 pub(crate) struct RemoteData {
+    pub(crate) files: Option<Arc<dyn sovra_core::files::FileStore>>,
     pub(crate) artifacts: Option<crate::artifacts::ArtifactRuntime>,
     pub(crate) memory: Option<Arc<dyn MemoryStore>>,
     pub(crate) skills: Arc<tokio::sync::RwLock<Arc<SkillCatalog>>>,
@@ -150,6 +151,7 @@ impl RemoteData {
     pub(crate) fn none() -> Self {
         Self {
             memory: None,
+            files: None,
             artifacts: None,
             skills: Arc::new(tokio::sync::RwLock::new(Arc::new(SkillCatalog::default()))),
             schedules: None,
@@ -226,6 +228,63 @@ impl RemoteData {
                     }
                     Err(error) => Err(error),
                 }
+            }
+            DataQuery::Attachment {
+                chat,
+                id,
+                offset,
+                thumbnail,
+            } => {
+                use base64::Engine as _;
+                let unavailable = || {
+                    failure(
+                        ErrorCode::InvalidRequest,
+                        "This file is unavailable in this chat. Reopen the conversation and try again.",
+                    )
+                };
+                let Some(memory) = memory else {
+                    return unavailable();
+                };
+                let thread = match memory.chat_thread(&chat).await {
+                    Ok(Some(thread)) => thread,
+                    Ok(None) => return unavailable(),
+                    Err(error) => {
+                        return failure(ErrorCode::StorageUnavailable, &error.to_string());
+                    }
+                };
+                let Some(file) = thread
+                    .messages
+                    .iter()
+                    .flat_map(|m| &m.attachments)
+                    .find(|f| f.id == id)
+                else {
+                    return unavailable();
+                };
+                let chunk = if thumbnail {
+                    if file.thumbnail.is_empty()
+                        || file.thumbnail.len() > 256 * 1024
+                        || offset > file.thumbnail.len()
+                    {
+                        return unavailable();
+                    }
+                    let end = (offset + 48 * 1024).min(file.thumbnail.len());
+                    Ok((
+                        "preview.png".to_owned(),
+                        file.thumbnail[offset..end].to_vec(),
+                        end < file.thumbnail.len(),
+                    ))
+                } else {
+                    let Some(store) = self.files else {
+                        return unavailable();
+                    };
+                    let key = id.clone();
+                    tokio::task::spawn_blocking(move || store.attachment_chunk(&key, offset))
+                        .await
+                        .map_err(|_| "The file could not be read.".to_owned())
+                        .and_then(|result| result.map_err(|e| e.to_string()))
+                };
+                chunk.map(|(name, bytes, more)| serde_json::json!({"id":id,"name":name,"offset":offset,
+                    "next":more.then_some(offset + bytes.len()),"data":base64::engine::general_purpose::STANDARD.encode(bytes)}))
             }
             DataQuery::Schedules {} => match &self.schedules {
                 Some(reader) => reader()

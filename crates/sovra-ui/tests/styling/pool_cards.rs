@@ -182,6 +182,8 @@ fn pool_cards_stay_readable_and_the_button_sends_its_label(cx: &mut TestAppConte
                         .any(|fact| fact.contains("Progress 40%"))
                 );
                 assert!(running.facts().iter().any(|fact| fact.contains("RTX 4090")));
+                // The bar sits under the last line. A short pane leaves it
+                // undrawn until the chat is scrolled, same as the other lines.
                 assert!(
                     reveal(window, "pool-progress-2", cx),
                     "{label}: progress is unreachable"

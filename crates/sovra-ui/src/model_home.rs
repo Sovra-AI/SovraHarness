@@ -931,7 +931,16 @@ impl ModelsView {
                             let key = self.state.preferences.purposes.get(&purpose);
                             let name = key.map_or_else(
                                 || {
-                                    if purpose == sovra_core::files::ModelPurpose::Documents {
+                                    if self.state.preferences.file_model(purpose).is_some_and(
+                                        |key| {
+                                            self.state.model(key).is_some_and(|model| {
+                                                self.state.connections.iter().any(|c| {
+                                                    c.id == key.connection_id
+                                                        && purpose.accepts(model, c.kind)
+                                                })
+                                            })
+                                        },
+                                    ) {
                                         "Uses your chat AI".to_owned()
                                     } else {
                                         "Choose when you need it".to_owned()

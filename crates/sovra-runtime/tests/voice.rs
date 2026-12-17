@@ -806,7 +806,12 @@ async fn read_aloud_refuses_empty_long_unready_and_recording_and_keeps_speed() {
     .await
     .expect("held playback returned after release");
     send(&client, VoiceCommand::SetSpeed(150));
-    let after_playback_exit = state(&client, |s| s.speed_percent == 150).await;
+    // The saved speed is already 150, so a change published while playback is
+    // still speaking would satisfy a speed-only wait. Idle is the condition.
+    let after_playback_exit = state(&client, |s| {
+        s.activity == VoiceActivity::Idle && s.speed_percent == 150
+    })
+    .await;
     assert_eq!(after_playback_exit.activity, VoiceActivity::Idle);
     stage("paced-idle");
     assert_eq!(audio.playbacks.load(Ordering::SeqCst), 1);

@@ -690,7 +690,7 @@ impl AgentSettings {
 pub struct ModelPreferences {
     pub favorites: BTreeSet<ModelKey>,
     pub active: Option<ModelKey>,
-    /// Explicit media choices; documents use the chat model until assigned separately.
+    /// Optional file-model overrides. Documents and pictures can use the active chat model.
     #[serde(default)]
     pub purposes: BTreeMap<crate::files::ModelPurpose, ModelKey>,
     /// `default` keeps files written before this field existed loadable.
@@ -710,6 +710,17 @@ pub struct ModelPreferences {
     /// AI and thinking level by question difficulty (`crate::ai_tiers`).
     #[serde(default)]
     pub tier_routing: crate::ai_tiers::TierRouting,
+}
+
+impl ModelPreferences {
+    /// Candidate for a file turn. Both the composer and runtime check its capabilities.
+    pub fn file_model(&self, purpose: crate::files::ModelPurpose) -> Option<&ModelKey> {
+        use crate::files::ModelPurpose;
+        self.purposes.get(&purpose).or(match purpose {
+            ModelPurpose::Documents | ModelPurpose::Images => self.active.as_ref(),
+            ModelPurpose::Audio | ModelPurpose::Video => None,
+        })
+    }
 }
 
 /// Deterministic setup progression stage so the UI only asks for what is still missing.
@@ -988,8 +999,8 @@ impl ModelsState {
             ));
         }
         for required in attachments.iter().map(|file| file.purpose) {
-            if required != ModelPurpose::Documents
-                && !self.preferences.purposes.contains_key(&required)
+            if matches!(required, ModelPurpose::Audio | ModelPurpose::Video)
+                && self.preferences.file_model(required).is_none()
             {
                 return Err(FileSetup {
                     purpose: required,
@@ -1000,8 +1011,7 @@ impl ModelsState {
                 });
             }
         }
-        let key = self.preferences.purposes.get(&purpose)
-            .or_else(|| (purpose == ModelPurpose::Documents).then_some(self.preferences.active.as_ref()).flatten())
+        let key = self.preferences.file_model(purpose)
             .ok_or_else(|| fail(format!("Let's choose an AI to {}. Your files and message will stay here while you set it up.", purpose.label().to_lowercase())))?;
         let connection = self.connections.iter().find(|connection| connection.id == key.connection_id)
             .ok_or_else(|| fail("The service for this model is no longer connected. Choose another model to continue.".into()))?;
@@ -1024,6 +1034,27 @@ impl ModelsState {
             .iter()
             .all(|file| file.purpose.accepts(model, connection.kind))
         {
+            if purpose == ModelPurpose::Images
+                && attachments
+                    .iter()
+                    .all(|file| file.purpose == ModelPurpose::Images)
+            {
+                let name = if model.name.is_empty() {
+                    &model.id
+                } else {
+                    &model.name
+                };
+                let reason = if model.input_modalities.is_empty() {
+                    format!("The service hasn't listed whether {name} can read pictures.")
+                } else if !model.input_modalities.iter().any(|input| input == "image") {
+                    format!("The service doesn't list picture input for {name}.")
+                } else {
+                    format!("{name} cannot answer a picture in chat.")
+                };
+                return Err(fail(format!(
+                    "{reason} Choose a picture model to continue with this draft."
+                )));
+            }
             return Err(fail("These files need a model that can read all their formats. Choose a compatible model, or send the different kinds of files separately.".into()));
         }
         // OpenAI-compatible chat adapters can encode only WAV and MP3 audio.

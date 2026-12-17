@@ -100,8 +100,13 @@ and plugin-deadline checks:
   program running as the same person.
 - A plugin cannot read the disk or start a program, and it cannot contact a
   host its manifest did not list. It can still send data to a host that was
-  listed. A catalog digest from the same publisher does not prove anyone else
-  reviewed those bytes.
+  listed. A plugin can ask for patterns in activity it was allowed to record.
+  The answer is measures and status for that plugin only, including groups,
+  unusual steps, recurrence, change, out-of-date steps, and flow. It cannot read raw
+  records, another plugin's activity, excluded activity, or private reasoning,
+  and it cannot widen that consent. Pattern discovery stays on this computer
+  and does not teach a model. A catalog digest from the same publisher does not
+  prove anyone else reviewed those bytes.
 - A keychain value that is too long for one entry is saved in parts tied to one
   write. A crash between those parts leaves no usable secret; it is not a
   single atomic store transaction.
@@ -127,3 +132,7 @@ through its confined media reader, and stores decoded and re-encoded pixels.
 Static previews use visible project files recorded by Code’s successful writes.
 The phone can display these offline from the development server. Each update
 requires the result ID, session and current version to fetch its contents.
+
+A paired phone can stage a user-selected JPEG in the currently observed chat. The desktop checks the session, revision, chat identity and size, decodes the image using the normal attachment reader, and chooses its own storage ID. Sending the draft uses the saved picture model, or the active chat model when it supports image input and no picture model was assigned. Phone dictation uses the phone’s speech service and supplies editable text.
+
+A paired phone can fetch a sent attachment by its chat and attachment IDs. Each chunk requires a live authenticated session and a matching attachment on a message in an active chat. The phone cannot supply a filesystem path. iPhone previews a temporary private copy. Android grants read access to the selected viewer for that file.

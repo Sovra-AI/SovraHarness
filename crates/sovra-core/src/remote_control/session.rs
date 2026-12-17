@@ -44,7 +44,8 @@ impl SessionGuard {
         request.validate().map_err(|_| ErrorCode::InvalidRequest)?;
         let mutation = match request {
             UiRequest::Inspect {} | UiRequest::Screenshot {} => false,
-            UiRequest::Click { .. }
+            UiRequest::AttachPhoto { .. }
+            | UiRequest::Click { .. }
             | UiRequest::Type { .. }
             | UiRequest::Key { .. }
             | UiRequest::Scroll { .. } => true,
@@ -137,6 +138,35 @@ mod tests {
                 request: UiRequest::Inspect {},
             },
         }
+    }
+
+    #[test]
+    fn photo_fixture_requires_fresh_observation_and_bounded_content() {
+        let raw = include_str!("fixtures/attach-photo-request.json");
+        let mut request: RemoteRequest = serde_json::from_str(raw).unwrap();
+        let RemoteOperation::Control {
+            generation,
+            session,
+            revision,
+            ..
+        } = &mut request.operation
+        else {
+            panic!("control")
+        };
+        let mut valid = SessionGuard::new(*generation, *session);
+        let mut stale = SessionGuard::new(*generation, *session);
+        let saved_revision = revision.take();
+        assert_eq!(stale.admit(&request), Err(ErrorCode::StaleObservation));
+        if let RemoteOperation::Control { revision, .. } = &mut request.operation {
+            *revision = saved_revision;
+        }
+        let photo = valid.admit(&request).unwrap();
+        assert!(!format!("{photo:?}").contains("/9j/"));
+        let mut oversized = photo.clone();
+        if let UiRequest::AttachPhoto { jpeg, .. } = &mut oversized {
+            jpeg.0 = "A".repeat(224 * 1024 + 1);
+        }
+        assert!(oversized.validate().is_err());
     }
 
     #[test]

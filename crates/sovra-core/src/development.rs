@@ -113,11 +113,23 @@ pub enum DevelopmentEvent {
     },
 }
 
+/// Bounded JPEG encoded by the phone. Never include the photograph in diagnostics.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PhonePhoto(pub String);
+
+impl std::fmt::Debug for PhonePhoto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PhonePhoto([redacted])")
+    }
+}
+
 /// Input goes through native hit testing and key bindings; there is no evaluation
 /// endpoint, arbitrary command dispatch, filesystem access, or remote mode switch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum UiRequest {
+    AttachPhoto { chat: String, jpeg: PhonePhoto },
     Inspect {},
     Screenshot {},
     Click { target: String },
@@ -129,6 +141,16 @@ pub enum UiRequest {
 impl UiRequest {
     pub fn validate(&self) -> Result<(), &'static str> {
         match self {
+            Self::AttachPhoto { chat, jpeg } => {
+                if chat.is_empty()
+                    || chat.len() > 256
+                    || jpeg.0.is_empty()
+                    || jpeg.0.len() > 224 * 1024
+                {
+                    return Err("Choose a smaller photo and reopen the chat.");
+                }
+                Ok(())
+            }
             Self::Inspect {} | Self::Screenshot {} => Ok(()),
             Self::Click { target } | Self::Scroll { target, .. }
                 if target.is_empty() || target.len() > MAX_TARGET_BYTES =>

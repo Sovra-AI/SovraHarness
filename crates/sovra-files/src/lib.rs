@@ -15,7 +15,7 @@ mod text;
 mod vector;
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{Cursor, Read as _, Write as _};
+use std::io::{Cursor, Read as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
 
 use sovra_core::file_index::DocumentBudget;
@@ -66,7 +66,12 @@ impl LocalFileStore {
         Ok(self.directory.join(id))
     }
 
-    fn save(&self, content: &FileContent, original_pdf: Option<&[u8]>) -> Result<(), FileError> {
+    fn save(
+        &self,
+        content: &FileContent,
+        original_pdf: Option<&[u8]>,
+        original: &[u8],
+    ) -> Result<(), FileError> {
         private_directory(&self.directory)?;
         let destination = self.location(&content.attachment.id)?;
         let staging = self
@@ -92,6 +97,9 @@ impl LocalFileStore {
             private_write(&staging.join("text.txt"), content.text.as_bytes())?;
             if let Some(raw) = &content.raw {
                 private_write(&staging.join("source.bin"), raw)?;
+            }
+            if content.raw.is_none() && original_pdf.is_none() {
+                private_write(&staging.join("original.bin"), original)?;
             }
             if let Some(pdf) = original_pdf {
                 private_write(&staging.join("original.pdf"), pdf)?;
@@ -166,6 +174,19 @@ impl FileStore for LocalFileStore {
         prepare_bytes("connected-document", name, bytes)
     }
 
+    fn prepare_photo(&self, id: &str, jpeg: &[u8]) -> Result<Attachment, FileError> {
+        self.location(id)?;
+        if jpeg.len() > 168 * 1024 || !jpeg.starts_with(&[0xff, 0xd8, 0xff]) {
+            return Err(FileError("Choose a smaller JPEG photo.".into()));
+        }
+        let content = prepare_bytes(id, "Phone photo.jpg", jpeg)?;
+        if content.attachment.mime_type != "image/jpeg" || content.media.is_empty() {
+            return Err(FileError("This photo could not be read.".into()));
+        }
+        self.save(&content, None, jpeg)?;
+        Ok(content.attachment)
+    }
+
     fn prepare(&self, id: &str, path: &Path) -> Result<Attachment, FileError> {
         self.location(id)?;
         if !fs::metadata(path)
@@ -194,8 +215,49 @@ impl FileStore for LocalFileStore {
             && content.media.is_empty()
             && content.raw.is_none())
         .then_some(bytes.as_slice());
-        self.save(&content, pages)?;
+        self.save(&content, pages, &bytes)?;
         Ok(content.attachment)
+    }
+
+    fn attachment_chunk(
+        &self,
+        id: &str,
+        offset: usize,
+    ) -> Result<(String, Vec<u8>, bool), FileError> {
+        let (dir, manifest) = self.manifest(id)?;
+        let mut name = manifest.attachment.name;
+        let path = if manifest.has_raw {
+            dir.join("source.bin")
+        } else if manifest.has_pages {
+            dir.join("original.pdf")
+        } else if dir.join("original.bin").is_file() {
+            dir.join("original.bin")
+        } else if let Some(mime) = manifest.media_types.first() {
+            if mime == "image/png" {
+                name = Path::new(&name)
+                    .with_extension("png")
+                    .to_string_lossy()
+                    .into_owned();
+            }
+            dir.join("media-0")
+        } else {
+            name.push_str(".txt");
+            dir.join("text.txt")
+        };
+        let mut file = File::open(path).map_err(missing_file)?;
+        let len = file.metadata().map_err(storage_error)?.len();
+        let start = offset as u64;
+        if len > MAX_FILE_BYTES || start > len {
+            return Err(FileError("Invalid attachment range.".into()));
+        }
+        file.seek(std::io::SeekFrom::Start(start))
+            .map_err(storage_error)?;
+        let chunk_size = usize::try_from((len - start).min(48 * 1024))
+            .expect("a 48 KiB attachment chunk fits in usize");
+        let mut bytes = vec![0; chunk_size];
+        file.read_exact(&mut bytes).map_err(storage_error)?;
+        let more = start + (bytes.len() as u64) < len;
+        Ok((name, bytes, more))
     }
 
     fn load(&self, id: &str) -> Result<FileContent, FileError> {
@@ -935,6 +997,52 @@ mod tests {
         assert_eq!(result.attachment.purpose, ModelPurpose::Images);
         assert_eq!(result.media[0].mime_type, "image/png");
         assert_ne!(result.attachment.thumbnail, Vec::<u8>::new());
+    }
+
+    #[test]
+    fn phone_photo_is_stored_as_model_readable_media_and_bad_input_leaves_no_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = LocalFileStore::new(directory.path().join("managed"));
+        let mut jpeg = Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(16, 12)
+            .write_to(&mut jpeg, ImageFormat::Jpeg)
+            .unwrap();
+        let attachment = store.prepare_photo("phone-1", jpeg.get_ref()).unwrap();
+        assert_eq!(attachment.purpose, ModelPurpose::Images);
+        assert_eq!(
+            store.load("phone-1").unwrap().media[0].mime_type,
+            "image/png"
+        );
+        assert_eq!(
+            store.attachment_chunk("phone-1", 0).unwrap(),
+            ("Phone photo.jpg".into(), jpeg.get_ref().clone(), false)
+        );
+        // Photos attached by an older desktop kept their normalized pixels.
+        fs::remove_file(store.location("phone-1").unwrap().join("original.bin")).unwrap();
+        let (name, png, _) = store.attachment_chunk("phone-1", 0).unwrap();
+        assert_eq!(name, "Phone photo.png");
+        assert!(png.starts_with(b"\x89PNG"));
+        assert!(store.prepare_photo("bad", &[0xff, 0xd8, 0xff, 0]).is_err());
+        assert!(store.load("bad").is_err());
+    }
+
+    #[test]
+    fn phone_reads_arbitrary_attachment_bytes_across_pages() {
+        let root = tempfile::tempdir().unwrap();
+        let store = LocalFileStore::new(root.path().join("managed"));
+        let path = root.path().join("custom.unknown");
+        let bytes = vec![0xa1; 70_000];
+        fs::write(&path, &bytes).unwrap();
+        let file = store.prepare("custom", &path).unwrap();
+        fs::remove_file(path).unwrap();
+        let (name, mut first, more) = store.attachment_chunk(&file.id, 0).unwrap();
+        assert_eq!(name, "custom.unknown");
+        assert!(more);
+        let (_, last, more) = store.attachment_chunk(&file.id, first.len()).unwrap();
+        assert!(!more);
+        first.extend(last);
+        assert_eq!(first, bytes);
+        assert!(store.attachment_chunk(&file.id, bytes.len() + 1).is_err());
     }
 
     #[test]

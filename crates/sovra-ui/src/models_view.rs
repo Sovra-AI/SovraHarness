@@ -1207,9 +1207,11 @@ impl ModelsView {
         hdr = hdr.child(
             h_flex()
                 .id("model-scope-tabs")
+                .role(gpui_kit::Role::RadioGroup)
+                .aria_label("Model sources")
                 .w_full()
                 .min_w_0()
-                .overflow_x_scroll()
+                .flex_wrap()
                 .flex_shrink_0()
                 .gap(t.space.compact)
                 .children(
@@ -1226,8 +1228,16 @@ impl ModelsView {
                         design::button(("model-scope", index), label, cx)
                             .ghost()
                             .flex_shrink_0()
+                            .role(gpui_kit::Role::RadioButton)
+                            .toggled(self.filter.scope == scope)
                             .selected(self.filter.scope == scope)
-                            .on_click(cx.listener(move |view, _, _, cx| {
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                // The source tabs take over from a previous single-service filter.
+                                if view.filter.connection_id.take().is_some() {
+                                    view.connection.update(cx, |picker, cx| {
+                                        picker.set_selected_index(None, window, cx);
+                                    });
+                                }
                                 view.filter.scope = scope;
                                 view.controls_dirty = true;
                                 view.rebuild_rows();
@@ -1461,10 +1471,12 @@ impl ModelsView {
             format!("By {}   ·   {}", model.author, model.id)
         };
         let can_chat = model.can_chat();
+        let picking_file_model = self.choosing_purpose.is_some();
+        let row_connection = connection_obj.cloned();
         let use_key = key.clone();
         let edit_conn = connection_obj.cloned();
-        let use_label = if self.choosing_purpose.is_some() && !needs_key {
-            "Use for files"
+        let use_label = if picking_file_model {
+            "Details"
         } else if active && !needs_key {
             "✓ Active"
         } else if !can_chat {
@@ -1498,12 +1510,24 @@ impl ModelsView {
                         design::button(("model-row", index), name, cx)
                             .child(div().flex_1())
                             .px(t.space.compact)
-                            .accessibility_label(format!("View details for {}", model.id))
+                            .accessibility_label(if let Some(purpose) = self.choosing_purpose {
+                                format!("Use {} to {}", model.id, purpose.label().to_lowercase())
+                            } else {
+                                format!("View details for {}", model.id)
+                            })
                             .ghost()
                             .flex_1()
                             .justify_start()
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                view.select_model(key.clone(), cx);
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                if picking_file_model && needs_key {
+                                    if let Some(conn) = row_connection.clone() {
+                                        view.open_model_key(conn, Some(key.clone()), window, cx);
+                                    }
+                                } else if picking_file_model {
+                                    view.choose_model(&key, cx);
+                                } else {
+                                    view.select_model(key.clone(), cx);
+                                }
                             })),
                     )
                     .child(pill(badge_text, cx))
@@ -1514,13 +1538,17 @@ impl ModelsView {
                                 !can_chat
                                     || (active && !needs_key && self.choosing_purpose.is_none()),
                             )
-                            .accessibility_label(if needs_key {
+                            .accessibility_label(if picking_file_model {
+                                format!("View details for {}", model.id)
+                            } else if needs_key {
                                 format!("Add {connection} key to use {}", model.id)
                             } else {
                                 format!("Use {} in chat", model.id)
                             })
                             .on_click(cx.listener(move |view, _, window, cx| {
-                                if needs_key {
+                                if picking_file_model {
+                                    view.select_model(use_key.clone(), cx);
+                                } else if needs_key {
                                     if let Some(conn) = edit_conn.clone() {
                                         view.open_model_key(
                                             conn,

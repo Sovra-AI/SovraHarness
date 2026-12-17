@@ -14,6 +14,59 @@ contacts. **Guide** explains how Sovra remembers. Expand the sections you need
 together. **Overview** folds them and returns to search. You can reopen the
 last search results there.
 
+## What has happened
+
+**What has happened** is on this page, under search and apart from **Files**
+and **About you**. It looks at steps you and your plugins have already taken
+during this run of Sovra. The note on the section reads: **These are
+suggestions, not saved facts and not new skills. Nothing is taught to a model,
+and nothing leaves this computer.** Closing Sovra clears this history. The next
+time you open it, before anything new happens, the status is **Nothing has
+been found yet.**
+
+Choose **Look at what happened**. Sovra says **Looking through what has
+already happened.** It then lists, in plain words, steps that often happen
+together, steps that follow, groups of similar steps, a step that fails more
+than the rest, a step that keeps happening or has changed or looks out of
+date, and the usual flow of a piece of work. If nothing qualifies, the status
+returns to **Nothing has been found yet.** If Sovra cannot look, the status is
+**Sovra could not look for patterns just now. Nothing was sent off this
+computer.**
+
+The same look is on Skills. Open **Find patterns in what you have done**.
+**Try in chat** and **Try the example** use the example on that card, so they
+look for steps that include research. Type `/find-patterns` to look at every
+recorded step, or `/find-patterns research` for that narrower look. You can
+replace research with another step name. Those shortcuts switch to **Skills**,
+clear the message box, and show the result there. They do not send a chat.
+See [Find patterns in what you have done](skills-and-file-knowledge.md#find-patterns-in-what-you-have-done).
+
+Choose **Which helper should I try?** or type `/try-first`. The Skills card is
+**Choose which helper to try first**. Sovra names the helper that has succeeded
+more often than every other helper, and says how many times it succeeded and
+how many times it failed. If no helper has succeeded, or two helpers share the
+highest success count, the status is **Nothing has been found yet.** The
+helper stays as it is. Teaching stays off.
+
+Choose **What is ready to teach?** or type `/what-to-teach`. The Skills card is
+**See what is ready to teach**. Sovra looks at work already saved on this
+computer. A line says that work is ready to teach, needs more care before
+teaching, or is out of date for teaching. A ready line ends with **Nothing
+starts until you teach it yourself.** If nothing qualifies, the status is
+**Nothing has been found yet.** Teaching starts only when you start it on
+**Training**.
+
+When a look offers a helper, **Add this helper** appears. The status says **A
+helper is ready for you to add:** the helper's title. **It is not added until
+you choose Add this helper.** **Add the helper you were offered** on Skills,
+or `/confirm-helper` with no extra words, is that same choice and opens
+Knowledge. After it is added, Sovra says **You added** the helper's title.
+**It is a helper now. Nothing was taught to a model, and nothing left this
+computer.** If there is no offer, the status is **Choose Add this helper in
+Knowledge. Nothing was added.**
+
+How a step becomes one of those lines is in [Data mining](data-mining.md).
+
 ## About you
 
 The section opens with **What I know about you**. **Remember across conversations**

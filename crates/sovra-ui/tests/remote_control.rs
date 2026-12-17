@@ -212,6 +212,41 @@ fn phone_composes_a_chat_and_local_stop_rejects_queued_state_and_input(cx: &mut 
 }
 
 #[gpui_kit::test]
+fn phone_photo_targets_the_open_chat_and_appears_in_the_draft(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let _window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        Root::new(shell, window, cx)
+    });
+    deliver(cx, &events, RemoteEvent::State(active()));
+    let view = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    assert_eq!(view["photo_input"], true);
+    let photo = |chat: &str| UiRequest::AttachPhoto {
+        chat: chat.into(),
+        jpeg: sovra_core::development::PhonePhoto("/9j/".into()),
+    };
+    let revision = view["revision"].as_str();
+    assert_eq!(
+        request(cx, &events, &commands, revision, photo("wrong-chat"))
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidRequest
+    );
+    let chat = view["chat_session"].as_str().unwrap();
+    request(cx, &events, &commands, revision, photo(chat)).unwrap();
+    let draft = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    assert_eq!(draft["attachment_notice"], "Getting attachments ready…");
+    assert!(
+        draft["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["composer_action"] == "remove")
+    );
+}
+
+#[gpui_kit::test]
 fn remote_control_skill_starts_without_a_model(cx: &mut TestAppContext) {
     let (client, commands, _) = Client::loopback();
     cx.update(|cx| sovra_ui::init(client, cx));
@@ -283,7 +318,18 @@ fn the_window_tells_a_phone_which_conversation_it_shows(cx: &mut TestAppContext)
     );
 
     let mut saved = sovra_core::ChatThread::new("saved-chat", sovra_core::Timestamp(1));
-    saved.messages = vec![sovra_core::ChatMessage::user("u1", "Plan my week", "")];
+    let mut message = sovra_core::ChatMessage::user("u1", "Plan my week", "");
+    message.attachments.push(sovra_core::files::Attachment {
+        id: "plan".into(),
+        name: "Weekly plan.pdf".into(),
+        mime_type: "application/pdf".into(),
+        size_bytes: 27,
+        purpose: sovra_core::files::ModelPurpose::Documents,
+        sections: 1,
+        note: None,
+        thumbnail: vec![],
+    });
+    saved.messages = vec![message];
     events
         .send_blocking(Event::ChatHistoryLoaded {
             threads: vec![saved],
@@ -306,6 +352,17 @@ fn the_window_tells_a_phone_which_conversation_it_shows(cx: &mut TestAppContext)
     })
     .unwrap();
     assert_eq!(shown(), ["saved-chat"], "switching reports the new one");
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let bubble = snapshot["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["role"] == "Comment" && e["label"] == "Plan my week")
+        .unwrap();
+    assert_eq!(
+        bubble["attachments"],
+        serde_json::json!([{"id":"plan","name":"Weekly plan.pdf","mime":"application/pdf"}])
+    );
 }
 
 #[gpui_kit::test]

@@ -14,7 +14,7 @@ def main():
         try:
             peer.connect(str(socket_path()))
         except OSError:
-            sys.stdout.buffer.write(frame({"error": "Open Sovra and press Set up Chrome, then start the task again."}))
+            sys.stdout.buffer.write(frame({"error": "Open Sovra, then start the task again."}))
             sys.stdout.buffer.flush()
             return 1
         events.register(sys.stdin, selectors.EVENT_READ)
