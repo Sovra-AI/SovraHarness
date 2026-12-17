@@ -76,6 +76,12 @@ when that word is a file path).
    and there are five or fewer. More than five, a background job, or any part
    that must always ask, and there is no **Always allow**.
 
+A paired phone shows that same card on the chat, including when this window is on
+another page or the card has scrolled out of view. It offers the same choices:
+**Allow once** runs the command once, **Always allow** saves the same rule, and
+**Don't allow** declines it. A choice the card does not show does nothing. After
+the card is answered, or the wait ends, the phone no longer offers it.
+
 Text allow rules are a convenience, not a sandbox. An approved command runs with
 your OS permissions. Review the full command, working directory, and side effects
 before approving it. Use Settings to remove a saved rule when it is no longer needed.

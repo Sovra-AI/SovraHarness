@@ -846,6 +846,7 @@ async fn serve(
             updates: Some(updates.reader()),
             open_chat: Arc::clone(&open_chat),
             workspaces: Some(skills.workspaces.host.clone()),
+            approvals: terminal.phone_bridge(),
         },
     );
     while let Ok(command) = commands.recv().await {

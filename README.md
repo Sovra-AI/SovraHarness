@@ -67,7 +67,7 @@
 
 Sovra runs on your computer. Start without an account. Add keys under **Models → API keys**. Keys stay in your keychain.
 
-Paired phones support dictation, model switching, and **+** for camera, photos and chat options.
+Paired phones support dictation, model switching, camera, photos, chat options and Allow choices for a waiting command.
 
 [Run many coding agents at once →](docs/coding-agents.md)
 
@@ -156,7 +156,7 @@ Train a small model or teach a downloaded chat model with your text.
 </p>
 
 <p align="center">
-  <sub>From Skills, a multi-page web task opens in a Chrome window you can watch. Sovra will not type a password or a card number.</sub>
+  <sub>From Skills, a web task opens in Chrome you can watch. Sovra will not type a password or a card number.</sub>
 </p>
 
 ## Start in three steps
