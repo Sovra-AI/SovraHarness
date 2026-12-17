@@ -13,6 +13,13 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.23.1] — 2026-12-17
+
+- **The Plugins safety note fits small windows and large text.** In a narrow
+  window, or at large text sizes, the note says "Plugin code runs in a sealed box."
+  with **How it works** underneath, so neither the sentence nor the button is cut
+  off. Wider windows keep the full sentence beside **How the sealed box works**.
+
 ## [0.23.0] — 2026-12-16
 
 - **Models keeps the next step in view in a small window.** In a narrow window the
@@ -4955,7 +4962,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.23.1...HEAD
+[0.23.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.20.1...v0.21.0
