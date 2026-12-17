@@ -7,3 +7,4 @@
 - The message box in Code can be resized: drag its top edge, or focus the edge and use the arrow keys. Double-click it to go back to automatic.
 - **More** opens beside the conversation instead of pushing it down, and is split into plain sections.
 - The conversation is the main part of the page until you open a file; Files, Terminal and Review come when you ask for them.
+- When a coding agent stops because its account ran out of credit, Sovra says so and what to do, instead of "Internal error". Other failures show the reason the agent gave.

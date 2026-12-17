@@ -439,6 +439,10 @@ impl Failure {
     fn message(self, engine: &CodeEngine, doing: &str) -> String {
         match self {
             Self::Refused(error) if error.needs_sign_in() => engine.sign_in_hint.to_owned(),
+            Self::Refused(error) if error.out_of_credit() => format!(
+                "Your {} account has run out of credit, so it couldn't {doing}. Add credit to that account, or start a new agent with another helper.",
+                engine.name
+            ),
             Self::Refused(error) => format!("{} couldn't {doing}: {}", engine.name, error.message),
             Self::Ended(words) if words.is_empty() => {
                 format!("{} stopped before it could {doing}.", engine.name)
