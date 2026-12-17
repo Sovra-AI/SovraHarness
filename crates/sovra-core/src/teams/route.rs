@@ -16,7 +16,9 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use super::{CONDUCTOR_TAIL, MAX_REPLIES_PER_TURN, TeamMember, TranscriptLine, is_pass};
+use super::{
+    CONDUCTOR_TAIL, MAX_REPLIES_PER_TURN, TEAM_DRAFT_TITLE, TeamMember, TranscriptLine, is_pass,
+};
 
 /// How sure the lead is that another round would help, in thousandths.
 ///
@@ -169,11 +171,13 @@ pub fn room_title(room: &TeamRoom, members: &[TeamMember]) -> Option<String> {
         TeamRoom::Direct { helper_id } => {
             Some(format!("Chat with {}", member_name(members, helper_id)))
         }
-        TeamRoom::Group { helper_ids, .. } if helper_ids.is_empty() => Some("My team".to_owned()),
+        TeamRoom::Group { helper_ids, .. } if helper_ids.is_empty() => {
+            Some(TEAM_DRAFT_TITLE.to_owned())
+        }
         TeamRoom::Group { helper_ids, .. } => {
             let names = listed_names(members, helper_ids);
             Some(if names.is_empty() {
-                "My team".to_owned()
+                TEAM_DRAFT_TITLE.to_owned()
             } else {
                 english_list(&names)
             })
@@ -235,7 +239,7 @@ fn listed_names(members: &[TeamMember], ids: &[String]) -> Vec<String> {
 
 fn english_list(names: &[String]) -> String {
     match names {
-        [] => "My team".to_owned(),
+        [] => TEAM_DRAFT_TITLE.to_owned(),
         [one] => one.clone(),
         [first, second] => format!("{first} and {second}"),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),

@@ -521,6 +521,20 @@ record-read slots with `data`. Other controls keep their short
 request deadlines. Assets remain bounded to 64 files, 512 KiB each and 2 MiB total.
 The final encoded reply is also subject to the 8 MiB transport limit.
 
+## Activity in phone chat
+
+Paired Android and iOS apps show the team board, research progress, work steps,
+and progress cards inline as the computer works. A team reply shows the
+helper’s name and role. Each card fits the phone’s chat width with a row for
+each visible step or helper.
+
+Chat observations can include `message_id`, `speaker` and `activity_cards`
+on message elements. `live_team` carries the running team card when its
+message scrolls out of the desktop window. Saved message records carry the same optional speaker
+and card fields. Cards contain a title, status and bounded rows of visible
+labels. The phone treats them as read-only content. Computers running an
+older version omit the fields and the phone still displays the conversation.
+
 ## Photos and voice in phone chat
 
 Tap **+** in the phone chat box to take a picture or select one from the photo library. The phone sends a resized JPEG to the paired computer and shows the attachment in the open draft. Add a question or send the picture on its own. Use the attachment’s Remove button to change your mind. If your chat model accepts pictures, you can send the photo directly. A saved picture-model choice takes priority. If a compatible model is still needed, the phone opens the compatible model list. Use **Show more** below the list to reach further models, then tap a model's name to use it for pictures. Tap **Choose a picture model** in the draft to reopen it. The photo stays in the draft while you choose.

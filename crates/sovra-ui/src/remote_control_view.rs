@@ -307,18 +307,55 @@ pub(crate) fn execute(
                 if state.active_tab == NavTab::Chat {
                     snapshot["photo_input"] = true.into();
                     if let Some(elements) = snapshot["elements"].as_array_mut() {
-                        for element in elements {
-                            if let Some(message) = element["chat_message_index"]
+                        let mut activity =
+                            sovra_core::remote_control::activity::ActivityBudget::default();
+                        for element in &mut *elements {
+                            let Some(message) = element["chat_message_index"]
                                 .as_u64()
                                 .and_then(|i| usize::try_from(i).ok())
                                 .and_then(|i| state.messages.get(i))
-                                && !message.attachments.is_empty()
-                            {
+                            else {
+                                continue;
+                            };
+                            element["message_id"] = message.id.clone().into();
+                            if !message.attachments.is_empty() {
                                 element["attachments"] =
                                     sovra_core::remote_control::data::attachment_refs(
                                         &message.attachments,
                                     )
                                     .into();
+                            }
+                            let cards = activity.cards(message);
+                            if !cards.is_empty() {
+                                element["activity_cards"] = cards.into();
+                            }
+                            if let Some(speaker) = &message.speaker {
+                                element["speaker"] = serde_json::json!({
+                                    "name": speaker.name,
+                                    "role": speaker.role,
+                                });
+                            }
+                        }
+                        // Keep the same card available when the desktop docks it
+                        // above the composer and the original message scrolls away.
+                        let dock = state.messages.iter().rev()
+                            .take_while(|message| message.role != sovra_core::MessageRole::User)
+                            .find(|message| message.widgets.iter().any(|widget| {
+                                matches!(widget, sovra_core::AgUiWidget::TeamActivity(team) if !team.finished)
+                            }));
+                        if state.is_generating
+                            && let Some(message) = dock
+                            && !elements.iter().any(|element| {
+                                element["visible"] == true
+                                    && element["message_id"].as_str() == Some(message.id.as_str())
+                            })
+                        {
+                            let cards = activity.cards(message);
+                            if !cards.is_empty() {
+                                snapshot["live_team"] = serde_json::json!({
+                                    "message_id": message.id,
+                                    "activity_cards": cards,
+                                });
                             }
                         }
                     }

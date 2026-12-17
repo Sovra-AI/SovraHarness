@@ -410,17 +410,32 @@ impl ChatThread {
             || self.messages.iter().any(|m| needle.found_in(&m.text))
     }
 
+    /// Older team chats saved the room's draft label as the conversation title.
+    pub fn restore_legacy_team_title(&mut self) {
+        if self.kind == ConversationKind::Chat
+            && self.room.is_group()
+            && self.title == crate::teams::TEAM_DRAFT_TITLE
+            && let Some(title) = self.first_user_title()
+        {
+            self.title = title;
+        }
+    }
+
+    fn first_user_title(&self) -> Option<String> {
+        self.messages
+            .iter()
+            .find(|message| message.role == MessageRole::User && !message.text.trim().is_empty())
+            .map(|message| derive_chat_title(&message.text))
+    }
+
     /// Updates `title` (if still a placeholder on first user message), `last_message_preview`,
     /// and `updated_at` after a message is appended or updated.
     pub fn refresh_summary(&mut self, updated_at: Timestamp) {
         self.updated_at = updated_at;
         if (self.title == NEW_CHAT_TITLE || self.title.trim().is_empty())
-            && let Some(first_user) = self
-                .messages
-                .iter()
-                .find(|m| m.role == MessageRole::User && !m.text.trim().is_empty())
+            && let Some(title) = self.first_user_title()
         {
-            self.title = derive_chat_title(&first_user.text);
+            self.title = title;
         }
         if let Some(last) = self
             .messages
@@ -651,5 +666,29 @@ mod tests {
         let needle = crate::text_search::Needle::new("review");
         assert!(threads[1].matches_needle(ChatHistoryFilter::Chats, &needle));
         assert!(!threads[0].matches_needle(ChatHistoryFilter::Chats, &needle));
+    }
+}
+
+#[cfg(test)]
+mod legacy_team_title_tests {
+    use super::*;
+
+    #[test]
+    fn restored_team_history_uses_the_topic_for_its_old_default_title() {
+        let mut thread = ChatThread::new("saved-team", Timestamp(5));
+        thread.room = crate::teams::TeamRoom::all_helpers();
+        thread.title = "My team".into();
+        thread.restore_legacy_team_title();
+        assert_eq!(thread.title, "My team");
+        thread
+            .messages
+            .push(ChatMessage::user("prompt", "Plan a garden", "Now"));
+        thread.restore_legacy_team_title();
+        assert_eq!(thread.title, "Plan a garden");
+        assert_eq!(thread.updated_at, Timestamp(5));
+
+        thread.title = "Weekend project".into();
+        thread.restore_legacy_team_title();
+        assert_eq!(thread.title, "Weekend project");
     }
 }

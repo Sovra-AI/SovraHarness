@@ -140,7 +140,7 @@ impl TeamRuntime {
         members
     }
 
-    /// Starts a team turn on `harness`. `timeout` bounds the whole turn.
+    /// Starts a team turn on `harness`. `timeout` bounds silent periods.
     pub(crate) fn spawn_run(
         &self,
         handle: &tokio::runtime::Handle,
@@ -178,6 +178,7 @@ impl TeamRuntime {
                 // A long team turn is fine while members keep replying; stop only
                 // when nobody has said anything for the whole timeout.
                 Some(quiet) => {
+                    let quiet = harness.team_quiet_timeout(quiet);
                     let (relay, relayed) = crate::quiet_deadline::relay();
                     let run = harness.run_team(&turn, &relay);
                     // Team members have no terminal, so nobody is ever waiting on an approval card.
@@ -192,7 +193,7 @@ impl TeamRuntime {
                             .send(Event::AgUi {
                                 session_id,
                                 event: AgUiEvent::RunError {
-                                    message: "Your team stopped responding. Try again.".into(),
+                                    message: "Your team stopped responding. Try again or choose a different chat model in Models.".into(),
                                 },
                             })
                             .await;

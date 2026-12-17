@@ -173,10 +173,12 @@ pub fn messages(thread: &ChatThread, before: Option<usize>, limit: Option<usize>
     let total = thread.messages.len();
     let end = before.unwrap_or(total).min(total);
     let start = end.saturating_sub(DataQuery::page(limit));
-    let page: Vec<Value> = thread.messages[start..end]
+    let mut activity = super::activity::ActivityBudget::default();
+    let mut page: Vec<Value> = thread.messages[start..end]
         .iter()
+        .rev()
         .map(|message| {
-            json!({
+            let mut row = json!({
                 "id": message.id,
                 "from": match message.role {
                     MessageRole::User => "you",
@@ -187,9 +189,18 @@ pub fn messages(thread: &ChatThread, before: Option<usize>, limit: Option<usize>
                 "text": message.text,
                 "timestamp": message.timestamp,
                 "at_ms": message.occurred_at.map(|at| at.0),
-            })
+            });
+            let cards = activity.cards(message);
+            if !cards.is_empty() {
+                row["activity_cards"] = cards.into();
+            }
+            if let Some(speaker) = &message.speaker {
+                row["speaker"] = json!({"name": speaker.name, "role": speaker.role});
+            }
+            row
         })
         .collect();
+    page.reverse();
     json!({
         "chat": thread.id,
         "title": thread.title,

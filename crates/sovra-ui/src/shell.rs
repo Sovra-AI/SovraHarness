@@ -907,9 +907,11 @@ impl Shell {
                             threads_to_persist.insert(session.to_owned());
                         }
                         let completed_session = match &event {
-                            sovra_core::Event::AgentCompleted { session_id } => {
-                                Some(session_id.clone())
-                            }
+                            sovra_core::Event::AgentCompleted { session_id }
+                            | sovra_core::Event::AgUi {
+                                session_id,
+                                event: sovra_core::AgUiEvent::RunFinished { .. },
+                            } => Some(session_id.clone()),
                             _ => None,
                         };
                         if let sovra_core::Event::Training(event) = &event {

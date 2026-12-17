@@ -1200,10 +1200,22 @@ impl WorkspaceState {
         self.queued_schedule_runs
             .retain(|queued| queued.session_id != self.session_id);
         stop_unfinished_boards(&mut self.messages);
+        self.team_subagents.clear();
         self.sync_active_thread();
     }
 
     fn append_user_turn(&mut self, prompt: &str) {
+        if self.messages.is_empty()
+            && !self.user_renamed_threads.contains(&self.session_id)
+            && let Some(placeholder) = crate::teams::room_title(&self.room, &self.team.members)
+            && let Some(thread) = self
+                .threads
+                .iter_mut()
+                .find(|thread| thread.id == self.session_id)
+            && thread.title == placeholder
+        {
+            thread.title = crate::chat_history::derive_chat_title(prompt);
+        }
         let user_id = self.fresh_message_id("user");
         let mut message = ChatMessage::user(user_id, prompt, "Just now");
         message.occurred_at = Some(self.observed_at);
@@ -1704,7 +1716,13 @@ impl WorkspaceState {
                 self.is_generating = false;
                 self.team_subagents.clear();
                 stop_unfinished_boards(&mut self.messages);
-                self.append_or_extend_assistant(&format!("Note: {message}"));
+                let id = self.fresh_message_id("assistant");
+                self.messages.push(ChatMessage::assistant(
+                    id,
+                    format!("Note: {message}"),
+                    "Just now",
+                    Vec::new(),
+                ));
                 self.sync_active_thread();
                 self.dequeue_next_prompt()
             }
@@ -1915,13 +1933,17 @@ impl WorkspaceState {
 /// Closes every team or research board still marked as running. A run that
 /// failed or was stopped sends no final board, and a board left open would
 /// read "in progress" for good and dock over later answers.
-fn stop_unfinished_boards(messages: &mut [ChatMessage]) {
+fn stop_unfinished_boards(messages: &mut Vec<ChatMessage>) {
     const STOPPED: &str = "Stopped";
+    // The text stream can end before its TEXT_MESSAGE_END arrives.
+    messages.retain(|message| {
+        message.speaker.is_none() || !message.text.trim().is_empty() || !message.widgets.is_empty()
+    });
     for message in messages {
         for widget in &mut message.widgets {
             match widget {
                 AgUiWidget::TeamActivity(activity) if !activity.finished => {
-                    activity.finish(STOPPED);
+                    activity.stop(STOPPED);
                 }
                 AgUiWidget::ResearchBoard(board) if !board.finished => board.finish(STOPPED),
                 _ => {}
@@ -2023,6 +2045,29 @@ mod tests {
             event: live("board"),
         });
         assert_eq!(unfinished(&state.messages), 1);
+        let helper = &members[1];
+        for event in [
+            crate::AgUiEvent::SubagentStarted {
+                subagent_run_id: "helper-run".into(),
+                name: helper.id.clone(),
+                description: helper.role.clone(),
+                speaker: crate::Speaker {
+                    member_id: helper.id.clone(),
+                    name: helper.name.clone(),
+                    icon: helper.icon.clone(),
+                    role: helper.role.clone(),
+                },
+            },
+            crate::AgUiEvent::TextMessageStart {
+                message_id: "helper-reply".into(),
+                subagent_run_id: Some("helper-run".into()),
+            },
+        ] {
+            state.apply_event(&Event::AgUi {
+                session_id: session.clone(),
+                event,
+            });
+        }
         state.apply_event(&Event::AgUi {
             session_id: session.clone(),
             event: crate::AgUiEvent::RunError {
@@ -2031,6 +2076,27 @@ mod tests {
         });
         assert!(!state.is_generating);
         assert_eq!(unfinished(&state.messages), 0);
+        assert!(
+            !state
+                .messages
+                .iter()
+                .any(|message| message.id == "helper-reply")
+        );
+        assert!(
+            state
+                .messages
+                .last()
+                .is_some_and(|message| message.speaker.is_none())
+        );
+        assert!(
+            state
+                .messages
+                .iter()
+                .any(|message| message.widgets.iter().any(|widget| {
+                    matches!(widget, AgUiWidget::TeamActivity(team)
+                if team.speakers[0].state == crate::teams::SpeakerState::Failed)
+                }))
+        );
         let stored = &state
             .threads
             .iter()
@@ -3042,6 +3108,27 @@ mod tests {
             ),
             "Sovra"
         );
+    }
+
+    #[test]
+    fn a_team_chat_uses_the_first_message_as_its_title() {
+        let mut state = WorkspaceState::new(0);
+        let team = state.open_distinct_room(crate::teams::TeamRoom::all_helpers());
+        assert_eq!(team.title, "My team");
+        assert!(
+            state
+                .submit_prompt("Plan a neighbourhood book swap")
+                .is_some()
+        );
+        assert_eq!(
+            state.active_thread().unwrap().title,
+            "Plan a neighbourhood book swap"
+        );
+
+        let renamed = state.open_distinct_room(crate::teams::TeamRoom::all_helpers());
+        state.rename_thread(&renamed.id, "My team").unwrap();
+        assert!(state.submit_prompt("Plan a weekend picnic").is_some());
+        assert_eq!(state.active_thread().unwrap().title, "My team");
     }
 
     #[test]

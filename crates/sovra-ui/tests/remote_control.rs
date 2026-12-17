@@ -441,3 +441,100 @@ fn a_phone_cannot_start_read_aloud(cx: &mut TestAppContext) {
     cx.update_window(window.into(), |_, window, _| window.remove_window())
         .unwrap();
 }
+
+#[gpui_kit::test]
+fn phone_inspection_updates_a_team_card_even_before_the_reply(cx: &mut TestAppContext) {
+    use sovra_core::teams::{TeamActivity, default_team};
+    use sovra_core::{AgUiEvent, LiveActivity, Speaker};
+
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        Root::new(cx.new(|cx| Shell::new(0, window, cx)), window, cx)
+    });
+    deliver(cx, &events, RemoteEvent::State(active()));
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let session_id = snapshot["chat_session"].as_str().unwrap().to_owned();
+    let members = default_team();
+    let helper = members.iter().find(|member| member.id == "priya").unwrap();
+    let ids = std::slice::from_ref(&helper.id);
+    let mut team = TeamActivity::new(1, &members, ids);
+    let publish = |event| {
+        events
+            .send_blocking(Event::AgUi {
+                session_id: session_id.clone(),
+                event,
+            })
+            .unwrap();
+    };
+
+    publish(AgUiEvent::RunStarted {
+        run_id: "team-test".into(),
+    });
+    publish(AgUiEvent::ActivitySnapshot {
+        message_id: "test-board".into(),
+        activity: LiveActivity::Team(team.clone()),
+    });
+    cx.executor().advance_clock(Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    let waiting = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let board = waiting["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["message_id"] == "test-board")
+        .expect("board in the transcript");
+    assert_eq!(board["activity_cards"][0]["rows"][0]["state"], "Waiting");
+
+    team.start_together(ids);
+    publish(AgUiEvent::ActivitySnapshot {
+        message_id: "test-board".into(),
+        activity: LiveActivity::Team(team),
+    });
+    publish(AgUiEvent::SubagentStarted {
+        subagent_run_id: "priya-run".into(),
+        name: helper.id.clone(),
+        description: helper.role.clone(),
+        speaker: Speaker {
+            member_id: helper.id.clone(),
+            name: helper.name.clone(),
+            icon: helper.icon.clone(),
+            role: helper.role.clone(),
+        },
+    });
+    publish(AgUiEvent::TextMessageStart {
+        message_id: "priya-reply".into(),
+        subagent_run_id: Some("priya-run".into()),
+    });
+    publish(AgUiEvent::TextMessageContent {
+        message_id: "priya-reply".into(),
+        delta: "Make a welcome sign.".into(),
+    });
+    cx.executor().advance_clock(Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+        .unwrap();
+
+    let working = request(
+        cx,
+        &events,
+        &commands,
+        waiting["view"].as_str(),
+        UiRequest::Inspect {},
+    )
+    .unwrap();
+    let rows = working["elements"].as_array().unwrap();
+    let board = rows
+        .iter()
+        .find(|row| row["message_id"] == "test-board")
+        .unwrap();
+    assert_eq!(board["activity_cards"][0]["rows"][0]["state"], "Working");
+    let reply = rows
+        .iter()
+        .find(|row| row["message_id"] == "priya-reply")
+        .unwrap();
+    assert_eq!(reply["speaker"]["name"], "Priya");
+    assert_eq!(reply["label"], "Make a welcome sign.");
+}

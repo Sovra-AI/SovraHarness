@@ -39,16 +39,20 @@ and are designed for someone with no technical experience.
    someone else is the stronger match. Turn on **Ask everyone** when you want
    the whole group to answer. **Ask Sovra only** returns to a normal chat.
    Each chat keeps its own helpers. A later round only calls helpers who are
-   already in that chat.
+   already in that chat. History names each team chat from its first message
+   and can refine the title after the team answers.
 3. When several helpers speak, Alex joins. From the second round, Alex stops if
    the next round repeats the last one, adds little, or they are unsure. Watch
    the **Waiting / Working / Done** board. A helper with nothing to add is named
-   on their card. Use **Stop generating** (the square in the chat box) to
-   interrupt a run.
+   on their card. If a helper couldn’t answer, their card says so and any
+   replies already written stay in the chat. Use **Stop generating** (the square
+   in the chat box) to interrupt a run.
 4. Choose **Save** on a reply or code block to keep it in Artifacts.
 
-Helpers use the model selected in Models. Members selected for a round work in
-parallel, then Alex decides whether another round is needed. From the second
+Helpers use the model selected in Models. Up to three helpers answer at a time,
+then Alex decides whether another round is needed. If OpenRouter briefly drops
+the connection, the team leaves time for the provider’s connection retries.
+If it still can’t answer, try again or choose a different model in Models. From the second
 round, a continue that repeats the previous round, adds little new wording, or
 is unsure hands the chat back. A turn stays within three rounds and eight
 replies. A helper can pass without showing protocol text. Team replies retain
@@ -95,9 +99,9 @@ A team turn is a multi-agent run, so it uses the AG-UI protocol's own events
 | `SUBAGENT_STARTED` / `SUBAGENT_FINISHED` | One member's invocation. `outcome` is `success`, `passed` or `failed`; `speaker` carries the name, emoji and role shown in chat. |
 | `TEXT_MESSAGE_START` / `CONTENT` / `END` | The member's reply, attributed through `subagent_run_id`. |
 
-Members chosen for the same round **answer side by side**: each sees the
-conversation as it stood when the round began, their replies stream at the same
-time, and a member's card moves to Done as soon as it finishes. The Conductor
+Members chosen for the same round answer in groups of up to three. Each sees the
+conversation as it stood when the round began, active replies stream side by
+side, and a member's card moves to Done as soon as it finishes. The Conductor
 then reads all of them. Reply slots and ids are assigned before the round
 starts, so the reply cap and the event ids do not depend on who finishes first.
 Every member loop has the same guard rails as the rest of Sovra; see

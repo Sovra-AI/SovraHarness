@@ -13,6 +13,13 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.30.0] — 2026-12-17
+
+- Team chats use their conversation topic in history. Older team chats saved under “My team” show a title from their first message.
+
+- Team chats give OpenRouter time to retry a dropped connection, limit simultaneous requests, and keep completed replies when a helper fails to answer.
+- Paired phones show team, research, and other live chat progress cards, with names and roles on team replies.
+
 ## [0.29.1] — 2026-12-17
 
 - **Disconnect a phone in one tap.** Choose Disconnect on either device to remove the pairing. Disconnecting the last phone also turns off phone control.
@@ -5032,7 +5039,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.29.1...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.30.0...HEAD
+[0.30.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.29.1...v0.30.0
 [0.29.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.29.0...v0.29.1
 [0.29.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.28.2...v0.29.0
 [0.28.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.28.1...v0.28.2

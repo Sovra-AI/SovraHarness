@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use adk_agent::LlmAgentBuilder;
 use adk_core::{Content, EventTextDeltas, Part};
@@ -33,7 +34,8 @@ pub struct TeamTurn {
     pub room: TeamRoom,
 }
 
-/// What the board says when every helper passed: a valid outcome, with a working AI.
+const MAX_PARALLEL_TEAM_MEMBERS: usize = 3;
+
 const NOBODY_SPOKE: &str = "Nobody on your team had something to add";
 
 fn signatures_of(replies: &[Reply]) -> Vec<BTreeSet<String>> {
@@ -77,6 +79,16 @@ struct TeamRunState<'a> {
 }
 
 impl AdkHarness {
+    /// Leave room for four 30-second connection attempts to `OpenRouter` and
+    /// exponential backoff before the team's progress watchdog gives up.
+    pub fn team_quiet_timeout(&self, configured: Duration) -> Duration {
+        if self.provider_kind == sovra_core::models::ProviderKind::OpenRouter {
+            configured.max(Duration::from_secs(130))
+        } else {
+            configured
+        }
+    }
+
     /// Streams a whole team turn. Returns when the run finished or the UI went away.
     ///
     /// Within a round, members answer **side by side**: each sees the conversation
@@ -299,43 +311,47 @@ impl TeamRunState<'_> {
                 invocation,
             });
         }
-        let ids: Vec<String> = slots.iter().map(|slot| slot.member.id.clone()).collect();
-        self.activity_mut().start_together(&ids);
-        if !self.snapshot().await {
-            return None;
-        }
-        for slot in &slots {
-            let member = slot.member;
-            let started = self
-                .send(AgUiEvent::SubagentStarted {
-                    subagent_run_id: slot.invocation.clone(),
-                    name: member.id.clone(),
-                    description: member.role.clone(),
-                    speaker: Speaker {
-                        member_id: member.id.clone(),
-                        name: member.name.clone(),
-                        icon: member.icon.clone(),
-                        role: member.role.clone(),
-                    },
-                })
-                .await
-                && self
-                    .send(AgUiEvent::TextMessageStart {
-                        message_id: slot.message_id.clone(),
-                        subagent_run_id: Some(slot.invocation.clone()),
-                    })
-                    .await;
-            if !started {
+        let mut answers = Vec::with_capacity(slots.len());
+        for group in slots.chunks(MAX_PARALLEL_TEAM_MEMBERS) {
+            let ids: Vec<_> = group.iter().map(|slot| slot.member.id.clone()).collect();
+            self.activity_mut().start_together(&ids);
+            if !self.snapshot().await {
                 return None;
             }
+            for slot in group {
+                let member = slot.member;
+                if !self
+                    .send(AgUiEvent::SubagentStarted {
+                        subagent_run_id: slot.invocation.clone(),
+                        name: member.id.clone(),
+                        description: member.role.clone(),
+                        speaker: Speaker {
+                            member_id: member.id.clone(),
+                            name: member.name.clone(),
+                            icon: member.icon.clone(),
+                            role: member.role.clone(),
+                        },
+                    })
+                    .await
+                    || !self
+                        .send(AgUiEvent::TextMessageStart {
+                            message_id: slot.message_id.clone(),
+                            subagent_run_id: Some(slot.invocation.clone()),
+                        })
+                        .await
+                {
+                    return None;
+                }
+            }
+            answers.extend(
+                futures::future::join_all(
+                    group
+                        .iter()
+                        .map(|slot| self.answer(slot, &self.history, round, moderated)),
+                )
+                .await,
+            );
         }
-        let shared = &*self;
-        let answers = futures::future::join_all(
-            slots
-                .iter()
-                .map(|slot| shared.answer(slot, &shared.history, round, moderated)),
-        )
-        .await;
         let mut replies = Vec::with_capacity(members.len());
         for (slot, answer) in slots.iter().zip(answers) {
             let reply = answer?;
@@ -446,6 +462,13 @@ impl TeamRunState<'_> {
             let mut deltas = EventTextDeltas::default();
             while let Some(item) = stream.next().await {
                 let event = item.map_err(|error| harness.safe_error(&error))?;
+                if event.llm_response.error_code.is_some()
+                    || event.llm_response.error_message.is_some()
+                {
+                    return Err(
+                        "The AI provider returned an error while this helper was answering.".into(),
+                    );
+                }
                 for label in new_step_labels(&event, &mut seen_calls) {
                     let card = self.update(|activity| activity.set_doing(&member.id, label));
                     if !self.send_card(card).await {
@@ -879,8 +902,8 @@ mod tests {
         let side_by_side = started_names(&events[..first_finish]);
         assert_eq!(
             side_by_side,
-            ["priya", "priya", "sam", "jamie", "morgan", "robin", "kai"],
-            "the jobs answer together, with Priya on two of them"
+            ["priya", "priya", "sam"],
+            "the first three jobs answer together, with Priya on two of them"
         );
         let priya_runs: Vec<&str> = events
             .iter()
