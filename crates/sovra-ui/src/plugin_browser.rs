@@ -1012,51 +1012,65 @@ const SAFETY_NOTE: &str = "Safe by design: plugin code runs in a sealed box. It 
 const SAFETY_NOTE_SHORT: &str = "Plugin code runs in a sealed box.";
 
 fn safety_note(width: design::WidthClass, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    let shown = match width {
-        design::WidthClass::Compact | design::WidthClass::Medium => SAFETY_NOTE_SHORT,
+    // A narrow pane at large text cut the full button label short, so it says less there,
+    // and stacks the button under the sentence: side by side, the short label left the
+    // sentence only a sliver of the row.
+    let (shown, guide, stacked) = match width {
+        design::WidthClass::Compact | design::WidthClass::Medium => {
+            (SAFETY_NOTE_SHORT, "How it works", true)
+        }
         design::WidthClass::Expanded
         | design::WidthClass::Large
-        | design::WidthClass::ExtraLarge => SAFETY_NOTE,
+        | design::WidthClass::ExtraLarge => (SAFETY_NOTE, "How the sealed box works", false),
     };
     let t = design::tokens(cx);
-    h_flex()
+    let row = div()
         .id("plugins-safety")
         .test_support()
         .aria_label(SAFETY_NOTE)
         .w_full()
         .min_w_0()
-        .flex_wrap()
+        .flex()
+        .gap(t.space.small);
+    let row = if stacked {
+        row.flex_col().items_start()
+    } else {
+        row.flex_row().flex_wrap().items_center()
+    };
+    let sentence = h_flex()
+        .min_w_0()
         .items_center()
         .gap(t.space.small)
         .child(
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .items_center()
-                .gap(t.space.small)
-                .child(
-                    Icon::new(IconName::ShieldCheck)
-                        .small()
-                        .flex_shrink_0()
-                        .text_color(t.text_secondary),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .whitespace_normal()
-                        .sovra_text(TextRole::Caption, cx)
-                        .text_color(t.text_secondary)
-                        .child(shown),
-                ),
+            Icon::new(IconName::ShieldCheck)
+                .small()
+                .flex_shrink_0()
+                .text_color(t.text_secondary),
         )
         .child(
-            design::button("plugin-safety-guide", "How the sealed box works", cx)
-                .small()
-                .ghost()
-                .icon(IconName::ExternalLink)
-                .on_click(|_, _, cx| cx.open_url(PLUGIN_SAFETY_GUIDE)),
-        )
+            div()
+                .id("plugins-safety-text")
+                .test_support()
+                .flex_1()
+                .min_w_0()
+                .whitespace_normal()
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(t.text_secondary)
+                .child(shown),
+        );
+    let sentence = if stacked {
+        sentence.w_full()
+    } else {
+        sentence.flex_1()
+    };
+    row.child(sentence).child(
+        design::button("plugin-safety-guide", guide, cx)
+            .tooltip("How the sealed box works")
+            .small()
+            .ghost()
+            .icon(IconName::ExternalLink)
+            .on_click(|_, _, cx| cx.open_url(PLUGIN_SAFETY_GUIDE)),
+    )
 }
 
 /// The two tabs: what the Sovra team makes, and what the person added themselves.

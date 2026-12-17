@@ -243,7 +243,8 @@ or use the network. The measures and the refusal are specified in
 [Data mining](data-mining.md).
 
 The top of the **Plugins** page sums this up in one line, with **How the sealed
-box works** linking back to this section.
+box works** linking back to this section. In a narrow window or at large text
+sizes the line is shorter and the button, **How it works**, sits under it.
 
 **Turn on** for a plugin with code first shows what it adds and what it can
 reach, in its card. Nothing runs until you choose **Allow and turn on**. The
