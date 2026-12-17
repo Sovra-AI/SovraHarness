@@ -150,6 +150,11 @@ Static previews use visible project files recorded by Code’s successful writes
 The phone can display these offline from the development server. Each update
 requires the result ID, session and current version to fetch its contents.
 
+**Disconnect** revokes the selected phone. A phone can remove only its own
+authenticated identity. Disconnecting the last phone stops listening and
+invalidates any pairing code. If the computer is offline, check its paired
+phones when it returns and disconnect any remaining entry there.
+
 A paired phone can stage a user-selected JPEG in the currently observed chat. The desktop checks the session, revision, chat identity and size, decodes the image using the normal attachment reader, and chooses its own storage ID. Sending the draft uses the saved picture model, or the active chat model when it supports image input and no picture model was assigned. Phone dictation uses the phone’s speech service and supplies editable text.
 
 A paired phone can fetch a sent attachment by its chat and attachment IDs. Each chunk requires a live authenticated session and a matching attachment on a message in an active chat. The phone cannot supply a filesystem path. iPhone previews a temporary private copy. Android grants read access to the selected viewer for that file.

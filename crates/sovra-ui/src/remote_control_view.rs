@@ -51,7 +51,10 @@ impl ModelsView {
                     .phones
                     .retain(|phone| phone.device != *device);
             }
-            RemoteCommand::Start | RemoteCommand::PairAnother | RemoteCommand::UiReply { .. } => {}
+            RemoteCommand::Start
+            | RemoteCommand::CancelPairing
+            | RemoteCommand::PairAnother
+            | RemoteCommand::UiReply { .. } => {}
         }
         let _ = cx
             .global::<RuntimeClient>()
@@ -86,15 +89,90 @@ impl ModelsView {
     pub(crate) fn render_remote_section(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
         let enabled = self.remote_control.generation.is_some();
+        let paired = !self.remote_control.phones.is_empty();
+        let mut actions = h_flex().flex_wrap().gap(t.space.small);
+        if !enabled || !paired || self.remote_control.invitation.is_some() {
+            actions = actions.child(
+                design::button(
+                    "remote-control-toggle",
+                    if enabled {
+                        "Cancel pairing"
+                    } else {
+                        "Start phone control"
+                    },
+                    cx,
+                )
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.send_remote(
+                        if enabled && paired {
+                            RemoteCommand::CancelPairing
+                        } else if enabled {
+                            RemoteCommand::Stop
+                        } else {
+                            RemoteCommand::Start
+                        },
+                        cx,
+                    )
+                })),
+            );
+        }
+        if enabled && self.remote_control.invitation.is_none() {
+            actions = actions.child(
+                design::button(
+                    "remote-control-pair",
+                    if paired {
+                        "Pair another phone"
+                    } else {
+                        "Create pairing code"
+                    },
+                    cx,
+                )
+                .on_click(
+                    cx.listener(|view, _, _, cx| view.send_remote(RemoteCommand::PairAnother, cx)),
+                ),
+            );
+        }
         let mut card = settings_section("remote-control-section", "Use Sovra from your phone",
-            "Pair your phone once. While this computer is awake and Sovra is open, your paired phone can continue chats and use this window, at home or away. It stays reachable after a restart until you press Stop.", cx)
-            .child(caption("The phone app is not available yet. This connection is ready for app developers to integrate.", cx))
-            .child(caption(if enabled { "On · open Sovra on your paired phone" } else { "Off · phones cannot control Sovra" }, cx))
-            .child(h_flex().flex_wrap().gap(t.space.small)
-                .child(design::button("remote-control-toggle", if enabled { "Stop phone control" } else { "Start phone control" }, cx)
-                    .on_click(cx.listener(move |view, _, _, cx| view.send_remote(if enabled { RemoteCommand::Stop } else { RemoteCommand::Start }, cx))))
-                .children(enabled.then(|| design::button("remote-control-pair", "Pair another phone", cx)
-                    .on_click(cx.listener(|view, _, _, cx| view.send_remote(RemoteCommand::PairAnother, cx))))));
+            "Continue chats while this computer is awake and Sovra is open. Disconnect removes the pairing. To reconnect, scan a new code.", cx)
+            .child(caption(if enabled { "Phone control is on" } else { "Phone control is off" }, cx))
+            .child(actions);
+        for phone in &self.remote_control.phones {
+            let id = phone.device;
+            let connected = self.remote_control.connected_phone == Some(id);
+            card = card.child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .sovra_text(TextRole::Body, cx)
+                            .child(format!(
+                                "{} · {}",
+                                phone.name,
+                                if connected { "Connected" } else { "Paired" }
+                            )),
+                    )
+                    .child(
+                        design::button(
+                            gpui_kit::SharedString::from(format!(
+                                "remote-control-disconnect-{}",
+                                id.to_hex()
+                            )),
+                            "Disconnect",
+                            cx,
+                        )
+                        .accessibility_label(format!("Disconnect {}", phone.name))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.send_remote(RemoteCommand::Forget { device: id }, cx);
+                        })),
+                    ),
+            );
+        }
         if self.remote_control.invitation.is_some() {
             card = card.child(caption(
                 "Control from other phones pauses while this pairing code is available.",
@@ -123,47 +201,7 @@ impl ModelsView {
                 ),
             );
         } else if enabled && self.remote_control.phones.is_empty() {
-            card = card.child(caption(
-                "Choose Pair another phone to create a new code.",
-                cx,
-            ));
-        }
-        for phone in &self.remote_control.phones {
-            let id = phone.device;
-            let connected = self.remote_control.connected_phone == Some(id);
-            card = card.child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .flex_wrap()
-                    .gap(t.space.small)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .sovra_text(TextRole::Body, cx)
-                            .child(format!(
-                                "{} · {}",
-                                phone.name,
-                                if connected { "Connected" } else { "Paired" }
-                            )),
-                    )
-                    .child(
-                        design::button(
-                            gpui_kit::SharedString::from(format!(
-                                "remote-control-forget-{}",
-                                id.to_hex()
-                            )),
-                            "Forget",
-                            cx,
-                        )
-                        .accessibility_label(format!("Forget {}", phone.name))
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.send_remote(RemoteCommand::Forget { device: id }, cx);
-                        })),
-                    ),
-            );
+            card = card.child(caption("Create a new code to pair your phone.", cx));
         }
         card.children(
             self.remote_control

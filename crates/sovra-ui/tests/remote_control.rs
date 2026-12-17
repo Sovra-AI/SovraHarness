@@ -67,7 +67,9 @@ fn active() -> RemoteState {
 }
 
 #[gpui_kit::test]
-fn phone_composes_a_chat_and_local_stop_rejects_queued_state_and_input(cx: &mut TestAppContext) {
+fn phone_composes_a_chat_and_local_disconnect_rejects_queued_state_and_input(
+    cx: &mut TestAppContext,
+) {
     let (client, commands, events) = Client::loopback();
     cx.update(|cx| sovra_ui::init(client, cx));
     let mut shell = None;
@@ -194,14 +196,17 @@ fn phone_composes_a_chat_and_local_stop_rejects_queued_state_and_input(cx: &mut 
         window.render_frame(cx);
         window.click("remote-control-badge", cx);
         window.render_frame(cx);
-        window.click("remote-control-toggle", cx);
+        window.click(
+            gpui_kit::SharedString::from(format!("remote-control-disconnect-{}", ID.to_hex())),
+            cx,
+        );
     })
     .unwrap();
     assert!(
         std::iter::from_fn(|| commands.try_recv().ok())
-            .any(|command| command == Command::RemoteControl(RemoteCommand::Stop))
+            .any(|command| command == Command::RemoteControl(RemoteCommand::Forget { device: ID }))
     );
-    // An earlier network status was already queued when Stop was clicked locally.
+    // An earlier network status was already queued when Disconnect was clicked locally.
     deliver(cx, &events, RemoteEvent::State(active()));
     assert_eq!(
         request(cx, &events, &commands, None, UiRequest::Inspect {})

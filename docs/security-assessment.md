@@ -171,8 +171,9 @@ redacted or that every UI target is safe; see the UI observation limits below.
 
 Pairing is a continuing trust grant. The runtime can restore listening for a
 remembered phone after launch. During a new pairing invitation, UI controls pause,
-but authorized record reads continue. A user must therefore distinguish stopping
-control, forgetting a phone, and simply closing a pairing card. A compromised
+but authorized record reads continue. Disconnect revokes only the selected device.
+A remote disconnect takes its identity from the authenticated connection and
+cannot name another phone. Removing the last phone also stops listening. A compromised
 paired phone is a materially different threat from an unauthenticated network
 peer. The transport uses iroh endpoints restricted to the remote-control ALPN,
 obtains peer identity from the established connection, and bounds request and
@@ -388,7 +389,7 @@ remote exploits. Plain HTTP, Windows file access, sign-in names, plugin time,
 and release upload are stated as they behave now. A second Windows account was
 not used, and same-user malware is still outside what a file access list stops.
 Keep development access off when
-unneeded, forget lost phones, review trusted recipients and scheduled sends,
+unneeded, disconnect lost phones, review trusted recipients and scheduled sends,
 use limited service credentials, and protect the host and its backups. Those
 steps reduce exposure without implying they repair the implementation gaps.
 

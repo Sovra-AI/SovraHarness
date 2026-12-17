@@ -65,9 +65,9 @@
 
 ## It's yours
 
-Sovra runs on your computer without an account. Add keys under **Models → API keys**. They stay in your keychain.
+Add keys under **Models → API keys**. They stay in your keychain.
 
-Paired phones support dictation, model switching, and **+** for camera, photos and chat options.
+On phones, dictate, switch models or tap **+** for camera, photos and chat options. **Disconnect** from either device.
 
 [Run coding agents in parallel](docs/coding-agents.md) · [Set up SQLite or MySQL](docs/local-storage.md)
 

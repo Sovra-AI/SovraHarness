@@ -15,11 +15,19 @@ the desktop protocol they implement.
 Open **Skills → Use Sovra from your phone** or use `/remote-control`. The action
 works without a model and opens the pairing card. The computer must be running
 Sovra. Pairing is explicit; remembered clients can reconnect while access
-is enabled. **Stop phone control** closes access; **Forget** revokes a phone.
+is enabled.
+
+Choose **Disconnect** beside a phone on the computer or in **Settings** on
+the phone. One tap removes that pairing. Disconnecting the last phone also
+closes the pairing code and turns phone control off. Other phones stay paired.
+**Cancel pairing** withdraws an unused code. To reconnect, pair again with a
+fresh code. If the phone cannot confirm removal, it clears its local pairing
+and asks you to check the list on the computer. If saving fails on the computer,
+access stops and the card asks you to retry **Disconnect** before restarting.
 
 Once a phone is paired, the computer stays reachable: access comes back on by
 itself at every launch, with a fresh activation generation and no pairing code,
-until **Stop phone control** is pressed. Stop holds across restarts too. A start
+until the last phone disconnects. Access then stays off across restarts. A start
 that fails (no network yet, a locked keychain) is retried after 5 s, then at
 growing intervals up to a minute, and so is a listener that dies mid-run; the
 status card says so. A computer with no phone paired starts with access off: there
@@ -35,7 +43,7 @@ relay and direct addresses the phone already saved. A phone that is open says
 Hello on that address and continues. It does not need to be forgotten, and it
 does not need **Pair another phone**. Hello also reports the address the computer
 has now, so the next dial can follow a computer that has actually moved.
-**Stop phone control** stays stopped across that gap. A pairing code that was
+A disconnected phone stays disconnected across that gap. A pairing code that was
 open is dropped with the old listener. Setting the clock backwards, or an
 ordinary one-second check, does not restart access.
 
@@ -104,7 +112,7 @@ Treat names as untrusted display text, never as identifiers.
 
 The QR is a bearer invitation: anyone who captures it before use can attempt
 pairing. Show it only on explicit first setup or **Pair another phone**, and show
-the connected phone with an immediate **Forget** control. Do not add a guessable
+the connected phone with an immediate **Disconnect** control. Do not add a guessable
 six-digit fallback without a separately reviewed PAKE or throttled rendezvous
 service. Pairing over the Internet works by sharing this invitation privately;
 do not promise remote first-time pairing without an existing trusted channel.
@@ -148,6 +156,7 @@ input or pairing.
 | Operation | Inputs | Result |
 | --- | --- | --- |
 | Pair | Invitation secret, phone display name; identity comes from TLS | Paired acknowledgment after durable save |
+| Disconnect | Version and `{"op":"disconnect"}` only. The authenticated peer can remove only itself, even without a control session. | After durable removal the desktop closes this phone’s connections with QUIC application code `0x5356`. An already absent phone gets `not_paired`. Both signals clear the saved pairing. A timeout or ordinary close cannot confirm removal. |
 | Hello | Version; identity comes from TLS | Current activation generation, fresh connection session, protocol limits and `address`: where the computer is now (its key, relay and direct addresses in pairing-code order). Save it after every Hello and dial it next time: that is how a phone follows the computer to a new network with no lookup service. The key is pinned, so only the computer itself can move. |
 | Inspect | Generation, session and sequence; optionally the `view` already held | Bounded native control snapshot, observed target IDs, revision and view, or `unchanged` when the held view is still current |
 | Screenshot | Generation, session and sequence | Bounded image of the current Sovra window |
@@ -457,7 +466,7 @@ Read operations reconnect once automatically after a connection loss. There is
 no background polling. Mutations never reconnect or replay automatically. If a
 reply is lost, inspect again and decide what happened before sending more input.
 Pair retries first try Hello, so a lost successful pairing acknowledgment does
-not require a new QR. EOF closes the client endpoint. Forget the test phone on
+not require a new QR. EOF closes the client endpoint. Disconnect the test phone on
 the desktop before removing its credential directory.
 
 Run the production-adapter integration test with:
