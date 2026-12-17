@@ -17,6 +17,7 @@ mod load;
 
 const MANIFEST: &str = include_str!("../assets/chrome/extension/manifest.json");
 const HOST_NAME: &str = "ai.sovra.chrome";
+#[cfg(target_os = "macos")]
 const CHROME_DMG_URL: &str =
     "https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg";
 
