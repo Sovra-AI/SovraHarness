@@ -13,6 +13,12 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.27.0] — 2026-12-17
+
+- **Maintainers can record and push a source version with one command.**
+  `cargo xtask ship` runs the local checks, updates the version and pushes it to
+  `main`. The paused Mac packaging workflow is configured for a self-hosted runner.
+
 ## [0.26.0] — 2026-12-17
 
 - **Run many coding agents at once from one page.** Code now opens on **Agents**: every Claude, Codex, Grok, OpenCode and Sovra agent in one list, grouped by what needs you, what finished and what is still working. Allow a step or answer a question right in the list. `/coding-agents` opens it, and the count beside Code says how many are waiting.
@@ -5000,7 +5006,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.24.2...v0.25.0
 [0.24.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.24.1...v0.24.2
