@@ -278,6 +278,7 @@ fn pi_plugins_fit_and_route_through_mcp_at_every_supported_layout(cx: &mut TestA
                     title: String::new(),
                     description: name.into(),
                     input_schema: serde_json::json!({"type":"object"}),
+                    access: sovra_core::mcp::ToolAccess::Unknown,
                 })
                 .to_vec(),
                 ..McpService::default()

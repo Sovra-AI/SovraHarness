@@ -37,6 +37,8 @@ pub enum Command {
     Plugins(crate::plugins::PluginCommand),
     Teams(crate::teams::TeamCommand),
     Artifacts(crate::artifacts::ArtifactCommand),
+    /// Screens an AI made for this person: open, allow, answer, keep.
+    Screens(crate::screens::ScreenCommand),
     Connections(crate::connections::ConnectionCommand),
     /// The Google account on the Connections page.
     Google(crate::google::GoogleCommand),
@@ -143,6 +145,7 @@ pub enum Event {
     Plugins(crate::plugins::PluginEvent),
     Teams(crate::teams::TeamEvent),
     Artifacts(crate::artifacts::ArtifactEvent),
+    Screens(crate::screens::ScreenEvent),
     Connections(crate::connections::ConnectionEvent),
     Google(crate::google::GoogleEvent),
     GitHub(crate::github::GitHubEvent),
@@ -255,6 +258,7 @@ impl Event {
             | Self::Voice(_)
             | Self::Teams(_)
             | Self::Artifacts(_)
+            | Self::Screens(_)
             | Self::Connections(_)
             | Self::Google(_)
             | Self::GitHub(_)

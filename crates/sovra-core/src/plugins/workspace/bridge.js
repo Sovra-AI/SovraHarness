@@ -72,7 +72,11 @@
     document.documentElement.dataset.reduceMotion = String(theme.reduce_motion);
     window.dispatchEvent(new CustomEvent("sovra-theme", { detail: theme }));
   }, writable: false, configurable: false });
-  Object.defineProperty(window, "sovra", { value: Object.freeze({
+  // A screen made in Sovra loads its own calls first (screens/bridge.js). Both run
+  // before any page script, so a page can never supply these itself.
+  const screenCalls = window.__sovraScreenCalls;
+  delete window.__sovraScreenCalls;
+  Object.defineProperty(window, "sovra", { value: Object.freeze(screenCalls ? screenCalls(request) : {
     version: 1,
     prepareStats: counters => request({ type: "prepare_stats", stats: { counters } }),
     readState: () => request({ type: "read_state" }),

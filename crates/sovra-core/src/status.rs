@@ -41,6 +41,7 @@ impl RuntimeStatus {
             | Event::FileIndex(_)
             | Event::Teams(_)
             | Event::Artifacts(_)
+            | Event::Screens(_)
             | Event::Google(_)
             | Event::GitHub(_)
             | Event::Microsoft(_)

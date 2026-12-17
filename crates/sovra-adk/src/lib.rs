@@ -37,6 +37,7 @@ mod remote_tools;
 mod reply_inputs;
 mod required_delegation;
 mod schedules;
+mod screens;
 mod skills;
 mod sources_footer;
 mod storage;

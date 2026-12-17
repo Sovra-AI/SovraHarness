@@ -44,6 +44,7 @@ fn tool(name: &str, description: &str) -> McpToolInfo {
         name: name.into(),
         description: description.into(),
         input_schema: serde_json::Value::Null,
+        access: sovra_core::mcp::ToolAccess::Unknown,
     }
 }
 

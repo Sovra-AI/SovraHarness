@@ -29,6 +29,8 @@ pub enum ArtifactKind {
     Data,
     Note,
     Project,
+    /// An interface an AI wrote for this person ([`crate::screens`]).
+    Screen,
 }
 
 /// Facts about one kind. `icon` is a semantic key the UI maps to its icon set.
@@ -53,7 +55,7 @@ pub struct KindInfo {
 }
 
 /// One row per kind, in the order the library's filters show them.
-pub const KINDS: [KindInfo; 10] = [
+pub const KINDS: [KindInfo; 11] = [
     KindInfo {
         kind: ArtifactKind::Document,
         label: "Document",
@@ -164,6 +166,17 @@ pub const KINDS: [KindInfo; 10] = [
         opens_in_browser: true,
         trainable: false,
     },
+    KindInfo {
+        kind: ArtifactKind::Screen,
+        label: "Screen",
+        plural: "Screens",
+        explanation: "A screen made for you, such as a board of your open work. It opens here in Sovra.",
+        icon: "screen",
+        extension: "json",
+        mime: "application/json",
+        opens_in_browser: false,
+        trainable: false,
+    },
 ];
 
 impl ArtifactKind {
@@ -179,6 +192,7 @@ impl ArtifactKind {
             Self::Data => 7,
             Self::Note => 8,
             Self::Project => 9,
+            Self::Screen => 10,
         };
         &KINDS[index]
     }
@@ -196,7 +210,13 @@ impl ArtifactKind {
     pub fn previews_as_source(self) -> bool {
         matches!(
             self,
-            Self::Code | Self::Diagram | Self::Webpage | Self::Picture | Self::Data | Self::Project
+            Self::Code
+                | Self::Diagram
+                | Self::Webpage
+                | Self::Picture
+                | Self::Data
+                | Self::Project
+                | Self::Screen
         )
     }
 
@@ -1143,7 +1163,8 @@ pub fn browser_page(artifact: &Artifact) -> String {
         | ArtifactKind::Code
         | ArtifactKind::Data
         | ArtifactKind::Note
-        | ArtifactKind::Project => format!(
+        | ArtifactKind::Project
+        | ArtifactKind::Screen => format!(
             "<!doctype html><meta charset=\"utf-8\"><title>{title}</title>\
              <body style=\"font-family:system-ui;margin:2rem;max-width:48rem\"><h1>{title}</h1>\
              <pre style=\"white-space:pre-wrap\">{}</pre></body>",
@@ -1152,7 +1173,7 @@ pub fn browser_page(artifact: &Artifact) -> String {
     }
 }
 
-fn html_escape(text: &str) -> String {
+pub(crate) fn html_escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

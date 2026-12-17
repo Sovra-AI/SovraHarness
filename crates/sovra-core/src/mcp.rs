@@ -655,6 +655,42 @@ pub struct McpToolInfo {
     pub description: String,
     #[serde(default)]
     pub input_schema: Value,
+    /// Whether the service says this tool only looks.
+    #[serde(default, skip_serializing_if = "ToolAccess::is_unknown")]
+    pub access: ToolAccess,
+}
+
+/// What a service says a tool may do (MCP `readOnlyHint`). It is the service's own
+/// word, so it may spare a person a repeated question but never grants access.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolAccess {
+    Reads,
+    Changes,
+    /// The service did not say.
+    #[default]
+    Unknown,
+}
+
+impl ToolAccess {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde's skip_serializing_if passes a reference"
+    )]
+    fn is_unknown(&self) -> bool {
+        *self == Self::Unknown
+    }
+
+    fn of_tool(tool: &Value) -> Self {
+        match tool
+            .pointer("/annotations/readOnlyHint")
+            .and_then(Value::as_bool)
+        {
+            Some(true) => Self::Reads,
+            Some(false) => Self::Changes,
+            None => Self::Unknown,
+        }
+    }
 }
 
 /// A connected service as the screen shows it. Secrets never live here: header
@@ -1462,6 +1498,7 @@ pub fn parse_tool_list_bounded(result: &Value) -> ToolList {
             title,
             description: clip_chars(description, MAX_TOOL_DESCRIPTION_CHARS),
             input_schema,
+            access: ToolAccess::of_tool(tool),
         });
     }
     list
@@ -2210,6 +2247,7 @@ mod tests {
                     name: "echo".into(),
                     description: "Repeat a short note.".into(),
                     input_schema: json!({"type": "object", "properties": {}}),
+                    access: ToolAccess::Unknown,
                 }])
             }
         );
@@ -2288,6 +2326,7 @@ mod tests {
                 name: "echo".into(),
                 description: "Repeats a short note.".into(),
                 input_schema: json!({}),
+                access: ToolAccess::Unknown,
             }],
             ..McpService::default()
         };

@@ -1453,6 +1453,7 @@ impl WorkspaceState {
             )
             | Event::Skills(_)
             | Event::Plugins(_)
+            | Event::Screens(_)
             | Event::Voice(_)
             | Event::KnowledgeMapped { .. }
             | Event::Explored { .. }

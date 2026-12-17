@@ -162,6 +162,7 @@ impl PluginPackage {
                     title: tool.title.clone(),
                     description: tool.description.clone(),
                     input_schema: tool.input_schema.clone(),
+                    access: crate::mcp::ToolAccess::Unknown,
                 },
             })
             .collect()

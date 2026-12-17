@@ -174,6 +174,7 @@ fn connect_screen_sends_commands_and_shows_sign_in_then_connected(cx: &mut TestA
                 name: "echo".into(),
                 description: "Repeat a short note.".into(),
                 input_schema: serde_json::Value::Null,
+                access: sovra_core::mcp::ToolAccess::Unknown,
             }],
         ))),
     );
