@@ -13,6 +13,14 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.24.2] — 2026-12-17
+
+- **Plugin pages fill their own space and stay inside it.** On large or high-resolution monitors a plugin's page could be drawn too small, in the wrong place and on top of the menu. It now fits the space below its toolbar on every display scale, follows the app's text size, and opens without a white flash. Nothing in Sovra hides behind it any more, including the notification list.
+- **Leaving a plugin page only asks when something is unsaved.** **Back to Plugins** and **Reopen** work at once when the page has saved everything. **Save a copy** now sits in the same toolbar.
+- **Plugin pages open reliably on Linux.** Opening one could fail with a message about the computer's webview even when everything needed was installed.
+- **Drop-down lists and tick boxes in plugin pages match Sovra's colours and text size** instead of the desktop's.
+- **The menu drawer closes when you press beside it** in a small window.
+
 ## [0.24.1] — 2026-12-17
 
 - **Sign in with Google from the welcome screen.** Choose **Continue with Google** as an alternative to the local account form. Reopen the Google page or copy its link if needed. Sovra brings your workspace forward when sign-in succeeds. Connections shows your Google account and lets you choose which services to allow.
@@ -4974,7 +4982,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.24.1...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.24.2...HEAD
+[0.24.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.24.1...v0.24.2
 [0.24.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.23.1...v0.24.0
 [0.23.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.23.0...v0.23.1
