@@ -94,6 +94,8 @@ pub enum AgUiWidget {
     /// The chat helper's offer to start this work in Code. Nothing happens until the
     /// person presses **Open in Code**, which asks where to save it first.
     CodeOffer(crate::code::entry::CodeOffer),
+    /// A short form of choices, answered before a screen is made.
+    ScreenQuestions(crate::screens::ScreenQuestions),
 }
 
 /// Live activity payload for AG-UI `ACTIVITY_SNAPSHOT` (team card or research board).

@@ -1,6 +1,6 @@
 use super::*;
 use sovra_core::mcp::{McpToolInfo, RemoteOutput};
-use sovra_core::screens::SourceDraft;
+use sovra_core::screens::{ScreenLook, SourceDraft};
 
 /// A court service with one tool that looks and one that changes.
 #[derive(Debug, Default)]
@@ -66,6 +66,7 @@ impl Desk {
             }),
             Arc::clone(&court) as Arc<dyn RemoteToolCaller>,
             sender,
+            None,
         );
         runtime.tried().note(&looked());
         Self {
@@ -146,8 +147,12 @@ fn draft() -> ScreenDraft {
         summary: String::new(),
         html: "<div id=\"cases\"></div>".into(),
         css: String::new(),
-        script: "await sovra.data('cases')".into(),
+        // Names enough of the kit to pass the design review the first time.
+        script: "await sovra.data('cases') // ui.hero( ui.list( ui.timeline( tone: icon:".into(),
         data: vec![source("cases", "list_cases"), source("close", "close_case")],
+        look: ScreenLook::default(),
+        packages: Vec::new(),
+        ideas: Vec::new(),
     }
 }
 
@@ -282,6 +287,9 @@ async fn a_change_is_checked_kept_as_a_version_and_can_be_undone() {
         css: None,
         script: None,
         data: None,
+        look: None,
+        packages: None,
+        ideas: Vec::new(),
     };
     let changing = tokio::spawn(async move { runtime.change("chat", change).await });
     assert!(matches!(desk.next().await, ScreenEvent::Ready { .. }));
@@ -367,4 +375,66 @@ async fn a_screen_is_not_built_on_answers_nobody_has_looked_at() {
         .build("another chat", draft())
         .await
         .expect("built once it has looked");
+}
+
+#[tokio::test]
+async fn a_screen_waits_for_research_and_for_the_persons_answers() {
+    let runtime = Desk::new().runtime;
+    let first = runtime.ready("chat", "turn-1", false);
+    assert!(first.is_err_and(|why| why.contains("research_screen")));
+    runtime.step("chat", ScreenStep::Researched);
+    let second = runtime.ready("chat", "turn-1", false);
+    assert!(second.is_err_and(|why| why.contains("ask_about_screen")));
+    // "Just build it" skips the questions, never the research.
+    assert_eq!(runtime.ready("chat", "turn-1", true), Ok(()));
+    assert!(runtime.ready("elsewhere", "turn-1", true).is_err());
+    assert_eq!(runtime.may_ask("chat"), Ok(()));
+    let turn = "turn-1".to_owned();
+    runtime.step("chat", ScreenStep::Asked { turn });
+    assert!(runtime.may_ask("chat").is_err(), "one form for each screen");
+    assert!(
+        runtime.ready("chat", "turn-1", true).is_err(),
+        "it asked, so it waits"
+    );
+    assert_eq!(runtime.ready("chat", "turn-2", false), Ok(()));
+    runtime.build("chat", draft()).await.expect("built");
+    assert!(runtime.ready("chat", "turn-3", false).is_err());
+}
+
+#[tokio::test]
+async fn a_bland_first_draft_is_improved_before_anyone_sees_it() {
+    let runtime = Desk::new().runtime;
+    let bland = || ScreenDraft {
+        script: "await sovra.data('cases')".into(),
+        ..draft()
+    };
+    let back = runtime.build("chat", bland()).await;
+    assert!(back.is_err_and(|why| why.contains("ui.hero")));
+    assert!(runtime.build("chat", bland()).await.is_err());
+    runtime.build("chat", bland()).await.expect("twice at most");
+}
+
+#[tokio::test]
+async fn making_a_new_screen_never_rewrites_an_older_one() {
+    let runtime = Desk::new().runtime;
+    runtime.tried().note(&RemoteCall {
+        session_id: "later".into(),
+        ..looked()
+    });
+    let old = runtime.build("chat", draft()).await.expect("built");
+    let turn = "turn-1".to_owned();
+    runtime.step("later", ScreenStep::Asked { turn });
+    let change = |screen: &str| ScreenChange {
+        screen: screen.into(),
+        title: Some("Changed".into()),
+        ..serde_json::from_value(json!({})).expect("empty change")
+    };
+    let refused = runtime.change("later", change("My cases")).await;
+    assert!(refused.is_err_and(|why| why.contains("build_screen")));
+    // Once nothing new is being made, asking for that screen by name works.
+    runtime.build("later", draft()).await.expect("built");
+    runtime
+        .change("later", change(&old.id))
+        .await
+        .expect("changed");
 }

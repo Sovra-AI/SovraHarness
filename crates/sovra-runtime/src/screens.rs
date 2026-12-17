@@ -3,6 +3,8 @@
 //! the screen Sovra opened, checked by the rules in `sovra_core::screens`, and anything
 //! that may change something waits for the person.
 
+mod packages;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -17,8 +19,9 @@ use sovra_core::plugins::{PluginStore, WorkspaceOutcome, WorkspaceReply};
 use sovra_core::screens::{
     MAX_SCREEN_ANSWER_BYTES, MAX_SCREEN_REQUESTS_PER_MINUTE, Permission, ScreenAction, ScreenBuilt,
     ScreenChange, ScreenCheck, ScreenCommand, ScreenDraft, ScreenEvent, ScreenMaker,
-    ScreenQuestion, ScreenRequest, ScreenSource, ScreenSpec, SeenAnswer, UNKEPT_SCREEN_DAYS,
-    UNKEPT_SCREEN_MESSAGE, bind_sources, describe_request, permission, screen_data_id,
+    ScreenQuestion, ScreenRequest, ScreenSource, ScreenSpec, ScreenStep, SeenAnswer,
+    UNKEPT_SCREEN_DAYS, UNKEPT_SCREEN_MESSAGE, bind_sources, describe_request, design_notes,
+    permission, screen_data_id,
 };
 use tokio::sync::oneshot;
 
@@ -77,6 +80,7 @@ struct Inner {
     caller: Arc<dyn RemoteToolCaller>,
     events: Sender<Event>,
     tried: TriedTools,
+    packages: packages::Packages,
     next: AtomicU64,
     state: Mutex<State>,
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
@@ -89,8 +93,19 @@ struct State {
     checks: BTreeMap<String, oneshot::Sender<ScreenCheck>>,
     /// The screen each chat last built, changed or opened.
     latest: BTreeMap<String, String>,
+    /// How far each chat has come towards a new screen.
+    steps: BTreeMap<String, Steps>,
     /// What the person allowed, when there is no storage to keep it in.
     allowed: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Default)]
+struct Steps {
+    researched: bool,
+    /// The turn the person was last asked in.
+    asked: Option<String>,
+    /// How many drafts went back from the design review.
+    reviewed: u8,
 }
 
 struct Session {
@@ -118,6 +133,7 @@ impl ScreenRuntime {
         offers: Offers,
         caller: Arc<dyn RemoteToolCaller>,
         events: Sender<Event>,
+        packages: Option<std::path::PathBuf>,
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -127,6 +143,9 @@ impl ScreenRuntime {
                 caller,
                 events,
                 tried: TriedTools::default(),
+                packages: packages::Packages {
+                    directory: packages,
+                },
                 next: AtomicU64::new(FIRST_SESSION),
                 state: Mutex::default(),
                 tasks: Mutex::default(),
@@ -326,7 +345,8 @@ impl ScreenRuntime {
                     sources: waiting,
                 });
             }
-            let page = Arc::new(spec.page(&screen.title)?);
+            let files = self.inner.packages.load(&spec.packages).await?;
+            let page = Arc::new(spec.page(&screen.title, &files)?);
             let mut state = self.state();
             if state.sessions.len() >= MAX_OPEN {
                 return Err("Four screens are already open. Close one first.".to_owned());
@@ -708,6 +728,36 @@ impl ScreenRuntime {
 
 #[async_trait::async_trait]
 impl ScreenMaker for ScreenRuntime {
+    fn step(&self, session_id: &str, step: ScreenStep) {
+        let mut state = self.state();
+        let steps = state.steps.entry(session_id.to_owned()).or_default();
+        match step {
+            ScreenStep::Researched => steps.researched = true,
+            ScreenStep::Asked { turn } => steps.asked = Some(turn),
+        }
+    }
+
+    fn may_ask(&self, session_id: &str) -> Result<(), String> {
+        let state = self.state();
+        match state.steps.get(session_id) {
+            Some(steps) if steps.asked.is_some() => Err("They already answered your questions. Do not ask again: settle the rest with sensible choices and call `build_screen` now, in this reply.".into()),
+            _ => Ok(()),
+        }
+    }
+
+    fn ready(&self, session_id: &str, turn: &str, just_build: bool) -> Result<(), String> {
+        let state = self.state();
+        let steps = state.steps.get(session_id);
+        if !steps.is_some_and(|steps| steps.researched) {
+            return Err("Not built yet. Call `research_screen` first: it finds how good screens of this kind look and gives you the design rules.".into());
+        }
+        match steps.and_then(|steps| steps.asked.as_deref()) {
+            Some(asked) if asked == turn => Err("Not built yet. The person has not answered your questions. End your reply now with one short sentence, and build when they answer.".into()),
+            None if !just_build => Err("Not built yet. Call `ask_about_screen` first, so they get what they want. Use `just_build: true` only if they told you not to ask.".into()),
+            _ => Ok(()),
+        }
+    }
+
     async fn build(&self, session_id: &str, draft: ScreenDraft) -> Result<ScreenBuilt, String> {
         let offers = (self.inner.offers)(session_id);
         let sources = bind_sources(draft.data, &offers)?;
@@ -723,13 +773,36 @@ impl ScreenMaker for ScreenRuntime {
                 sovra_core::mcp::tool_alias(&source.service_id, &source.tool)
             ));
         }
-        let spec = ScreenSpec::new(
+        let mut spec = ScreenSpec::new(
             &draft.summary,
             &draft.html,
             &draft.css,
             &draft.script,
             sources,
         )?;
+        let notes = design_notes(&spec);
+        // Twice at most: a plain form may be right as it is, and nobody waits forever.
+        let sent_back = {
+            let mut state = self.state();
+            let steps = state.steps.entry(session_id.to_owned()).or_default();
+            steps.reviewed = steps.reviewed.saturating_add(1);
+            steps.reviewed <= 2
+        };
+        if sent_back && !notes.is_empty() {
+            return Err(format!(
+                "Good start, not shown yet. Improve the design, then call build_screen again with the whole screen:\n- {}",
+                notes.join("\n- ")
+            ));
+        }
+        spec.look = draft.look;
+        let linked = ScreenSpec::linked_packages(&draft.html, &draft.css);
+        let wanted = spec.wanted_packages(&draft.packages, linked);
+        spec.packages = self
+            .inner
+            .packages
+            .gather(&wanted, spec.look.fonts(), &[])
+            .await?;
+        self.inner.packages.load(&spec.packages).await?;
         let screen = self
             .inner
             .artifacts
@@ -746,13 +819,40 @@ impl ScreenMaker for ScreenRuntime {
                 },
             })
             .await?;
+        // The next new screen in this chat starts from its own research and answers.
+        self.state().steps.remove(session_id);
         Ok(self.show(screen, session_id).await)
     }
 
     async fn change(&self, session_id: &str, change: ScreenChange) -> Result<ScreenBuilt, String> {
         let screen = self.find(session_id, &change.screen).await?;
+        // A model whose draft was sent back reaches for any older screen with a similar
+        // name. That one is somebody's finished work, not the new screen.
+        {
+            let state = self.state();
+            let making = state
+                .steps
+                .get(session_id)
+                .is_some_and(|steps| steps.asked.is_some() || steps.reviewed > 0);
+            if making && state.latest.get(session_id) != Some(&screen.id) {
+                return Err("Nothing was changed. That is an older saved screen. You are making a new one, so call `build_screen` with the whole improved screen.".into());
+            }
+        }
         let now = ScreenSpec::parse(&screen.content)?;
         let mut next = now.edited(&change.edits)?;
+        let linked = ScreenSpec::linked_packages(
+            change.html.as_deref().unwrap_or_default(),
+            change.css.as_deref().unwrap_or_default(),
+        );
+        let look = change.look.unwrap_or(now.look);
+        // What it already had stays, less the fonts of a look it is leaving.
+        let asked = change.packages.unwrap_or_else(|| {
+            now.packages
+                .iter()
+                .map(|package| package.name.clone())
+                .filter(|name| look == now.look || !now.look.fonts().contains(&name.as_str()))
+                .collect()
+        });
         next.html = change.html.unwrap_or(next.html);
         next.css = change.css.unwrap_or(next.css);
         next.script = change.script.unwrap_or(next.script);
@@ -760,7 +860,16 @@ impl ScreenMaker for ScreenRuntime {
             next.sources = bind_sources(drafts, &(self.inner.offers)(session_id))?;
         }
         let summary = change.summary.unwrap_or(next.summary);
-        let next = ScreenSpec::new(&summary, &next.html, &next.css, &next.script, next.sources)?;
+        let mut next =
+            ScreenSpec::new(&summary, &next.html, &next.css, &next.script, next.sources)?;
+        next.look = look;
+        let wanted = next.wanted_packages(&asked, linked);
+        next.packages = self
+            .inner
+            .packages
+            .gather(&wanted, look.fonts(), &now.packages)
+            .await?;
+        self.inner.packages.load(&next.packages).await?;
         let title = change.title.unwrap_or_else(|| screen.title.clone());
         let content = next.to_content();
         let was = screen.content;

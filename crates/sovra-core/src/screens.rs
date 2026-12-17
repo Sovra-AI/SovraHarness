@@ -5,14 +5,18 @@
 //! pure and tested, and every platform adapter applies the same ones:
 //!
 //! - The page has no internet access, no inline script and no browser storage
-//!   ([`crate::plugins::WORKSPACE_POLICY`]). It can only ask Sovra.
+//!   ([`SCREEN_POLICY`]). It can only ask Sovra. Libraries are downloaded by Sovra
+//!   ([`packages`]) and served to it as local files.
 //! - It can ask only for the [`ScreenSource`]s it was built with, by name. The
 //!   service and tool behind a name never come from the page.
 //! - [`permission`] decides each request: looking is free once allowed, anything
 //!   that may change something is confirmed by the person, every time.
 
+mod ask;
 mod edit;
+pub mod packages;
 mod request;
+mod review;
 #[cfg(test)]
 mod tests;
 
@@ -24,16 +28,76 @@ use crate::plugins::{
     PluginWorkspace, WORKSPACE_API_VERSION, WorkspaceManifest, WorkspaceReply, sha256_hex,
 };
 
+pub use ask::{AskChoice, AskQuestion, ScreenQuestions};
 pub use edit::{ScreenEdit, ScreenPart};
+pub use packages::{PackageKind, ScreenPackage};
 pub use request::{ScreenAction, ScreenRequest};
+pub use review::design_notes;
 
 /// Document start script: the screen's own calls on top of the shared bridge.
 pub const SCREEN_BRIDGE: &str = concat!(
     include_str!("screens/bridge.js"),
     include_str!("plugins/workspace/bridge.js")
 );
+/// The plugin page's rules, with fonts and pictures that are already inside the page's own
+/// files. A `data:` address holds its content, so it can fetch nothing and tell nobody.
+pub const SCREEN_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src data:; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox allow-scripts; webrtc 'block'";
 /// What the AI reads before it writes a screen.
 pub const SCREEN_GUIDE: &str = include_str!("screens/guide.md");
+/// How to make it look designed, handed over with the web research for each new screen.
+pub const SCREEN_DESIGN: &str = include_str!("screens/design.md");
+
+/// The visual character a person picks. Each is a font pairing and a set of values in
+/// `kit.css`, checked in both themes, so a small model starts from something finished.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenLook {
+    #[default]
+    Calm,
+    Bold,
+    Editorial,
+    Technical,
+}
+
+impl ScreenLook {
+    pub const ALL: [Self; 4] = [Self::Calm, Self::Bold, Self::Editorial, Self::Technical];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Calm => "calm",
+            Self::Bold => "bold",
+            Self::Editorial => "editorial",
+            Self::Technical => "technical",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Calm => "Calm and clear",
+            Self::Bold => "Bold and colourful",
+            Self::Editorial => "Elegant, like a magazine",
+            Self::Technical => "Compact, lots at once",
+        }
+    }
+
+    pub fn detail(self) -> &'static str {
+        match self {
+            Self::Calm => "Soft cards, plenty of space, blue",
+            Self::Bold => "Big numbers, strong headings, coral",
+            Self::Editorial => "Serif headings, fine lines, green",
+            Self::Technical => "Tight rows, precise figures, teal",
+        }
+    }
+
+    pub fn fonts(self) -> &'static [&'static str] {
+        match self {
+            Self::Calm => &["font:Figtree"],
+            Self::Bold => &["font:Bricolage Grotesque", "font:Instrument Sans"],
+            Self::Editorial => &["font:Newsreader", "font:Instrument Sans"],
+            Self::Technical => &["font:Geist", "font:Geist Mono"],
+        }
+    }
+}
 
 pub const SCREEN_FORMAT: u32 = 1;
 pub const MAX_SCREEN_PART_BYTES: usize = 256 * 1024;
@@ -105,9 +169,34 @@ pub struct ScreenSpec {
     pub script: String,
     #[serde(default)]
     pub sources: Vec<ScreenSource>,
+    #[serde(default)]
+    pub look: ScreenLook,
+    /// Libraries and fonts Sovra downloaded for it, in loading order.
+    #[serde(default)]
+    pub packages: Vec<ScreenPackage>,
 }
 
 impl ScreenSpec {
+    /// Every package this screen needs, as written: its look's fonts, what the AI asked
+    /// for, what it linked in the markup by habit, and libraries it used but forgot.
+    pub fn wanted_packages(&self, asked: &[String], linked: Vec<String>) -> Vec<String> {
+        let mut wanted: Vec<String> = self.look.fonts().iter().map(|&f| f.to_owned()).collect();
+        for name in asked.iter().cloned().chain(linked) {
+            if !wanted.contains(&name) {
+                wanted.push(name);
+            }
+        }
+        for name in packages::used_without_asking(&self.script, &wanted) {
+            wanted.push(name.to_owned());
+        }
+        wanted
+    }
+
+    /// Web addresses of scripts and stylesheets written into the markup or styles.
+    pub fn linked_packages(html: &str, css: &str) -> Vec<String> {
+        edit::linked(&edit::unescaped(html), &edit::unescaped(css))
+    }
+
     /// Tidies and checks what an AI wrote. The messages are for that AI: each says
     /// what to change, so it can correct itself without the person noticing.
     pub fn new(
@@ -119,7 +208,8 @@ impl ScreenSpec {
     ) -> Result<Self, String> {
         // Small models put everything in one HTML document. Move the pieces to
         // where they are allowed to run instead of refusing the whole screen.
-        let (html, styles, scripts) = edit::split_document(&edit::unescaped(html));
+        let (html, styles, scripts) =
+            edit::split_document(&edit::without_links(&edit::unescaped(html)));
         let (css, script) = (
             edit::unescaped(css),
             edit::without_reload(&edit::unescaped(script)),
@@ -135,9 +225,11 @@ impl ScreenSpec {
             format: SCREEN_FORMAT,
             summary: summary.trim().chars().take(400).collect(),
             html,
-            css: join(&css, styles),
+            css: edit::without_links(&join(&css, styles)).trim().to_owned(),
             script: join(&script, scripts),
             sources,
+            look: ScreenLook::default(),
+            packages: Vec::new(),
         };
         spec.validate()?;
         if let Some(problem) = edit::silent_failure(&spec.script, &spec.sources) {
@@ -227,11 +319,39 @@ impl ScreenSpec {
 
     /// The files the embedded browser serves, in the same checked package form as an
     /// installed plugin page, so both go through one hardened path.
-    pub fn page(&self, title: &str) -> Result<PluginWorkspace, String> {
+    ///
+    /// `files` holds the text of each package by checksum.
+    pub fn page(
+        &self,
+        title: &str,
+        files: &std::collections::BTreeMap<String, String>,
+    ) -> Result<PluginWorkspace, String> {
+        let (mut styles, mut scripts, mut loaded) = (String::new(), String::new(), Vec::new());
+        for (at, package) in self.packages.iter().enumerate() {
+            let text = files
+                .get(&package.sha256)
+                .ok_or_else(|| format!("This screen needs {}, which could not be loaded. Check your connection and open it again.", package.name))?;
+            let path = match package.kind {
+                PackageKind::Style => {
+                    styles.push_str(&format!(
+                        "<link rel=\"stylesheet\" href=\"lib-{at}.css\">\n"
+                    ));
+                    format!("workspace/lib-{at}.css")
+                }
+                PackageKind::Script => {
+                    scripts.push_str(&format!(
+                        "<script src=\"lib-{at}.js\" crossorigin=\"anonymous\"></script>\n"
+                    ));
+                    format!("workspace/lib-{at}.js")
+                }
+            };
+            loaded.push((path, text.clone()));
+        }
         // `crossorigin`: a sandboxed page is its own origin, and without this the
         // browser hides what went wrong in a script behind "Script error.".
         let index = format!(
-            "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<link rel=\"stylesheet\" href=\"kit.css\">\n<link rel=\"stylesheet\" href=\"screen.css\">\n</head>\n<body>\n{}\n<script src=\"kit.js\" crossorigin=\"anonymous\"></script>\n<script src=\"screen.js\" crossorigin=\"anonymous\"></script>\n</body>\n</html>\n",
+            "<!doctype html>\n<html lang=\"en\" data-look=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<link rel=\"stylesheet\" href=\"kit.css\">\n{styles}<link rel=\"stylesheet\" href=\"screen.css\">\n</head>\n<body>\n{}\n{scripts}<script src=\"kit.js\" crossorigin=\"anonymous\"></script>\n<script src=\"screen.js\" crossorigin=\"anonymous\"></script>\n</body>\n</html>\n",
+            self.look.name(),
             crate::artifacts::html_escape(title),
             self.html
         );
@@ -253,6 +373,7 @@ impl ScreenSpec {
         ]
         .into_iter()
         .map(|(path, text)| (path.to_owned(), text))
+        .chain(loaded)
         .collect();
         let manifest = WorkspaceManifest {
             stats_server: None,
@@ -266,10 +387,29 @@ impl ScreenSpec {
                 .map(|(path, text)| (path.clone(), sha256_hex(text.as_bytes())))
                 .collect(),
         };
-        manifest
-            .with_assets(assets)
-            .map_err(|error| error.to_string())
+        let page = PluginWorkspace { manifest, assets };
+        check_page(&page)?;
+        Ok(page)
     }
+}
+
+/// What a plugin page must pass, with room for libraries a plugin would not be sent with.
+pub fn check_page(page: &PluginWorkspace) -> Result<(), String> {
+    page.manifest
+        .validate()
+        .map_err(|error| error.to_string())?;
+    let size: usize = page.assets.values().map(String::len).sum();
+    let same = page.assets.len() == page.manifest.assets.len()
+        && page.assets.iter().all(|(path, text)| {
+            page.manifest.assets.get(path) == Some(&sha256_hex(text.as_bytes()))
+        });
+    if !same {
+        return Err("This screen's files do not match. Nothing was opened.".into());
+    }
+    if size > packages::MAX_PACKAGES_BYTES + 4 * MAX_SCREEN_PART_BYTES {
+        return Err("This screen is too large to open. Use fewer packages.".into());
+    }
+    Ok(())
 }
 
 fn valid_source_name(name: &str) -> bool {
@@ -500,6 +640,14 @@ pub struct ScreenDraft {
     pub script: String,
     #[serde(default)]
     pub data: Vec<SourceDraft>,
+    #[serde(default)]
+    pub look: ScreenLook,
+    /// Packages from the web: npm names, `font:…`, or library site addresses.
+    #[serde(default)]
+    pub packages: Vec<String>,
+    /// Short next improvements, offered to the person as buttons.
+    #[serde(default)]
+    pub ideas: Vec<String>,
 }
 
 /// Changes to a screen that exists, as the `change_screen` tool hands them over.
@@ -523,6 +671,23 @@ pub struct ScreenChange {
     /// Every source the screen has from now on, when they change.
     #[serde(default)]
     pub data: Option<Vec<SourceDraft>>,
+    #[serde(default)]
+    pub look: Option<ScreenLook>,
+    /// Every package it uses from now on, when they change.
+    #[serde(default)]
+    pub packages: Option<Vec<String>>,
+    #[serde(default)]
+    pub ideas: Vec<String>,
+}
+
+/// What has to happen in a chat before a new screen is written. A small model skips
+/// advice, so these are steps it cannot skip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScreenStep {
+    /// It looked at how others design this kind of screen.
+    Researched,
+    /// It asked the person, in this turn.
+    Asked { turn: String },
 }
 
 /// What happened when a built or changed screen was put in front of the person.
@@ -548,6 +713,14 @@ pub enum ScreenCheck {
 /// What the runtime does for the screen tools.
 #[async_trait::async_trait]
 pub trait ScreenMaker: Send + Sync + std::fmt::Debug {
+    /// Notes that a step before building happened in this chat.
+    fn step(&self, session_id: &str, step: ScreenStep);
+    /// Whether the person may be asked now. One form for each screen: answering it should
+    /// get them a screen, not more questions.
+    fn may_ask(&self, session_id: &str) -> Result<(), String>;
+    /// Whether a new screen may be written now; the message says what to do first.
+    /// `just_build` is for a person who said not to ask.
+    fn ready(&self, session_id: &str, turn: &str, just_build: bool) -> Result<(), String>;
     async fn build(&self, session_id: &str, draft: ScreenDraft) -> Result<ScreenBuilt, String>;
     async fn change(&self, session_id: &str, change: ScreenChange) -> Result<ScreenBuilt, String>;
     /// The id, title and source of a screen by id or title; empty means the open one.

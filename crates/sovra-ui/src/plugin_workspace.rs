@@ -565,7 +565,10 @@ impl WorkspaceView {
         window: &Window,
         cx: &gpui_kit::App,
     ) -> Result<embed::Page, String> {
-        self.package.validate().map_err(|error| error.to_string())?;
+        match self.host {
+            Host::Plugin => self.package.validate().map_err(|error| error.to_string())?,
+            Host::Screen => sovra_core::screens::check_page(&self.package)?,
+        }
         #[cfg(target_os = "linux")]
         gtk::init().map_err(|_| "The system webview could not start. Install WebKitGTK 4.1 and use an X11 session to open plugin workspaces.".to_owned())?;
         let origin = origin(self.session, cfg!(target_os = "windows"));
@@ -573,6 +576,10 @@ impl WorkspaceView {
         let navigation_url = entry_url.clone();
         let navigated = Cell::new(false);
         let package = Arc::clone(&self.package);
+        let policy = match self.host {
+            Host::Plugin => POLICY,
+            Host::Screen => sovra_core::screens::SCREEN_POLICY,
+        };
         let client = self.client.clone();
         let (host, session) = (self.host, self.session);
         let loaded = self.signal.clone();
@@ -609,6 +616,7 @@ impl WorkspaceView {
             .with_custom_protocol(SCHEME.into(), move |_, request| {
                 resource(
                     &package,
+                    policy,
                     session,
                     request.method().as_str(),
                     &request.uri().to_string(),
@@ -735,6 +743,7 @@ fn allow_initial_navigation(entry: &str, url: &str, navigated: &Cell<bool>) -> b
 
 fn resource(
     package: &PluginWorkspace,
+    policy: &'static str,
     session: u64,
     method: &str,
     uri: &str,
@@ -752,7 +761,7 @@ fn resource(
         (200, mime, text.as_bytes().to_vec())
     });
     wry::http::Response::builder().status(status)
-        .header("Content-Type", mime).header("Content-Security-Policy", POLICY)
+        .header("Content-Type", mime).header("Content-Security-Policy", policy)
         .header("X-Content-Type-Options", "nosniff").header("X-DNS-Prefetch-Control", "off")
         .header("Referrer-Policy", "no-referrer")
         .header("Access-Control-Allow-Origin", "*")
@@ -844,7 +853,7 @@ mod tests {
             // Wry reverses its Windows http mapping before invoking the handler.
             let origin = origin(17, false);
             let path = format!("{origin}/workspace/index.html");
-            let reply = resource(&package, 17, "GET", &path);
+            let reply = resource(&package, POLICY, 17, "GET", &path);
             assert_eq!(reply.status(), 200);
             assert_eq!(
                 reply.body().as_ref(),
@@ -858,11 +867,12 @@ mod tests {
                     .unwrap()
                     .contains("connect-src 'none'")
             );
-            assert_eq!(resource(&package, 17, "POST", &path).status(), 404);
+            assert_eq!(resource(&package, POLICY, 17, "POST", &path).status(), 404);
             if windows {
                 assert_eq!(
                     resource(
                         &package,
+                        POLICY,
                         17,
                         "GET",
                         "http://sovra-workspace.s17/workspace/index.html"
@@ -879,7 +889,11 @@ mod tests {
                 "file:///etc/passwd".into(),
                 "https://example.com/workspace/index.html".into(),
             ] {
-                assert_eq!(resource(&package, 17, "GET", &uri).status(), 404, "{uri}");
+                assert_eq!(
+                    resource(&package, POLICY, 17, "GET", &uri).status(),
+                    404,
+                    "{uri}"
+                );
             }
         }
     }

@@ -524,6 +524,17 @@ pub fn describe_step(tool: &str, args: &Value) -> (StepKind, String) {
         "add_todo" => (StepKind::Write, with("Adding a to-do:", &["title", "text"])),
         "save_artifact" => (StepKind::Save, with("Saving", &["title"])),
         "deploy_artifact" => (StepKind::Run, "Starting your website".to_owned()),
+        "research_screen" => (
+            StepKind::Search,
+            "Looking at good designs on the web".to_owned(),
+        ),
+        "ask_about_screen" => (
+            StepKind::Plan,
+            "Preparing a few questions for you".to_owned(),
+        ),
+        "build_screen" => (StepKind::Write, with("Designing", &["title"])),
+        "change_screen" => (StepKind::Write, "Changing your screen".to_owned()),
+        "read_screen" => (StepKind::Read, "Looking at your screen".to_owned()),
         "run_terminal_command" => (StepKind::Run, with("Running", &["command"])),
         "load_skill" => (
             StepKind::Plan,

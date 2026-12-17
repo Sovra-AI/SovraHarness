@@ -105,6 +105,8 @@ pub(crate) struct ChatPresentation {
     pub(crate) thinking_open: HashMap<usize, bool>,
     /// Work logs whose steps the reader opened or folded by hand.
     pub(crate) work_open: HashMap<usize, bool>,
+    /// Choices pressed on a screen's question form: widget, question, choice.
+    pub(crate) screen_answers: HashSet<(usize, usize, usize)>,
     /// Terminal cards showing all their output, by call id.
     pub(crate) terminal_expanded: HashSet<String>,
     /// Where each expanded card's output is scrolled to, so a running command
@@ -300,6 +302,7 @@ impl ChatPresentation {
             rows: Vec::new(),
             thinking_open: HashMap::new(),
             work_open: HashMap::new(),
+            screen_answers: HashSet::new(),
             terminal_expanded: HashSet::new(),
             terminal_scroll: HashMap::new(),
             pi: crate::raspberry_pi_gpio_view::PiChatPresentation::default(),
@@ -337,6 +340,7 @@ impl ChatPresentation {
             self.rows.clear();
             self.thinking_open.clear();
             self.work_open.clear();
+            self.screen_answers.clear();
             self.terminal_scroll.clear();
             self.terminal_expanded.clear();
             self.list.reset(0);
@@ -1482,6 +1486,16 @@ fn render_assistant_segment(
                     )
                 })
                 .map(|(widget_index, widget)| {
+                    if let AgUiWidget::ScreenQuestions(form) = widget {
+                        return crate::screen_questions::render(
+                            form,
+                            index * 10 + widget_index,
+                            index,
+                            index < earlier_turns,
+                            &chat.screen_answers,
+                            cx,
+                        );
+                    }
                     // A board whose turn failed or was stopped never got its last
                     // update; once the turn is over it must not read "in progress".
                     // Only for earlier turns (the person has written since): the
@@ -1496,6 +1510,7 @@ fn render_assistant_segment(
                         &chat.pi,
                         cx,
                     )
+                    .into_any_element()
                 }),
         );
         if streaming && answering {

@@ -2,6 +2,11 @@
 // connected service can never become markup or code.
 const ui = (() => {
   "use strict";
+  const root = document.documentElement;
+  const themed = () => { root.dataset.theme = root.style.colorScheme === "light" ? "light" : "dark"; };
+  themed();
+  const charts = new Set();
+  window.addEventListener("sovra-theme", () => { themed(); for (const draw of charts) draw(); });
   function h(tag, props, ...children) {
     const element = document.createElement(tag);
     for (const [name, value] of Object.entries(props || {})) {
@@ -20,7 +25,9 @@ const ui = (() => {
     if (!element) throw new Error(`There is no element matching ${where}`);
     return element;
   };
-  const show = (where, ...content) => { const element = find(where); element.replaceChildren(h("div", { class: "stack" }, content)); return element; };
+  // Things arrive once. A refresh after a change must not replay the entrance.
+  const seen = new WeakSet();
+  const show = (where, ...content) => { const element = find(where); element.replaceChildren(h("div", { class: `stack ${seen.has(element) ? "" : "arrive"}` }, content)); return element; };
 
   const day = value => {
     // A plain date has no time zone; reading it as midnight UTC shows the day before in the west.
@@ -30,11 +37,17 @@ const ui = (() => {
   };
   const date = (value, options = { dateStyle: "medium" }) => { const found = day(value); return found ? new Intl.DateTimeFormat(undefined, options).format(found) : "–"; };
   const number = (value, options) => value === null || value === undefined || value === "" || Number.isNaN(Number(value)) ? "–" : new Intl.NumberFormat(undefined, options).format(Number(value));
-  const money = (value, currency) => number(value, { style: "currency", currency });
+  const money = (value, currency) => number(value, { style: "currency", currency, minimumFractionDigits: Number.isInteger(Number(value)) ? 0 : 2, maximumFractionDigits: Number.isInteger(Number(value)) ? 0 : 2 });
   const daysUntil = value => {
     const found = day(value); if (!found) return null;
     const start = at => Date.UTC(at.getFullYear(), at.getMonth(), at.getDate());
     return Math.round((start(found) - start(new Date())) / 86400000);
+  };
+
+  const when = value => {
+    const days = daysUntil(value); if (days === null) return "No date";
+    if (days < 0) return days === -1 ? "1 day late" : `${-days} days late`;
+    return days === 0 ? "Today" : days === 1 ? "Tomorrow" : days <= 21 ? `In ${days} days` : date(value);
   };
 
   // Services wrap their lists in different ways: take the first list found near the top.
@@ -73,12 +86,95 @@ const ui = (() => {
     draw();
     return h("div", { class: "scroll" }, h("table", {}, h("thead", {}, head), body));
   }
-  const tone = word => word === "good" || word === "bad" ? word : null;
-  const stat = (label, value, note) => tone(note) ? h("div", { class: "card stat" }, h("span", { class: "dim" }, label), h("b", { class: note }, value)) : h("div", { class: "card stat" }, h("span", { class: "dim" }, label), h("b", {}, value), note && h("span", { class: "dim" }, note));
+  const tones = ["good", "warn", "bad", "accent"];
+  const tone = word => tones.includes(word) ? word : null;
+  // Drawn by the Lucide package, which Sovra adds when a screen uses icons.
+  function icon(name) {
+    const key = String(name || "").split(/[-_ ]+/).map(part => part.charAt(0).toUpperCase() + part.slice(1)).join("");
+    const shape = window.lucide && (window.lucide[key] || (window.lucide.icons || {})[key]);
+    if (!shape || !window.lucide.createElement) return null;
+    const svg = window.lucide.createElement(shape); svg.setAttribute("class", "icon"); svg.setAttribute("aria-hidden", "true");
+    return svg;
+  }
+  const header = (heading, note, ...actions) => h("header", { class: "header" }, h("div", {}, h("h1", {}, heading), note && h("p", {}, note)), actions.length > 0 && h("div", { class: "row" }, actions));
+  const section = (heading, ...content) => h("section", { class: "section" }, heading && h("header", {}, h("h2", {}, heading)), content);
+  function stat(label, value, note, options = {}) {
+    const mood = tone(note) || tone(options.tone);
+    return h("div", { class: "stat" }, h("span", {}, options.icon && icon(options.icon), label), h("b", { class: mood }, value), !tone(note) && note && h("span", {}, note));
+  }
+  function hero(label, value, note, options = {}) {
+    const mood = tone(note) || tone(options.tone);
+    return h("section", { class: `hero ${mood || ""}` }, h("div", {}, h("div", { class: "label" }, options.icon && icon(options.icon), label), h("b", {}, value), !tone(note) && note && h("p", {}, note), options.actions && h("div", { class: "row" }, options.actions)), options.aside && h("div", { class: "aside" }, options.aside));
+  }
+  const words = item => h("div", { class: "words" }, h("b", {}, item.title || "Untitled"), item.note && h("span", {}, item.note));
+  const ending = item => [item.side !== undefined && item.side !== null && h("div", { class: "side" }, item.side), item.actions && h("div", { class: "row" }, item.actions)];
+  const list = (all, draw, options = {}) => all.length ? h("div", { class: "list" }, all.map(row => {
+    const item = draw(row); if (item instanceof Node || Array.isArray(item)) return h("div", { class: "item" }, item);
+    return h("div", { class: "item" }, item.icon && h("span", { class: `mark ${tone(item.tone) || ""}` }, icon(item.icon)), words(item), ending(item));
+  })) : empty(options.empty);
+  function timeline(all, draw, options = {}) {
+    const moments = all.map(row => draw(row)).sort((a, b) => (day(a.date) || Infinity) - (day(b.date) || Infinity));
+    return moments.length ? h("div", { class: "timeline" }, moments.map(item => h("div", { class: `moment ${tone(item.tone) || ""}` },
+      h("time", {}, h("b", {}, day(item.date) ? date(item.date, { day: "numeric" }) : "–"), day(item.date) && date(item.date, { month: "short" })), h("i", { "aria-hidden": "true" }),
+      h("div", {}, words(item), day(item.date) && badge(when(item.date), tone(item.tone)), ending(item))))) : empty(options.empty);
+  }
+  function progress(value, max, label) {
+    const part = Math.min(1, Math.max(0, Number(value) / (Number(max) || 1) || 0));
+    return h("div", { class: "progress", role: "progressbar", "aria-valuenow": Math.round(part * 100), "aria-valuemin": 0, "aria-valuemax": 100, "aria-label": label }, h("span", {}, h("span", {}, label), h("span", {}, `${Math.round(part * 100)}%`)), h("i", {}, h("i", { style: { width: `${part * 100}%` } })));
+  }
+  function search(placeholder, action) {
+    return h("label", { class: "find" }, icon("search"), h("input", { type: "search", placeholder, "aria-label": placeholder, oninput: event => action(event.target.value.trim().toLowerCase()) }));
+  }
+  function tabs(choices) {
+    const place = h("div", {}), bar = h("div", { class: "tabs", role: "tablist" });
+    const open = at => { [...bar.children].forEach((tab, index) => tab.setAttribute("aria-selected", String(index === at))); place.replaceChildren(h("div", { class: "stack" }, choices[at].show())); };
+    bar.append(...choices.map((choice, at) => h("button", { type: "button", role: "tab", onclick: () => open(at) }, choice.label)));
+    if (choices.length) open(0);
+    return h("div", { class: "stack" }, h("div", {}, bar), place);
+  }
+  function toast(message) {
+    for (const old of document.querySelectorAll(".toast")) old.remove();
+    const note = h("div", { class: "toast", role: "status" }, h("span", {}, message), h("button", { type: "button", "aria-label": "Dismiss", onclick: () => note.remove() }, "×"));
+    document.body.append(note); setTimeout(() => note.remove(), 6000);
+  }
+  // Chart.js with the screen's own colours and type, redrawn when the theme changes.
+  function chart(options) {
+    const { type = "bar", labels = [], height = 260 } = options;
+    const series = (options.series || [{ name: options.label || "", values: options.values || [] }]);
+    const place = h("div", { class: "chart", style: { height: `${height}px` }, role: "img", "aria-label": options.label || `${series.map(one => one.name).join(", ")}: ${labels.map((label, at) => `${label} ${series[0] ? series[0].values[at] : ""}`).join(", ")}`.slice(0, 300) });
+    let drawn = null;
+    const draw = () => {
+      if (!window.Chart) return;
+      if (drawn && !place.isConnected) { drawn.destroy(); charts.delete(draw); return; }
+      const value = name => getComputedStyle(root).getPropertyValue(name).trim();
+      const canvas = document.createElement("canvas"); if (drawn) drawn.destroy(); place.replaceChildren(canvas);
+      const colours = ["--accent", "--two", "--three", "--four", "--five"].map(value), round = type === "doughnut" || type === "pie", area = type === "area";
+      const say = item => options.show ? options.show(item) : number(item), dim = value("--dim"), font = { family: value("--text"), size: 13 };
+      const scale = { border: { display: false }, ticks: { color: dim, font, maxRotation: 0 } };
+      drawn = new window.Chart(canvas, { type: area ? "line" : type,
+        data: { labels, datasets: series.map((one, at) => ({ label: one.name, data: one.values, borderRadius: 8, maxBarThickness: 44, borderSkipped: false, tension: .35, pointRadius: 0, pointHoverRadius: 5, fill: area,
+          borderWidth: round ? 3 : type === "bar" ? 0 : 2.5, borderColor: round ? value("--surface") : colours[at % 5], backgroundColor: round ? labels.map((_, slice) => colours[slice % 5]) : area ? `color-mix(in srgb, ${colours[at % 5]} 22%, transparent)` : colours[at % 5] })) },
+        options: { responsive: true, maintainAspectRatio: false, animation: root.dataset.reduceMotion === "true" ? false : { duration: 600 }, cutout: round ? "68%" : undefined, indexAxis: options.sideways ? "y" : "x", interaction: round ? undefined : { mode: "index", intersect: false },
+          scales: round ? {} : { x: { ...scale, grid: { display: false } }, y: { ...scale, beginAtZero: true, grid: { color: value("--line") }, ticks: { ...scale.ticks, maxTicksLimit: 5, callback: options.sideways ? undefined : say, precision: 0 } } },
+          plugins: { legend: { display: round || series.length > 1, position: round ? "right" : "bottom", labels: { color: value("--fg"), font, usePointStyle: true, pointStyle: "circle", boxHeight: 7 } },
+            tooltip: { backgroundColor: value("--fg"), titleColor: value("--bg"), bodyColor: value("--bg"), padding: 10, cornerRadius: 8, callbacks: { label: item => ` ${item.dataset.label ? `${item.dataset.label}: ` : ""}${say(item.raw)}` } } } } });
+    };
+    charts.add(draw); requestAnimationFrame(draw);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (drawn && place.isConnected) draw(); });
+    return place;
+  }
   const card = (heading, ...content) => h("section", { class: "card" }, heading && h("h2", {}, heading), content);
   const badge = (label, tone) => h("span", { class: `badge ${tone || ""}` }, label);
-  const empty = message => h("p", { class: "notice" }, message || "Nothing to show yet.");
-  const button = (label, onclick, options = {}) => h("button", { type: "button", class: options.primary ? "primary" : null, onclick }, label);
+  const empty = (message, picture) => h("div", { class: "notice" }, icon(picture || "inbox"), h("p", {}, message || "Nothing to show yet."));
+  // Pressing twice while a service answers would ask for the same change twice.
+  function button(label, action, options = {}) {
+    const made = h("button", { type: "button", class: ["primary", "quiet", "danger"].filter(name => options[name]).join(" ") || null, onclick: async event => {
+      if (!action) return;
+      made.disabled = true;
+      try { await action(event); } finally { made.disabled = false; }
+    } }, options.icon && icon(options.icon), label);
+    return made;
+  }
   function bars(items, options = {}) {
     if (!items.length) return empty(options.empty);
     const most = Math.max(...items.map(item => Number(item.value) || 0), 0) || 1;
@@ -103,7 +199,7 @@ const ui = (() => {
     for (const row of list) { const name = text(row[key]) || "Other"; if (!groups.has(name)) groups.set(name, []); groups.get(name).push(row); }
     // Small models invent stages. Empty columns would push the real records out of view.
     const columns = [...groups].filter(([, group]) => group.length || options.keepEmpty);
-    return h("div", { class: "board" }, columns.map(([name, group]) => h("section", {}, h("h3", {}, `${name} (${group.length})`), group.map(row => h("div", { class: "card" }, draw(row))))));
+    return h("div", { class: "board" }, columns.map(([name, group]) => h("section", {}, h("h3", {}, name, badge(group.length)), group.map(row => h("div", { class: "card" }, draw(row))))));
   }
   // Every place filled by `load`, so it can be filled again after a change.
   const loads = new Map(); let started = 0, whole = null, markup = [];
@@ -111,10 +207,10 @@ const ui = (() => {
   async function load(where, get, draw) {
     const place = find(where);
     loads.set(place, () => load(where, get, draw)); started++;
-    show(place, h("p", { class: "dim", role: "status" }, "Loading…"));
-    try { show(place, draw(await get())); }
+    if (!seen.has(place)) place.replaceChildren(h("div", { class: "wait", role: "status", "aria-label": "Loading" }, h("i"), h("i"), h("i")));
+    try { const content = draw(await get()); show(place, content); seen.add(place); }
     catch (error) {
-      show(place, h("div", { class: "notice", role: "alert" }, h("p", {}, error.message || "This could not be loaded."), button("Try again", () => load(where, get, draw))));
+      show(place, h("div", { class: "notice", role: "alert" }, icon("triangle-alert"), h("p", {}, error.message || "This could not be loaded."), button("Try again", () => load(where, get, draw))));
     }
   }
   // Runs the screen's own script. Without `load` there is nothing to fill again, so
@@ -135,9 +231,6 @@ const ui = (() => {
   // show would invite the same change twice, unless the screen already reloaded them.
   window.addEventListener("sovra-changed", () => { const before = started; setTimeout(() => { if (started === before) refresh(); }, 400); });
   // The browser's own message box cannot open here, so its words go on the page.
-  window.alert = message => {
-    const note = h("div", { class: "notice row", role: "alert" }, h("span", {}, message), button("OK", () => note.remove()));
-    document.body.prepend(note);
-  };
-  return Object.freeze({ h, show, load, refresh, start, rows, table, stat, card, badge, empty, button, bars, line, board, date, number, money, daysUntil, title });
+  window.alert = toast;
+  return Object.freeze({ h, show, load, refresh, start, icon, header, section, hero, list, timeline, progress, search, tabs, toast, chart, when, rows, table, stat, card, badge, empty, button, bars, line, board, date, number, money, daysUntil, title });
 })();

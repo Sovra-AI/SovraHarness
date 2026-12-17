@@ -269,7 +269,7 @@ pub(crate) fn build(mut parts: OrchestratorParts) -> Result<Arc<dyn Agent>, Erro
     let mut builder = crate::work_log::harden(
         LlmAgentBuilder::new(ORCHESTRATOR_ID)
             .description(description.clone())
-            .instruction(instruction)
+            .instruction(as_written(&instruction))
             .model(parent_llm)
             .parallelize_agent_delegations(true),
         sovra_core::work::PARENT_MAX_STEPS,
@@ -322,6 +322,29 @@ pub(crate) fn execution_strategy(tools: &[Arc<dyn Tool>]) -> ToolExecutionStrate
     }
 }
 
+/// ADK fills `{word}` in from session state and fails the whole turn when there is no
+/// such value. Sovra has none, so in a skill or a person's own settings it is always
+/// plain text or code. A space inside the braces keeps it that way.
+fn as_written(instruction: &str) -> String {
+    let mut out = String::with_capacity(instruction.len());
+    for (at, part) in instruction.split('{').enumerate() {
+        if at > 0 {
+            out.push('{');
+            let blank = part.split_once('}').is_some_and(|(word, _)| {
+                word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                    && word
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.' | '?'))
+            });
+            if blank && !out.ends_with("${") {
+                out.push(' ');
+            }
+        }
+        out.push_str(part);
+    }
+    out
+}
+
 fn child_agent(
     spec: &SpecialistAgentSpec,
     llm: Arc<dyn Llm>,
@@ -336,8 +359,8 @@ fn child_agent(
     let mut builder = crate::work_log::harden(
         LlmAgentBuilder::new(spec.id.as_str())
             .description(spec.description.clone())
-            .instruction(instruction)
-            .global_instruction(standing_instruction)
+            .instruction(as_written(&instruction))
+            .global_instruction(as_written(standing_instruction))
             .model(llm)
             .tool_execution_strategy(strategy),
         sovra_core::work::HELPER_MAX_STEPS,
@@ -544,6 +567,17 @@ mod tests {
 
     fn harness_with(llm: Arc<dyn Llm>) -> AdkHarness {
         AdkHarness::with_llm_and_tools(&AgentConfig::default(), llm, Vec::new()).expect("harness")
+    }
+
+    #[test]
+    fn words_in_braces_stay_text_instead_of_stopping_the_turn() {
+        assert_eq!(
+            super::as_written("a {empty} b {c.court}"),
+            "a { empty} b { c.court}"
+        );
+        for same in ["`${x}` {\"a\":1} {a, b} {", "ui.h({class: \"row\"})"] {
+            assert_eq!(super::as_written(same), same);
+        }
     }
 
     #[test]

@@ -54,6 +54,7 @@ mod remote_control_view;
 mod review_tests;
 mod schedules_view;
 mod screen_pane;
+mod screen_questions;
 mod server_settings;
 mod service_connect_view;
 mod settings_view;

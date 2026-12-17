@@ -160,6 +160,73 @@ pub(super) fn split_document(html: &str) -> (String, Vec<String>, Vec<String>) {
     (body.trim().to_owned(), styles, scripts)
 }
 
+/// Addresses in `<script src>`, `<link rel="stylesheet">` and `@import`, in order.
+pub(super) fn linked(html: &str, css: &str) -> Vec<String> {
+    let lower = html.to_ascii_lowercase();
+    let mut found: Vec<(usize, String)> = Vec::new();
+    for (tag, name) in [("<script", "src"), ("<link", "href")] {
+        for (at, _) in lower.match_indices(tag) {
+            let end = lower[at..].find('>').map_or(html.len(), |end| at + end);
+            let (text, small) = (&html[at..end], &lower[at..end]);
+            if tag == "<link" && !small.contains("stylesheet") {
+                continue;
+            }
+            let Some(value) = small.find(&format!("{name}=")).map(|s| s + name.len() + 1) else {
+                continue;
+            };
+            let value = text[value..].trim_start_matches(['"', '\'']);
+            let value = value
+                .split(|c: char| c == '"' || c == '\'' || c.is_whitespace())
+                .next()
+                .unwrap_or_default();
+            found.push((at, value.to_owned()));
+        }
+    }
+    found.sort_by_key(|(at, _)| *at);
+    let imports = [html, css].into_iter().flat_map(|text| {
+        text.split("@import").skip(1).filter_map(|rest| {
+            let rule = rest.split([';', '\n']).next()?;
+            let start = rule.find("https://")?;
+            rule[start..]
+                .split(['"', '\'', ')'])
+                .next()
+                .map(str::to_owned)
+        })
+    });
+    let mut addresses: Vec<String> = Vec::new();
+    for address in found.into_iter().map(|(_, address)| address).chain(imports) {
+        if address.starts_with("https://") && !addresses.contains(&address) {
+            addresses.push(address);
+        }
+    }
+    addresses
+}
+
+/// `<link>` tags and `@import` rules for what [`linked`] already collected.
+pub(super) fn without_links(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let (lower, mut at) = (text.to_ascii_lowercase(), 0);
+    while let Some((start, close)) = ["<link", "@import"]
+        .iter()
+        .zip(['>', ';'])
+        .filter_map(|(open, close)| lower[at..].find(open).map(|found| (found + at, close)))
+        .min()
+    {
+        out.push_str(&text[at..start]);
+        // An import's address may hold a semicolon inside its quotes.
+        let from = lower[start..]
+            .find("')")
+            .or_else(|| lower[start..].find("\")"))
+            .filter(|_| close == ';')
+            .map_or(start, |quoted| start + quoted);
+        at = lower[from..]
+            .find(close)
+            .map_or(text.len(), |end| from + end + 1);
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
 fn take_blocks(html: &str, tag: &str) -> (String, Vec<String>) {
     let lower = html.to_ascii_lowercase();
     let (open_tag, close_tag) = (format!("<{tag}"), format!("</{tag}"));

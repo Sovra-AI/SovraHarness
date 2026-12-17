@@ -394,6 +394,7 @@ pub fn start_with_auth(
             groups: None,
             schedule_search: None,
             notifications: None,
+            screen_packages: None,
             updates: None,
         },
     )
@@ -455,6 +456,8 @@ pub struct RuntimeServices {
     pub schedule_search: Option<SearchClient>,
     /// Private folder for the notification list. `None` keeps it for this run only.
     pub notifications: Option<std::path::PathBuf>,
+    /// Keeps the libraries and fonts that screens use.
+    pub screen_packages: Option<std::path::PathBuf>,
     /// Looking for and installing new versions. `None` says this copy can't update itself.
     pub updates: Option<UpdatesConfig>,
 }
@@ -570,6 +573,7 @@ async fn serve(
         groups: group_services,
         schedule_search: schedule_search_override,
         notifications: notifications_directory,
+        screen_packages,
         updates: updates_config,
     } = services;
     let channels = connections::Channels {
@@ -706,6 +710,7 @@ async fn serve(
             handle: handle.clone(),
         }),
         events.clone(),
+        screen_packages,
     );
     screens.tidy(&handle);
     let mut code = code::CodeRuntime::start(
@@ -1429,9 +1434,12 @@ async fn serve(
                     let schedule_tools = schedules.tools_for(&session_id);
                     let observer = inputs.clone();
                     let chrome_bridge = Arc::clone(&chrome_bridge);
+                    let screen_search = web_search_enabled.then(|| search.clone());
                     Box::new(move |base: AdkHarness| {
                         let base = base.with_artifact_saver(saver).unwrap_or(base);
-                        let base = base.with_screens(&screen_maker).unwrap_or(base);
+                        let base = base
+                            .with_screens(&screen_maker, screen_search.as_ref())
+                            .unwrap_or(base);
                         let base = base.with_google(google_tools.as_ref()).unwrap_or(base);
                         let base = base.with_github(github_tools.as_ref()).unwrap_or(base);
                         let base = base

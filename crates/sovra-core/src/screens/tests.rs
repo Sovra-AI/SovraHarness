@@ -82,7 +82,7 @@ fn empty_oversized_and_misnamed_screens_are_refused() {
 #[test]
 fn the_page_passes_the_same_checks_as_an_installed_plugin_page() {
     let page = spec("<h1>Hi</h1>", "await sovra.data('cases')")
-        .and_then(|spec| spec.page("<b>Cases</b>"))
+        .and_then(|spec| spec.page("<b>Cases</b>", &Default::default()))
         .expect("page");
     page.validate().expect("checked package");
     let index = &page.assets["workspace/index.html"];
@@ -257,7 +257,7 @@ fn a_second_layer_of_escaping_is_undone_only_when_it_is_certain() {
 #[test]
 fn a_page_lets_sovra_see_what_went_wrong_in_its_script() {
     let page = ScreenSpec::new("", "<p></p>", "", "go()", Vec::new())
-        .and_then(|spec| spec.page("Cases"))
+        .and_then(|spec| spec.page("Cases", &Default::default()))
         .expect("a page");
     let index = &page.assets["workspace/index.html"];
     assert_eq!(index.matches("crossorigin=\"anonymous\"").count(), 2);
@@ -335,4 +335,53 @@ fn a_button_that_would_silently_do_nothing_is_sent_back() {
     ] {
         assert_eq!(named(fine), Ok(()), "{fine}");
     }
+}
+
+#[test]
+fn libraries_written_the_usual_way_are_collected_and_served_by_sovra() {
+    let html = r#"<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lora:wght@400;700">
+        <link rel="icon" href="https://x.example/i.png">
+        <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script><canvas id="a"></canvas>"#;
+    let css =
+        "@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700'); p{color:red}";
+    let linked = ScreenSpec::linked_packages(html, css);
+    assert_eq!(linked.len(), 3, "{linked:?}");
+    assert!(linked[1].ends_with("chart.js@4"));
+    let mut made = ScreenSpec::new("", html, css, "new Chart(a)", Vec::new()).expect("a screen");
+    assert_eq!(made.html, r#"<canvas id="a"></canvas>"#);
+    assert_eq!(made.css, "p{color:red}");
+    let wanted = made.wanted_packages(&[], linked);
+    assert_eq!(wanted[0], "font:Figtree");
+    assert_eq!(
+        wanted
+            .iter()
+            .filter(|name| name.contains("chart.js"))
+            .count(),
+        1
+    );
+
+    made.packages = vec![ScreenPackage {
+        name: "chart.js".into(),
+        url: "https://cdn.jsdelivr.net/npm/chart.js@4.6.3".into(),
+        kind: PackageKind::Script,
+        sha256: "a".into(),
+    }];
+    assert!(made.page("Cases", &Default::default()).is_err());
+    let files = [("a".to_owned(), "var Chart".to_owned())].into();
+    let page = made.page("Cases", &files).expect("a page");
+    let index = &page.assets["workspace/index.html"];
+    assert!(index.find("lib-0.js") < index.find("kit.js"));
+    assert!(!index.contains("https://"));
+    assert_eq!(page.assets["workspace/lib-0.js"], "var Chart");
+}
+
+#[test]
+fn a_screen_gets_the_plugin_rules_plus_only_what_is_already_inside_it() {
+    let plugin = crate::plugins::WORKSPACE_POLICY;
+    assert_eq!(
+        SCREEN_POLICY,
+        plugin
+            .replace("img-src 'self'", "img-src 'self' data:")
+            .replace("font-src 'none'", "font-src data:")
+    );
 }
