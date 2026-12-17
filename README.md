@@ -170,7 +170,7 @@ Say hello or start training.
 
 - Google: [Connect services →](docs/google.md)
 - Online services see what you send them; local AI does not. [Network details →](docs/network.md)
-- To get a newer version, pull the latest source and build it again.
+- To update, run the same build command again.
 
 ## Guides
 
@@ -184,7 +184,15 @@ Say hello or start training.
 Sovra is a native desktop app written in Rust, with GPUI for the interface. It
 needs no Node.js or Python. This repository is named SovraHarness.
 
-**Build from source.** Install Git and Rust through rustup (the toolchain is
+| Computer | Build command |
+| --- | --- |
+| Mac · Terminal | `curl -fsSL https://raw.githubusercontent.com/Sovra-AI/SovraHarness/main/scripts/build-macos.sh \| bash` |
+| Windows · PowerShell | `irm https://raw.githubusercontent.com/Sovra-AI/SovraHarness/main/scripts/build-windows.ps1 \| iex` |
+| Linux · Terminal | `curl -fsSL https://raw.githubusercontent.com/Sovra-AI/SovraHarness/main/scripts/build-linux.sh \| bash` |
+
+[What each command installs](docs/getting-started.md#build-from-source).
+
+**Build manually.** Install Git and Rust through rustup (the toolchain is
 pinned in [rust-toolchain.toml](rust-toolchain.toml)), plus your platform's
 build tools: Xcode command-line tools on macOS, the Visual Studio C++ build
 tools on Windows, or `./scripts/install-linux-deps.sh` on Linux.

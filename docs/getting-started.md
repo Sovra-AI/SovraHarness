@@ -7,13 +7,46 @@ model runs on its configured computer.
 
 ## Build Sovra from source
 
-Sovra is distributed from source for now. The [README](../README.md#build-from-source)
-has the current source version, prerequisites for each platform and the build
-commands. On Linux, follow the X11 and system-library setup in
-[Native development](development.md) before building.
+Sovra is built on your own computer from its source code. Installers are not
+published right now. One command does everything: it installs what is missing,
+downloads the source to a `SovraHarness` folder in your home folder, builds the
+app and prints where it is. The first build takes 20–60 minutes; later builds
+are faster.
 
-After `cargo xtask dev` opens the app, **Continue as guest** lets you try it
-without an account. To explore a workspace without connecting an AI, open
+| Your computer | Open | Paste this and press Enter |
+| --- | --- | --- |
+| Mac with an Apple chip | **Terminal** | `curl -fsSL https://raw.githubusercontent.com/Sovra-AI/SovraHarness/main/scripts/build-macos.sh \| bash` |
+| Windows, 64-bit | **PowerShell** | `irm https://raw.githubusercontent.com/Sovra-AI/SovraHarness/main/scripts/build-windows.ps1 \| iex` |
+| Linux, 64-bit (Ubuntu or Debian) | **Terminal** | `curl -fsSL https://raw.githubusercontent.com/Sovra-AI/SovraHarness/main/scripts/build-linux.sh \| bash` |
+
+What each command installs when it is missing:
+
+- **Mac:** the Xcode command-line tools (a window asks you to install them; run
+  the command again afterwards) and Rust.
+- **Windows:** Git, the Visual Studio C++ build tools and Rust, through
+  `winget`. Windows may ask for permission. Plugin workspaces also need
+  Microsoft Edge WebView2, which Windows 10 and 11 normally have.
+- **Linux:** the system libraries listed in
+  [install-linux-deps.sh](../scripts/install-linux-deps.sh), including
+  WebKitGTK 4.1 for plugin workspaces, then Rust. Ubuntu may ask for your
+  password.
+
+The command ends by printing where Sovra is, for example
+`~/SovraHarness/target/release/sovra` (`sovra.exe` on Windows). Run that to
+start Sovra. To update, run the same command again: it downloads the newest
+source and rebuilds. If you already have the source, run
+`./scripts/build-macos.sh`, `./scripts/build-linux.sh` or
+`scripts\build-windows.ps1` from inside it. Set `SOVRA_SOURCE_DIR` to use a
+different folder.
+
+### Linux: plugin workspaces need X11
+
+Use an **X11** desktop session. Save any open work and sign out. On Ubuntu's
+sign-in screen, select your name, choose **Ubuntu on Xorg** from the session
+menu, then sign in. Plugin workspaces do not currently open under Wayland.
+
+Sovra should show its sign-in screen, where **Continue as guest** lets you try
+it without an account. To try a workspace without connecting an AI, open
 **Skills → Add extra tools, charts and planning boards → Try the example**.
 
 ## Launch and sign in
