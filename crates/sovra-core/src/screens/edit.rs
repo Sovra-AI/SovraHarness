@@ -31,24 +31,25 @@ impl ScreenSpec {
                 ScreenPart::Css => ("css", &mut next.css),
                 ScreenPart::Script => ("script", &mut next.script),
             };
-            if edit.find.is_empty() {
+            let (find, replace) = (unescaped(&edit.find), unescaped(&edit.replace));
+            if find.is_empty() {
                 // Nothing to find means "add at the end", which is how models use it.
                 text.push('\n');
-                text.push_str(&edit.replace);
+                text.push_str(&replace);
                 continue;
             }
-            match text.matches(edit.find.as_str()).count() {
-                1 => *text = text.replacen(edit.find.as_str(), &edit.replace, 1),
+            match text.matches(find.as_str()).count() {
+                1 => *text = text.replacen(find.as_str(), &replace, 1),
                 0 => {
                     return Err(format!(
                         "The {name} does not contain this text, so nothing was changed: {}. Call read_screen and copy it exactly.",
-                        short(&edit.find)
+                        short(&find)
                     ));
                 }
                 many => {
                     return Err(format!(
                         "The {name} contains this text {many} times, so nothing was changed: {}. Include more of the lines around it.",
-                        short(&edit.find)
+                        short(&find)
                     ));
                 }
             }
@@ -60,6 +61,83 @@ impl ScreenSpec {
 fn short(text: &str) -> String {
     let start: String = text.chars().take(80).collect();
     format!("`{start}`")
+}
+
+/// Undoes a second layer of escaping. Small models sometimes write `\"` for every
+/// quote, which breaks the whole screen. When not one plain quote is left, no text in
+/// it can have been opened by one, so dropping the backslashes cannot change working
+/// code. Line breaks are restored only when none came through.
+pub(super) fn unescaped(text: &str) -> String {
+    let plain_quote = text
+        .match_indices('"')
+        .any(|(at, _)| !text[..at].ends_with('\\'));
+    if plain_quote || !text.contains("\\\"") {
+        return text.to_owned();
+    }
+    let text = text.replace("\\\"", "\"");
+    if text.contains('\n') {
+        text
+    } else {
+        text.replace("\\n", "\n").replace("\\t", "\t")
+    }
+}
+
+/// Where `name(` is called as a browser function: not `my_name(`, `thing.name(` or a
+/// function the screen wrote itself.
+fn calls(script: &str, name: &str) -> bool {
+    let call = format!("{name}(");
+    !script.contains(&format!("function {call}"))
+        && !script.contains(&format!("const {name} "))
+        && script.match_indices(&call).any(|(at, _)| {
+            let before = script[..at].trim_end_matches("window.");
+            !before.ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '.'))
+        })
+}
+
+/// Mistakes that would leave a button doing nothing, with no error to show for it.
+pub(super) fn silent_failure(script: &str, sources: &[super::ScreenSource]) -> Option<String> {
+    if calls(script, "confirm") {
+        return Some("`confirm()` never opens in a screen, so the code behind it would not run. Remove it: Sovra itself asks the person before anything is changed in a service. For the person's own entries, use a second button press.".into());
+    }
+    if calls(script, "prompt") {
+        return Some(
+            "`prompt()` never opens in a screen. Put an input on the screen instead.".into(),
+        );
+    }
+    let names = || {
+        let known: Vec<_> = sources.iter().map(|source| source.name.as_str()).collect();
+        if known.is_empty() {
+            "It has none: add it to `data`.".to_owned()
+        } else {
+            format!("It has: {}.", known.join(", "))
+        }
+    };
+    script.split("sovra.data(").skip(1).find_map(|rest| {
+        let rest = rest.trim_start();
+        let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let name = rest[1..].split(quote).next()?;
+        (!sources.iter().any(|source| source.name == name)).then(|| {
+            format!(
+                "The script asks for sovra.data({quote}{name}{quote}), but the screen has no data with that name. {}",
+                names()
+            )
+        })
+    })
+}
+
+/// A sealed page may not reload itself, so the call models reach for after a change
+/// would do nothing and leave old records on show. `ui.refresh` does what they meant.
+pub(super) fn without_reload(script: &str) -> String {
+    [
+        "window.location.reload(",
+        "document.location.reload(",
+        "self.location.reload(",
+        "location.reload(",
+    ]
+    .iter()
+    .fold(script.to_owned(), |text, call| {
+        text.replace(call, "ui.refresh(")
+    })
 }
 
 /// Separates `<style>` and `<script>` blocks from the markup, and drops the

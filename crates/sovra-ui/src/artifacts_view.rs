@@ -50,6 +50,7 @@ pub(crate) fn kind_icon(kind: ArtifactKind) -> IconName {
         ArtifactKind::Picture => IconName::Image,
         ArtifactKind::Data => IconName::Braces,
         ArtifactKind::Note => IconName::StickyNote,
+        ArtifactKind::Screen => IconName::AppWindow,
     }
 }
 
@@ -200,7 +201,11 @@ fn reading_text(id: impl Into<gpui_kit::ElementId>, markdown: String) -> gpui_ki
 ///
 /// A nested text view in this page never asks its code block to highlight, so
 /// the colours would not reach the screen. These runs are the highlight.
-fn coloured_source(language: &str, content: &str, cx: &gpui_kit::App) -> gpui_kit::AnyElement {
+pub(crate) fn coloured_source(
+    language: &str,
+    content: &str,
+    cx: &gpui_kit::App,
+) -> gpui_kit::AnyElement {
     let t = design::tokens(cx);
     let mono = cx.theme().mono_font_family.clone();
     let mono_size = cx.theme().mono_font_size;
@@ -256,7 +261,9 @@ fn open_piece_body(
     content: &str,
     cx: &gpui_kit::App,
 ) -> gpui_kit::AnyElement {
-    if kind.previews_as_source() {
+    if kind == ArtifactKind::Screen {
+        reading_text(id, sovra_core::screens::summary_of(content)).into_any_element()
+    } else if kind.previews_as_source() {
         coloured_source(language, content, cx)
     } else {
         reading_text(id, content.to_owned()).into_any_element()
@@ -1431,6 +1438,18 @@ impl ArtifactsView {
                     })),
             );
         }
+        if artifact.kind == ArtifactKind::Screen {
+            let screen_id = artifact.id.clone();
+            actions = actions.child(
+                design::primary_button("artifact-open-screen", "Open", cx)
+                    .icon(Icon::new(IconName::AppWindow))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if let Some(shell) = view.shell.upgrade() {
+                            shell.update(cx, |shell, cx| shell.open_screen(&screen_id, cx));
+                        }
+                    })),
+            );
+        }
         if artifact.kind == ArtifactKind::Project {
             let project_id = artifact.id.clone();
             actions = actions.child(
@@ -1542,7 +1561,8 @@ impl ArtifactsView {
                 }
             }
         }
-        if !self.editing {
+        // A screen is changed by saying what to change, beside the screen itself.
+        if !self.editing && artifact.kind != ArtifactKind::Screen {
             actions = actions.child(
                 design::button("artifact-edit", "Edit", cx)
                     .icon(Icon::new(IconName::Pencil))
@@ -2318,6 +2338,10 @@ fn artifact_card(
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let id = artifact.id.clone();
+    let details = artifact.id.clone();
+    let is_screen = artifact.kind == ArtifactKind::Screen;
+    let unkept =
+        is_screen && artifact.source.message_id == sovra_core::screens::UNKEPT_SCREEN_MESSAGE;
     let made_by = if artifact.source.author.is_empty() {
         "You".to_owned()
     } else {
@@ -2368,6 +2392,11 @@ fn artifact_card(
             }),
             cx,
         ))
+        .children(unkept.then(|| {
+            div()
+                .sovra_text(TextRole::Caption, cx)
+                .child("Not kept yet. Open it and press Keep, or it goes after 7 days.")
+        }))
         .child(div().sovra_text(TextRole::Caption, cx).child(format!(
             "{}{}{}",
             if artifact.pinned { "Favorite · " } else { "" },
@@ -2379,11 +2408,29 @@ fn artifact_card(
             folder
         )))
         .child(
-            h_flex().child(
-                design::button(("artifact-open", index), "Open", cx)
-                    .small()
-                    .accessibility_label(format!("Open {}", artifact.title))
-                    .on_click(cx.listener(move |view, _, _, cx| view.show(&id, cx))),
-            ),
+            h_flex()
+                .flex_wrap()
+                .gap(t.space.compact)
+                .child(
+                    design::button(("artifact-open", index), "Open", cx)
+                        .small()
+                        .accessibility_label(format!("Open {}", artifact.title))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            // A screen is for using, so it opens live, not as a file.
+                            match view.shell.upgrade().filter(|_| is_screen) {
+                                Some(shell) => {
+                                    shell.update(cx, |shell, cx| shell.open_screen(&id, cx));
+                                }
+                                None => view.show(&id, cx),
+                            }
+                        })),
+                )
+                .children(is_screen.then(|| {
+                    design::button(("artifact-details", index), "Details", cx)
+                        .ghost()
+                        .small()
+                        .accessibility_label(format!("Details of {}", artifact.title))
+                        .on_click(cx.listener(move |view, _, _, cx| view.show(&details, cx)))
+                })),
         )
 }

@@ -909,7 +909,11 @@ fn render_artifact_saved(
                     div()
                         .sovra_text(TextRole::Caption, cx)
                         .text_color(t.text_secondary)
-                        .child(format!("{} saved to Artifacts", kind.label())),
+                        .child(if kind == sovra_core::artifacts::ArtifactKind::Screen {
+                            "A screen made for you".to_owned()
+                        } else {
+                            format!("{} saved to Artifacts", kind.label())
+                        }),
                 )
                 .children(address),
         )

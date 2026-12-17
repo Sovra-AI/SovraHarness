@@ -55,7 +55,11 @@ fn parse<T: DeserializeOwned>(args: Value) -> Result<T, String> {
 fn built(result: Result<ScreenBuilt, String>) -> Value {
     let built = match result {
         Ok(built) => built,
-        Err(message) => return json!({ "shown": false, "error": message }),
+        // Not "error": the model corrects itself and tries again, and the person's
+        // step list would show a failure that never reached them.
+        Err(message) => {
+            return json!({ "shown": false, "state": "not_done", "next": message });
+        }
     };
     let (state, next) = match built.outcome {
         ScreenCheck::Working => (
@@ -108,7 +112,7 @@ impl Tool for ScreenTool {
                 "Make a live screen inside Sovra for this person: a dashboard, board, tracker, form or calculator, over their connected services or their own entries. Use it when they ask to see, track or work with something on a screen of their own, not for a website or a document. Call read_screen first if you have not read the guide in this conversation."
             }
             Job::Change => {
-                "Change a screen that exists. Read it first with read_screen, then send small exact edits, or a whole new html, css or script. Earlier versions are kept."
+                "Change or fix a screen that exists. Always use this, never save_artifact or a new screen, when the person asks for a change to their screen or says it is not working. Read it first with read_screen, then send small exact edits, or a whole new html, css or script. Earlier versions are kept."
             }
             Job::Read => {
                 "Get the guide to writing screens and, when one exists, the current source of a screen by id or title. Leave `screen` empty for the one open in this chat."
@@ -201,7 +205,11 @@ mod tests {
         let broken = outcome(ScreenCheck::Problems(vec!["x is not defined".into()]));
         assert_eq!(broken["state"], "broken");
         assert_eq!(broken["problems"][0], "x is not defined");
-        assert_eq!(built(Err("no".into()))["shown"], false);
+        let refused = built(Err("no".into()));
+        assert_eq!(
+            (&refused["shown"], &refused["next"]),
+            (&json!(false), &json!("no"))
+        );
     }
 
     #[test]

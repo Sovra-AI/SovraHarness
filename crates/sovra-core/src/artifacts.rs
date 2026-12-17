@@ -210,13 +210,7 @@ impl ArtifactKind {
     pub fn previews_as_source(self) -> bool {
         matches!(
             self,
-            Self::Code
-                | Self::Diagram
-                | Self::Webpage
-                | Self::Picture
-                | Self::Data
-                | Self::Project
-                | Self::Screen
+            Self::Code | Self::Diagram | Self::Webpage | Self::Picture | Self::Data | Self::Project
         )
     }
 
@@ -396,6 +390,9 @@ impl Artifact {
 
     /// A short preview line for cards.
     pub fn preview(&self) -> String {
+        if self.kind == ArtifactKind::Screen {
+            return truncate(&crate::screens::summary_of(&self.content), 240);
+        }
         let line = self
             .content
             .lines()

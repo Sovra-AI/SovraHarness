@@ -50,6 +50,7 @@ impl Skill {
             "development" => "Test Sovra while developing",
             "settings" => "Appearance, server sign-in & settings",
             "team" => "Chat with one helper or a chosen group",
+            "build-ui" => "Build a screen of your own",
             "artifacts" => "Open your saved work library",
             "decisions" => "Keep a company decision and its reasons",
             "outside-parties" => "Keep one page for each supplier, partner or tool",
@@ -235,6 +236,10 @@ impl Skill {
             "team" => (
                 "Research tea and coffee, sort out sleep, write a letter, plan a budget, pack for a trip, and check a contract. A question can ask one helper or several, and the same helper can answer two parts at once.".to_owned(),
                 "/team Research the history of tea. Research the science of coffee. I can't sleep and I feel stress. Write a letter. Plan the budget. Pack for the trip. Check this contract for a scam.".to_owned(),
+            ),
+            "build-ui" => (
+                "Show my open court cases as a board, with anything due this week at the top. Keep it, change it later by asking, or throw it away.".to_owned(),
+                "/build-ui A packing list for my trip, with boxes to tick and how many are left.".to_owned(),
             ),
             "decisions" => (
                 "Record why we chose a supplier, the quoted evidence, who accepted it and when to review it.".to_owned(),
@@ -965,6 +970,16 @@ pub fn builtin_skills() -> Vec<Skill> {
                 "<what to save>",
             )
         },
+        procedure(
+            "build-ui",
+            "Build a screen of your own",
+            "Use when someone wants a live screen inside Sovra made for them, such as a dashboard, board, tracker or form over their connected services or their own entries.",
+            "Computer",
+            &["screen", "dashboard", "build-screen"],
+            &["build_screen", "change_screen", "read_screen"],
+            crate::screens::SCREEN_GUIDE,
+            "<what you want to see>",
+        ),
         procedure(
             "deploy-website",
             "Run your website",

@@ -121,7 +121,7 @@ pub struct Shell {
     focus_handle: FocusHandle,
     history_compact: bool,
     history_overlay_open: bool,
-    inspector_docked: bool,
+    pub(crate) inspector_docked: bool,
     /// The window is short for its text size: the composer leaves out its tips.
     pub(crate) short_window: bool,
     /// The window's (width, height) in rems, for pop-up panels that must fit inside it.
@@ -132,7 +132,7 @@ pub struct Shell {
     /// starting or opening another chat never throws words away.
     text_drafts: std::collections::HashMap<String, String>,
     /// Text to put into the message box on the next frame (a restored draft).
-    pending_composer_text: Option<String>,
+    pub(crate) pending_composer_text: Option<String>,
     /// Lets a first "delete" click expire if it is not followed by a second.
     delete_confirm_timer: Option<Task<()>>,
     _rename_events: Subscription,
@@ -145,6 +145,7 @@ pub struct Shell {
     pub(crate) pending_helper_setup: Option<(&'static str, std::time::Instant)>,
     pub(crate) skill_library: crate::skill_library::SkillLibrary,
     pub(crate) plugins: crate::plugin_browser::PluginBrowser,
+    pub(crate) screen: crate::screen_pane::ScreenPane,
     pub(crate) voice: crate::voice_view::VoiceUi,
     pub(crate) notifications_ui: crate::notifications_view::NotificationsUi,
     pub(crate) knowledge_map: crate::knowledge_map::MapView,
@@ -920,6 +921,9 @@ impl Shell {
                                     .update(cx, |view, cx| view.set_zone(zone.clone(), cx));
                             }
                         }
+                        if let sovra_core::Event::Screens(event) = &event {
+                            shell.screen_event(event, cx);
+                        }
                         if let sovra_core::Event::Artifacts(event) = &event {
                             if let Some((_, view)) = &shell.plugins.workspace {
                                 view.update(cx, |view, cx| view.artifact_event(event, cx));
@@ -1406,6 +1410,7 @@ impl Shell {
             pending_helper_setup: None,
             skill_library,
             plugins,
+            screen: crate::screen_pane::ScreenPane::default(),
             voice: crate::voice_view::VoiceUi::default(),
             notifications_ui: crate::notifications_view::NotificationsUi::default(),
             knowledge_map: crate::knowledge_map::MapView::new(window, cx),
@@ -1785,6 +1790,12 @@ impl Shell {
 
     /// Opens one artifact in the Artifacts page (from a chat card).
     pub fn open_artifact(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.state.artifacts.artifacts.iter().any(|artifact| {
+            artifact.id == id && artifact.kind == sovra_core::artifacts::ArtifactKind::Screen
+        }) {
+            self.open_screen(id, cx);
+            return;
+        }
         self.saved_page = SavedPage::Work;
         self.select_tab(NavTab::Artifacts, cx);
         self.artifacts_view.update(cx, |view, cx| view.show(id, cx));
@@ -3185,6 +3196,14 @@ impl Render for Shell {
             self.annotate_skill(window, cx);
         }
         let compact = Self::sidebar_rail(window);
+        self.sync_screen(
+            !(self.state.route != ScreenRoute::MainWorkspace
+                || self.notifications_ui.open
+                || window.has_active_dialog(cx)
+                || window.has_active_sheet(cx)
+                || (self.history_compact && self.history_overlay_open)),
+            cx,
+        );
         if let Some((_, workspace)) = &self.plugins.workspace {
             let visible = !(self.state.route != ScreenRoute::MainWorkspace
                 || self.state.active_tab != NavTab::Plugins
@@ -3736,7 +3755,25 @@ impl Shell {
                             ))
                         }),
                     );
+                let screen = self.render_screen(cx);
+                let screen_open = screen.is_some();
+                if let Some(screen) = screen {
+                    body = if self.inspector_docked {
+                        body.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .border_l_1()
+                                .border_color(cx.theme().border)
+                                .child(screen),
+                        )
+                    } else {
+                        body.child(div().absolute().inset_0().occlude().child(screen))
+                    };
+                }
                 if self.state.active_tab == NavTab::Chat
+                    && !screen_open
                     && self.code_panel_open
                     && let Some(panel) = crate::code_panel::render(&self.state, cx)
                 {

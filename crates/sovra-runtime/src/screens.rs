@@ -3,7 +3,7 @@
 //! the screen Sovra opened, checked by the rules in `sovra_core::screens`, and anything
 //! that may change something waits for the person.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -17,7 +17,7 @@ use sovra_core::plugins::{PluginStore, WorkspaceOutcome, WorkspaceReply};
 use sovra_core::screens::{
     MAX_SCREEN_ANSWER_BYTES, MAX_SCREEN_REQUESTS_PER_MINUTE, Permission, ScreenAction, ScreenBuilt,
     ScreenChange, ScreenCheck, ScreenCommand, ScreenDraft, ScreenEvent, ScreenMaker,
-    ScreenQuestion, ScreenRequest, ScreenSource, ScreenSpec, UNKEPT_SCREEN_DAYS,
+    ScreenQuestion, ScreenRequest, ScreenSource, ScreenSpec, SeenAnswer, UNKEPT_SCREEN_DAYS,
     UNKEPT_SCREEN_MESSAGE, bind_sources, describe_request, permission, screen_data_id,
 };
 use tokio::sync::oneshot;
@@ -35,6 +35,36 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 2
 
 type Offers = Box<dyn Fn(&str) -> Vec<ToolOffer> + Send + Sync>;
 
+/// The connected tools each chat has called, by service and tool name.
+#[derive(Clone, Default)]
+pub(crate) struct TriedTools(Arc<Mutex<BTreeSet<(String, String, String)>>>);
+
+impl TriedTools {
+    pub(crate) fn note(&self, call: &RemoteCall) {
+        let mut tried = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        // A forgotten call costs one repeated look, so a full list just starts again.
+        if tried.len() >= 4_096 {
+            tried.clear();
+        }
+        tried.insert((
+            call.session_id.clone(),
+            call.service_id.clone(),
+            call.tool.clone(),
+        ));
+    }
+
+    fn has(&self, chat: &str, source: &ScreenSource) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&(
+                chat.to_owned(),
+                source.service_id.clone(),
+                source.tool.clone(),
+            ))
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct ScreenRuntime {
     inner: Arc<Inner>,
@@ -46,6 +76,7 @@ struct Inner {
     offers: Offers,
     caller: Arc<dyn RemoteToolCaller>,
     events: Sender<Event>,
+    tried: TriedTools,
     next: AtomicU64,
     state: Mutex<State>,
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
@@ -70,6 +101,8 @@ struct Session {
     busy: bool,
     recent: VecDeque<Instant>,
     question: Option<(u32, oneshot::Sender<bool>)>,
+    /// Its latest answers, so a question can name a record instead of a number.
+    seen: VecDeque<SeenAnswer>,
 }
 
 impl std::fmt::Debug for ScreenRuntime {
@@ -93,11 +126,16 @@ impl ScreenRuntime {
                 offers,
                 caller,
                 events,
+                tried: TriedTools::default(),
                 next: AtomicU64::new(FIRST_SESSION),
                 state: Mutex::default(),
                 tasks: Mutex::default(),
             }),
         }
+    }
+
+    pub(crate) fn tried(&self) -> TriedTools {
+        self.inner.tried.clone()
     }
 
     pub(crate) fn maker(&self) -> Arc<dyn ScreenMaker> {
@@ -177,12 +215,22 @@ impl ScreenRuntime {
                     let _ = answer.send(allow);
                 }
             }
-            ScreenCommand::Open { id, request_id } => {
-                self.spawn(handle, async move { runtime.open(&id, request_id).await });
+            ScreenCommand::Open {
+                id,
+                session_id,
+                request_id,
+            } => {
+                self.spawn(handle, async move {
+                    runtime.open(&id, &session_id, request_id).await;
+                });
             }
-            ScreenCommand::Allow { id, request_id } => self.spawn(handle, async move {
+            ScreenCommand::Allow {
+                id,
+                session_id,
+                request_id,
+            } => self.spawn(handle, async move {
                 match runtime.allow(&id).await {
-                    Ok(()) => runtime.open(&id, request_id).await,
+                    Ok(()) => runtime.open(&id, &session_id, request_id).await,
                     Err(message) => {
                         runtime
                             .emit(ScreenEvent::Failed {
@@ -250,7 +298,7 @@ impl ScreenRuntime {
         Ok((screen, spec))
     }
 
-    async fn open(&self, id: &str, request_id: u64) {
+    async fn open(&self, id: &str, chat: &str, request_id: u64) {
         let failed = |message: String| ScreenEvent::Failed {
             request_id,
             message,
@@ -258,7 +306,7 @@ impl ScreenRuntime {
         let opened = async {
             let (screen, spec) = self.load(id).await?;
             let allowed = self.allowed(id).await;
-            let offers = (self.inner.offers)(&screen.source.session_id);
+            let offers = (self.inner.offers)(chat);
             let waiting: Vec<_> = spec
                 .waiting(|source| access(&offers, source), &allowed)
                 .into_iter()
@@ -284,18 +332,18 @@ impl ScreenRuntime {
                 return Err("Four screens are already open. Close one first.".to_owned());
             }
             let session = self.inner.next.fetch_add(1, Ordering::Relaxed);
-            let chat = screen.source.session_id;
-            state.latest.insert(chat.clone(), id.to_owned());
+            state.latest.insert(chat.to_owned(), id.to_owned());
             state.sessions.insert(
                 session,
                 Session {
                     id: id.to_owned(),
-                    chat,
+                    chat: chat.to_owned(),
                     spec: Arc::new(spec),
                     last_request: 0,
                     busy: false,
                     recent: VecDeque::new(),
                     question: None,
+                    seen: VecDeque::new(),
                 },
             );
             Ok(ScreenEvent::Opened {
@@ -478,7 +526,13 @@ impl ScreenRuntime {
                 ));
             }
             Permission::Ask => {
-                let question = ScreenQuestion::Change(describe_request(source, &arguments));
+                let seen: Vec<SeenAnswer> = self
+                    .state()
+                    .sessions
+                    .get(&session)
+                    .map(|open| open.seen.iter().cloned().collect())
+                    .unwrap_or_default();
+                let question = ScreenQuestion::Change(describe_request(source, &arguments, &seen));
                 self.confirm(session, request, question).await?;
             }
         }
@@ -492,7 +546,18 @@ impl ScreenRuntime {
         let output = tokio::time::timeout(CALL_TIMEOUT, call)
             .await
             .map_err(|_| format!("{} took too long to answer.", source.service_name))??;
-        answer(&output.text, &source.service_name)
+        let value = answer(&output.text, &source.service_name)?;
+        if let Some(open) = self.state().sessions.get_mut(&session) {
+            if open.seen.len() >= 6 {
+                open.seen.pop_front();
+            }
+            open.seen.push_back(SeenAnswer {
+                service_id: source.service_id.clone(),
+                label: source.label.clone(),
+                value: value.clone(),
+            });
+        }
+        Ok(value)
     }
 
     /// Waits for the person. No answer, a closed screen and "no" all mean no.
@@ -590,12 +655,11 @@ impl ScreenRuntime {
             session_id: chat.to_owned(),
         })
         .await;
-        let outcome = match tokio::time::timeout(CHECK_TIMEOUT, told).await {
-            Ok(Ok(outcome)) => outcome,
-            Ok(Err(_)) | Err(_) => {
-                self.state().checks.remove(&screen.id);
-                ScreenCheck::NotSeen
-            }
+        let outcome = if let Ok(Ok(outcome)) = tokio::time::timeout(CHECK_TIMEOUT, told).await {
+            outcome
+        } else {
+            self.state().checks.remove(&screen.id);
+            ScreenCheck::NotSeen
         };
         ScreenBuilt {
             id: screen.id,
@@ -645,7 +709,20 @@ impl ScreenRuntime {
 #[async_trait::async_trait]
 impl ScreenMaker for ScreenRuntime {
     async fn build(&self, session_id: &str, draft: ScreenDraft) -> Result<ScreenBuilt, String> {
-        let sources = bind_sources(draft.data, &(self.inner.offers)(session_id))?;
+        let offers = (self.inner.offers)(session_id);
+        let sources = bind_sources(draft.data, &offers)?;
+        // A model that has not seen an answer guesses its field names, and the person
+        // gets a screen full of blanks. Only tools that just read are safe to try.
+        if let Some(source) = sources.iter().find(|source| {
+            access(&offers, source) == ToolAccess::Reads
+                && !self.inner.tried.has(session_id, source)
+        }) {
+            return Err(format!(
+                "Nothing was built yet, because you have not seen what `{}` answers. Call `{}` now, then build the screen using the exact field names in its answer.",
+                source.name,
+                sovra_core::mcp::tool_alias(&source.service_id, &source.tool)
+            ));
+        }
         let spec = ScreenSpec::new(
             &draft.summary,
             &draft.html,

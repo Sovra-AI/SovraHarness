@@ -119,7 +119,11 @@ impl ScreenSpec {
     ) -> Result<Self, String> {
         // Small models put everything in one HTML document. Move the pieces to
         // where they are allowed to run instead of refusing the whole screen.
-        let (html, styles, scripts) = edit::split_document(html);
+        let (html, styles, scripts) = edit::split_document(&edit::unescaped(html));
+        let (css, script) = (
+            edit::unescaped(css),
+            edit::without_reload(&edit::unescaped(script)),
+        );
         let join = |own: &str, found: Vec<String>| {
             let mut all = found;
             if !own.trim().is_empty() {
@@ -131,11 +135,14 @@ impl ScreenSpec {
             format: SCREEN_FORMAT,
             summary: summary.trim().chars().take(400).collect(),
             html,
-            css: join(css, styles),
-            script: join(script, scripts),
+            css: join(&css, styles),
+            script: join(&script, scripts),
             sources,
         };
         spec.validate()?;
+        if let Some(problem) = edit::silent_failure(&spec.script, &spec.sources) {
+            return Err(problem);
+        }
         Ok(spec)
     }
 
@@ -221,17 +228,16 @@ impl ScreenSpec {
     /// The files the embedded browser serves, in the same checked package form as an
     /// installed plugin page, so both go through one hardened path.
     pub fn page(&self, title: &str) -> Result<PluginWorkspace, String> {
+        // `crossorigin`: a sandboxed page is its own origin, and without this the
+        // browser hides what went wrong in a script behind "Script error.".
         let index = format!(
-            "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<link rel=\"stylesheet\" href=\"kit.css\">\n<link rel=\"stylesheet\" href=\"screen.css\">\n</head>\n<body>\n{}\n<script src=\"kit.js\"></script>\n<script src=\"screen.js\"></script>\n</body>\n</html>\n",
+            "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<link rel=\"stylesheet\" href=\"kit.css\">\n<link rel=\"stylesheet\" href=\"screen.css\">\n</head>\n<body>\n{}\n<script src=\"kit.js\" crossorigin=\"anonymous\"></script>\n<script src=\"screen.js\" crossorigin=\"anonymous\"></script>\n</body>\n</html>\n",
             crate::artifacts::html_escape(title),
             self.html
         );
         // In a function of its own, so a screen's names never collide with the kit's,
         // and `await` works at the top as every model expects.
-        let script = format!(
-            "(async () => {{\n{}\n}})().catch(error => {{ setTimeout(() => {{ throw error; }}); }});\n",
-            self.script
-        );
+        let script = format!("ui.start(async () => {{\n{}\n}});\n", self.script);
         let assets: std::collections::BTreeMap<String, String> = [
             ("workspace/index.html", index),
             (
@@ -307,17 +313,108 @@ pub fn permission(
     }
 }
 
+/// An answer a screen was given, kept to put names to record numbers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SeenAnswer {
+    pub service_id: String,
+    pub label: String,
+    pub value: Value,
+}
+
+/// The title of the one record this number belongs to, from what the same service
+/// answered. Never from the page, which could claim any name.
+fn record_name(seen: &[SeenAnswer], service_id: &str, key: &str, wanted: &Value) -> Option<String> {
+    fn search<'a>(
+        value: &'a Value,
+        keys: &[&str],
+        wanted: &Value,
+        depth: u8,
+        found: &mut Vec<&'a str>,
+    ) {
+        match value {
+            Value::Array(items) if depth > 0 => {
+                for item in items {
+                    search(item, keys, wanted, depth - 1, found);
+                }
+            }
+            Value::Object(fields) if depth > 0 => {
+                if keys.iter().any(|key| fields.get(*key) == Some(wanted)) {
+                    let name = ["title", "name", "label", "subject", "summary"]
+                        .iter()
+                        .filter_map(|name| fields.get(*name)?.as_str())
+                        .find(|name| !name.trim().is_empty());
+                    // A match without a name still counts: it may be the real one.
+                    found.push(name.unwrap_or_default());
+                }
+                for item in fields.values() {
+                    search(item, keys, wanted, depth - 1, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let lower = key.to_ascii_lowercase();
+    if !lower.ends_with("id") || !(wanted.is_number() || wanted.is_string()) {
+        return None;
+    }
+    let keys: &[&str] = if lower.ends_with("_id") {
+        &[key, "id"]
+    } else {
+        &[key]
+    };
+    // The latest answer wins: an older one may hold a name that has since changed.
+    let mut names = Vec::new();
+    let answers: Vec<_> = seen
+        .iter()
+        .filter(|seen| seen.service_id == service_id)
+        .collect();
+    for answer in answers.iter().rev() {
+        let mut found = Vec::new();
+        search(&answer.value, keys, wanted, 6, &mut found);
+        found.sort_unstable();
+        found.dedup();
+        match found.as_slice() {
+            [] => {}
+            [name] if !name.is_empty() => {
+                if !names.iter().any(|(label, _)| *label == answer.label) {
+                    names.push((answer.label.clone(), (*name).to_owned()));
+                }
+            }
+            // Two records share the number, so no name is certain.
+            _ => return None,
+        }
+    }
+    let [(label, name)] = names.as_slice() else {
+        return None;
+    };
+    let line = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let short: String = line.chars().filter(|c| !c.is_control()).take(80).collect();
+    Some(format!("“{short}” in {label}"))
+}
+
+/// What a saved screen shows, in words. Its code is only ever shown on request.
+pub fn summary_of(content: &str) -> String {
+    ScreenSpec::parse(content)
+        .ok()
+        .map(|spec| spec.summary)
+        .filter(|summary| !summary.trim().is_empty())
+        .unwrap_or_else(|| "A screen made for you.".to_owned())
+}
+
 /// The question on the confirmation strip: every detail, in words.
-pub fn describe_request(source: &ScreenSource, arguments: &Value) -> String {
+pub fn describe_request(source: &ScreenSource, arguments: &Value, seen: &[SeenAnswer]) -> String {
     let details: Vec<String> = arguments
         .as_object()
         .into_iter()
         .flatten()
         .map(|(name, value)| {
+            let known = record_name(seen, &source.service_id, name, value)
+                .map(|record| format!(" ({record})"))
+                .unwrap_or_default();
             let value = value
                 .as_str()
                 .map_or_else(|| value.to_string(), str::to_owned);
-            format!("{}: {value}", name.replace('_', " "))
+            format!("{}: {value}{known}", name.replace('_', " "))
         })
         .collect();
     let what = format!("{} · {}", source.service_name, source.label);
@@ -466,6 +563,8 @@ pub trait ScreenMaker: Send + Sync + std::fmt::Debug {
 pub enum ScreenCommand {
     Open {
         id: String,
+        /// The chat it opens beside.
+        session_id: String,
         request_id: u64,
     },
     Request {
@@ -478,6 +577,7 @@ pub enum ScreenCommand {
     /// The person allowed every source this screen has now.
     Allow {
         id: String,
+        session_id: String,
         request_id: u64,
     },
     /// Their answer to one [`ScreenEvent::Ask`].

@@ -47,6 +47,8 @@
     };
   }, writable: true });
 
+  Object.defineProperty(window, "__sovraChanged", { value: () => { window.dispatchEvent(new CustomEvent("sovra-changed")); } });
+
   // Point at a part of the screen to talk about it. Only Sovra's own button starts it.
   let stop = null;
   function describe(element) {

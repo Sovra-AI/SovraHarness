@@ -12,6 +12,7 @@ use gpui_kit::{
     Render, StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _, Window,
     canvas, div,
 };
+use sovra_core::screens::{SCREEN_BRIDGE, ScreenCommand};
 use sovra_core::{
     Command,
     plugins::{
@@ -116,7 +117,43 @@ const NOTICE_TIME: std::time::Duration = std::time::Duration::from_secs(8);
 /// How long the page may take to say whether it has unsaved changes.
 const ANSWER_TIME: std::time::Duration = std::time::Duration::from_millis(400);
 
+/// Which worker answers this page. The browser and its limits are the same for both.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Host {
+    Plugin,
+    Screen,
+}
+
+impl Host {
+    fn request(self, session: u64, message: String) -> Command {
+        match self {
+            Self::Plugin => Command::Plugins(PluginCommand::Workspace(WorkspaceCommand::Request {
+                session,
+                message,
+            })),
+            Self::Screen => Command::Screens(ScreenCommand::Request { session, message }),
+        }
+    }
+
+    fn close(self, session: u64) -> Command {
+        match self {
+            Self::Plugin => Command::Plugins(PluginCommand::Workspace(WorkspaceCommand::Close {
+                session,
+            })),
+            Self::Screen => Command::Screens(ScreenCommand::Close { session }),
+        }
+    }
+
+    fn bridge(self) -> &'static str {
+        match self {
+            Self::Plugin => BRIDGE,
+            Self::Screen => SCREEN_BRIDGE,
+        }
+    }
+}
+
 pub(crate) struct WorkspaceView {
+    host: Host,
     session: u64,
     package: Arc<PluginWorkspace>,
     client: Client,
@@ -149,6 +186,49 @@ impl WorkspaceView {
     }
 
     pub(crate) fn new(
+        session: u64,
+        package: Arc<PluginWorkspace>,
+        client: Client,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::hosted(Host::Plugin, session, package, client, cx)
+    }
+
+    /// A screen an AI made, answered by the screens worker.
+    pub(crate) fn screen(
+        session: u64,
+        package: Arc<PluginWorkspace>,
+        client: Client,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::hosted(Host::Screen, session, package, client, cx)
+    }
+
+    pub(crate) fn screen_reply(&mut self, reply: &WorkspaceReply, cx: &mut Context<Self>) {
+        self.reply(reply);
+        cx.notify();
+    }
+
+    /// Tells a screen that a change the person agreed to went through.
+    pub(crate) fn changed(&self) {
+        if let Some(browser) = &self.browser
+            && let Err(error) = browser.evaluate_script("window.__sovraChanged()")
+        {
+            tracing::warn!(%error, "screen could not refresh after a change");
+        }
+    }
+
+    /// Lets the person point at a part of a screen, or stops it.
+    pub(crate) fn pick(&self, on: bool) {
+        if let Some(browser) = &self.browser
+            && let Err(error) = browser.evaluate_script(&format!("window.__sovraPick({on})"))
+        {
+            tracing::warn!(%error, "screen could not start pointing");
+        }
+    }
+
+    fn hosted(
+        host: Host,
         session: u64,
         package: Arc<PluginWorkspace>,
         client: Client,
@@ -211,6 +291,7 @@ impl WorkspaceView {
             }
         });
         Self {
+            host,
             session,
             package,
             client,
@@ -338,17 +419,17 @@ impl WorkspaceView {
     fn fail(&mut self, message: String) {
         self.ipc.set(IpcState::Closed);
         self.browser = None;
-        self.problem = Some(message);
-        let _ = self.client.send(Command::Plugins(PluginCommand::Workspace(
-            WorkspaceCommand::Close {
-                session: self.session,
-            },
-        )));
+        self.problem = Some(match self.host {
+            Host::Plugin => message,
+            Host::Screen => message.replace("workspace", "screen"),
+        });
+        let _ = self.client.send(self.host.close(self.session));
     }
 
     fn reply(&mut self, reply: &WorkspaceReply) {
         finish_ipc(&self.ipc);
-        if let sovra_core::plugins::WorkspaceOutcome::Ok { value } = &reply.outcome
+        if self.host == Host::Plugin
+            && let sovra_core::plugins::WorkspaceOutcome::Ok { value } = &reply.outcome
             && value
                 .get("revision")
                 .and_then(serde_json::Value::as_u64)
@@ -493,7 +574,7 @@ impl WorkspaceView {
         let navigated = Cell::new(false);
         let package = Arc::clone(&self.package);
         let client = self.client.clone();
-        let session = self.session;
+        let (host, session) = (self.host, self.session);
         let loaded = self.signal.clone();
         let failed = self.signal.clone();
         let ipc = Rc::clone(&self.ipc);
@@ -507,26 +588,19 @@ impl WorkspaceView {
             .with_navigation_handler(move |url| {
                 allow_initial_navigation(&navigation_url, &url, &navigated)
             })
-            .with_initialization_script_for_main_only(BRIDGE, false)
+            .with_initialization_script_for_main_only(host.bridge(), false)
             .with_ipc_handler(move |request| {
                 // Publisher scripts can call Wry's raw IPC directly. Bound that
                 // ingress before the shared Client queue, independently of JS.
                 match admit_ipc(&ipc, request.body().len()) {
                     IpcAdmission::Forward => {
-                        if client.send(Command::Plugins(PluginCommand::Workspace(
-                            WorkspaceCommand::Request {
-                                session,
-                                message: request.into_body(),
-                            },
-                        ))).is_err() {
+                        if client.send(host.request(session, request.into_body())).is_err() {
                             ipc.set(IpcState::Closed);
                             let _ = failed.try_send(NativeEvent::Failed("Sovra could not receive this workspace action. Reopen to try again; saved data is kept.".into()));
                         }
                     }
                     IpcAdmission::Reject => {
-                        let _ = client.send(Command::Plugins(PluginCommand::Workspace(
-                            WorkspaceCommand::Close { session },
-                        )));
+                        let _ = client.send(host.close(session));
                         let _ = failed.try_send(NativeEvent::Failed("The workspace sent too much data or too many actions at once. Reopen it to try again; saved data is kept.".into()));
                     }
                     IpcAdmission::Ignore => {}
@@ -568,11 +642,7 @@ impl WorkspaceView {
 
 impl Drop for WorkspaceView {
     fn drop(&mut self) {
-        let _ = self.client.send(Command::Plugins(PluginCommand::Workspace(
-            WorkspaceCommand::Close {
-                session: self.session,
-            },
-        )));
+        let _ = self.client.send(self.host.close(self.session));
     }
 }
 

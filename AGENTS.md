@@ -434,8 +434,10 @@ Design and sources: `docs/teams-and-artifacts.md`.
   icon in `artifacts_view::kind_icon`, and nothing else.
 - **Anything an agent produces must be saveable.** Replies and code blocks have
   **Save**; agents with tools get `save_artifact` via `AdkHarness::with_artifact_saver`.
-- **Artifacts are never executed in-app.** Preview as source; HTML, SVG and Mermaid
-  open in the browser from a throwaway copy.
+- **Artifacts are never executed in-app, except screens.** Preview as source; HTML, SVG and
+  Mermaid open in the browser from a throwaway copy. `ArtifactKind::Screen` runs only in the
+  sealed plugin browser, reaches only the services its person allowed, and asks before every
+  change (`docs/screens.md`). Never run another kind, or a screen anywhere else.
 - **Plain words for non-technical people.** Say "helper", "Save", "Open in browser" —
   never "persona", "agent" or "export". Never lose work: edits keep versions, deletes
   are soft and ask twice, built-in helpers switch off instead of being deleted.

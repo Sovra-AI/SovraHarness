@@ -133,7 +133,11 @@ fn approval_follows_what_is_sent_not_what_it_is_called() {
 #[test]
 fn the_question_shows_every_detail() {
     let source = source();
-    let text = describe_request(&source, &source.arguments_with(&json!({"case_id": 12})));
+    let text = describe_request(
+        &source,
+        &source.arguments_with(&json!({"case_id": 12})),
+        &[],
+    );
     assert_eq!(
         text,
         "Court records · Your open cases\ncase id: 12\nstatus: open"
@@ -227,4 +231,108 @@ fn page_messages_are_bounded_and_links_are_what_they_look_like() {
 #[test]
 fn what_a_screen_remembers_has_a_valid_private_place() {
     crate::plugins::workspace_data_file(&screen_data_id("artifact-12ab"), 1).expect("valid name");
+}
+
+#[test]
+fn a_second_layer_of_escaping_is_undone_only_when_it_is_certain() {
+    let spec = |html: &str, script: &str| {
+        ScreenSpec::new("", html, "", script, Vec::new()).expect("a screen")
+    };
+    let broken = spec(
+        r#"<div id=\"cases\"></div>"#,
+        "await ui.load(\\\"#cases\\\", go);\nconst a = 'one\\ntwo';",
+    );
+    assert_eq!(broken.html, r#"<div id="cases"></div>"#);
+    assert_eq!(
+        broken.script,
+        "await ui.load(\"#cases\", go);\nconst a = 'one\\ntwo';"
+    );
+    let one_line = spec("<p></p>", r#"// count\nshow(\"a\");"#);
+    assert_eq!(one_line.script, "// count\nshow(\"a\");");
+    // Working code keeps its own escapes.
+    let fine = r#"show("She said \"yes\"\n");"#;
+    assert_eq!(spec("<p></p>", fine).script, fine);
+}
+
+#[test]
+fn a_page_lets_sovra_see_what_went_wrong_in_its_script() {
+    let page = ScreenSpec::new("", "<p></p>", "", "go()", Vec::new())
+        .and_then(|spec| spec.page("Cases"))
+        .expect("a page");
+    let index = &page.assets["workspace/index.html"];
+    assert_eq!(index.matches("crossorigin=\"anonymous\"").count(), 2);
+}
+
+#[test]
+fn the_question_names_the_record_only_when_it_is_certain() {
+    let source = source();
+    let seen = |label: &str, value: Value| SeenAnswer {
+        service_id: source.service_id.clone(),
+        label: label.into(),
+        value,
+    };
+    let ask = |seen: &[SeenAnswer]| describe_request(&source, &json!({"case_id": 12}), seen);
+    let cases = seen(
+        "Your open cases",
+        json!({"cases": [{"id": 12, "title": "A v\nB"}, {"id": 2, "title": "C v D"}]}),
+    );
+    assert!(
+        ask(std::slice::from_ref(&cases)).ends_with("case id: 12 (“A v B” in Your open cases)")
+    );
+    // Another list with the same number, two records with it, a record without a
+    // name and another service's answer are all no reason to say a name.
+    let people = seen("People", json!([{"id": 12, "name": "Sam"}]));
+    let twice = seen(
+        "Cases",
+        json!([{"id": 12, "title": "A"}, {"id": 12, "title": "B"}]),
+    );
+    let nameless = seen("Cases", json!([{"id": 12}]));
+    let other = SeenAnswer {
+        service_id: "elsewhere".into(),
+        ..cases.clone()
+    };
+    for unsure in [
+        vec![cases, people],
+        vec![twice],
+        vec![nameless],
+        vec![other],
+    ] {
+        assert!(ask(&unsure).ends_with("case id: 12"), "{unsure:?}");
+    }
+}
+
+#[test]
+fn a_reload_a_sealed_page_cannot_do_becomes_a_refresh() {
+    let made = spec(
+        "<p></p>",
+        "go(); window.location.reload(); location.reload(true);",
+    );
+    assert_eq!(
+        made.expect("a screen").script,
+        "go(); ui.refresh(); ui.refresh(true);"
+    );
+}
+
+#[test]
+fn a_button_that_would_silently_do_nothing_is_sent_back() {
+    let named =
+        |script: &str| ScreenSpec::new("", "<p></p>", "", script, vec![source()]).map(|_| ());
+    for (script, why) in [
+        ("if (confirm('Sure?')) go();", "confirm()"),
+        ("if (!window.confirm(x)) return;", "confirm()"),
+        ("const name = prompt('Name');", "prompt()"),
+        ("sovra.data( 'nowhere', {})", "nowhere"),
+    ] {
+        let problem = named(script).expect_err(script);
+        assert!(problem.contains(why), "{problem}");
+    }
+    let name = source().name;
+    for fine in [
+        "dialog.confirm(1); reconfirm(2);",
+        "function confirm(x) {} confirm(1);",
+        "sovra.data(which); say('prompt');",
+        &format!("sovra.data(\"{name}\")"),
+    ] {
+        assert_eq!(named(fine), Ok(()), "{fine}");
+    }
 }

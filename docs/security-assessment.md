@@ -468,3 +468,21 @@ with `--development-mcp --second`.
 A paired phone can stage a user-selected JPEG in the currently observed chat. The desktop checks the session, revision, chat identity and size, decodes the image using the normal attachment reader, and chooses its own storage ID. Sending the draft uses the saved picture model, or the active chat model when it supports image input and no picture model was assigned. Phone dictation uses the phone’s speech service and supplies editable text.
 
 A paired phone can fetch a sent attachment by its chat and attachment IDs. Each chunk requires a live authenticated session and a matching attachment on a message in an active chat. The phone cannot supply a filesystem path. iPhone previews a temporary private copy. Android grants read access to the selected viewer for that file.
+
+### Screens written by a model
+
+`/build-ui` runs model-written HTML and JavaScript inside Sovra. The page is treated as hostile.
+
+- It loads in the sealed plugin browser under `WORKSPACE_POLICY`: no connections, frames,
+  workers or inline script, and only its own files.
+- Each message is size-limited, parsed strictly and answered one at a time, at most 90 a minute.
+  A page can name a data source but not a service or tool.
+- Approval covers the service, tool and fixed details together, and is stored apart from what the
+  page can save. A changed source needs a new approval.
+- A tool the service marks as changing things asks each time. The question is drawn by Sovra,
+  outside the page. A record's name in it comes from the service's answers, never from the page.
+- Remaining risk: the read-only mark comes from the service and is not verified. A page can also
+  draw misleading text inside its own area.
+
+Evidence: [screen rules](../crates/sovra-core/src/screens.rs),
+[screen runtime](../crates/sovra-runtime/src/screens.rs).

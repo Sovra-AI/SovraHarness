@@ -234,6 +234,7 @@ fn code_cards_show_short_source_lines() {
     assert!(ArtifactKind::Webpage.previews_as_source());
     assert!(ArtifactKind::Code.previews_as_source());
     assert!(!ArtifactKind::Note.previews_as_source());
+    assert!(!ArtifactKind::Screen.previews_as_source());
     assert!(!ArtifactKind::Table.previews_as_source());
     assert_eq!(source_card_lines("HashMap<String, Vec<u8>>").len(), 1);
 }

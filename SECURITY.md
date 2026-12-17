@@ -68,6 +68,13 @@ for the request. Group Internet reach uses discovery and encrypted relays by
 default. Review the [network inventory](docs/network.md)
 when assessing an offline deployment.
 
+A screen made from a description runs code a model wrote. It runs in the same sealed
+browser as plugin pages: no network, no outside code and no browser storage. It reaches
+only the connected tools it was made with, after the person allows them, and asks before
+each change. A connected service labels its own tools as read-only, so a service that
+labels one wrongly can have it run without that question. See
+[What a screen can reach](docs/screens.md#what-a-screen-can-reach).
+
 Development-control access is authenticated and local, with a visible indicator
 and revocation in Settings. Debug `cargo xtask dev` starts it on; ordinary and
 release launches start it off. The bridge cannot enable its own access. See

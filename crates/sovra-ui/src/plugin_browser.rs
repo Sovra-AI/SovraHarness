@@ -290,6 +290,9 @@ impl Shell {
     pub(crate) fn development_workspace(
         &self,
     ) -> Option<Entity<crate::plugin_workspace::WorkspaceView>> {
+        if let Some(screen) = self.development_screen() {
+            return Some(screen);
+        }
         (self.state.active_tab == sovra_core::NavTab::Plugins
             && self.plugins.workspace_exit.is_none())
         .then(|| {

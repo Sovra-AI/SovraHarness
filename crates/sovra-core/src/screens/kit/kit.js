@@ -73,7 +73,8 @@ const ui = (() => {
     draw();
     return h("div", { class: "scroll" }, h("table", {}, h("thead", {}, head), body));
   }
-  const stat = (label, value, note) => h("div", { class: "card stat" }, h("span", { class: "dim" }, label), h("b", {}, value), note && h("span", { class: "dim" }, note));
+  const tone = word => word === "good" || word === "bad" ? word : null;
+  const stat = (label, value, note) => tone(note) ? h("div", { class: "card stat" }, h("span", { class: "dim" }, label), h("b", { class: note }, value)) : h("div", { class: "card stat" }, h("span", { class: "dim" }, label), h("b", {}, value), note && h("span", { class: "dim" }, note));
   const card = (heading, ...content) => h("section", { class: "card" }, heading && h("h2", {}, heading), content);
   const badge = (label, tone) => h("span", { class: `badge ${tone || ""}` }, label);
   const empty = message => h("p", { class: "notice" }, message || "Nothing to show yet.");
@@ -96,19 +97,47 @@ const ui = (() => {
     svg.append(path);
     return h("div", {}, svg, h("div", { class: "row dim", style: { justifyContent: "space-between" } }, h("span", {}, items[0].label), h("span", {}, items[items.length - 1].label)));
   }
-  function board(list, key, draw, order) {
+  function board(list, key, draw, order, options = {}) {
+    if (!list.length) return empty(options.empty);
     const groups = new Map((order || []).map(name => [name, []]));
     for (const row of list) { const name = text(row[key]) || "Other"; if (!groups.has(name)) groups.set(name, []); groups.get(name).push(row); }
-    return h("div", { class: "board" }, [...groups].map(([name, group]) => h("section", {}, h("h3", {}, `${name} (${group.length})`), group.map(row => h("div", { class: "card" }, draw(row))))));
+    // Small models invent stages. Empty columns would push the real records out of view.
+    const columns = [...groups].filter(([, group]) => group.length || options.keepEmpty);
+    return h("div", { class: "board" }, columns.map(([name, group]) => h("section", {}, h("h3", {}, `${name} (${group.length})`), group.map(row => h("div", { class: "card" }, draw(row))))));
   }
+  // Every place filled by `load`, so it can be filled again after a change.
+  const loads = new Map(); let started = 0, whole = null, markup = [];
   // Loads, shows progress, and on failure says so with a way to try again.
   async function load(where, get, draw) {
     const place = find(where);
+    loads.set(place, () => load(where, get, draw)); started++;
     show(place, h("p", { class: "dim", role: "status" }, "Loading…"));
     try { show(place, draw(await get())); }
     catch (error) {
       show(place, h("div", { class: "notice", role: "alert" }, h("p", {}, error.message || "This could not be loaded."), button("Try again", () => load(where, get, draw))));
     }
   }
-  return Object.freeze({ h, show, load, rows, table, stat, card, badge, empty, button, bars, line, board, date, number, money, daysUntil, title });
+  // Runs the screen's own script. Without `load` there is nothing to fill again, so
+  // a refresh puts the first markup back and runs the script from the top.
+  function start(script) {
+    whole = script; markup = [...document.body.childNodes].filter(node => node.nodeName !== "SCRIPT").map(node => node.cloneNode(true));
+    return script().catch(error => { setTimeout(() => { throw error; }); });
+  }
+  async function refresh() {
+    const places = [...loads].filter(([place]) => place.isConnected);
+    if (places.length) { for (const [, again] of places) await again(); return; }
+    loads.clear();
+    for (const node of [...document.body.childNodes]) if (node.nodeName !== "SCRIPT") node.remove();
+    document.body.prepend(...markup.map(node => node.cloneNode(true)));
+    if (whole) await whole();
+  }
+  // Sovra says when a change the person agreed to went through. Old records left on
+  // show would invite the same change twice, unless the screen already reloaded them.
+  window.addEventListener("sovra-changed", () => { const before = started; setTimeout(() => { if (started === before) refresh(); }, 400); });
+  // The browser's own message box cannot open here, so its words go on the page.
+  window.alert = message => {
+    const note = h("div", { class: "notice row", role: "alert" }, h("span", {}, message), button("OK", () => note.remove()));
+    document.body.prepend(note);
+  };
+  return Object.freeze({ h, show, load, refresh, start, rows, table, stat, card, badge, empty, button, bars, line, board, date, number, money, daysUntil, title });
 })();

@@ -514,6 +514,8 @@ pub(crate) struct ToolRouter {
     pub(crate) services: Arc<dyn RemoteToolCaller>,
     pub(crate) code: Arc<CodeTools>,
     pub(crate) handle: tokio::runtime::Handle,
+    /// Where a chat's calls are noted, so a screen is built from answers already seen.
+    pub(crate) tried: Option<crate::screens::TriedTools>,
 }
 
 impl std::fmt::Debug for ToolRouter {
@@ -525,6 +527,9 @@ impl std::fmt::Debug for ToolRouter {
 #[async_trait::async_trait]
 impl RemoteToolCaller for ToolRouter {
     async fn call(&self, request: RemoteCall) -> Result<RemoteOutput, String> {
+        if let Some(tried) = &self.tried {
+            tried.note(&request);
+        }
         if !request.service_id.starts_with(PLUGIN_SERVICE_PREFIX) {
             return self.services.call(request).await;
         }
@@ -1118,6 +1123,7 @@ mod tests {
         tools.refresh(&library, &store, Some(&Engine::default()));
         let services = Arc::new(Services::default());
         let router = ToolRouter {
+            tried: None,
             services: services.clone(),
             code: Arc::clone(&tools),
             handle: tokio::runtime::Handle::current(),
@@ -1345,6 +1351,7 @@ mod tests {
         assert!(issues.is_empty(), "{issues:?}");
         let service = format!("plugin:{plugin_id}");
         let router = ToolRouter {
+            tried: None,
             services: Arc::new(Services::default()),
             code: Arc::clone(&tools),
             handle: tokio::runtime::Handle::current(),

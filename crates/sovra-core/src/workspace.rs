@@ -1739,7 +1739,7 @@ impl WorkspaceState {
         message.speaker = Some(crate::agui::Speaker {
             member_id: format!("service:{service_name}"),
             name: service_name.to_owned(),
-            icon: "link".into(),
+            icon: "🔗".into(),
             role: "Connected service".into(),
         });
         self.messages.push(message);

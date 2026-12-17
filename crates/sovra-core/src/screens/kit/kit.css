@@ -19,6 +19,8 @@ button, input, select, textarea { font: inherit; color: inherit; min-height: 2.2
 button { cursor: pointer; background: var(--soft); }
 button.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
 button:disabled { opacity: .55; cursor: default; }
+body > * + :not(h1):not(h2):not(h3):not(script) { margin-top: var(--gap); }
+h1 + *, h2 + *, h3 + * { margin-top: 0 !important; }
 .row { display: flex; flex-wrap: wrap; gap: var(--gap); align-items: center; }
 .grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
 .stack { display: grid; gap: var(--gap); }

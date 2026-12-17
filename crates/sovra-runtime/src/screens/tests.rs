@@ -67,6 +67,7 @@ impl Desk {
             Arc::clone(&court) as Arc<dyn RemoteToolCaller>,
             sender,
         );
+        runtime.tried().note(&looked());
         Self {
             runtime,
             court,
@@ -98,6 +99,7 @@ impl Desk {
         assert!(matches!(self.next().await, ScreenEvent::Ready { .. }));
         self.send(ScreenCommand::Allow {
             id: built.id.clone(),
+            session_id: "chat".into(),
             request_id: 1,
         });
         match self.next().await {
@@ -119,6 +121,16 @@ impl Desk {
             ScreenEvent::Replied { reply, .. } => reply.outcome,
             other => panic!("a reply, not {other:?}"),
         }
+    }
+}
+
+/// The chat asking the court for its cases before it builds.
+fn looked() -> RemoteCall {
+    RemoteCall {
+        service_id: "court".into(),
+        tool: "list_cases".into(),
+        arguments: json!({}),
+        session_id: "chat".into(),
     }
 }
 
@@ -148,7 +160,11 @@ async fn a_screen_shows_nothing_until_the_person_allows_its_services() {
         panic!("announced");
     };
     assert_eq!(session_id, "chat");
-    desk.send(ScreenCommand::Open { id, request_id: 7 });
+    desk.send(ScreenCommand::Open {
+        id,
+        session_id: "chat".into(),
+        request_id: 7,
+    });
     let ScreenEvent::NeedsPermission { sources, .. } = desk.next().await else {
         panic!("asks first");
     };
@@ -272,6 +288,7 @@ async fn a_change_is_checked_kept_as_a_version_and_can_be_undone() {
     // Allowed already, so it opens at once.
     desk.send(ScreenCommand::Open {
         id: id.clone(),
+        session_id: "chat".into(),
         request_id: 2,
     });
     let ScreenEvent::Opened { session, .. } = desk.next().await else {
@@ -332,4 +349,22 @@ async fn keeping_a_screen_clears_its_temporary_mark() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     panic!("the mark is cleared");
+}
+
+#[tokio::test]
+async fn a_screen_is_not_built_on_answers_nobody_has_looked_at() {
+    let desk = Desk::new();
+    let refused = desk.runtime.build("another chat", draft()).await;
+    let message = refused.expect_err("the field names would be guesses");
+    assert!(message.contains("connected_"), "{message}");
+    assert!(message.contains("cases"), "{message}");
+    desk.runtime.tried().note(&RemoteCall {
+        session_id: "another chat".into(),
+        ..looked()
+    });
+    // The tool that makes a change is never asked for just to look.
+    desk.runtime
+        .build("another chat", draft())
+        .await
+        .expect("built once it has looked");
 }

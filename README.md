@@ -113,7 +113,7 @@ Add public/private GitHub plugins or a folder.
 | [OpenCode](https://github.com/Sovra-AI/sovra-opencode) | Use OpenCode, which works with many AI services, for coding. |
 | [Markets and practice trading](https://github.com/Sovra-AI/sovra-trading-plugin) | Explore currency charts and practise with sample money. |
 
-[Plugins](docs/plugins.md) · [Sandboxes](docs/plugin-workspaces.md) · [Make your own](https://github.com/Sovra-AI/sovra-plugin-template)
+[Plugins](docs/plugins.md) · [Sandboxes](docs/plugin-workspaces.md) · [Screens](docs/screens.md) · [Make your own](https://github.com/Sovra-AI/sovra-plugin-template)
 
 <p align="center">
   <img src="docs/assets/readme/icon-train.svg" alt="Train your own AI" width="48">

@@ -700,6 +700,7 @@ async fn serve(
             })
         },
         Arc::new(plugins::code::ToolRouter {
+            tried: None,
             services: mcp.caller(),
             code: Arc::clone(&code_tools),
             handle: handle.clone(),
@@ -1480,6 +1481,7 @@ async fn serve(
                             Vec::new()
                         },
                         remote_caller: Arc::new(plugins::code::ToolRouter {
+                            tried: Some(screens.tried()),
                             services: mcp.caller(),
                             code: Arc::clone(&code_tools),
                             handle: handle.clone(),

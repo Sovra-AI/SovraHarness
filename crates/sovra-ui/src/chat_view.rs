@@ -1371,11 +1371,39 @@ fn render_assistant_segment(
                 }),
         );
     }
-    if let Some(part) = markdown
-        .answer
-        .segments
-        .get(segment)
-        .filter(|part| part.fed > part.start)
+    let raw = msg
+        .speaker
+        .as_ref()
+        .is_some_and(|speaker| speaker.member_id.starts_with("service:") && is_raw_data(&msg.text));
+    let raw_open = chat.work_open.get(&index).copied().unwrap_or(false);
+    if raw && first {
+        content = content.child(
+            h_flex().child(
+                design::button(
+                    ("service-data", index),
+                    if raw_open {
+                        "Hide the information"
+                    } else {
+                        "See the information it sent"
+                    },
+                    cx,
+                )
+                .ghost()
+                .xsmall()
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.chat.work_open.insert(index, !raw_open);
+                    shell.chat.remeasure_message(index);
+                    shell.refresh_transcript(cx);
+                })),
+            ),
+        );
+    }
+    if (!raw || raw_open)
+        && let Some(part) = markdown
+            .answer
+            .segments
+            .get(segment)
+            .filter(|part| part.fed > part.start)
     {
         let source = sovra_core::artifacts::ArtifactSource {
             session_id: state.session_id.clone(),
@@ -1633,6 +1661,12 @@ fn render_assistant_segment(
         .gap(t.chat.row_gap)
         .child(gutter)
         .child(content)
+}
+
+/// Data written for a program, not a person: folded away until asked for.
+fn is_raw_data(text: &str) -> bool {
+    let text = text.trim();
+    text.starts_with(['{', '[']) && serde_json::from_str::<serde_json::Value>(text).is_ok()
 }
 
 /// The words of chat message `id` as the reader sees them: a reply without
