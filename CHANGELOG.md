@@ -13,6 +13,24 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.32.0] — 2026-12-17
+
+- **The Chrome plugin works after one click.** Sovra opened Chrome on a blank
+  page and waited until it timed out, because Chrome forgets the helper when it
+  closes and the helper only connected after a button in a hidden panel was
+  pressed. Sovra now adds the helper at every launch, connects by itself, and
+  says **Ready** only when Chrome has connected. It opens the window again when
+  you closed it, and reconnects after Sovra restarts.
+- **Sovra reads the page it opens.** Opening a site, choosing a link or searching
+  returns the words, links and boxes of the page that follows. Plain names such
+  as `en.wikipedia.org` open, a search or link named in the request is used
+  without further prompting, and "now click the first one" goes on with the open
+  page. A connection that drops for a moment no longer ends the task.
+- **Linux can add Google Chrome too.** When Chrome is missing, Install Chrome
+  adds Google's package after the desktop asks for your password. The plugin no
+  longer needs Python.
+- **The website example on Skills works as written.** It now names a real site.
+
 ## [0.31.0] — 2026-12-17
 
 - From a paired phone you can choose a folder on your computer, like in a file explorer, to open a project you already have or to start a new one there. Needs the updated phone app.
@@ -5045,7 +5063,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.31.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.32.0...HEAD
+[0.32.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.29.1...v0.30.0
 [0.29.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.29.0...v0.29.1
