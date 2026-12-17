@@ -478,6 +478,10 @@ impl RemoteConnection for Connection {
             .map_err(|_| TransportError::Protocol("Malformed remote reply".into()))
     }
 
+    fn revoke(&self) {
+        self.0.close(0x5356u32.into(), b"pairing revoked");
+    }
+
     fn close(&self) {
         self.0.close(0u32.into(), b"remote control ended");
     }

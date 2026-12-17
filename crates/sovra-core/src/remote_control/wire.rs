@@ -31,6 +31,8 @@ pub enum RemoteOperation {
         name: String,
     },
     Hello {},
+    /// Revoke only the authenticated peer. An explicit connection close acknowledges it.
+    Disconnect {},
     Control {
         /// Random 32-byte values serialized as 64 hex digits, like endpoint IDs.
         generation: DeviceId,
@@ -230,6 +232,7 @@ mod tests {
     fn published_mobile_fixtures_match_the_wire_schema() {
         for text in [
             include_str!("fixtures/hello-request.json"),
+            include_str!("fixtures/disconnect-request.json"),
             include_str!("fixtures/pair-request.json"),
             include_str!("fixtures/inspect-request.json"),
             include_str!("fixtures/attach-photo-request.json"),
@@ -358,6 +361,7 @@ mod tests {
         assert_eq!(serde_json::to_string(&request).unwrap(), hello);
         for bad in [
             r#"{"version":1,"operation":{"op":"enable"}}"#,
+            r#"{"version":1,"operation":{"op":"disconnect","device_id":"spoof"}}"#,
             r#"{"version":1,"operation":{"op":"hello","device_id":"spoof"}}"#,
             r#"{"version":1,"operation":{"op":"hello"},"extra":true}"#,
         ] {

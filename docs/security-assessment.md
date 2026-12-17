@@ -171,8 +171,9 @@ redacted or that every UI target is safe; see the UI observation limits below.
 
 Pairing is a continuing trust grant. The runtime can restore listening for a
 remembered phone after launch. During a new pairing invitation, UI controls pause,
-but authorized record reads continue. A user must therefore distinguish stopping
-control, forgetting a phone, and simply closing a pairing card. A compromised
+but authorized record reads continue. Disconnect revokes only the selected device.
+A remote disconnect takes its identity from the authenticated connection and
+cannot name another phone. Removing the last phone also stops listening. A compromised
 paired phone is a materially different threat from an unauthenticated network
 peer. The transport uses iroh endpoints restricted to the remote-control ALPN,
 obtains peer identity from the established connection, and bounds request and
@@ -344,6 +345,14 @@ Evidence: [GitHub scopes](../crates/sovra-core/src/github.rs),
 [Google adapter](../crates/sovra-google/src/lib.rs),
 [Microsoft adapter](../crates/sovra-microsoft/src/lib.rs).
 
+The local database setup creates a database in the app profile and enables its
+built-in MCP server. The tools read, add, edit, archive and restore bounded
+records. They accept named fields and list names. MySQL uses fixed SQL and
+an account limited to reading and writing records and their archive flags. MySQL starts from pinned Oracle and Debian
+packages with digest checks, under the desktop user's account over a private
+Unix socket. The files rely on local filesystem protections. MCP results can
+reach the selected chat model. [Storage on this computer](local-storage.md).
+
 Online storage accepts plain HTTP only for a service on this computer.
 A home or office server has to use HTTPS. It describes
 separate permission to save and confirmation before replacement. Treat those
@@ -380,7 +389,7 @@ remote exploits. Plain HTTP, Windows file access, sign-in names, plugin time,
 and release upload are stated as they behave now. A second Windows account was
 not used, and same-user malware is still outside what a file access list stops.
 Keep development access off when
-unneeded, forget lost phones, review trusted recipients and scheduled sends,
+unneeded, disconnect lost phones, review trusted recipients and scheduled sends,
 use limited service credentials, and protect the host and its backups. Those
 steps reduce exposure without implying they repair the implementation gaps.
 

@@ -131,7 +131,7 @@ impl CatalogueGroup {
             Self::Ai => "Where Sovra's answers come from.",
             Self::Chat => "Talk to Sovra from your phone.",
             Self::Accounts => "Let Sovra help with your email, calendar, documents and code.",
-            Self::Storage => "Buckets and file servers Sovra can look through and save to.",
+            Self::Storage => "Databases on your computer, online buckets and file servers.",
             Self::Tools => "Add-on tools that give Sovra new skills.",
         }
     }
@@ -226,9 +226,9 @@ pub const KINDS: [KindCopy; 10] = [
     },
     KindCopy {
         kind: CatalogueKind::Storage,
-        title: "Online storage",
-        sentence: "Link a storage bucket or file server, like Amazon S3, Cloudflare R2, Backblaze, Azure or Nextcloud, so Sovra can find, read and save files there.",
-        action: "Add storage",
+        title: "Storage",
+        sentence: "Set up SQLite or MySQL on this computer, or link an online bucket or file server like Amazon S3, Cloudflare R2, Backblaze, Azure or Nextcloud.",
+        action: "Open storage",
     },
     KindCopy {
         kind: CatalogueKind::WebAddress,
@@ -426,7 +426,7 @@ pub fn catalogue_from(sources: &CatalogueSources<'_>) -> ConnectionCatalogue {
         (CatalogueKind::Google, google_phase(sources.google)),
         (CatalogueKind::GitHub, github_phase(sources.github)),
         (CatalogueKind::Microsoft, microsoft_phase(sources.microsoft)),
-        (CatalogueKind::Storage, storage_phase(sources.storage)),
+        (CatalogueKind::Storage, combined_storage_phase(sources)),
         (CatalogueKind::WebAddress, web_phase(sources.services)),
     ];
     for (kind, phase) in derived {
@@ -501,6 +501,9 @@ fn own_names(sources: &CatalogueSources<'_>) -> [(CatalogueKind, Vec<String>); 6
                 .places
                 .iter()
                 .map(|view| view.place.name.clone())
+                .chain(
+                    local_database_services(sources.services).map(|service| service.name.clone()),
+                )
                 .collect(),
         ),
         (
@@ -605,6 +608,31 @@ pub fn github_phase(state: &GitHubState) -> LinkPhase {
         GitHubState::NeedsSignIn(_) => LinkPhase::NeedsYou,
         GitHubState::NotConnected => LinkPhase::NotLinked,
         GitHubState::Connected(_) => LinkPhase::Linked,
+    }
+}
+
+fn local_database_services(services: &[McpService]) -> impl Iterator<Item = &McpService> {
+    use crate::storage::local::LocalDatabase;
+    services.iter().filter(|service| {
+        let crate::mcp::McpTransport::Program { command, args, .. } = &service.transport else {
+            return false;
+        };
+        LocalDatabase::from_program(command, args).is_some()
+    })
+}
+
+fn combined_storage_phase(sources: &CatalogueSources<'_>) -> LinkPhase {
+    let online = storage_phase(sources.storage);
+    let services = local_database_services(sources.services).filter(|service| service.enabled);
+    let phases: Vec<_> = services.map(|service| service.phase).collect();
+    if online == LinkPhase::Linked || phases.contains(&McpPhase::Connected) {
+        LinkPhase::Linked
+    } else if online == LinkPhase::NeedsYou || phases.contains(&McpPhase::Failed) {
+        LinkPhase::NeedsYou
+    } else if online == LinkPhase::Working || phases.contains(&McpPhase::Connecting) {
+        LinkPhase::Working
+    } else {
+        online
     }
 }
 

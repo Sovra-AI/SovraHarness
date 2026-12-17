@@ -95,6 +95,12 @@ and plugin-deadline checks:
   policy does not claim an OS sandbox, and it does not claim that an installer
   is signed when the signing secret was absent: that installer is not uploaded,
   and the platforms whose signature check passed are still uploaded.
+- One-click local database setup enables Sovra's built-in MCP tools for reading,
+  adding, editing, archiving and restoring records in an app-owned database. MySQL runs as the desktop user
+  from pinned SHA-256-verified packages. It listens on a private Unix socket,
+  with a fresh password for its limited SQL account on each start. The record
+  files use local filesystem protection. Records returned to chat may go to
+  the selected model provider. [Storage on this computer](docs/local-storage.md).
 - Online storage on the public internet, and on a home or office network, uses
   HTTPS. Plain HTTP is only for a service on this computer.
 - A sign-in name is resolved before it is used, and Sovra connects only to the
@@ -143,6 +149,11 @@ through its confined media reader, and stores decoded and re-encoded pixels.
 Static previews use visible project files recorded by Code’s successful writes.
 The phone can display these offline from the development server. Each update
 requires the result ID, session and current version to fetch its contents.
+
+**Disconnect** revokes the selected phone. A phone can remove only its own
+authenticated identity. Disconnecting the last phone stops listening and
+invalidates any pairing code. If the computer is offline, check its paired
+phones when it returns and disconnect any remaining entry there.
 
 A paired phone can stage a user-selected JPEG in the currently observed chat. The desktop checks the session, revision, chat identity and size, decodes the image using the normal attachment reader, and chooses its own storage ID. Sending the draft uses the saved picture model, or the active chat model when it supports image input and no picture model was assigned. Phone dictation uses the phone’s speech service and supplies editable text.
 

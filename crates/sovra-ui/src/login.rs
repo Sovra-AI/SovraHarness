@@ -387,7 +387,7 @@ fn google_waiting(auth_url: &str, cx: &mut Context<Shell>) -> impl IntoElement +
                         design::chrome(cx, ChromeKey::LoginOpenAgain),
                         cx,
                     )
-                    .on_click(cx.listener(|shell, _, _, cx| shell.open_google_page(cx))),
+                    .on_click(cx.listener(|_, _, _, cx| Shell::open_google_page(cx))),
                 )
                 .child(
                     design::button(
@@ -396,7 +396,9 @@ fn google_waiting(auth_url: &str, cx: &mut Context<Shell>) -> impl IntoElement +
                         cx,
                     )
                     .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(copy_url.clone()))
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                            copy_url.clone(),
+                        ));
                     }),
                 )
                 .child(

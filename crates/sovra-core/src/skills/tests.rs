@@ -667,7 +667,7 @@ fn say_shortcuts_follow_verified_install_sources_and_enabled_state() {
             skills: vec![say, settings],
             manifests: Vec::new(),
             module: None,
-            workspace_assets: Default::default(),
+            workspace_assets: std::collections::BTreeMap::new(),
             left_out: Vec::new(),
         };
         let (entry, bytes, pin) = snapshot.package().unwrap();

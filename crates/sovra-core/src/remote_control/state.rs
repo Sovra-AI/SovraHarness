@@ -14,6 +14,7 @@ pub enum RemoteCommand {
     Start,
     Stop,
     PairAnother,
+    CancelPairing,
     Forget {
         device: DeviceId,
     },

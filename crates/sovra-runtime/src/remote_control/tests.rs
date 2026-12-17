@@ -128,6 +128,9 @@ impl RemoteConnection for Connection {
     async fn request(&self, _: &RemoteRequest) -> Result<RemoteResponse, TransportError> {
         Err(TransportError::Closed)
     }
+    fn revoke(&self) {
+        self.close();
+    }
     fn close(&self) {
         self.requests.close();
     }
@@ -426,14 +429,74 @@ async fn pair_control_stop_reconnect_and_restart_through_client() {
     let forgotten = state(&client).await;
     assert_eq!(forgotten.phones, []);
     assert_eq!(forgotten.connected_phone, None);
-    let phone = endpoint.phone(peer).await;
+    assert!(forgotten.generation.is_none());
+    assert!(endpoint.closed.load(Ordering::SeqCst));
+    stop(&client, &fixture).await;
+    let (client, _) = fixture.start();
+    let restored = state(&client).await;
+    assert!(restored.phones.is_empty() && restored.generation.is_none());
+    stop(&client, &fixture).await;
+}
+
+#[tokio::test]
+async fn disconnect_only_revokes_the_authenticated_sender_and_stops_on_last_phone() {
+    let fixture = Fixture::new();
+    let (client, endpoints) = fixture.start();
+    state(&client).await;
+    send(&client, RemoteCommand::Start);
+    let first = state(&client).await;
+    let endpoint = endpoints.recv().await.unwrap();
+    let stranger = endpoint.phone(DeviceId([9; 32])).await;
     assert!(matches!(
-        phone.call(RemoteOperation::Hello {}).await,
+        stranger.call(RemoteOperation::Disconnect {}).await,
         RemoteResponse::Error {
             code: ErrorCode::NotPaired,
             ..
         }
     ));
+    let mut invitation = first.invitation.unwrap();
+    let mut phones = Vec::new();
+    for n in [1, 2] {
+        let phone = endpoint.phone(DeviceId([n; 32])).await;
+        assert_eq!(
+            phone
+                .call(RemoteOperation::Pair {
+                    secret: invitation.secret,
+                    name: format!("Phone {n}")
+                })
+                .await,
+            RemoteResponse::Paired {}
+        );
+        state(&client).await;
+        phones.push(phone);
+        send(&client, RemoteCommand::PairAnother);
+        invitation = state(&client).await.invitation.unwrap();
+    }
+    for (index, phone) in phones.iter().enumerate() {
+        let (reply, _response) = oneshot::channel();
+        phone
+            .0
+            .send(IncomingRequest {
+                request: RemoteRequest {
+                    version: 1,
+                    operation: RemoteOperation::Disconnect {},
+                },
+                reply: Box::new(Reply(reply)),
+            })
+            .await
+            .unwrap();
+        let after = state(&client).await;
+        assert!(phone.0.is_closed());
+        if index == 0 {
+            assert_eq!(after.phones.len(), 1);
+            assert_eq!(after.phones[0].device, DeviceId([2; 32]));
+            assert_eq!(after.generation, first.generation);
+        } else {
+            assert!(after.phones.is_empty());
+            assert!(after.invitation.is_none() && after.generation.is_none());
+            assert!(endpoint.closed.load(Ordering::SeqCst));
+        }
+    }
     stop(&client, &fixture).await;
 }
 
@@ -484,7 +547,7 @@ async fn failed_pair_save_does_not_grant_access_and_failed_forget_stops_access()
     let failed = state(&client).await;
     assert_eq!(failed.generation, None);
     assert_eq!(failed.phones.len(), 1);
-    assert!(failed.error.unwrap().contains("not forgotten"));
+    assert!(failed.error.unwrap().contains("could not be disconnected"));
     assert!(endpoint.closed.load(Ordering::SeqCst));
     stop(&client, &fixture).await;
 }

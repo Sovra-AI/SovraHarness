@@ -36,6 +36,8 @@ pub trait RemoteConnection: Send + Sync + std::fmt::Debug {
     async fn receive(&self) -> Result<IncomingRequest, TransportError>;
     /// Client-side operation used by reference clients and interoperability tests.
     async fn request(&self, request: &RemoteRequest) -> Result<RemoteResponse, TransportError>;
+    /// Signal durable removal, distinct from ordinary shutdown and transient loss.
+    fn revoke(&self);
     fn close(&self);
 }
 

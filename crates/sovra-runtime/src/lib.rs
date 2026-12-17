@@ -58,7 +58,10 @@ mod plugins;
 mod skills;
 mod storage;
 mod terminal;
-pub use mcp::{PiPrograms, SAMPLE_SERVER_FLAG, run_raspberry_pi_mcp_server, run_sample_mcp_server};
+pub use mcp::{
+    PiPrograms, SAMPLE_SERVER_FLAG, run_local_database_mcp_server, run_raspberry_pi_mcp_server,
+    run_sample_mcp_server,
+};
 pub use terminal::TerminalConfig;
 mod teams;
 mod training;

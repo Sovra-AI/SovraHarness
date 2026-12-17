@@ -16,7 +16,7 @@
   <tr>
     <td align="center" bgcolor="#1b1c22">
       <sub><strong>🟣 GITHUB MAIN · CURRENT VERSION</strong></sub><br>
-      <strong>0.28.2</strong> <!-- sovra-source-version --><br>
+      <strong>0.29.1</strong> <!-- sovra-source-version --><br>
       <sub>Build from source</sub>
     </td>
   </tr>
@@ -65,9 +65,11 @@
 
 ## It's yours
 
-Sovra runs on your computer. Start without an account. Add keys under **Models → API keys**. Keys stay in your keychain.
+Add keys under **Models → API keys**. They stay in your keychain.
 
-Paired phones support dictation, model switching, and **+** for camera, photos and chat options.
+On phones, dictate, switch models or tap **+** for camera, photos and chat options. **Disconnect** from either device.
+
+[Run coding agents in parallel](docs/coding-agents.md) · [Set up SQLite or MySQL](docs/local-storage.md)
 
 <p align="center">
   <img src="docs/assets/readme/icon-share.svg" alt="Share what you know" width="48">
@@ -75,7 +77,7 @@ Paired phones support dictation, model switching, and **+** for camera, photos a
 
 ## Share what you know
 
-Invite family or teammates with one link; everyone stays connected.
+Invite family or teammates with one link.
 
 <p align="center">
   <img src="docs/assets/readme/app-groups.png" alt="Sovra's Groups page: start a new group or join one, then share notes, letters and lists, ask each other, or borrow an AI" width="100%">
