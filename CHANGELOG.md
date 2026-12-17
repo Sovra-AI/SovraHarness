@@ -13,6 +13,12 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.31.0] — 2026-12-17
+
+- From a paired phone you can choose a folder on your computer, like in a file explorer, to open a project you already have or to start a new one there. Needs the updated phone app.
+- When a coding agent stops because its account ran out of credit, Sovra says so and what to do, instead of "Internal error". Other failures show the reason the agent gave.
+- The guides describe local testing only; GitHub is no longer mentioned as a way to test.
+
 ## [0.30.0] — 2026-12-17
 
 - Team chats use their conversation topic in history. Older team chats saved under “My team” show a title from their first message.
@@ -5039,7 +5045,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.31.0...HEAD
+[0.31.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.29.1...v0.30.0
 [0.29.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.29.0...v0.29.1
 [0.29.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.28.2...v0.29.0

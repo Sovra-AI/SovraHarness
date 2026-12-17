@@ -1,3 +1,0 @@
-- From a paired phone you can choose a folder on your computer, like in a file explorer, to open a project you already have or to start a new one there. Needs the updated phone app.
-- When a coding agent stops because its account ran out of credit, Sovra says so and what to do, instead of "Internal error". Other failures show the reason the agent gave.
-- The guides describe local testing only; GitHub is no longer mentioned as a way to test.
