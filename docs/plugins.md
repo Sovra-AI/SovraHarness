@@ -267,6 +267,10 @@ refused.
 Tools from switched-on plugins are offered to helpers in chats that may use your
 connected services, the same way as tools from **Connections**.
 
+The [WebAssembly sandbox guide](wasm-plugin-sandbox.md) follows a tool from
+package approval through execution, including how a workspace calls it
+and which limits Sovra applies.
+
 ### This repository is a code plugin
 
 SovraHarness itself is the first one: paste `Sovra-AI/SovraHarness` into **Add
