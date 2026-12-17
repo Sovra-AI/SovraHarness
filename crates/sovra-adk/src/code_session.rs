@@ -1097,12 +1097,14 @@ enum Kind {
     ReadPage,
     Skill,
     Knowledge,
+    Agents,
+    Tell,
     Question,
     Subagent,
 }
 
 impl Kind {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 16] = [
         Self::Read,
         Self::List,
         Self::Find,
@@ -1115,6 +1117,8 @@ impl Kind {
         Self::Fetch,
         Self::Skill,
         Self::Knowledge,
+        Self::Agents,
+        Self::Tell,
         Self::Question,
         Self::Subagent,
     ];
@@ -1325,8 +1329,11 @@ const QUESTION_TOOL: &str = "question";
 fn tools(access: &Arc<dyn ProjectAccess>, images: bool) -> Vec<Arc<dyn Tool>> {
     Kind::ALL
         .into_iter()
-        // A subagent never gets the tool, so delegation stays one level deep.
-        .filter(|kind| *kind != Kind::Subagent || access.offers_subagents())
+        // A subagent never gets these, so delegation stays one level deep and only
+        // the session's own helper speaks to other sessions.
+        .filter(|kind| {
+            !matches!(kind, Kind::Subagent | Kind::Agents | Kind::Tell) || access.offers_subagents()
+        })
         .map(|kind| {
             Arc::new(CodeTool {
                 kind,
@@ -1362,6 +1369,8 @@ impl Tool for CodeTool {
             Kind::ReadPage => "read_web_page",
             Kind::Skill => "skill",
             Kind::Knowledge => "search_knowledge",
+            Kind::Agents => sovra_core::code::agent_talk::LIST_TOOL,
+            Kind::Tell => sovra_core::code::agent_talk::MESSAGE_TOOL,
             Kind::Question => QUESTION_TOOL,
             Kind::Subagent => "subagent",
         }
@@ -1404,6 +1413,8 @@ impl Tool for CodeTool {
             Kind::Knowledge => {
                 "Search what Sovra remembers about this person and their work: preferences, decisions, notes, facts from earlier conversations and knowledge they added. Use it before asking something they may already have told Sovra."
             }
+            Kind::Agents => sovra_core::code::agent_talk::LIST_DESCRIPTION,
+            Kind::Tell => sovra_core::code::agent_talk::MESSAGE_DESCRIPTION,
             Kind::Question => {
                 "Use this tool when you need to ask the user questions during execution. This allows you to: 1. Gather user preferences or requirements 2. Clarify ambiguous instructions 3. Get decisions on implementation choices as you work 4. Offer choices to the user about what direction to take. Usage notes: a \"Type your own answer\" option is added automatically; don't include a separate option for free form answers. Set `multiple: true` to allow selecting more than one option. If you recommend a specific option, make that the first option in the list and add \"(Recommended)\" at the end of the label."
             }
@@ -1528,6 +1539,15 @@ impl Tool for CodeTool {
                     "limit": { "type": "integer", "minimum": 1, "maximum": MAX_KNOWLEDGE_LIMIT, "description": format!("How many facts to return (default {DEFAULT_KNOWLEDGE_LIMIT}).") }
                 },
                 "required": ["query"]
+            }),
+            Kind::Agents => json!({ "type": "object", "properties": {} }),
+            Kind::Tell => json!({
+                "type": "object",
+                "properties": {
+                    "agent": path("The agent's id from list_agents."),
+                    "message": path("What it needs to know, in a few sentences.")
+                },
+                "required": ["agent", "message"]
             }),
             Kind::Question => json!({
                 "type": "object",
@@ -1752,6 +1772,11 @@ fn parse(kind: Kind, args: &Value) -> Result<CodeToolRequest, String> {
                 .map_or(DEFAULT_KNOWLEDGE_LIMIT, |limit| {
                     limit.clamp(1, MAX_KNOWLEDGE_LIMIT)
                 }),
+        },
+        Kind::Agents => CodeToolRequest::ListAgents,
+        Kind::Tell => CodeToolRequest::MessageAgent {
+            agent: required("agent")?.trim().to_owned(),
+            message: required("message")?,
         },
         Kind::Subagent => CodeToolRequest::Subagent(SubagentRequest::new(
             &required("agent")?,

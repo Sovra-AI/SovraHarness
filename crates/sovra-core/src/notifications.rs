@@ -20,6 +20,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use serde::{Deserialize, Serialize};
 
 use crate::Timestamp;
+use crate::code::board::{AgentAsk, AgentBoard, AgentState};
+use crate::code::{CodeEvent, event_session};
 use crate::protocol::Event;
 use crate::schedules::{RunOutcome, ScheduleEvent};
 use crate::updates::{UpdateEvent, UpdateStatus};
@@ -55,6 +57,8 @@ pub enum NotificationKind {
     Update,
     Schedule,
     General,
+    /// A coding agent: it needs the person, finished, or could not carry on.
+    Agent,
 }
 
 /// The one button an item offers.
@@ -65,6 +69,8 @@ pub enum NotificationAction {
     InstallUpdate { version: String },
     /// Open the Schedules page.
     OpenSchedules,
+    /// Open this coding agent's session.
+    OpenAgent { session_id: String },
 }
 
 impl NotificationAction {
@@ -73,6 +79,7 @@ impl NotificationAction {
         match self {
             Self::InstallUpdate { .. } => "Restart to update",
             Self::OpenSchedules => "Open schedules",
+            Self::OpenAgent { .. } => "Open",
         }
     }
 }
@@ -209,6 +216,15 @@ impl Inbox {
         before != self.items.len()
     }
 
+    /// Forgets the items of agents that no longer wait: after a restart nothing is
+    /// running, so "needs your OK" from before it can't be answered.
+    pub fn drop_stale_agents(&mut self) -> bool {
+        let before = self.items.len();
+        self.items
+            .retain(|item| item.kind != NotificationKind::Agent || item.priority != Priority::High);
+        before != self.items.len()
+    }
+
     /// Applies a person's request. Returns whether anything changed.
     pub fn apply(&mut self, command: &NotificationCommand, now: Timestamp) -> bool {
         let changed = match command {
@@ -302,6 +318,8 @@ pub enum NotificationEvent {
 pub enum Derived {
     Post(Notification),
     Retract(String),
+    /// The person has seen what this item says; it stays in the list, read.
+    Read(String),
 }
 
 /// Turns the runtime's ordinary events into notifications, so a feature tells the
@@ -311,9 +329,88 @@ pub struct Deriver {
     schedule_names: BTreeMap<String, String>,
     seen_runs: BTreeSet<String>,
     seeded: bool,
+    /// Every coding agent, so an item can say which one and what it wants.
+    agents: AgentBoard,
+}
+
+/// The key of the one item a coding agent has at a time: what it needs now replaces
+/// what it said before.
+pub fn agent_key(session_id: &str) -> String {
+    format!("agent:{session_id}")
 }
 
 impl Deriver {
+    /// Every coding agent as of the last event, for paired phones.
+    pub fn agents(&self) -> &AgentBoard {
+        &self.agents
+    }
+
+    /// What an agent's change means for the bell: one item while it waits for the
+    /// person, has finished or is stuck, and none while it works.
+    fn agent(&mut self, event: &CodeEvent, now: Timestamp) -> Vec<Derived> {
+        if let CodeEvent::AgentNotStarted { title, message } = event {
+            return vec![Derived::Post(Notification::new(
+                "agent-start",
+                NotificationKind::Agent,
+                Priority::High,
+                format!("{} couldn’t start", truncate_chars(title, 60)),
+                message.clone(),
+                now,
+            ))];
+        }
+        let before = event_session(event)
+            .and_then(|id| self.agents.get(id))
+            .map(|card| {
+                (
+                    card.state,
+                    card.asks.first().map(|ask| ask.call_id().to_owned()),
+                )
+            });
+        let Some(id) = self.agents.apply(event, now) else {
+            return Vec::new();
+        };
+        let key = agent_key(id);
+        if matches!(event, CodeEvent::Seen { .. }) {
+            return vec![Derived::Read(key)];
+        }
+        let Some(card) = self.agents.get(id) else {
+            return Vec::new();
+        };
+        let ask = card.asks.first();
+        let after = (card.state, ask.map(|ask| ask.call_id().to_owned()));
+        if before.as_ref() == Some(&after) {
+            return Vec::new();
+        }
+        let name = truncate_chars(&card.title, 60);
+        let (priority, title, body) = match card.state {
+            AgentState::NeedsYou => (
+                Priority::High,
+                match ask {
+                    Some(AgentAsk::Question { .. }) => format!("{name} has a question"),
+                    _ => format!("{name} needs your OK"),
+                },
+                ask.map(AgentAsk::line).unwrap_or_default(),
+            ),
+            AgentState::Stuck => (
+                Priority::High,
+                format!("{name} couldn’t finish"),
+                card.doing.clone(),
+            ),
+            AgentState::Finished => (
+                Priority::Normal,
+                format!("{name} finished"),
+                card.doing.clone(),
+            ),
+            AgentState::Working | AgentState::Quiet => return vec![Derived::Retract(key)],
+        };
+        vec![Derived::Post(
+            Notification::new(key, NotificationKind::Agent, priority, title, body, now)
+                .with_action(NotificationAction::OpenAgent {
+                    session_id: id.to_owned(),
+                }),
+        )]
+    }
+
     pub fn observe(&mut self, event: &Event, now: Timestamp) -> Vec<Derived> {
         if let Event::Updates(UpdateEvent::State(state)) = event {
             return match &state.status {
@@ -341,6 +438,9 @@ impl Deriver {
         }) = event
         {
             return self.schedules(schedules, runs, now);
+        }
+        if let Event::Code(event) = event {
+            return self.agent(event, now);
         }
         Vec::new()
     }
@@ -423,7 +523,11 @@ pub fn when(now: Timestamp, at: Timestamp) -> String {
 
 /// Whether a fresh post should also appear as the computer's own notification.
 pub fn alerts(notification: &Notification) -> bool {
-    notification.priority == Priority::High || notification.kind == NotificationKind::Update
+    notification.priority == Priority::High
+        || matches!(
+            notification.kind,
+            NotificationKind::Update | NotificationKind::Agent
+        )
 }
 
 /// The one bell item for a newer `version`. The words stay the same while it

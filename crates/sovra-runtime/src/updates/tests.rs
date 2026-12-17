@@ -531,6 +531,7 @@ fn apply_derived(
             Derived::Post(note) => {
                 inbox.post(note, now);
             }
+            Derived::Read(_) => {}
             Derived::Retract(key) => {
                 inbox.retract(&key);
             }

@@ -1,25 +1,25 @@
 {
   "elements": [
     {
-      "target": "f4c3536d7e4cc0c7",
+      "target": "33cee322d94bf012",
       "visible": true,
       "bounds": {
-        "x": 889.0,
-        "y": -2989.0,
-        "width": 367.0,
-        "height": 3753.0
+        "x": 424.0,
+        "y": -1715.0,
+        "width": 688.0,
+        "height": 2463.0
       }
     },
     {
-      "target": "69adcdc9dd6968c6",
+      "target": "b428894401415181",
       "label": "Next, the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form. One more page for the sign-up form.",
       "role": "Article",
       "visible": true,
       "bounds": {
-        "x": 889.0,
-        "y": -854.0,
-        "width": 367.0,
-        "height": 1107.0
+        "x": 424.0,
+        "y": -357.0,
+        "width": 688.0,
+        "height": 594.0
       }
     },
     {
@@ -60,14 +60,14 @@
       "target": "22797b7906a2449b",
       "visible": true,
       "bounds": {
-        "x": 80.0,
+        "x": 12.0,
         "y": 7.5,
-        "width": 1001.0,
+        "width": 1069.0,
         "height": 18.0
       }
     },
     {
-      "target": "2084112b2b52d125",
+      "target": "1be875c18b33eaea",
       "visible": true,
       "bounds": {
         "x": 0.0,
@@ -87,7 +87,7 @@
       }
     },
     {
-      "target": "132ccae0eff9a97e",
+      "target": "42b6b6727709c139",
       "label": "Code workspace",
       "role": "Group",
       "visible": true,
@@ -99,7 +99,7 @@
       }
     },
     {
-      "target": "52a1a8384adcfdc9",
+      "target": "0fa813c3f77a2b30",
       "label": "Collapse sidebar",
       "role": "Button",
       "visible": true,
@@ -111,7 +111,7 @@
       }
     },
     {
-      "target": "a37a100970a78f8e",
+      "target": "c5debe1c6b74a45d",
       "label": "Projects",
       "role": "Button",
       "visible": true,
@@ -119,88 +119,101 @@
       "bounds": {
         "x": 264.0,
         "y": 42.0,
-        "width": 124.0,
+        "width": 32.0,
         "height": 36.0
       }
     },
     {
-      "target": "4163bfd5909196cf",
-      "label": "New project",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 396.0,
-        "y": 42.0,
-        "width": 82.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "a966e836345b7a39",
-      "label": "Files",
-      "role": "Button",
-      "visible": true,
-      "checked": true,
-      "bounds": {
-        "x": 486.0,
-        "y": 42.0,
-        "width": 98.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "78010b80dcb19502",
-      "label": "Project Garden site. Copy its folder path",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 592.0,
-        "y": 42.0,
-        "width": 125.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "1ab14d9f13235af7",
-      "label": "Terminal: your own shell in the project folder",
+      "target": "62b24177dba47163",
+      "label": "Agents: 1 finished",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
-        "x": 845.0,
-        "y": 42.0,
-        "width": 124.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "3ea5e3b2241e3484",
-      "label": "Review changes: every file that differs from the last commit",
-      "role": "Button",
-      "visible": true,
-      "checked": false,
-      "bounds": {
-        "x": 977.0,
+        "x": 304.0,
         "y": 42.0,
         "width": 107.0,
         "height": 36.0
       }
     },
     {
-      "target": "d4b1ca46a6133f31",
+      "target": "7adf7d7db1db1b84",
+      "label": "New agent",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 419.0,
+        "y": 42.0,
+        "width": 132.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "23d9000d476aebd6",
+      "label": "Files",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 559.0,
+        "y": 42.0,
+        "width": 32.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "acf8ccb287be3129",
+      "label": "Project Garden site. Copy its folder path",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 599.0,
+        "y": 42.0,
+        "width": 125.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "9a671f9c9c3287a5",
+      "label": "Terminal: your own shell in the project folder",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 1070.0,
+        "y": 42.0,
+        "width": 32.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "7fbf759bfef4a89c",
+      "label": "Review changes: every file that differs from the last commit",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 1110.0,
+        "y": 42.0,
+        "width": 32.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "7441b95a1ddd7473",
       "label": "More: name, model, thinking, language, instructions and git",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
-        "x": 1092.0,
+        "x": 1150.0,
         "y": 42.0,
-        "width": 90.0,
+        "width": 32.0,
         "height": 36.0
       }
     },
     {
-      "target": "b68a39cde88aaab3",
+      "target": "88ce4928bbf4aad6",
       "label": "Run this project",
       "role": "Button",
       "visible": true,
@@ -212,7 +225,7 @@
       }
     },
     {
-      "target": "15fd64a266e4dfff",
+      "target": "beb2b92943cc8528",
       "label": "Start a fresh conversation",
       "role": "Button",
       "visible": true,
@@ -224,43 +237,19 @@
       }
     },
     {
-      "target": "af765c270651692e",
-      "label": "Files",
-      "role": "Group",
-      "visible": true,
-      "bounds": {
-        "x": 256.0,
-        "y": 87.0,
-        "width": 255.0,
-        "height": 707.0
-      }
-    },
-    {
-      "target": "57d05050f4056bdc",
-      "label": "File viewer",
-      "role": "Group",
-      "visible": true,
-      "bounds": {
-        "x": 512.0,
-        "y": 87.0,
-        "width": 352.0,
-        "height": 707.0
-      }
-    },
-    {
-      "target": "1cc6baf75eab0766",
+      "target": "c9a2e6b81517fb7e",
       "label": "Code conversation",
       "role": "Log",
       "visible": true,
       "bounds": {
-        "x": 865.0,
+        "x": 256.0,
         "y": 87.0,
-        "width": 415.0,
-        "height": 400.0
+        "width": 1024.0,
+        "height": 384.0
       }
     },
     {
-      "target": "c12598cd8e1323b9",
+      "target": "3695f4844efb3723",
       "label": "Chat",
       "role": "Button",
       "visible": true,
@@ -273,7 +262,7 @@
       }
     },
     {
-      "target": "440625a12c185393",
+      "target": "8129243224831f12",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -283,27 +272,7 @@
       }
     },
     {
-      "target": "2d376cf5ee3ad71b",
-      "visible": true,
-      "bounds": {
-        "x": 256.0,
-        "y": 125.5,
-        "width": 255.0,
-        "height": 668.5
-      }
-    },
-    {
-      "target": "c3e0c05577b523fa",
-      "visible": true,
-      "bounds": {
-        "x": 264.0,
-        "y": 125.5,
-        "width": 239.0,
-        "height": 32.0
-      }
-    },
-    {
-      "target": "1357a7289c032531",
+      "target": "28c42833c5f7b98d",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -313,7 +282,7 @@
       }
     },
     {
-      "target": "c9f30f5610fbdbea",
+      "target": "fc61960576833767",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -323,19 +292,7 @@
       }
     },
     {
-      "target": "75ae167b11f2162a",
-      "label": "Find a file by name",
-      "role": "TextInput",
-      "visible": true,
-      "bounds": {
-        "x": 275.0,
-        "y": 131.5,
-        "width": 217.0,
-        "height": 20.0
-      }
-    },
-    {
-      "target": "25b26d73dd8964f2",
+      "target": "fa28a283c4c3b117",
       "label": "Code",
       "role": "Button",
       "visible": true,
@@ -348,7 +305,7 @@
       }
     },
     {
-      "target": "cfdcf0cc214ef284",
+      "target": "4e578dbfddbd595e",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -358,7 +315,7 @@
       }
     },
     {
-      "target": "330d7e7a6e3af385",
+      "target": "118d385ccb908c61",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -368,20 +325,7 @@
       }
     },
     {
-      "target": "8e1029eeb8a048fc",
-      "label": "Folder src",
-      "role": "Button",
-      "visible": true,
-      "checked": false,
-      "bounds": {
-        "x": 260.0,
-        "y": 161.5,
-        "width": 247.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "e5f0b47bb038e883",
+      "target": "d098c9b07eb95327",
       "label": "Skills",
       "role": "Button",
       "visible": true,
@@ -394,7 +338,7 @@
       }
     },
     {
-      "target": "533abda107b0009f",
+      "target": "8659cae535625eaf",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -404,7 +348,7 @@
       }
     },
     {
-      "target": "38eaafc8790dcdc1",
+      "target": "84ebac8c0add042b",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -414,7 +358,7 @@
       }
     },
     {
-      "target": "9c369c751395b47b",
+      "target": "88a20c195a32b4bf",
       "label": "Plugins",
       "role": "Button",
       "visible": true,
@@ -427,20 +371,7 @@
       }
     },
     {
-      "target": "c8e7c7848e37266a",
-      "label": "Open README.md",
-      "role": "Button",
-      "visible": true,
-      "checked": false,
-      "bounds": {
-        "x": 260.0,
-        "y": 215.5,
-        "width": 247.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "ff4d7c18316d34cc",
+      "target": "a543f8dabfae561b",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -450,7 +381,7 @@
       }
     },
     {
-      "target": "3db02928b4633be4",
+      "target": "b8a7926c3805186f",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -460,7 +391,7 @@
       }
     },
     {
-      "target": "f511e2c3f375335d",
+      "target": "4bd9068b8906b966",
       "label": "Team",
       "role": "Button",
       "visible": true,
@@ -473,7 +404,19 @@
       }
     },
     {
-      "target": "7f80ab6567d9fdbb",
+      "target": "9d7ce52d6a3d7a81",
+      "label": "Save this answer to Saved work",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 424.0,
+        "y": 245.0,
+        "width": 688.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "117e91738cc02638",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -483,7 +426,7 @@
       }
     },
     {
-      "target": "949c235a465b170a",
+      "target": "da7567726c78afa8",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -493,32 +436,7 @@
       }
     },
     {
-      "target": "18bc9a25795b5104",
-      "label": "Open package.json",
-      "role": "Button",
-      "visible": true,
-      "checked": false,
-      "bounds": {
-        "x": 260.0,
-        "y": 251.5,
-        "width": 247.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "df010d08c1c551bd",
-      "label": "Save this answer to Saved work",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 889.0,
-        "y": 261.0,
-        "width": 367.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "58aed45a84dcbde7",
+      "target": "689f30344531da96",
       "label": "Artifacts",
       "role": "Button",
       "visible": true,
@@ -531,7 +449,7 @@
       }
     },
     {
-      "target": "3dbe4317a1bec736",
+      "target": "40bb14be8fce80cf",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -541,7 +459,7 @@
       }
     },
     {
-      "target": "68e633976e862198",
+      "target": "fa95c296f434e947",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -551,20 +469,19 @@
       }
     },
     {
-      "target": "ac3401ed98844931",
-      "label": "1 changed by the helper",
+      "target": "8ef785297abfd6bf",
+      "label": "Read this message aloud",
       "role": "Button",
       "visible": true,
-      "checked": false,
       "bounds": {
-        "x": 260.0,
-        "y": 291.5,
-        "width": 247.0,
+        "x": 424.0,
+        "y": 289.0,
+        "width": 688.0,
         "height": 36.0
       }
     },
     {
-      "target": "db6812e019d2b1f0",
+      "target": "5ffd9afb065c34ea",
       "label": "Schedules",
       "role": "Button",
       "visible": true,
@@ -577,19 +494,7 @@
       }
     },
     {
-      "target": "7dfa006a8c2eb30f",
-      "label": "Read this message aloud",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 889.0,
-        "y": 305.0,
-        "width": 20.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "b86e5ec0564aa5d9",
+      "target": "57567ad98d03b08a",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -599,7 +504,7 @@
       }
     },
     {
-      "target": "691bc99a94d5c809",
+      "target": "fbe95e83dcd3ceff",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -609,7 +514,7 @@
       }
     },
     {
-      "target": "5f12977ea58fdeb4",
+      "target": "1e8384be8f938ca0",
       "label": "Groups",
       "role": "Button",
       "visible": true,
@@ -622,7 +527,7 @@
       }
     },
     {
-      "target": "5cda1e7125ccda9d",
+      "target": "9cefb1d38b36ddeb",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -632,7 +537,7 @@
       }
     },
     {
-      "target": "4be75d04df76e63b",
+      "target": "d398429678f5ff0c",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -642,7 +547,20 @@
       }
     },
     {
-      "target": "1277c5d9fd350869",
+      "target": "2cea27aba7a2f489",
+      "label": "Edit src/app.js · Done",
+      "role": "ListItem",
+      "visible": true,
+      "expanded": true,
+      "bounds": {
+        "x": 441.0,
+        "y": 350.0,
+        "width": 654.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "5e8c5a270f000e94",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -652,20 +570,19 @@
       }
     },
     {
-      "target": "4114e21c87c810e5",
-      "label": "Edit src/app.js · Done",
-      "role": "ListItem",
+      "target": "290fb0c40c2969ad",
+      "label": "Changes to src/app.js\n− const title = 'Hello';\n+ const title = 'Garden club';\n  export function greet() {\n−   return title;\n+   return `Welcome to ${title}`;\n  }",
+      "role": "Figure",
       "visible": true,
-      "expanded": true,
       "bounds": {
-        "x": 906.0,
-        "y": 366.0,
-        "width": 333.0,
-        "height": 18.0
+        "x": 441.0,
+        "y": 376.0,
+        "width": 654.0,
+        "height": 125.0
       }
     },
     {
-      "target": "d903313a9a778c92",
+      "target": "ba23bc647d0db6c7",
       "label": "Models",
       "role": "Button",
       "visible": true,
@@ -678,19 +595,7 @@
       }
     },
     {
-      "target": "dc10aaac71eee698",
-      "label": "Changes to src/app.js\n− const title = 'Hello';\n+ const title = 'Garden club';\n  export function greet() {\n−   return title;\n+   return `Welcome to ${title}`;\n  }",
-      "role": "Figure",
-      "visible": true,
-      "bounds": {
-        "x": 906.0,
-        "y": 392.0,
-        "width": 333.0,
-        "height": 125.0
-      }
-    },
-    {
-      "target": "7edfc16ff4f5a56e",
+      "target": "ebee4bb51e56ebfb",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -700,7 +605,7 @@
       }
     },
     {
-      "target": "40a3d0d2a3516dcb",
+      "target": "0dda915c51e6a335",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -710,19 +615,7 @@
       }
     },
     {
-      "target": "80c6c5527f9590db",
-      "label": "Nothing open yet",
-      "role": "Heading",
-      "visible": true,
-      "bounds": {
-        "x": 611.0,
-        "y": 398.0,
-        "width": 154.0,
-        "height": 22.5
-      }
-    },
-    {
-      "target": "2796be64fef8a3c3",
+      "target": "ea561b5c64a2bfe0",
       "label": "Training",
       "role": "Button",
       "visible": true,
@@ -735,7 +628,7 @@
       }
     },
     {
-      "target": "d42df11ff2979056",
+      "target": "9183cfc3725a6e48",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -745,7 +638,7 @@
       }
     },
     {
-      "target": "e87d350bcac52774",
+      "target": "f0eb8f12e6e6f62c",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -755,7 +648,7 @@
       }
     },
     {
-      "target": "5abe56bf76469273",
+      "target": "67ef35d555187910",
       "label": "My AIs",
       "role": "Button",
       "visible": true,
@@ -768,7 +661,7 @@
       }
     },
     {
-      "target": "054f7ca2b9a5ddbf",
+      "target": "9677fcb38789ae57",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -778,7 +671,7 @@
       }
     },
     {
-      "target": "eb54ea8277e6df58",
+      "target": "c2c0ecf107c31c7f",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -788,17 +681,29 @@
       }
     },
     {
-      "target": "021e76a3f1e67e94",
+      "target": "549509b16ce1e17c",
       "visible": true,
       "bounds": {
-        "x": 865.0,
-        "y": 487.0,
-        "width": 415.0,
-        "height": 307.0
+        "x": 256.0,
+        "y": 471.0,
+        "width": 1024.0,
+        "height": 323.0
       }
     },
     {
-      "target": "fe417e9481922b99",
+      "target": "6508a698c1e84801",
+      "label": "Message box height, 2 lines. Up and down arrows change it",
+      "role": "Splitter",
+      "visible": true,
+      "bounds": {
+        "x": 416.0,
+        "y": 472.0,
+        "width": 704.0,
+        "height": 16.0
+      }
+    },
+    {
+      "target": "5929d1f078652cd3",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -808,7 +713,7 @@
       }
     },
     {
-      "target": "3a262203ddcfc432",
+      "target": "3adb7f39174c9694",
       "visible": true,
       "bounds": {
         "x": 33.0,
@@ -818,7 +723,7 @@
       }
     },
     {
-      "target": "956576b853af7a32",
+      "target": "708e43dd8b54795e",
       "label": "Search chats",
       "role": "TextInput",
       "visible": true,
@@ -830,32 +735,32 @@
       }
     },
     {
-      "target": "9250a9ff75c9d1f8",
+      "target": "b22d0e88659175e1",
       "label": "How much the helper may do",
       "role": "RadioGroup",
       "visible": true,
       "bounds": {
-        "x": 881.0,
+        "x": 416.0,
         "y": 496.0,
-        "width": 383.0,
+        "width": 704.0,
         "height": 160.0
       }
     },
     {
-      "target": "c62ab29dcd7536a3",
+      "target": "30eb0cb7a21170ee",
       "label": "Ask first: Every edit and every changing command asks you first.",
       "role": "Button",
       "visible": true,
       "checked": true,
       "bounds": {
-        "x": 886.0,
+        "x": 421.0,
         "y": 501.0,
-        "width": 373.0,
+        "width": 694.0,
         "height": 36.0
       }
     },
     {
-      "target": "76927dd163e661ec",
+      "target": "a17c6726e656012b",
       "label": "Filter conversations",
       "role": "RadioGroup",
       "visible": true,
@@ -867,7 +772,7 @@
       }
     },
     {
-      "target": "cb551d0c72f3d448",
+      "target": "139c11962b4e36d8",
       "label": "Chats",
       "role": "Button",
       "visible": true,
@@ -879,7 +784,7 @@
       }
     },
     {
-      "target": "88f2447812200d8e",
+      "target": "ed85a04396c8a247",
       "label": "Scheduled",
       "role": "Button",
       "visible": true,
@@ -891,20 +796,20 @@
       }
     },
     {
-      "target": "229874d490b83de6",
+      "target": "6d7af2a0603e224d",
       "label": "Edits allowed: Edits go in without asking; commands that change things still ask.",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
-        "x": 886.0,
+        "x": 421.0,
         "y": 539.0,
-        "width": 373.0,
+        "width": 694.0,
         "height": 36.0
       }
     },
     {
-      "target": "924c8af592e3b76b",
+      "target": "db82abf4aa2af319",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -914,7 +819,7 @@
       }
     },
     {
-      "target": "7328dda1da2177e7",
+      "target": "2ae8164e3e1c0c17",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -924,75 +829,75 @@
       }
     },
     {
-      "target": "b311b3a8e5d313de",
+      "target": "6aba39007f5c5411",
       "label": "Plan only: Reads and plans only; nothing is changed until you say so.",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
-        "x": 886.0,
+        "x": 421.0,
         "y": 577.0,
-        "width": 373.0,
+        "width": 694.0,
         "height": 36.0
       }
     },
     {
-      "target": "f55a9f8a36bb3c1a",
+      "target": "6256a41adffcb61e",
       "label": "Auto: Edits and commands run without asking, and it can look at your other folders. It still stops for risky commands (deleting, admin rights, force pushes), passwords and keys, changes outside this project, and your ask rules.",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
-        "x": 886.0,
+        "x": 421.0,
         "y": 615.0,
-        "width": 373.0,
+        "width": 694.0,
         "height": 36.0
       }
     },
     {
-      "target": "a10dcf6a5e6b1454",
+      "target": "dc12642410ba6004",
       "visible": true,
       "bounds": {
-        "x": 881.0,
+        "x": 416.0,
         "y": 664.0,
-        "width": 383.0,
+        "width": 704.0,
         "height": 114.0
       }
     },
     {
-      "target": "f52f3a3c1e3ceb31",
+      "target": "ddbc9be085b4d951",
       "label": "Describe your next code change",
       "role": "MultilineTextInput",
       "visible": true,
       "bounds": {
-        "x": 898.0,
+        "x": 433.0,
         "y": 673.0,
-        "width": 357.0,
+        "width": 678.0,
         "height": 56.0
       }
     },
     {
-      "target": "fdf26d9e41d05db6",
+      "target": "e7833936b910bb92",
       "visible": true,
       "bounds": {
-        "x": 898.0,
+        "x": 433.0,
         "y": 673.0,
-        "width": 357.0,
+        "width": 678.0,
         "height": 56.0
       }
     },
     {
-      "target": "20f9af27bed75d10",
+      "target": "64af5a52ecc6318b",
       "visible": true,
       "bounds": {
-        "x": 898.0,
+        "x": 433.0,
         "y": 673.0,
-        "width": 357.0,
+        "width": 678.0,
         "height": 56.0
       }
     },
     {
-      "target": "e17b26905f3c8992",
+      "target": "8f014b428542ed9f",
       "label": "Take a guided tour",
       "role": "Button",
       "visible": true,
@@ -1004,68 +909,68 @@
       }
     },
     {
-      "target": "acffb56de143044c",
+      "target": "aae0e21a30f5edfe",
       "label": "Attach pictures or files",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 898.0,
+        "x": 433.0,
         "y": 733.0,
         "width": 24.0,
         "height": 36.0
       }
     },
     {
-      "target": "5be3a4cf34b6d3bb",
+      "target": "a7d2f0473443a9ec",
       "label": "Ask first. Choose how much the helper asks before it acts",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 926.0,
+        "x": 461.0,
         "y": 733.0,
         "width": 126.0,
         "height": 36.0
       }
     },
     {
-      "target": "4631efb0fad4e50e",
+      "target": "ea2325bf10d82191",
       "label": "the chat model · Think a little",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 1056.0,
+        "x": 591.0,
         "y": 733.0,
-        "width": 67.0,
+        "width": 388.0,
         "height": 36.0
       }
     },
     {
-      "target": "e25a2784b137f36a",
+      "target": "0771da491b6c7506",
       "label": "Undo changes",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 1131.0,
+        "x": 987.0,
         "y": 733.0,
         "width": 84.0,
         "height": 36.0
       }
     },
     {
-      "target": "53819e2d63d4f923",
+      "target": "1eeecae084b6d60c",
       "label": "Send",
       "role": "Button",
       "visible": true,
       "disabled": true,
       "bounds": {
-        "x": 1219.0,
+        "x": 1075.0,
         "y": 733.0,
         "width": 36.0,
         "height": 36.0
       }
     },
     {
-      "target": "2c4d710f464fb449",
+      "target": "179f3ef02600edca",
       "label": "Sign out",
       "role": "Button",
       "visible": true,
@@ -1082,7 +987,7 @@
       "bounds": {
         "x": 8.0,
         "y": 798.5,
-        "width": 103.0,
+        "width": 60.0,
         "height": 18.0
       }
     },
@@ -1092,164 +997,164 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 1220.0,
+        "x": 1255.0,
         "y": 798.5,
-        "width": 52.0,
+        "width": 17.0,
         "height": 18.0
       }
     },
     {
-      "target": "46e6ac5bec871214",
+      "target": "f65ff198dff6039c",
       "label": "Build a website for our garden club",
       "role": "Comment",
       "visible": false,
       "bounds": {
-        "x": 969.0,
-        "y": -2989.0,
-        "width": 287.0,
-        "height": 60.0
+        "x": 784.0,
+        "y": -1715.0,
+        "width": 328.0,
+        "height": 39.0
       }
     },
     {
-      "target": "76479069a7819dcf",
+      "target": "b0d8690c2c5144d5",
       "label": "Read this message aloud",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 889.0,
-        "y": -2977.0,
+        "x": 704.0,
+        "y": -1713.5,
         "width": 20.0,
         "height": 36.0
       }
     },
     {
-      "target": "efd42cab1d2681af",
+      "target": "c793eed024cde4ab",
       "label": "Start a new session from before this request",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 913.0,
-        "y": -2977.0,
+        "x": 728.0,
+        "y": -1713.5,
         "width": 24.0,
         "height": 36.0
       }
     },
     {
-      "target": "e3bc3c322669a266",
+      "target": "902297291ffdb7f9",
       "label": "Go back to before this request",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 941.0,
-        "y": -2977.0,
+        "x": 756.0,
+        "y": -1713.5,
         "width": 24.0,
         "height": 36.0
       }
     },
     {
-      "target": "d8497c2ba170856f",
+      "target": "673e6da8bd9cdca0",
       "label": "Read this message aloud",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 889.0,
-        "y": -2913.0,
+        "x": 424.0,
+        "y": -1660.0,
         "width": 20.0,
         "height": 36.0
       }
     },
     {
-      "target": "2170e384ed7d3f50",
+      "target": "33ff20fc99d95975",
       "label": "I'll set up the **garden club** site.\n\n```js\nexport const title = 'Garden club';\n```\n\nEach page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. ",
       "role": "Article",
       "visible": false,
       "bounds": {
-        "x": 889.0,
-        "y": -2869.0,
-        "width": 367.0,
-        "height": 1763.0
+        "x": 424.0,
+        "y": -1616.0,
+        "width": 688.0,
+        "height": 1007.0
       }
     },
     {
-      "target": "e078f80ab8841c0c",
+      "target": "6696666ff0924a81",
       "label": "Save this answer to Saved work",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 889.0,
-        "y": -1098.0,
-        "width": 367.0,
+        "x": 424.0,
+        "y": -601.0,
+        "width": 688.0,
         "height": 36.0
       }
     },
     {
-      "target": "337523ef8c73be83",
+      "target": "a85041df3127dcaf",
       "label": "Read this message aloud",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 889.0,
-        "y": -1054.0,
-        "width": 20.0,
+        "x": 424.0,
+        "y": -557.0,
+        "width": 688.0,
         "height": 36.0
       }
     },
     {
-      "target": "6edf77064d389db4",
+      "target": "dc80c814ba95325e",
       "label": "Read package.json · Done",
       "role": "ListItem",
       "visible": false,
       "expanded": false,
       "bounds": {
-        "x": 906.0,
-        "y": -993.0,
-        "width": 333.0,
+        "x": 441.0,
+        "y": -496.0,
+        "width": 654.0,
         "height": 18.0
       }
     },
     {
-      "target": "d88567df0ae69371",
+      "target": "1c5b2566ebaad429",
       "label": "3 lines",
       "visible": false,
       "bounds": {
-        "x": 1166.0,
-        "y": -993.0,
+        "x": 1022.0,
+        "y": -496.0,
         "width": 51.0,
         "height": 18.0
       }
     },
     {
-      "target": "360ef18c978b2123",
+      "target": "1f1d3cff8aa6e356",
       "label": "Run: npm install · Done",
       "role": "ListItem",
       "visible": false,
       "expanded": false,
       "bounds": {
-        "x": 906.0,
-        "y": -941.0,
-        "width": 333.0,
+        "x": 441.0,
+        "y": -444.0,
+        "width": 654.0,
         "height": 18.0
       }
     },
     {
-      "target": "497f8680a30992c9",
+      "target": "d7416edf1cd7f132",
       "label": "exit 0",
       "visible": false,
       "bounds": {
-        "x": 1173.0,
-        "y": -941.0,
+        "x": 1029.0,
+        "y": -444.0,
         "width": 44.0,
         "height": 18.0
       }
     },
     {
-      "target": "4453c475c12eb2c9",
+      "target": "d427607476e1f624",
       "label": "Read this message aloud",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 889.0,
-        "y": -898.0,
+        "x": 424.0,
+        "y": -401.0,
         "width": 20.0,
         "height": 36.0
       }
@@ -1265,7 +1170,7 @@
       }
     },
     {
-      "target": "12eb68a3a22d7008",
+      "target": "7e7b69d496ff6072",
       "label": "Knowledge",
       "role": "Button",
       "visible": false,
@@ -1278,7 +1183,7 @@
       }
     },
     {
-      "target": "54e5f534f29f1994",
+      "target": "c498c620bbe16eeb",
       "visible": false,
       "bounds": {
         "x": 38.0,
@@ -1288,7 +1193,7 @@
       }
     },
     {
-      "target": "c43fe4c08fab2aad",
+      "target": "49eba307c9fb40a0",
       "visible": false,
       "bounds": {
         "x": 16.0,
@@ -1298,7 +1203,7 @@
       }
     },
     {
-      "target": "d70d8175962d1704",
+      "target": "103b195ab5094728",
       "label": "Connections",
       "role": "Button",
       "visible": false,
@@ -1311,7 +1216,7 @@
       }
     },
     {
-      "target": "2becda6a110f47f0",
+      "target": "31211c77bfee17fc",
       "visible": false,
       "bounds": {
         "x": 38.0,
@@ -1321,7 +1226,7 @@
       }
     },
     {
-      "target": "58f1be528ed6d313",
+      "target": "6b9a16bebdd1b648",
       "visible": false,
       "bounds": {
         "x": 16.0,
@@ -1331,7 +1236,19 @@
       }
     },
     {
-      "target": "2d76a12c94cd275c",
+      "target": "bac67344a4d63eba",
+      "label": "Ask: Sign-ups · Done",
+      "role": "ListItem",
+      "visible": false,
+      "bounds": {
+        "x": 441.0,
+        "y": 535.0,
+        "width": 654.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "99e34db7878f521e",
       "label": "Settings",
       "role": "Button",
       "visible": false,
@@ -1344,7 +1261,7 @@
       }
     },
     {
-      "target": "df1ab8d879b37ba9",
+      "target": "99dc26818633384c",
       "visible": false,
       "bounds": {
         "x": 38.0,
@@ -1354,7 +1271,7 @@
       }
     },
     {
-      "target": "a52654716950fb56",
+      "target": "2096dc19ffd20df0",
       "visible": false,
       "bounds": {
         "x": 16.0,
@@ -1364,107 +1281,97 @@
       }
     },
     {
-      "target": "e6373888dd378a6f",
-      "label": "Ask: Sign-ups · Done",
-      "role": "ListItem",
-      "visible": false,
-      "bounds": {
-        "x": 906.0,
-        "y": 551.0,
-        "width": 333.0,
-        "height": 18.0
-      }
-    },
-    {
-      "target": "3db6960da4ec43f3",
+      "target": "1f1abc00e7746276",
       "label": "Older messages were summarised to make room.",
       "role": "Note",
       "visible": false,
       "bounds": {
-        "x": 889.0,
-        "y": 594.0,
-        "width": 367.0,
+        "x": 424.0,
+        "y": 578.0,
+        "width": 688.0,
         "height": 18.0
       }
     },
     {
-      "target": "f3ab0febc99f308c",
+      "target": "89f8486da2c0e4d5",
       "label": "Plan",
       "role": "List",
       "visible": false,
       "bounds": {
-        "x": 889.0,
-        "y": 628.0,
-        "width": 367.0,
+        "x": 424.0,
+        "y": 612.0,
+        "width": 688.0,
         "height": 102.0
       }
     },
     {
-      "target": "2f6aa1dc709668a7",
+      "target": "da12bd37d3e5aa29",
       "label": "Read the project · Done",
       "role": "ListItem",
       "visible": false,
       "bounds": {
-        "x": 906.0,
-        "y": 659.0,
-        "width": 333.0,
+        "x": 441.0,
+        "y": 643.0,
+        "width": 654.0,
         "height": 18.0
       }
     },
     {
-      "target": "64cd26edcd1c48ce",
+      "target": "bf18697714dbf36e",
       "label": "Write the home page · Doing now",
       "role": "ListItem",
       "visible": false,
       "bounds": {
-        "x": 906.0,
-        "y": 681.0,
-        "width": 333.0,
+        "x": 441.0,
+        "y": 665.0,
+        "width": 654.0,
         "height": 18.0
       }
     },
     {
-      "target": "aef6dfd446afcba1",
+      "target": "f30e07ed9c5fa6ae",
       "label": "Add the sign-up form · To do",
       "role": "ListItem",
       "visible": false,
       "bounds": {
-        "x": 906.0,
-        "y": 703.0,
-        "width": 333.0,
+        "x": 441.0,
+        "y": 687.0,
+        "width": 654.0,
         "height": 18.0
       }
     },
     {
-      "target": "fd5d140d74a4cc48",
+      "target": "ffc4b98944968eec",
       "label": "Changed 1 file · +2 −2",
       "role": "Note",
       "visible": false,
       "bounds": {
-        "x": 889.0,
-        "y": 746.0,
-        "width": 367.0,
+        "x": 424.0,
+        "y": 730.0,
+        "width": 688.0,
         "height": 18.0
       }
     },
     {
-      "target": "8d72cf0fe8abff9f",
+      "target": "b9a865d08478ac2a",
       "label": "Draft saved",
       "role": "Status",
       "visible": false,
       "bounds": {
-        "x": 1127.0,
+        "x": 983.0,
         "y": 751.0,
         "width": 0.0,
         "height": 0.0
       }
     }
   ],
-  "total": 127,
+  "total": 119,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
-  "revision": "72153d53c62680e1",
-  "view": "76a51abafbb2576e"
+  "chat_session": "chat-00000000000000000000000000000000-0",
+  "code_session": "garden",
+  "revision": "c802ed00044e18b9",
+  "view": "ed2664848403a71c"
 }

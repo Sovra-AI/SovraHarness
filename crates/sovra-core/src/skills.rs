@@ -48,6 +48,10 @@ pub enum SkillAction {
     CodeReview,
     /// Opens Code's agent picker (`/agents`).
     CodeAgent,
+    /// Opens Code's Agents page: every coding agent at a glance.
+    CodeAgents,
+    /// Opens New agent with the words in its box: `/new-agent fix the login page`.
+    CodeNewAgent,
     /// Opens Code with `/fork` ready: the conversation is copied into a new session.
     CodeFork,
     /// Opens Code with `/export json` ready: the conversation saved as a file

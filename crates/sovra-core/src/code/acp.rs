@@ -473,6 +473,8 @@ struct Partial {
     /// The step is Sovra's own knowledge search, and what it looks for.
     knowledge: bool,
     query: Option<String>,
+    /// The step is one of Sovra's own tools for talking to other agents.
+    talk: Option<CodeToolRequest>,
 }
 
 /// One session's updates folded into Code page steps. Kept for the session, so a
@@ -634,6 +636,17 @@ impl Fold {
         {
             partial.query = Some(query.to_owned());
         }
+        if let Some(talk) = [text(update, "title"), text(update, "name")]
+            .into_iter()
+            .flatten()
+            .find_map(|name| talk_request(name, raw))
+        {
+            partial.talk = Some(talk);
+        } else if let Some(CodeToolRequest::MessageAgent { message, .. }) = &mut partial.talk
+            && let Some(words) = raw.and_then(talk_message)
+        {
+            *message = words;
+        }
         // An engine that names the file only in what it was asked to write.
         if partial.paths.is_empty()
             && let Some(path) = raw.and_then(|raw| {
@@ -694,7 +707,7 @@ impl Fold {
 
     fn row(&self, partial: &Partial) -> CodeCall {
         let kind = match partial.kind.as_str() {
-            _ if partial.knowledge => CallKind::Look,
+            _ if partial.knowledge || partial.talk.is_some() => CallKind::Look,
             "edit" | "delete" | "move" => CallKind::Change,
             "execute" => CallKind::Command,
             "read" | "search" | "fetch" | "think" => CallKind::Look,
@@ -723,6 +736,8 @@ impl Fold {
                 Some(query) => format!("Search memory for {}", one_line(query)),
                 None => "Search memory".to_owned(),
             }
+        } else if let Some(talk) = &partial.talk {
+            one_line(&talk.summary())
         } else if let (Some(command), CallKind::Command) = (&partial.command, kind) {
             format!("Run {}", one_line(command))
         } else {
@@ -776,6 +791,9 @@ impl Fold {
                 resource: partial.query.clone().unwrap_or_default(),
                 read_only: true,
             }];
+        }
+        if partial.talk.is_some() {
+            return vec![super::tools::talk_action()];
         }
         match partial.kind.as_str() {
             "edit" | "delete" | "move" => {
@@ -867,6 +885,49 @@ fn knowledge_code(code: &str) -> Option<String> {
 fn names_knowledge_tool(name: &str) -> bool {
     let name = name.trim().trim_matches('`');
     !name.contains(char::is_whitespace) && name.ends_with(KNOWLEDGE_TOOL)
+}
+
+/// One of Sovra's tools for talking to other agents, by the name an engine gives a
+/// tool from a server (`mcp__sovra__list_agents`, or Codex's `sovra: list_agents`). The server's own name must be
+/// there too: another server may well have a `list_agents`.
+fn talk_request(name: &str, raw: Option<&Value>) -> Option<CodeToolRequest> {
+    let name = name.trim().trim_matches('`');
+    let name = name
+        .strip_prefix("sovra: ")
+        .map_or_else(|| name.to_owned(), |tool| format!("sovra:{tool}"));
+    if name.contains(char::is_whitespace) {
+        return None;
+    }
+    let server = name
+        .strip_suffix(super::agent_talk::LIST_TOOL)
+        .map(|server| (server, true))
+        .or_else(|| {
+            name.strip_suffix(super::agent_talk::MESSAGE_TOOL)
+                .map(|server| (server, false))
+        });
+    let (server, list) = server?;
+    let server = server.trim_end_matches(['_', '.', '/', ':', '-']);
+    if !matches!(server, "sovra" | "mcp__sovra" | "mcp_sovra" | "mcp.sovra") {
+        return None;
+    }
+    Some(if list {
+        CodeToolRequest::ListAgents
+    } else {
+        CodeToolRequest::MessageAgent {
+            agent: String::new(),
+            message: raw.and_then(talk_message).unwrap_or_default(),
+        }
+    })
+}
+
+fn talk_message(raw: &Value) -> Option<String> {
+    text(raw, "message")
+        .or_else(|| {
+            raw.get("arguments")
+                .or_else(|| raw.get("input"))
+                .and_then(|inner| text(inner, "message"))
+        })
+        .map(str::to_owned)
 }
 
 fn changing(action: &str, resource: &str) -> ToolAction {

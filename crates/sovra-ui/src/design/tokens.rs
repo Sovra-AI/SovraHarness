@@ -37,6 +37,8 @@ pub struct ChatTokens {
     pub composer_focus_border: Hsla,
     pub composer_focus_glow: BoxShadow,
     pub composer_radius: Pixels,
+    /// One line of text in a message box, as the text control draws it.
+    pub composer_line: Rems,
     pub send_size: Rems,
     pub input_wave_height: Rems,
     pub input_wave_bar_width: Rems,
@@ -520,6 +522,7 @@ fn build_tokens(cx: &App) -> SovraTokens {
         },
         chat: ChatTokens {
             column_width: rem(736.),
+            composer_line: rem(20.),
             avatar: rem(28.),
             avatar_ring_offset: rem(3.),
             row_gap: rem(16.),

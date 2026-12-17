@@ -686,6 +686,11 @@ async fn serve(
         terminal.project_access(),
     );
     artifact_library.attach_mining(Arc::clone(&code_tools));
+    // Before the runtimes whose events become notifications (Code, updates,
+    // schedules): everything started from here emits through the inbox, which picks
+    // out what to tell. Ready goes through it too and stays ahead of the saved list.
+    let (notifications, events) =
+        notifications::NotificationsRuntime::start(notifications_directory, events, &handle);
     let mut code = code::CodeRuntime::start(
         code,
         code::CodeServices {
@@ -786,11 +791,6 @@ async fn serve(
     {
         return;
     }
-    // After Ready, which stays the first event the window sees, and before the
-    // runtimes whose events become notifications (updates, schedules): everything
-    // started from here emits through the inbox, which picks out what to tell.
-    let (notifications, events) =
-        notifications::NotificationsRuntime::start(notifications_directory, events, &handle);
     let updates = updates::UpdatesRuntime::start(updates_config, &version, events.clone(), &handle);
     let voice = voice::VoiceRuntime::start(voice, events.clone(), &handle);
     let mut remembering = memory.as_ref().map(|store| {
@@ -842,6 +842,7 @@ async fn serve(
             skills: Arc::clone(&skills.catalog),
             schedules: Some(schedules.reader()),
             notifications: Some(notifications.reader()),
+            agents: Some((notifications.agents(), code.sender())),
             updates: Some(updates.reader()),
             open_chat: Arc::clone(&open_chat),
             workspaces: Some(skills.workspaces.host.clone()),

@@ -533,6 +533,7 @@ mod tests {
             approvals: None,
             book: Book::default(),
             events: async_channel::unbounded().0.into(),
+            talk_budget: sovra_core::code::agent_talk::Budget::default(),
             live: HashMap::new(),
             slash: HashMap::new(),
             git: HashMap::new(),
@@ -570,6 +571,7 @@ mod tests {
             device: None,
             language: None,
             worktree_root: None,
+            project: None,
         };
         actor.book.sessions.push(session.clone());
         actor.book.goal_serial = 1;

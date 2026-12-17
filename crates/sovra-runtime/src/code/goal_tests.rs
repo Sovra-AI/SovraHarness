@@ -16,6 +16,8 @@ use std::sync::{
 #[path = "../../../../tests/support/model_http.rs"]
 mod http;
 
+#[path = "agents_tests.rs"]
+mod agents;
 #[path = "inbox_tests.rs"]
 mod inbox;
 

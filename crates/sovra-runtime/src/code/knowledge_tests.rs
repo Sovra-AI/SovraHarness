@@ -88,9 +88,42 @@ fn knowledge() -> Knowledge {
     Knowledge::new(Arc::new(Empty), MemoryControl::new(), None)
 }
 
+/// [`route`] on a computer that remembers.
+fn ask(message: &Value) -> Asked {
+    route(message, true)
+}
+
+async fn server() -> Server {
+    let (events, _seen) = async_channel::unbounded::<sovra_core::Event>();
+    let (reports, _reported) = async_channel::unbounded();
+    Server::start(
+        Some(knowledge()),
+        events.into(),
+        reports,
+        &tokio::runtime::Handle::current(),
+    )
+    .await
+    .expect("server")
+}
+
+#[tokio::test]
+async fn every_session_has_its_own_secret_and_is_known_by_it() {
+    let server = server().await;
+    let (one, two) = (
+        server.tool_for("one").expect("a secret"),
+        server.tool_for("two").expect("a secret"),
+    );
+    assert_ne!(one.bearer, two.bearer);
+    assert_eq!(server.tool_for("one").expect("a secret").bearer, one.bearer);
+    assert_eq!(server.offers.session(&one.bearer).as_deref(), Some("one"));
+    assert_eq!(server.offers.session(&two.bearer).as_deref(), Some("two"));
+    assert_eq!(server.offers.session(""), None);
+    assert_eq!(server.offers.session("one"), None);
+}
+
 #[test]
-fn the_server_offers_one_read_only_search_tool() {
-    let Asked::Reply(hello) = route(&json!({
+fn the_server_offers_the_search_and_the_way_to_other_agents() {
+    let Asked::Reply(hello) = ask(&json!({
         "jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": { "protocolVersion": "2025-11-25", "capabilities": {} },
     })) else {
@@ -100,12 +133,23 @@ fn the_server_offers_one_read_only_search_tool() {
     assert_eq!(hello["result"]["serverInfo"]["name"], "sovra");
     assert!(hello["result"]["capabilities"]["tools"].is_object());
 
-    let Asked::Reply(listed) = route(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
+    let Asked::Reply(listed) = ask(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
     else {
         panic!("tools/list is answered");
     };
     let tools = listed["result"]["tools"].as_array().expect("tools");
-    assert_eq!(tools.len(), 1);
+    let names: Vec<&str> = tools
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert_eq!(names, ["search_knowledge", "list_agents", "message_agent"]);
+    let Asked::Reply(without) = route(
+        &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+        false,
+    ) else {
+        panic!("tools/list is answered");
+    };
+    assert_eq!(without["result"]["tools"].as_array().map(Vec::len), Some(2));
     assert_eq!(tools[0]["name"], "search_knowledge");
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[0]["inputSchema"]["required"], json!(["query"]));
@@ -114,15 +158,15 @@ fn the_server_offers_one_read_only_search_tool() {
 #[test]
 fn messages_are_routed_without_guessing() {
     assert_eq!(
-        route(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })),
+        ask(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })),
         Asked::Nothing
     );
     assert_eq!(
-        route(&json!({ "jsonrpc": "2.0", "id": 9, "result": {} })),
+        ask(&json!({ "jsonrpc": "2.0", "id": 9, "result": {} })),
         Asked::Nothing
     );
     assert_eq!(
-        route(&json!({
+        ask(&json!({
             "jsonrpc": "2.0", "id": "a", "method": "tools/call",
             "params": { "name": "search_knowledge", "arguments": { "query": "tabs or spaces", "limit": 3 } },
         })),
@@ -132,7 +176,7 @@ fn messages_are_routed_without_guessing() {
             limit: 3,
         }
     );
-    let Asked::Search { limit, .. } = route(&json!({
+    let Asked::Search { limit, .. } = ask(&json!({
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": { "name": "search_knowledge", "arguments": { "query": "x" } },
     })) else {
@@ -140,7 +184,7 @@ fn messages_are_routed_without_guessing() {
     };
     assert_eq!(limit, sovra_core::code::DEFAULT_KNOWLEDGE_LIMIT);
 
-    let reply = |message: Value| match route(&message) {
+    let reply = |message: Value| match ask(&message) {
         Asked::Reply(reply) => reply,
         other => panic!("expected a reply, got {other:?}"),
     };
@@ -198,10 +242,8 @@ fn post(server: &Server, host: &str, token: &str, body: &str) -> String {
 
 #[tokio::test]
 async fn only_a_program_given_the_address_and_the_secret_can_search() {
-    let server = Server::start(knowledge(), &tokio::runtime::Handle::current())
-        .await
-        .expect("server");
-    let tool = server.tool();
+    let server = server().await;
+    let tool = server.tool_for("one").expect("a secret");
     assert_eq!(tool.name, "sovra");
     assert!(tool.url.starts_with("http://127.0.0.1:") && tool.url.ends_with("/mcp"));
     assert_eq!(tool.bearer.len(), 64);

@@ -37,6 +37,7 @@ impl Events {
     pub(super) fn try_send(&self, event: Event) -> Result<(), SendError<()>> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if let Event::Code(event) = &event {
+            state.clock = crate::now();
             state.apply(event);
             // This copy exists for the transcripts alone. Opened files and
             // folder listings belong to the screen; kept here they would pile
@@ -54,6 +55,20 @@ impl Events {
 
     pub(super) fn send(&self, event: Event) -> std::future::Ready<Result<(), SendError<()>>> {
         std::future::ready(self.try_send(event))
+    }
+
+    /// Reads the agent board as of the last event sent.
+    pub(super) fn with_board<R>(
+        &self,
+        read: impl FnOnce(&sovra_core::code::board::AgentBoard) -> R,
+    ) -> R {
+        read(
+            &self
+                .state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .board,
+        )
     }
 
     pub(super) fn transcript(&self, session: &str, ending: Option<&CodeEvent>) -> CodeTranscript {

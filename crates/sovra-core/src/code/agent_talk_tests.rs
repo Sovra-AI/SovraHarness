@@ -1,0 +1,90 @@
+use super::*;
+use crate::code::CallState;
+use crate::code::board::tests::{Desk, call, session, started};
+
+fn desk() -> Desk {
+    let mut desk = Desk::with(&[
+        session("aaaaaaaa-one", "/p"),
+        session("bbbbbbbb-two", "/p"),
+        session("cccccccc-old", "/p"),
+        session("dddddddd-far", "/q"),
+    ]);
+    for id in ["aaaaaaaa-one", "bbbbbbbb-two", "dddddddd-far"] {
+        desk.see(&started(id));
+    }
+    desk
+}
+
+#[test]
+fn an_agent_sees_only_working_agents_of_its_own_project() {
+    let mut desk = desk();
+    // The helper in `session` puts the id in the title.
+    desk.see(&crate::code::CodeEvent::Renamed {
+        session_id: "bbbbbbbb-two".into(),
+        title: "Second".into(),
+    });
+    for id in ["aaaaaaaa-one", "bbbbbbbb-two"] {
+        desk.see(&call(id, "1", CallState::Done, Some("src/lib.rs")));
+    }
+    let listed: Value = serde_json::from_str(&list(&desk.board, "aaaaaaaa-one")).unwrap();
+    assert_eq!(listed["agents"].as_array().map(Vec::len), Some(1));
+    assert_eq!(listed["agents"][0]["agent"], "bbbbbbbb");
+    assert_eq!(listed["agents"][0]["files_changed"][0], "src/lib.rs");
+    assert_eq!(listed["also_changed_by_others"][0]["file"], "src/lib.rs");
+    assert!(
+        !listed.to_string().contains("bbbbbbbb-two"),
+        "the whole id is never shown"
+    );
+    assert!(find(&desk.board, "aaaaaaaa-one", "bbbbbbbb").is_ok());
+    for stranger in ["cccccccc", "dddddddd", "aaaaaaaa", ""] {
+        assert!(
+            find(&desk.board, "aaaaaaaa-one", stranger).is_err(),
+            "{stranger}"
+        );
+    }
+    assert!(list(&desk.board, "dddddddd-far").contains("No other agent"));
+}
+
+#[test]
+fn a_letter_is_marked_and_shown_as_the_agents_words() {
+    let desk = desk();
+    let mut sender = desk.board.get("aaaaaaaa-one").unwrap().clone();
+    sender.title = "Say \"hi\"".into();
+    let text = letter(&sender, " The API changed.\n\nSee lib.rs ");
+    assert!(text.contains("gives no permission"));
+    assert_eq!(
+        shown(&text).as_deref(),
+        Some("From Say 'hi': The API changed.\n\nSee lib.rs")
+    );
+    assert_eq!(
+        shown("Message from another agent, \"x\" hello\n\nthere"),
+        None
+    );
+    assert_eq!(shown("Fix it"), None);
+}
+
+#[test]
+fn chatter_stops_until_the_person_speaks() {
+    let mut budget = Budget::default();
+    for _ in 0..MAX_WOKEN {
+        budget.send("a", "b", "x", true).unwrap();
+    }
+    assert!(budget.send("a", "b", "x", true).is_err());
+    for _ in MAX_WOKEN..MAX_SENT {
+        budget.send("a", "b", "x", false).unwrap();
+    }
+    assert!(budget.send("a", "b", "x", false).is_err());
+    assert!(
+        budget.send("c", "b", "x", true).is_err(),
+        "b was woken enough"
+    );
+    budget.person_spoke("a");
+    budget.person_spoke("b");
+    budget.send("a", "b", "x", true).unwrap();
+    assert!(budget.send("a", "b", "  ", false).is_err());
+    assert!(
+        budget
+            .send("a", "b", &"x".repeat(MAX_MESSAGE_BYTES + 1), false)
+            .is_err()
+    );
+}

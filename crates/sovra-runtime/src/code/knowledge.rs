@@ -4,21 +4,26 @@
 //! words, honouring the remembering switch, pauses and corrections. Sovra's own
 //! helper calls it as its `search_knowledge` tool. Another coding engine (Claude,
 //! Codex, Grok) reaches the same search through [`Server`], a tool server on this
-//! computer's loopback that speaks the Model Context Protocol over HTTP and offers
-//! exactly that one read-only tool.
+//! computer's loopback that speaks the Model Context Protocol over HTTP. The same
+//! server carries the two tools for talking to the project's other agents. Every
+//! session has its own secret, which is how Sovra knows who is asking.
 
+use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use async_channel::Sender;
 use serde_json::{Value, json};
 use sovra_core::code::acp::ToolServer;
+use sovra_core::code::agent_talk::{LIST_TOOL, MESSAGE_TOOL};
 use sovra_core::code::{DEFAULT_KNOWLEDGE_LIMIT, MAX_KNOWLEDGE_LIMIT};
 use sovra_core::{MemorySearch, MemoryStore};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
 
+use super::{Report, agents::Talk, events::Events};
 use crate::memory_semantic::SemanticMemory;
 use crate::remembering::MemoryControl;
 
@@ -102,10 +107,46 @@ impl Knowledge {
     }
 }
 
-/// The knowledge tool server. Dropping it closes the address.
-pub(crate) struct Server {
+/// What the server answers with.
+struct Offers {
+    /// `None` when nothing is remembered on this computer; the tool isn't listed.
+    knowledge: Option<Knowledge>,
+    events: Events,
+    reports: Sender<Report>,
+    /// Each session's secret.
+    secrets: Mutex<HashMap<String, String>>,
+}
+
+impl Offers {
+    /// The session whose secret this is. Every one is compared, so the time taken
+    /// says nothing about how close a guess was.
+    fn talk(&self, session_id: String) -> Talk {
+        Talk {
+            session_id,
+            events: self.events.clone(),
+            reports: self.reports.clone(),
+        }
+    }
+
+    fn session(&self, given: &str) -> Option<String> {
+        self.secrets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .fold(None, |found, (session, secret)| {
+                if same(given, secret) {
+                    Some(session.clone())
+                } else {
+                    found
+                }
+            })
+    }
+}
+
+/// The tool server for outside engines. Dropping it closes the address.
+pub(super) struct Server {
     address: SocketAddr,
-    token: String,
+    offers: Arc<Offers>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -116,37 +157,38 @@ impl Drop for Server {
 }
 
 impl Server {
-    /// Opens the server on a free loopback port with a fresh secret. Only a
-    /// program given both (an engine Sovra started) can search.
-    pub(crate) async fn start(
-        knowledge: Knowledge,
+    /// Opens the server on a free loopback port. Only a program given the address
+    /// and a session's secret (an engine Sovra started) is answered.
+    pub(super) async fn start(
+        knowledge: Option<Knowledge>,
+        events: Events,
+        reports: Sender<Report>,
         handle: &tokio::runtime::Handle,
     ) -> Result<Self, String> {
-        let mut secret = [0_u8; 32];
-        getrandom::fill(&mut secret).map_err(|_| "Secure randomness is unavailable.".to_owned())?;
-        let token = secret.iter().fold(String::new(), |mut token, byte| {
-            use std::fmt::Write as _;
-            let _ = write!(token, "{byte:02x}");
-            token
-        });
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .await
             .map_err(|error| format!("The knowledge tool server couldn't open: {error}"))?;
         let address = listener
             .local_addr()
             .map_err(|error| format!("The knowledge tool server has no address: {error}"))?;
-        let expected = token.clone();
+        let offers = Arc::new(Offers {
+            knowledge,
+            events,
+            reports,
+            secrets: Mutex::default(),
+        });
+        let offered = Arc::clone(&offers);
         let task = handle.spawn(async move {
             let mut clients = JoinSet::new();
             loop {
                 tokio::select! {
                     accepted = listener.accept(), if clients.len() < MAX_CLIENTS => {
                         let Ok((stream, _)) = accepted else { break };
-                        let (knowledge, expected) = (knowledge.clone(), expected.clone());
+                        let offers = Arc::clone(&offered);
                         clients.spawn(async move {
                             let _ = tokio::time::timeout(
                                 REQUEST_DEADLINE,
-                                serve(stream, address, &expected, &knowledge),
+                                serve(stream, address, &offers),
                             )
                             .await;
                         });
@@ -157,18 +199,33 @@ impl Server {
         });
         Ok(Self {
             address,
-            token,
+            offers,
             task,
         })
     }
 
-    /// How an engine is told to reach it.
-    pub(crate) fn tool(&self) -> ToolServer {
-        ToolServer {
+    /// How the engine of one session is told to reach it. `None` when no secret
+    /// could be made; the engine then works without Sovra's tools.
+    pub(super) fn tool_for(&self, session_id: &str) -> Option<ToolServer> {
+        let mut secrets = self
+            .offers
+            .secrets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let bearer = if let Some(secret) = secrets.get(session_id) {
+            secret.clone()
+        } else {
+            let secret = crate::private_storage::random_secret()
+                .map_err(|error| tracing::warn!(%error, "no secret for the tool server"))
+                .ok()?;
+            secrets.insert(session_id.to_owned(), secret.clone());
+            secret
+        };
+        Some(ToolServer {
             name: "sovra".into(),
             url: format!("http://{}/mcp", self.address),
-            bearer: self.token.clone(),
-        }
+            bearer,
+        })
     }
 }
 
@@ -183,6 +240,14 @@ enum Asked {
         id: Value,
         query: String,
         limit: usize,
+    },
+    Agents {
+        id: Value,
+    },
+    Tell {
+        id: Value,
+        agent: String,
+        message: String,
     },
 }
 
@@ -207,8 +272,34 @@ fn tool_answer(id: &Value, outcome: Result<String, String>) -> Value {
     )
 }
 
+/// Every tool this server offers.
+fn tool_list(remembers: bool) -> Vec<Value> {
+    let search = remembers.then(|| {
+        json!({
+            "name": TOOL,
+            "description": DESCRIPTION,
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "What to look for, in plain words." },
+                    "limit": {
+                        "type": "integer", "minimum": 1, "maximum": MAX_KNOWLEDGE_LIMIT,
+                        "description": format!("How many facts to return (default {DEFAULT_KNOWLEDGE_LIMIT})."),
+                    },
+                },
+                "required": ["query"],
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        })
+    });
+    search
+        .into_iter()
+        .chain(sovra_core::code::agent_talk::tools())
+        .collect()
+}
+
 /// Decides what a message asks for, without doing any IO.
-fn route(message: &Value) -> Asked {
+fn route(message: &Value, remembers: bool) -> Asked {
     let Some(method) = message.get("method").and_then(Value::as_str) else {
         // A response to something this server never asked.
         return Asked::Nothing;
@@ -230,27 +321,7 @@ fn route(message: &Value) -> Asked {
             }),
         )),
         "ping" => Asked::Reply(result(id, &json!({}))),
-        "tools/list" => Asked::Reply(result(
-            id,
-            &json!({
-                "tools": [{
-                    "name": TOOL,
-                    "description": DESCRIPTION,
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": {
-                            "query": { "type": "string", "description": "What to look for, in plain words." },
-                            "limit": {
-                                "type": "integer", "minimum": 1, "maximum": MAX_KNOWLEDGE_LIMIT,
-                                "description": format!("How many facts to return (default {DEFAULT_KNOWLEDGE_LIMIT})."),
-                            },
-                        },
-                        "required": ["query"],
-                    },
-                    "annotations": { "readOnlyHint": true, "openWorldHint": false },
-                }],
-            }),
-        )),
+        "tools/list" => Asked::Reply(result(id, &json!({ "tools": tool_list(remembers) }))),
         "tools/call" if params.get("name").and_then(Value::as_str) == Some(TOOL) => {
             let arguments = params.get("arguments").unwrap_or(&Value::Null);
             match arguments.get("query").and_then(Value::as_str) {
@@ -266,6 +337,29 @@ fn route(message: &Value) -> Asked {
                 None => Asked::Reply(tool_answer(id, Err("Say what to look for.".into()))),
             }
         }
+        "tools/call" if params.get("name").and_then(Value::as_str) == Some(LIST_TOOL) => {
+            Asked::Agents { id: id.clone() }
+        }
+        "tools/call" if params.get("name").and_then(Value::as_str) == Some(MESSAGE_TOOL) => {
+            let word = |name: &str| {
+                params
+                    .get("arguments")
+                    .and_then(|arguments| arguments.get(name))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            };
+            match (word("agent"), word("message")) {
+                (Some(agent), Some(message)) => Asked::Tell {
+                    id: id.clone(),
+                    agent,
+                    message,
+                },
+                _ => Asked::Reply(tool_answer(
+                    id,
+                    Err("Give the agent's id and the message.".into()),
+                )),
+            }
+        }
         "tools/call" => Asked::Reply(failure(id, -32602, "Sovra offers no tool by that name.")),
         _ => Asked::Reply(failure(id, -32601, "Method not found.")),
     }
@@ -275,7 +369,8 @@ struct Request {
     method: String,
     path: String,
     host_ok: bool,
-    authorized: bool,
+    /// The secret it gave, if any.
+    bearer: Option<String>,
     body: Vec<u8>,
 }
 
@@ -283,7 +378,6 @@ struct Request {
 async fn read_request(
     stream: &mut TcpStream,
     address: SocketAddr,
-    token: &str,
 ) -> std::io::Result<Option<Request>> {
     let mut bytes = Vec::new();
     let mut chunk = [0_u8; 4096];
@@ -307,7 +401,7 @@ async fn read_request(
     let path = first.next().unwrap_or_default().to_owned();
     let mut length = 0_usize;
     let mut hosts = Vec::new();
-    let mut authorized = false;
+    let mut bearer = None;
     for (name, value) in lines.filter_map(|line| line.split_once(':')) {
         let value = value.trim();
         if name.eq_ignore_ascii_case("content-length") {
@@ -315,9 +409,9 @@ async fn read_request(
         } else if name.eq_ignore_ascii_case("host") {
             hosts.push(value.to_owned());
         } else if name.eq_ignore_ascii_case("authorization") {
-            authorized = value
+            bearer = value
                 .strip_prefix("Bearer ")
-                .is_some_and(|given| same(given.trim(), token));
+                .map(|given| given.trim().to_owned());
         }
     }
     if length > MAX_BODY_BYTES {
@@ -338,7 +432,7 @@ async fn read_request(
         // Only this server's own loopback names: a web page that points a DNS
         // name at 127.0.0.1 is refused.
         host_ok: matches!(hosts.as_slice(), [host] if allowed_host(host, address.port())),
-        authorized,
+        bearer,
         body,
     }))
 }
@@ -382,21 +476,20 @@ async fn respond(
     stream.shutdown().await
 }
 
-async fn serve(
-    mut stream: TcpStream,
-    address: SocketAddr,
-    token: &str,
-    knowledge: &Knowledge,
-) -> std::io::Result<()> {
-    let Some(request) = read_request(&mut stream, address, token).await? else {
+async fn serve(mut stream: TcpStream, address: SocketAddr, offers: &Offers) -> std::io::Result<()> {
+    let Some(request) = read_request(&mut stream, address).await? else {
         return respond(&mut stream, "400 Bad Request", None).await;
     };
     if !request.host_ok {
         return respond(&mut stream, "403 Forbidden", None).await;
     }
-    if !request.authorized {
+    let Some(session_id) = request
+        .bearer
+        .as_deref()
+        .and_then(|given| offers.session(given))
+    else {
         return respond(&mut stream, "401 Unauthorized", None).await;
-    }
+    };
     if request.path.split('?').next() != Some("/mcp") {
         return respond(&mut stream, "404 Not Found", None).await;
     }
@@ -425,12 +518,28 @@ async fn serve(
         )
         .await;
     }
-    match route(&message) {
+    match route(&message, offers.knowledge.is_some()) {
         Asked::Reply(reply) => respond(&mut stream, "200 OK", Some(&reply)).await,
         Asked::Nothing => respond(&mut stream, "202 Accepted", None).await,
         Asked::Search { id, query, limit } => {
-            let answer = tool_answer(&id, knowledge.search(&query, limit).await);
-            respond(&mut stream, "200 OK", Some(&answer)).await
+            let found = match &offers.knowledge {
+                Some(knowledge) => knowledge.search(&query, limit).await,
+                None => Err("Sovra remembers nothing on this computer.".into()),
+            };
+            respond(&mut stream, "200 OK", Some(&tool_answer(&id, found))).await
+        }
+        Asked::Agents { id } => {
+            let talk = offers.talk(session_id);
+            respond(
+                &mut stream,
+                "200 OK",
+                Some(&tool_answer(&id, Ok(talk.list()))),
+            )
+            .await
+        }
+        Asked::Tell { id, agent, message } => {
+            let told = offers.talk(session_id).tell(agent, message).await;
+            respond(&mut stream, "200 OK", Some(&tool_answer(&id, told))).await
         }
     }
 }

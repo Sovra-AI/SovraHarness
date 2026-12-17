@@ -249,6 +249,8 @@ impl Shell {
                 | SkillAction::CodeInit
                 | SkillAction::CodeReview
                 | SkillAction::CodeAgent
+                | SkillAction::CodeAgents
+                | SkillAction::CodeNewAgent
                 | SkillAction::CodeFork
                 | SkillAction::CodeSave
                 | SkillAction::BrowseWeb
@@ -332,6 +334,20 @@ impl Shell {
             }
             SkillAction::CodeReview => {
                 self.continue_in_code(format!("/review {arguments}").trim_end().to_owned(), cx);
+            }
+            SkillAction::CodeAgents => {
+                self.clear_composer(window, cx);
+                self.select_tab(NavTab::Code, cx);
+                self.code_view
+                    .update(cx, crate::code_view::CodeView::show_agents);
+            }
+            SkillAction::CodeNewAgent => {
+                let prompt = arguments.to_owned();
+                self.clear_composer(window, cx);
+                self.select_tab(NavTab::Code, cx);
+                self.code_view.update(cx, |view, cx| {
+                    view.new_agent_with(&prompt, window, cx);
+                });
             }
             SkillAction::CodeAgent => self.continue_in_code("/agents".to_owned(), cx),
             SkillAction::CodeFork => self.continue_in_code("/fork".to_owned(), cx),
@@ -765,6 +781,7 @@ mod tests {
             device: None,
             language: None,
             worktree_root: None,
+            project: None,
             thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
             engine: None,
             agent: None,

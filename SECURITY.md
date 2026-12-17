@@ -144,3 +144,22 @@ requires the result ID, session and current version to fetch its contents.
 A paired phone can stage a user-selected JPEG in the currently observed chat. The desktop checks the session, revision, chat identity and size, decodes the image using the normal attachment reader, and chooses its own storage ID. Sending the draft uses the saved picture model, or the active chat model when it supports image input and no picture model was assigned. Phone dictation uses the phone’s speech service and supplies editable text.
 
 A paired phone can fetch a sent attachment by its chat and attachment IDs. Each chunk requires a live authenticated session and a matching attachment on a message in an active chat. The phone cannot supply a filesystem path. iPhone previews a temporary private copy. Android grants read access to the selected viewer for that file.
+
+### Many coding agents
+
+Coding agents can list the other agents in their project and send them short messages.
+Each agent's connection to Sovra's local tool server has its own secret, so the sender
+is known and cannot be claimed. A message is labelled as another agent's words and never
+as the person's approval. It stays inside one project, cannot wake an agent the person
+stopped, and is held for the person when the receiver may do more without asking than
+the sender. Counts limit how many are sent between two of the person's own requests.
+The label is a convention the receiving model reads, not an enforced barrier: an agent
+can still be persuaded by what another one writes, within its own permission mode.
+An agent's own copy (a Git worktree) keeps edits apart. It is not a sandbox.
+
+A paired phone can read the list of agents (titles, project folders, file names and the
+start of each reply) and allow or decline one waiting step, answer, message, stop or
+start an agent. It cannot choose "always allow", change a permission mode, start work in
+a project the computer does not already list, or start an agent that acts without
+asking first. Anyone holding an unlocked paired phone can do these things; remove a lost
+phone under **Remote control**.

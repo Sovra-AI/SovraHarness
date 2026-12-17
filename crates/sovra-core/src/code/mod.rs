@@ -6,8 +6,10 @@
 pub mod acp;
 pub mod agent_files;
 pub mod agent_registry;
+pub mod agent_talk;
 mod agents;
 pub mod attach;
+pub mod board;
 pub mod board_access;
 pub mod builtin;
 mod checkpoints;
@@ -140,6 +142,10 @@ pub struct CodeSessionSummary {
     /// Older default-location worktrees are recognized from their folder names.
     #[serde(default)]
     pub worktree_root: Option<String>,
+    /// For a session in its own copy of a project: the project's own folder, so every
+    /// copy is known to belong together and its work can be brought back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
     /// How much the helper thinks before each step; `ModelDefault` is Sovra's light
     /// default for coding (see `code_thinking_label`).
     #[serde(default)]
@@ -270,6 +276,21 @@ pub fn default_session_title(folder_name: &str) -> String {
     normalize_session_title(&title).unwrap_or_else(|| "Project".to_owned())
 }
 
+/// What a new agent needs to begin; see [`CodeCommand::StartAgent`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentStart {
+    /// The project's folder; made when it doesn't exist yet.
+    pub folder: String,
+    /// What it should do, sent as its first request.
+    pub prompt: String,
+    /// Who does the work; `None` is Sovra's own helper.
+    pub engine: Option<String>,
+    pub mode: PermissionMode,
+    /// Work in a copy of the project, so agents side by side never touch each
+    /// other's files.
+    pub own_copy: bool,
+}
+
 /// Requests from the Code tab to the runtime.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeCommand {
@@ -282,6 +303,22 @@ pub enum CodeCommand {
     /// answer is a folder that does not exist yet, for the person to accept or change.
     SuggestFolder {
         name: String,
+    },
+    /// Starts a new agent on a task in one go: opens `folder` (or, with `own_copy`, a
+    /// fresh worktree of its project), chooses who does the work and sends the
+    /// request. Answers with [`CodeEvent::Opened`], or [`CodeEvent::AgentNotStarted`].
+    StartAgent(AgentStart),
+    /// The person looked at this session: its news is not news any more. Answers
+    /// with [`CodeEvent::Seen`].
+    Seen {
+        session_id: String,
+    },
+    /// Puts the committed work of a session's own copy into the project it was copied
+    /// from. Uncommitted changes are committed first. When the two can't be joined
+    /// cleanly the project is left exactly as it was. Answers with
+    /// [`CodeEvent::BroughtIn`] or [`CodeEvent::GitFailed`].
+    BringIn {
+        session_id: String,
     },
     Resume {
         session_id: String,
@@ -626,6 +663,21 @@ pub enum CodeEvent {
         sandboxed: bool,
     },
     Opened(CodeSessionSummary),
+    /// A [`CodeCommand::StartAgent`] came to nothing, or left a session whose first
+    /// request could not go out (it waits in the box).
+    AgentNotStarted {
+        title: String,
+        message: String,
+    },
+    /// The person has looked at this session since it last had news.
+    Seen {
+        session_id: String,
+    },
+    /// The work of a session's own copy is in the project now, on its branch `into`.
+    BroughtIn {
+        session_id: String,
+        into: String,
+    },
     /// The answer to [`CodeCommand::SuggestFolder`]: a full path, not on disk yet,
     /// where the new project `name` could be saved.
     FolderSuggested {
@@ -945,6 +997,11 @@ pub struct CodeState {
     /// Each session's last review: what it was compared with, the files, and how
     /// many more did not fit.
     pub reviews: BTreeMap<String, (Option<String>, Vec<FileChange>, usize)>,
+    /// Every agent at a glance, and which ones are waiting for the person.
+    pub board: board::AgentBoard,
+    /// The time the next event is folded at; whoever owns the state sets it, so the
+    /// reducer reads no clock.
+    pub clock: crate::Timestamp,
 }
 
 /// At most this many file tabs stay open; the oldest closes first.
@@ -1017,7 +1074,14 @@ impl SessionFiles {
 
 impl CodeState {
     pub fn apply(&mut self, event: &CodeEvent) {
+        self.board.apply(event, self.clock);
         match event {
+            CodeEvent::BroughtIn { session_id, into } => {
+                self.git.entry(session_id.clone()).or_default().error = None;
+                self.transcript(session_id)
+                    .notice(&format!("The changes are in the project now, on {into}."));
+                self.error = None;
+            }
             CodeEvent::GoalChanged { session_id, goal } => {
                 if self
                     .sessions
@@ -1257,7 +1321,10 @@ impl CodeState {
             }
             // A suggested folder fills the Start page's folder box; no project
             // changes until the person accepts a folder.
-            CodeEvent::SessionIdle { .. } | CodeEvent::FolderSuggested { .. } => {}
+            CodeEvent::SessionIdle { .. }
+            | CodeEvent::FolderSuggested { .. }
+            // The board has already taken this in.
+            | CodeEvent::Seen { .. } => {}
             CodeEvent::Inbox {
                 session_id,
                 messages,
@@ -1417,7 +1484,9 @@ impl CodeState {
                 self.board_access
                     .insert(address.trim().to_owned(), access.clone());
             }
-            CodeEvent::Error(message) => self.error = Some(message.clone()),
+            CodeEvent::AgentNotStarted { message, .. } | CodeEvent::Error(message) => {
+                self.error = Some(message.clone());
+            }
         }
     }
 

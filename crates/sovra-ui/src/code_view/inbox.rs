@@ -37,7 +37,7 @@ impl CodeView {
                 .items_center()
                 .gap(t.space.compact)
                 .role(Role::Status)
-                .aria_label(format!("{when}: {}", message.text))
+                .aria_label(format!("{when}: {}", agents::inbox_words(message)))
                 .child(
                     div()
                         .flex_shrink_0()
@@ -51,7 +51,7 @@ impl CodeView {
                         .min_w_0()
                         .truncate()
                         .sovra_text(TextRole::Body, cx)
-                        .child(message.text.clone()),
+                        .child(agents::inbox_words(message)),
                 );
             if message.delivery != Delivery::Steer {
                 let (session_id, id) = (session.to_owned(), message.id);

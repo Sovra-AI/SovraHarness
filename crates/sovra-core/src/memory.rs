@@ -55,7 +55,16 @@ pub const MAX_EPISODE_BYTES: usize = 128 * 1024;
 /// Milliseconds since the Unix epoch. Core has no clock — adapters and the runtime
 /// construct these at their edges.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
 )]
 pub struct Timestamp(pub i64);
 

@@ -1618,6 +1618,8 @@ fn code_action(name: &str) -> Option<sovra_core::skills::SkillAction> {
         "code-init" => Some(SkillAction::CodeInit),
         "code-review" => Some(SkillAction::CodeReview),
         "code-agent" => Some(SkillAction::CodeAgent),
+        "coding-agents" => Some(SkillAction::CodeAgents),
+        "new-agent" => Some(SkillAction::CodeNewAgent),
         "code-fork" => Some(SkillAction::CodeFork),
         "code-save" => Some(SkillAction::CodeSave),
         _ => None,

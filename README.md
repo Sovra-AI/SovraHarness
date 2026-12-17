@@ -69,6 +69,8 @@ Sovra runs on your computer. Start without an account. Add keys under **Models â
 
 Paired phones support dictation, model switching, and **+** for camera, photos and chat options.
 
+[Run many coding agents at once â†’](docs/coding-agents.md)
+
 <p align="center">
   <img src="docs/assets/readme/icon-share.svg" alt="Share what you know" width="48">
 </p>

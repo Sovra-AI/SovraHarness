@@ -1,0 +1,731 @@
+//! The agent board: every coding agent on this computer at a glance.
+//!
+//! A person can have many sessions working at once, in one project or several. This
+//! folds the events the runtime already emits into one small card per session: who is
+//! working, on what, and above all which ones are waiting for the person. The Code
+//! page, the bell, paired phones and the agents themselves (`list_agents`) all read
+//! the same card, so they never disagree about what needs attention.
+//!
+//! Pure. The runtime and the window each fold their own copy from the same events;
+//! the clock is passed in.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Serialize;
+
+use super::goal::GoalStatus;
+use super::inbox::Delivery;
+use super::question::QuestionPrompt;
+use super::{
+    CallState, CodeCall, CodeEvent, CodeSessionSummary, CodeTranscript, TodoStatus, engine,
+    sovra_worktree,
+};
+use crate::Timestamp;
+
+/// The words a turn ends with when the person stopped it: not a failure to report.
+pub const STOPPED: &str = "Stopped.";
+/// The same, when Sovra itself was closed.
+pub const STOPPED_BY_CLOSING: &str = "Stopped when Sovra closed.";
+
+/// Files remembered per card, for the overlap warning.
+const MAX_FILES: usize = 200;
+/// How much of the agent's last reply a card keeps.
+const MAX_WORDS: usize = 280;
+/// The longest session name made from a request, and the longest branch name.
+const MAX_TITLE: usize = 56;
+const MAX_SLUG: usize = 40;
+/// How much of a step or question a card shows.
+const MAX_LINE: usize = 200;
+
+/// Where an agent stands, in the order the board shows them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentState {
+    /// Waiting for the person: a step to allow, or a question.
+    NeedsYou,
+    /// It could not carry on, and the person has not looked yet.
+    Stuck,
+    /// It finished, and the person has not looked yet.
+    Finished,
+    Working,
+    /// Nothing is running and there is nothing new to see.
+    #[default]
+    Quiet,
+}
+
+impl AgentState {
+    pub const ALL: [Self; 5] = [
+        Self::NeedsYou,
+        Self::Stuck,
+        Self::Finished,
+        Self::Working,
+        Self::Quiet,
+    ];
+
+    /// The word on the card, and the heading of its group.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::NeedsYou => "Needs you",
+            Self::Stuck => "Couldn't finish",
+            Self::Finished => "Finished",
+            Self::Working => "Working",
+            Self::Quiet => "Earlier",
+        }
+    }
+
+    /// Whether the person has something to do or read here.
+    pub fn wants_attention(self) -> bool {
+        match self {
+            Self::NeedsYou | Self::Stuck | Self::Finished => true,
+            Self::Working | Self::Quiet => false,
+        }
+    }
+}
+
+/// What an agent is waiting for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentAsk {
+    /// One step waits on an approval card.
+    Step {
+        call_id: String,
+        summary: String,
+        why: Option<String>,
+    },
+    Question {
+        call_id: String,
+        questions: Vec<QuestionPrompt>,
+    },
+}
+
+impl AgentAsk {
+    pub fn call_id(&self) -> &str {
+        match self {
+            Self::Step { call_id, .. } | Self::Question { call_id, .. } => call_id,
+        }
+    }
+
+    /// One line on what is asked.
+    pub fn line(&self) -> String {
+        match self {
+            Self::Step { summary, .. } => short(summary, MAX_LINE),
+            Self::Question { questions, .. } => questions.first().map_or_else(
+                || "It has a question for you".to_owned(),
+                |question| short(&question.question, MAX_LINE),
+            ),
+        }
+    }
+}
+
+/// One session on the board.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts, each from its own event; the one state they add up to is `state()`"
+)]
+pub struct AgentCard {
+    pub id: String,
+    pub title: String,
+    /// The folder it works in.
+    pub folder: String,
+    /// The project that folder belongs to: the same for every copy of one project.
+    pub project: String,
+    /// It works in its own copy (a worktree), so its edits touch nobody else's files.
+    pub own_copy: bool,
+    pub branch: Option<String>,
+    /// `None` is Sovra's own helper.
+    pub engine: Option<String>,
+    pub archived: bool,
+    pub state: AgentState,
+    /// When it entered that state.
+    pub since: Timestamp,
+    /// What it is doing now, or how its last turn ended.
+    pub doing: String,
+    /// Everything waiting for the person, oldest first.
+    pub asks: Vec<AgentAsk>,
+    /// Steps finished in this turn.
+    pub steps: usize,
+    /// Plan items done and in total.
+    pub plan: Option<(usize, usize)>,
+    /// Project-relative files it changed in this run of Sovra.
+    pub files: BTreeSet<String>,
+    /// Its own copy may hold work the project does not have. Not read from `files`: a
+    /// command can change files without Sovra seeing which.
+    pub to_bring_in: bool,
+    /// The end of its last reply.
+    pub last_words: String,
+    /// It has worked since Sovra started, so other agents may be told about it.
+    pub active: bool,
+    /// Its place among the saved sessions, newest first: what orders cards that
+    /// nothing has happened to yet.
+    place: i64,
+    /// Steps running now, so `doing` falls back to the right one.
+    running: BTreeMap<String, String>,
+    goal_active: bool,
+    queued: bool,
+    turn: bool,
+    /// The words arriving now belong to the reply `last_words` holds.
+    replying: bool,
+}
+
+impl AgentCard {
+    /// What it said last, as plain words: cards show it without formatting, so a reply's
+    /// marks would only be noise.
+    #[must_use]
+    pub fn said_last(&self) -> String {
+        self.last_words
+            .lines()
+            .map(|line| match line.trim_start_matches('#') {
+                // Only a heading's marks: "#12" stays as it is.
+                heading if heading.starts_with(' ') && heading.len() < line.len() => heading.trim(),
+                _ => line,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            .replace("**", "")
+            .replace('`', "")
+    }
+
+    fn new(session: &CodeSessionSummary, now: Timestamp) -> Self {
+        let mut card = Self {
+            id: session.id.clone(),
+            since: now,
+            ..Self::default()
+        };
+        card.describe(session);
+        // What it did before this run of Sovra is not known, so it can be offered.
+        card.to_bring_in = card.own_copy;
+        card
+    }
+
+    fn describe(&mut self, session: &CodeSessionSummary) {
+        self.title.clone_from(&session.title);
+        self.folder.clone_from(&session.folder);
+        self.project = project_of(session);
+        self.own_copy = session.worktree_root.is_some()
+            || sovra_worktree(std::path::Path::new(&session.folder)).is_some();
+        self.engine.clone_from(&session.engine);
+        self.archived = session.archived;
+    }
+
+    /// The project's folder name, as people call it.
+    pub fn project_name(&self) -> &str {
+        folder_name(&self.project)
+    }
+
+    /// Who does the work here: `Claude`, `Codex`, `Sovra`.
+    pub fn helper(&self) -> &str {
+        self.engine.as_deref().map_or(engine::BUILT_IN_NAME, |id| {
+            engine::engine(id).map_or(id, |known| known.name)
+        })
+    }
+
+    /// `my-app · feat/login · Claude`: where and who, for the line under the title.
+    pub fn place(&self) -> String {
+        let mut parts = vec![self.project_name().to_owned()];
+        parts.extend(self.branch.clone());
+        parts.push(self.helper().to_owned());
+        parts.join(" · ")
+    }
+
+    fn enter(&mut self, state: AgentState, now: Timestamp) {
+        if self.state != state {
+            self.state = state;
+            self.since = now;
+        }
+    }
+
+    /// Where the card stands once its asks or turn changed.
+    fn settle(&mut self, now: Timestamp) {
+        if !self.asks.is_empty() {
+            self.doing = self.asks.first().map(AgentAsk::line).unwrap_or_default();
+            self.enter(AgentState::NeedsYou, now);
+        } else if self.turn {
+            self.doing = self
+                .running
+                .values()
+                .next_back()
+                .cloned()
+                .unwrap_or_else(|| "Thinking…".to_owned());
+            self.enter(AgentState::Working, now);
+        }
+    }
+
+    fn started(&mut self, now: Timestamp) {
+        self.to_bring_in = self.own_copy;
+        self.turn = true;
+        self.active = true;
+        self.replying = false;
+        self.asks.clear();
+        self.running.clear();
+        self.steps = 0;
+        self.settle(now);
+    }
+
+    fn call(&mut self, call: &CodeCall, now: Timestamp) {
+        self.replying = false;
+        self.asks.retain(
+            |ask| !matches!(ask, AgentAsk::Step { call_id, .. } if *call_id == call.call_id),
+        );
+        let running = self.running.remove(&call.call_id).is_some();
+        match call.state {
+            CallState::Asking => self.asks.push(AgentAsk::Step {
+                call_id: call.call_id.clone(),
+                summary: call.summary.clone(),
+                why: call.note.clone(),
+            }),
+            CallState::Running => {
+                self.running
+                    .insert(call.call_id.clone(), short(&call.summary, MAX_LINE));
+            }
+            CallState::Done => {
+                for change in call.changes() {
+                    if self.files.len() < MAX_FILES {
+                        self.files.insert(change.path.clone());
+                    }
+                }
+            }
+            CallState::Background
+            | CallState::Declined
+            | CallState::Refused
+            | CallState::Failed => {}
+        }
+        if call.state.settled() && (running || call.state == CallState::Done) {
+            self.steps += 1;
+        }
+        // A step outside a turn (a background command ending) changes nothing here.
+        if self.turn || !self.asks.is_empty() {
+            self.settle(now);
+        }
+    }
+
+    fn ended(&mut self, error: Option<&str>, now: Timestamp) {
+        self.turn = false;
+        self.asks.clear();
+        self.running.clear();
+        match error {
+            Some(STOPPED | STOPPED_BY_CLOSING) => {
+                "Stopped".clone_into(&mut self.doing);
+                self.enter(AgentState::Quiet, now);
+            }
+            Some(error) => {
+                self.doing = short(error, MAX_LINE);
+                self.enter(AgentState::Stuck, now);
+            }
+            // The goal's review or the next queued message follows at once: saying
+            // "Finished" now would call the person over for nothing.
+            None if self.goal_active || self.queued => {
+                "Carrying on…".clone_into(&mut self.doing);
+                self.enter(AgentState::Working, now);
+            }
+            None => self.finish(now),
+        }
+    }
+
+    fn finish(&mut self, now: Timestamp) {
+        self.doing = first_line(&self.last_words).unwrap_or_else(|| "Finished".to_owned());
+        self.enter(AgentState::Finished, now);
+    }
+
+    fn said(&mut self, text: &str) {
+        if !self.replying {
+            self.last_words.clear();
+            self.replying = true;
+        }
+        // The start of the closing reply is its point; the rest is in the session.
+        let room = MAX_WORDS.saturating_sub(self.last_words.chars().count());
+        self.last_words.extend(text.chars().take(room));
+    }
+}
+
+/// Every session's card.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AgentBoard {
+    cards: BTreeMap<String, AgentCard>,
+    /// The runtime's saved sessions arrived; until then an empty board means
+    /// "not looked yet", not "no agents".
+    pub loaded: bool,
+    /// The other helpers installed on this computer, by id.
+    pub helpers: Vec<String>,
+}
+
+impl AgentBoard {
+    pub fn get(&self, id: &str) -> Option<&AgentCard> {
+        self.cards.get(id)
+    }
+
+    /// The cards a person sees: what needs them first, then newest first.
+    pub fn cards(&self) -> Vec<&AgentCard> {
+        let mut cards: Vec<&AgentCard> =
+            self.cards.values().filter(|card| !card.archived).collect();
+        cards.sort_by(|a, b| {
+            a.state
+                .cmp(&b.state)
+                // Whoever has waited longest is asked about first; elsewhere the
+                // latest change is the interesting one.
+                .then_with(|| match a.state {
+                    AgentState::NeedsYou => a.since.cmp(&b.since),
+                    _ => b.since.cmp(&a.since),
+                })
+                .then_with(|| a.place.cmp(&b.place))
+        });
+        cards
+    }
+
+    /// Every project with an agent on the board, by name.
+    pub fn projects(&self) -> Vec<String> {
+        let mut projects: Vec<String> = self
+            .cards
+            .values()
+            .filter(|card| !card.archived)
+            .map(|card| card.project.clone())
+            .collect();
+        projects.sort_by(|a, b| folder_name(a).cmp(folder_name(b)).then_with(|| a.cmp(b)));
+        projects.dedup();
+        projects
+    }
+
+    pub fn count(&self, state: AgentState) -> usize {
+        self.cards
+            .values()
+            .filter(|card| !card.archived && card.state == state)
+            .count()
+    }
+
+    /// Every other agent in the same project, for `list_agents` and for deciding
+    /// whether a new one should get its own copy.
+    pub fn others_in_project<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a AgentCard> {
+        let project = self.cards.get(id).map(|card| card.project.as_str());
+        self.cards.values().filter(move |card| {
+            !card.archived
+                && card.id != id
+                && project.is_some_and(|project| card.project == project)
+        })
+    }
+
+    /// Whether an unarchived agent already works in this project's own folder.
+    pub fn folder_in_use(&self, folder: &str) -> bool {
+        self.cards.values().any(|card| {
+            !card.archived
+                && same_folder(&card.folder, folder)
+                && matches!(card.state, AgentState::Working | AgentState::NeedsYou)
+        })
+    }
+
+    /// Files `id` changed that another agent in its project changed too, each with
+    /// that agent's title. Copies are separate, so nothing is lost; the two changes
+    /// have to be put together at the end, and it is better to know early.
+    pub fn overlaps(&self, id: &str) -> Vec<(String, String)> {
+        let Some(card) = self.cards.get(id) else {
+            return Vec::new();
+        };
+        self.others_in_project(id)
+            .filter(|other| other.state != AgentState::Quiet)
+            .flat_map(|other| {
+                card.files
+                    .intersection(&other.files)
+                    .map(|path| (path.clone(), other.title.clone()))
+            })
+            .collect()
+    }
+
+    fn card(&mut self, id: &str) -> Option<&mut AgentCard> {
+        self.cards.get_mut(id)
+    }
+
+    /// Folds one event. Returns the session whose card may have changed.
+    pub fn apply<'e>(&mut self, event: &'e CodeEvent, now: Timestamp) -> Option<&'e str> {
+        match event {
+            CodeEvent::Loaded { sessions, .. } => {
+                self.loaded = true;
+                self.cards
+                    .retain(|id, _| sessions.iter().any(|session| session.id == *id));
+                for (place, session) in (0i64..).zip(sessions) {
+                    self.describe(session, now);
+                    if let Some(card) = self.card(&session.id) {
+                        card.place = place;
+                    }
+                }
+                None
+            }
+            CodeEvent::Opened(session) => {
+                self.describe(session, now);
+                Some(&session.id)
+            }
+            CodeEvent::Renamed { session_id, title } => {
+                self.card(session_id)?.title.clone_from(title);
+                Some(session_id)
+            }
+            CodeEvent::EngineChanged { session_id, engine } => {
+                self.card(session_id)?.engine.clone_from(engine);
+                Some(session_id)
+            }
+            CodeEvent::Archived { session_id } => {
+                let card = self.card(session_id)?;
+                card.archived = true;
+                card.turn = false;
+                card.asks.clear();
+                card.enter(AgentState::Quiet, now);
+                Some(session_id)
+            }
+            CodeEvent::Git { session_id, status } => {
+                self.card(session_id)?.branch =
+                    status.as_ref().and_then(|status| status.branch.clone());
+                Some(session_id)
+            }
+            CodeEvent::ConversationRestored {
+                session_id,
+                transcript,
+            } => {
+                let card = self.card(session_id)?;
+                if card.last_words.is_empty() {
+                    card.last_words = last_reply(transcript);
+                }
+                Some(session_id)
+            }
+            CodeEvent::TurnStarted { session_id, .. }
+            | CodeEvent::CompactionStarted { session_id }
+            | CodeEvent::ContinuationStarted { session_id } => {
+                self.card(session_id)?.started(now);
+                Some(session_id)
+            }
+            CodeEvent::Delta {
+                session_id,
+                thinking,
+                text,
+            } => {
+                let card = self.card(session_id)?;
+                if !thinking {
+                    card.said(text);
+                }
+                Some(session_id)
+            }
+            CodeEvent::Call { session_id, call } => {
+                self.card(session_id)?.call(call, now);
+                Some(session_id)
+            }
+            CodeEvent::Todos { session_id, items } => {
+                let done = items
+                    .iter()
+                    .filter(|item| item.status == TodoStatus::Completed)
+                    .count();
+                self.card(session_id)?.plan = (!items.is_empty()).then_some((done, items.len()));
+                Some(session_id)
+            }
+            CodeEvent::Question {
+                session_id,
+                call_id,
+                questions,
+            } => {
+                let card = self.card(session_id)?;
+                card.asks.retain(|ask| ask.call_id() != call_id);
+                if let Some(questions) = questions {
+                    card.asks.push(AgentAsk::Question {
+                        call_id: call_id.clone(),
+                        questions: questions.clone(),
+                    });
+                }
+                card.settle(now);
+                Some(session_id)
+            }
+            CodeEvent::Inbox {
+                session_id,
+                messages,
+            } => {
+                self.card(session_id)?.queued = messages
+                    .iter()
+                    .any(|message| message.delivery != Delivery::Held);
+                Some(session_id)
+            }
+            CodeEvent::GoalChanged { session_id, goal } => {
+                let card = self.card(session_id)?;
+                let was = card.goal_active;
+                card.goal_active = goal
+                    .as_ref()
+                    .is_some_and(|goal| goal.status == GoalStatus::Active);
+                // The review that follows a goal's last turn is what finishes it.
+                if was && !card.goal_active && !card.turn && card.state == AgentState::Working {
+                    match goal {
+                        Some(goal) if goal.status == GoalStatus::Paused => {
+                            card.doing = short(
+                                goal.reason.as_deref().unwrap_or("The goal is paused."),
+                                MAX_LINE,
+                            );
+                            card.enter(AgentState::Stuck, now);
+                        }
+                        _ => card.finish(now),
+                    }
+                }
+                Some(session_id)
+            }
+            CodeEvent::TurnEnded {
+                session_id, error, ..
+            } => {
+                self.card(session_id)?.ended(error.as_deref(), now);
+                Some(session_id)
+            }
+            CodeEvent::Seen { session_id } => {
+                let card = self.card(session_id)?;
+                if matches!(card.state, AgentState::Finished | AgentState::Stuck) {
+                    card.enter(AgentState::Quiet, now);
+                }
+                Some(session_id)
+            }
+            // Its changes are in the project now; they overlap with nobody.
+            CodeEvent::BroughtIn { session_id, .. } => {
+                let card = self.card(session_id)?;
+                card.files.clear();
+                card.to_bring_in = false;
+                Some(session_id)
+            }
+            CodeEvent::EnginesFound { engines } => {
+                self.helpers.clone_from(engines);
+                None
+            }
+            CodeEvent::GoalAccepted { .. }
+            | CodeEvent::AgentNotStarted { .. }
+            | CodeEvent::FolderSuggested { .. }
+            | CodeEvent::InstructionsLoaded { .. }
+            | CodeEvent::ModeChanged { .. }
+            | CodeEvent::LanguageChanged { .. }
+            | CodeEvent::ThinkingChanged { .. }
+            | CodeEvent::ModelChanged { .. }
+            | CodeEvent::AgentChanged { .. }
+            | CodeEvent::Console { .. }
+            | CodeEvent::SuggestedServices { .. }
+            | CodeEvent::Reviewed { .. }
+            | CodeEvent::Attached { .. }
+            | CodeEvent::Redone { .. }
+            | CodeEvent::RedoAvailable { .. }
+            | CodeEvent::AgentsListed { .. }
+            | CodeEvent::EngineOptions { .. }
+            | CodeEvent::EngineInstall { .. }
+            | CodeEvent::DraftSaved { .. }
+            | CodeEvent::DraftFailed { .. }
+            | CodeEvent::SessionIdle { .. }
+            | CodeEvent::Usage { .. }
+            | CodeEvent::Steered { .. }
+            | CodeEvent::Preparing { .. }
+            | CodeEvent::Undone { .. }
+            | CodeEvent::DeviceChanged { .. }
+            | CodeEvent::Committed { .. }
+            | CodeEvent::GitFailed { .. }
+            | CodeEvent::ApprovalSaved { .. }
+            | CodeEvent::ApprovalsCleared { .. }
+            | CodeEvent::SlashCommandsLoaded { .. }
+            | CodeEvent::Notice { .. }
+            | CodeEvent::Error(_)
+            | CodeEvent::BoardAccess { .. }
+            | CodeEvent::Folder { .. }
+            | CodeEvent::FileOpened { .. }
+            | CodeEvent::FileClosed { .. }
+            | CodeEvent::FileSaved { .. }
+            | CodeEvent::FilesFound { .. }
+            | CodeEvent::FileFailed { .. } => None,
+        }
+    }
+
+    fn describe(&mut self, session: &CodeSessionSummary, now: Timestamp) {
+        self.cards
+            .entry(session.id.clone())
+            .and_modify(|card| card.describe(session))
+            .or_insert_with(|| AgentCard::new(session, now));
+    }
+}
+
+/// The folder every copy of one project shares.
+pub fn project_of(session: &CodeSessionSummary) -> String {
+    session.project.clone().unwrap_or_else(|| {
+        sovra_worktree(std::path::Path::new(&session.folder)).map_or_else(
+            || session.folder.clone(),
+            |(main, _)| main.to_string_lossy().into_owned(),
+        )
+    })
+}
+
+/// A session name from its first request: the request's first words.
+pub fn title_for(prompt: &str) -> String {
+    let line = first_line(prompt).unwrap_or_default();
+    let title = if line.chars().count() <= MAX_TITLE {
+        line
+    } else {
+        let cut: String = line.chars().take(MAX_TITLE).collect();
+        let whole = cut
+            .rsplit_once(' ')
+            .map_or(cut.as_str(), |(words, _)| words);
+        format!("{}…", whole.trim_end_matches([',', ';', ':', ' ']))
+    };
+    super::normalize_session_title(&title).unwrap_or_else(|| "New agent".to_owned())
+}
+
+/// A branch name from a request: `Fix the login page` becomes
+/// `sovra/fix-the-login-page`.
+pub fn branch_for(prompt: &str) -> String {
+    let mut slug = String::new();
+    for word in first_line(prompt)
+        .unwrap_or_default()
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .take(6)
+    {
+        if slug.len() + word.len() > MAX_SLUG {
+            break;
+        }
+        if !slug.is_empty() {
+            slug.push('-');
+        }
+        slug.push_str(&word.to_ascii_lowercase());
+    }
+    if slug.is_empty() {
+        slug.push_str("agent");
+    }
+    format!("sovra/{slug}")
+}
+
+/// The last part of a path, written either way round.
+pub fn folder_name(folder: &str) -> &str {
+    let trimmed = folder.trim_end_matches(['/', '\\']);
+    trimmed
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(folder)
+}
+
+fn same_folder(a: &str, b: &str) -> bool {
+    a.trim_end_matches(['/', '\\']) == b.trim_end_matches(['/', '\\'])
+}
+
+fn last_reply(transcript: &CodeTranscript) -> String {
+    transcript
+        .entries
+        .iter()
+        .rev()
+        .find_map(|entry| match entry {
+            super::CodeEntry::Reply { text, .. } if !text.trim().is_empty() => {
+                Some(text.chars().take(MAX_WORDS).collect())
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// The first line with words on it, without Markdown's marks, shortened.
+fn first_line(text: &str) -> Option<String> {
+    text.lines()
+        .map(|line| line.trim().trim_start_matches(['#', '*', '-', '>', ' ']))
+        .find(|line| !line.is_empty())
+        .map(|line| short(&line.replace(['*', '`'], ""), MAX_LINE))
+}
+
+fn short(text: &str, max: usize) -> String {
+    let text = text.lines().next().unwrap_or_default().trim();
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let cut: String = text.chars().take(max).collect();
+    format!("{}…", cut.trim_end())
+}
+
+#[cfg(test)]
+#[path = "board_tests.rs"]
+pub(crate) mod tests;

@@ -411,3 +411,109 @@ fn times_read_like_people_say_them() {
     // A clock that moved backwards never says "in the future".
     assert_eq!(when(Timestamp(0), Timestamp(DAY)), "just now");
 }
+
+mod agents {
+    use super::*;
+    use crate::code::board::STOPPED;
+    use crate::code::board::tests::{call, ended, session, started};
+    use crate::code::{CallState, CodeEvent};
+
+    struct Bell {
+        deriver: Deriver,
+        inbox: Inbox,
+        now: i64,
+    }
+
+    impl Bell {
+        fn new() -> Self {
+            let mut bell = Self {
+                deriver: Deriver::default(),
+                inbox: Inbox::default(),
+                now: 0,
+            };
+            bell.see(CodeEvent::Loaded {
+                sessions: vec![session("a", "/p")],
+                sandboxed: false,
+            });
+            bell
+        }
+
+        /// Folds an event as the runtime does; returns the titles that would alert.
+        fn see(&mut self, event: CodeEvent) -> Vec<String> {
+            self.now += 1;
+            let now = Timestamp(self.now);
+            let mut alerts_shown = Vec::new();
+            for derived in self.deriver.observe(&Event::Code(event), now) {
+                match derived {
+                    Derived::Post(item) => {
+                        if alerts(&item) {
+                            alerts_shown.push(item.title.clone());
+                        }
+                        self.inbox.post(item, now);
+                    }
+                    Derived::Retract(key) => {
+                        self.inbox.retract(&key);
+                    }
+                    Derived::Read(key) => {
+                        self.inbox
+                            .apply(&NotificationCommand::MarkRead { key }, now);
+                    }
+                }
+            }
+            alerts_shown
+        }
+    }
+
+    #[test]
+    fn an_agent_that_needs_the_person_says_so_and_takes_it_back_once_answered() {
+        let mut bell = Bell::new();
+        assert_eq!(bell.see(started("a")).len(), 0);
+        assert_eq!(
+            bell.see(call("a", "1", CallState::Asking, None)),
+            ["Agent a needs your OK"]
+        );
+        let item = &bell.inbox.items()[0];
+        assert_eq!(item.priority, Priority::High);
+        assert_eq!(item.body, "Run 1");
+        assert_eq!(
+            item.action,
+            Some(NotificationAction::OpenAgent {
+                session_id: "a".into()
+            })
+        );
+        // The same request repeated (its row redrawn) does not ring again.
+        assert_eq!(bell.see(call("a", "1", CallState::Asking, None)).len(), 0);
+        bell.see(call("a", "1", CallState::Running, None));
+        assert_eq!(bell.inbox.items(), []);
+    }
+
+    #[test]
+    fn finishing_and_failing_ring_but_the_persons_own_stop_does_not() {
+        let mut bell = Bell::new();
+        bell.see(started("a"));
+        assert_eq!(bell.see(ended("a", None)), ["Agent a finished"]);
+        bell.see(CodeEvent::Seen {
+            session_id: "a".into(),
+        });
+        assert_eq!(bell.inbox.unread(), 0);
+        assert_eq!(bell.inbox.items().len(), 1, "it stays in the list, read");
+        bell.see(started("a"));
+        assert_eq!(
+            bell.see(ended("a", Some("No connection."))),
+            ["Agent a couldn’t finish"]
+        );
+        bell.see(started("a"));
+        assert_eq!(bell.see(ended("a", Some(STOPPED))).len(), 0);
+        assert_eq!(bell.inbox.items(), []);
+    }
+
+    #[test]
+    fn what_waited_before_a_restart_is_dropped() {
+        let mut bell = Bell::new();
+        bell.see(started("a"));
+        bell.see(call("a", "1", CallState::Asking, None));
+        assert!(bell.inbox.drop_stale_agents());
+        assert_eq!(bell.inbox.items(), []);
+        assert!(!bell.inbox.drop_stale_agents());
+    }
+}
