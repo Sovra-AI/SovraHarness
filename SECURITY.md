@@ -176,6 +176,8 @@ A paired phone can stage a user-selected JPEG in the currently observed chat. Th
 
 A paired phone can fetch a sent attachment by its chat and attachment IDs. Each chunk requires a live authenticated session and a matching attachment on a message in an active chat. The phone cannot supply a filesystem path. iPhone previews a temporary private copy. Android grants read access to the selected viewer for that file.
 
+A paired phone can answer a terminal card that is already waiting in a chat, and only with a choice that card offers. Allow once runs that command once. Always allow saves the same rule the desktop card would save. Don't allow declines it. A choice the card does not offer does not run the command and does not change another card.
+
 ### Many coding agents
 
 Coding agents can list the other agents in their project and send them short messages.

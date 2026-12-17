@@ -67,7 +67,7 @@
 
 Add keys under **Models → API keys**. They stay in your keychain.
 
-On phones, dictate, switch models or tap **+** for camera, photos and chat options. **Disconnect** from either device.
+On phones, dictate, switch models, tap **+** for camera, photos and chat options, or tap **Allow** when a command waits for your OK. **Disconnect** from either device.
 
 [Run coding agents in parallel](docs/coding-agents.md) · [Set up SQLite or MySQL](docs/local-storage.md)
 
@@ -156,7 +156,7 @@ Train a small model or teach a downloaded chat model with your text.
 </p>
 
 <p align="center">
-  <sub>From Skills, a multi-page web task opens in a Chrome window you can watch. Sovra will not type a password or a card number.</sub>
+  <sub>From Skills, a web task opens in Chrome you can watch. Sovra will not type a password or a card number.</sub>
 </p>
 
 ## Start in three steps

@@ -1371,3 +1371,563 @@ async fn a_paired_phone_reconnects_through_the_relay_it_saved_after_sleep() {
 async fn a_paired_phone_reconnects_on_the_local_address_it_saved_after_sleep() {
     a_paired_phone_reconnects_after_sleep(None).await;
 }
+
+/// One saved chat, so a phone can read it while a terminal card is waiting.
+struct OneChat(sovra_core::chat_history::ChatThread);
+
+fn unused_memory<T>() -> Result<T, sovra_core::MemoryError> {
+    Err(sovra_core::MemoryError::Backend(
+        "not used by this test".into(),
+    ))
+}
+
+#[async_trait::async_trait]
+impl MemoryStore for OneChat {
+    async fn health(&self) -> Result<(), sovra_core::MemoryError> {
+        Ok(())
+    }
+
+    async fn memory_policy(&self) -> Result<sovra_core::MemoryPolicy, sovra_core::MemoryError> {
+        Ok(sovra_core::MemoryPolicy {
+            enabled: true,
+            generation: 0,
+        })
+    }
+
+    async fn set_memory_enabled(
+        &self,
+        _: bool,
+    ) -> Result<sovra_core::MemoryPolicy, sovra_core::MemoryError> {
+        unused_memory()
+    }
+
+    async fn enqueue_memory(
+        &self,
+        _: sovra_core::MemoryInput,
+    ) -> Result<sovra_core::EpisodeId, sovra_core::MemoryError> {
+        unused_memory()
+    }
+
+    async fn claim_memory(
+        &self,
+        _: sovra_core::Timestamp,
+    ) -> Result<Option<sovra_core::MemoryClaim>, sovra_core::MemoryError> {
+        unused_memory()
+    }
+
+    async fn save_memory_extraction(
+        &self,
+        _: &sovra_core::MemoryClaim,
+        _: &sovra_core::MemoryExtractedChunk,
+        _: sovra_core::Timestamp,
+    ) -> Result<(), sovra_core::MemoryError> {
+        unused_memory()
+    }
+
+    async fn complete_memory(
+        &self,
+        _: &sovra_core::MemoryClaim,
+        _: Vec<sovra_core::MemoryCandidate>,
+        _: &str,
+        _: sovra_core::Timestamp,
+    ) -> Result<Vec<sovra_core::FactId>, sovra_core::MemoryError> {
+        unused_memory()
+    }
+
+    async fn fail_memory(
+        &self,
+        _: &sovra_core::MemoryClaim,
+        _: &str,
+        _: sovra_core::Timestamp,
+    ) -> Result<(), sovra_core::MemoryError> {
+        unused_memory()
+    }
+
+    async fn memory_job(
+        &self,
+        _: &sovra_core::EpisodeId,
+    ) -> Result<sovra_core::MemoryJob, sovra_core::MemoryError> {
+        unused_memory()
+    }
+
+    async fn record_episode(
+        &self,
+        _: sovra_core::NewEpisode,
+    ) -> Result<sovra_core::EpisodeId, sovra_core::MemoryError> {
+        unused_memory()
+    }
+
+    async fn episode(
+        &self,
+        _: &sovra_core::EpisodeId,
+    ) -> Result<sovra_core::Episode, sovra_core::MemoryError> {
+        unused_memory()
+    }
+
+    async fn recent_episodes(
+        &self,
+        _: &str,
+        _: usize,
+    ) -> Result<Vec<sovra_core::Episode>, sovra_core::MemoryError> {
+        unused_memory()
+    }
+
+    async fn save_fact(
+        &self,
+        _: sovra_core::NewFact,
+    ) -> Result<sovra_core::FactId, sovra_core::MemoryError> {
+        unused_memory()
+    }
+
+    async fn invalidate_fact(
+        &self,
+        _: &sovra_core::FactId,
+        _: sovra_core::Timestamp,
+    ) -> Result<(), sovra_core::MemoryError> {
+        unused_memory()
+    }
+
+    async fn recall(
+        &self,
+        _: sovra_core::RecallQuery,
+    ) -> Result<Vec<sovra_core::RecalledFact>, sovra_core::MemoryError> {
+        Ok(Vec::new())
+    }
+
+    async fn list_chat_threads(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<sovra_core::chat_history::ChatThread>, sovra_core::MemoryError> {
+        Ok(vec![self.0.clone()].into_iter().take(limit).collect())
+    }
+}
+
+struct AllowDesk {
+    dir: PathBuf,
+    /// Phone-control files. Dropped with the desk so the actor's directory is removed.
+    storage: Fixture,
+    terminal: crate::terminal::TerminalRuntime,
+    terminal_events: async_channel::Receiver<Event>,
+    remote: RemoteRuntime,
+    remote_events: async_channel::Receiver<Event>,
+    endpoint: Arc<Endpoint>,
+    phone: Phone,
+    generation: DeviceId,
+    session: DeviceId,
+    sequence: u32,
+}
+
+impl Drop for AllowDesk {
+    fn drop(&mut self) {
+        self.terminal_events.close();
+        self.remote_events.close();
+        // Keep the actor and the phone store until the desk itself is dropped.
+        let _ = (&self.remote, &self.storage);
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl AllowDesk {
+    async fn open() -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "sovra-phone-allow-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let (terminal_tx, terminal_events) = async_channel::unbounded();
+        let terminal = crate::terminal::TerminalRuntime::start(
+            Some(crate::terminal::TerminalConfig {
+                settings_path: dir.join("terminal.json"),
+                working_dir: dir.clone(),
+                login_shell: None,
+                search_path: std::env::var_os("PATH"),
+                use_login_env: false,
+            }),
+            terminal_tx,
+            &tokio::runtime::Handle::current(),
+        )
+        .await;
+        match terminal_event(&terminal_events).await {
+            sovra_core::terminal::TerminalEvent::Ready { .. } => {}
+            other => panic!("expected the terminal to be ready, got {other:?}"),
+        }
+        let mut thread =
+            sovra_core::chat_history::ChatThread::new("chat-1", sovra_core::Timestamp(1));
+        thread.title = "Notes".into();
+        let mut records = RemoteData::none();
+        records.memory = Some(Arc::new(OneChat(thread)));
+        records.approvals = terminal.phone_bridge();
+        let storage = Fixture::new();
+        let (config, endpoints) = storage.config();
+        // `config` owns its copy of the directory. `storage` stays so the files are removed.
+        let (remote_tx, remote_events) = async_channel::unbounded();
+        let remote = RemoteRuntime::start(
+            Some(config),
+            remote_tx,
+            &tokio::runtime::Handle::current(),
+            records,
+        );
+        remote.send(RemoteCommand::Start);
+        let endpoint = tokio::time::timeout(Duration::from_secs(20), endpoints.recv())
+            .await
+            .expect("the phone listener opened")
+            .expect("endpoint");
+        let invitation = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                if let RemoteEvent::State(state) = remote_event(&remote_events).await
+                    && let Some(invitation) = state.invitation
+                {
+                    return invitation;
+                }
+            }
+        })
+        .await
+        .expect("a pairing code");
+        let phone = endpoint.phone(DeviceId([4; 32])).await;
+        assert_eq!(
+            phone
+                .call(RemoteOperation::Pair {
+                    secret: invitation.secret,
+                    name: "Allow phone".into(),
+                })
+                .await,
+            RemoteResponse::Paired {}
+        );
+        let RemoteResponse::Ready {
+            generation,
+            session,
+            ..
+        } = phone.call(RemoteOperation::Hello {}).await
+        else {
+            panic!("the paired phone was not ready");
+        };
+        Self {
+            dir,
+            storage,
+            terminal,
+            terminal_events,
+            remote,
+            remote_events,
+            endpoint,
+            phone,
+            generation,
+            session,
+            sequence: 0,
+        }
+    }
+
+    fn spawn(
+        &self,
+        command: &str,
+        description: &str,
+    ) -> JoinHandle<sovra_core::terminal::TerminalOutcome> {
+        let access = self.terminal.access().expect("terminal enabled");
+        let request = sovra_core::terminal::TerminalRequest {
+            session_id: "chat-1".into(),
+            call_id: "call_0".into(),
+            command: command.into(),
+            description: description.into(),
+            timeout_secs: 10,
+            working_dir: None,
+        };
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the test drives the tool future the assistant would"
+        )]
+        tokio::spawn(async move { access.run(request).await })
+    }
+
+    async fn awaiting(&self) -> sovra_core::terminal::TerminalCall {
+        loop {
+            if let sovra_core::terminal::TerminalEvent::Call(call) =
+                terminal_event(&self.terminal_events).await
+            {
+                if call.status == sovra_core::terminal::CallStatus::AwaitingApproval {
+                    return call;
+                }
+            }
+        }
+    }
+
+    async fn read(&mut self) -> serde_json::Value {
+        self.sequence += 1;
+        let RemoteResponse::Result { value } = self
+            .phone
+            .call(RemoteOperation::Data {
+                generation: self.generation,
+                session: self.session,
+                sequence: self.sequence,
+                query: DataQuery::Messages {
+                    chat: "chat-1".into(),
+                    before: None,
+                    limit: None,
+                },
+            })
+            .await
+        else {
+            panic!("the phone could not read the chat");
+        };
+        value
+    }
+
+    async fn choose(&mut self, id: &str, chat: &str, choice: &str) -> bool {
+        self.sequence += 1;
+        let RemoteResponse::Result { value } = self
+            .phone
+            .call(RemoteOperation::Data {
+                generation: self.generation,
+                session: self.session,
+                sequence: self.sequence,
+                query: DataQuery::Approval {
+                    chat: chat.into(),
+                    id: id.into(),
+                    choice: choice.into(),
+                },
+            })
+            .await
+        else {
+            panic!("the phone could not answer the card");
+        };
+        value["applied"].as_bool().expect("applied")
+    }
+}
+
+async fn terminal_event(
+    events: &async_channel::Receiver<Event>,
+) -> sovra_core::terminal::TerminalEvent {
+    let event = tokio::time::timeout(Duration::from_secs(20), events.recv())
+        .await
+        .expect("a terminal event in time")
+        .expect("the terminal channel stays open");
+    match event {
+        Event::Terminal(event) => event,
+        other => panic!("unexpected event {other:?}"),
+    }
+}
+
+async fn remote_event(events: &async_channel::Receiver<Event>) -> RemoteEvent {
+    loop {
+        match events.recv().await.expect("the phone channel stays open") {
+            Event::RemoteControl(event) => return *event,
+            _ => {}
+        }
+    }
+}
+
+async fn finished(
+    task: JoinHandle<sovra_core::terminal::TerminalOutcome>,
+) -> sovra_core::terminal::TerminalOutcome {
+    tokio::time::timeout(Duration::from_secs(30), task)
+        .await
+        .expect("the command finished in time")
+        .expect("the command task ran")
+}
+
+fn choice_labels(prompt: &serde_json::Value) -> Vec<&str> {
+    prompt["choices"]
+        .as_array()
+        .expect("choices")
+        .iter()
+        .map(|choice| choice["label"].as_str().expect("label"))
+        .collect()
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+async fn a_phone_answers_the_waiting_chat_card() {
+    use sovra_core::terminal::{
+        APPROVAL_WAIT_SECS, AllowRule, CHOICE_ALLOW_ONCE, CHOICE_ALWAYS_ALLOW, CHOICE_DENY,
+        CallStatus, TerminalOutcome,
+    };
+    let mut desk = AllowDesk::open().await;
+    let once = desk.spawn("touch once.txt", "Create the marker file");
+    let once_card = desk.awaiting().await;
+    let page = desk.read().await;
+    let prompt = &page["approvals"][0];
+    assert_eq!(prompt["id"], once_card.call_id);
+    assert_eq!(prompt["command"], "touch once.txt");
+    assert_eq!(prompt["reason"], "Create the marker file");
+    assert_eq!(
+        choice_labels(prompt),
+        ["Allow once", "Always allow “touch”", "Don't allow"]
+    );
+    assert!(
+        !desk
+            .choose(&once_card.call_id, "other-chat", CHOICE_ALLOW_ONCE)
+            .await,
+        "another chat cannot answer this card"
+    );
+    assert!(
+        !desk
+            .choose("someone-else", "chat-1", CHOICE_ALLOW_ONCE)
+            .await
+    );
+    assert!(
+        desk.choose(&once_card.call_id, "chat-1", CHOICE_ALLOW_ONCE)
+            .await
+    );
+    let once_result = finished(once).await;
+    assert!(
+        matches!(
+            once_result,
+            TerminalOutcome::Ran {
+                status: CallStatus::Finished {
+                    exit_code: Some(0),
+                    ..
+                },
+                ..
+            }
+        ),
+        "{once_result:?}"
+    );
+    assert!(desk.dir.join("once.txt").is_file());
+    assert!(
+        !desk
+            .choose(&once_card.call_id, "chat-1", CHOICE_ALLOW_ONCE)
+            .await
+    );
+    assert!(
+        desk.read().await["approvals"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    let again = desk.spawn("touch twice.txt", "Create another marker");
+    let again_card = desk.awaiting().await;
+    assert_eq!(
+        again_card.prompt.suggested_rules,
+        [AllowRule::new(vec!["touch".into()]).expect("rule")]
+    );
+    // Allow once did not save the rule: this command still asks. Decline it so the
+    // next card is the only one waiting.
+    assert!(
+        desk.choose(&again_card.call_id, "chat-1", CHOICE_DENY)
+            .await
+    );
+    assert_eq!(
+        finished(again).await,
+        TerminalOutcome::NotRun(CallStatus::Declined)
+    );
+    assert!(!desk.dir.join("twice.txt").exists());
+
+    let always = desk.spawn("mkdir -p kept", "Make a folder");
+    let always_card = desk.awaiting().await;
+    let always_page = desk.read().await;
+    assert_eq!(
+        choice_labels(&always_page["approvals"][0]),
+        ["Allow once", "Always allow “mkdir”", "Don't allow"]
+    );
+    assert!(
+        desk.choose(&always_card.call_id, "chat-1", CHOICE_ALWAYS_ALLOW)
+            .await
+    );
+    assert!(matches!(
+        finished(always).await,
+        TerminalOutcome::Ran {
+            status: CallStatus::Finished {
+                exit_code: Some(0),
+                ..
+            },
+            ..
+        }
+    ));
+    assert!(desk.dir.join("kept").is_dir());
+    let saved = std::fs::read_to_string(desk.dir.join("terminal.json")).expect("rules saved");
+    let saved: serde_json::Value = serde_json::from_str(&saved).expect("json");
+    assert_eq!(saved["policy"]["rules"][0]["words"][0], "mkdir");
+    let remembered = desk.spawn("mkdir -p kept-again", "Make another folder");
+    let running = loop {
+        if let sovra_core::terminal::TerminalEvent::Call(call) =
+            terminal_event(&desk.terminal_events).await
+        {
+            if call.command == "mkdir -p kept-again" {
+                break call;
+            }
+        }
+    };
+    assert_ne!(running.status, CallStatus::AwaitingApproval);
+    assert!(matches!(
+        finished(remembered).await,
+        TerminalOutcome::Ran { .. }
+    ));
+
+    let refused = desk.spawn("rm refused.txt", "Remove the notes");
+    let refused_card = desk.awaiting().await;
+    let refused_page = desk.read().await;
+    assert_eq!(refused_page["approvals"][0]["command"], "rm refused.txt");
+    assert_eq!(refused_page["approvals"][0]["reason"], "Remove the notes");
+    assert_eq!(
+        choice_labels(&refused_page["approvals"][0]),
+        ["Allow once", "Don't allow"]
+    );
+    assert!(
+        !desk
+            .choose(&refused_card.call_id, "chat-1", CHOICE_ALWAYS_ALLOW)
+            .await,
+        "Always allow is not on this card"
+    );
+    assert_eq!(
+        desk.read().await["approvals"][0]["id"],
+        refused_card.call_id
+    );
+    assert!(
+        desk.choose(&refused_card.call_id, "chat-1", CHOICE_DENY)
+            .await
+    );
+    assert_eq!(
+        finished(refused).await,
+        TerminalOutcome::NotRun(CallStatus::Declined)
+    );
+    assert!(
+        !desk
+            .choose(&refused_card.call_id, "chat-1", CHOICE_DENY)
+            .await
+    );
+    assert!(!desk.dir.join("refused.txt").exists());
+
+    let expired = desk.spawn("touch expired.txt", "Create the late marker");
+    let expired_card = desk.awaiting().await;
+    assert_eq!(
+        desk.read().await["approvals"][0]["id"],
+        expired_card.call_id
+    );
+    // The ten-minute wait is unchanged. Advance the clock only after the card is waiting.
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(APPROVAL_WAIT_SECS + 1)).await;
+    tokio::time::resume();
+    assert_eq!(
+        finished(expired).await,
+        TerminalOutcome::NotRun(CallStatus::Expired)
+    );
+    assert!(!desk.dir.join("expired.txt").exists());
+    let phone = desk.endpoint.phone(DeviceId([4; 32])).await;
+    let RemoteResponse::Ready {
+        generation,
+        session,
+        ..
+    } = phone.call(RemoteOperation::Hello {}).await
+    else {
+        panic!("the phone reconnected after the wait");
+    };
+    desk.phone = phone;
+    desk.generation = generation;
+    desk.session = session;
+    desk.sequence = 0;
+    assert!(
+        !desk
+            .choose(&expired_card.call_id, "chat-1", CHOICE_ALLOW_ONCE)
+            .await
+    );
+    assert!(
+        desk.read().await["approvals"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}

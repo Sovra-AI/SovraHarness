@@ -881,6 +881,7 @@ async fn serve(
             open_chat: Arc::clone(&open_chat),
             workspaces: Some(skills.workspaces.host.clone()),
             home: home_folder,
+            approvals: terminal.phone_bridge(),
         },
     );
     while let Ok(command) = commands.recv().await {
