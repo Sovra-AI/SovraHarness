@@ -66,8 +66,7 @@ impl CredentialStore for TestCredentials {
     }
 }
 
-#[path = "../../../tests/support/model_http.rs"]
-mod http;
+use crate::http;
 use http::{Reply, Request, Server};
 
 struct Fixture {

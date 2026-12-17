@@ -1,7 +1,6 @@
 //! The connect screen sends commands and only shows what the runtime reports.
 
-#[path = "support/nav.rs"]
-mod nav;
+use crate::nav;
 
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt as _;

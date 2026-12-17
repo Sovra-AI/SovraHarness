@@ -1,7 +1,6 @@
 //! Model-library interactions exercise native controls, real layout and runtime messages.
 
-#[path = "support/nav.rs"]
-mod nav;
+use crate::nav;
 
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};

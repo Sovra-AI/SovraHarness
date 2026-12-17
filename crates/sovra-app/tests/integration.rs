@@ -5,6 +5,11 @@
 //! apiece), which dominated local test time and disk. Add a new test file as a
 //! `mod` line here; `autotests = false` in Cargo.toml stops Cargo building it alone.
 
+// Helpers several test files share. rustc loads a file as a module only once
+// per crate, so they are declared here and imported with `use crate::<name>;`.
+#[path = "../../../tests/support/model_http.rs"]
+mod http;
+
 mod code_workspace;
 mod decision_records;
 mod file_knowledge;
