@@ -6,6 +6,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::group::DeviceId;
 
+pub mod activity;
 pub mod data;
 mod observation;
 mod session;

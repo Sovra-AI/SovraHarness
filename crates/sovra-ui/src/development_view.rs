@@ -229,7 +229,7 @@ pub(crate) fn execute(
                 });
                 json!({
                     "chat_message_index": element.path().last().and_then(|id| match id {
-                        gpui_kit::ElementId::NamedInteger(name, index) if name.as_ref() == "user-text" => Some(*index),
+                        gpui_kit::ElementId::NamedInteger(name, index) if matches!(name.as_ref(), "user-text" | "assistant-answer") => Some(*index),
                         _ => None,
                     }),
                     "composer_action": composer_action,

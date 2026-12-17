@@ -715,6 +715,15 @@ impl TeamActivity {
         lanes
     }
 
+    pub fn stop(&mut self, status: impl Into<String>) {
+        for row in &mut self.speakers {
+            if matches!(row.state, SpeakerState::Waiting | SpeakerState::Speaking) {
+                row.state = SpeakerState::Failed;
+            }
+        }
+        self.finish(status);
+    }
+
     pub fn finish(&mut self, status: impl Into<String>) {
         self.finished = true;
         self.status = status.into();

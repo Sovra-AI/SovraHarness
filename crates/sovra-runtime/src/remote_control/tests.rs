@@ -492,7 +492,7 @@ async fn disconnect_only_revokes_the_authenticated_sender_and_stops_on_last_phon
             assert_eq!(after.phones[0].device, DeviceId([2; 32]));
             assert_eq!(after.generation, first.generation);
         } else {
-            assert!(after.phones.is_empty());
+            assert_eq!(after.phones, []);
             assert!(after.invitation.is_none() && after.generation.is_none());
             assert!(endpoint.closed.load(Ordering::SeqCst));
         }
