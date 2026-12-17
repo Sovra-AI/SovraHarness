@@ -572,6 +572,7 @@ impl Shell {
                 // Words of a reply still being written change the conversation
                 // and nothing else the window shows.
                 let only_streamed_words = batch.iter().all(streams_reply_words);
+                let mut return_from_google = false;
                 let applied = this.update(cx, |shell, cx| {
                     // The meter updates ten times a second. A standalone recording snapshot
                     // only needs the composer redrawn. Mixed batches follow the normal path.
@@ -960,8 +961,8 @@ impl Shell {
                         }
                         // Google's consent page opens in the person's own browser.
                         if let sovra_core::Event::Google(event) = &event {
-                            if let sovra_core::google::GoogleEvent::OpenSignIn { url } = event {
-                                cx.open_url(url);
+                            if let sovra_core::google::GoogleEvent::OpenSignIn { .. } = event {
+                                let _ = cx.global::<RuntimeClient>().0.send(Command::Google(sovra_core::google::GoogleCommand::OpenSignInPage));
                             }
                             // The catalogue reads its own copy. The shell state
                             // still folds the same event below.
@@ -1045,6 +1046,13 @@ impl Shell {
                             });
                         }
                         if let sovra_core::Event::Auth(auth_event) = &event {
+                            match auth_event {
+                                sovra_core::AuthEvent::SignedIn { .. } => {
+                                    return_from_google = matches!(shell.state.auth.phase, sovra_core::AuthPhase::WaitingForGoogle { .. });
+                                }
+                                sovra_core::AuthEvent::SignedOut => return_from_google = false,
+                                _ => {}
+                            }
                             let form_visible = shell.state.route == ScreenRoute::Login && shell.advanced_signin_open;
                             shell.advanced_signin.update(cx, |view, cx| view.observed(auth_event, form_visible, cx));
                             if let sovra_core::AuthEvent::AdvancedSignInProgress(sovra_core::advanced_signin::SignInProgress::Browser { url }) = auth_event {
@@ -1052,10 +1060,10 @@ impl Shell {
                             }
                         }
                         if let sovra_core::Event::Auth(
-                            sovra_core::AuthEvent::GoogleSignInStarted { auth_url },
+                            sovra_core::AuthEvent::GoogleSignInStarted { .. },
                         ) = &event
                         {
-                            cx.open_url(auth_url);
+                            shell.open_google_page(cx);
                         }
                         if matches!(&event, sovra_core::Event::Code(_)) {
                             // With no reader holding the conversation, the
@@ -1073,6 +1081,12 @@ impl Shell {
                             );
                             let _ = cx.global::<RuntimeClient>().0.send(command);
                             shell.report_started_schedule_runs(cx);
+                        }
+                        if matches!(&event, sovra_core::Event::Auth(_)) {
+                            shell.models.update(cx, |models, cx| {
+                                models.google.sign_in_email.clone_from(&shell.state.google.sign_in_email);
+                                cx.notify();
+                            });
                         }
                         if matches!(&event, sovra_core::Event::Auth(_))
                             && shell.state.route != ScreenRoute::MainWorkspace
@@ -1165,6 +1179,9 @@ impl Shell {
                 }
                 if clear_login_password {
                     let _ = development_window.update(cx, |_, window, cx| {
+                        if return_from_google {
+                            window.activate_window();
+                        }
                         if let Some(shell) = this.upgrade() {
                             shell
                                 .read(cx)
@@ -2082,6 +2099,13 @@ impl Shell {
             .0
             .send(Command::Auth(sovra_core::AuthCommand::StartGoogleSignIn));
         cx.notify();
+    }
+
+    pub(crate) fn open_google_page(&self, cx: &mut Context<Self>) {
+        let _ = cx
+            .global::<RuntimeClient>()
+            .0
+            .send(Command::Auth(sovra_core::AuthCommand::OpenGoogleSignInPage));
     }
 
     pub fn cancel_google_signin(&mut self, cx: &mut Context<Self>) {

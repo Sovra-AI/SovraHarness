@@ -16396,6 +16396,7 @@ dependencies = [
 name = "sovra-runtime"
 version = "0.24.0"
 dependencies = [
+ "ashpd",
  "async-channel",
  "async-trait",
  "base64 0.23.1",
@@ -16407,6 +16408,7 @@ dependencies = [
  "jiff",
  "mdns-sd",
  "nix 0.32.0",
+ "open",
  "portable-pty",
  "reqwest 0.12.28",
  "rmcp",

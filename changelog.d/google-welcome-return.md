@@ -1,0 +1,1 @@
+- **Sign in with Google from the welcome screen.** Choose **Continue with Google** as an alternative to the local account form. Reopen the Google page or copy its link if needed. Sovra brings your workspace forward when sign-in succeeds. Connections shows your Google account and lets you choose which services to allow.

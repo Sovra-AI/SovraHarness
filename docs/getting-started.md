@@ -58,7 +58,11 @@ English. On the sign-in screen,
 layout. Other languages, and **Text size** from 75–200%, are in **Settings**.
 **View → Zoom In**, **Zoom Out** and **Actual Size** change that same text size.
 
-On a fresh workspace the form is already set to create an account. Type your
+If you see **Continue with Google**, select it and sign in with Google in your
+browser. Sovra brings your workspace forward when sign-in succeeds. Your Google account
+appears under **Connections → Google**. Choose **Choose Google services** there to allow access.
+
+To create a local account on a fresh workspace, type your
 name and press **Create account & start**, or choose **Continue as guest** and
 use Sovra without a name, email, or password. Email and password are optional
 and must be supplied together. Press Enter in the password box to sign in or

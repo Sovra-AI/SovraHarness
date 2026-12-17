@@ -258,7 +258,8 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
 Advanced sign-in is in development. It connects existing services through the
 [authentication plugin](https://github.com/Sovra-AI/sovra-auth-plugin).
 Choose a project account or browser sign-in. With a configured Google desktop client,
-**Continue with Google** opens the browser without asking for registration details.
+choose **Continue with Google** on the welcome screen. Sign in with Google in your
+browser and Sovra brings your workspace forward. Your account appears in **Connections → Google**, where you can choose which Google services to allow.
 See [verification status](docs/advanced-sign-in.md).
 
 </details>

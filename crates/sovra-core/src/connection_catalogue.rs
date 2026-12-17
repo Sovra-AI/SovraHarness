@@ -328,6 +328,14 @@ impl ConnectionCatalogue {
         }
     }
 
+    /// A verified Google login links the identity even before any service is granted.
+    pub fn apply_google_sign_in(&mut self, google: &crate::google::GoogleConnection) {
+        if let Some(email) = google.signed_in_without_services() {
+            self.apply_phase(CatalogueKind::Google, LinkPhase::Linked);
+            self.set_names(CatalogueKind::Google, vec![email.to_owned()]);
+        }
+    }
+
     /// How many kinds are linked, for the sidebar mark.
     ///
     /// `None` when nothing is linked. The number counts every linked kind, so

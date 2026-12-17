@@ -10,7 +10,7 @@ Open **Advanced sign-in** on the first screen or from **Skills**. Select the
 service that manages your account. With a configured Google desktop client,
 choose **Continue with Google** to sign in in the system browser. This uses the
 same desktop flow as the first-screen Google button in v0.10.0. Sovra asks for
-identity, email and profile. Connecting Google services in the workspace has
+identity, email and profile. Connections shows the signed-in Google account. Connecting Google services in the workspace has
 its own consent step. **Use my own Google Cloud client** opens the custom form.
 
 For a project account, copy the project's public connection details and use
@@ -189,8 +189,8 @@ The fixture containers and their volumes and network were removed. This check
 exercised the private companion protocol independently of the desktop UI.
 
 The same frozen companion discovered Google's production issuer with the
-repository's public desktop client ID. Interactive consent and a completed
-Google account return still require a test user in the system browser.
+repository's public desktop client ID. The custom companion Google flow still
+requires an interactive provider check.
 
 The Linux desktop at `c32c48a` completed the same journey through Development
 MCP with companion `82c30a4`. The form explained an incorrect password, a reset
@@ -200,4 +200,7 @@ out kept the person on the form and asked them to sign in again.
 
 The **Connect my account** card and the typed `/sign-in` shortcut both opened
 the form. The configured Google button started browser sign-in and cancelling
-returned to the form. The check stopped before external account consent.
+returned to the form. A later Linux Development MCP check followed the configured
+welcome-screen button into Chrome. The tester completed Google sign-in, Sovra
+opened the workspace, and reopening the saved session showed **Linked** in
+Connections and **Connected** with the account email on the Google card.

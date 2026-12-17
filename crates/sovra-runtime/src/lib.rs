@@ -32,6 +32,7 @@ mod file_index;
 mod files;
 mod github;
 mod google;
+mod google_browser;
 mod groups;
 mod knowledge_analysis;
 mod local_host;
