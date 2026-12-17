@@ -28,7 +28,7 @@ use crate::plugins::{
     PluginWorkspace, WORKSPACE_API_VERSION, WorkspaceManifest, WorkspaceReply, sha256_hex,
 };
 
-pub use ask::{AskChoice, AskQuestion, ScreenQuestions};
+pub use ask::{AskChoice, AskQuestion, ScreenQuestions, chosen_look};
 pub use edit::{ScreenEdit, ScreenPart};
 pub use packages::{PackageKind, ScreenPackage};
 pub use request::{ScreenAction, ScreenRequest};

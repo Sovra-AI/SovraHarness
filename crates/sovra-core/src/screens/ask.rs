@@ -110,6 +110,17 @@ impl ScreenQuestions {
     }
 }
 
+/// The look someone pressed, read from the answers their press sent. It is applied
+/// whatever the model passes on: small models forget it.
+pub fn chosen_look(answers: &str) -> Option<ScreenLook> {
+    let line = answers
+        .lines()
+        .find_map(|line| line.split_once(LOOK_QUESTION))?;
+    ScreenLook::ALL
+        .into_iter()
+        .find(|look| line.1.trim() == look.label())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,6 +159,10 @@ mod tests {
             form.answer(|question, choice| question == 0 && choice != 1),
             "/build-ui Here is what I would like:\n- What matters most? Deadlines, Stages\n- You choose the rest."
         );
+        let last = form.questions.len() - 1;
+        let pressed = form.answer(|question, choice| question == last && choice == 3);
+        assert_eq!(chosen_look(&pressed), Some(ScreenLook::Technical));
+        assert_eq!(chosen_look("make it bold"), None);
         assert!(ScreenQuestions { questions: vec![] }.checked().is_err());
     }
 }

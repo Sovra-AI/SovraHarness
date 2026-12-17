@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sovra_core::screens::{
     SCREEN_DESIGN, SCREEN_GUIDE, ScreenBuilt, ScreenChange, ScreenCheck, ScreenDraft, ScreenMaker,
-    ScreenQuestions, ScreenStep,
+    ScreenQuestions, ScreenStep, chosen_look,
 };
 use sovra_core::{AgUiWidget, ClarifyChip};
 
@@ -362,7 +362,14 @@ impl Tool for ScreenTool {
                     .ready(session, ctx.invocation_id(), just_build)
                     .and_then(|()| parse::<ScreenDraft>(args))
                 {
-                    Ok(draft) => {
+                    Ok(mut draft) => {
+                        let said: String = ctx
+                            .user_content()
+                            .parts
+                            .iter()
+                            .filter_map(adk_core::Part::text)
+                            .collect();
+                        draft.look = chosen_look(&said).unwrap_or(draft.look);
                         let ideas = draft.ideas.clone();
                         with_ideas(built(self.maker.build(session, draft).await), &ideas)
                     }

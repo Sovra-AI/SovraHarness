@@ -17,8 +17,14 @@ const ui = (() => {
       else if (name === "value" || name === "checked" || name === "disabled") element[name] = value;
       else element.setAttribute(name, value === true ? "" : String(value));
     }
-    element.append(...children.flat(Infinity).filter(child => child !== null && child !== undefined && child !== false).map(child => child instanceof Node ? child : String(child)));
+    element.append(...children.flat(Infinity).filter(child => child !== null && child !== undefined && child !== false).map(child => child instanceof Node ? child : typeof child === "object" ? piece(child) : String(child)));
     return element;
+  }
+  // A record written as {title, note, tone, actions} works wherever content does: models
+  // use the list's form on boards and cards too, and it must never show as "[object Object]".
+  function piece(item) {
+    if (!("title" in item || "label" in item || "note" in item)) return h("span", {}, Object.values(item).filter(value => value !== null && typeof value !== "object").join(" · "));
+    return h("div", { class: "piece" }, h("b", {}, item.title || item.label || "Untitled"), item.note && h("span", { class: "dim" }, item.note), item.date && badge(when(item.date), tone(item.tone)), item.side, item.actions && h("div", { class: "row" }, item.actions));
   }
   const find = where => {
     const element = typeof where === "string" ? document.querySelector(where) : where;
