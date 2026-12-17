@@ -11,7 +11,9 @@ mod spinner;
 mod styles;
 mod tokens;
 mod workspace;
-pub(crate) use workspace::browser_theme;
+#[cfg(target_os = "linux")]
+pub(crate) use workspace::browser_lists;
+pub(crate) use workspace::{browser_background, browser_theme};
 
 use std::rc::Rc;
 

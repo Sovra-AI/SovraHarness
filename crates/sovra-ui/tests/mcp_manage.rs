@@ -447,6 +447,12 @@ fn choosing_skills_closes_the_small_window_navigation(cx: &mut TestAppContext) {
                 window.click("chat-history-expand-btn", cx);
                 window.render_frame(cx);
                 assert!(window.find("chat-history-collapse-btn").visible());
+                // Pressing beside the drawer puts it away, like any menu.
+                window.click("sidebar-drawer-backdrop", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("chat-history-collapse-btn").is_none());
+                window.click("chat-history-expand-btn", cx);
+                window.render_frame(cx);
                 for _ in 0..40 {
                     let link = window.within("sidebar-nav-scroll").find("nav-skills");
                     let pane = window.find("sidebar-nav-scroll").bounds();

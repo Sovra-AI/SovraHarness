@@ -149,6 +149,11 @@ const EXTERNAL_OWNERS: &[(&str, &str, &str)] = &[
         "only the Linux webview event source needs GTK integration",
     ),
     (
+        "gdkx11",
+        "sovra-ui",
+        "only the Linux webview is placed inside Sovra's X11 window",
+    ),
+    (
         "whatsapp-rust",
         "sovra-whatsapp",
         "the WhatsApp Web client is confined to the sovra-whatsapp adapter crate",

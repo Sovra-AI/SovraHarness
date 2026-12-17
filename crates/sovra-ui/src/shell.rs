@@ -3213,6 +3213,8 @@ impl Render for Shell {
             let visible = !(self.state.route != ScreenRoute::MainWorkspace
                 || self.state.active_tab != NavTab::Plugins
                 || self.plugins.workspace_confirmation_open()
+                // A native page covers anything Sovra draws over it.
+                || self.notifications_ui.open
                 || window.has_active_dialog(cx)
                 || window.has_active_sheet(cx)
                 || (self.history_compact && self.history_overlay_open));
@@ -3721,6 +3723,22 @@ impl Shell {
                             .cached(crate::sidebar::Sidebar::area(sidebar_collapsed, cx)),
                     )
                     .child(center)
+                    // Pressing anywhere beside the drawer puts it away. A plugin page
+                    // steps aside for the drawer, so a stuck one would hide the page.
+                    .children(
+                        (self.history_compact && self.history_overlay_open).then(|| {
+                            div()
+                                .id("sidebar-drawer-backdrop")
+                                .test_support()
+                                .absolute()
+                                .inset_0()
+                                .occlude()
+                                .on_click(cx.listener(|shell, _, _, cx| {
+                                    shell.history_overlay_open = false;
+                                    shell.refresh(cx);
+                                }))
+                        }),
+                    )
                     .children(
                         (self.history_compact && self.history_overlay_open).then(|| {
                             let mut overlay = div().absolute().top_0().h_full().occlude();

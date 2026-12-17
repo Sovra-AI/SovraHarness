@@ -164,6 +164,8 @@ gpui-kit = { version = "=0.8.1", features = ["syntect"] }
 wry = "=0.58.2"
 # WebKitGTK's event source must be pumped on GPUI's Linux UI thread.
 gtk = "=0.19.0"
+# Places the page's GTK window inside Sovra's X11 window; Wry already builds it.
+gdkx11 = "=0.19.0"
 # The same syntax collection GPUI's code highlighter uses. Its highlight function is
 # crate-private, so saved-work code installs this pair and resolves colours from the
 # theme GPUI already built for light and dark.

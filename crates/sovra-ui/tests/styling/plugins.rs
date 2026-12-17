@@ -147,27 +147,23 @@ fn workspace_samples_require_review_and_open_at_supported_sizes(cx: &mut TestApp
                     assert!(bounds.left() >= px(0.) && bounds.right() <= px(width));
                     assert!(bounds.top() >= px(0.) && bounds.bottom() <= px(height));
                 }
-                for trigger in ["plugin-workspace-back", "plugin-workspace-reopen"] {
-                    window.click(trigger, cx);
-                    window.render_frame(cx);
-                    for id in ["plugin-workspace-confirm-exit", "plugin-workspace-keep"] {
-                        let bounds = window.find(id).bounds();
-                        assert!(bounds.size.width > px(0.) && bounds.size.height > px(0.));
-                        assert!(
-                            bounds.left() >= px(0.) && bounds.right() <= px(width),
-                            "{id} is outside the window after {trigger} at {scale}% {mode:?}: {bounds:?}"
-                        );
-                        assert!(
-                            bounds.top() >= px(0.) && bounds.bottom() <= px(height),
-                            "{id} is outside the window after {trigger} at {scale}% {mode:?}: {bounds:?}"
-                        );
-                    }
-                    assert!(window.try_find("plugin-workspace-view").is_none());
-                    window.click("plugin-workspace-keep", cx);
-                    window.render_frame(cx);
-                    assert!(window.try_find("plugin-workspace-view").is_some());
-                    assert!(window.find(trigger).bounds().size.width > px(0.));
-                }
+                // The page gets exactly the space below its toolbar, never the
+                // controls above it and never past the window.
+                let page = window.find("plugin-workspace-page").bounds();
+                let toolbar = window.find("plugin-workspace-back").bounds();
+                assert!(
+                    page.top() >= toolbar.bottom() && page.bottom() <= px(height),
+                    "the page leaves its pane at {scale}% {mode:?}: {page:?} {toolbar:?}"
+                );
+                assert!(page.left() >= px(0.) && page.right() <= px(width));
+                // At 200% in the smallest window the reason it could not open needs the room.
+                assert!(scale > 100 || page.size.height > px(0.));
+                // This display cannot show a page, so there is nothing to lose and
+                // leaving must not ask. The question itself is tested in the crate.
+                window.click("plugin-workspace-back", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("plugin-workspace-confirm-exit").is_none());
+                assert!(window.try_find("plugin-workspace-back").is_none());
                 window.remove_window();
             })
             .unwrap();
