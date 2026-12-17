@@ -1243,6 +1243,8 @@ fn card(
         SkillKind::Action(sovra_core::skills::SkillAction::SaySettings)
     ) {
         "Open settings"
+    } else if skill.name == "local-storage" {
+        "Manage databases"
     } else if skill.name == "start-supabase" {
         "Start Supabase"
     } else if skill.name == "raspberry-pi" {
@@ -1354,6 +1356,15 @@ fn card(
                         shell.say_skill(None, window, cx);
                         return;
                     }
+                    if run_name == "local-storage" {
+                        shell.run_skill_action(
+                            sovra_core::skills::SkillAction::LocalStorage,
+                            "",
+                            window,
+                            cx,
+                        );
+                        return;
+                    }
                     if run_name == "start-supabase" {
                         shell.run_skill_action(
                             sovra_core::skills::SkillAction::LocalSupabase,
@@ -1424,6 +1435,13 @@ fn card(
                         shell.run_skill_action(
                             sovra_core::skills::SkillAction::Plugins,
                             "",
+                            window,
+                            cx,
+                        );
+                    } else if example_name == "local-storage" {
+                        shell.run_skill_action(
+                            sovra_core::skills::SkillAction::LocalStorage,
+                            &example_arguments,
                             window,
                             cx,
                         );

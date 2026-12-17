@@ -20,6 +20,8 @@ use gpui_kit::{
     TestSupportExt as _, Window, div,
 };
 use sovra_core::Command;
+use sovra_core::mcp::{McpCommand, McpPhase};
+use sovra_core::storage::local::LocalDatabase;
 use sovra_core::storage::{
     AddressRule, PlaceStatus, PlaceView, StorageCommand, StorageEntry, StoragePlace,
     StorageProtocol, StorageSecret, StorageService, parent_folder,
@@ -304,6 +306,9 @@ impl ModelsView {
             .w_full()
             .min_w_0()
             .gap(t.space.medium);
+        if self.storage_form.is_none() {
+            body = body.child(self.render_local_databases(cx));
+        }
         body = body.child(
             h_flex()
                 .w_full()
@@ -399,6 +404,123 @@ impl ModelsView {
             ),
         )
         .into_any_element()
+    }
+
+    fn render_local_databases(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        v_flex()
+            .id("local-databases")
+            .test_support()
+            .aria_label("Storage on this computer")
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .child(
+                div()
+                    .sovra_text(TextRole::PageTitle, cx)
+                    .child("Storage on this computer"),
+            )
+            .child(caption("Save and find records in chat. One click sets up the database and turns on its tools.", cx))
+            .children(LocalDatabase::ALL.into_iter().map(|database| self.render_local_database(database, cx)))
+            .child(h_flex().child(
+                design::button("local-databases-tools", "Manage database tools", cx)
+                    .ghost()
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.open_catalogue_kind(sovra_core::CatalogueKind::WebAddress, window, cx);
+                    })),
+            ))
+            .into_any_element()
+    }
+
+    fn render_local_database(&self, database: LocalDatabase, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let id = database.service_id();
+        let service = self.services.service(&id);
+        let can_pause = service.is_some_and(|service| {
+            service.enabled && matches!(service.phase, McpPhase::Connecting | McpPhase::Connected)
+        });
+        let (status, action) = if database.available() {
+            match service {
+                None if self.services.services.len() >= sovra_core::mcp::MAX_SERVICES => (
+                    Some("Remove an MCP connection to make room for this database.".into()),
+                    None,
+                ),
+                None => (None, Some("Set up")),
+                Some(service) if !service.enabled => (
+                    Some("Paused. Your records are kept.".into()),
+                    Some("Turn on"),
+                ),
+                Some(service) => match service.phase {
+                    McpPhase::Connecting => (
+                        Some(
+                            if database == LocalDatabase::MySql {
+                                "Setting up MySQL. The first download can take several minutes."
+                            } else {
+                                "Setting up SQLite…"
+                            }
+                            .into(),
+                        ),
+                        Some("Cancel setup"),
+                    ),
+                    McpPhase::Connected => (
+                        Some("Connected and ready to use in chat.".into()),
+                        Some("Pause"),
+                    ),
+                    McpPhase::Failed => (Some(service.message.clone()), Some("Try again")),
+                    McpPhase::Saved
+                    | McpPhase::NeedsApproval
+                    | McpPhase::NeedsSignIn
+                    | McpPhase::NeedsClientDetails => (None, Some("Set up")),
+                },
+            }
+        } else {
+            (
+                Some("Automatic setup is unavailable on this computer.".to_owned()),
+                None,
+            )
+        };
+        v_flex()
+            .id(format!("local-database-{}", database.slug()))
+            .test_support()
+            .gap(t.space.small)
+            .p(t.space.medium)
+            .w_full()
+            .min_w_0()
+            .sovra_surface(Surface::Subtle, cx)
+            .child(
+                div()
+                    .sovra_text(TextRole::SectionTitle, cx)
+                    .child(database.name()),
+            )
+            .child(caption(database.description(), cx))
+            .children(status.map(|status| {
+                div()
+                    .id(format!("local-database-status-{}", database.slug()))
+                    .test_support()
+                    .aria_label(format!("{}. {status}", database.name()))
+                    .child(caption(status, cx))
+            }))
+            .children(action.map(|action| {
+                h_flex().child(
+                    design::button(
+                        format!("local-database-action-{}", database.slug()),
+                        format!("{action} {}", database.name()),
+                        cx,
+                    )
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        let command = if can_pause {
+                            McpCommand::SetEnabled {
+                                id: id.clone(),
+                                enabled: false,
+                            }
+                        } else {
+                            McpCommand::SetUpDatabase(database)
+                        };
+                        let _ = cx.global::<RuntimeClient>().0.send(Command::Mcp(command));
+                    })),
+                )
+            }))
+            .into_any_element()
     }
 
     fn render_place_row(&self, idx: usize, view: &PlaceView, cx: &mut Context<Self>) -> AnyElement {

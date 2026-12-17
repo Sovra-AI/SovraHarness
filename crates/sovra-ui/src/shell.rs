@@ -1075,7 +1075,7 @@ impl Shell {
                             sovra_core::AuthEvent::GoogleSignInStarted { .. },
                         ) = &event
                         {
-                            shell.open_google_page(cx);
+                            Self::open_google_page(cx);
                         }
                         if matches!(&event, sovra_core::Event::Code(_)) {
                             // With no reader holding the conversation, the
@@ -2116,7 +2116,7 @@ impl Shell {
         cx.notify();
     }
 
-    pub(crate) fn open_google_page(&self, cx: &mut Context<Self>) {
+    pub(crate) fn open_google_page(cx: &mut Context<Self>) {
         let _ = cx
             .global::<RuntimeClient>()
             .0

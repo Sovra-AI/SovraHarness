@@ -191,6 +191,7 @@ group does not help. See [Teach a real AI model](training.md#teach-a-real-ai-mod
 | Use Sovra from a paired phone | [Phone access](remote-control.md#enable-and-stop-access) |
 | Build or change a project | [Code](code-tab.md) |
 | Add a plugin or open its interactive page | [Plugins](plugins.md) and [Plugin workspaces](plugin-workspaces.md) |
+| Save lists and records in a database on this computer | [Storage on this computer](local-storage.md) |
 | Work with online files | [Online storage](online-storage.md) |
 | Add tools from another service | [MCP servers](connected-services.md) |
 | Let a helper run a computer command | [Terminal](terminal.md) |

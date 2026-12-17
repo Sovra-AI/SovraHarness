@@ -65,11 +65,11 @@
 
 ## It's yours
 
-Sovra runs on your computer. Start without an account. Add keys under **Models → API keys**. Keys stay in your keychain.
+Sovra runs on your computer without an account. Add keys under **Models → API keys**. They stay in your keychain.
 
 Paired phones support dictation, model switching, and **+** for camera, photos and chat options.
 
-[Run many coding agents at once →](docs/coding-agents.md)
+[Run coding agents in parallel](docs/coding-agents.md) · [Set up SQLite or MySQL](docs/local-storage.md)
 
 <p align="center">
   <img src="docs/assets/readme/icon-share.svg" alt="Share what you know" width="48">
@@ -77,7 +77,7 @@ Paired phones support dictation, model switching, and **+** for camera, photos a
 
 ## Share what you know
 
-Invite family or teammates with one link; everyone stays connected.
+Invite family or teammates with one link.
 
 <p align="center">
   <img src="docs/assets/readme/app-groups.png" alt="Sovra's Groups page: start a new group or join one, then share notes, letters and lists, ask each other, or borrow an AI" width="100%">

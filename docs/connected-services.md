@@ -21,6 +21,13 @@ greyed out, says **Coming soon** and cannot be opened.
 `/connections email` opens the page with the search already filled in. The matching is
 pure and tested in `sovra-core/src/connection_catalogue/search.rs`.
 
+## Local database tools
+
+Set up SQLite or MySQL from **Connections → Storage**. Sovra starts its built-in
+MCP server and enables the database's chat tools when the database can answer.
+The connection then appears here with the same tool switches as other servers.
+See [Storage on this computer](local-storage.md).
+
 ## Raspberry Pi plugins
 
 The **Raspberry Pi** choice adds a bundled model-specific plugin through this

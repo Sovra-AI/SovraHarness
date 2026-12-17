@@ -95,6 +95,12 @@ and plugin-deadline checks:
   policy does not claim an OS sandbox, and it does not claim that an installer
   is signed when the signing secret was absent: that installer is not uploaded,
   and the platforms whose signature check passed are still uploaded.
+- One-click local database setup enables Sovra's built-in MCP tools for reading,
+  adding, editing, archiving and restoring records in an app-owned database. MySQL runs as the desktop user
+  from pinned SHA-256-verified packages. It listens on a private Unix socket,
+  with a fresh password for its limited SQL account on each start. The record
+  files use local filesystem protection. Records returned to chat may go to
+  the selected model provider. [Storage on this computer](docs/local-storage.md).
 - Online storage on the public internet, and on a home or office network, uses
   HTTPS. Plain HTTP is only for a service on this computer.
 - A sign-in name is resolved before it is used, and Sovra connects only to the

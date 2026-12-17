@@ -399,6 +399,42 @@ impl Shell {
                     });
                 });
             }
+            SkillAction::LocalStorage => {
+                use sovra_core::{Command, mcp::McpCommand, storage::local::LocalDatabase};
+                let arguments = arguments.to_ascii_lowercase();
+                let mut words = arguments.split_whitespace();
+                if let Some(name) = words.next() {
+                    let operation = words.next();
+                    let database = LocalDatabase::from_slug(name);
+                    let command = match (database, operation, words.next()) {
+                        (Some(database), Some("pause"), None) => Some(McpCommand::SetEnabled {
+                            id: database.service_id(),
+                            enabled: false,
+                        }),
+                        (Some(database), None | Some("resume"), None) if database.available() => {
+                            Some(McpCommand::SetUpDatabase(database))
+                        }
+                        _ => None,
+                    };
+                    let Some(command) = command else {
+                        self.skill_menu.notice = Some(
+                            "Use /local-storage to open Storage and see the database choices on this computer.".into(),
+                        );
+                        cx.notify();
+                        return;
+                    };
+                    let _ = cx
+                        .global::<crate::RuntimeClient>()
+                        .0
+                        .send(Command::Mcp(command));
+                }
+                self.present_connections(
+                    Some(sovra_core::CatalogueKind::Storage),
+                    false,
+                    window,
+                    cx,
+                );
+            }
             SkillAction::ListMcpServers => {
                 let models = self.models();
                 sovra_core::mcp::record_server_list(

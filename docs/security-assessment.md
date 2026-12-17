@@ -344,6 +344,14 @@ Evidence: [GitHub scopes](../crates/sovra-core/src/github.rs),
 [Google adapter](../crates/sovra-google/src/lib.rs),
 [Microsoft adapter](../crates/sovra-microsoft/src/lib.rs).
 
+The local database setup creates a database in the app profile and enables its
+built-in MCP server. The tools read, add, edit, archive and restore bounded
+records. They accept named fields and list names. MySQL uses fixed SQL and
+an account limited to reading and writing records and their archive flags. MySQL starts from pinned Oracle and Debian
+packages with digest checks, under the desktop user's account over a private
+Unix socket. The files rely on local filesystem protections. MCP results can
+reach the selected chat model. [Storage on this computer](local-storage.md).
+
 Online storage accepts plain HTTP only for a service on this computer.
 A home or office server has to use HTTPS. It describes
 separate permission to save and confirmation before replacement. Treat those

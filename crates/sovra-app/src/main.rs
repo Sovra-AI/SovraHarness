@@ -88,6 +88,22 @@ fn main() -> anyhow::Result<ExitCode> {
             .context("development MCP server failed")
             .map(|()| ExitCode::SUCCESS);
     }
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == sovra_core::storage::local::SERVER_FLAG)
+    {
+        let database = std::env::args()
+            .nth(2)
+            .as_deref()
+            .and_then(sovra_core::storage::local::LocalDatabase::from_slug)
+            .context("unknown local database")?;
+        return sovra_runtime::run_local_database_mcp_server(
+            database,
+            &data_dir.join("local-databases"),
+        )
+        .map(|()| ExitCode::SUCCESS)
+        .context("local database MCP server failed");
+    }
     // Sovra's built-in sample MCP server: no window, no database, just stdio.
     if std::env::args_os()
         .nth(1)
