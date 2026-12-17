@@ -7,6 +7,10 @@
 
 // Helpers several test files share. rustc loads a file as a module only once
 // per crate, so they are declared here and imported with `use crate::<name>;`.
+#[expect(
+    clippy::unwrap_used,
+    reason = "the loopback fixture fails loudly, like the tests using it"
+)]
 #[path = "../../../tests/support/model_http.rs"]
 mod http;
 
