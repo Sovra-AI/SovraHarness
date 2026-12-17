@@ -1,1 +1,0 @@
-- **Disconnect a phone in one tap.** Choose Disconnect on either device to remove the pairing. Disconnecting the last phone also turns off phone control.
