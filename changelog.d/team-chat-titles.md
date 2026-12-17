@@ -1,1 +1,0 @@
-- Team chats use their conversation topic in history. Older team chats saved under “My team” show a title from their first message.

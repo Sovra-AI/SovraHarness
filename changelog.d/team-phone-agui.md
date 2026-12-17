@@ -1,2 +1,0 @@
-- Team chats give OpenRouter time to retry a dropped connection, limit simultaneous requests, and keep completed replies when a helper fails to answer.
-- Paired phones show team, research, and other live chat progress cards, with names and roles on team replies.
