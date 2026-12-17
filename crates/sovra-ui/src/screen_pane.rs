@@ -6,6 +6,7 @@ use gpui_kit::component::{ActiveTheme as _, Selectable as _, h_flex, v_flex};
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    prelude::FluentBuilder as _,
 };
 use sovra_core::artifacts::{Artifact, ArtifactCommand};
 use sovra_core::mcp::ToolAccess;
@@ -338,6 +339,9 @@ impl Shell {
             Stage::Live(_, view) => view.clone().into_any_element(),
             Stage::Stopped(message) => line("screen-stopped", message, cx),
         };
+        // With large text in a small window the buttons above take most of the height,
+        // so while it asks, the pane scrolls as one and Allow stays within reach.
+        let asking = !open.code && matches!(open.stage, Stage::Permission(_));
         Some(
             v_flex()
                 .id("screen-pane")
@@ -345,6 +349,7 @@ impl Shell {
                 .size_full()
                 .min_w_0()
                 .min_h_0()
+                .when(asking, |pane| pane.overflow_y_scroll())
                 .sovra_surface(Surface::Canvas, cx)
                 .child(self.screen_toolbar(open, cx))
                 .children(Self::screen_question(open, cx))
@@ -358,11 +363,15 @@ impl Shell {
                 }))
                 .child(
                     div()
-                        .flex_1()
                         .w_full()
                         .min_w_0()
-                        .min_h_0()
-                        .overflow_hidden()
+                        .map(|body| {
+                            if asking {
+                                body.flex_shrink_0()
+                            } else {
+                                body.flex_1().min_h_0().overflow_hidden()
+                            }
+                        })
                         .border_t_1()
                         .border_color(cx.theme().border)
                         .child(body),
@@ -593,9 +602,8 @@ impl Shell {
         v_flex()
             .id("screen-permission")
             .test_support()
-            .size_full()
-            .min_h_0()
-            .overflow_y_scroll()
+            .w_full()
+            .flex_shrink_0()
             .gap(t.space.small)
             .p(t.space.medium)
             .child(
