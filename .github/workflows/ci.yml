@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       full_gate:
-        description: Run cargo xtask ci on macOS, with nearby tests on Linux
+        description: Run the full cargo xtask ci gate on the Linux runner
         type: boolean
         default: false
       revision:

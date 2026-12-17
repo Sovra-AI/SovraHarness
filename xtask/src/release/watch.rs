@@ -77,6 +77,10 @@ fn readiness(
             "the published executables, installers or update feeds are incomplete or inconsistent",
         );
     }
+    // A push to main does not start ci.yml. `cargo xtask ship` is the gate that
+    // runs the tests, then bumps and pushes. This watcher still requires a
+    // recorded push CI success before it opens its own release pull request,
+    // so that path stays held when the only check was local.
     // Use the latest attempt for this exact main SHA, never a green older commit.
     if !evidence.ci.first().is_some_and(|run| {
         run["head_sha"] == evidence.head

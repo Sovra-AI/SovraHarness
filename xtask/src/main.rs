@@ -56,6 +56,8 @@ cargo xtask <command>
   release      Prepare the source version commit: bump Cargo.toml, Cargo.lock and README.md and
                move Unreleased and changelog.d/ under it in CHANGELOG.md
                ([patch|minor|major] [--dry-run])
+  ship         Run local gates, record a source version and push to main.
+               ([patch|minor|major] [--dry-run])
   check-release   Check that Cargo.toml, Cargo.lock, README.md and CHANGELOG.md name the same version,
                and that every changelog.d/ entry file is well formed
   pr           Push this branch and open its pull request, left open. All tests run locally through the harness built-in MCP server (`sovra --development-mcp`). GitHub is not a fallback test path
@@ -119,6 +121,7 @@ fn dispatch(args: &[String]) -> anyhow::Result<ExitCode> {
         Some("release-status") => release::status(&root()?, &args[1..])?,
         Some("release-watch") => release::watch(&root()?, &args[1..])?,
         Some("release") => release::prepare(&root()?, &args[1..])?,
+        Some("ship") => ship(&args[1..])?,
         Some("check-release") => release::check(&root()?)?,
         Some("pr") => pr::run(&root()?, &args[1..])?,
         Some("help" | "-h" | "--help") | None => print!("{HELP}"),
@@ -134,6 +137,18 @@ fn setup() -> anyhow::Result<()> {
         eprintln!("cargo-binstall not found; building tools from source (slower)");
         cargo(&[&["install", "--locked"], TOOLS].concat())
     }
+}
+
+fn ship(args: &[String]) -> anyhow::Result<()> {
+    let root = root()?;
+    release::ship_preflight(&root)?;
+    let dry_run = args.iter().any(|arg| arg == "--dry-run");
+    if dry_run {
+        return release::prepare(&root, args);
+    }
+    ci()?;
+    release::prepare(&root, args)?;
+    release::push_release_commit(&root)
 }
 
 fn ci() -> anyhow::Result<()> {

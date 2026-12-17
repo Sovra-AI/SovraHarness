@@ -257,7 +257,9 @@ local `cargo xtask ci`. GitHub Actions is paused.
 Binary publishing is paused, and the release workflow has no push or tag
 trigger. Previously published installers remain available and are not changed;
 verify their signatures separately when using one. Current source changes are
-built by users from this repository. Evidence: [source version procedure](releasing.md).
+built by users from this repository. The paused Apple Silicon workflow targets a
+self-hosted runner. An update rehearsal would use a disposable runner on a
+manual run from `main`, since Sovra uses the runner account's home. Evidence: [source version procedure](releasing.md).
 
 **AI-specific threat model.**
 A malicious document, repository instruction, retrieved fact or tool response

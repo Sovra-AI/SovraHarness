@@ -218,8 +218,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Billed as Actions macOS 3-core. Release packaging only, never ordinary CI.
-          - { os: macos-15, channel: osx, exe: sovra } # Apple Silicon
+          # Reserved for Apple Silicon packaging if binary releases resume.
+          - channel: osx
+            exe: sovra
+            os: [self-hosted, macOS]
           - { os: windows-latest, channel: win, exe: sovra.exe }
           - { os: ubuntu-24.04, channel: linux, exe: sovra }
     runs-on: ${{ matrix.os }}

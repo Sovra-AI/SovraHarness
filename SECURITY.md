@@ -37,6 +37,9 @@ backport policy.
   Secrets must never enter repository files, logs, or commit history.
 - Signing and notarization credentials exist only as GitHub Actions
   secrets consumed by `.github/workflows/release.yml`.
+- The paused Apple Silicon packaging workflow targets a self-hosted Mac.
+  The update rehearsal uses a disposable self-hosted Mac and accepts a
+  manual run on `main` only. GitHub Actions is disabled for the repository.
 - If a secret is ever committed, treat it as compromised: rotate it
   immediately, then remove it from history.
 
