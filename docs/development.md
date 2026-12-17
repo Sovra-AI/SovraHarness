@@ -136,20 +136,39 @@ cargo xtask setup
 cargo xtask dev
 ```
 
-The first `cargo xtask dev`, `run` or `ci` in a checkout downloads the small model
+The first `cargo xtask build`, `dev`, `run` or `ci` in a checkout downloads the small model
 behind the built-in search helper (129 MB, pinned and SHA-256 checked, kept as a
 32 MB file under `crates/sovra-embed/assets/model/`, never committed). With no
 network the build goes on without it and says so; run
 `cargo xtask fetch-embedder` later. A plain `cargo build` does not fetch it.
 
 Setup installs the pinned check/test tools. `just` is optional and delegates to
-xtask. The app needs no Node.js or Python runtime. Generated frontend builds and
+xtask. Development launches use Python and `uv` to prepare the
+[sign-in plugin](advanced-sign-in.md). The app itself needs no Node.js or
+Python runtime. Generated frontend builds and
 optional evaluation scripts have separate prerequisites in their guides.
 Packaging needs additional tools; see [Releasing](releasing.md).
 
+## Build without launching
+
+With `just` installed, run `just build` for the current OS, or use the recipe for
+your machine:
+
+| Platform | Command |
+| --- | --- |
+| macOS | `just build-mac` |
+| Linux | `just build-linux` |
+| Windows | `just build-windows` |
+
+Each recipe builds the current checkout with the committed Cargo lockfile and
+prints the executable's path. It normally lands at `target/release/sovra`
+(`sovra.exe` on Windows). Add `--debug` to reuse the development build profile.
+Without `just`, use `cargo xtask build native`. Each platform recipe runs on
+that platform using its native toolchain. For an installer, use `cargo xtask dist`.
+
 ## Launch and rebuild
 
-`cargo xtask dev` builds and launches **once**, with `SOVRA_DEV=1`. On macOS it
+`just dev` (or `cargo xtask dev`) builds and launches **once**, with `SOVRA_DEV=1`. On macOS it
 creates a locally signed **Sovra Development.app** in `target/dev` and opens it
 through LaunchServices. Microphone permission therefore belongs to Sovra
 Development, separately from the installed app and your terminal. Its log is
@@ -159,7 +178,13 @@ file watcher, save-triggered rebuild, or automatic relaunch. Close the running
 session and rerun the command after source changes. Do not start `cargo watch`
 or a competing reload loop.
 
-To open a second development window, run `cargo xtask dev --second`. Both windows
+On Linux, start from a terminal in an active X11 or Wayland desktop session.
+If tmux retained an old display after reconnecting or logging in, start a new
+tmux session from that desktop and rerun `just dev`. If the display disconnects
+while Sovra runs, reconnect to the desktop before launching it again. From a
+headless shell, `just build-linux --debug` builds without opening a window.
+
+To open a second development window, run `just dev --second` (or `cargo xtask dev --second`). Both windows
 reuse the build cache. The second has its own persistent SovraHarnessSecondDevelopment
 app-data directory, credentials, phone pairings and Development MCP endpoint. On macOS
 its bundle and log live under `target/dev/second/`. Its **Copy connection command**
@@ -168,7 +193,7 @@ includes `--development-mcp --second`. Use that command to inspect the second wi
 Each slot holds its own OS lock. Stop both windows before reclaiming the build cache.
 The operating system releases it when the owner exits; do not delete the file
 to bypass a running session. Inspect build and runtime output in the launching
-terminal. Daily application logs also live under the [app data root](configuration.md).
+terminal. A failed build leaves Cargo’s diagnostic visible and stops before launch. Daily application logs also live under the [app data root](configuration.md).
 
 `cargo xtask run` starts a debug build without setting the development flag.
 Development mode's automatic startup requires a debug build and `SOVRA_DEV=1`.

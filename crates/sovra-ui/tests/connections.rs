@@ -78,6 +78,56 @@ fn account() -> GoogleAccount {
 }
 
 #[gpui_kit::test]
+fn signed_in_google_account_is_linked_before_service_consent(cx: &mut TestAppContext) {
+    let (window, _, commands, events) = open(cx, 1100., 2400.);
+    let email = "sam@example.com";
+    events
+        .send_blocking(Event::Auth(sovra_core::AuthEvent::Loaded {
+            session: Some(sovra_core::AuthSession {
+                account_id: "account".into(),
+                full_name: "Sam".into(),
+                email: email.into(),
+                provider: sovra_core::auth::AuthProvider::Google,
+                signed_in_at: sovra_core::Timestamp(1),
+            }),
+            has_accounts: true,
+            google_ready: true,
+        }))
+        .unwrap();
+    google(&events, GoogleState::NotConnected, cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        nav::click_in_sidebar(window, "nav-connections", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("connection-status-google").label(),
+            Some("Linked")
+        );
+        window.click("connection-action-google", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("google-status").label(), Some("Connected"));
+        assert!(
+            window
+                .find("google-account-summary")
+                .label()
+                .unwrap()
+                .contains(email)
+        );
+        assert_eq!(
+            window.find("google-connect").label(),
+            Some("Choose Google services")
+        );
+        window.click("google-connect", cx);
+    })
+    .unwrap();
+    assert_eq!(
+        google_commands(&commands),
+        [GoogleCommand::ConnectSignedInAccount {
+            email: email.into()
+        }]
+    );
+}
+
+#[gpui_kit::test]
 fn one_button_connects_and_every_service_has_a_switch(cx: &mut TestAppContext) {
     let (window, shell, commands, events) = open(cx, 1100., 2400.);
     google(&events, GoogleState::NotConnected, cx);

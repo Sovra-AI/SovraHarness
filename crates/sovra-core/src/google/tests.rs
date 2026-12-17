@@ -284,3 +284,32 @@ fn client_secret_debug_is_redacted() {
         "debug output omits the client secret"
     );
 }
+
+#[test]
+fn restored_google_login_links_the_catalogue_without_granting_services() {
+    use crate::connection_catalogue::{CatalogueKind, ConnectionCatalogue, LinkPhase};
+    use crate::{AuthEvent, AuthSession, WorkspaceState};
+    let mut workspace = WorkspaceState::new(0);
+    workspace
+        .google
+        .apply(&GoogleEvent::Changed(GoogleState::NotConnected));
+    workspace.apply_auth(&AuthEvent::Loaded {
+        session: Some(AuthSession {
+            account_id: "acct".into(),
+            email: "sam@example.com".into(),
+            full_name: "Sam".into(),
+            provider: crate::auth::AuthProvider::Google,
+            signed_in_at: crate::Timestamp(1),
+        }),
+        has_accounts: true,
+        google_ready: true,
+    });
+    let mut catalogue = ConnectionCatalogue::fresh();
+    catalogue.apply_google_sign_in(&workspace.google);
+    let card = catalogue.card(CatalogueKind::Google);
+    assert_eq!(card.phase, LinkPhase::Linked);
+    assert_eq!(card.names, ["sam@example.com"]);
+    assert!(workspace.google.state.account().is_none());
+    workspace.apply_auth(&AuthEvent::SignedOut);
+    assert!(workspace.google.signed_in_without_services().is_none());
+}

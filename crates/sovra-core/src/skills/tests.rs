@@ -634,3 +634,89 @@ fn install_chrome_plugin_shortcut_is_the_same_action_as_the_example() {
     assert!(!lower.contains("set up chrome"));
     assert!(!lower.contains("git clone"));
 }
+
+#[test]
+fn say_shortcuts_follow_verified_install_sources_and_enabled_state() {
+    use crate::plugins::{GitHubRepository, InstalledPlugin, RepositorySnapshot, repository_skill};
+    use crate::voice::ReadingVoice;
+
+    for (repository, enabled, native) in [
+        ("Sovra-AI/sovra-say-plugin", true, true),
+        ("Sovra-AI/sovra-say-plugin", false, false),
+        ("Sovra-AI/sovra_say_plugin", true, false),
+        ("someone/sovra-say-plugin", true, false),
+    ] {
+        let say = repository_skill(
+            "say".into(),
+            "Read pasted text aloud",
+            "Read pasted text aloud.",
+            "Paste the words you want to hear.".into(),
+        )
+        .unwrap()
+        .with_example("Dinner will be ready at seven.");
+        let mut settings = say.clone();
+        settings.name = "say-settings".into();
+        settings.resources.insert(
+            "settings.json".into(),
+            r#"{"voices":["adam","bella"],"speeds":[90,125]}"#.into(),
+        );
+        let snapshot = RepositorySnapshot {
+            repository: GitHubRepository::parse(repository).unwrap(),
+            commit: "0123456789abcdef0123456789abcdef01234567".into(),
+            description: None,
+            skills: vec![say, settings],
+            manifests: Vec::new(),
+            module: None,
+            workspace_assets: Default::default(),
+            left_out: Vec::new(),
+        };
+        let (entry, bytes, pin) = snapshot.package().unwrap();
+        let package = entry.verify_package(&bytes).unwrap();
+        let mut installed = InstalledPlugin {
+            entry,
+            catalog_url: snapshot.repository.web_url(),
+            enabled,
+            github: Some(pin),
+        };
+        let catalogue = SkillCatalog::new(say_plugin_skills(&installed, &package)).unwrap();
+        if native {
+            let invocation = catalogue
+                .resolve("/say First line\nSecond line")
+                .unwrap()
+                .unwrap();
+            assert_eq!(invocation.arguments, "First line\nSecond line");
+            assert_eq!(invocation.skill.kind, SkillKind::Action(SkillAction::Say));
+            assert!(!invocation.skill.auto_apply);
+            let choices = catalogue
+                .find("say-settings")
+                .unwrap()
+                .reading_choices()
+                .unwrap();
+            assert_eq!(choices.voices, [ReadingVoice::Adam, ReadingVoice::Bella]);
+            assert_eq!(choices.speeds, [90, 125]);
+        } else {
+            assert!(catalogue.resolve("/say text").is_err());
+        }
+        installed.github = None;
+        let folder_catalogue = SkillCatalog::new(say_plugin_skills(&installed, &package)).unwrap();
+        assert!(folder_catalogue.find("say").is_none());
+        installed.catalog_url = "file:///plugins/my-copy-of-say".into();
+        let local = SkillCatalog::new(say_plugin_skills(&installed, &package)).unwrap();
+        assert_eq!(local.resolve("/say hello").is_ok(), enabled);
+        let mut package = package;
+        package.skills[1].resources.clear();
+        let local = SkillCatalog::new(say_plugin_skills(&installed, &package)).unwrap();
+        assert!(local.find("say").is_none());
+        installed.catalog_url = "https://catalog.example/speech.json".into();
+        installed.entry.id = "io.github.sovra-ai.sovra-say-plugin".into();
+        installed.entry.version = "1.0.0".into();
+        installed.entry.package_url =
+            "https://raw.githubusercontent.com/Sovra-AI/sovra-say-plugin/main/catalog/say-1.0.0.json".into();
+        let catalogue = SkillCatalog::new(say_plugin_skills(&installed, &package)).unwrap();
+        assert_eq!(catalogue.resolve("/say hello").is_ok(), enabled);
+        // The package id on its own cannot claim the official catalog controls.
+        installed.entry.package_url = "https://catalog.example/say-1.0.0.json".into();
+        let impostor = SkillCatalog::new(say_plugin_skills(&installed, &package)).unwrap();
+        assert!(impostor.find("say").is_none());
+    }
+}

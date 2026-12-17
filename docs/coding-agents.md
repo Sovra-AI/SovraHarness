@@ -108,10 +108,10 @@ closed depends on the phone; see [Notifications](notifications.md#phones).
 
 ### What has been checked
 
-| Part | Checked (2026-12-16) | Still to check |
+| Part | Checked (2026-12-17) | Still to check |
 | --- | --- | --- |
 | Computer | All automated tests. By hand with Claude, Codex and Grok running together: allowing from the list, an agent in its own copy, one agent messaging another, bringing a copy in, opening an agent from the bell. | OpenCode in this layout by hand |
-| Android | Unit tests. By hand on an Android 15 emulator paired with a computer: a notification with the app closed and with it open on another page, opening the agent from it, **Allow**, starting an agent, reconnecting after Sovra restarted. | A physical phone; the notification permission question |
+| Android | Unit tests. By hand on an Android 15 emulator paired with a computer: turning notifications on, a notification with the app closed and with it open on another page, opening the agent from it, the "needs you" card, **Allow**, opening a project and making a new one in a chosen folder, starting an agent there, reconnecting after Sovra restarted. | A physical phone |
 | iPhone | Shared code and its tests with a Swift compiler on Linux. Screens only against stand-ins for Apple's frameworks. | Everything below |
 
 To finish the iPhone check, on a Mac with Xcode and a paired iPhone:

@@ -11,6 +11,17 @@
   let queue = Promise.resolve();
   let uncertain = false;
   let queued = 0;
+  // Leaving asks first only when something may be lost: an interaction since
+  // the last successful save. A page that knows better says so itself.
+  let changes = 0, saved = 0, declared = null;
+  for (const name of ["input", "change", "click", "drop", "keydown"]) {
+    window.addEventListener(name, () => { changes++; }, { capture: true, passive: true });
+  }
+  function save(value, expected_revision) {
+    const at = changes;
+    return request({ type: "save_state", expected_revision, value }).then(result => { saved = at; return result; });
+  }
+  Object.defineProperty(window, "__sovraUnsaved", { value: () => declared ?? changes > saved, writable: false, configurable: false });
   function request(action) {
     if (queued >= 32) return Promise.reject(new Error("Too many workspace actions are waiting. Wait for them to finish."));
     queued++;
@@ -53,7 +64,10 @@
   Object.defineProperty(window, "__sovraTheme", { value: theme => {
     if (!document.documentElement) return;
     for (const [name, value] of Object.entries(theme.colors)) document.documentElement.style.setProperty(name, value);
+    document.documentElement.style.accentColor = theme.colors["--sovra-primary"] || "auto";
     document.documentElement.style.fontSize = theme.font_size + "px";
+    // WebKitGTK reports whole scales only; canvases need the display's real one.
+    if (theme.pixel_ratio > 0) Object.defineProperty(window, "devicePixelRatio", { value: theme.pixel_ratio, configurable: true });
     document.documentElement.style.colorScheme = theme.dark ? "dark" : "light";
     document.documentElement.dataset.reduceMotion = String(theme.reduce_motion);
     window.dispatchEvent(new CustomEvent("sovra-theme", { detail: theme }));
@@ -62,7 +76,8 @@
     version: 1,
     prepareStats: counters => request({ type: "prepare_stats", stats: { counters } }),
     readState: () => request({ type: "read_state" }),
-    saveState: (value, expected_revision) => request({ type: "save_state", expected_revision, value }),
+    saveState: save,
+    setUnsaved: value => { declared = value === true; },
     callTool: (name, arguments_ = {}) => request({ type: "call_tool", name, arguments: arguments_ })
   }), writable: false, configurable: false });
 })();

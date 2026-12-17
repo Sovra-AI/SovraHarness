@@ -572,6 +572,7 @@ impl Shell {
                 // Words of a reply still being written change the conversation
                 // and nothing else the window shows.
                 let only_streamed_words = batch.iter().all(streams_reply_words);
+                let mut return_from_google = false;
                 let applied = this.update(cx, |shell, cx| {
                     // The meter updates ten times a second. A standalone recording snapshot
                     // only needs the composer redrawn. Mixed batches follow the normal path.
@@ -721,6 +722,18 @@ impl Shell {
                                     );
                                     shell.pattern_offer = None;
                                     shell.pattern_added = Some(added);
+                                }
+                                if shell.voice.say_panel != crate::voice_view::SayPanel::Inactive
+                                    && !shell.say_enabled()
+                                {
+                                    shell.voice.say_panel = crate::voice_view::SayPanel::Inactive;
+                                    shell.voice.open = false;
+                                    shell.voice.selected_message = None;
+                                    if shell.voice.state.message_id.as_deref()
+                                        == Some(crate::voice_view::SAY_PLAYBACK_ID)
+                                    {
+                                        shell.voice_command(sovra_core::voice::VoiceCommand::Stop, cx);
+                                    }
                                 }
                                 shell.skill_library.observe_save(event, cx);
                             }
@@ -960,8 +973,8 @@ impl Shell {
                         }
                         // Google's consent page opens in the person's own browser.
                         if let sovra_core::Event::Google(event) = &event {
-                            if let sovra_core::google::GoogleEvent::OpenSignIn { url } = event {
-                                cx.open_url(url);
+                            if let sovra_core::google::GoogleEvent::OpenSignIn { .. } = event {
+                                let _ = cx.global::<RuntimeClient>().0.send(Command::Google(sovra_core::google::GoogleCommand::OpenSignInPage));
                             }
                             // The catalogue reads its own copy. The shell state
                             // still folds the same event below.
@@ -1045,6 +1058,13 @@ impl Shell {
                             });
                         }
                         if let sovra_core::Event::Auth(auth_event) = &event {
+                            match auth_event {
+                                sovra_core::AuthEvent::SignedIn { .. } => {
+                                    return_from_google = matches!(shell.state.auth.phase, sovra_core::AuthPhase::WaitingForGoogle { .. });
+                                }
+                                sovra_core::AuthEvent::SignedOut => return_from_google = false,
+                                _ => {}
+                            }
                             let form_visible = shell.state.route == ScreenRoute::Login && shell.advanced_signin_open;
                             shell.advanced_signin.update(cx, |view, cx| view.observed(auth_event, form_visible, cx));
                             if let sovra_core::AuthEvent::AdvancedSignInProgress(sovra_core::advanced_signin::SignInProgress::Browser { url }) = auth_event {
@@ -1052,10 +1072,10 @@ impl Shell {
                             }
                         }
                         if let sovra_core::Event::Auth(
-                            sovra_core::AuthEvent::GoogleSignInStarted { auth_url },
+                            sovra_core::AuthEvent::GoogleSignInStarted { .. },
                         ) = &event
                         {
-                            cx.open_url(auth_url);
+                            shell.open_google_page(cx);
                         }
                         if matches!(&event, sovra_core::Event::Code(_)) {
                             // With no reader holding the conversation, the
@@ -1076,6 +1096,12 @@ impl Shell {
                             );
                             let _ = cx.global::<RuntimeClient>().0.send(command);
                             shell.report_started_schedule_runs(cx);
+                        }
+                        if matches!(&event, sovra_core::Event::Auth(_)) {
+                            shell.models.update(cx, |models, cx| {
+                                models.google.sign_in_email.clone_from(&shell.state.google.sign_in_email);
+                                cx.notify();
+                            });
                         }
                         if matches!(&event, sovra_core::Event::Auth(_))
                             && shell.state.route != ScreenRoute::MainWorkspace
@@ -1168,6 +1194,9 @@ impl Shell {
                 }
                 if clear_login_password {
                     let _ = development_window.update(cx, |_, window, cx| {
+                        if return_from_google {
+                            window.activate_window();
+                        }
                         if let Some(shell) = this.upgrade() {
                             shell
                                 .read(cx)
@@ -2087,6 +2116,13 @@ impl Shell {
         cx.notify();
     }
 
+    pub(crate) fn open_google_page(&self, cx: &mut Context<Self>) {
+        let _ = cx
+            .global::<RuntimeClient>()
+            .0
+            .send(Command::Auth(sovra_core::AuthCommand::OpenGoogleSignInPage));
+    }
+
     pub fn cancel_google_signin(&mut self, cx: &mut Context<Self>) {
         let _ = cx
             .global::<RuntimeClient>()
@@ -2420,6 +2456,14 @@ impl Shell {
         self.refresh(cx);
     }
 
+    fn say_enabled(&self) -> bool {
+        self.skills.find("say").is_some_and(|skill| {
+            skill.enabled
+                && skill.kind
+                    == sovra_core::skills::SkillKind::Action(sovra_core::skills::SkillAction::Say)
+        })
+    }
+
     fn observe_voice(&mut self, event: &sovra_core::voice::VoiceEvent, cx: &mut Context<Self>) {
         let was_playing = self.voice.state.message_id.is_some();
         self.voice.state.apply(event);
@@ -2429,10 +2473,23 @@ impl Shell {
                     && (state.message_id.is_some() || state.notice.is_some())
                 {
                     self.voice.awaiting_playback = false;
-                    self.voice.open = state.notice.is_some() || self.voice.open;
+                    self.voice.open = self.voice.say_panel != crate::voice_view::SayPanel::Inactive
+                        || state.notice.is_some()
+                        || self.voice.open;
                 }
                 if was_playing && state.activity == sovra_core::voice::VoiceActivity::Idle {
-                    self.voice.open = state.notice.is_some();
+                    self.voice.open = self.voice.say_panel != crate::voice_view::SayPanel::Inactive
+                        || state.notice.is_some();
+                }
+                if state.ready()
+                    && self.voice.say_panel == crate::voice_view::SayPanel::PlayAfterSetup
+                {
+                    self.voice.say_panel = crate::voice_view::SayPanel::Controls;
+                    if self.say_enabled()
+                        && let Some((id, text)) = self.voice.selected_message.take()
+                    {
+                        self.read_aloud(id, text, true, cx);
+                    }
                 }
                 if state.activity == sovra_core::voice::VoiceActivity::Recording {
                     self.voice.levels.rotate_left(1);
@@ -3192,6 +3249,8 @@ impl Render for Shell {
             let visible = !(self.state.route != ScreenRoute::MainWorkspace
                 || self.state.active_tab != NavTab::Plugins
                 || self.plugins.workspace_confirmation_open()
+                // A native page covers anything Sovra draws over it.
+                || self.notifications_ui.open
                 || window.has_active_dialog(cx)
                 || window.has_active_sheet(cx)
                 || (self.history_compact && self.history_overlay_open));
@@ -3700,6 +3759,22 @@ impl Shell {
                             .cached(crate::sidebar::Sidebar::area(sidebar_collapsed, cx)),
                     )
                     .child(center)
+                    // Pressing anywhere beside the drawer puts it away. A plugin page
+                    // steps aside for the drawer, so a stuck one would hide the page.
+                    .children(
+                        (self.history_compact && self.history_overlay_open).then(|| {
+                            div()
+                                .id("sidebar-drawer-backdrop")
+                                .test_support()
+                                .absolute()
+                                .inset_0()
+                                .occlude()
+                                .on_click(cx.listener(|shell, _, _, cx| {
+                                    shell.history_overlay_open = false;
+                                    shell.refresh(cx);
+                                }))
+                        }),
+                    )
                     .children(
                         (self.history_compact && self.history_overlay_open).then(|| {
                             let mut overlay = div().absolute().top_0().h_full().occlude();

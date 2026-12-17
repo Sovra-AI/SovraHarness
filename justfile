@@ -7,9 +7,30 @@ default: dev
 setup:
     cargo xtask setup
 
-# One-shot debug build + launch with SOVRA_DEV=1
-dev:
-    cargo xtask dev
+# One-shot debug build + launch in development mode. Pass --second for another window.
+[positional-arguments]
+dev *args:
+    cargo xtask dev "$@"
+
+# Build the native release executable for this computer. Pass --debug for a debug build.
+[positional-arguments]
+build *args:
+    cargo xtask build native "$@"
+
+# Build on macOS
+[positional-arguments]
+build-mac *args:
+    cargo xtask build mac "$@"
+
+# Build on Linux
+[positional-arguments]
+build-linux *args:
+    cargo xtask build linux "$@"
+
+# Build on Windows
+[positional-arguments]
+build-windows *args:
+    cargo xtask build windows "$@"
 
 # Run the desktop app (debug build, without SOVRA_DEV)
 run:

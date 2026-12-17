@@ -10,6 +10,7 @@
 )]
 
 mod auth_plugin;
+mod build_app;
 mod clean_cache;
 mod deps;
 mod dev;
@@ -36,6 +37,8 @@ cargo xtask <command>
 
   setup        Install pinned CI tools (deny, nextest, shear)
   dev [--second]  One-shot debug build + launch with SOVRA_DEV=1 (re-run yourself to reload)
+  build <mac|linux|windows|native> [--debug]
+               Build a native executable without launching Sovra
   run          Run the desktop app (debug build, without SOVRA_DEV)
   clean-cache  Report / reclaim Cargo target (and optional ~/.cargo) disk use when idle
                Prefer `just clear-cache` to reclaim reclaimable build artefacts
@@ -48,13 +51,15 @@ cargo xtask <command>
   hook         Agent post-edit hook: reads hook JSON on stdin, checks the edited file
   dist         Build and verify a single native installer (requires pinned Velopack)
   fetch-embedder  Download and verify the pinned search-helper model compiled into the app
-               (dev, run, ci and dist do this first; a checkout downloads it once)
+               (build, dev, run, ci and dist do this first; a checkout downloads it once)
   plugin-wasm  Rebuild plugin.wasm (this repository's code plugin) from examples/code-plugin
   check-plugin Check that the committed plugin.wasm is what examples/code-plugin builds to
   release-status  Show waiting changelog entries and the next source version
   release-watch   Legacy online check for binary releases (publishing is paused)
   release      Prepare the source version commit: bump Cargo.toml, Cargo.lock and README.md and
                move Unreleased and changelog.d/ under it in CHANGELOG.md
+               ([patch|minor|major] [--dry-run])
+  ship         Run local gates, record a source version and push to main.
                ([patch|minor|major] [--dry-run])
   check-release   Check that Cargo.toml, Cargo.lock, README.md and CHANGELOG.md name the same version,
                and that every changelog.d/ entry file is well formed
@@ -89,7 +94,6 @@ fn dispatch(args: &[String]) -> anyhow::Result<ExitCode> {
     match args.first().map(String::as_str) {
         Some("setup") => setup()?,
         Some("dev") => {
-            embedder::fetch_or_warn(&root()?);
             let second = match &args[1..] {
                 [] => false,
                 [flag] if flag == "--second" => true,
@@ -97,6 +101,7 @@ fn dispatch(args: &[String]) -> anyhow::Result<ExitCode> {
             };
             dev::run(&root()?, second)?;
         }
+        Some("build") => build_app::native(&root()?, &args[1..])?,
         Some("run") => {
             embedder::fetch_or_warn(&root()?);
             cargo(&["run", "--package", "sovra-app"])?;
@@ -119,6 +124,7 @@ fn dispatch(args: &[String]) -> anyhow::Result<ExitCode> {
         Some("release-status") => release::status(&root()?, &args[1..])?,
         Some("release-watch") => release::watch(&root()?, &args[1..])?,
         Some("release") => release::prepare(&root()?, &args[1..])?,
+        Some("ship") => ship(&args[1..])?,
         Some("check-release") => release::check(&root()?)?,
         Some("pr") => pr::run(&root()?, &args[1..])?,
         Some("help" | "-h" | "--help") | None => print!("{HELP}"),
@@ -134,6 +140,18 @@ fn setup() -> anyhow::Result<()> {
         eprintln!("cargo-binstall not found; building tools from source (slower)");
         cargo(&[&["install", "--locked"], TOOLS].concat())
     }
+}
+
+fn ship(args: &[String]) -> anyhow::Result<()> {
+    let root = root()?;
+    release::ship_preflight(&root)?;
+    let dry_run = args.iter().any(|arg| arg == "--dry-run");
+    if dry_run {
+        return release::prepare(&root, args);
+    }
+    ci()?;
+    release::prepare(&root, args)?;
+    release::push_release_commit(&root)
 }
 
 fn ci() -> anyhow::Result<()> {
@@ -210,7 +228,7 @@ fn cargo(args: &[&str]) -> anyhow::Result<()> {
     run(Command::new(env!("CARGO")).args(args).current_dir(root()?))
 }
 
-fn run(command: &mut Command) -> anyhow::Result<()> {
+fn without_package_metadata(command: &mut Command) {
     // `cargo run -p xtask` exports xtask's package metadata. Passing that into
     // another Cargo invocation dirties build-script fingerprints (notably ring)
     // whenever a developer switches between xtask and ordinary Cargo commands.
@@ -237,6 +255,10 @@ fn run(command: &mut Command) -> anyhow::Result<()> {
     for name in package_environment {
         command.env_remove(name);
     }
+}
+
+fn run(command: &mut Command) -> anyhow::Result<()> {
+    without_package_metadata(command);
     let status = command
         .status()
         .with_context(|| format!("failed to spawn {command:?}"))?;

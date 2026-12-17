@@ -36,7 +36,8 @@ for the current run without replacing unreadable saved accounts. Recovering the
 store must preserve a guest or signed-out choice instead of reviving an older
 identity. The login form clears its password after sign-in and sign-out.
 
-Google is optional and only appears when configured in this copy. Server setup is
+On copies configured for Google, choose **Continue with Google** below the local
+account fields. Sign in in your browser and Sovra brings the workspace forward. Server setup is
 separate from local login and is never required to enter Sovra. Future centralized
 identity, password recovery, tenant isolation and enforced enterprise access would
 need an explicit server-backed authentication design; the stats connection below

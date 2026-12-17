@@ -16,8 +16,8 @@
   <tr>
     <td align="center" bgcolor="#1b1c22">
       <sub><strong>🟣 GITHUB MAIN · CURRENT VERSION</strong></sub><br>
-      <strong>0.23.0</strong> <!-- sovra-source-version --><br>
-      <sub>Source users can build · no installer downloads</sub>
+      <strong>0.28.2</strong> <!-- sovra-source-version --><br>
+      <sub>Build from source</sub>
     </td>
   </tr>
 </table>
@@ -102,6 +102,7 @@ Add public/private GitHub plugins or a folder.
 | Plugin | What you can do |
 | --- | --- |
 | [Voice](docs/voice.md) | Speak, and hear messages aloud. |
+| [Say](docs/voice.md#read-pasted-text-with-say) | Hear pasted text aloud. |
 | [Raspberry Pi](https://github.com/Sovra-AI/sovra-raspberry-pi) | Build for Raspberry Pi and Pico boards. |
 | [BeagleBone](https://github.com/Sovra-AI/sovra-beaglebone) | Build BeagleBone projects. |
 | [Small boards](https://github.com/Sovra-AI/sovra-microcontrollers) | Program a connected board. |
@@ -158,7 +159,7 @@ Train a small model or teach a downloaded chat model with your text.
 
 ## Start in three steps
 
-1. Download above and open Sovra.
+1. Build and open Sovra.
 2. Type your name. No email and no password.
 3. Choose a free AI on this computer, or one you already use.
 
@@ -170,7 +171,7 @@ Say hello or start training.
 
 - Google: [Connect services →](docs/google.md)
 - Online services see what you send them; local AI does not. [Network details →](docs/network.md)
-- To get a newer version, pull the latest source and build it again.
+- To update, run the same build command again.
 
 ## Guides
 
@@ -184,7 +185,15 @@ Say hello or start training.
 Sovra is a native desktop app written in Rust, with GPUI for the interface. It
 needs no Node.js or Python. This repository is named SovraHarness.
 
-**Build from source.** Install Git and Rust through rustup (the toolchain is
+| Computer | Build command |
+| --- | --- |
+| Mac · Terminal | `curl -fsSL https://raw.githubusercontent.com/Sovra-AI/SovraHarness/main/scripts/build-macos.sh \| bash` |
+| Windows · PowerShell | `irm https://raw.githubusercontent.com/Sovra-AI/SovraHarness/main/scripts/build-windows.ps1 \| iex` |
+| Linux · Terminal | `curl -fsSL https://raw.githubusercontent.com/Sovra-AI/SovraHarness/main/scripts/build-linux.sh \| bash` |
+
+[What each command installs](docs/getting-started.md#build-from-source).
+
+**Build manually.** Install Git and Rust through rustup (the toolchain is
 pinned in [rust-toolchain.toml](rust-toolchain.toml)), plus your platform's
 build tools: Xcode command-line tools on macOS, the Visual Studio C++ build
 tools on Windows, or `./scripts/install-linux-deps.sh` on Linux.
@@ -198,13 +207,20 @@ cargo xtask dev
 
 | Command | Purpose |
 | --- | --- |
-| `cargo xtask dev` | Build and launch once in development mode. Add `--second` for a second window with its own data and phone pairings. |
+| `just dev` or `cargo xtask dev` | Build and launch once in development mode. Add `--second` for a second window with its own data and phone pairings. |
+| `just build` | Build the release executable for this computer without launching it. |
+| `just build-mac` · `just build-linux` · `just build-windows` | Build on the named operating system. Add `--debug` for a debug executable. |
 | `cargo xtask run` | Debug launch without development mode |
 | `sovra --development-mcp` | All tests run locally through the harness built-in MCP server ([guide](docs/development-mcp.md)) |
 | `cargo xtask fix` | Apply formatting and Clippy fixes |
 | `cargo xtask check-docs` | Check documentation links and required diagrams |
 | `cargo xtask dist` | Build and verify a native installer |
 | `cargo xtask release-status` | See how many changelog entries await a version bump |
+
+The `just` build recipes use the source in your current checkout and print the
+executable's path, normally `target/release/sovra` (`sovra.exe` on Windows).
+Linux development launches need an X11 or Wayland desktop session. See
+[Native development](docs/development.md#launch-and-rebuild) for tmux and build details.
 
 **How it fits together.** Decisions live in `sovra-core`, input and output live
 in adapters, and views live in `sovra-ui`. The interface sends commands and
@@ -249,7 +265,8 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
 Advanced sign-in is in development. It connects existing services through the
 [authentication plugin](https://github.com/Sovra-AI/sovra-auth-plugin).
 Choose a project account or browser sign-in. With a configured Google desktop client,
-**Continue with Google** opens the browser without asking for registration details.
+choose **Continue with Google** on the welcome screen. Sign in with Google in your
+browser and Sovra brings your workspace forward. Your account appears in **Connections → Google**, where you can choose which Google services to allow.
 See [verification status](docs/advanced-sign-in.md).
 
 </details>

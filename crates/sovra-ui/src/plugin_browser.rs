@@ -5,7 +5,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, Selectable as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
     button::ButtonVariants as _,
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -121,6 +121,7 @@ pub(crate) struct PluginBrowser {
     workspace_opening: Option<(String, u64)>,
     next_workspace_open: u64,
     workspace_exit: Option<WorkspaceExit>,
+    workspace_leaving: Task<()>,
     open_after_approval: Option<String>,
     scroll: gpui_kit::ScrollHandle,
     pub(crate) state: PluginState,
@@ -241,6 +242,7 @@ impl PluginBrowser {
             workspace_opening: None,
             next_workspace_open: 0,
             workspace_exit: None,
+            workspace_leaving: Task::ready(()),
             open_after_approval: None,
             scroll: gpui_kit::ScrollHandle::new(),
             state: PluginState::default(),
@@ -449,13 +451,62 @@ impl Shell {
     pub(crate) fn open_plugin_workspace(&mut self, id: String, cx: &mut Context<Self>) {
         if let Some((current, _)) = &self.plugins.workspace {
             if *current != id {
-                self.plugins.workspace_exit = Some(WorkspaceExit::Switch(id));
+                self.leave_workspace(WorkspaceExit::Switch(id), cx);
             }
             self.select_tab(sovra_core::NavTab::Plugins, cx);
             cx.notify();
             return;
         }
         self.start_plugin_workspace(id, cx);
+    }
+
+    /// Leaves the open page at once when nothing can be lost, and asks otherwise.
+    fn leave_workspace(&mut self, exit: WorkspaceExit, cx: &mut Context<Self>) {
+        let Some((_, view)) = &self.plugins.workspace else {
+            return;
+        };
+        if view.read(cx).nothing_to_lose() {
+            self.finish_workspace(exit, cx);
+            return;
+        }
+        let Some(unsaved) = view.read(cx).unsaved(cx) else {
+            self.plugins.workspace_exit = Some(exit);
+            cx.notify();
+            return;
+        };
+        let asked = view.entity_id();
+        self.plugins.workspace_leaving = cx.spawn(async move |shell, cx| {
+            let unsaved = unsaved.recv().await.unwrap_or(true);
+            let _ = shell.update(cx, |shell: &mut Self, cx| {
+                let same = shell
+                    .plugins
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|(_, view)| view.entity_id() == asked);
+                if !same {
+                    return;
+                }
+                if unsaved {
+                    shell.plugins.workspace_exit = Some(exit);
+                    cx.notify();
+                } else {
+                    shell.finish_workspace(exit, cx);
+                }
+            });
+        });
+    }
+
+    fn finish_workspace(&mut self, exit: WorkspaceExit, cx: &mut Context<Self>) {
+        match exit {
+            WorkspaceExit::Back => self.close_plugin_workspace(),
+            WorkspaceExit::Switch(next) => self.start_plugin_workspace(next, cx),
+            WorkspaceExit::Reopen => {
+                if let Some((id, _)) = &self.plugins.workspace {
+                    self.start_plugin_workspace(id.clone(), cx);
+                }
+            }
+        }
+        cx.notify();
     }
 
     fn start_plugin_workspace(&mut self, id: String, cx: &mut Context<Self>) {
@@ -808,8 +859,7 @@ impl Shell {
 /// their own page instead of living inside Skills or Connections.
 pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
-    if let Some((id, view)) = &shell.plugins.workspace {
-        let id = id.clone();
+    if let Some((_, view)) = &shell.plugins.workspace {
         if let Some(exit) = shell.plugins.workspace_exit.clone() {
             // Give the confirmation the pane while retaining the browser entity
             // and its draft. Its actions must fit even at 200% in a short window.
@@ -817,18 +867,36 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .size_full()
                 .min_w_0()
                 .min_h_0()
+                .items_center()
+                .justify_center()
                 .p(t.space.small)
-                .gap(t.space.small)
+                .child(v_flex()
+                .w_full()
+                .max_w(t.layout.dialog_width)
+                .max_h_full()
+                .min_h_0()
+                .p(t.space.medium)
+                .gap(t.space.medium)
+                .rounded(t.radius.panel)
+                .border_1()
+                .border_color(cx.theme().border)
+                .sovra_surface(Surface::Elevated, cx)
                 .child(
-                    div()
+                    v_flex()
                         .id("plugin-workspace-exit-message")
                         .test_support()
-                        .flex_1()
                         .min_w_0()
                         .min_h_0()
+                        .gap(t.space.small)
                         .overflow_y_scroll()
-                        .sovra_text(TextRole::Body, cx)
-                        .child("Save unfinished changes in the workspace before continuing."),
+                        .child(
+                            div()
+                                .sovra_text(TextRole::SectionTitle, cx)
+                                .child("Leave without saving?"),
+                        )
+                        .child(div().sovra_text(TextRole::Body, cx).child(
+                            "This page may have changes it has not saved. Keep working to save them.",
+                        )),
                 )
                 .child(
                     h_flex()
@@ -838,7 +906,7 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         .flex_shrink_0()
                         .gap(t.space.small)
                         .child(
-                            design::button("plugin-workspace-keep", "Keep working", cx).on_click(
+                            design::primary_button("plugin-workspace-keep", "Keep working", cx).on_click(
                                 cx.listener(|shell, _, _, cx| {
                                     shell.plugins.workspace_exit = None;
                                     cx.notify();
@@ -849,29 +917,20 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                             design::button(
                                 "plugin-workspace-confirm-exit",
                                 match &exit {
-                                    WorkspaceExit::Switch(_) => "Open other workspace",
-                                    WorkspaceExit::Back => "Close workspace",
-                                    WorkspaceExit::Reopen => "Reopen workspace",
+                                    WorkspaceExit::Switch(_) => "Open the other page",
+                                    WorkspaceExit::Back => "Leave without saving",
+                                    WorkspaceExit::Reopen => "Reopen without saving",
                                 },
                                 cx,
                             )
                             .on_click(cx.listener(
                                 move |shell, _, _, cx| {
                                     // A listener can run more than once, so it keeps `exit`.
-                                    match &exit {
-                                        WorkspaceExit::Switch(next) => {
-                                            shell.start_plugin_workspace(next.clone(), cx);
-                                        }
-                                        WorkspaceExit::Back => shell.close_plugin_workspace(),
-                                        WorkspaceExit::Reopen => {
-                                            shell.start_plugin_workspace(id.clone(), cx);
-                                        }
-                                    }
-                                    cx.notify();
+                                    shell.finish_workspace(exit.clone(), cx);
                                 },
                             )),
                         ),
-                )
+                ))
                 .into_any_element();
         }
         return v_flex()
@@ -883,13 +942,17 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                     .w_full()
                     .min_w_0()
                     .flex_wrap()
-                    .p(t.space.small)
+                    .flex_shrink_0()
+                    .items_center()
+                    .px(t.space.medium)
+                    .py(t.space.small)
                     .gap(t.space.small)
+                    .border_b_1()
+                    .border_color(cx.theme().border)
                     .child(
                         design::button("plugin-workspace-back", "Back to Plugins", cx).on_click(
                             cx.listener(|shell, _, _, cx| {
-                                shell.plugins.workspace_exit = Some(WorkspaceExit::Back);
-                                cx.notify();
+                                shell.leave_workspace(WorkspaceExit::Back, cx);
                             }),
                         ),
                     )
@@ -901,16 +964,27 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                             .sovra_text(TextRole::SectionTitle, cx)
                             .child(view.read(cx).title().to_owned()),
                     )
+                    .children(crate::plugin_workspace::WorkspaceView::copy_button(
+                        view, cx,
+                    ))
                     .child(
                         design::button("plugin-workspace-reopen", "Reopen", cx).on_click(
                             cx.listener(move |shell, _, _, cx| {
-                                shell.plugins.workspace_exit = Some(WorkspaceExit::Reopen);
-                                cx.notify();
+                                shell.leave_workspace(WorkspaceExit::Reopen, cx);
                             }),
                         ),
                     ),
             )
-            .child(view.clone())
+            // The page gets what the toolbar leaves, never the full height again.
+            .child(
+                div()
+                    .flex_1()
+                    .w_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(view.clone()),
+            )
             .into_any_element();
     }
     if shell.plugins.workspace_opening.is_some() {
@@ -1012,51 +1086,65 @@ const SAFETY_NOTE: &str = "Safe by design: plugin code runs in a sealed box. It 
 const SAFETY_NOTE_SHORT: &str = "Plugin code runs in a sealed box.";
 
 fn safety_note(width: design::WidthClass, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    let shown = match width {
-        design::WidthClass::Compact | design::WidthClass::Medium => SAFETY_NOTE_SHORT,
+    // A narrow pane at large text cut the full button label short, so it says less there,
+    // and stacks the button under the sentence: side by side, the short label left the
+    // sentence only a sliver of the row.
+    let (shown, guide, stacked) = match width {
+        design::WidthClass::Compact | design::WidthClass::Medium => {
+            (SAFETY_NOTE_SHORT, "How it works", true)
+        }
         design::WidthClass::Expanded
         | design::WidthClass::Large
-        | design::WidthClass::ExtraLarge => SAFETY_NOTE,
+        | design::WidthClass::ExtraLarge => (SAFETY_NOTE, "How the sealed box works", false),
     };
     let t = design::tokens(cx);
-    h_flex()
+    let row = div()
         .id("plugins-safety")
         .test_support()
         .aria_label(SAFETY_NOTE)
         .w_full()
         .min_w_0()
-        .flex_wrap()
+        .flex()
+        .gap(t.space.small);
+    let row = if stacked {
+        row.flex_col().items_start()
+    } else {
+        row.flex_row().flex_wrap().items_center()
+    };
+    let sentence = h_flex()
+        .min_w_0()
         .items_center()
         .gap(t.space.small)
         .child(
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .items_center()
-                .gap(t.space.small)
-                .child(
-                    Icon::new(IconName::ShieldCheck)
-                        .small()
-                        .flex_shrink_0()
-                        .text_color(t.text_secondary),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .whitespace_normal()
-                        .sovra_text(TextRole::Caption, cx)
-                        .text_color(t.text_secondary)
-                        .child(shown),
-                ),
+            Icon::new(IconName::ShieldCheck)
+                .small()
+                .flex_shrink_0()
+                .text_color(t.text_secondary),
         )
         .child(
-            design::button("plugin-safety-guide", "How the sealed box works", cx)
-                .small()
-                .ghost()
-                .icon(IconName::ExternalLink)
-                .on_click(|_, _, cx| cx.open_url(PLUGIN_SAFETY_GUIDE)),
-        )
+            div()
+                .id("plugins-safety-text")
+                .test_support()
+                .flex_1()
+                .min_w_0()
+                .whitespace_normal()
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(t.text_secondary)
+                .child(shown),
+        );
+    let sentence = if stacked {
+        sentence.w_full()
+    } else {
+        sentence.flex_1()
+    };
+    row.child(sentence).child(
+        design::button("plugin-safety-guide", guide, cx)
+            .tooltip("How the sealed box works")
+            .small()
+            .ghost()
+            .icon(IconName::ExternalLink)
+            .on_click(|_, _, cx| cx.open_url(PLUGIN_SAFETY_GUIDE)),
+    )
 }
 
 /// The two tabs: what the Sovra team makes, and what the person added themselves.
@@ -2717,6 +2805,22 @@ fn plugin_card(
         .pt(t.space.compact)
         .child(toggle)
         .children((!confirming).then_some(details_button));
+    if !confirming
+        && shell.skills.find("say-settings").is_some_and(|skill| {
+            skill.reading_choices().is_some()
+                && skill.metadata.get(sovra_core::plugins::PLUGIN_METADATA_KEY) == Some(&id)
+        })
+    {
+        actions = actions.child(
+            design::button(("plugin-say-settings", index), "Reading settings", cx)
+                .small()
+                .disabled(busy)
+                .accessibility_label("Open Say reading settings")
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.say_skill(None, window, cx);
+                })),
+        );
+    }
     if plugin.entry.api_version == WORKSPACE_API_VERSION {
         let open_id = id.clone();
         actions = actions.child(
@@ -3606,4 +3710,84 @@ fn catalog_section(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
             ),
     );
     Some(section.into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::component::{Root, Theme, ThemeMode};
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{TestAppContext, px, size};
+    use sovra_runtime::Client;
+
+    #[gpui_kit::test]
+    fn the_leave_question_fits_and_keep_working_returns_to_the_same_page(cx: &mut TestAppContext) {
+        for (width, height, scale) in [
+            (640., 420., 100),
+            (640., 420., 200),
+            (2560., 1440., 100),
+            (2560., 1440., 200),
+        ] {
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                let (client, _commands, _events) = Client::loopback();
+                let view_client = client.clone();
+                cx.update(|cx| {
+                    crate::init(client, cx);
+                    Theme::change(mode, None, cx);
+                    design::set_interface_scale(
+                        sovra_core::models::InterfaceScale::from_percent(scale),
+                        cx,
+                    );
+                });
+                let example = WorkspaceExample::ProjectBoard;
+                let (entry, bytes) = example.package().unwrap();
+                let package = entry.verify_package(&bytes).unwrap().workspace.unwrap();
+                let mut shell = None;
+                let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                    let view = cx.new(|cx| Shell::new(0, window, cx));
+                    view.update(cx, |shell, cx| {
+                        shell.select_tab(sovra_core::NavTab::Plugins, cx);
+                        let page = cx.new(|cx| {
+                            crate::plugin_workspace::WorkspaceView::new(
+                                7,
+                                std::sync::Arc::new(package),
+                                view_client,
+                                cx,
+                            )
+                        });
+                        shell.plugins.workspace = Some((entry.id.clone(), page));
+                        shell.plugins.workspace_exit = Some(WorkspaceExit::Back);
+                    });
+                    shell = Some(view.clone());
+                    Root::new(view, window, cx)
+                });
+                let shell = shell.unwrap();
+                let page = cx.read(|cx| {
+                    let (_, page) = shell.read(cx).plugins.workspace.as_ref().unwrap();
+                    page.entity_id()
+                });
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.render_frame(cx);
+                    for id in ["plugin-workspace-keep", "plugin-workspace-confirm-exit"] {
+                        let bounds = window.find(id).bounds();
+                        assert!(
+                            bounds.left() >= px(0.)
+                                && bounds.right() <= px(width)
+                                && bounds.top() >= px(0.)
+                                && bounds.bottom() <= px(height),
+                            "{id} is outside the window at {scale}% {mode:?}: {bounds:?}"
+                        );
+                    }
+                    assert!(window.try_find("plugin-workspace-view").is_none());
+                    window.click("plugin-workspace-keep", cx);
+                    window.render_frame(cx);
+                    assert!(window.try_find("plugin-workspace-view").is_some());
+                    let (_, kept) = shell.read(cx).plugins.workspace.as_ref().unwrap();
+                    assert_eq!(kept.entity_id(), page, "the draft's page is not rebuilt");
+                    window.remove_window();
+                })
+                .unwrap();
+            }
+        }
+    }
 }

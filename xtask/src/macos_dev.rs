@@ -7,12 +7,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) fn run(root: &Path, target: &Path, state: &Path, second: bool) -> anyhow::Result<()> {
-    crate::run(
-        Command::new(env!("CARGO"))
-            .args(["build", "--package", "sovra-app"])
-            .current_dir(root),
-    )?;
+pub(crate) fn run(
+    root: &Path,
+    executable: &Path,
+    state: &Path,
+    second: bool,
+) -> anyhow::Result<()> {
     let (name, identifier) = if second {
         (
             "Sovra Development 2",
@@ -37,9 +37,10 @@ pub(crate) fn run(root: &Path, target: &Path, state: &Path, second: bool) -> any
     }
     std::fs::create_dir_all(contents.join("MacOS"))?;
     std::fs::create_dir_all(contents.join("Resources"))?;
-    std::fs::copy(target.join("debug/sovra"), &binary)
+    std::fs::copy(executable, &binary)
         .context("copy development executable into its app bundle")?;
-    crate::auth_plugin::stage(root, &contents.join("MacOS"))?;
+    crate::auth_plugin::stage(root, &contents.join("MacOS"))
+        .context("Sovra built successfully but could not prepare the development sign-in plugin")?;
     let template = std::fs::read_to_string(root.join("packaging/macos/Info.plist.in"))?;
     std::fs::write(
         contents.join("Info.plist"),

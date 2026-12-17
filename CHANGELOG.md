@@ -13,6 +13,73 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.28.2] — 2026-12-17
+
+- **See the current source version at a glance.** The README badge is updated to match the 0.28.2 source version.
+
+## [0.28.1] — 2026-12-17
+
+- **Read how the plugin sandbox works.** The [WebAssembly sandbox guide](docs/wasm-plugin-sandbox.md)
+  explains what plugin tools can access, how interactive pages call them, and what happens when a tool reaches a limit.
+
+## [0.28.0] — 2026-12-17
+
+- **Build and launch Sovra locally.** Fixed the source build after the voice
+  controls changed. `just dev` reports build and launch failures separately and
+  accepts `--second` for a second window. `just build` and the Mac, Linux and
+  Windows build recipes print the path to the executable.
+
+## [0.27.0] — 2026-12-17
+
+- **Maintainers can record and push a source version with one command.**
+  `cargo xtask ship` runs the local checks, updates the version and pushes it to
+  `main`. The paused Mac packaging workflow is configured for a self-hosted runner.
+
+## [0.26.0] — 2026-12-17
+
+- **Run many coding agents at once from one page.** Code now opens on **Agents**: every Claude, Codex, Grok, OpenCode and Sovra agent in one list, grouped by what needs you, what finished and what is still working. Allow a step or answer a question right in the list. `/coding-agents` opens it, and the count beside Code says how many are waiting.
+- **New agent** asks one question, "What should it do?", and starts; `/new-agent` does the same. When another agent is already busy in that project, the new one gets its own copy (a Git worktree and branch), so they never overwrite each other. **Bring into project**, on the agent's card and under its conversation, merges a finished copy back. You are told when two agents changed the same files.
+- Agents on the same project can see each other and send short messages, whichever program they run on. Messages are labelled as coming from another agent, never count as your approval, and are limited so agents cannot keep each other busy without you.
+- Sovra notifies you when an agent needs your OK, has a question, finishes or gets stuck. Clicking the notification opens that agent.
+- A paired phone can read the same list of agents and answer, message, stop or start them.
+- The message box in Code can be resized: drag its top edge, or focus the edge and use the arrow keys. Double-click it to go back to automatic.
+- **More** opens beside the conversation instead of pushing it down, and is split into plain sections.
+- The conversation is the main part of the page until you open a file; Files, Terminal and Review come when you ask for them.
+
+## [0.25.0] — 2026-12-17
+
+- **Read pasted text aloud with Say.** Add it from GitHub, a local folder or its
+  catalog, then use `/say` in chat. The first reading sets up Voice if needed.
+  Use `/say-settings` to choose the voice and playback speed. Development MCP
+  can reach the reading controls when the panel opens above the chat composer.
+
+## [0.24.2] — 2026-12-17
+
+- **Plugin pages fill their own space and stay inside it.** On large or high-resolution monitors a plugin's page could be drawn too small, in the wrong place and on top of the menu. It now fits the space below its toolbar on every display scale, follows the app's text size, and opens without a white flash. Nothing in Sovra hides behind it any more, including the notification list.
+- **Leaving a plugin page only asks when something is unsaved.** **Back to Plugins** and **Reopen** work at once when the page has saved everything. **Save a copy** now sits in the same toolbar.
+- **Plugin pages open reliably on Linux.** Opening one could fail with a message about the computer's webview even when everything needed was installed.
+- **Drop-down lists and tick boxes in plugin pages match Sovra's colours and text size** instead of the desktop's.
+- **The menu drawer closes when you press beside it** in a small window.
+
+## [0.24.1] — 2026-12-17
+
+- **Sign in with Google from the welcome screen.** Choose **Continue with Google** as an alternative to the local account form. Reopen the Google page or copy its link if needed. Sovra brings your workspace forward when sign-in succeeds. Connections shows your Google account and lets you choose which services to allow.
+
+## [0.24.0] — 2026-12-17
+
+- **Build Sovra with one command on Mac, Windows or Linux.** Installers are not
+  published right now, so the README and [Getting started](docs/getting-started.md#build-from-source)
+  give one command per computer. It installs what is missing, downloads the
+  source, builds Sovra and says where the app is. Run it again to update. The
+  README states the version the source builds.
+
+## [0.23.1] — 2026-12-17
+
+- **The Plugins safety note fits small windows and large text.** In a narrow
+  window, or at large text sizes, the note says "Plugin code runs in a sealed box."
+  with **How it works** underneath, so neither the sentence nor the button is cut
+  off. Wider windows keep the full sentence beside **How the sealed box works**.
+
 ## [0.23.0] — 2026-12-16
 
 - **Models keeps the next step in view in a small window.** In a narrow window the
@@ -4955,7 +5022,17 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.28.2...HEAD
+[0.28.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.28.1...v0.28.2
+[0.28.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.28.0...v0.28.1
+[0.28.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.27.0...v0.28.0
+[0.27.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.26.0...v0.27.0
+[0.26.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.25.0...v0.26.0
+[0.25.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.24.2...v0.25.0
+[0.24.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.24.1...v0.24.2
+[0.24.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.24.0...v0.24.1
+[0.24.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.23.1...v0.24.0
+[0.23.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.20.1...v0.21.0

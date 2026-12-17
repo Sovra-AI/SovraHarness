@@ -1238,6 +1238,11 @@ fn card(
 
     let primary_cta_label = if matches!(skill.kind, SkillKind::Workspace { .. }) {
         "Open workspace"
+    } else if matches!(
+        skill.kind,
+        SkillKind::Action(sovra_core::skills::SkillAction::SaySettings)
+    ) {
+        "Open settings"
     } else if skill.name == "start-supabase" {
         "Start Supabase"
     } else if skill.name == "raspberry-pi" {
@@ -1338,6 +1343,15 @@ fn card(
                             .set_room(sovra_core::teams::TeamRoom::ordinary());
                         shell.select_tab(sovra_core::NavTab::Chat, cx);
                         shell.fill_composer_draft(draft, window, cx);
+                        return;
+                    }
+                    if run_name == "say-settings"
+                        && shell.skills.find(&run_name).is_some_and(|skill| {
+                            skill.kind
+                                == SkillKind::Action(sovra_core::skills::SkillAction::SaySettings)
+                        })
+                    {
+                        shell.say_skill(None, window, cx);
                         return;
                     }
                     if run_name == "start-supabase" {

@@ -18,8 +18,20 @@ use gpui_kit::{
 };
 use sovra_core::{
     Command,
-    voice::{MicrophoneIssue, VoiceActivity, VoiceCommand, VoiceSetupStage, VoiceState},
+    voice::{
+        MicrophoneIssue, ReadingVoice, VoiceActivity, VoiceCommand, VoiceSetupStage, VoiceState,
+    },
 };
+
+pub(crate) const SAY_PLAYBACK_ID: &str = "say-playback";
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum SayPanel {
+    #[default]
+    Inactive,
+    Controls,
+    PlayAfterSetup,
+}
 
 #[derive(Default)]
 pub(crate) struct VoiceUi {
@@ -31,6 +43,7 @@ pub(crate) struct VoiceUi {
     pub(crate) pending: Option<(u64, String)>,
     pub(crate) awaiting_playback: bool,
     pub(crate) selected_message: Option<(String, String)>,
+    pub(crate) say_panel: SayPanel,
 }
 
 impl Shell {
@@ -46,6 +59,9 @@ impl Shell {
                 | VoiceCommand::Remove
         ) {
             self.voice.pending = None;
+            if self.voice.say_panel == SayPanel::PlayAfterSetup {
+                self.voice.say_panel = SayPanel::Controls;
+            }
         }
         if cx
             .global::<RuntimeClient>()
@@ -66,6 +82,7 @@ impl Shell {
         if crate::remote_control_view::is_remote_input(cx) {
             return;
         }
+        self.voice.say_panel = SayPanel::Inactive;
         self.voice.open = true;
         self.chat.composer_options_open = false;
         self.skill_menu.dismissed = true;
@@ -102,6 +119,11 @@ impl Shell {
         }
         self.chat.composer_options_open = false;
         self.skill_menu.dismissed = true;
+        self.voice.say_panel = if id == SAY_PLAYBACK_ID {
+            SayPanel::Controls
+        } else {
+            SayPanel::Inactive
+        };
         if self.voice.state.ready() {
             self.voice.selected_message = None;
             self.voice.awaiting_playback = true;
@@ -123,6 +145,50 @@ impl Shell {
             self.voice.selected_message = Some((id, text));
             self.refresh(cx);
         }
+    }
+
+    pub(crate) fn say_skill(
+        &mut self,
+        text: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if crate::remote_control_view::is_remote_input(cx) {
+            return;
+        }
+        self.select_tab(sovra_core::NavTab::Chat, cx);
+        self.skill_menu.notice = None;
+        if text.is_some_and(str::is_empty) {
+            self.skill_menu.notice = Some("Paste the words to read after /say.".into());
+            self.refresh(cx);
+            return;
+        }
+        if let Some(text) = text {
+            if text.len() > 100_000 {
+                self.skill_menu.notice = Some(
+                    "This is too long to read at once. Paste a shorter passage after /say.".into(),
+                );
+                self.refresh(cx);
+                return;
+            }
+            self.read_aloud(SAY_PLAYBACK_ID.into(), text.to_owned(), true, cx);
+            let voice = &self.voice.state;
+            if voice.supported && voice.enabled && !voice.installed {
+                self.voice.say_panel = SayPanel::PlayAfterSetup;
+                if voice.download.is_none() {
+                    self.voice_command(VoiceCommand::Install, cx);
+                }
+            }
+        } else if self.composer_input.read(cx).value().trim() == "/say-settings" {
+            self.clear_composer(window, cx);
+        }
+        if self.voice.say_panel == SayPanel::Inactive {
+            self.voice.say_panel = SayPanel::Controls;
+        }
+        self.voice.open = true;
+        self.chat.composer_options_open = false;
+        self.skill_menu.dismissed = true;
+        self.refresh(cx);
     }
 
     pub(crate) fn voice_skill(
@@ -244,18 +310,26 @@ pub(crate) fn microphone(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         .content(move |_, _, cx| {
             view.update(cx, |shell, cx| {
                 let t = design::tokens(cx);
-                v_flex()
-                    .id("voice-panel-scroll")
+                gpui_kit::div()
+                    .id("voice-panel-popup")
                     .test_support()
-                    .w(t.layout.composer_menu_width)
-                    .max_h(if shell.short_window {
-                        t.layout.composer_menu_compact_max_height
-                    } else {
-                        t.layout.composer_menu_max_height
-                    })
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(panel(shell, false, cx))
+                    .aria_label("Voice controls")
+                    // This surface paints outside the composer, while its inner pane scrolls.
+                    .aria_expanded(true)
+                    .child(
+                        v_flex()
+                            .id("voice-panel-scroll")
+                            .test_support()
+                            .w(t.layout.composer_menu_width)
+                            .max_h(if shell.short_window {
+                                t.layout.composer_menu_compact_max_height
+                            } else {
+                                t.layout.composer_menu_max_height
+                            })
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(panel(shell, false, cx)),
+                    )
                     .into_any_element()
             })
             .unwrap_or_else(|_| gpui_kit::div().into_any_element())
@@ -526,6 +600,7 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
     let t = design::tokens(cx);
     let state = &shell.voice.state;
     let active = state.activity != VoiceActivity::Idle;
+    let say = !plugin && shell.voice.say_panel != SayPanel::Inactive;
     // On Plugins the glass card already shows the title, summary and On/Off pill.
     // In chat the popover supplies the surface.
     let mut panel = v_flex()
@@ -541,7 +616,9 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
     if plugin {
         panel = panel.pt(t.space.compact);
     } else {
-        let title = if state.microphone_issue.is_some() {
+        let title = if say {
+            "Read aloud"
+        } else if state.microphone_issue.is_some() {
             "Microphone access"
         } else if state.installed {
             "Dictation"
@@ -563,6 +640,7 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
                     .accessibility_label("Close voice controls")
                     .on_click(cx.listener(|shell, _, _, cx| {
                         shell.voice.open = false;
+                        shell.voice.say_panel = SayPanel::Inactive;
                         cx.notify();
                     })),
             );
@@ -581,6 +659,8 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
                 "Installing Voice… {completed} of {total} parts ready. This may take a minute."
             ),
         }
+    } else if say && !state.installed {
+        "Voice downloads about 370 MB once and needs 1.5 GB of free space. Reading happens on this computer afterwards.".into()
     } else if !state.installed {
         "Speak instead of typing and listen to messages. Downloads about 370 MB once; needs 1.5 GB free space. Works locally afterwards. Reading aloud uses an English voice.".into()
     } else {
@@ -588,6 +668,8 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
             VoiceActivity::Idle => {
                 if let Some(notice) = &state.notice {
                     notice.clone()
+                } else if say && state.enabled {
+                    "Paste text after /say to hear it aloud.".into()
                 } else if state.enabled {
                     "Dictate into your draft.".into()
                 } else {
@@ -604,6 +686,8 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
             VoiceActivity::Transcribing => {
                 "Turning your recording into words… Your draft is safe.".into()
             }
+            VoiceActivity::PreparingSpeech if say => "Preparing to read…".into(),
+            VoiceActivity::Speaking if say => "Reading aloud…".into(),
             VoiceActivity::PreparingSpeech | VoiceActivity::Speaking => "Voice is on.".into(),
             VoiceActivity::Paused => "Reading paused.".into(),
         }
@@ -633,7 +717,7 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
     {
         status_row = status_row.child(design::status_icon(IconName::LoaderCircle, |icon| icon));
     }
-    if plugin || !state.ready() || active || state.notice.is_some() || state.can_retry {
+    if plugin || say || !state.ready() || active || state.notice.is_some() || state.can_retry {
         panel = panel.child(status_row);
     }
     if let Some(notice) = &state.notice
@@ -682,7 +766,7 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
             VoiceCommand::Stop,
             cx,
         ));
-    } else if state.microphone_issue.is_some() {
+    } else if !say && state.microphone_issue.is_some() {
         if state.microphone_issue == Some(MicrophoneIssue::Denied) {
             actions = actions.child(action(
                 "voice-permission-settings",
@@ -710,25 +794,49 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
         ));
     } else if !state.installed {
         actions = actions.child(
-            action("voice-install", "Download Voice", VoiceCommand::Install, cx)
-                .disabled(!state.supported),
+            design::button("voice-install", "Download Voice", cx)
+                .disabled(!state.supported)
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    if say
+                        && shell
+                            .voice
+                            .selected_message
+                            .as_ref()
+                            .is_some_and(|(id, _)| id == SAY_PLAYBACK_ID)
+                    {
+                        shell.voice.say_panel = SayPanel::PlayAfterSetup;
+                    }
+                    shell.voice_command(VoiceCommand::Install, cx);
+                })),
         );
         if !state.supported {
             panel = panel.child(gpui_kit::div().sovra_text(TextRole::Caption,cx).child("Voice supports Apple silicon and Intel Macs, and Windows and Linux on Intel or AMD computers."));
         }
     } else if !state.enabled {
-        actions = actions.child(action(
-            "voice-enable",
-            "Turn on Voice",
-            VoiceCommand::SetEnabled(true),
-            cx,
-        ));
-    } else {
         actions = actions.child(
-            design::primary_button("voice-start", "Record", cx)
-                .icon(IconName::Mic)
-                .on_click(cx.listener(|shell, _, _, cx| shell.start_dictation(cx))),
+            design::button("voice-enable", "Turn on Voice", cx).on_click(cx.listener(
+                move |shell, _, _, cx| {
+                    if say
+                        && shell
+                            .voice
+                            .selected_message
+                            .as_ref()
+                            .is_some_and(|(id, _)| id == SAY_PLAYBACK_ID)
+                    {
+                        shell.voice.say_panel = SayPanel::PlayAfterSetup;
+                    }
+                    shell.voice_command(VoiceCommand::SetEnabled(true), cx);
+                },
+            )),
         );
+    } else {
+        if !say {
+            actions = actions.child(
+                design::primary_button("voice-start", "Record", cx)
+                    .icon(IconName::Mic)
+                    .on_click(cx.listener(|shell, _, _, cx| shell.start_dictation(cx))),
+            );
+        }
         if let Some((id, text)) = &shell.voice.selected_message {
             let (id, text) = (id.clone(), text.clone());
             actions = actions.child(
@@ -749,6 +857,7 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
         }
     }
     if state.installed
+        && !say
         && (plugin
             || matches!(
                 state.activity,
@@ -770,6 +879,42 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
             )
             .accessibility_label("Change reading speed for the next message"),
         );
+    }
+    if state.installed && (plugin || say) {
+        let choices = if say {
+            shell
+                .skills
+                .find("say-settings")
+                .and_then(sovra_core::skills::Skill::reading_choices)
+        } else {
+            None
+        }
+        .unwrap_or_default();
+        if say {
+            actions = actions.children(choices.speeds.into_iter().map(|speed| {
+                design::button(("say-speed", usize::from(speed)), format!("{speed}%"), cx)
+                    .small()
+                    .selected(speed == state.speed_percent)
+                    .accessibility_label(format!("Set reading speed to {speed} percent"))
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.voice_command(VoiceCommand::SetSpeed(speed), cx);
+                    }))
+            }));
+        }
+        actions = actions.children(choices.voices.into_iter().map(|voice| {
+            action(
+                match voice {
+                    ReadingVoice::Heart => "reading-voice-heart",
+                    ReadingVoice::Bella => "reading-voice-bella",
+                    ReadingVoice::Adam => "reading-voice-adam",
+                },
+                voice.label(),
+                VoiceCommand::SetReadingVoice(voice),
+                cx,
+            )
+            .selected(voice == state.reading_voice)
+            .accessibility_label(format!("Use {} as the reading voice", voice.label()))
+        }));
     }
     if plugin && !active && state.download.is_none() && (state.installed || state.notice.is_some())
     {

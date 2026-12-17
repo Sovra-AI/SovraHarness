@@ -116,6 +116,7 @@ pub(super) async fn synthesize(
     root: &Path,
     text: &str,
     speed: u16,
+    voice: sovra_core::voice::ReadingVoice,
     wav: &Path,
     signal: &Arc<AtomicU8>,
 ) -> Result<(), String> {
@@ -124,7 +125,7 @@ pub(super) async fn synthesize(
     command
         .arg("--print-args=false")
         .arg("--num-threads=2")
-        .arg("--sid=3")
+        .arg(format!("--sid={}", voice.speaker_id()))
         .arg(format!(
             "--kokoro-model={}",
             model.join("model.int8.onnx").display()

@@ -91,6 +91,8 @@ impl AuthRuntime {
             session_selected: false,
             loaded: true,
             browser_wait: None,
+            browser_page: None,
+            browser_open: None,
             attempt: 0,
             inbox: inbox.clone(),
         };
@@ -181,6 +183,8 @@ struct Actor {
     /// The saved records are in `records` (or there is no store). While false,
     /// nothing is saved: an unread list of accounts is not an empty one.
     loaded: bool,
+    browser_page: Option<String>,
+    browser_open: Option<tokio::task::JoinHandle<()>>,
     /// Counts browser hand-offs, so a late answer from a cancelled or replaced
     /// one cannot sign anyone in.
     attempt: u64,
@@ -317,6 +321,7 @@ impl Actor {
             | AuthCommand::Server(_)
             | AuthCommand::Load
             | AuthCommand::ContinueAsGuest
+            | AuthCommand::OpenGoogleSignInPage
             | AuthCommand::CancelGoogleSignIn
             | AuthCommand::SignOut => false,
         };
@@ -408,13 +413,14 @@ impl Actor {
                     .cloned();
                 if let Some(account) = account {
                     self.emit(AuthEvent::Submitting).await;
-                    self.finish_sign_in(&account, false).await;
+                    self.finish_sign_in(&account, false, account.provider).await;
                 } else {
                     self.fail(AuthField::General, "This account needs its original sign-in method. Use email and password or Google.".into()).await;
                 }
             }
             AuthCommand::ContinueAsGuest => self.continue_as_guest().await,
             AuthCommand::StartGoogleSignIn => self.start_google().await,
+            AuthCommand::OpenGoogleSignInPage => self.open_google_page(),
             AuthCommand::CancelGoogleSignIn => {
                 self.stop_browser_wait();
                 self.emit(AuthEvent::GoogleSignInCancelled).await;
@@ -686,7 +692,7 @@ impl Actor {
             }
         };
         self.records.accounts.push(account.clone());
-        self.finish_sign_in(&account, true).await;
+        self.finish_sign_in(&account, true, account.provider).await;
     }
 
     async fn sign_in(&mut self, email: String, password: &str) {
@@ -730,7 +736,7 @@ impl Actor {
                 )
                 .await;
         }
-        self.finish_sign_in(&account, false).await;
+        self.finish_sign_in(&account, false, account.provider).await;
     }
 
     async fn start_google(&mut self) {
@@ -775,6 +781,7 @@ impl Actor {
             Ok(flow) => flow,
             Err(error) => return self.fail(AuthField::General, error.to_string()).await,
         };
+        self.browser_page = Some(flow.auth_url().to_owned());
         self.emit(AuthEvent::GoogleSignInStarted {
             auth_url: flow.auth_url().to_owned(),
         })
@@ -790,6 +797,7 @@ impl Actor {
     }
 
     async fn google_outcome(&mut self, outcome: Result<GoogleIdentity, String>) {
+        self.clear_google_page();
         self.browser_wait = None;
         let identity = match outcome {
             Ok(identity) => identity,
@@ -821,7 +829,8 @@ impl Actor {
                 .expect("account_by_email checked above")
         };
         self.store_refresh_token(identity.refresh_token).await;
-        self.finish_sign_in(&account, new_account).await;
+        self.finish_sign_in(&account, new_account, AuthProvider::Google)
+            .await;
     }
 
     /// Remembers a visit and leaves every saved account as it is.
@@ -839,12 +848,17 @@ impl Actor {
         .await;
     }
 
-    async fn finish_sign_in(&mut self, account: &AuthAccount, new_account: bool) {
+    async fn finish_sign_in(
+        &mut self,
+        account: &AuthAccount,
+        new_account: bool,
+        provider: AuthProvider,
+    ) {
         let session = AuthSession {
             account_id: account.id.clone(),
             email: account.email.clone(),
             full_name: account.full_name.clone(),
-            provider: account.provider,
+            provider,
             signed_in_at: crate::now(),
         };
         self.session_selected = true;
@@ -890,7 +904,22 @@ impl Actor {
         }
     }
 
+    fn open_google_page(&mut self) {
+        let Some(url) = self.browser_page.clone() else {
+            return;
+        };
+        crate::google_browser::open(url, &mut self.browser_open, &self.handle);
+    }
+
+    fn clear_google_page(&mut self) {
+        self.browser_page = None;
+        if let Some(task) = self.browser_open.take() {
+            task.abort();
+        }
+    }
+
     fn stop_browser_wait(&mut self) {
+        self.clear_google_page();
         self.advanced_verification = None;
         if let Some(cancel) = self.advanced_cancel.take() {
             let _ = cancel.send(());

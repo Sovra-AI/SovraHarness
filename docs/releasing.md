@@ -55,6 +55,12 @@ the version level for the current change.
    source only; do not create a release tag, binary installer, update feed or
    GitHub release.
 
+After the Development MCP checks, maintainers can use `cargo xtask ship patch`
+from a clean worktree that contains `origin/main`. Choose the version level as
+above. The command runs the local CI gate, records the source version and pushes
+it to `main`. Add `--dry-run` to preview the bump. Then sync the source version
+on SovraSite and rebuild its localized pages.
+
 The README source version is visible to users and changes only through
 `cargo xtask release`. No binary releases, update feeds, tags or GitHub releases
 are published while source builds are the distribution method.

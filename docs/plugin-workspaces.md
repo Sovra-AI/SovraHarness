@@ -19,8 +19,12 @@ Node, package manager or local web server. Publishers bundle their page in advan
 
 Sovra owns the surrounding controls, permission review, saved data and recovery.
 **Back to Plugins** returns to the library. **Reopen** creates a fresh view of the
-currently approved package. Save unfinished changes inside the page first.
-**Save a copy** puts the workspace's last saved data in saved work as JSON. It
+currently approved package. Both happen at once when the page has saved everything;
+otherwise Sovra asks first, so a draft is never lost by accident.
+The page fills the pane below these controls and never covers them. While a Sovra
+dialog, the notification list or the menu drawer is open, the page steps aside and
+comes back unchanged afterwards.
+**Save a copy** appears once the page has saved something. It puts the workspace's last saved data in saved work as JSON. It
 waits for the ordinary artifact-save result and does not execute that copy.
 
 ## Install once, open from Skills
@@ -114,9 +118,19 @@ plugins, an account credential store or filesystem paths. Arguments are a JSON
 object no larger than 16 KB; the tool is responsible for its domain-specific
 validation. A successful call returns that tool's text, at most 64 KB. The
 module still answers with `{"text":"…"}` or `{"error":"…"}`; an error fails the
-call. Any network access uses the existing checked HTTPS
+call. The [WebAssembly sandbox guide](wasm-plugin-sandbox.md) explains
+how Sovra runs the tool and returns its result to the page.
+Any network access uses the existing checked HTTPS
 host broker, with cancellation tied to the workspace. This bridge does not add
 authenticated stock feeds, broker orders or other account connectors.
+
+### Say when something is unsaved
+
+Sovra asks before leaving when the person has typed, clicked or pressed a key
+since the last successful `saveState`. A page that saves by itself can be exact
+instead: `sovra.setUnsaved?.(false)` after everything is saved, and
+`sovra.setUnsaved?.(true)` while a draft is not. The last value wins. If the page
+does not answer within 0.4 seconds, Sovra asks.
 
 ### Optional enterprise stats (Alpha)
 
@@ -147,6 +161,10 @@ The host supplies the current native colors as `--sovra-background`,
 `--sovra-chart-two`, `--sovra-positive` and `--sovra-negative`. It also sets root text size, color scheme and
 `data-reduce-motion`, and dispatches `sovra-theme` on changes. Theme values come
 from the native design system, not an independent browser theme.
+
+One CSS pixel is one Sovra pixel on every display, including monitors with a
+fractional scale such as 142%. `devicePixelRatio` is the display's real scale, so a
+canvas sized with it is sharp.
 
 Use semantic HTML controls with visible labels, keyboard focus, status messages
 and alternatives to graphics. Adapt to the containing pane and use rem-based
@@ -179,7 +197,7 @@ unsupported setup rather than pretending a browser opened. Linux build setup
 installs `libwebkit2gtk-4.1-dev`; installed Linux systems need the corresponding
 WebKitGTK 4.1 runtime, including when using the current AppImage. Missing shared
 libraries can prevent Sovra from starting at all. Follow the
-[Ubuntu 24.04 setup steps](getting-started.md#linux-ubuntu-2404-setup) before
+[Linux build steps](getting-started.md#build-from-source) before
 launching the AppImage. Browser state is ephemeral;
 durable workspace data belongs
 to the checked host bridge.

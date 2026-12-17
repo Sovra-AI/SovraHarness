@@ -353,7 +353,7 @@ fn language_switch(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
 /// listener finishes the sign-in and this screen updates by itself.
 fn google_waiting(auth_url: &str, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    let auth_url = auth_url.to_owned();
+    let copy_url = auth_url.to_owned();
     v_flex()
         .id("login-google-waiting")
         .test_support()
@@ -387,9 +387,17 @@ fn google_waiting(auth_url: &str, cx: &mut Context<Shell>) -> impl IntoElement +
                         design::chrome(cx, ChromeKey::LoginOpenAgain),
                         cx,
                     )
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.open_url(&auth_url);
-                    })),
+                    .on_click(cx.listener(|shell, _, _, cx| shell.open_google_page(cx))),
+                )
+                .child(
+                    design::button(
+                        "login-google-copy-link",
+                        design::chrome(cx, ChromeKey::LoginCopyLink),
+                        cx,
+                    )
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(copy_url.clone()))
+                    }),
                 )
                 .child(
                     design::button(
