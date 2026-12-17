@@ -2,8 +2,7 @@
 //!
 //! The sentences come from the same report `/find-patterns` uses.
 
-#[path = "support/knowledge.rs"]
-mod knowledge;
+use crate::knowledge_support;
 
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::TestWindowExt as _;
@@ -168,7 +167,7 @@ fn knowledge_place_shows_what_happened_apart_from_files_and_facts(cx: &mut TestA
         cx.update_window(window.into(), |_, window, cx| {
             for mode in [ThemeMode::Dark, ThemeMode::Light] {
                 Theme::change(mode, Some(window), cx);
-                knowledge::reveal(window, "knowledge-patterns-empty", cx);
+                knowledge_support::reveal(window, "knowledge-patterns-empty", cx);
                 assert_eq!(
                     window.find("knowledge-patterns-empty").label(),
                     Some(NOTHING_FOUND)
@@ -179,9 +178,9 @@ fn knowledge_place_shows_what_happened_apart_from_files_and_facts(cx: &mut TestA
                 assert!(window.try_find("knowledge-files").is_some());
                 assert!(window.try_find("explore-query").is_some());
             }
-            knowledge::reveal(window, "knowledge-look-patterns", cx);
+            knowledge_support::reveal(window, "knowledge-look-patterns", cx);
             window.click("knowledge-look-patterns", cx);
-            knowledge::reveal(window, "knowledge-patterns-looking", cx);
+            knowledge_support::reveal(window, "knowledge-patterns-looking", cx);
             assert_eq!(
                 window.find("knowledge-patterns-looking").label(),
                 Some(LOOKING)
@@ -210,7 +209,7 @@ fn knowledge_place_shows_what_happened_apart_from_files_and_facts(cx: &mut TestA
         cx.update_window(window.into(), |_, window, cx| {
             for mode in [ThemeMode::Dark, ThemeMode::Light] {
                 Theme::change(mode, Some(window), cx);
-                knowledge::reveal(window, "knowledge-patterns-found", cx);
+                knowledge_support::reveal(window, "knowledge-patterns-found", cx);
                 let found = window.find("knowledge-patterns-found");
                 let shown = found.label().map(ToString::to_string).unwrap_or_default();
                 assert_eq!(shown, report.message);
@@ -229,7 +228,7 @@ fn knowledge_place_shows_what_happened_apart_from_files_and_facts(cx: &mut TestA
                 let bounds = window.find("knowledge-patterns-found").bounds();
                 assert!(bounds.right() <= px(width) + px(1.));
             }
-            knowledge::reveal(window, "knowledge-add-helper", cx);
+            knowledge_support::reveal(window, "knowledge-add-helper", cx);
             window.click("knowledge-add-helper", cx);
         })
         .unwrap();
@@ -246,9 +245,9 @@ fn knowledge_place_shows_what_happened_apart_from_files_and_facts(cx: &mut TestA
         drop(commands);
         cx.update_window(missed.into(), |_, window, cx| {
             Theme::change(ThemeMode::Light, Some(window), cx);
-            knowledge::reveal(window, "knowledge-look-patterns", cx);
+            knowledge_support::reveal(window, "knowledge-look-patterns", cx);
             window.click("knowledge-look-patterns", cx);
-            knowledge::reveal(window, "knowledge-patterns-unavailable", cx);
+            knowledge_support::reveal(window, "knowledge-patterns-unavailable", cx);
             assert_eq!(
                 window.find("knowledge-patterns-unavailable").label(),
                 Some(COULD_NOT_LOOK)
@@ -257,7 +256,7 @@ fn knowledge_place_shows_what_happened_apart_from_files_and_facts(cx: &mut TestA
             assert!(window.try_find("knowledge-patterns-found").is_none());
             assert!(window.try_find("knowledge-patterns-empty").is_none());
             Theme::change(ThemeMode::Dark, Some(window), cx);
-            knowledge::reveal(window, "knowledge-patterns-unavailable", cx);
+            knowledge_support::reveal(window, "knowledge-patterns-unavailable", cx);
             assert_eq!(
                 window.find("knowledge-patterns-unavailable").label(),
                 Some(COULD_NOT_LOOK)

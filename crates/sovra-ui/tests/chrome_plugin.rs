@@ -4,8 +4,7 @@
 //! screen sends and then calls the same `install_chrome_plugin` the runtime
 //! runs, on an isolated home.
 
-#[path = "support/nav.rs"]
-mod nav;
+use crate::nav;
 
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt as _;

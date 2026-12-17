@@ -9,15 +9,19 @@
 // per crate, so they are declared here and imported with `use crate::<name>;`.
 #[path = "support/composer.rs"]
 mod composer_options;
+#[path = "support/knowledge.rs"]
+mod knowledge_support;
 #[path = "support/nav.rs"]
 mod nav;
 
+mod chrome_plugin;
 mod connection_catalogue_ui;
 mod connections;
 mod development;
 mod groups;
 mod knowledge;
 mod knowledge_files_surface;
+mod knowledge_patterns;
 mod mcp;
 mod mcp_manage;
 mod models;

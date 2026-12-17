@@ -1,8 +1,6 @@
 //! Knowledge tab: the explanation is on screen, and the chat transcript is not.
 
-#[path = "support/knowledge.rs"]
-mod knowledge_support;
-use crate::nav;
+use crate::{knowledge_support, nav};
 
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt as _;
