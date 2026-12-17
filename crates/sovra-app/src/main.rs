@@ -23,6 +23,19 @@ fn main() -> anyhow::Result<ExitCode> {
     // Must run first: handles Velopack install/update/uninstall hooks and may exit.
     velopack::VelopackApp::build().run();
 
+    // Chrome starts this for the helper in its window. Nothing but messages may
+    // reach its output, so it runs before logging and everything else.
+    #[cfg(unix)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == sovra_runtime::CHROME_RELAY_FLAG)
+    {
+        let caller = std::env::args().nth(2).unwrap_or_default();
+        return sovra_runtime::run_chrome_relay(&caller)
+            .context("the Chrome connection ended")
+            .map(|()| ExitCode::SUCCESS);
+    }
+
     // `sovra --code-headless …`: one Code request without a window, for scripts and
     // CI. Arguments are checked before anything starts, so a typo costs nothing.
     let headless = if std::env::args_os()

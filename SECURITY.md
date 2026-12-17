@@ -101,6 +101,13 @@ and plugin-deadline checks:
   with a fresh password for its limited SQL account on each start. The record
   files use local filesystem protection. Records returned to chat may go to
   the selected model provider. [Storage on this computer](docs/local-storage.md).
+- The Chrome plugin drives a separate Chrome profile once the person asks for a
+  web task; it does not ask again for each page. What it reads can go to the
+  selected model provider. Words on a page can try to mislead the model. The
+  helper refuses password and payment fields. While that window is open, Chrome
+  listens on a random local debugging port, so another program running as the
+  same person can control that window and any site signed in there. The everyday
+  Chrome profile is not used. [Chrome](docs/plugins.md#chrome).
 - Online storage on the public internet, and on a home or office network, uses
   HTTPS. Plain HTTP is only for a service on this computer.
 - A sign-in name is resolved before it is used, and Sovra connects only to the

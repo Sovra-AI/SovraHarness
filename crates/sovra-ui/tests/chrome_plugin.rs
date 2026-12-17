@@ -36,7 +36,6 @@ fn plain(text: &str) {
 struct InstalledChrome {
     status: sovra_core::chrome_helper::ChromeStatus,
     host_written: bool,
-    helper_loaded: bool,
     contacts: String,
     window_open: bool,
 }
@@ -110,13 +109,8 @@ fn prove_ready(name: &str) -> InstalledChrome {
     let stage = home.join("Library/Application Support/SovraHarness/chrome-helper");
     let contacts = std::fs::read_to_string(stage.join("setup-contacts.txt")).unwrap_or_default();
     let args = std::fs::read_to_string(stage.join("launch-args.txt")).unwrap_or_default();
-    let prefs = std::fs::read_to_string(profile.join("Default/Preferences")).unwrap_or_default();
-    let secure =
-        std::fs::read_to_string(profile.join("Default/Secure Preferences")).unwrap_or_default();
     let host = profile.join("NativeMessagingHosts/ai.sovra.chrome.json");
     let host_written = host.is_file();
-    let helper_loaded = prefs.contains("kdflemgijfaemnkcfpgfoknbddcgadgo")
-        || secure.contains("kdflemgijfaemnkcfpgfoknbddcgadgo");
     let window_open = sovra_window_open(&profile);
     assert!(
         window_open,
@@ -130,7 +124,6 @@ fn prove_ready(name: &str) -> InstalledChrome {
     assert_eq!(status.gap, SetupGap::Ready, "{}", status.guide);
     plain(&status.guide);
     assert!(host_written, "the connection is written");
-    assert!(helper_loaded, "the helper is loaded");
     for host_name in [
         "api.openai.com",
         "api.anthropic.com",
@@ -157,7 +150,6 @@ fn prove_ready(name: &str) -> InstalledChrome {
     InstalledChrome {
         status,
         host_written,
-        helper_loaded,
         contacts,
         window_open,
     }
@@ -216,12 +208,8 @@ fn one_plugins_click_installs_chrome_without_a_person_step(cx: &mut TestAppConte
     }
     let installed = prove_ready("CLICK");
     eprintln!(
-        "CHROME_PLUGIN_CLICK gap={:?} host={} extension={} contacts={} running={} profile=sovra-chrome-profile",
-        installed.status.gap,
-        installed.host_written,
-        installed.helper_loaded,
-        installed.contacts,
-        installed.window_open
+        "CHROME_PLUGIN_CLICK gap={:?} host={} contacts={} running={} profile=sovra-chrome-profile",
+        installed.status.gap, installed.host_written, installed.contacts, installed.window_open
     );
     apply(cx, &events, Event::Chrome(installed.status));
     cx.update_window(window.into(), |_, window, cx| {
@@ -286,12 +274,8 @@ fn install_chrome_plugin_shortcut_reaches_ready_without_a_chat_turn(cx: &mut Tes
     }
     let installed = prove_ready("SLASH");
     eprintln!(
-        "CHROME_PLUGIN_SLASH gap={:?} host={} extension={} contacts={} running={} profile=sovra-chrome-profile",
-        installed.status.gap,
-        installed.host_written,
-        installed.helper_loaded,
-        installed.contacts,
-        installed.window_open
+        "CHROME_PLUGIN_SLASH gap={:?} host={} contacts={} running={} profile=sovra-chrome-profile",
+        installed.status.gap, installed.host_written, installed.contacts, installed.window_open
     );
     apply(cx, &events, Event::Chrome(installed.status));
     cx.update_window(window.into(), |_, window, cx| {

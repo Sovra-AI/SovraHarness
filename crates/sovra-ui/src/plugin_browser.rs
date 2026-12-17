@@ -1903,7 +1903,7 @@ fn chrome_card(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use
     } else {
         "Install Chrome"
     };
-    let summary = "Sovra adds Google Chrome, loads the helper, and writes the connection.";
+    let summary = "Sovra opens websites in a Chrome window you can watch, and reads them for you.";
     let note = browser.chrome_note.clone();
     card(cx)
         .id("plugin-chrome-card")

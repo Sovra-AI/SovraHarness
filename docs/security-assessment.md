@@ -440,6 +440,7 @@ Evidence: [static hosting](../crates/sovra-runtime/src/artifacts/hosting.rs),
 | Pair a phone | Desktop → authenticated device | Device trust includes authorized observations and record reads |
 | Share group content | Local records → authorized member devices | Previously received data cannot be recalled by removing membership |
 | Train or export a model | Source records → model artifact | Treat resulting artifacts as potentially sensitive |
+| Browse a website in Chrome | Request → separate Chrome profile → page text to the model | No per-page confirmation; a local debugging port stays open with the window ([Chrome](plugins.md#chrome)) |
 | Open/build a website | Source → browser or native build tools | Browser requests and native build scripts have different permissions |
 
 **Review coverage and evidence limits.**

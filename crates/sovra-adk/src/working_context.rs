@@ -107,6 +107,13 @@ impl AdkHarness {
         let mut base = self.clone();
         base.sessions = Arc::new(InMemorySessionService::new());
         base.keep_plain_model();
+        base.earlier_requests = context
+            .messages()
+            .iter()
+            .rev()
+            .filter(|message| message.role == MessageRole::User)
+            .map(|message| message.text.clone())
+            .collect();
         base.llm = Arc::new(ContextModel {
             inner: self.llm.clone(),
             context: context.clone(),
@@ -195,6 +202,47 @@ mod tests {
         assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
         assert_eq!(text.matches("I am building a garden app").count(), 1);
         assert_eq!(text.matches("What did we choose?").count(), 1);
+    }
+
+    #[derive(Debug, Default)]
+    struct Window(Mutex<Vec<sovra_core::chrome_helper::ChromeAction>>);
+    impl sovra_core::chrome_helper::ChromeControl for Window {
+        fn perform(
+            &self,
+            action: sovra_core::chrome_helper::ChromeAction,
+        ) -> sovra_core::chrome_helper::ChromeFuture {
+            self.0.lock().unwrap().push(action);
+            Box::pin(async { Ok(r#"{"text":"Travel books"}"#.to_owned()) })
+        }
+    }
+
+    /// Regression (seen live): the model answered "now click the first book"
+    /// from memory, with the page open beside it.
+    #[tokio::test]
+    async fn a_follow_up_goes_on_in_the_chrome_window() {
+        let model = Arc::new(Model(Mutex::new(Vec::new())));
+        let window = Arc::new(Window::default());
+        let base = AdkHarness::with_llm_and_tools(&AgentConfig::default(), model, vec![])
+            .unwrap()
+            .with_chrome(window.clone())
+            .unwrap();
+        let (events, _received) = async_channel::unbounded();
+        let chat = |earlier: &str| {
+            let context =
+                ConversationContext::from_messages(&[ChatMessage::user("u", earlier, "")]);
+            base.with_working_context(Some(&context)).unwrap()
+        };
+        chat("Write me a poem")
+            .run_prompt("chat", "now click the first book", &events)
+            .await;
+        assert!(window.0.lock().unwrap().is_empty());
+        chat("Open books.toscrape.com and click the Travel category")
+            .run_prompt("chat", "now click the first book", &events)
+            .await;
+        assert_eq!(
+            *window.0.lock().unwrap(),
+            [sovra_core::chrome_helper::ChromeAction::Snapshot]
+        );
     }
 
     fn position_of(request: &LlmRequest, needle: &str) -> usize {

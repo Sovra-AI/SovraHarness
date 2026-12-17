@@ -30,8 +30,21 @@ pub(crate) enum FirstCall {
 }
 
 impl FirstCall {
-    fn decide(&self, user_text: &str, offered: &[&str]) -> Option<(String, serde_json::Value)> {
+    fn decide(
+        &self,
+        user_text: &str,
+        earlier: &[String],
+        offered: &[&str],
+    ) -> Option<(String, serde_json::Value)> {
+        use sovra_core::chrome_helper::{CHROME_HELPER_ID, continues_in_chrome};
         match self {
+            Self::Delegate {
+                procedure_requests: None,
+            } if offered.contains(&CHROME_HELPER_ID)
+                && continues_in_chrome(user_text, earlier.iter().map(String::as_str)) =>
+            {
+                Some((CHROME_HELPER_ID.to_owned(), json!({ "request": user_text })))
+            }
             Self::Delegate { procedure_requests } => {
                 required_delegate(user_text, offered, procedure_requests.as_deref())
                     .map(|target| (target.to_owned(), json!({ "request": user_text })))
@@ -47,11 +60,14 @@ pub(crate) struct RequiredFirstCall {
     inner: Arc<dyn Llm>,
     rule: FirstCall,
     own_records: Option<Arc<dyn IndexedFiles>>,
+    /// What the person asked earlier in this chat, newest first. The request
+    /// does not show it here: the earlier chat is added underneath this layer.
+    earlier: Arc<[String]>,
 }
 
 impl RequiredFirstCall {
     pub(crate) fn wrap(inner: Arc<dyn Llm>, rule: FirstCall) -> Arc<dyn Llm> {
-        Self::wrap_checking_records(inner, rule, None)
+        Self::wrap_checking_records(inner, rule, None, Arc::default())
     }
 
     /// As [`Self::wrap`], but a question the connected folders already answer
@@ -60,11 +76,13 @@ impl RequiredFirstCall {
         inner: Arc<dyn Llm>,
         rule: FirstCall,
         own_records: Option<Arc<dyn IndexedFiles>>,
+        earlier: Arc<[String]>,
     ) -> Arc<dyn Llm> {
         Arc::new(Self {
             inner,
             rule,
             own_records,
+            earlier,
         })
     }
 
@@ -123,7 +141,7 @@ impl Llm for RequiredFirstCall {
             return self.inner.generate_content(request, stream).await;
         };
         let offered: Vec<&str> = request.tools.keys().map(String::as_str).collect();
-        let Some((target, args)) = self.rule.decide(&user_text, &offered) else {
+        let Some((target, args)) = self.rule.decide(&user_text, &self.earlier, &offered) else {
             return self.inner.generate_content(request, stream).await;
         };
         if self.folders_answer(&target, &user_text).await {
@@ -147,13 +165,15 @@ impl Llm for RequiredFirstCall {
             .await?
             .collect()
             .await;
-        let called = chunks.iter().flatten().any(|chunk| {
-            chunk
-                .content
-                .iter()
-                .flat_map(|content| content.parts.iter())
-                .any(|part| matches!(part, Part::FunctionCall { .. }))
-        });
+        let called = chunks
+            .iter()
+            .flatten()
+            .flat_map(|chunk| &chunk.content)
+            .flat_map(|content| &content.parts)
+            .any(|part| match part {
+                Part::FunctionCall { name, .. } => !goes_elsewhere(&target, name, &user_text),
+                _ => false,
+            });
         if called || chunks.iter().any(Result::is_err) {
             return Ok(Box::pin(stream::iter(chunks)));
         }
@@ -179,6 +199,17 @@ impl Llm for RequiredFirstCall {
         };
         Ok(Box::pin(stream::iter([Ok(call)])))
     }
+}
+
+/// Seen live: "go to en.wikipedia.org, search for…" went to the background
+/// search, so the Chrome window the person was watching did nothing. Another
+/// time the model opened an address it made up. A site the person typed opens
+/// as they typed it.
+fn goes_elsewhere(target: &str, called: &str, user_text: &str) -> bool {
+    use sovra_core::chrome_helper::{CHROME_HELPER_ID, web_address};
+    target == CHROME_HELPER_ID
+        && (called == sovra_core::WEB_SEARCH_AGENT_ID
+            || called == CHROME_HELPER_ID && web_address(user_text).is_some())
 }
 
 /// The user's text when this is the turn's first model call: the last content
@@ -279,6 +310,88 @@ mod tests {
         ));
     }
 
+    /// Calls one tool with its own words, whatever was asked.
+    struct Searcher(&'static str);
+
+    #[async_trait::async_trait]
+    impl Llm for Searcher {
+        fn name(&self) -> &'static str {
+            "searcher"
+        }
+
+        async fn generate_content(
+            &self,
+            _request: LlmRequest,
+            _stream: bool,
+        ) -> adk_core::Result<LlmResponseStream> {
+            let response = LlmResponse {
+                content: Some(Content {
+                    role: "model".to_owned(),
+                    parts: vec![Part::FunctionCall {
+                        name: self.0.to_owned(),
+                        args: json!({ "request": "its own words" }),
+                        id: Some("call-1".to_owned()),
+                        thought_signature: None,
+                    }],
+                }),
+                turn_complete: true,
+                ..LlmResponse::default()
+            };
+            Ok(Box::pin(stream::iter([Ok(response)])))
+        }
+    }
+
+    #[test]
+    fn a_site_the_person_names_opens_in_chrome_as_they_typed_it() {
+        let ask = |called: &'static str, text: &str| {
+            let llm = RequiredFirstCall::wrap(
+                Arc::new(Searcher(called)),
+                FirstCall::Delegate {
+                    procedure_requests: None,
+                },
+            );
+            let mut request = request(vec![Content::new("user").with_text(text)]);
+            request.tools.insert("ChromeHelper".to_owned(), json!({}));
+            match &parts(&llm, request)[..] {
+                [Part::FunctionCall { name, args, .. }] => {
+                    (name.clone(), args["request"].as_str().map(str::to_owned))
+                }
+                other => panic!("one call, not {other:?}"),
+            }
+        };
+        let site = "go to en.wikipedia.org and read the page";
+        let typed = ("ChromeHelper".to_owned(), Some(site.to_owned()));
+        assert_eq!(ask("WebSearchAgent", site), typed);
+        assert_eq!(ask("ChromeHelper", site), typed);
+        // "Now click…" goes on in the window this chat opened.
+        let llm = RequiredFirstCall::wrap_checking_records(
+            Arc::new(Searcher("WebSearchAgent")),
+            FirstCall::Delegate {
+                procedure_requests: None,
+            },
+            None,
+            Arc::from([site.to_owned()]),
+        );
+        let mut later = request(vec![
+            Content::new("user").with_text("now click the first book"),
+        ]);
+        later.tools.insert("ChromeHelper".to_owned(), json!({}));
+        assert!(matches!(
+            &parts(&llm, later)[..],
+            [Part::FunctionCall { name, .. }] if name == "ChromeHelper"
+        ));
+        // Without an address, the model may know it.
+        let own = Some("its own words".to_owned());
+        assert_eq!(
+            ask("ChromeHelper", "open the museum website and read the page"),
+            ("ChromeHelper".to_owned(), own.clone())
+        );
+        assert_eq!(
+            ask("WebSearchAgent", "Search the web for the Rust site"),
+            ("WebSearchAgent".to_owned(), own)
+        );
+    }
+
     /// Regression (seen live): "Do not search the web…" was turned into a
     /// forced search with the sentence as its query.
     #[test]
@@ -377,6 +490,7 @@ mod tests {
                 procedure_requests: None,
             },
             Some(Arc::new(Log)),
+            Arc::default(),
         );
         let user = Content::new("user").with_text("What was Sam's latest weight reading?");
         let out = parts(&llm, request(vec![user]));

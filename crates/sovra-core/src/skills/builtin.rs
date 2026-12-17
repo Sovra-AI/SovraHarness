@@ -477,7 +477,7 @@ impl Skill {
             ),
             "browse-the-web" => sample_pair(
                 "browse-the-web",
-                "Open the library website, search for botany, and tell me what the first result says.",
+                "Open en.wikipedia.org, search for Burj Khalifa, and tell me how tall it is.",
             ),
             "install-chrome-plugin" => sample_pair(
                 "install-chrome-plugin",

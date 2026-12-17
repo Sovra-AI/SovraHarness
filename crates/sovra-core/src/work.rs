@@ -464,6 +464,7 @@ pub fn describe_step(tool: &str, args: &Value) -> (StepKind, String) {
             with("Searching the web for", &["queries", "query", "q"]),
         ),
         "read_web_page" => (StepKind::Read, with("Reading", &["url", "address"])),
+        crate::chrome_helper::CHROME_HELPER_ID => chrome_step(args),
         "search_saved_details" | "query_file_knowledge" | "read_file_knowledge_evidence" => (
             StepKind::Remember,
             with(
@@ -540,6 +541,34 @@ pub fn describe_step(tool: &str, args: &Value) -> (StepKind, String) {
         other => (StepKind::Other, readable_tool_name(other)),
     };
     (kind, clip(&label))
+}
+
+/// What the person sees happen in the Chrome window.
+fn chrome_step(args: &Value) -> (StepKind, String) {
+    let action = args.get("action").and_then(Value::as_str).unwrap_or("");
+    let asked = args.get("request").and_then(Value::as_str);
+    let address = args
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| asked.and_then(crate::chrome_helper::web_address));
+    match (action, address) {
+        ("open" | "", Some(address)) => (StepKind::Read, format!("Opening {address} in Chrome")),
+        ("click", _) => (
+            StepKind::Run,
+            "Choosing a link or button in Chrome".to_owned(),
+        ),
+        ("fill", _) => (
+            StepKind::Write,
+            match quoted_arg(args, &["text"]) {
+                Some(text) => format!("Typing “{text}” in Chrome"),
+                None => "Typing in Chrome".to_owned(),
+            },
+        ),
+        ("scroll", _) => (StepKind::Read, "Scrolling the page in Chrome".to_owned()),
+        ("stop", _) => (StepKind::Other, "Finishing in Chrome".to_owned()),
+        _ => (StepKind::Read, "Reading the page in Chrome".to_owned()),
+    }
 }
 
 /// `render_table` → "Using render table": an unknown tool still reads as words.
@@ -719,6 +748,23 @@ mod tests {
             asks_helper: None,
             title: None,
             at_ms,
+        }
+    }
+
+    #[test]
+    fn chrome_steps_say_what_happens_in_the_window() {
+        for (args, label) in [
+            (
+                json!({"request": "go to bbc.com and read it"}),
+                "Opening https://bbc.com in Chrome",
+            ),
+            (
+                json!({"action": "fill", "ref": "a-1", "text": "tea"}),
+                "Typing “tea” in Chrome",
+            ),
+            (json!({}), "Reading the page in Chrome"),
+        ] {
+            assert_eq!(describe_step("ChromeHelper", &args).1, label);
         }
     }
 
