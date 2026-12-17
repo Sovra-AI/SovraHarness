@@ -2805,6 +2805,22 @@ fn plugin_card(
         .pt(t.space.compact)
         .child(toggle)
         .children((!confirming).then_some(details_button));
+    if !confirming
+        && shell.skills.find("say-settings").is_some_and(|skill| {
+            skill.reading_choices().is_some()
+                && skill.metadata.get(sovra_core::plugins::PLUGIN_METADATA_KEY) == Some(&id)
+        })
+    {
+        actions = actions.child(
+            design::button(("plugin-say-settings", index), "Reading settings", cx)
+                .small()
+                .disabled(busy)
+                .accessibility_label("Open Say reading settings")
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.say_skill(None, window, cx);
+                })),
+        );
+    }
     if plugin.entry.api_version == WORKSPACE_API_VERSION {
         let open_id = id.clone();
         actions = actions.child(

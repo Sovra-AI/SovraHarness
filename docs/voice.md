@@ -51,6 +51,30 @@ In Plugins, **Turn off** releases audio devices and keeps the downloads.
 followed by **Confirm removal**, deletes the downloaded files; messages and
 drafts remain. No speech service account or key is needed.
 
+## Read pasted text with Say
+
+In **Plugins → Add from GitHub**, add
+[Sovra Say](https://github.com/Sovra-AI/sovra-say-plugin), and wait for Say to show **On**. Enter `/say Dinner will be ready at seven.` in chat. You can also
+choose **Read pasted text aloud → Try in chat** from **Skills**. Paste the words
+after the shortcut and send. The same repository accepts HTTPS and SSH
+addresses from either Plugins or `/install-plugin`. You can also add a local
+copy of the repository or install it from the
+[Say catalog](https://raw.githubusercontent.com/Sovra-AI/sovra-say-plugin/main/catalog/catalog.json).
+An existing enabled GitHub installation exposes the shortcuts as soon as an
+updated Sovra build opens. The text stays in your draft so you can edit it or
+play it again. The reading panel has **Pause**, **Resume** and **Stop**.
+
+If Voice has never been set up, your first `/say` downloads it and reads the
+pending passage when ready. Choose **Cancel setup** to keep your draft and
+stop the pending reading, or **Download Voice** to retry a failed download.
+If you turned Voice off, choose **Turn on Voice** to resume. Setup and loading
+the speech model can take longer than later readings.
+
+Choose **Reading settings** on Say's plugin card, open **Change the reading
+voice and speed** from **Skills**, or enter `/say-settings`. Pick a voice and a speed for your next reading. These choices
+are saved locally and shared with the built-in Voice controls. Turning off Say
+removes its shortcuts.
+
 ## Privacy and supported computers
 
 After setup, speech processing happens on this computer. Temporary audio is
@@ -87,14 +111,15 @@ arrives. Sovra does not ship a Flatpak.
 Voice is a first-party **native plugin**, managed separately from instruction
 and WebAssembly plugins. Ordinary plugin capabilities and sandbox limits are
 unchanged. No downloaded executable path, shell command, or audio-device access
-is exposed to arbitrary plugins or chat models.
+is exposed to arbitrary plugins or chat models. The enabled Say repository
+adds user-invoked shortcuts for the same native controls.
 
 - [sherpa-onnx v2.0.3](https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.3)
   supplies the native CPU executables and ONNX Runtime libraries.
 - [Whisper base](https://github.com/openai/whisper) provides multilingual
   recognition using the upstream sherpa ONNX int8 conversion.
 - [Kokoro-82M v1.0](https://huggingface.co/hexgrad/Kokoro-82M) provides English
-  read-aloud using the upstream sherpa int8 conversion and `af_heart` voice.
+  read-aloud using the upstream sherpa int8 conversion with Heart, Bella and Adam voices.
   Sherpa v2 uses the package's pronunciation lexicon. Its unused legacy
   eSpeak data is excluded from installation.
 

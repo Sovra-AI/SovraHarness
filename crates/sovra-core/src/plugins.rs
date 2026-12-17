@@ -649,6 +649,49 @@ impl PluginPackage {
         Ok(())
     }
 
+    /// Say registers two fixed, user-invoked controls for the existing Voice engine.
+    /// Automatic activation is limited to packages that supply only those controls.
+    pub fn is_say(&self, installed: &InstalledPlugin) -> bool {
+        const OFFICIAL_ID: &str = "io.github.sovra-ai.sovra-say-plugin";
+        const CATALOG_ROOT: &str =
+            "https://raw.githubusercontent.com/Sovra-AI/sovra-say-plugin/main/catalog";
+        if self.api_version != 1
+            || !self.services.is_empty()
+            || self.code.is_some()
+            || self.workspace.is_some()
+            || self
+                .dependencies
+                .as_ref()
+                .is_some_and(|manifest| !manifest.dependencies.is_empty())
+            || self.skills.len() != 2
+            || !self.skills.iter().any(|skill| skill.name == "say")
+        {
+            return false;
+        }
+        let Some(settings) = self
+            .skills
+            .iter()
+            .find(|skill| skill.name == "say-settings")
+        else {
+            return false;
+        };
+        if let Some(pin) = &installed.github {
+            return pin.repository.owner.eq_ignore_ascii_case("Sovra-AI")
+                && pin.repository.name.eq_ignore_ascii_case("sovra-say-plugin")
+                && pin.validate(installed).is_ok();
+        }
+        if source_folder(&installed.catalog_url).is_some() {
+            return settings
+                .resources
+                .get("settings.json")
+                .and_then(|settings| crate::voice::ReadingChoices::parse(settings))
+                .is_some();
+        }
+        installed.entry.id == OFFICIAL_ID
+            && installed.entry.package_url
+                == format!("{CATALOG_ROOT}/say-{}.json", installed.entry.version)
+    }
+
     /// The command name a package skill is listed under.
     pub fn skill_command(&self, skill: &PluginSkill) -> String {
         format!("{}{}", skill_command_prefix(&self.id), skill.name)

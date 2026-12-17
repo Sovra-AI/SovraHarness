@@ -102,6 +102,7 @@ Add public/private GitHub plugins or a folder.
 | Plugin | What you can do |
 | --- | --- |
 | [Voice](docs/voice.md) | Speak, and hear messages aloud. |
+| [Say](docs/voice.md#read-pasted-text-with-say) | Hear pasted text aloud. |
 | [Raspberry Pi](https://github.com/Sovra-AI/sovra-raspberry-pi) | Build for Raspberry Pi and Pico boards. |
 | [BeagleBone](https://github.com/Sovra-AI/sovra-beaglebone) | Build BeagleBone projects. |
 | [Small boards](https://github.com/Sovra-AI/sovra-microcontrollers) | Program a connected board. |

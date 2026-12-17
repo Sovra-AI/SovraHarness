@@ -723,6 +723,18 @@ impl Shell {
                                     shell.pattern_offer = None;
                                     shell.pattern_added = Some(added);
                                 }
+                                if shell.voice.say_panel != crate::voice_view::SayPanel::Inactive
+                                    && !shell.say_enabled()
+                                {
+                                    shell.voice.say_panel = crate::voice_view::SayPanel::Inactive;
+                                    shell.voice.open = false;
+                                    shell.voice.selected_message = None;
+                                    if shell.voice.state.message_id.as_deref()
+                                        == Some(crate::voice_view::SAY_PLAYBACK_ID)
+                                    {
+                                        shell.voice_command(sovra_core::voice::VoiceCommand::Stop, cx);
+                                    }
+                                }
                                 shell.skill_library.observe_save(event, cx);
                             }
                         }
@@ -2441,6 +2453,14 @@ impl Shell {
         self.refresh(cx);
     }
 
+    fn say_enabled(&self) -> bool {
+        self.skills.find("say").is_some_and(|skill| {
+            skill.enabled
+                && skill.kind
+                    == sovra_core::skills::SkillKind::Action(sovra_core::skills::SkillAction::Say)
+        })
+    }
+
     fn observe_voice(&mut self, event: &sovra_core::voice::VoiceEvent, cx: &mut Context<Self>) {
         let was_playing = self.voice.state.message_id.is_some();
         self.voice.state.apply(event);
@@ -2450,10 +2470,24 @@ impl Shell {
                     && (state.message_id.is_some() || state.notice.is_some())
                 {
                     self.voice.awaiting_playback = false;
-                    self.voice.open = state.notice.is_some() || self.voice.open;
+                    self.voice.open = self.voice.say_panel != crate::voice_view::SayPanel::Inactive
+                        || state.notice.is_some()
+                        || self.voice.open;
                 }
                 if was_playing && state.activity == sovra_core::voice::VoiceActivity::Idle {
-                    self.voice.open = state.notice.is_some();
+                    self.voice.open = self.voice.say_panel != crate::voice_view::SayPanel::Inactive
+                        || state.notice.is_some();
+                }
+                if state.ready()
+                    && self.voice.say_panel == crate::voice_view::SayPanel::PlayAfterSetup
+                {
+                    self.voice.say_panel = crate::voice_view::SayPanel::Controls;
+                    if self.say_enabled()
+                        && let Some((id, text)) = self.voice.selected_message.take()
+                    {
+                        self.read_aloud(id, text, cx);
+                        self.voice.open = true;
+                    }
                 }
                 if state.activity == sovra_core::voice::VoiceActivity::Recording {
                     self.voice.levels.rotate_left(1);

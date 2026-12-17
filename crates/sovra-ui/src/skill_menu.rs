@@ -240,6 +240,8 @@ impl Shell {
             SkillAction::AddFiles
                 | SkillAction::Dictate
                 | SkillAction::ReadAloud
+                | SkillAction::Say
+                | SkillAction::SaySettings
                 | SkillAction::IndexFolder
                 | SkillAction::Code
                 | SkillAction::CodeGoal
@@ -262,6 +264,8 @@ impl Shell {
         match action {
             SkillAction::Dictate => self.voice_skill(false, arguments, window, cx),
             SkillAction::ReadAloud => self.voice_skill(true, arguments, window, cx),
+            SkillAction::Say => self.say_skill(Some(arguments), window, cx),
+            SkillAction::SaySettings => self.say_skill(None, window, cx),
             SkillAction::AddFiles => self.choose_files(window, cx),
             SkillAction::IndexFolder => self.choose_index_folder(window, cx),
             SkillAction::Help => {

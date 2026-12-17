@@ -1191,3 +1191,85 @@ async fn official_plugin_installs_switched_on_in_one_step() {
         "the one-click path never reads a repository outside the official list"
     );
 }
+
+#[tokio::test]
+async fn say_is_available_before_install_success_for_https_and_ssh() {
+    use sovra_core::skills::{SkillAction, SkillKind};
+
+    let repository = "Sovra-AI/sovra-say-plugin";
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let root = format!("http://{}", listener.local_addr().unwrap());
+    let mut routes = BTreeMap::from([
+        (
+            format!("/api/repos/{repository}"),
+            br#"{"default_branch":"main","description":"Read pasted text aloud.","private":false}"#
+                .to_vec(),
+        ),
+        (
+            format!("/api/repos/{repository}/commits/main"),
+            FIRST.as_bytes().to_vec(),
+        ),
+    ]);
+    let mut tree = Vec::new();
+    for name in ["say", "say-settings"] {
+        let path = format!("skills/{name}/SKILL.md");
+        tree.push(serde_json::json!({"path": path, "type": "blob"}));
+        routes.insert(
+            format!("/raw/{repository}/{FIRST}/{path}"),
+            skill_file(name, "A native Voice control."),
+        );
+    }
+    routes.insert(
+        format!("/api/repos/{repository}/git/trees/{FIRST}?recursive=1"),
+        serde_json::to_vec(&serde_json::json!({"tree": tree, "truncated": false})).unwrap(),
+    );
+    serve_github(
+        listener,
+        Arc::new(Mutex::new(routes)),
+        Arc::new(Mutex::new(Vec::new())),
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    let client = github_client(Arc::new(Store::default()), &root);
+    until(&client, |event| matches!(event, PluginEvent::Loaded(_))).await;
+    for address in [
+        format!("https://github.com/{repository}"),
+        format!("git@github.com:{repository}.git"),
+        format!("ssh://git@github.com/{repository}.git"),
+    ] {
+        client
+            .send(Command::Plugins(PluginCommand::AddFromGitHub { address }))
+            .unwrap();
+        let events = until(&client, |event| {
+            matches!(event, PluginEvent::Added { .. } | PluginEvent::Error(_))
+        })
+        .await;
+        let Some(Event::Plugins(PluginEvent::Added {
+            id, enabled: true, ..
+        })) = events.last()
+        else {
+            panic!("Say should be on as soon as it is added: {events:?}");
+        };
+        assert!(
+            events.iter().any(|event| matches!(
+                event, Event::Skills(SkillEvent::Loaded { skills, .. })
+                    if skills.iter().any(|skill| skill.name == "say"
+                        && skill.kind == SkillKind::Action(SkillAction::Say)
+                        && skill.enabled)
+            )),
+            "Say must be available before installation reports success"
+        );
+
+        client
+            .send(Command::Plugins(PluginCommand::Remove { id: id.clone() }))
+            .unwrap();
+        let removed = until(&client, |event| {
+            matches!(event, PluginEvent::Removed { .. })
+        })
+        .await;
+        assert!(removed.iter().any(|event| matches!(
+            event, Event::Skills(SkillEvent::Loaded { skills, .. })
+                if !skills.iter().any(|skill| skill.name == "say" || skill.name == "say-settings")
+        )), "removal must withdraw both native shortcuts");
+    }
+    client.send(Command::Shutdown).unwrap();
+}
