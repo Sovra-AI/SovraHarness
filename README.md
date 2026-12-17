@@ -16,7 +16,7 @@
   <tr>
     <td align="center" bgcolor="#1b1c22">
       <sub><strong>🟣 GITHUB MAIN · CURRENT VERSION</strong></sub><br>
-      <strong>0.24.0</strong> <!-- sovra-source-version --><br>
+      <strong>0.24.1</strong> <!-- sovra-source-version --><br>
       <sub>Source users can build · no installer downloads</sub>
     </td>
   </tr>
