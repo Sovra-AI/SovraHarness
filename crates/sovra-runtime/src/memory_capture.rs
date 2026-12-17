@@ -161,6 +161,7 @@ pub(crate) fn tap(
                     | Event::Voice(_)
                     | Event::Teams(_)
                     | Event::Artifacts(_)
+                    | Event::Screens(_)
                     | Event::Decisions(_)
                     | Event::Records(_)
                     | Event::Connections(_)

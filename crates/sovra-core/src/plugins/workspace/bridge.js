@@ -7,6 +7,8 @@
   }
   const post = window.ipc.postMessage.bind(window.ipc);
   const pending = new Map();
+  // A screen's request may wait for the person to answer a question.
+  const patience = window.__sovraScreenCalls ? 200000 : 75000;
   let next = 0;
   let queue = Promise.resolve();
   let uncertain = false;
@@ -37,7 +39,7 @@
         uncertain = true;
         pending.delete(request_id);
         reject(new Error("Sovra did not finish this action. Your draft is still here. Reopen the workspace before retrying a change."));
-      }, 75000);
+      }, patience);
       pending.set(request_id, { resolve, reject, timer });
       try { post(message); }
       catch (error) {

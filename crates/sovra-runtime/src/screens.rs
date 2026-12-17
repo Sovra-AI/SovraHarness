@@ -1,0 +1,750 @@
+//! Screens an AI made for this person. Opens them, answers their requests and tells
+//! the AI whether they really worked. The page is untrusted: every request is bound to
+//! the screen Sovra opened, checked by the rules in `sovra_core::screens`, and anything
+//! that may change something waits for the person.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use async_channel::Sender;
+use serde_json::{Value, json};
+use sovra_core::Event;
+use sovra_core::artifacts::{Artifact, ArtifactDraft, ArtifactKind, ArtifactSource};
+use sovra_core::mcp::{RemoteCall, RemoteToolCaller, TOOL_FAILED_TEXT, ToolAccess, ToolOffer};
+use sovra_core::plugins::{PluginStore, WorkspaceOutcome, WorkspaceReply};
+use sovra_core::screens::{
+    MAX_SCREEN_ANSWER_BYTES, MAX_SCREEN_REQUESTS_PER_MINUTE, Permission, ScreenAction, ScreenBuilt,
+    ScreenChange, ScreenCheck, ScreenCommand, ScreenDraft, ScreenEvent, ScreenMaker,
+    ScreenQuestion, ScreenRequest, ScreenSource, ScreenSpec, UNKEPT_SCREEN_DAYS,
+    UNKEPT_SCREEN_MESSAGE, bind_sources, describe_request, permission, screen_data_id,
+};
+use tokio::sync::oneshot;
+
+use crate::artifacts::ArtifactRuntime;
+
+const MAX_OPEN: usize = 4;
+/// Away from plugin page sessions, so the two never share a browser origin.
+const FIRST_SESSION: u64 = 1 << 40;
+const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+/// With a call after it, still inside the page bridge's 200 second limit.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long a build waits to see the screen run before saying nobody looked.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 25 });
+
+type Offers = Box<dyn Fn(&str) -> Vec<ToolOffer> + Send + Sync>;
+
+#[derive(Clone)]
+pub(crate) struct ScreenRuntime {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    artifacts: ArtifactRuntime,
+    store: Option<Arc<dyn PluginStore>>,
+    offers: Offers,
+    caller: Arc<dyn RemoteToolCaller>,
+    events: Sender<Event>,
+    next: AtomicU64,
+    state: Mutex<State>,
+    tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+}
+
+#[derive(Default)]
+struct State {
+    sessions: BTreeMap<u64, Session>,
+    /// Builds waiting to hear how their screen ran, by screen id.
+    checks: BTreeMap<String, oneshot::Sender<ScreenCheck>>,
+    /// The screen each chat last built, changed or opened.
+    latest: BTreeMap<String, String>,
+    /// What the person allowed, when there is no storage to keep it in.
+    allowed: BTreeMap<String, Vec<String>>,
+}
+
+struct Session {
+    id: String,
+    chat: String,
+    spec: Arc<ScreenSpec>,
+    last_request: u32,
+    busy: bool,
+    recent: VecDeque<Instant>,
+    question: Option<(u32, oneshot::Sender<bool>)>,
+}
+
+impl std::fmt::Debug for ScreenRuntime {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ScreenRuntime")
+    }
+}
+
+impl ScreenRuntime {
+    pub(crate) fn new(
+        artifacts: ArtifactRuntime,
+        store: Option<Arc<dyn PluginStore>>,
+        offers: Offers,
+        caller: Arc<dyn RemoteToolCaller>,
+        events: Sender<Event>,
+    ) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                artifacts,
+                store,
+                offers,
+                caller,
+                events,
+                next: AtomicU64::new(FIRST_SESSION),
+                state: Mutex::default(),
+                tasks: Mutex::default(),
+            }),
+        }
+    }
+
+    pub(crate) fn maker(&self) -> Arc<dyn ScreenMaker> {
+        Arc::new(self.clone())
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.inner
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn emit(&self, event: ScreenEvent) {
+        let _ = self.inner.events.send(Event::Screens(event)).await;
+    }
+
+    fn spawn(
+        &self,
+        handle: &tokio::runtime::Handle,
+        job: impl Future<Output = ()> + Send + 'static,
+    ) {
+        let mut tasks = self
+            .inner
+            .tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        tasks.retain(|task| !task.is_finished());
+        tasks.push(handle.spawn(job));
+    }
+
+    pub(crate) fn stop(&self) {
+        for task in self
+            .inner
+            .tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drain(..)
+        {
+            task.abort();
+        }
+    }
+
+    /// Removes screens nobody chose to keep and nobody changed for a while.
+    pub(crate) fn tidy(&self, handle: &tokio::runtime::Handle) {
+        let artifacts = self.inner.artifacts.clone();
+        self.spawn(handle, async move {
+            let before = crate::now().millis() - UNKEPT_SCREEN_DAYS * 24 * 60 * 60 * 1000;
+            for old in artifacts.screens().await.unwrap_or_default() {
+                if old.source.message_id == UNKEPT_SCREEN_MESSAGE
+                    && old.updated_at.millis() < before
+                {
+                    artifacts.delete(&old.id).await;
+                }
+            }
+        });
+    }
+
+    /// Closing and answering happen at once; everything else has a task of its own.
+    pub(crate) fn handle(&self, handle: &tokio::runtime::Handle, command: ScreenCommand) {
+        let runtime = self.clone();
+        match command {
+            ScreenCommand::Close { session } => {
+                self.state().sessions.remove(&session);
+            }
+            ScreenCommand::Answer {
+                session,
+                request,
+                allow,
+            } => {
+                let question = self
+                    .state()
+                    .sessions
+                    .get_mut(&session)
+                    .and_then(|open| open.question.take_if(|(asked, _)| *asked == request));
+                if let Some((_, answer)) = question {
+                    let _ = answer.send(allow);
+                }
+            }
+            ScreenCommand::Open { id, request_id } => {
+                self.spawn(handle, async move { runtime.open(&id, request_id).await });
+            }
+            ScreenCommand::Allow { id, request_id } => self.spawn(handle, async move {
+                match runtime.allow(&id).await {
+                    Ok(()) => runtime.open(&id, request_id).await,
+                    Err(message) => {
+                        runtime
+                            .emit(ScreenEvent::Failed {
+                                request_id,
+                                message,
+                            })
+                            .await;
+                    }
+                }
+            }),
+            ScreenCommand::Request { session, message } => {
+                self.spawn(
+                    handle,
+                    async move { runtime.request(session, &message).await },
+                );
+            }
+            ScreenCommand::Keep { id } => self.spawn(handle, async move {
+                runtime
+                    .inner
+                    .artifacts
+                    .update(&id, |screen| {
+                        screen.source.message_id.clear();
+                        Ok(())
+                    })
+                    .await
+                    .ok();
+            }),
+            ScreenCommand::Restore { id, version } => self.spawn(handle, async move {
+                let restored = runtime
+                    .inner
+                    .artifacts
+                    .update(&id, |screen| {
+                        let content = screen
+                            .versions
+                            .get(version)
+                            .map(|old| old.content.clone())
+                            .ok_or("That version is no longer here.")?;
+                        ScreenSpec::parse(&content)?;
+                        let title = screen.title.clone();
+                        screen.edit(&title, &content, crate::now());
+                        Ok(())
+                    })
+                    .await;
+                if let Ok(screen) = restored {
+                    runtime
+                        .emit(ScreenEvent::Ready {
+                            id: screen.id,
+                            session_id: screen.source.session_id,
+                        })
+                        .await;
+                }
+            }),
+        }
+    }
+
+    async fn load(&self, id: &str) -> Result<(Artifact, ScreenSpec), String> {
+        let screen = self
+            .inner
+            .artifacts
+            .get(id)
+            .await
+            .filter(|found| found.kind == ArtifactKind::Screen)
+            .ok_or("This screen is no longer in your saved work.")?;
+        let spec = ScreenSpec::parse(&screen.content)?;
+        Ok((screen, spec))
+    }
+
+    async fn open(&self, id: &str, request_id: u64) {
+        let failed = |message: String| ScreenEvent::Failed {
+            request_id,
+            message,
+        };
+        let opened = async {
+            let (screen, spec) = self.load(id).await?;
+            let allowed = self.allowed(id).await;
+            let offers = (self.inner.offers)(&screen.source.session_id);
+            let waiting: Vec<_> = spec
+                .waiting(|source| access(&offers, source), &allowed)
+                .into_iter()
+                .map(|source| {
+                    (
+                        source.label.clone(),
+                        source.service_name.clone(),
+                        access(&offers, source),
+                    )
+                })
+                .collect();
+            if !waiting.is_empty() {
+                self.checked(id, ScreenCheck::WaitingForPermission);
+                return Ok(ScreenEvent::NeedsPermission {
+                    request_id,
+                    id: id.to_owned(),
+                    sources: waiting,
+                });
+            }
+            let page = Arc::new(spec.page(&screen.title)?);
+            let mut state = self.state();
+            if state.sessions.len() >= MAX_OPEN {
+                return Err("Four screens are already open. Close one first.".to_owned());
+            }
+            let session = self.inner.next.fetch_add(1, Ordering::Relaxed);
+            let chat = screen.source.session_id;
+            state.latest.insert(chat.clone(), id.to_owned());
+            state.sessions.insert(
+                session,
+                Session {
+                    id: id.to_owned(),
+                    chat,
+                    spec: Arc::new(spec),
+                    last_request: 0,
+                    busy: false,
+                    recent: VecDeque::new(),
+                    question: None,
+                },
+            );
+            Ok(ScreenEvent::Opened {
+                request_id,
+                session,
+                id: id.to_owned(),
+                page,
+            })
+        }
+        .await;
+        self.emit(opened.unwrap_or_else(failed)).await;
+    }
+
+    fn checked(&self, id: &str, outcome: ScreenCheck) {
+        if let Some(waiting) = self.state().checks.remove(id) {
+            let _ = waiting.send(outcome);
+        }
+    }
+
+    async fn request(&self, session: u64, message: &str) {
+        let request = match ScreenRequest::parse(message) {
+            Ok(request) => request,
+            Err(reason) => {
+                // The page's own bridge sends only well-formed envelopes, so an
+                // unreadable one means the page went around it.
+                let Some(request_id) = request_number(message) else {
+                    self.state().sessions.remove(&session);
+                    self.emit(ScreenEvent::Closed { session, reason }).await;
+                    return;
+                };
+                self.reply(session, request_id, Err(reason)).await;
+                return;
+            }
+        };
+        let request_id = request.request_id;
+        let admitted = {
+            let mut state = self.state();
+            let Some(open) = state.sessions.get_mut(&session) else {
+                return;
+            };
+            let now = Instant::now();
+            while open
+                .recent
+                .front()
+                .is_some_and(|at| now.duration_since(*at) > Duration::from_secs(60))
+            {
+                open.recent.pop_front();
+            }
+            if open.busy || request_id <= open.last_request {
+                Err("Wait for the last request to finish.")
+            } else if open.recent.len() >= MAX_SCREEN_REQUESTS_PER_MINUTE {
+                open.last_request = request_id;
+                Err("This screen is asking too often. Wait a minute, then try again.")
+            } else {
+                open.last_request = request_id;
+                open.busy = true;
+                open.recent.push_back(now);
+                Ok((open.id.clone(), open.chat.clone(), Arc::clone(&open.spec)))
+            }
+        };
+        let result = match admitted {
+            Ok((id, chat, spec)) => {
+                let result = self
+                    .act(session, request_id, &id, &chat, &spec, request.action)
+                    .await;
+                if let Some(open) = self.state().sessions.get_mut(&session) {
+                    open.busy = false;
+                }
+                result
+            }
+            Err(message) => Err(message.to_owned()),
+        };
+        self.reply(session, request_id, result).await;
+    }
+
+    async fn reply(&self, session: u64, request_id: u32, result: Result<Value, String>) {
+        if !self.state().sessions.contains_key(&session) {
+            return;
+        }
+        let outcome = match result {
+            Ok(value) => WorkspaceOutcome::Ok { value },
+            Err(message) => WorkspaceOutcome::Error { message },
+        };
+        self.emit(ScreenEvent::Replied {
+            session,
+            reply: WorkspaceReply {
+                version: 1,
+                request_id,
+                outcome,
+            },
+        })
+        .await;
+    }
+
+    async fn act(
+        &self,
+        session: u64,
+        request: u32,
+        id: &str,
+        chat: &str,
+        spec: &ScreenSpec,
+        action: ScreenAction,
+    ) -> Result<Value, String> {
+        match action {
+            ScreenAction::Data { name, arguments } => {
+                let source = spec
+                    .source(&name)
+                    .ok_or_else(|| format!("This screen has no data called `{name}`."))?;
+                self.data(session, request, id, chat, source, &arguments)
+                    .await
+            }
+            ScreenAction::Recall {} => self.kept(screen_data_id(id)).await.map(|(_, value)| value),
+            ScreenAction::Remember { value } => {
+                self.keep(screen_data_id(id), value).await?;
+                Ok(json!(true))
+            }
+            ScreenAction::Ask { text } => {
+                self.emit(ScreenEvent::Draft { session, text }).await;
+                Ok(json!(true))
+            }
+            ScreenAction::OpenLink { url } => {
+                // The window opens the address itself when the person agrees.
+                self.confirm(session, request, ScreenQuestion::Link(url))
+                    .await?;
+                Ok(json!(true))
+            }
+            ScreenAction::Loaded { problems } => {
+                let outcome = if problems.is_empty() {
+                    ScreenCheck::Working
+                } else {
+                    for message in &problems {
+                        self.emit(ScreenEvent::Problem {
+                            session,
+                            message: message.clone(),
+                        })
+                        .await;
+                    }
+                    ScreenCheck::Problems(problems)
+                };
+                self.checked(id, outcome);
+                Ok(json!(true))
+            }
+            ScreenAction::Problem { message } => {
+                self.emit(ScreenEvent::Problem { session, message }).await;
+                Ok(json!(true))
+            }
+            ScreenAction::Picked { part } => {
+                self.emit(ScreenEvent::Picked { session, part }).await;
+                Ok(json!(true))
+            }
+        }
+    }
+
+    async fn data(
+        &self,
+        session: u64,
+        request: u32,
+        id: &str,
+        chat: &str,
+        source: &ScreenSource,
+        asked: &Value,
+    ) -> Result<Value, String> {
+        // Looked up for every request: a service may be paused or removed, or may say
+        // something new about its tool, while the screen is open.
+        let offers = (self.inner.offers)(chat);
+        if !offers.iter().any(|offer| offers_source(offer, source)) {
+            return Err(format!(
+                "{} is not connected right now. Open Connections to turn it on.",
+                source.service_name
+            ));
+        }
+        let allowed = self.allowed(id).await;
+        let arguments = source.arguments_with(asked);
+        match permission(source, access(&offers, source), asked, &allowed) {
+            Permission::Run => {}
+            Permission::Refuse => {
+                return Err(format!(
+                    "You have not allowed this screen to use {}. Reopen it to choose.",
+                    source.service_name
+                ));
+            }
+            Permission::Ask => {
+                let question = ScreenQuestion::Change(describe_request(source, &arguments));
+                self.confirm(session, request, question).await?;
+            }
+        }
+        // No chat id: the answer belongs to the screen, not to the conversation.
+        let call = self.inner.caller.call(RemoteCall {
+            service_id: source.service_id.clone(),
+            tool: source.tool.clone(),
+            arguments,
+            session_id: String::new(),
+        });
+        let output = tokio::time::timeout(CALL_TIMEOUT, call)
+            .await
+            .map_err(|_| format!("{} took too long to answer.", source.service_name))??;
+        answer(&output.text, &source.service_name)
+    }
+
+    /// Waits for the person. No answer, a closed screen and "no" all mean no.
+    async fn confirm(
+        &self,
+        session: u64,
+        request: u32,
+        question: ScreenQuestion,
+    ) -> Result<(), String> {
+        let (answer, answered) = oneshot::channel();
+        match self.state().sessions.get_mut(&session) {
+            Some(open) => open.question = Some((request, answer)),
+            None => return Err("This screen is closed.".into()),
+        }
+        self.emit(ScreenEvent::Ask {
+            session,
+            request,
+            question,
+        })
+        .await;
+        match tokio::time::timeout(ANSWER_TIMEOUT, answered).await {
+            Ok(Ok(true)) => Ok(()),
+            Ok(_) => Err("You chose not to do this.".into()),
+            Err(_) => {
+                if let Some(open) = self.state().sessions.get_mut(&session) {
+                    open.question = None;
+                }
+                Err("Nobody answered, so nothing was sent.".into())
+            }
+        }
+    }
+
+    async fn kept(&self, name: String) -> Result<(u64, Value), String> {
+        let store = self
+            .inner
+            .store
+            .clone()
+            .ok_or("Sovra cannot remember things for screens in this session.")?;
+        tokio::task::spawn_blocking(move || store.workspace_data(&name, 1))
+            .await
+            .map_err(|_| "What this screen remembered could not be read.".to_owned())?
+            .map(|data| (data.revision, data.value))
+            .map_err(|error| error.to_string())
+    }
+
+    async fn keep(&self, name: String, value: Value) -> Result<(), String> {
+        let (revision, _) = self.kept(name.clone()).await?;
+        let store = self
+            .inner
+            .store
+            .clone()
+            .ok_or("Sovra cannot remember things for screens in this session.")?;
+        tokio::task::spawn_blocking(move || store.save_workspace_data(&name, 1, revision, value))
+            .await
+            .map_err(|_| "This could not be remembered.".to_owned())?
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
+    /// What the person allowed this screen to look at. Kept apart from what the page
+    /// can save, so a page can never allow itself anything.
+    async fn allowed(&self, id: &str) -> Vec<String> {
+        if let Some(allowed) = self.state().allowed.get(id) {
+            return allowed.clone();
+        }
+        self.kept(allowed_id(id))
+            .await
+            .ok()
+            .and_then(|(_, value)| serde_json::from_value(value.get("allowed")?.clone()).ok())
+            .unwrap_or_default()
+    }
+
+    async fn allow(&self, id: &str) -> Result<(), String> {
+        let (_, spec) = self.load(id).await?;
+        let allowed: Vec<String> = spec.sources.iter().map(ScreenSource::digest).collect();
+        if self.inner.store.is_some() {
+            self.keep(allowed_id(id), json!({ "allowed": allowed }))
+                .await?;
+        } else {
+            self.state().allowed.insert(id.to_owned(), allowed);
+        }
+        Ok(())
+    }
+
+    /// Puts a screen in front of the person and waits to hear how it ran.
+    async fn show(&self, screen: Artifact, chat: &str) -> ScreenBuilt {
+        let (tell, told) = oneshot::channel();
+        {
+            let mut state = self.state();
+            state.checks.insert(screen.id.clone(), tell);
+            state.latest.insert(chat.to_owned(), screen.id.clone());
+        }
+        self.emit(ScreenEvent::Ready {
+            id: screen.id.clone(),
+            session_id: chat.to_owned(),
+        })
+        .await;
+        let outcome = match tokio::time::timeout(CHECK_TIMEOUT, told).await {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(_)) | Err(_) => {
+                self.state().checks.remove(&screen.id);
+                ScreenCheck::NotSeen
+            }
+        };
+        ScreenBuilt {
+            id: screen.id,
+            title: screen.title,
+            outcome,
+        }
+    }
+
+    async fn find(&self, chat: &str, which: &str) -> Result<Artifact, String> {
+        let which = which.trim();
+        let wanted = if which.is_empty() {
+            self.state().latest.get(chat).cloned()
+        } else {
+            Some(which.to_owned())
+        };
+        let mut screens = self.inner.artifacts.screens().await?;
+        screens.sort_by_key(|screen| std::cmp::Reverse(screen.updated_at));
+        let found = match wanted {
+            Some(wanted) => screens
+                .iter()
+                .find(|screen| screen.id == wanted)
+                .or_else(|| {
+                    screens
+                        .iter()
+                        .find(|screen| screen.title.eq_ignore_ascii_case(&wanted))
+                }),
+            // After a restart the chat's newest screen is the one meant.
+            None => screens
+                .iter()
+                .find(|screen| screen.source.session_id == chat),
+        };
+        found.cloned().ok_or_else(|| {
+            let names: Vec<_> = screens
+                .iter()
+                .take(20)
+                .map(|screen| format!("“{}”", screen.title))
+                .collect();
+            if names.is_empty() {
+                "There are no screens yet. Make one with build_screen.".to_owned()
+            } else {
+                format!("No such screen. These exist: {}.", names.join(", "))
+            }
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl ScreenMaker for ScreenRuntime {
+    async fn build(&self, session_id: &str, draft: ScreenDraft) -> Result<ScreenBuilt, String> {
+        let sources = bind_sources(draft.data, &(self.inner.offers)(session_id))?;
+        let spec = ScreenSpec::new(
+            &draft.summary,
+            &draft.html,
+            &draft.css,
+            &draft.script,
+            sources,
+        )?;
+        let screen = self
+            .inner
+            .artifacts
+            .save(ArtifactDraft {
+                title: draft.title,
+                kind: ArtifactKind::Screen,
+                language: String::new(),
+                content: spec.to_content(),
+                source: ArtifactSource {
+                    session_id: session_id.to_owned(),
+                    message_id: UNKEPT_SCREEN_MESSAGE.into(),
+                    author: "Sovra".into(),
+                    shared_from: String::new(),
+                },
+            })
+            .await?;
+        Ok(self.show(screen, session_id).await)
+    }
+
+    async fn change(&self, session_id: &str, change: ScreenChange) -> Result<ScreenBuilt, String> {
+        let screen = self.find(session_id, &change.screen).await?;
+        let now = ScreenSpec::parse(&screen.content)?;
+        let mut next = now.edited(&change.edits)?;
+        next.html = change.html.unwrap_or(next.html);
+        next.css = change.css.unwrap_or(next.css);
+        next.script = change.script.unwrap_or(next.script);
+        if let Some(drafts) = change.data {
+            next.sources = bind_sources(drafts, &(self.inner.offers)(session_id))?;
+        }
+        let summary = change.summary.unwrap_or(next.summary);
+        let next = ScreenSpec::new(&summary, &next.html, &next.css, &next.script, next.sources)?;
+        let title = change.title.unwrap_or_else(|| screen.title.clone());
+        let content = next.to_content();
+        let was = screen.content;
+        let changed = self
+            .inner
+            .artifacts
+            .update(&screen.id, move |saved| {
+                if saved.content != was {
+                    return Err("The screen changed meanwhile. Read it again first.".into());
+                }
+                saved.edit(&title, &content, crate::now());
+                Ok(())
+            })
+            .await?;
+        Ok(self.show(changed, session_id).await)
+    }
+
+    async fn read(
+        &self,
+        session_id: &str,
+        which: &str,
+    ) -> Result<(String, String, ScreenSpec), String> {
+        let screen = self.find(session_id, which).await?;
+        let spec = ScreenSpec::parse(&screen.content)?;
+        Ok((screen.id, screen.title, spec))
+    }
+}
+
+fn allowed_id(id: &str) -> String {
+    format!("ai.sovra.screen-allowed-{id}")
+}
+
+fn offers_source(offer: &ToolOffer, source: &ScreenSource) -> bool {
+    offer.service_id == source.service_id && offer.tool.name == source.tool
+}
+
+fn access(offers: &[ToolOffer], source: &ScreenSource) -> ToolAccess {
+    offers
+        .iter()
+        .find(|offer| offers_source(offer, source))
+        .map_or(ToolAccess::Unknown, |offer| offer.tool.access)
+}
+
+fn request_number(message: &str) -> Option<u32> {
+    let message: Value = serde_json::from_str(message).ok()?;
+    u32::try_from(message.get("request_id")?.as_u64()?).ok()
+}
+
+/// Services answer in text. JSON becomes values the page can use; a failure notice
+/// becomes an error, so a screen never shows it as if it were data.
+fn answer(text: &str, service: &str) -> Result<Value, String> {
+    if text == TOOL_FAILED_TEXT {
+        return Err(format!("{service} could not do that. Try again."));
+    }
+    if text.len() > MAX_SCREEN_ANSWER_BYTES {
+        return Err(format!(
+            "{service} sent more than a screen can show. Ask for fewer at a time."
+        ));
+    }
+    Ok(serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_owned())))
+}
+
+#[cfg(test)]
+mod tests;

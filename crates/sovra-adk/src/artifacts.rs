@@ -247,10 +247,17 @@ pub(crate) fn saved_artifact_widgets(event: &adk_core::Event) -> Vec<AgUiWidget>
             else {
                 return None;
             };
+            let response = &function_response.response;
+            if function_response.name == crate::screens::BUILD {
+                return Some(AgUiWidget::ArtifactSaved {
+                    artifact_id: response.get("screen")?.as_str()?.to_owned(),
+                    title: response.get("title")?.as_str()?.to_owned(),
+                    artifact_kind: ArtifactKind::Screen,
+                });
+            }
             if function_response.name != SAVE_ARTIFACT_TOOL_NAME {
                 return None;
             }
-            let response = &function_response.response;
             if response.get("saved").and_then(Value::as_bool) != Some(true) {
                 return None;
             }

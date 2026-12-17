@@ -602,7 +602,49 @@ impl ArtifactRuntime {
         }))
     }
 
-    async fn get(&self, id: &str) -> Option<Artifact> {
+    /// Every saved screen.
+    pub(crate) async fn screens(&self) -> Result<Vec<Artifact>, String> {
+        let held = self.library().await;
+        let library = held.as_ref().ok_or(COULD_NOT_OPEN)?;
+        Ok(library
+            .values()
+            .filter(|item| item.kind == ArtifactKind::Screen)
+            .cloned()
+            .collect())
+    }
+
+    /// Changes one saved item while holding the library, so two changes never mix.
+    pub(crate) async fn update(
+        &self,
+        id: &str,
+        change: impl FnOnce(&mut Artifact) -> Result<(), String>,
+    ) -> Result<Artifact, String> {
+        let mut held = self.library().await;
+        let library = held.as_mut().ok_or(COULD_NOT_OPEN)?;
+        let mut next = library
+            .get(id)
+            .cloned()
+            .ok_or("That is no longer in your saved work.")?;
+        change(&mut next)?;
+        self.persist(&next).await?;
+        library.put(next.clone());
+        drop(held);
+        let _ = self
+            .inner
+            .events
+            .send(Event::Artifacts(ArtifactEvent::Saved(Box::new(
+                next.clone(),
+            ))))
+            .await;
+        Ok(next)
+    }
+
+    pub(crate) async fn delete(&self, id: &str) {
+        self.run(ArtifactCommand::Delete { id: id.to_owned() })
+            .await;
+    }
+
+    pub(crate) async fn get(&self, id: &str) -> Option<Artifact> {
         self.library()
             .await
             .as_ref()

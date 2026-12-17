@@ -51,6 +51,7 @@ pub use local_models::LocalModelServers;
 mod recalling;
 mod remembering;
 mod schedules;
+mod screens;
 mod secret_vault;
 pub use secret_vault::background_vault;
 mod plugins;
@@ -624,6 +625,7 @@ async fn serve(
         .as_ref()
         .map(|store| files::FileRuntime::start(store.clone(), events.clone(), &handle));
     let load_skills = skill_store.is_some() || plugin_store.is_some();
+    let screen_store = plugin_store.clone();
     let code_tools = Arc::new(plugins::code::CodeTools::default());
     let skills = skills::SkillsRuntime::start(
         skill_store,
@@ -685,6 +687,26 @@ async fn serve(
         terminal.project_access(),
     );
     artifact_library.attach_mining(Arc::clone(&code_tools));
+    let screens = screens::ScreenRuntime::new(
+        artifact_library.clone(),
+        screen_store,
+        {
+            let services = mcp.remote_tools();
+            let code_tools = Arc::clone(&code_tools);
+            Box::new(move |session: &str| {
+                let mut offers = services.offers_for(session);
+                offers.extend(code_tools.offers());
+                offers
+            })
+        },
+        Arc::new(plugins::code::ToolRouter {
+            services: mcp.caller(),
+            code: Arc::clone(&code_tools),
+            handle: handle.clone(),
+        }),
+        events.clone(),
+    );
+    screens.tidy(&handle);
     let mut code = code::CodeRuntime::start(
         code,
         code::CodeServices {
@@ -1083,6 +1105,7 @@ async fn serve(
             Command::KnowledgeMap(request) => explorer.map(&handle, request),
             Command::Explore(request) => explorer.search(&handle, request),
             Command::Artifacts(command) => artifact_library.handle(&handle, command),
+            Command::Screens(command) => screens.handle(&handle, command),
             Command::Connections(command) => {
                 // "Check links" asks every linked service, storage places included.
                 if matches!(command, sovra_core::connections::ConnectionCommand::Refresh) {
@@ -1400,12 +1423,14 @@ async fn serve(
                 // the prompt's task, once the AI is chosen.
                 let equip: Equip = if private_access {
                     let saver = artifact_library.saver();
+                    let screen_maker = screens.maker();
                     let terminal_access = terminal.access();
                     let schedule_tools = schedules.tools_for(&session_id);
                     let observer = inputs.clone();
                     let chrome_bridge = Arc::clone(&chrome_bridge);
                     Box::new(move |base: AdkHarness| {
                         let base = base.with_artifact_saver(saver).unwrap_or(base);
+                        let base = base.with_screens(&screen_maker).unwrap_or(base);
                         let base = base.with_google(google_tools.as_ref()).unwrap_or(base);
                         let base = base.with_github(github_tools.as_ref()).unwrap_or(base);
                         let base = base
@@ -1537,6 +1562,7 @@ async fn serve(
     voice.stop().await;
     code.stop().await;
     training.stop().await;
+    screens.stop();
     artifact_library.stop().await;
     memory_taps.abort_all();
     while memory_taps.join_next().await.is_some() {}
