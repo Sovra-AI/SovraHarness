@@ -13,6 +13,14 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.24.0] — 2026-12-17
+
+- **Build Sovra with one command on Mac, Windows or Linux.** Installers are not
+  published right now, so the README and [Getting started](docs/getting-started.md#build-from-source)
+  give one command per computer. It installs what is missing, downloads the
+  source, builds Sovra and says where the app is. Run it again to update. The
+  README states the version the source builds.
+
 ## [0.23.1] — 2026-12-17
 
 - **The Plugins safety note fits small windows and large text.** In a narrow
@@ -4962,7 +4970,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.23.1...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.23.1...v0.24.0
 [0.23.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.21.0...v0.22.0
