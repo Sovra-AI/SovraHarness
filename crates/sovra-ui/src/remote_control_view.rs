@@ -112,7 +112,7 @@ impl ModelsView {
                             RemoteCommand::Start
                         },
                         cx,
-                    )
+                    );
                 })),
             );
         }
