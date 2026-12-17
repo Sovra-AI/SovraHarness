@@ -27,16 +27,14 @@ pub(crate) fn check(root: &Path) -> anyhow::Result<()> {
             continue;
         }
         let tests = dir.join("tests");
-        let declared = match std::fs::read_to_string(tests.join(ROOT_FILE)) {
-            Ok(source) => declared_modules(&source),
-            Err(_) => {
-                problems.push(format!(
-                    "{}: autotests = false but tests/{ROOT_FILE} is missing",
-                    dir.display()
-                ));
-                continue;
-            }
+        let Ok(source) = std::fs::read_to_string(tests.join(ROOT_FILE)) else {
+            problems.push(format!(
+                "{}: autotests = false but tests/{ROOT_FILE} is missing",
+                dir.display()
+            ));
+            continue;
         };
+        let declared = declared_modules(&source);
         for file in test_files(&tests)? {
             if !declared.contains(&file) {
                 problems.push(format!(

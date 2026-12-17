@@ -19,8 +19,7 @@ use sovra_providers::{CompatibleProvider, CredentialStore, ModelRepository, Save
 use sovra_runtime::{Client, ModelsConfig};
 use sovra_store_surreal::{StoreConfig, SurrealStore};
 
-#[path = "../../../tests/support/model_http.rs"]
-mod http;
+use crate::http;
 use http::{Reply, Request, Server};
 
 #[cfg(all(test, debug_assertions))]

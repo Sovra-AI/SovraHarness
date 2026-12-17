@@ -1,7 +1,6 @@
 //! The Google and GitHub cards on the Connections tab, end to end through the shell with a scripted runtime.
 
-#[path = "support/nav.rs"]
-mod nav;
+use crate::nav;
 
 use std::collections::BTreeSet;
 

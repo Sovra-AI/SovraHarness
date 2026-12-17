@@ -27,8 +27,7 @@ use sovra_core::{
 use sovra_providers::{CompatibleProvider, CredentialStore, ModelRepository, SavedModels};
 use sovra_runtime::{Client, ModelsConfig, RuntimeServices};
 
-#[path = "../../../tests/support/model_http.rs"]
-mod http;
+use crate::http;
 use http::{Reply, Request, Server};
 
 const PAGE: &str = "<title>Garden club</title><style>body{color:green}</style><h1>Tuesday</h1><script>console.log('meet')</script>";

@@ -5,6 +5,13 @@
 //! apiece), which dominated local test time and disk. Add a new test file as a
 //! `mod` line here; `autotests = false` in Cargo.toml stops Cargo building it alone.
 
+// Helpers several test files share. rustc loads a file as a module only once
+// per crate, so they are declared here and imported with `use crate::<name>;`.
+#[path = "support/composer.rs"]
+mod composer_options;
+#[path = "support/nav.rs"]
+mod nav;
+
 mod connection_catalogue_ui;
 mod connections;
 mod development;

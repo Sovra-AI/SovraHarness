@@ -1,10 +1,8 @@
 //! Headless UI tests: real views in a GPUI test window, runtime replaced by loopback channels.
 
-#[path = "support/composer.rs"]
-mod composer_options;
+use crate::composer_options;
 
-#[path = "support/nav.rs"]
-mod nav;
+use crate::nav;
 
 use gpui_kit::component::Root;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};

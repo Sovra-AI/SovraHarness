@@ -1,7 +1,6 @@
 //! The Connections tab: the real shell, the real catalogue, both themes.
 
-#[path = "support/nav.rs"]
-mod nav;
+use crate::nav;
 
 use std::collections::BTreeMap;
 

@@ -1,7 +1,6 @@
 //! Check the design contract where failures affect readability or real UI behaviour.
 
-#[path = "support/nav.rs"]
-mod nav;
+use crate::nav;
 
 #[path = "styling/agent_progress.rs"]
 mod agent_progress;

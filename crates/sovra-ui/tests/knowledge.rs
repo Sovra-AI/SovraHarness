@@ -2,8 +2,7 @@
 
 #[path = "support/knowledge.rs"]
 mod knowledge_support;
-#[path = "support/nav.rs"]
-mod nav;
+use crate::nav;
 
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt as _;

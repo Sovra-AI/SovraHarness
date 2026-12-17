@@ -1,7 +1,6 @@
 //! Team and Artifacts, end to end through the shell with a scripted runtime.
 
-#[path = "support/composer.rs"]
-mod composer_options;
+use crate::composer_options;
 
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
