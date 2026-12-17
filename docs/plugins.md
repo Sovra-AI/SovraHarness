@@ -281,7 +281,7 @@ need no internet. The same plugin brings its skills too; see
 
 Its source is [`examples/code-plugin`](../examples/code-plugin), a small Rust
 crate. `cargo xtask plugin-wasm` rebuilds the root `plugin.wasm` from it, and
-`cargo xtask ci` checks that the committed file is exactly what the source builds
+`cargo xtask ci --full` (or `cargo xtask check-plugin`) checks that the committed file is exactly what the source builds
 to. The build rewrites every absolute path, so the module names no one's computer.
 It also normalizes Cargo’s host-dependent crate metadata for the WebAssembly
 compilation, using the locked dependencies and each package’s name and version,

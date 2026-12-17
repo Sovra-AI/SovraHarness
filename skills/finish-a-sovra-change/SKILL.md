@@ -8,15 +8,21 @@ metadata:
 
 # Finish a change to Sovra
 
-A change is done only when all tests run locally through the harness built-in MCP server. Launch Development mode with `cargo xtask dev`, then attach `sovra --development-mcp` as described in `docs/development-mcp.md`. GitHub is not a fallback test path. Never call it finished without running those tests,
-and if they fail, show the failure.
+A change is done only when its code checks pass and you have tested it for real in the
+build you made. All tests run locally through the harness built-in MCP server
+(`sovra --development-mcp`). GitHub is not a fallback test path. Never call it finished
+without running those tests, and if they fail, show the failure.
 
 1. **Tidy.** Run `cargo xtask fix` for formatting and clippy suggestions. Fix
    anything left by hand.
-2. **Run all tests** locally through the harness built-in MCP server. Fix the
+2. **Check the code** with `cargo xtask ci`. It is quick because it builds no binaries
+   and runs no tests. Then run the automated tests you added or changed. Fix the
    code, never the rules.
-3. Wait for real completion, not just accepted input. If that was not possible,
-   say what was not checked.
+3. **Test the build you made.** Follow "Test the build you made" in `AGENTS.md`: launch
+   this worktree's build with its own `SOVRA_DATA_DIR`, attach its own bridge, list the
+   cases and test every case with the real controls. Wait for the result, not just
+   accepted input. Fix, rebuild and repeat until each one passes. Report every case, and
+   name any you could not run. `cargo xtask ci --full` is only for a release.
 4. **Update `CHANGELOG.md`** under `## [Unreleased]`: a short bold summary and
    one or two plain sentences on what changed for the person using Sovra. Update
    `README.md` and the guide in `docs/` when a feature or workflow changes, and
@@ -33,4 +39,4 @@ and if they fail, show the failure.
    The numbers in parentheses are part of these rules. They are not step sizes,
    and they are not an instruction to set the version to 2.4.1. `cargo xtask release`
    updates the source version in `Cargo.toml`, `Cargo.lock`, `README.md` and
-   `CHANGELOG.md`. Do not leave a merge on the previous version.
+   `CHANGELOG.md`. Run `cargo xtask ci --full` before that version commit. Do not leave a merge on the previous version.

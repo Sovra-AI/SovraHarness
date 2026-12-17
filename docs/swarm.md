@@ -401,7 +401,7 @@ must be reviewed before any deployment. Revoking training input cannot guarantee
 that an already-trained model has forgotten it.
 
 Run `cargo test -p sovra-core swarm` and `cargo test -p sovra-train` for the
-relevant library tests. Full repository verification remains `cargo xtask ci`.
+relevant library tests. Full repository verification is `cargo xtask ci --full`.
 The real mesh fixtures share OS multicast discovery, so `.config/nextest.toml`
 isolates those fixtures using a [Nextest test group](https://nexte.st/docs/configuration/test-groups/).
 Each fixture still runs its peers together, and all tests and assertions run.

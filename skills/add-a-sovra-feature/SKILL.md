@@ -39,7 +39,7 @@ edit, and follow them where they say more than this skill does.
    or real boundary, and must be added to `xtask/src/deps.rs`.
 8. **Test through the boundary.** Runtime: drive `Client` and assert on `Event`s.
    UI: a headless `#[gpui_kit::test]` with `Client::loopback()`.
-9. Finish with `finish-a-sovra-change`.
+9. Finish with `finish-a-sovra-change`, which tests every case in the build you made.
 
 Rust rules that catch people out: no `unsafe`, no `unwrap()` outside tests,
 `tracing` instead of `println!`, one `thiserror` enum per library crate, and

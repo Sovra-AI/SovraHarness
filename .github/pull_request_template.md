@@ -13,6 +13,8 @@ changes, describe Development MCP verification. Mark inapplicable items N/A. -->
 
 ## Checklist
 
+- [ ] `cargo xtask ci` passes
+- [ ] Launched the build you made from this branch and tested every case in it; each case and its result is listed under Validation
 - [ ] All tests run locally through the harness built-in MCP server (Development mode, `sovra --development-mcp`). GitHub is not a fallback test path.
 - [ ] Changelog entry added as `changelog.d/<topic>.md`, or the `skip-changelog` label for a docs-only change
 - [ ] `README.md` updated if a user-visible feature, tab, or command changed

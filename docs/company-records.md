@@ -229,5 +229,5 @@ inside one transaction. Events acknowledge only committed writes.
 
 Tests cover the pure rules, real store round-trips and stale writes, the
 Client/account/disk lifecycle across a restart, and the native page at the
-minimum and wide window sizes and 200% interface size in both themes. All gates
-run through `cargo xtask ci`.
+minimum and wide window sizes and 200% interface size in both themes. They run
+in `cargo xtask ci --full`.

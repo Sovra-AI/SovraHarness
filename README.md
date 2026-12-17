@@ -214,6 +214,7 @@ cargo xtask dev
 | `just build-mac` · `just build-linux` · `just build-windows` | Build on the named operating system. Add `--debug` for a debug executable. |
 | `cargo xtask run` | Debug launch without development mode |
 | `sovra --development-mcp` | All tests run locally through the harness built-in MCP server ([guide](docs/development-mcp.md)) |
+| `cargo xtask ci` | Check the code without building binaries. Add `--full` before a release to run every automated test |
 | `cargo xtask fix` | Apply formatting and Clippy fixes |
 | `cargo xtask check-docs` | Check documentation links and required diagrams |
 | `cargo xtask dist` | Build and verify a native installer |

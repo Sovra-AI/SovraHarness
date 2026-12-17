@@ -149,7 +149,8 @@ All tests run locally through the harness built-in MCP server
 - Pure rules are tested next to core code.
 - Runtime tests drive `Client` and inspect emitted events.
 - UI tests use headless GPUI and loopback events.
-- Live native verification uses the same built-in MCP server.
+- `cargo xtask ci` checks code without building binaries; `cargo xtask ci --full` runs every automated test before a release.
+- Every change is also [tested in the build you made](../AGENTS.md#test-the-build-you-made-all-agents), through the same built-in MCP server.
 - Optional model and performance evaluations are documented separately in
   [Memory evaluation](agent-memory.md) and [Retrieval benchmarks](knowledge-benchmark.md);
   speed benchmarks, profiling and the rules that keep render paths fast are in

@@ -472,7 +472,7 @@ the desktop before removing its credential directory.
 Run the production-adapter integration test with:
 
 ```sh
-cargo nextest run -p sovra-app --test remote_control
+cargo nextest run -p sovra-app --test suite -E 'test(/^remote_control::/)'
 ```
 
 Three optional Internet tests disable all direct IP transports on the client. One checks

@@ -289,7 +289,7 @@ Automated coverage includes scope and request validation, bounded HTTP replies,
 sanitized OAuth failures, the shared loopback callback, runtime cancellation
 and persistence, per-user setup/replacement/forgetting, tools registered on
 Skills, and the guided flow with responsive native controls at
-640×420, 2560×1440 and 200% text size in both themes. Run `cargo xtask ci` and
-check the running Development-mode app after changes. Actual Microsoft sign-in,
+640×420, 2560×1440 and 200% text size in both themes. Run `cargo xtask ci`,
+then check the running Development-mode app after changes. Actual Microsoft sign-in,
 refresh rotation against Entra, service responses, and organization policy
 remain external verification steps until a real registration exists.

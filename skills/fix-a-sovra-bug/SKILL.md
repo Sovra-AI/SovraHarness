@@ -26,7 +26,8 @@ Find the cause before changing code, and prove the fix with a test.
    `xtask/src/deps.rs` to get past a failure, and never add `#[allow(..)]`
    without a `reason`.
 5. **Check you did not break neighbours.** Run the crate's tests again, then
-   follow `finish-a-sovra-change`.
+   follow `finish-a-sovra-change`: repeat the steps from step 1 in the build you
+   made and test every case around them.
 
 If two or three attempts have not found the cause, stop and list what you know,
 what you ruled out and what you would check next, instead of guessing further.

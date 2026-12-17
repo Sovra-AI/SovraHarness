@@ -36,9 +36,9 @@ build-windows *args:
 run:
     cargo xtask run
 
-# Run all CI gates: fmt, clippy, check-deps, check-styles, check-docs, deny, shear, tests
-ci:
-    cargo xtask ci
+# Code checks without building binaries; `just ci --full` adds the plugin build and every test
+ci *args:
+    cargo xtask ci {{args}}
 
 # Auto-fix fmt + clippy warnings
 fix:

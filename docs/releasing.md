@@ -2,8 +2,9 @@
 
 Sovra is distributed from source for now. Users build Sovra from this
 repository; binary installers, Velopack feeds and GitHub release publishing are
-paused. GitHub Actions is also paused. Run every check locally through
-`cargo xtask ci` and the harness built-in Development MCP server.
+paused. GitHub Actions is also paused. `cargo xtask ci` checks the code without
+building binaries or running tests. `cargo xtask ci --full` adds the plugin build and
+every automated test, and is the gate before a release.
 All tests run locally through the harness built-in MCP server in Development
 mode with `sovra --development-mcp`. GitHub is not a fallback test path.
 
@@ -37,10 +38,11 @@ the version level for the current change.
 
 1. Work in the task's linked worktree on a branch based on current `origin/main`.
 2. Finish the feature or fix and update its changelog entry and the guides a
-   user needs. For changed user-facing behavior, launch `cargo xtask dev` and
-   test the real app through `sovra --development-mcp`.
-3. Run `cargo xtask ci` locally on the exact source candidate. GitHub Actions
-   is not a test path.
+   user needs. Launch the build you made and test every case in it through
+   `sovra --development-mcp`, as described in
+   [AGENTS.md](../AGENTS.md#test-the-build-you-made-all-agents).
+3. Run `cargo xtask ci --full` locally on the exact source candidate. GitHub
+   Actions is not a test path.
 4. Commit the tested source changes with Gitmoji commit messages. Include a
    changelog entry with every functionality change.
 5. Run `cargo xtask release --dry-run` to review the proposed version, then
@@ -48,8 +50,8 @@ the version level for the current change.
    the change. This updates `Cargo.toml`, `Cargo.lock`, the README source
    version and `CHANGELOG.md` together. It also folds any `changelog.d/` entries
    into the new version section. The version change is a separate commit.
-6. Run `cargo xtask check-release`, `cargo xtask check-docs` and the full
-   `cargo xtask ci` on the exact version candidate. Commit the version files
+6. Run `cargo xtask ci` on the exact version candidate. Only version files changed
+   since the full gate, so the code checks are enough. Commit the version files
    with `🔖 release: SovraHarness X.Y.Z`.
 7. When the user asked to land the work, push the tested source and version
    commits to `main` as a fast-forward. Never force push. This push updates the
@@ -58,7 +60,7 @@ the version level for the current change.
 
 After the Development MCP checks, maintainers can use `cargo xtask ship patch`
 from a clean worktree that contains `origin/main`. Choose the version level as
-above. The command runs the local CI gate, records the source version and pushes
+above. The command runs `cargo xtask ci --full`, records the source version and pushes
 it to `main`. Add `--dry-run` to preview the bump. Then sync the source version
 on SovraSite and rebuild its localized pages.
 

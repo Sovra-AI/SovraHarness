@@ -119,7 +119,9 @@ work to make room. Do not start that cleanup during an unrelated task.
 | Manual debug launch     | `cargo xtask dev` (one-shot build + launch with `SOVRA_DEV=1`; re-run yourself to reload) |
 | One-off app launch      | `cargo xtask run` (debug build without `SOVRA_DEV`) |
 | Clear build cache       | `just clear-cache` (or `cargo xtask clean-cache reclaim`; only when no `dev` session is running; see `docs/development.md`) |
-| All tests               | The harness built-in MCP server: Development mode, `sovra --development-mcp` ([Development MCP](docs/development-mcp.md)) |
+| Code checks, every change | `cargo xtask ci` (fmt, layering, styles, docs, release files, deny, shear, clippy; builds no binaries and runs no tests) |
+| Real test, every change | Launch this worktree's build and drive it through `sovra --development-mcp` ([Test the build you made](#test-the-build-you-made-all-agents)) |
+| Full gate, before a release | `cargo xtask ci --full` (the code checks, the `plugin.wasm` rebuild and every automated test) |
 | Auto-fix fmt + clippy   | `cargo xtask fix`           |
 | Layering check only     | `cargo xtask check-deps`    |
 | Styling check only      | `cargo xtask check-styles`  |
@@ -130,16 +132,63 @@ work to make room. Do not start that cleanup during an unrelated task.
 | Release build + package | `cargo xtask dist`          |
 | Is a release due?       | `cargo xtask release-status` |
 | Prepare a source version | `cargo xtask release` (version, lockfile, README, changelog; then commit and push) |
-| Built-in search model   | `cargo xtask fetch-embedder` (pinned + SHA-256 checked; `dev`, `run`, `ci` and `dist` do it first, once per checkout) |
+| Built-in search model   | `cargo xtask fetch-embedder` (pinned + SHA-256 checked; `dev`, `run`, `ci --full` and `dist` do it first, once per checkout) |
 
-**Definition of done:** all tests run locally through the harness built-in MCP server.
-Start Development mode with `cargo xtask dev`, then attach `sovra --development-mcp` as
-described in [Development MCP](docs/development-mcp.md). GitHub is not a fallback test path.
-Never report a task complete without running those tests; if they fail, say so and show the output.
+**Definition of done**, in this order:
 
-**GitHub Actions is paused.** Run checks locally with `cargo xtask ci` and
-Development MCP. Do not start or enable GitHub Actions. Users build Sovra from
+1. `cargo xtask ci` passes. It only checks code, so it is quick and proves nothing
+   about behavior.
+2. The automated tests you added or changed pass: `cargo nextest run -p <crate> <test name>`.
+3. You launched the build you made and tested every case in it through the MCP server:
+   [Test the build you made](#test-the-build-you-made-all-agents).
+
+All tests run locally through the harness built-in MCP server; the automated tests above
+support that check and never replace it. GitHub is not a fallback test path.
+Never report a task complete without all three; if one fails, say so and show the output.
+
+**`cargo xtask ci --full` is for releases.** It builds the whole app and every test
+program, so run it once on the source you are about to release, not while working.
+`cargo xtask ship` runs it for you.
+
+**GitHub Actions is paused.** Do not start or enable it. Users build Sovra from
 source for now.
+
+## Test the build you made (all agents)
+
+Part of every task that changes what the app builds from. Do not wait to be asked, and
+do not hand the testing to the user. Only a change that cannot alter the app (docs,
+agent rules, `xtask`) may skip it, and the report must say so and why.
+
+1. **Start your own build, from your worktree, with its own data.** Other sessions have
+   Sovra open, and a bridge attaches to whichever app owns the data folder it is given.
+   The same new, empty folder for the app and the bridge is what ties them together:
+
+   ```sh
+   SOVRA_DATA_DIR=/absolute/scratch/folder cargo xtask dev
+   SOVRA_DEV=1 SOVRA_DATA_DIR=/absolute/scratch/folder target/dev/sovra --development-mcp
+   ```
+
+   The first command stays running, so start it in the background. The second is the
+   stdio MCP server (on macOS, use the executable shown in **Settings → Development
+   mode**). Never test through an MCP connection that was already
+   configured: it points at another checkout's build. Do not use `--second` with
+   `SOVRA_DATA_DIR`; that slot ignores it.
+2. **Confirm it is yours.** The log line `Launching Sovra Development from …` names
+   this worktree. Rebuild after your last source edit; an older window proves nothing.
+3. **List the cases before testing.** Cover each one that applies: the normal path;
+   first use and empty; missing or wrong input; failure and retry; cancel; disabled or
+   not set up; saved work still there after a restart; the Skills card and `/<skill>`;
+   the minimum window, 200% text size and both themes; and the neighbouring features
+   your change could break. A bug fix includes the original steps to reproduce.
+4. **Do every case for real.** Inspect, use the real control, then inspect again until
+   the result shows. Follow the [safety rules](#development-mcp-verification-all-agents).
+5. **Fix and repeat.** When a case fails, fix the code, rebuild, and rerun that case and
+   the ones near it.
+6. **Report every case:** what you did, what the window showed, pass or fail. List a
+   case you could not run (a paid account, another operating system) as not tested, with
+   the reason. Automated tests and a green `cargo xtask ci` never stand in for a case.
+7. **Clean up.** Close the app you started and delete its scratch folder. Leave other
+   sessions' apps alone.
 
 ## Commits, Gitmoji & Changelog rule (mandatory for all agents & contributors)
 
@@ -208,12 +257,13 @@ are the source users build. Every agent owns keeping the source version and chan
   `cargo xtask release` in its own commit and push it to `main`. Say which version,
   or why you could not.
 - **One command, its own commit.** In the task worktree, first commit feature changes and
-  their changelog notes, then complete local tests through the harness built-in MCP server.
+  their changelog notes, then finish [testing the build you made](#test-the-build-you-made-all-agents)
+  and run `cargo xtask ci --full` on that source.
   Prepare the version and recheck the exact version candidate before pushing:
   1. `cargo xtask release` (`--dry-run` to look first). Choose the level from the rules
      above: patch, minor, or major. It updates the README source version too.
-  2. `cargo xtask check-release`, `cargo xtask check-docs`, and `cargo xtask ci` on
-     this exact candidate.
+  2. `cargo xtask ci` on this exact candidate. It includes `check-release` and
+     `check-docs`.
   3. `git add Cargo.toml Cargo.lock README.md CHANGELOG.md changelog.d`
   4. `git commit -m "🔖 release: SovraHarness X.Y.Z"`
   5. `git push origin HEAD:main` (a fast-forward; never force). This pushes source only;
@@ -230,8 +280,8 @@ are the source users build. Every agent owns keeping the source version and chan
 
 - **No hot reload / file watcher.** `cargo xtask dev` is a **one-shot** debug
   build + launch with `SOVRA_DEV=1`. Saving source does **not** rebuild or
-  relaunch the app. The human (or an agent when asked) reloads by running
-  `cargo xtask dev` again. See `docs/development.md`.
+  relaunch the app. Reload by running `cargo xtask dev` again; agents do this themselves
+  to [test the build they made](#test-the-build-you-made-all-agents). See `docs/development.md`.
 - Do **not** start Watchexec, `cargo watch`, or any auto-rebuild loop for this
   app. Do not invent a competing live-reload workflow.
 - Prefer `cargo xtask dev` over launching `target/.../sovra` directly when you
@@ -244,16 +294,16 @@ are the source users build. Every agent owns keeping the source version and chan
 
 ## Development MCP verification (all agents)
 
-- For new or changed user-facing behavior, test the running native app through
-  **Development mode** after a manual `cargo xtask dev` launch. Setup and tool
-  contract: [`docs/development-mcp.md`](docs/development-mcp.md).
+- When and what to test: [Test the build you made](#test-the-build-you-made-all-agents).
+  This section is how to do it safely. Setup and tool contract:
+  [`docs/development-mcp.md`](docs/development-mcp.md).
 - User-approved startup policy: **`cargo xtask dev` starts Development mode on**
   only in debug builds with `SOVRA_DEV=1`. Ordinary binaries and every release/
   packaged build **start it off**, even if a previous development run saved it on.
   Never ship automatic development access. Settings can revoke it during a run;
   the next `cargo xtask dev` starts it on again. The explicit top-bar indicator
   must remain visible while enabled. Attach the copied command as a stdio MCP
-  server to Codex, Claude Code, or another MCP client. Attach to the intended slot using its copied command. The MCP bridge must not enable its own access.
+  server to Codex, Claude Code, or another MCP client. The MCP bridge must not enable its own access.
 - Inspect before acting, use current observed target IDs and real controls,
   then inspect/capture the result. Wait for actual completion with a bounded
   deadline; an accepted input is not proof a feature works. After a timeout or
@@ -370,6 +420,8 @@ architecture. Changing it requires a stated reason in the same change.
 - Runtime: drive it through `Client` and assert on `Event`s.
 - UI: headless GPUI tests with `#[gpui_kit::test]` and `Client::loopback()` to script events
   (see `crates/sovra-ui/tests/shell.rs`).
+- Desktop app: a new integration test file is a module of `crates/sovra-app/tests/suite/`.
+  A file directly under `tests/` links the whole app again.
 - Bug fix ⇒ regression test first.
 
 ## Never

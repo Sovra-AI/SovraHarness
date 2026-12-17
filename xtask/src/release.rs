@@ -1576,6 +1576,38 @@ Intro text.
             }
         }
 
+        // Every entry point sends agents to the same two gates: quick code checks, then
+        // a real test of their own build. The full gate stays reserved for releases.
+        let rules = read(&root, "AGENTS.md").unwrap();
+        for needle in [
+            "## Test the build you made (all agents)",
+            "SOVRA_DATA_DIR=/absolute/scratch/folder cargo xtask dev",
+            "SOVRA_DEV=1 SOVRA_DATA_DIR=/absolute/scratch/folder target/dev/sovra --development-mcp",
+            "**`cargo xtask ci --full` is for releases.**",
+        ] {
+            assert!(rules.contains(needle), "AGENTS.md must keep `{needle}`");
+        }
+        for relative in [
+            "AGENTS.md",
+            "CLAUDE.md",
+            "CONTRIBUTING.md",
+            "docs/releasing.md",
+            "docs/development.md",
+            ".github/pull_request_template.md",
+            ".agents/skills/sovra-release/SKILL.md",
+            "skills/finish-a-sovra-change/SKILL.md",
+            "xtask/src/pr.rs",
+        ] {
+            let lower = read(&root, relative).unwrap().to_ascii_lowercase();
+            let flat = lower.split_whitespace().collect::<Vec<_>>().join(" ");
+            for phrase in ["cargo xtask ci", "the build you made", "every case"] {
+                assert!(
+                    flat.contains(phrase),
+                    "{relative} must tell agents `{phrase}`"
+                );
+            }
+        }
+
         let levels = [
             "MAJOR (2): Incompatible or breaking changes.",
             "MINOR (4): New, backward-compatible features.",

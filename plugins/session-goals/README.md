@@ -74,7 +74,7 @@ claude plugin validate plugins/session-goals
 grok plugin validate plugins/session-goals
 ```
 
-The repository's normal `cargo xtask ci` gate still applies to changes landed here.
+The repository's normal `cargo xtask ci` checks still apply to changes landed here.
 Manifest validation checks loading, not the accuracy of a model-generated report.
 
 ## Compatibility sources

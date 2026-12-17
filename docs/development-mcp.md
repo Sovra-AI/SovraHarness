@@ -35,6 +35,29 @@ With two development windows open, copy the connection command from the window y
 want to control. The second window uses `--development-mcp --second` and maintains
 its own authenticated endpoint.
 
+## Test the build you made
+
+A bridge attaches to whichever app owns its data folder, not to the checkout it was
+started from. Saved client configurations usually name one checkout's executable and the
+shared data folder, so with several worktrees open they can reach the wrong app. To test
+the build in your worktree, give the app and its bridge the same new folder:
+
+```sh
+SOVRA_DATA_DIR=/absolute/scratch/folder cargo xtask dev
+SOVRA_DEV=1 SOVRA_DATA_DIR=/absolute/scratch/folder target/dev/sovra --development-mcp
+```
+
+Both variables matter for the bridge: without `SOVRA_DEV=1` it ignores the folder. On
+macOS, use the executable shown in Settings. The launcher prints
+`Launching Sovra Development from …`; check that it names your worktree. The app starts
+as a new user, so sign-up is the first screen; continue as guest for most tests. The cases
+to cover are in [AGENTS.md](../AGENTS.md#test-the-build-you-made-all-agents).
+
+On Linux, a hidden display keeps test windows off the person's desktop. Start
+`Xvfb :123 -screen 0 1600x1000x24` with an unused number and launch with `DISPLAY=:123`.
+Where `sovra_screenshot` reports that capture is unavailable, take the picture with
+`DISPLAY=:123 import -window root shot.png` (ImageMagick).
+
 ## Connect a coding assistant
 
 Replace `/absolute/path/to/sovra` with the executable shown in Settings. Use an
@@ -103,11 +126,12 @@ expanded popup. Scroll its own pane if a control is clipped.
 1. Inspect and capture a screenshot to establish the starting screen.
 2. Choose the full `target` returned by inspection. Scroll the relevant container
    if a control is clipped. Never invent target IDs or reuse them across reloads.
-3. Exercise the new feature through real controls, using fixture/test data.
+3. Exercise every case of the change through real controls, using fixture/test data.
 4. Inspect again and capture the resulting screen. Asynchronous work needs bounded
    polling until the expected state appears; `input_delivered` is not completion.
-5. Preserve native confirmation flows. Check failure, disabled, and empty states,
-   and verify the minimum window and enlarged-text layouts with headless tests.
+5. Preserve native confirmation flows. Check failure, disabled, and empty states.
+   Check the minimum window and enlarged text in the window where you can resize it, and
+   keep the headless layout tests for them.
 6. Restore temporary settings/test data. All tests run locally through the harness built-in MCP server (`sovra --development-mcp`). GitHub is not a fallback test path.
 
 Example instruction to a coding assistant:

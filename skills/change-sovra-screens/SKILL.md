@@ -37,6 +37,6 @@ of `AGENTS.md` before changing appearance.
 7. **Prove it.** Add or update a headless test in `crates/sovra-ui/tests/` at the
    minimum window (640×420), a wide window (at least 2560px) and 200% text size.
    `cargo xtask check-styles` must pass.
-8. **Look at it.** Launch once with `cargo xtask dev` (there is no hot reload) and
-   check the screen through Development mode as described in
-   `docs/development-mcp.md`. Then follow `finish-a-sovra-change`.
+8. **Use it.** Launch the build you made with `cargo xtask dev` (there is no hot reload)
+   and test every case on the screen, as described under "Test the build you made" in
+   `AGENTS.md`. Then follow `finish-a-sovra-change`.

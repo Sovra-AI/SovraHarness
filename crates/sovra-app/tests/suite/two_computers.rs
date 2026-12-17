@@ -467,7 +467,7 @@ async fn two_computers_in_the_same_room_join_by_code_and_matching_pictures() {
 /// Two computers that can never connect directly, as in two homes whose routers
 /// block everything else: the invite, the join and every share cross n0's relays
 /// on the real internet. Needs the internet, so it runs only when asked:
-/// `cargo test -p sovra-app --test two_computers far_apart -- --ignored`.
+/// `cargo test -p sovra-app --test suite far_apart -- --ignored`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs the internet: talks through n0's public relays"]
 async fn two_computers_far_apart_form_a_group_and_share_through_a_relay() {
@@ -570,9 +570,9 @@ async fn two_computers_far_apart_form_a_group_and_share_through_a_relay() {
 // behind its own router). They meet through the files in `SOVRA_FAR_DIR`, as
 // people do through an email: the inviter leaves the link there.
 //
-//   SOVRA_FAR_DIR=/shared/dir cargo test -p sovra-app --test two_computers \
+//   SOVRA_FAR_DIR=/shared/dir cargo test -p sovra-app --test suite \
 //       far_network_inviter -- --ignored --exact
-//   SOVRA_FAR_DIR=/shared/dir cargo test -p sovra-app --test two_computers \
+//   SOVRA_FAR_DIR=/shared/dir cargo test -p sovra-app --test suite \
 //       far_network_joiner -- --ignored --exact
 
 fn far_dir() -> std::path::PathBuf {

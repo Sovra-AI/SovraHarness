@@ -76,8 +76,8 @@ automatically carry uncommitted work. Do not copy secrets, local MCP descriptors
 or credential stores. Fetch the built-in search model through xtask as usual.
 
 Worktrees share Git refs and may share build caches, ports and application data.
-They do not allow a second native dev session or cache cleanup while another
-session is running. Follow [Launch and rebuild](#launch-and-rebuild) and
+Each worktree has its own build folder and dev slots, but two apps must not share a data
+folder: give a test launch its own `SOVRA_DATA_DIR`. Follow [Launch and rebuild](#launch-and-rebuild) and
 [Development data and credentials](#development-data-and-credentials).
 
 ### How coding environments load the shared rules
@@ -136,7 +136,7 @@ cargo xtask setup
 cargo xtask dev
 ```
 
-The first `cargo xtask build`, `dev`, `run` or `ci` in a checkout downloads the small model
+The first `cargo xtask build`, `dev`, `run` or `ci --full` in a checkout downloads the small model
 behind the built-in search helper (129 MB, pinned and SHA-256 checked, kept as a
 32 MB file under `crates/sovra-embed/assets/model/`, never committed). With no
 network the build goes on without it and says so; run
@@ -215,7 +215,7 @@ SOVRA_DATA_DIR=/absolute/path/to/sovra-test-data cargo xtask dev
 ```
 
 The override is honored only in debug builds with `SOVRA_DEV=1`; the dev launcher
-sets that flag. Keep test data and credentials outside the checkout. See
+sets that flag. The `--second` slot ignores it. Keep test data and credentials outside the checkout. See
 [Configuration](configuration.md) for storage paths and backup limitations.
 
 ## Shared development Mac
@@ -242,23 +242,31 @@ harness built-in MCP server. GitHub is not a fallback test path.
 All tests run locally through the harness built-in MCP server. Launch with
 `cargo xtask dev` so Development mode is on, then connect
 `sovra --development-mcp` as described in [Development MCP](development-mcp.md).
-GitHub is not a fallback test path.
+GitHub is not a fallback test path. Test every case of a change in the
+build you made: [Test the build you made](../AGENTS.md#test-the-build-you-made-all-agents).
 
 | Command | Purpose |
 | --- | --- |
-| `sovra --development-mcp` | Run all tests locally through the harness built-in MCP server |
+| `cargo xtask ci` | Code checks for every change: formatting, layering, styles, docs, release files, dependencies and Clippy. Builds no app, plugin or test executable, runs no tests, and prints how long each step took |
+| `sovra --development-mcp` | Test the running build through the harness built-in MCP server |
+| `cargo xtask ci --full` | The code checks, then the `plugin.wasm` rebuild and every automated test. Run it before a release |
 | `cargo xtask check-docs` | Documentation link and diagram checks |
 | `cargo xtask check-deps` | Allowed crate dependencies and ownership |
 | `cargo xtask check-styles` | Native styling boundaries |
 | `cargo xtask fix` | Apply formatting and Clippy fixes; review the diff afterward |
 | `cargo xtask fetch-embedder` | Download and verify the built-in search helper's model; needed for `sovra-embed`'s reference tests |
-| `cargo nextest run -p <crate>` | Test one crate |
+| `cargo nextest run -p <crate> <test name>` | Run the automated tests you changed; leave out the name for the whole crate |
 | `cargo bench -p sovra-core --bench search` | Time the search hot paths; see [Performance](performance.md) |
 
 For behavior changes, inspect and exercise the native app using the harness
 built-in MCP server, as required by [AGENTS.md](../AGENTS.md). GitHub is not a
 fallback test path. Installing a package on macOS, Windows, or Linux is a
 separate check from those tests.
+
+The desktop app's integration tests are modules of one executable,
+`crates/sovra-app/tests/suite/`. Add a new file there as a module in `main.rs`: a file
+directly under `tests/` links the whole app again. Run one module with
+`cargo nextest run -p sovra-app -E 'test(/^two_computers::/)'`.
 
 ## Monitoring the build cache
 

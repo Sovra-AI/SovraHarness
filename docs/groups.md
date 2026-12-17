@@ -509,7 +509,7 @@ the removal, their own group file is cleared.
 | Spaces, lane keys, shared artifacts, templates, federated recall, work jobs | `crates/sovra-core/src/group/{space,lane_keys,shared_artifact,template,federated,work}.rs` |
 | Sealing, nearby (mDNS) discovery | `crates/sovra-mesh/src/cipher.rs`, `crates/sovra-mesh/src/lib.rs` |
 | Handing a turn to the group, answering without tools | `crates/sovra-adk/src/group_work.rs` |
-| Two real runtimes over iroh (pairing by link and code, sharing, asking) | `crates/sovra-app/tests/two_computers.rs` |
+| Two real runtimes over iroh (pairing by link and code, sharing, asking) | `crates/sovra-app/tests/suite/two_computers.rs` |
 | The same over n0's relays with no direct path | `two_computers_far_apart…` in that file, `#[ignore]`: needs the internet |
 | One run split across two programs, for two machines or two networks | `far_network_inviter` and `far_network_joiner` in that file, `#[ignore]`: they meet through `SOVRA_FAR_DIR` |
 | Helper instructions when group evidence is attached | `crates/sovra-adk/src/recall.rs` |

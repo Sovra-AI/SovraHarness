@@ -42,8 +42,9 @@ cargo xtask <command>
   run          Run the desktop app (debug build, without SOVRA_DEV)
   clean-cache  Report / reclaim Cargo target (and optional ~/.cargo) disk use when idle
                Prefer `just clear-cache` to reclaim reclaimable build artefacts
-  ci           Every gate CI runs: fmt, clippy, check-deps, check-styles, check-docs, check-plugin,
-               check-release, deny, shear, tests; then says whether a release is due
+  ci [--full]  Code checks only, no binaries: fmt, check-deps, check-styles, check-docs,
+               check-release, deny, shear, clippy; then says whether a release is due.
+               --full also rebuilds plugin.wasm and builds and runs every test (before a release)
   fix          Auto-fix: cargo fmt + clippy --fix
   check-deps   Enforce the crate layering rules (see xtask/src/deps.rs)
   check-styles Enforce the UI colour boundary and single SVG brand asset
@@ -51,7 +52,7 @@ cargo xtask <command>
   hook         Agent post-edit hook: reads hook JSON on stdin, checks the edited file
   dist         Build and verify a single native installer (requires pinned Velopack)
   fetch-embedder  Download and verify the pinned search-helper model compiled into the app
-               (build, dev, run, ci and dist do this first; a checkout downloads it once)
+               (build, dev, run, ci --full and dist do this first; a checkout downloads it once)
   plugin-wasm  Rebuild plugin.wasm (this repository's code plugin) from examples/code-plugin
   check-plugin Check that the committed plugin.wasm is what examples/code-plugin builds to
   release-status  Show waiting changelog entries and the next source version
@@ -59,7 +60,7 @@ cargo xtask <command>
   release      Prepare the source version commit: bump Cargo.toml, Cargo.lock and README.md and
                move Unreleased and changelog.d/ under it in CHANGELOG.md
                ([patch|minor|major] [--dry-run])
-  ship         Run local gates, record a source version and push to main.
+  ship         Run ci --full, record a source version and push to main.
                ([patch|minor|major] [--dry-run])
   check-release   Check that Cargo.toml, Cargo.lock, README.md and CHANGELOG.md name the same version,
                and that every changelog.d/ entry file is well formed
@@ -107,7 +108,7 @@ fn dispatch(args: &[String]) -> anyhow::Result<ExitCode> {
             cargo(&["run", "--package", "sovra-app"])?;
         }
         Some("clean-cache") => clean_cache::run(&root()?, &args[1..])?,
-        Some("ci") => ci()?,
+        Some("ci") => ci(Gate::parse(&args[1..])?)?,
         Some("fix") => fix()?,
         Some("check-deps") => deps::check(&root()?)?,
         Some("check-styles") => styles::check(&root()?)?,
@@ -149,15 +150,40 @@ fn ship(args: &[String]) -> anyhow::Result<()> {
     if dry_run {
         return release::prepare(&root, args);
     }
-    ci()?;
+    ci(Gate::Full)?;
     release::prepare(&root, args)?;
     release::push_release_commit(&root)
 }
 
-fn ci() -> anyhow::Result<()> {
-    // With the model present the tests that compare it with its reference run too.
-    embedder::fetch_or_warn(&root()?);
+/// How much `cargo xtask ci` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gate {
+    /// Reads and type-checks the code. Builds no app, plugin or test executable.
+    Checks,
+    /// The code checks, then everything that has to build and run something.
+    Full,
+}
+
+impl Gate {
+    fn parse(args: &[String]) -> anyhow::Result<Self> {
+        match args {
+            [] => Ok(Self::Checks),
+            [flag] if flag == "--full" => Ok(Self::Full),
+            _ => bail!("usage: cargo xtask ci [--full]"),
+        }
+    }
+}
+
+fn ci(gate: Gate) -> anyhow::Result<()> {
+    // Quickest first, so a slip is reported before the long type-check.
     step("fmt", || cargo(&["fmt", "--all", "--check"]))?;
+    step("check-deps", || deps::check(&root()?))?;
+    step("check-styles", || styles::check(&root()?))?;
+    step("check-docs", || docs::check(&root()?))?;
+    step("check-release", || release::check(&root()?))?;
+    step("shear", || cargo(&["shear"]))?;
+    step("deny", || cargo(&["deny", "--all-features", "check"]))?;
+    // `--all-targets` type-checks the tests and benchmarks too, without linking them.
     step("clippy", || {
         cargo(&[
             "clippy",
@@ -168,21 +194,26 @@ fn ci() -> anyhow::Result<()> {
             "warnings",
         ])
     })?;
-    step("check-deps", || deps::check(&root()?))?;
-    step("check-styles", || styles::check(&root()?))?;
-    step("check-docs", || docs::check(&root()?))?;
-    step("check-plugin", || plugin::check(&root()?))?;
-    step("check-release", || release::check(&root()?))?;
-    step("deny", || cargo(&["deny", "--all-features", "check"]))?;
-    step("shear", || cargo(&["shear"]))?;
-    step("test", || {
-        if has_cargo_subcommand("nextest") {
-            cargo(&["nextest", "run", "--workspace", "--no-tests", "pass"])
-        } else {
-            cargo(&["test", "--workspace"])
+    match gate {
+        Gate::Checks => println!(
+            "\nxtask ci: all code checks passed. No test was run. Next: start this build with \
+             `cargo xtask dev` and test every case through `sovra --development-mcp` \
+             (AGENTS.md, \"Test the build you made\")."
+        ),
+        Gate::Full => {
+            // With the model present the tests that compare it with its reference run too.
+            embedder::fetch_or_warn(&root()?);
+            step("check-plugin", || plugin::check(&root()?))?;
+            step("test", || {
+                if has_cargo_subcommand("nextest") {
+                    cargo(&["nextest", "run", "--workspace", "--no-tests", "pass"])
+                } else {
+                    cargo(&["test", "--workspace"])
+                }
+            })?;
+            println!("\nxtask ci --full: all gates passed");
         }
-    })?;
-    println!("\nxtask ci: all gates passed");
+    }
     release::remind(&root()?);
     Ok(())
 }
@@ -201,7 +232,10 @@ fn fix() -> anyhow::Result<()> {
 
 fn step(name: &str, f: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
     println!("\n==> {name}");
-    f().with_context(|| format!("`{name}` failed"))
+    let started = std::time::Instant::now();
+    f().with_context(|| format!("`{name}` failed"))?;
+    println!("    {name}: {:.1}s", started.elapsed().as_secs_f32());
+    Ok(())
 }
 
 /// Shared target directories can supply a binary compiled in another checkout.
@@ -278,6 +312,15 @@ fn has_cargo_subcommand(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ci_only_builds_and_tests_when_asked_for_the_full_gate() {
+        let args = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(Gate::parse(&[]).unwrap(), Gate::Checks);
+        assert_eq!(Gate::parse(&args(&["--full"])).unwrap(), Gate::Full);
+        assert!(Gate::parse(&args(&["--ful"])).is_err());
+        assert!(Gate::parse(&args(&["--full", "extra"])).is_err());
+    }
 
     #[test]
     fn shared_xtask_binary_uses_the_invocation_workspace() {

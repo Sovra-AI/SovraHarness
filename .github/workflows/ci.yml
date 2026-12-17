@@ -1,14 +1,14 @@
-# GitHub CI is paused while source changes are tested locally with `cargo xtask ci`.
+# GitHub CI is paused. Source changes are checked locally with `cargo xtask ci`.
 # The manual entry point remains for an explicitly requested diagnostic run.
 # Nothing starts on pushes, pull requests, tags or the merge queue.
 name: CI
 
 on:
-  # GitHub CI is paused. Run `cargo xtask ci` locally through Development MCP.
+  # GitHub CI is paused. Run `cargo xtask ci` locally and test through Development MCP.
   workflow_dispatch:
     inputs:
       full_gate:
-        description: Run the full cargo xtask ci gate on the Linux runner
+        description: Run cargo xtask ci --full on the Linux runner
         type: boolean
         default: false
       revision:
@@ -245,7 +245,7 @@ jobs:
         if: inputs.full_gate == true
         env:
           NEXTEST_PROFILE: ci
-        run: cargo xtask ci
+        run: cargo xtask ci --full
 
   nearby:
     name: Nearby (Linux)
@@ -271,9 +271,8 @@ jobs:
         with:
           tool: cargo-nextest@0.9.149
       # The profile runs two tests: one in sovra-mesh's unit tests (`--lib`) and one
-      # in sovra-app's two_computers. Naming those targets keeps cargo from linking
-      # the eight other whole-application test executables only to run nothing in them.
-      - run: cargo nextest run --locked --package sovra-app --package sovra-mesh --lib --test two_computers --profile nearby
+      # in sovra-app's two_computers, a module of its one integration suite.
+      - run: cargo nextest run --locked --package sovra-app --package sovra-mesh --lib --test suite --profile nearby
 
   compile:
     name: Compile (${{ matrix.os }})

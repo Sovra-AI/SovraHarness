@@ -16,8 +16,7 @@ use sovra_core::{AgentConfig, Command, Event, code::*, models::*};
 use sovra_providers::{CompatibleProvider, CredentialStore, ModelRepository, SavedModels};
 use sovra_runtime::{Client, CodeConfig, ModelsConfig, RuntimeServices};
 
-#[path = "../../../tests/support/model_http.rs"]
-mod http;
+use super::model_http as http;
 use http::{Reply, Server};
 
 struct NoCredentials;

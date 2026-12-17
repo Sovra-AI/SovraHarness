@@ -50,9 +50,9 @@ Read before writing code:
 
 ## Best practices
 
-- **Definition of done:** all tests run locally through the harness built-in MCP
-  server (Development mode, `sovra --development-mcp`,
-  [Development MCP](docs/development-mcp.md)). GitHub is not a fallback test path.
+- **Definition of done:** `cargo xtask ci` passes (code checks only, no binaries), the
+  automated tests you changed pass, and you launched the build you made and tested every
+  case in it. See [Test the build you made](AGENTS.md#test-the-build-you-made-all-agents).
 - **Decide in core, IO in adapters, render in UI.** New capabilities flow
   end-to-end: `Command`/`Event` variants in `sovra-core`, handling in
   `sovra-runtime`, a pure reducer in `sovra-core`, rendering in `sovra-ui`.
@@ -113,7 +113,13 @@ All tests run locally through the harness built-in MCP server. Launch the app
 with `cargo xtask dev` so Development mode is on, then connect
 `sovra --development-mcp` as described in
 [Development MCP](docs/development-mcp.md). GitHub is not a fallback test path.
-A change is not done until those local tests have run.
+A change is not done until you have launched the build you made and tested every
+case: the steps and the list of cases are in
+[AGENTS.md](AGENTS.md#test-the-build-you-made-all-agents).
+
+`cargo xtask ci` checks the code without building binaries or running tests; run it
+on every change. `cargo xtask ci --full` adds the plugin build and every automated
+test; run it once before a release.
 
 Dependabot opens weekly grouped pull requests for dependency patches, for
 versions at least a week old. `gpui-kit` is ignored; bump it in a dedicated pull
@@ -122,8 +128,8 @@ ignored too: the move to 4.x is a migration with its own licence review.
 
 ## Merging
 
-- Run all tests locally through the harness built-in MCP server before landing
-  changes. GitHub Actions is paused and is not a test path.
+- Before landing changes, run `cargo xtask ci`, test every case in the build you made
+  through the harness built-in MCP server, and run `cargo xtask ci --full`. GitHub Actions is paused and is not a test path.
 - When the user asks for a direct landing, push the tested source to `main` as a
   fast-forward. Never force push or delete `main`.
 - Include the matching version commit in the same push. See
@@ -132,7 +138,7 @@ ignored too: the move to 4.x is a migration with its own licence review.
 ## Source versions
 
 Sovra is currently distributed from source; binary installers and GitHub
-Actions are paused. Run all checks locally through Development MCP. When asked
+Actions are paused, so every check runs locally. When asked
 to land work on `main`, use `cargo xtask release` to bump the correct semantic
 version in `Cargo.toml`, `Cargo.lock`, the README and changelog in a separate
 commit, then push the tested source and version commits as a fast-forward.

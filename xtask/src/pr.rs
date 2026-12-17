@@ -57,7 +57,8 @@ fn body(subjects: &str) -> String {
         .map(|line| format!("- {line}"))
         .collect();
     format!(
-        "## What\n\n{}\n\n## Validation\n\nAll tests run locally through the harness built-in \
+        "## What\n\n{}\n\n## Validation\n\nBefore merging: `cargo xtask ci` passes, and \
+         every case was tested in the build you made. List each case and its result here.\n\nAll tests run locally through the harness built-in \
          MCP server (Development mode, `sovra --development-mcp`). GitHub is not a fallback \
          test path. Opened with `cargo xtask pr` and left open.\n\n## Version\n\n\
          - MAJOR (2): Incompatible or breaking changes.\n\

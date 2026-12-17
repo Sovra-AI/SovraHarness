@@ -667,7 +667,7 @@ The inventory below identifies the port’s Rust source/test surface for follow-
 | [crates/sovra-adk/src/code_session.rs](../crates/sovra-adk/src/code_session.rs) | 1071 | Implementation (may include inline tests) |
 | [crates/sovra-adk/src/code_session_tests.rs](../crates/sovra-adk/src/code_session_tests.rs) | 539 | Tests |
 | [crates/sovra-adk/src/opencode.rs](../crates/sovra-adk/src/opencode.rs) | 767 | Implementation (may include inline tests) |
-| [crates/sovra-app/tests/code_workspace.rs](../crates/sovra-app/tests/code_workspace.rs) | 263 | Tests |
+| [crates/sovra-app/tests/suite/code_workspace.rs](../crates/sovra-app/tests/suite/code_workspace.rs) | 263 | Tests |
 | [crates/sovra-core/src/code/agent_files.rs](../crates/sovra-core/src/code/agent_files.rs) | 545 | Implementation (may include inline tests) |
 | [crates/sovra-core/src/code/agent_files_tests.rs](../crates/sovra-core/src/code/agent_files_tests.rs) | 317 | Tests |
 | [crates/sovra-core/src/code/agents.rs](../crates/sovra-core/src/code/agents.rs) | 435 | Implementation (may include inline tests) |

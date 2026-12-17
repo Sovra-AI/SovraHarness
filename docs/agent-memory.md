@@ -6,7 +6,7 @@ For file and source-retrieval diagnostics, see [Retrieval benchmarks](knowledge-
 
 ## Synthetic runtime benchmark
 
-[The runtime fixture](../crates/sovra-app/tests/memory_lifecycle/performance.rs)
+[The runtime fixture](../crates/sovra-app/tests/suite/memory_lifecycle/performance.rs)
 uses synthetic source text, a deterministic loopback HTTP provider, and an
 on-disk Surreal store. It measures retrieval through `Client` at 1,000, 10,000,
 and 100,000 seeded sources, each at concurrency 1, 4, and 16 (64 requests per
@@ -18,7 +18,7 @@ natural-language recall, the search helper, or answer accuracy.
 
 ```sh
 SOVRA_RUNTIME_BENCH_OUTPUT=/tmp/sovra-runtime-benchmark \
-cargo nextest run -p sovra-app --test memory_lifecycle --run-ignored only \
+cargo nextest run -p sovra-app --test suite --run-ignored only \
   -E 'test(synthetic_runtime_retrieval_measurements)'
 ```
 
@@ -32,7 +32,7 @@ report when comparing runs.
 
 ## Live selected-model evaluation
 
-[The live fixture](../crates/sovra-app/tests/memory_lifecycle/live.rs) is compiled
+[The live fixture](../crates/sovra-app/tests/suite/memory_lifecycle/live.rs) is compiled
 only into debug test builds. It uses the selected development connection and
 the plaintext keys in that data directory's `dev-credentials` folder, with
 synthetic data in a new directory. It does not open the existing chat or memory
@@ -48,7 +48,7 @@ First configure and select a model through a debug development launch
 SOVRA_MEMORY_EVAL_DEV_DATA=/path/to/development/app-data \
 SOVRA_MEMORY_EVAL_OUTPUT=/tmp/sovra-memory-evaluation \
 SOVRA_MEMORY_EVAL_SUITE=general \
-cargo nextest run -p sovra-app --test memory_lifecycle --run-ignored only \
+cargo nextest run -p sovra-app --test suite --run-ignored only \
   -E 'test(synthetic_selected_model_evaluation)'
 ```
 
@@ -70,6 +70,6 @@ details against the synthetic expectations. On the general suite, when a jasmine
 memory**, which the old-recall suite uses instead. Do not publish credentials, personal connection metadata, or
 unreviewed reports.
 
-These ignored tests are not run by `cargo xtask ci`. This documentation does not
+These ignored tests are not run by `cargo xtask ci --full`. This documentation does not
 claim current benchmark scores; regenerate results for the revision being
 assessed.

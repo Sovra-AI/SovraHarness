@@ -116,5 +116,5 @@ Schema version 13 adds the decision table without changing existing saved work.
 Tests cover pure acceptance and review rules, real store round-trips and stale
 writes, the Client/account/disk lifecycle, and native forms at the minimum and
 wide window sizes and 200% interface size in both themes. Follow
-[Development MCP](development-mcp.md) for live verification; all normal gates
-still run through `cargo xtask ci`.
+[Development MCP](development-mcp.md) for live verification; the automated
+tests run in `cargo xtask ci --full`.
