@@ -171,7 +171,7 @@ impl Shell {
                 self.refresh(cx);
                 return;
             }
-            self.read_aloud(SAY_PLAYBACK_ID.into(), text.to_owned(), cx);
+            self.read_aloud(SAY_PLAYBACK_ID.into(), text.to_owned(), true, cx);
             let voice = &self.voice.state;
             if voice.supported && voice.enabled && !voice.installed {
                 self.voice.say_panel = SayPanel::PlayAfterSetup;

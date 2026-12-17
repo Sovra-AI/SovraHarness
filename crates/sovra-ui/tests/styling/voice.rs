@@ -1304,11 +1304,16 @@ fn say_shortcut_uses_voice_and_shows_settings_without_a_model(cx: &mut TestAppCo
         .send_blocking(Event::Voice(VoiceEvent::Changed(state.clone())))
         .unwrap();
     settle(cx);
-    assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| {
-        matches!(command, Command::Voice(VoiceCommand::Speak { text, .. }) if text == "Ready when you are.")
-    }));
+    assert!(
+        std::iter::from_fn(|| commands.try_recv().ok()).any(|command| {
+            matches!(command, Command::Voice(VoiceCommand::Speak { message_id, text })
+            if message_id == "say-playback" && text == "Ready when you are.")
+        })
+    );
 
     cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("voice-panel-popup").expanded(), Some(true));
         shell.update(cx, |shell, cx| {
             shell.fill_composer_draft("/say-settings ", window, cx);
             shell.submit_composer(window, cx);

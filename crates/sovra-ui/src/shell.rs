@@ -2488,8 +2488,7 @@ impl Shell {
                     if self.say_enabled()
                         && let Some((id, text)) = self.voice.selected_message.take()
                     {
-                        self.read_aloud(id, text, cx);
-                        self.voice.open = true;
+                        self.read_aloud(id, text, true, cx);
                     }
                 }
                 if state.activity == sovra_core::voice::VoiceActivity::Recording {

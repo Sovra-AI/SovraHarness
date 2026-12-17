@@ -17,7 +17,7 @@
     <td align="center" bgcolor="#1b1c22">
       <sub><strong>🟣 GITHUB MAIN · CURRENT VERSION</strong></sub><br>
       <strong>0.27.0</strong> <!-- sovra-source-version --><br>
-      <sub>Source users can build · no installer downloads</sub>
+      <sub>Build from source</sub>
     </td>
   </tr>
 </table>
@@ -161,7 +161,7 @@ Train a small model or teach a downloaded chat model with your text.
 
 ## Start in three steps
 
-1. Download above and open Sovra.
+1. Build and open Sovra.
 2. Type your name. No email and no password.
 3. Choose a free AI on this computer, or one you already use.
 
@@ -209,13 +209,20 @@ cargo xtask dev
 
 | Command | Purpose |
 | --- | --- |
-| `cargo xtask dev` | Build and launch once in development mode. Add `--second` for a second window with its own data and phone pairings. |
+| `just dev` or `cargo xtask dev` | Build and launch once in development mode. Add `--second` for a second window with its own data and phone pairings. |
+| `just build` | Build the release executable for this computer without launching it. |
+| `just build-mac` · `just build-linux` · `just build-windows` | Build on the named operating system. Add `--debug` for a debug executable. |
 | `cargo xtask run` | Debug launch without development mode |
 | `sovra --development-mcp` | All tests run locally through the harness built-in MCP server ([guide](docs/development-mcp.md)) |
 | `cargo xtask fix` | Apply formatting and Clippy fixes |
 | `cargo xtask check-docs` | Check documentation links and required diagrams |
 | `cargo xtask dist` | Build and verify a native installer |
 | `cargo xtask release-status` | See how many changelog entries await a version bump |
+
+The `just` build recipes use the source in your current checkout and print the
+executable's path, normally `target/release/sovra` (`sovra.exe` on Windows).
+Linux development launches need an X11 or Wayland desktop session. See
+[Native development](docs/development.md#launch-and-rebuild) for tmux and build details.
 
 **How it fits together.** Decisions live in `sovra-core`, input and output live
 in adapters, and views live in `sovra-ui`. The interface sends commands and
