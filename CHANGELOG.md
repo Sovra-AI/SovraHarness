@@ -13,6 +13,10 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.28.2] — 2026-12-17
+
+- **See the current source version at a glance.** The README badge is updated to match the 0.28.2 source version.
+
 ## [0.28.1] — 2026-12-17
 
 - **Read how the plugin sandbox works.** The [WebAssembly sandbox guide](docs/wasm-plugin-sandbox.md)
@@ -5018,7 +5022,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.28.1...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.28.2...HEAD
+[0.28.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.28.1...v0.28.2
 [0.28.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.28.0...v0.28.1
 [0.28.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.26.0...v0.27.0
