@@ -272,8 +272,24 @@ new test file needs a `mod <name>;` line in `tests/integration.rs`;
 names now start with the file's module (`styling::…`, `two_computers::…`), so
 `--exact` filters need that prefix.
 
-The test step of `cargo xtask ci` and CI passes `--tests`, so the example
-programs are type-checked by Clippy but no longer linked.
+### Lean gate and `--full`
+
+`cargo xtask ci` is the everyday gate before a merge. It runs every check:
+formatting, Clippy on every target (examples and benchmarks included), layering,
+test layout, styles, docs, plugin, release, deny, shear and the tests. It builds
+lean so it fits in under 10 GB of disk on a shared Mac:
+
+- no incremental cache (`CARGO_INCREMENTAL=0`); a one-off build never reuses it,
+  and it was most of what a test build added to `target/`;
+- no debug info for Sovra's own crates. Dependencies are built without it anyway,
+  so their artifacts are shared with `cargo xtask dev` instead of built twice;
+- tests pass `--tests`, so the example programs are type-checked by Clippy but
+  not linked.
+
+The run ends with a line such as `disk: target/ 0.0 GB -> 8.1 GB (+8.1 GB); 9.4 GB
+free`. `cargo xtask ci --full` is the complete gate: tests also link the
+examples, and Sovra's crates keep their debug info and incremental cache. Run it
+when a change touches examples or build settings and there is room on the disk.
 
 ## Monitoring the build cache
 
