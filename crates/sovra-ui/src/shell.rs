@@ -2599,6 +2599,23 @@ impl Shell {
         self.refresh(cx);
     }
 
+    /// `/build-ui` typed on the Code page: the same words, sent in a new chat. With
+    /// nothing described yet, the command waits in the message box for the rest.
+    pub(crate) fn build_screen_in_chat(
+        &mut self,
+        description: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_new_chat(window, cx);
+        let text = format!("/build-ui {description}");
+        self.composer_input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        if !description.trim().is_empty() {
+            self.submit_composer(window, cx);
+        }
+    }
+
     pub fn start_new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.state.observe_time(wall_time());
         self.history_overlay_open = false;
@@ -3820,7 +3837,7 @@ impl Shell {
                 let screen = self.render_screen(cx);
                 let screen_open = screen.is_some();
                 if let Some(screen) = screen {
-                    body = if self.inspector_docked {
+                    body = if self.inspector_docked && !self.screen_full() {
                         body.child(
                             div()
                                 .flex_1()

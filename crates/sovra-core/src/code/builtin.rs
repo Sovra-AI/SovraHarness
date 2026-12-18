@@ -37,6 +37,8 @@ pub enum Builtin {
     /// Opens a conversation file saved with `/export json`, as a new session.
     Import(String),
     Help,
+    /// `/build-ui`: a screen made from this description, built in a chat beside it.
+    BuildUi(String),
     /// `/usage`: the session's tokens, cost and context use.
     Usage,
 }
@@ -50,6 +52,10 @@ pub const BUILTINS: &[(&str, &str)] = &[
     (
         "review",
         "Review your changes · a commit, a branch or a PR number",
+    ),
+    (
+        "build-ui",
+        "Describe a screen you want · Sovra builds it in a new chat",
     ),
     ("undo", "Put back the files the last request changed"),
     ("redo", "Bring back what the last Go back took away"),
@@ -98,6 +104,7 @@ pub fn parse(prompt: &str) -> Option<Builtin> {
             json: arguments.eq_ignore_ascii_case("json"),
         },
         "import" => Builtin::Import(arguments),
+        "build-ui" | "build-screen" => Builtin::BuildUi(arguments),
         "usage" => Builtin::Usage,
         "help" => Builtin::Help,
         _ => return None,
@@ -243,6 +250,10 @@ mod tests {
         );
         assert_eq!(parse("/summarize"), Some(Builtin::Compact));
         assert_eq!(parse("/goal ship it"), None, "goals have their own parser");
+        assert_eq!(
+            parse("/build-ui a board of my cases"),
+            Some(Builtin::BuildUi("a board of my cases".into()))
+        );
         assert_eq!(parse("/deploy"), None);
         assert_eq!(parse("fix /init"), None);
     }

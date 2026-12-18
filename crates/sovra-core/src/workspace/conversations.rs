@@ -198,6 +198,40 @@ mod tests {
     use crate::{AgUiEvent, Timestamp};
 
     #[test]
+    fn words_after_a_step_start_a_new_paragraph() {
+        let mut state = WorkspaceState::new_at(1, Timestamp(100));
+        let session = state.session_id.clone();
+        state.submit_prompt("Fix the board");
+        let say = |state: &mut WorkspaceState, text: &str| {
+            state.apply_event(&Event::AgentChunk {
+                session_id: session.clone(),
+                text: text.into(),
+            });
+        };
+        say(&mut state, "I will fix ");
+        say(&mut state, "it.");
+        let snapshot = |steps: usize| Event::AgUi {
+            session_id: session.clone(),
+            event: AgUiEvent::ActivitySnapshot {
+                message_id: "work".into(),
+                activity: crate::agui::LiveActivity::Work(crate::work::WorkActivity {
+                    hidden_steps: u32::try_from(steps).unwrap(),
+                    ..Default::default()
+                }),
+            },
+        };
+        state.apply_event(&snapshot(0));
+        say(&mut state, " Still.");
+        state.apply_event(&snapshot(1));
+        say(&mut state, "Let me check.");
+        say(&mut state, " Done.");
+        assert_eq!(
+            state.messages.last().unwrap().text,
+            "I will fix it. Still.\n\nLet me check. Done."
+        );
+    }
+
+    #[test]
     fn durable_reply_receipt_links_the_exact_visible_message_to_its_source() {
         let mut state = WorkspaceState::new_at(1, Timestamp(100));
         let session = state.session_id.clone();

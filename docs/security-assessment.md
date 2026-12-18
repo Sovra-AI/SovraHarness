@@ -507,8 +507,15 @@ A paired phone can fetch a sent attachment by its chat and attachment IDs. Each 
 
 `/build-ui` runs model-written HTML and JavaScript inside Sovra. The page is treated as hostile.
 
-- It loads in the sealed plugin browser under `WORKSPACE_POLICY`: no connections, frames,
-  workers or inline script, and only its own files.
+- It loads in the sealed plugin browser under `SCREEN_POLICY`: no connections, frames,
+  workers or inline script, and only its own files. Unlike plugin pages it may use `data:`
+  pictures and fonts, which make no request.
+- Libraries and fonts come from jsDelivr and cdnjs. Other addresses, redirects and oversized files
+  are refused. Sovra fixes the exact version and a SHA-256 when a screen is made, checks the hash on
+  every use, and serves the copy locally. The first download is trusted: a library that was already
+  harmful would run inside the sealed page, with that page's approvals.
+- Before building, a web search is sent a general description of the screen. The model is told not
+  to include names or private details, but that is an instruction, not a filter.
 - Each message is size-limited, parsed strictly and answered one at a time, at most 90 a minute.
   A page can name a data source but not a service or tool.
 - Approval covers the service, tool and fixed details together, and is stored apart from what the
@@ -519,4 +526,5 @@ A paired phone can fetch a sent attachment by its chat and attachment IDs. Each 
   draw misleading text inside its own area.
 
 Evidence: [screen rules](../crates/sovra-core/src/screens.rs),
-[screen runtime](../crates/sovra-runtime/src/screens.rs).
+[screen runtime](../crates/sovra-runtime/src/screens.rs),
+[library downloads](../crates/sovra-runtime/src/screens/packages.rs).

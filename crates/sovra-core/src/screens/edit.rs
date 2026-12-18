@@ -104,6 +104,9 @@ pub(super) fn silent_failure(script: &str, sources: &[super::ScreenSource]) -> O
             "`prompt()` never opens in a screen. Put an input on the screen instead.".into(),
         );
     }
+    if let Some(problem) = invented_helper(script) {
+        return Some(problem);
+    }
     let names = || {
         let known: Vec<_> = sources.iter().map(|source| source.name.as_str()).collect();
         if known.is_empty() {
@@ -123,6 +126,71 @@ pub(super) fn silent_failure(script: &str, sources: &[super::ScreenSource]) -> O
             )
         })
     })
+}
+
+/// What the kit really has. A model that calls `ui.input` or `sovra.confirm` gets a
+/// button that fails when pressed, so the name is sent back while the screen is made.
+const UI_PIECES: &[&str] = &[
+    "h",
+    "show",
+    "load",
+    "entries",
+    "refresh",
+    "start",
+    "icon",
+    "header",
+    "section",
+    "hero",
+    "list",
+    "timeline",
+    "progress",
+    "field",
+    "search",
+    "tabs",
+    "toast",
+    "chart",
+    "when",
+    "rows",
+    "table",
+    "stat",
+    "card",
+    "badge",
+    "empty",
+    "button",
+    "bars",
+    "line",
+    "board",
+    "date",
+    "number",
+    "money",
+    "daysUntil",
+    "title",
+];
+const SOVRA_CALLS: &[&str] = &["data", "recall", "remember", "ask", "openLink", "version"];
+
+fn invented_helper(script: &str) -> Option<String> {
+    [("ui", UI_PIECES), ("sovra", SOVRA_CALLS)]
+        .iter()
+        .find_map(|(object, known)| {
+            let prefix = format!("{object}.");
+            script.match_indices(&prefix).find_map(|(at, _)| {
+                // `myui.x` or `data.sovra.x` are the screen's own names.
+                let before = script[..at].chars().next_back();
+                if before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$' || c == '.') {
+                    return None;
+                }
+                let name: String = script[at + prefix.len()..]
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$')
+                    .collect();
+                (!name.is_empty() && !known.contains(&name.as_str())).then(|| {
+                    format!(
+                        "`{object}.{name}` does not exist, so whatever uses it would fail. Use only: {}.",
+                        known.iter().map(|known| format!("{object}.{known}")).collect::<Vec<_>>().join(", ")
+                    )
+                })
+            })
+        })
 }
 
 /// A sealed page may not reload itself, so the call models reach for after a change
@@ -300,4 +368,22 @@ pub(super) fn inline_handler(html: &str) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod kit_names {
+    #[test]
+    fn the_list_of_pieces_matches_what_the_kit_exports() {
+        let kit = include_str!("kit/kit.js");
+        let exported = kit
+            .split("return Object.freeze({")
+            .nth(1)
+            .and_then(|rest| rest.split("})").next())
+            .expect("the kit ends with its exports");
+        let mut names: Vec<&str> = exported.split(',').map(str::trim).collect();
+        let mut known = super::UI_PIECES.to_vec();
+        names.sort_unstable();
+        known.sort_unstable();
+        assert_eq!(names, known);
+    }
 }

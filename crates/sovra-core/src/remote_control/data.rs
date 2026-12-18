@@ -174,7 +174,7 @@ pub fn messages(thread: &ChatThread, before: Option<usize>, limit: Option<usize>
                 },
                 "attachments": attachment_refs(&message.attachments),
                 "author": message.author,
-                "text": message.text,
+                "text": text_for_phone(message),
                 "timestamp": message.timestamp,
                 "at_ms": message.occurred_at.map(|at| at.0),
             });
@@ -196,6 +196,21 @@ pub fn messages(thread: &ChatThread, before: Option<usize>, limit: Option<usize>
         "total": total,
         "before": (start > 0).then_some(start),
     })
+}
+
+/// The message, with the screen form written out: a phone has no form to press.
+fn text_for_phone(message: &crate::agui::ChatMessage) -> std::borrow::Cow<'_, str> {
+    let mut text = std::borrow::Cow::Borrowed(message.text.as_str());
+    for widget in &message.widgets {
+        if let crate::agui::AgUiWidget::ScreenQuestions(form) = widget {
+            let text = text.to_mut();
+            if !text.is_empty() {
+                text.push_str("\n\n");
+            }
+            text.push_str(&form.in_words());
+        }
+    }
+    text
 }
 
 /// `{"notifications": [...], "unread": n, "total": n, "update": {...}|null}`:
@@ -291,11 +306,19 @@ pub fn outputs<'a>(
             (_, ArtifactKind::Project) if item.language == "static-website" => {
                 json!("static_website")
             }
+            // A phone cannot run a screen, so it reads what the screen shows.
+            (_, ArtifactKind::Screen) => json!(ArtifactKind::Document),
             _ => json!(item.kind),
         };
         list.push(json!({
             "id": item.id, "title": item.title, "kind": kind,
-            "file_name": if kind == "preview_png" { "preview.png".into() } else { item.file_name() },
+            "file_name": if kind == "preview_png" {
+                "preview.png".into()
+            } else if item.kind == ArtifactKind::Screen {
+                "screen.md".into()
+            } else {
+                item.file_name()
+            },
             "updated_at_ms": item.updated_at.0,
         }));
     }
@@ -321,6 +344,11 @@ pub fn output(
         std::borrow::Cow::Borrowed(png)
     } else if item.kind == crate::artifacts::ArtifactKind::Table {
         std::borrow::Cow::Owned(item.export_text())
+    } else if item.kind == crate::artifacts::ArtifactKind::Screen {
+        std::borrow::Cow::Owned(format!(
+            "{}\n\nThis is a screen. Open it in Artifacts in Sovra on your computer.",
+            crate::screens::summary_of(&item.content)
+        ))
     } else {
         std::borrow::Cow::Borrowed(item.content.as_str())
     };
@@ -409,6 +437,49 @@ mod tests {
         );
         assert!(output(&item, "other", "frame", 12, 0).is_none());
         assert!(output(&item, "mine", "frame", 11, 0).is_none());
+    }
+
+    #[test]
+    fn a_phone_reads_about_a_screen_and_its_questions_never_its_code() {
+        use crate::agui::AgUiWidget;
+        use crate::artifacts::{Artifact, ArtifactDraft, ArtifactKind, ArtifactSource};
+        let item = Artifact::from_draft(
+            "screen".into(),
+            ArtifactDraft {
+                title: "Court cases".into(),
+                kind: ArtifactKind::Screen,
+                language: String::new(),
+                content: "{\"html\":\"<b>secret markup</b>\"}".into(),
+                source: ArtifactSource {
+                    session_id: "mine".into(),
+                    ..Default::default()
+                },
+            },
+            Timestamp(12),
+        );
+        let row = &outputs([&item], "mine")["outputs"][0];
+        assert_eq!(row["kind"], "document");
+        assert_eq!(row["file_name"], "screen.md");
+        let text = output(&item, "mine", "screen", 12, 0).unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(text.contains("on your computer") && !text.contains("markup"));
+
+        let form: crate::screens::ScreenQuestions = serde_json::from_value(json!({
+            "questions": [{ "question": "What first?", "choices": [
+                { "label": "Overdue" }, { "label": "This week" }
+            ] }]
+        }))
+        .unwrap();
+        let mut asked = thread("t", 1, false, 2);
+        let last = asked.messages.last_mut().unwrap();
+        last.text = "A few questions.".into();
+        last.widgets = vec![AgUiWidget::ScreenQuestions(form)];
+        let page = messages(&asked, None, None);
+        let text = page["messages"][1]["text"].as_str().unwrap();
+        assert!(text.starts_with("A few questions."));
+        assert!(text.contains("- What first? Overdue / This week"));
     }
 
     #[test]

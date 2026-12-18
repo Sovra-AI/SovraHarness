@@ -159,7 +159,9 @@ fn card(widget: &AgUiWidget) -> Option<Value> {
         | AgUiWidget::ClarifyChips { .. }
         | AgUiWidget::ArtifactSaved { .. }
         | AgUiWidget::Pool(_)
-        | AgUiWidget::CodeOffer(_) => return None,
+        | AgUiWidget::CodeOffer(_)
+        // Sent as text with the message instead (`data::text_for_phone`).
+        | AgUiWidget::ScreenQuestions(_) => return None,
     };
     Some(json!({ "title": label(title), "status": label(status), "rows": rows }))
 }

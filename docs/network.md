@@ -37,6 +37,7 @@ additional destinations; it is not a network allowlist.
 | Sovra update feed (`github.com/Sovra-AI/SovraHarness` releases) | Quietly every few hours and when **Check for updates** is used by existing installs | Version metadata and, if available, an installer package. Binary release publishing is paused; source builds get changes by pulling and rebuilding. No chats, files or account details are sent. See [Notifications and updates](notifications.md). |
 | A selected search-helper service | After explicitly choosing a service for meaning search | Saved details or authorized folder passages and queries go to that service. **Built into Sovra** uses no service request. See [Meaning search](skills-and-file-knowledge.md#meaning-search). |
 | Remote MCP servers | Reconnecting configured services and calling enabled tools | Tool arguments and configured credentials. Disable or remove the service. Local MCP programs have their own network access. |
+| jsDelivr and cdnjs | Making or opening a [screen](screens.md) whose libraries or fonts are not saved yet | Library names and versions, downloaded by Sovra. The screen itself has no internet. |
 | jsDelivr | Opening a Mermaid artifact in the browser | The browser downloads the Mermaid script. Review generated web content for its own external resources. |
 
 Implementation: [composition root](../crates/sovra-app/src/main.rs),

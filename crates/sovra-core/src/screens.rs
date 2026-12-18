@@ -466,6 +466,156 @@ pub fn permission(
     }
 }
 
+/// A detail the tool does not list, so the screen asked for something the tool
+/// would quietly ignore: a "Close" button wired to a tool that only lists, say.
+/// Tools that list no details, or allow extra ones, accept anything.
+pub fn unknown_detail(schema: &Value, arguments: &Value) -> Option<String> {
+    let known = schema.get("properties")?.as_object()?;
+    if schema
+        .get("additionalProperties")
+        .is_some_and(|extra| extra != &Value::Bool(false))
+    {
+        return None;
+    }
+    let stray = arguments
+        .as_object()?
+        .keys()
+        .find(|name| !known.contains_key(*name))?;
+    let takes: Vec<&str> = known.keys().map(String::as_str).collect();
+    Some(if takes.is_empty() {
+        format!("This tool takes no details, but the screen sent “{stray}”.")
+    } else {
+        format!(
+            "This tool does not take “{stray}”. It takes: {}. Use another tool for that.",
+            takes.join(", ")
+        )
+    })
+}
+
+/// Checks each `sovra.data("name", {…})` in the script against what that tool takes,
+/// so a button sent to the wrong tool is caught while the screen is made, not when
+/// the person presses it and nothing happens.
+pub fn stray_details(
+    script: &str,
+    sources: &[ScreenSource],
+    offers: &[crate::mcp::ToolOffer],
+) -> Option<String> {
+    script.split("sovra.data(").skip(1).find_map(|rest| {
+        let rest = rest.trim_start();
+        let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let name = rest[1..].split(quote).next()?;
+        let after = rest[1 + name.len() + 1..].trim_start().strip_prefix(',')?;
+        let keys = literal_keys(after.trim_start().strip_prefix('{')?)?;
+        let source = sources.iter().find(|source| source.name == name)?;
+        let offer = offers.iter().find(|offer| {
+            offer.service_id == source.service_id && offer.tool.name == source.tool
+        })?;
+        let sent = Value::Object(keys.iter().map(|key| (key.clone(), Value::Null)).collect());
+        let problem = unknown_detail(&offer.tool.input_schema, &sent)?;
+        let takes = |schema: &Value, key: &str| {
+            schema["properties"]
+                .as_object()
+                .is_some_and(|known| known.contains_key(key))
+        };
+        // Another tool that takes what this one does not is probably what was meant.
+        let strays: Vec<&String> = keys
+            .iter()
+            .filter(|key| !takes(&offer.tool.input_schema, key))
+            .collect();
+        let better: Vec<String> = offers
+            .iter()
+            .filter(|other| {
+                other.tool.name != source.tool
+                    && strays.iter().any(|key| takes(&other.tool.input_schema, key))
+            })
+            .map(|other| {
+                format!(
+                    "`{}`",
+                    crate::mcp::tool_alias(&other.service_id, &other.tool.name)
+                )
+            })
+            .collect();
+        let instead = if better.is_empty() {
+            String::new()
+        } else {
+            format!(" Add a `data` entry for {} and call that instead.", better.join(" or "))
+        };
+        Some(format!(
+            "Not shown yet: sovra.data(\"{name}\", …) reads `{}`. {problem}{instead} A button that sends details a tool does not take does nothing when pressed.",
+            source.tool
+        ))
+    })
+}
+
+/// The names in the object literal that starts `text` (just after its `{`), at its
+/// own level only. `None` when it is not a plain literal Sovra can read.
+fn literal_keys(text: &str) -> Option<Vec<String>> {
+    let mut keys = Vec::new();
+    let (mut depth, mut part, mut quote) = (0_i32, String::new(), None::<char>);
+    for c in text.chars() {
+        if let Some(open) = quote {
+            if c == open {
+                quote = None;
+            }
+            if depth == 0 {
+                part.push(c);
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' | '`' => {
+                quote = Some(c);
+                if depth == 0 {
+                    part.push(c);
+                }
+            }
+            '{' | '[' | '(' => depth += 1,
+            ')' | ']' => depth -= 1,
+            '}' if depth == 0 => {
+                keys.extend(key_of(&part));
+                return Some(keys);
+            }
+            '}' => depth -= 1,
+            ',' if depth == 0 => {
+                keys.extend(key_of(&part));
+                part.clear();
+            }
+            _ if depth == 0 => part.push(c),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn key_of(part: &str) -> Option<String> {
+    let part = part.trim();
+    if part.is_empty() || part.starts_with("...") {
+        return None;
+    }
+    let key = part.split(':').next()?.trim().trim_matches(['"', '\'']);
+    key.chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+        .then(|| key.to_owned())
+        .filter(|key| !key.is_empty())
+}
+
+/// What a press on "Ask Sovra to fix it" says, before what the screen reported.
+pub const FIX_REQUEST: &str =
+    "/build-ui Fix the screen I have open. Part of it is not working. It reported: ";
+/// What a press on one of the suggested next steps says, before the step.
+pub const CHANGE_REQUEST: &str = "/build-ui Change my screen: ";
+
+/// Whether the person asked for a new screen, as opposed to a change to the one open.
+/// Only the skill's own command starts one; Sovra's fix and next-step buttons use it
+/// too, but they change the screen that is there.
+pub fn wants_a_new_screen(said: &str) -> bool {
+    let said = said.trim_start();
+    let command = said.split_whitespace().next().unwrap_or_default();
+    ["/build-ui", "/build-screen", "/screen", "/dashboard"].contains(&command)
+        && !said.starts_with(FIX_REQUEST.trim_end())
+        && !said.starts_with(CHANGE_REQUEST.trim_end())
+}
+
 /// An answer a screen was given, kept to put names to record numbers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SeenAnswer {
@@ -731,6 +881,8 @@ pub trait ScreenMaker: Send + Sync + std::fmt::Debug {
     /// Whether the person may be asked now. One form for each screen: answering it should
     /// get them a screen, not more questions.
     fn may_ask(&self, session_id: &str) -> Result<(), String>;
+    /// Whether this chat already shows a screen, which a request would change.
+    fn has_screen(&self, session_id: &str) -> bool;
     /// Whether a new screen may be written now; the message says what to do first.
     /// `just_build` is for a person who said not to ask.
     fn ready(&self, session_id: &str, turn: &str, just_build: bool) -> Result<(), String>;

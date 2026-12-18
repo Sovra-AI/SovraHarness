@@ -84,6 +84,16 @@ impl ScreenQuestions {
         Ok(self)
     }
 
+    /// The form in words, for a place that shows only text, such as a paired phone.
+    pub fn in_words(&self) -> String {
+        let mut lines = vec!["Reply with what you would like, or say “you choose”.".to_owned()];
+        for question in &self.questions {
+            let choices: Vec<&str> = question.choices.iter().map(|c| c.label.as_str()).collect();
+            lines.push(format!("- {} {}", question.question, choices.join(" / ")));
+        }
+        lines.join("\n")
+    }
+
     /// The person's answers as the message their press sends. Questions left alone are
     /// handed to the model to decide, so nobody has to answer everything.
     pub fn answer(&self, chosen: impl Fn(usize, usize) -> bool) -> String {

@@ -494,6 +494,8 @@ pub struct WorkspaceState {
     started_schedule_runs: Vec<(String, String)>,
     observed_at: Timestamp,
     next_msg_seq: u64,
+    /// A step ran since the reply last said something; its next words start a new paragraph.
+    step_since_text: bool,
     session_namespace: u128,
     next_thread_seq: u64,
 }
@@ -575,6 +577,7 @@ impl WorkspaceState {
             started_schedule_runs: Vec::new(),
             observed_at: at,
             next_msg_seq: 0,
+            step_since_text: false,
             session_namespace,
             next_thread_seq: 0,
         }
@@ -1564,7 +1567,19 @@ impl WorkspaceState {
             // thread on every token made a long answer quadratic; the thread is
             // synced when the response starts, finishes, fails or is stopped.
             Event::AgentChunk { text, .. } => {
-                self.append_or_extend_assistant(text);
+                // Words written before and after a step arrive as one stream, and would
+                // otherwise run together as "board.Let me check".
+                let joined = std::mem::take(&mut self.step_since_text)
+                    && !text.starts_with(char::is_whitespace)
+                    && self.messages.last().is_some_and(|last| {
+                        last.role == crate::agui::MessageRole::Assistant
+                            && last.text.ends_with(|c: char| !c.is_whitespace())
+                    });
+                if joined {
+                    self.append_or_extend_assistant(&format!("\n\n{text}"));
+                } else {
+                    self.append_or_extend_assistant(text);
+                }
                 None
             }
             Event::AgentThinkingChunk {
@@ -1803,6 +1818,22 @@ impl WorkspaceState {
     /// the current assistant message (above its answer) and is replaced in place by
     /// each snapshot, so the answer streams into the same bubble underneath it.
     fn set_work_log(&mut self, work: crate::work::WorkActivity) {
+        let steps =
+            |work: &crate::work::WorkActivity| work.steps.len() + work.hidden_steps as usize;
+        let before = self
+            .messages
+            .last()
+            .and_then(|last| {
+                last.widgets.iter().find_map(|widget| match widget {
+                    AgUiWidget::WorkLog(work) => Some(steps(work)),
+                    _ => None,
+                })
+            })
+            .unwrap_or(0);
+        // Only a new step ends a paragraph; a snapshot can arrive mid-sentence.
+        if steps(&work) > before {
+            self.step_since_text = true;
+        }
         let widget = AgUiWidget::WorkLog(work);
         if let Some(last) = self.messages.last_mut()
             && last.role == crate::agui::MessageRole::Assistant

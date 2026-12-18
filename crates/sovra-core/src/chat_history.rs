@@ -441,11 +441,21 @@ impl ChatThread {
             .messages
             .iter()
             .rev()
-            .find(|m| !m.text.trim().is_empty())
+            .find(|m| !m.text.trim().is_empty() && !is_service_data(m))
         {
             self.last_message_preview = derive_message_preview(&last.text);
         }
     }
+}
+
+/// A connected service's own answer, written for a program: never a chat's preview.
+fn is_service_data(message: &ChatMessage) -> bool {
+    let text = message.text.trim();
+    message
+        .speaker
+        .as_ref()
+        .is_some_and(|speaker| speaker.member_id.starts_with("service:"))
+        && text.starts_with(['{', '['])
 }
 
 /// Partitioned and recency-grouped view of visible conversation threads.
@@ -536,6 +546,28 @@ fn group_by<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_services_raw_answer_never_becomes_the_preview() {
+        use crate::agui::{ChatMessage, Speaker};
+        let mut thread = ChatThread::new("t", Timestamp(1));
+        thread.messages.push(ChatMessage::assistant(
+            "a",
+            "Here is your board.",
+            "Just now",
+            Vec::new(),
+        ));
+        let mut data = ChatMessage::assistant("b", "{\"cases\": []}", "Just now", Vec::new());
+        data.speaker = Some(Speaker {
+            member_id: "service:Court records".into(),
+            name: "Court records".into(),
+            icon: String::new(),
+            role: String::new(),
+        });
+        thread.messages.push(data);
+        thread.refresh_summary(Timestamp(2));
+        assert_eq!(thread.last_message_preview, "Here is your board.");
+    }
 
     #[test]
     fn derives_clean_title_and_preview() {

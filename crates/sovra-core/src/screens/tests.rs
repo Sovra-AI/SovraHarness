@@ -386,3 +386,89 @@ fn a_screen_gets_the_plugin_rules_plus_only_what_is_already_inside_it() {
             .replace("font-src 'none'", "font-src data:")
     );
 }
+
+#[test]
+fn a_detail_the_tool_does_not_list_is_refused() {
+    let lists = json!({"type": "object", "properties": {"status": {"type": "string"}}});
+    assert_eq!(unknown_detail(&lists, &json!({"status": "open"})), None);
+    let stray = unknown_detail(
+        &lists,
+        &json!({"status": "open", "action": "close", "id": 3}),
+    )
+    .expect("a lister cannot close");
+    assert!(stray.contains("“action”") && stray.contains("status"));
+    let open = json!({"type": "object", "properties": {}, "additionalProperties": true});
+    assert_eq!(unknown_detail(&open, &json!({"anything": 1})), None);
+    assert_eq!(unknown_detail(&json!({}), &json!({"anything": 1})), None);
+    let none = json!({"type": "object", "properties": {}});
+    assert!(
+        unknown_detail(&none, &json!({"x": 1}))
+            .unwrap()
+            .contains("no details")
+    );
+}
+
+#[test]
+fn a_button_sent_to_a_tool_that_cannot_do_it_is_caught_while_building() {
+    let lists = ToolOffer {
+        service_id: "court".into(),
+        service_name: "Court records".into(),
+        tool: McpToolInfo {
+            name: "list_cases".into(),
+            title: String::new(),
+            description: String::new(),
+            input_schema: json!({"type": "object", "properties": {"status": {"type": "string"}}}),
+            access: ToolAccess::Reads,
+        },
+    };
+    let mut closes = lists.clone();
+    closes.tool.name = "close_case".into();
+    closes.tool.input_schema = json!({"type": "object", "properties": {"id": {"type": "integer"}}});
+    let offers = [lists, closes];
+    let wrong = "const close = c => ui.button('Close', async () => {\n  await sovra.data(\"cases\", {action: \"close\", id: c.id});\n});";
+    let problem = stray_details(wrong, &[source()], &offers).expect("caught");
+    assert!(
+        problem.contains("“action”") && problem.contains("close_case"),
+        "{problem}"
+    );
+    let right = "await sovra.data('cases', {status: 'open', ...more}); sovra.data('cases', { status: pick(\"a,b\") })";
+    assert_eq!(stray_details(right, &[source()], &offers), None);
+    assert_eq!(
+        stray_details("sovra.data('cases')", &[source()], &offers),
+        None
+    );
+}
+
+#[test]
+fn only_the_skill_itself_starts_a_second_screen() {
+    assert!(wants_a_new_screen("/build-ui A packing list"));
+    assert!(wants_a_new_screen("  /dashboard of sales"));
+    assert!(!wants_a_new_screen("The Close buttons do nothing."));
+    assert!(!wants_a_new_screen("/screenshot please"));
+    assert!(!wants_a_new_screen(&format!(
+        "{FIX_REQUEST}x is not defined"
+    )));
+    assert!(!wants_a_new_screen(&format!(
+        "{CHANGE_REQUEST}Add a calendar"
+    )));
+}
+
+#[test]
+fn a_helper_the_kit_does_not_have_is_sent_back() {
+    let invented = spec(
+        "<div id='top'></div>",
+        "if (await sovra.confirm('Sure?')) ui.toast('x');",
+    )
+    .expect_err("sovra.confirm does not exist");
+    assert!(invented.contains("`sovra.confirm`") && invented.contains("sovra.remember"));
+    assert!(
+        spec("", "ui.field('Title', ui.input({}))")
+            .unwrap_err()
+            .contains("`ui.input`")
+    );
+    spec(
+        "<div id='top'></div>",
+        "const myui = {x: 1}; await ui.entries('#top', {key: 'books'}); myui.x; data.ui.whatever;",
+    )
+    .expect("real pieces and the screen's own names pass");
+}

@@ -1766,6 +1766,15 @@ impl CodeView {
                 self.info =
                     Some("Saving the conversation as a file /import can open again…".into());
             }
+            Builtin::BuildUi(description) => {
+                // The chat page owns the questions, the screen and its Allow buttons.
+                let shell = self.shell.clone();
+                window.defer(cx, move |window, cx| {
+                    let _ = shell.update(cx, |shell, cx| {
+                        shell.build_screen_in_chat(&description, window, cx);
+                    });
+                });
+            }
             Builtin::Help => self.info = Some(builtin::help_text()),
             Builtin::Usage => {
                 let usage = self.shell.upgrade().and_then(|shell| {

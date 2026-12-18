@@ -8,8 +8,8 @@ use adk_core::{Tool, ToolContext};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sovra_core::screens::{
-    SCREEN_DESIGN, SCREEN_GUIDE, ScreenBuilt, ScreenChange, ScreenCheck, ScreenDraft, ScreenMaker,
-    ScreenQuestions, ScreenStep, chosen_look,
+    CHANGE_REQUEST, SCREEN_DESIGN, SCREEN_GUIDE, ScreenBuilt, ScreenChange, ScreenCheck,
+    ScreenDraft, ScreenMaker, ScreenQuestions, ScreenStep, chosen_look, wants_a_new_screen,
 };
 use sovra_core::{AgUiWidget, ClarifyChip};
 
@@ -20,6 +20,9 @@ pub(crate) const CHANGE: &str = "change_screen";
 pub(crate) const READ: &str = "read_screen";
 const RESEARCH: &str = "research_screen";
 const ASK: &str = "ask_about_screen";
+
+const CHANGE_IT: &str = "This chat already has a screen. To change it, call `read_screen`, then `change_screen` with the change, in this reply. Do not ask questions about it. Only if they asked for a separate, new screen, call this again with `new: true`.";
+
 /// Enough of each page to learn from, without crowding out the design rules.
 const PAGE_CHARS: usize = 1_800;
 
@@ -145,7 +148,7 @@ pub(crate) fn widgets(event: &adk_core::Event) -> Vec<AgUiWidget> {
                         .filter_map(Value::as_str)
                         .map(|idea| ClarifyChip {
                             label: idea.to_owned(),
-                            prompt: format!("/build-ui Change my screen: {idea}"),
+                            prompt: format!("{CHANGE_REQUEST}{idea}"),
                         })
                         .collect();
                     (!chips.is_empty()).then(|| AgUiWidget::ClarifyChips {
@@ -265,10 +268,12 @@ impl Tool for ScreenTool {
         let look = json!({ "type": "string", "enum": ["calm", "bold", "editorial", "technical"], "description": "The look they chose." });
         let packages = json!({ "type": "array", "items": { "type": "string" }, "description": "Web libraries and fonts by npm name or CDN address, like \"echarts@6\" or \"font:Fraunces\"." });
         let ideas = json!({ "type": "array", "items": { "type": "string" }, "description": "Two or three specific improvements to offer next, each under eight words, like \"Add a month calendar\"." });
+        let new_screen = json!({ "type": "boolean", "description": "True only when this chat already has a screen and they asked for a separate, new one." });
         Some(match self.job {
             Job::Research => json!({ "type": "object", "required": ["kind"], "properties": {
                 "kind": part("The kind of screen in general words, like \"court case management dashboard\". Never names or private details."),
-                "look_for": { "type": "array", "items": { "type": "string" }, "description": "Up to two more web searches, such as for a library or a chart that would suit it." }
+                "look_for": { "type": "array", "items": { "type": "string" }, "description": "Up to two more web searches, such as for a library or a chart that would suit it." },
+                "new": new_screen
             } }),
             Job::Ask => json!({ "type": "object", "required": ["questions"], "properties": {
                 "questions": { "type": "array", "description": "One to three questions.", "items": { "type": "object", "required": ["question", "choices"], "properties": {
@@ -278,7 +283,8 @@ impl Tool for ScreenTool {
                         "detail": part("What it would look like or do, in a few words.")
                     } } },
                     "several": { "type": "boolean", "description": "True when more than one can be chosen." }
-                } } }
+                } } },
+                "new": new_screen
             } }),
             Job::Build => {
                 json!({ "type": "object", "required": ["title", "html", "script", "look"], "properties": {
@@ -315,6 +321,21 @@ impl Tool for ScreenTool {
 
     async fn execute(&self, ctx: Arc<dyn ToolContext>, args: Value) -> adk_core::Result<Value> {
         let session = ctx.session_id();
+        let said: String = ctx
+            .user_content()
+            .parts
+            .iter()
+            .filter_map(adk_core::Part::text)
+            .collect();
+        // A request to change the screen this chat has must not start a new one: the
+        // person would be asked the same questions again and get nothing changed.
+        if matches!(self.job, Job::Research | Job::Ask)
+            && !args["new"].as_bool().unwrap_or(false)
+            && !wants_a_new_screen(&said)
+            && self.maker.has_screen(session)
+        {
+            return Ok(built(Err(CHANGE_IT.into())));
+        }
         Ok(match self.job {
             Job::Research => {
                 let text =
@@ -363,12 +384,6 @@ impl Tool for ScreenTool {
                     .and_then(|()| parse::<ScreenDraft>(args))
                 {
                     Ok(mut draft) => {
-                        let said: String = ctx
-                            .user_content()
-                            .parts
-                            .iter()
-                            .filter_map(adk_core::Part::text)
-                            .collect();
                         draft.look = chosen_look(&said).unwrap_or(draft.look);
                         let ideas = draft.ideas.clone();
                         with_ideas(built(self.maker.build(session, draft).await), &ideas)

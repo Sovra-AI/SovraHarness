@@ -26,6 +26,9 @@ If a build reports problems, fix them with `change_screen` before replying.
 - `css`: to go beyond the look. Use `var(--accent) --accent-soft --on-accent --fg --dim --bg --surface --raised --line --good --warn --bad`, spacing `var(--s1)` to `--s6`, fonts `var(--display) --text --mono`.
 - `packages`: libraries and fonts, such as `["echarts@6", "font:Fraunces"]`.
 - `data`: the connected tools it uses: `{"name":"cases","label":"Your open cases","tool":"connected_…","arguments":{…}}`. Use the exact field names from the tool's answer.
+  Every button that changes something needs its own entry for the tool that does it, such as
+  `{"name":"close","tool":"connected_…close_case"}`. A tool that lists cannot close, save or delete.
+  Send only the details that tool takes; Sovra refuses any other.
 
 The screen itself has no internet: no `fetch`, remote pictures or browser storage. Never invent
 sample records. If nothing connected has the data, say so, or build a screen where the person
@@ -53,6 +56,13 @@ types it in and keep it with `sovra.remember`.
 - `ui.chart({type: "bar" | "line" | "area" | "doughnut", labels, series: [{name, values}], height, show: v => ui.money(v, "GBP")})`.
 - `ui.progress(value, max, label)`, `ui.badge(text, "good" | "warn" | "bad" | "accent")`, `ui.icon("calendar")` (Lucide names), `ui.card(heading, …)`
 - `ui.button(label, action, {primary, quiet, danger, icon})`, `ui.search(placeholder, text => …)`, `ui.tabs([{label, show: () => …}])`, `ui.toast("Case closed")`, `ui.empty(text, icon)`
+- `await ui.entries("#where", {key, fields, add, done, show, summary, filter, empty})`: the person's own things
+  (books, spending, tasks) with **Add**, **Change**, **Remove** and an optional tick box, all by clicking and
+  kept for them. `fields` are what they asked to keep, such as `[{name: "item", required: true},
+  {name: "cost", type: "number"}, {name: "paid", type: "date"}, {name: "kind", choices: ["Food", "Travel"]}]`
+  (types: text, number, date, long). `done: "read"` adds the tick box. `show: item => ({title, note, side, tone, icon})`.
+  `summary: items => ui.hero(…)` draws above the list and updates on every change. `search: true` adds a search box. Use it for every list
+  the person adds to; never hand-make forms for one.
 - `ui.field(label, input, hint)`: a labelled input. Put several in `ui.h("form", {onsubmit: …}, …)` or a `fields` group; short ones sit side by side.
 - `ui.date(v)`, `ui.when(v)` ("in 3 days", "2 days late"), `ui.number(v)`, `ui.money(v, "GBP")`, `ui.daysUntil(v)`
 - `ui.refresh()`: fills every `ui.load` again. Runs by itself after a change the person confirmed.
@@ -88,9 +98,21 @@ await ui.load("#top", () => sovra.data("cases"), answer => {
 });
 ```
 
-A screen someone types into (a budget, a planner, a calculator) starts with `ui.header`, then
-the result large in `ui.hero` even at zero, then a compact form, then what they entered as a
-`ui.list` with a way to remove each one. Save with `sovra.remember` after every change.
+A screen someone keeps things in (a reading list, a budget, a planner) is `ui.header`, then one
+`ui.entries` whose `summary` shows the result large in `ui.hero`, even at zero. A change such as
+"add a search box" or "show the author" is usually one option or one field in that call:
+
+```js
+document.body.append(ui.header("My reading", "Books this year"), ui.h("div", {id: "books"}));
+await ui.entries("#books", {
+  key: "books", add: "Add a book", done: "read", doneLabel: "Read",
+  fields: [{name: "title", required: true}, {name: "author"}, {name: "finished", type: "date"}],
+  summary: books => ui.hero("Read this year", `${books.filter(b => b.read).length} of ${books.length}`, null, {icon: "book-open"})
+});
+```
+
+Everything the person needs to do on the screen must work by clicking, as well as by asking in
+the chat.
 
 That is one shape, not a template. Choose the shape from what this person asked for.
 

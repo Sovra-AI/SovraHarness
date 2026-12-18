@@ -72,7 +72,10 @@ default. Review the [network inventory](docs/network.md)
 when assessing an offline deployment.
 
 A screen made from a description runs code a model wrote. It runs in the same sealed
-browser as plugin pages: no network, no outside code and no browser storage. It reaches
+browser as plugin pages: no network and no browser storage. It can include libraries and
+fonts from jsDelivr and cdnjs. Sovra downloads them without redirects, pins the exact version and a
+SHA-256 of the contents, and serves them as local files, so library code runs inside the same
+limits and cannot send information out. It reaches
 only the connected tools it was made with, after the person allows them, and asks before
 each change. A connected service labels its own tools as read-only, so a service that
 labels one wrongly can have it run without that question. See

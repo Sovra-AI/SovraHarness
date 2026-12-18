@@ -172,13 +172,23 @@ const ui = (() => {
   }
   const card = (heading, ...content) => h("section", { class: "card" }, heading && h("h2", {}, heading), content);
   const badge = (label, tone) => h("span", { class: `badge ${tone || ""}` }, label);
-  const empty = (message, picture) => h("div", { class: "notice" }, icon(picture || "inbox"), h("p", {}, message || "Nothing to show yet."));
+  // Models often pass a finished ui.empty(...) where words are expected; never nest them.
+  const empty = (message, picture) => message instanceof Node ? message
+    : h("div", { class: "notice" }, icon(picture || "inbox"), h("p", {}, message || "Nothing to show yet."));
   // Pressing twice while a service answers would ask for the same change twice.
   function button(label, action, options = {}) {
     const made = h("button", { type: "button", class: ["primary", "quiet", "danger"].filter(name => options[name]).join(" ") || null, onclick: async event => {
       if (!action) return;
       made.disabled = true;
-      try { await action(event); } finally { made.disabled = false; }
+      try { await action(event); }
+      catch (error) {
+        // A press must never fail in silence. "No" is the person's own choice, not a fault.
+        const said = String(error && error.message || error);
+        if (/^(You chose not to do this|Nobody answered)/.test(said)) { toast(said); return; }
+        toast("That did not work. Press “Ask Sovra to fix it” above.");
+        throw error;
+      }
+      finally { made.disabled = false; }
     } }, options.icon && icon(options.icon), label);
     return made;
   }
@@ -209,6 +219,69 @@ const ui = (() => {
     return h("div", { class: "board" }, columns.map(([name, group]) => h("section", {}, h("h3", {}, name, badge(group.length)), group.map(row => h("div", { class: "card" }, draw(row))))));
   }
   // Every place filled by `load`, so it can be filled again after a change.
+  // The person's own things (books, spending, tasks), worked with by clicking: add,
+  // change, tick and remove, kept with sovra.remember. One call instead of hand-made
+  // forms, which smaller models often get wrong.
+  async function entries(where, options = {}) {
+    const place = find(where), key = options.key || "entries";
+    const fields = (options.fields || ["title"]).map(f => typeof f === "string" ? { name: f } : f).map(f => ({ ...f, label: f.label || title(f.name) }));
+    const kept = (await sovra.recall()) || {};
+    const items = Array.isArray(kept[key]) ? kept[key] : (kept[key] = []);
+    let editing = null, removing = null, query = "";
+    // Typing keeps the box: only the list under it is drawn again.
+    const finder = options.search && search(options.search === true ? "Search" : options.search, text => { query = text; drawList(); });
+    const listPlace = h("div", {});
+    const save = async () => { await sovra.remember(kept); draw(); };
+    const input = (f, value) => {
+      const common = { name: f.name, "aria-label": f.label, required: f.required || null, placeholder: f.placeholder || null };
+      if (f.choices) return h("select", common, f.choices.map(choice => h("option", { value: choice, selected: value === choice || null }, choice)));
+      if (f.type === "long") return h("textarea", { ...common, value: value ?? "" });
+      return h("input", { ...common, type: f.type || "text", value: value ?? "", step: f.type === "number" ? "any" : null });
+    };
+    const form = item => h("form", { class: "card", onsubmit: async event => {
+      event.preventDefault();
+      const values = Object.fromEntries(fields.map(f => {
+        const raw = event.target.elements[f.name].value;
+        return [f.name, f.type === "number" ? (raw === "" ? null : Number(raw)) : raw.trim()];
+      }));
+      if (item) Object.assign(item, values); else items.unshift({ id: `${Date.now()}`, ...values });
+      editing = null; await save(); toast(item ? "Saved" : "Added");
+    } }, fields.map(f => field(f.label, input(f, item ? item[f.name] : f.value), f.hint)),
+      h("div", { class: "row" }, h("button", { type: "submit", class: "primary" }, item ? "Save" : (options.add || "Add")), button("Cancel", () => { editing = null; draw(); }, { quiet: true })));
+    const describe = item => {
+      if (options.show) return options.show(item);
+      const rest = fields.slice(1).map(f => item[f.name]).filter(value => value !== null && value !== undefined && value !== "");
+      return { title: item[fields[0].name] || "Untitled", note: rest.length ? rest.join(" · ") : null };
+    };
+    const row = item => {
+      if (editing === item.id) return form(item);
+      const shown = describe(item), done = options.done;
+      const tick = done && h("input", { type: "checkbox", checked: Boolean(item[done]), "aria-label": `${shown.title}: ${options.doneLabel || "Done"}`, onchange: async event => { item[done] = event.target.checked; await save(); } });
+      const actions = [...(shown.actions || []),
+        button("Change", () => { editing = item.id; removing = null; draw(); }, { quiet: true }),
+        button(removing === item.id ? "Press again to remove" : "Remove", async () => {
+          if (removing !== item.id) { removing = item.id; draw(); return; }
+          items.splice(items.indexOf(item), 1); removing = null; await save(); toast("Removed");
+        }, { quiet: true, danger: removing === item.id })];
+      return h("div", { class: `item ${done && item[done] ? "dim" : ""}` }, tick, shown.icon && h("span", { class: `mark ${tone(shown.tone) || ""}` }, icon(shown.icon)), words(shown), ending({ ...shown, actions }));
+    };
+    function drawList() {
+      const matches = item => !query || fields.some(f => String(item[f.name] ?? "").toLowerCase().includes(query));
+      const visible = items.filter(item => (!options.filter || options.filter(item)) && matches(item));
+      listPlace.replaceChildren(visible.length ? h("div", { class: "list" }, visible.map(row))
+        : empty(query ? "Nothing matches that search." : options.empty || "Nothing here yet. Press the button above to add the first one."));
+    }
+    function draw() {
+      drawList();
+      show(place,
+        options.summary && options.summary(items),
+        editing === "new" ? form(null) : button(options.add || "Add", () => { editing = "new"; removing = null; draw(); }, { primary: true, icon: "plus" }),
+        items.length > 0 && finder, listPlace);
+      seen.add(place);
+    }
+    draw();
+    return items;
+  }
   const loads = new Map(); let started = 0, whole = null, markup = [];
   // Loads, shows progress, and on failure says so with a way to try again.
   async function load(where, get, draw) {
@@ -239,5 +312,5 @@ const ui = (() => {
   window.addEventListener("sovra-changed", () => { const before = started; setTimeout(() => { if (started === before) refresh(); }, 400); });
   // The browser's own message box cannot open here, so its words go on the page.
   window.alert = toast;
-  return Object.freeze({ h, show, load, refresh, start, icon, header, section, hero, list, timeline, progress, field, search, tabs, toast, chart, when, rows, table, stat, card, badge, empty, button, bars, line, board, date, number, money, daysUntil, title });
+  return Object.freeze({ h, show, load, entries, refresh, start, icon, header, section, hero, list, timeline, progress, field, search, tabs, toast, chart, when, rows, table, stat, card, badge, empty, button, bars, line, board, date, number, money, daysUntil, title });
 })();

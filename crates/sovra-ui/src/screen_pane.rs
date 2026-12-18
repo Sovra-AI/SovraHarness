@@ -40,6 +40,8 @@ struct OpenScreen {
     code: bool,
     confirm_remove: bool,
     picking: bool,
+    /// Covers the chat to give the screen all the room; the chat is one press away.
+    full: bool,
 }
 
 enum Stage {
@@ -68,6 +70,12 @@ impl Shell {
         self.screen.next_request += 1;
         let request_id = self.screen.next_request;
         let chat = self.state.session_id.clone();
+        // A changed screen opens again at the size the person chose for it.
+        let full = self
+            .screen
+            .open
+            .as_ref()
+            .is_some_and(|open| open.id == id && open.full);
         // Dropping the old page closes its session before the new one opens.
         self.screen.open = None;
         let (opening, session_id) = (id.clone(), chat.clone());
@@ -102,6 +110,7 @@ impl Shell {
             code: false,
             confirm_remove: false,
             picking: false,
+            full,
         });
         cx.notify();
     }
@@ -246,6 +255,9 @@ impl Shell {
     fn uncover_chat(&mut self) {
         if !self.inspector_docked {
             self.screen.open = None;
+        } else if let Some(open) = &mut self.screen.open {
+            // Full size hides the chat, where the next step is.
+            open.full = false;
         }
     }
 
@@ -298,6 +310,10 @@ impl Shell {
         };
         open.picking = !open.picking;
         let on = open.picking;
+        // What to do with the part is said in the chat, so it must be in view.
+        if on {
+            open.full = false;
+        }
         view.update(cx, |view, _| view.pick(on));
         cx.notify();
     }
@@ -329,6 +345,11 @@ impl Shell {
     }
 
     /// The pane, when the chat on show has a screen open.
+    /// Whether the open screen was made full size, covering the chat.
+    pub(crate) fn screen_full(&self) -> bool {
+        self.shown_screen().is_some_and(|open| open.full)
+    }
+
     pub(crate) fn render_screen(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
         let open = self.shown_screen()?;
         let t = design::tokens(cx);
@@ -406,6 +427,29 @@ impl Shell {
                     .sovra_text(TextRole::SectionTitle, cx)
                     .child(title.to_owned()),
             )
+            // A small window shows the screen over the chat already.
+            .children(self.inspector_docked.then(|| {
+                design::button(
+                    "screen-full",
+                    if open.full {
+                        "Show the chat"
+                    } else {
+                        "Full size"
+                    },
+                    cx,
+                )
+                .accessibility_label(if open.full {
+                    "Make the screen smaller and show the chat beside it"
+                } else {
+                    "Make the screen fill the window"
+                })
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    if let Some(open) = &mut shell.screen.open {
+                        open.full = !open.full;
+                    }
+                    cx.notify();
+                }))
+            }))
             .child(
                 design::button("screen-close", "Close", cx)
                     .accessibility_label("Close this screen and go back to the chat")
@@ -559,7 +603,8 @@ impl Shell {
         }
         let t = design::tokens(cx);
         let request = format!(
-            "/build-ui Fix the screen I have open. Part of it is not working. It reported: {}",
+            "{}{}",
+            sovra_core::screens::FIX_REQUEST,
             open.problems.join("; ")
         );
         Some(

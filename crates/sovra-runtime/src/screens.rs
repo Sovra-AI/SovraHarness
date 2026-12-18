@@ -21,7 +21,7 @@ use sovra_core::screens::{
     ScreenChange, ScreenCheck, ScreenCommand, ScreenDraft, ScreenEvent, ScreenMaker,
     ScreenQuestion, ScreenRequest, ScreenSource, ScreenSpec, ScreenStep, SeenAnswer,
     UNKEPT_SCREEN_DAYS, UNKEPT_SCREEN_MESSAGE, bind_sources, describe_request, design_notes,
-    permission, screen_data_id,
+    permission, screen_data_id, stray_details, unknown_detail,
 };
 use tokio::sync::oneshot;
 
@@ -537,6 +537,13 @@ impl ScreenRuntime {
         }
         let allowed = self.allowed(id).await;
         let arguments = source.arguments_with(asked);
+        let schema = offers
+            .iter()
+            .find(|offer| offers_source(offer, source))
+            .map(|offer| &offer.tool.input_schema);
+        if let Some(problem) = schema.and_then(|schema| unknown_detail(schema, &arguments)) {
+            return Err(format!("{}: {problem}", source.label));
+        }
         match permission(source, access(&offers, source), asked, &allowed) {
             Permission::Run => {}
             Permission::Refuse => {
@@ -737,6 +744,10 @@ impl ScreenMaker for ScreenRuntime {
         }
     }
 
+    fn has_screen(&self, session_id: &str) -> bool {
+        self.state().latest.contains_key(session_id)
+    }
+
     fn may_ask(&self, session_id: &str) -> Result<(), String> {
         let state = self.state();
         match state.steps.get(session_id) {
@@ -780,6 +791,9 @@ impl ScreenMaker for ScreenRuntime {
             &draft.script,
             sources,
         )?;
+        if let Some(problem) = stray_details(&spec.script, &spec.sources, &offers) {
+            return Err(problem);
+        }
         let notes = design_notes(&spec);
         // Twice at most: a plain form may be right as it is, and nobody waits forever.
         let sent_back = {
@@ -856,8 +870,12 @@ impl ScreenMaker for ScreenRuntime {
         next.html = change.html.unwrap_or(next.html);
         next.css = change.css.unwrap_or(next.css);
         next.script = change.script.unwrap_or(next.script);
+        let offers = (self.inner.offers)(session_id);
         if let Some(drafts) = change.data {
-            next.sources = bind_sources(drafts, &(self.inner.offers)(session_id))?;
+            next.sources = bind_sources(drafts, &offers)?;
+        }
+        if let Some(problem) = stray_details(&next.script, &next.sources, &offers) {
+            return Err(problem);
         }
         let summary = change.summary.unwrap_or(next.summary);
         let mut next =

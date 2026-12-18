@@ -103,6 +103,22 @@ fn a_saved_screen_opens_from_its_card_and_asks_first_in_any_window(cx: &mut Test
                     pane.right() <= px(width) + px(1.) && pane.bottom() <= px(height) + px(1.),
                     "the pane leaves the window at {where_}: {pane:?}"
                 );
+                // Beside the chat in a wide window, Full size gives it the whole body and
+                // Show the chat puts it back. A small window shows it over the chat already.
+                if width >= 2000. {
+                    window.click("screen-full", cx);
+                    window.render_frame(cx);
+                    let full = window.find("screen-pane").bounds();
+                    assert!(
+                        full.size.width > pane.size.width * 1.5,
+                        "Full size leaves the chat beside it at {where_}: {full:?} from {pane:?}"
+                    );
+                    window.click("screen-full", cx);
+                    window.render_frame(cx);
+                    assert_eq!(window.find("screen-pane").bounds(), pane, "{where_}");
+                } else {
+                    assert!(window.try_find("screen-full").is_none(), "{where_}");
+                }
                 for control in [
                     "screen-keep",
                     "screen-code",
