@@ -16,6 +16,8 @@ not relabelled as a personal statement by the user.
 Corrections retain older facts and link the replacement. Stopping use excludes
 evidence from recall while retaining history. These actions are not secure erasure.
 Only `sovra-store-surreal` implements the database details behind `MemoryStore`.
+What is said in a [project](projects.md) is recalled only in that project's chats, and an
+update learned there never replaces a detail your other chats use.
 Folder indexing is separate; see [Skills and folder knowledge](skills-and-file-knowledge.md).
 
 ## One ordinary chat turn

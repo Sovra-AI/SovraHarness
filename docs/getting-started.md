@@ -79,8 +79,8 @@ limits are documented in [development](development.md#sign-in-integration-status
 ## The guided tour
 
 The first time you sign in, on an empty Chat page, a guided tour opens above
-the page and walks you through Sovra in 14 short steps: what Sovra is, giving
-it an AI, asking a question, **Skills**, **Plugins**, **Knowledge**,
+the page and walks you through Sovra in 15 short steps: what Sovra is, giving
+it an AI, asking a question, **Projects**, **Skills**, **Plugins**, **Knowledge**,
 **Connections**, the AI **Team**, **Code**, **Schedules**, saved work
 (**Artifacts**), **Groups**, **Training** and **Settings**. Each step says
 what the page is for in everyday words and suggests one thing to try.
@@ -176,6 +176,7 @@ group does not help. See [Teach a real AI model](training.md#teach-a-real-ai-mod
 | --- | --- |
 | See or change your chat AI | [My AIs](models.md#my-ais) |
 | Attach a document, picture or recording | [Files in chat](files.md) |
+| Keep the chats and files for one thing together | [Projects](projects.md) |
 | Read or search a folder | [Skills and file knowledge](skills-and-file-knowledge.md) |
 | See what Sovra remembers and where it came from | [Reviewing knowledge](knowledge.md) |
 | Ask several helpers together or keep a reply | [Teams and artifacts](teams-and-artifacts.md) |

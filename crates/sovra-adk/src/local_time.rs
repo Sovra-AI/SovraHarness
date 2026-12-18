@@ -26,13 +26,14 @@ pub(crate) fn now() -> Timestamp {
     Timestamp(jiff::Timestamp::now().as_millisecond())
 }
 
-struct LocalTimeModel {
+/// Puts one line of standing context ahead of every model call.
+struct LeadingLine {
     inner: Arc<dyn Llm>,
     line: String,
 }
 
 #[async_trait::async_trait]
-impl Llm for LocalTimeModel {
+impl Llm for LeadingLine {
     fn name(&self) -> &str {
         self.inner.name()
     }
@@ -61,9 +62,24 @@ impl AdkHarness {
     pub fn with_local_time(&self, zone: &LocalZone, now: Timestamp) -> Result<Self, Error> {
         let mut base = self.clone();
         base.keep_plain_model();
-        base.llm = Arc::new(LocalTimeModel {
+        base.llm = Arc::new(LeadingLine {
             inner: self.llm.clone(),
             line: zone.now_for_ai(now),
+        });
+        base.rebuild(self.base_instruction.clone(), self.base_tools.clone())
+    }
+
+    /// Tells every model call this turn which project the chat is in and what
+    /// the person wrote about it. `None` leaves the turn unchanged.
+    pub fn with_project(&self, guidance: Option<String>) -> Result<Self, Error> {
+        let Some(line) = guidance else {
+            return Ok(self.clone());
+        };
+        let mut base = self.clone();
+        base.keep_plain_model();
+        base.llm = Arc::new(LeadingLine {
+            inner: self.llm.clone(),
+            line,
         });
         base.rebuild(self.base_instruction.clone(), self.base_tools.clone())
     }

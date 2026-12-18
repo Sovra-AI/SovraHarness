@@ -1,0 +1,371 @@
+//! Projects, end to end through the shell with a scripted runtime.
+
+use std::path::PathBuf;
+
+use gpui_kit::component::Root;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle, px, size};
+use sovra_core::models::InterfaceScale;
+use sovra_core::projects::{
+    Project, ProjectBook, ProjectCommand, ProjectEvent, ProjectSource, SourceKind,
+};
+use sovra_core::{Command, Event, NavTab, Timestamp};
+use sovra_runtime::Client;
+use sovra_ui::{Shell, design};
+
+use crate::nav::click_in_sidebar;
+
+struct Page {
+    window: WindowHandle<Root>,
+    shell: Entity<Shell>,
+    commands: async_channel::Receiver<Command>,
+    events: async_channel::Sender<Event>,
+}
+
+fn open(cx: &mut TestAppContext, width: f32, height: f32, projects: Vec<Project>) -> Page {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let page = Page {
+        window,
+        shell: shell.expect("headless test fixture is available"),
+        commands,
+        events,
+    };
+    page.tell(cx, ProjectEvent::Loaded(projects));
+    page
+}
+
+impl Page {
+    fn tell(&self, cx: &mut TestAppContext, event: ProjectEvent) {
+        self.events
+            .send_blocking(Event::Projects(event))
+            .expect("headless test fixture is available");
+        settle(cx);
+    }
+
+    fn click(&self, cx: &mut TestAppContext, id: impl Into<gpui_kit::ElementId>) {
+        let id = id.into();
+        cx.update_window(self.window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find(id.clone()).visible(), "{id:?} is not on screen");
+            window.click(id, cx);
+            window.render_frame(cx);
+        })
+        .expect("headless test fixture is available");
+        settle(cx);
+    }
+
+    fn type_text(&self, cx: &mut TestAppContext, id: &'static str, text: &str) {
+        self.click(cx, id);
+        cx.update_window(self.window.into(), |_, window, cx| {
+            window.input(text, cx);
+            window.render_frame(cx);
+        })
+        .expect("headless test fixture is available");
+    }
+
+    fn asked(&self) -> Vec<ProjectCommand> {
+        std::iter::from_fn(|| self.commands.try_recv().ok())
+            .filter_map(|command| match command {
+                Command::Projects(command) => Some(command),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn shows(&self, cx: &mut TestAppContext, id: impl Into<gpui_kit::ElementId>) -> bool {
+        let id = id.into();
+        cx.update_window(self.window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find(id).is_some()
+        })
+        .expect("headless test fixture is available")
+    }
+
+    fn go(&self, cx: &mut TestAppContext) {
+        cx.update_window(self.window.into(), |_, window, cx| {
+            click_in_sidebar(window, "nav-projects", cx);
+            window.render_frame(cx);
+        })
+        .expect("headless test fixture is available");
+        settle(cx);
+    }
+}
+
+fn settle(cx: &mut TestAppContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+}
+
+fn kitchen() -> Project {
+    let mut book = ProjectBook::default();
+    book.create("kitchen", "Kitchen refit", Timestamp(1))
+        .expect("headless test fixture is available");
+    let source = |path: &str, kind, on| ProjectSource {
+        path: PathBuf::from(path),
+        kind,
+        on,
+        shared: false,
+    };
+    book.add_sources(
+        "kitchen",
+        None,
+        vec![
+            source("/home/ann/Kitchen quotes", SourceKind::Folder, true),
+            source("/data/projects/kitchen/plan.pdf", SourceKind::File, true),
+            source("/data/projects/kitchen/Sizes.md", SourceKind::Note, false),
+        ],
+        Timestamp(2),
+    )
+    .expect("headless test fixture is available")
+}
+
+#[gpui_kit::test]
+fn a_name_is_enough_to_start_a_project(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., Vec::new());
+    page.go(cx);
+    page.asked();
+    page.type_text(cx, "project-name-input", "Kitchen refit");
+    page.click(cx, "project-create");
+    let asked = page.asked();
+    let Some(ProjectCommand::Create { id, name, chat }) = asked.first().cloned() else {
+        panic!("{asked:?}");
+    };
+    assert_eq!((name.as_str(), chat), ("Kitchen refit", None));
+
+    let mut book = ProjectBook::default();
+    let project = book.create(&id, &name, Timestamp(5)).unwrap();
+    page.tell(cx, ProjectEvent::Changed(Box::new(project)));
+    assert!(page.shows(cx, "project-title"), "the new project opens");
+    assert!(page.shows(cx, "project-empty"));
+    for quiet in ["project-sources", "project-chats", "project-saved"] {
+        assert!(!page.shows(cx, quiet), "{quiet} appears only when used");
+    }
+
+    // A chat started here is in the project before anything is sent.
+    page.click(cx, "project-new-chat");
+    let asked = page.asked();
+    let session = page
+        .shell
+        .read_with(cx, |shell, _| shell.workspace().session_id.clone());
+    assert!(
+        asked.contains(&ProjectCommand::AddChat {
+            id,
+            session_id: session
+        }),
+        "{asked:?}"
+    );
+    assert!(page.shows(cx, "chat-project-strip"));
+}
+
+#[gpui_kit::test]
+fn a_failed_create_keeps_the_typed_name(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., Vec::new());
+    page.go(cx);
+    page.type_text(cx, "project-name-input", "Italy");
+    page.click(cx, "project-create");
+    page.tell(
+        cx,
+        ProjectEvent::Failed {
+            id: None,
+            message: "The disk is full.".into(),
+        },
+    );
+    assert!(page.shows(cx, "projects-notice"));
+    page.asked();
+    page.click(cx, "project-create");
+    assert!(
+        matches!(page.asked().first(), Some(ProjectCommand::Create { name, .. }) if name == "Italy")
+    );
+}
+
+#[gpui_kit::test]
+fn things_can_be_switched_off_and_removed(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., vec![kitchen()]);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    page.asked();
+    page.click(cx, ("project-source-on", 0usize));
+    assert_eq!(
+        page.asked(),
+        [ProjectCommand::SetSourceOn {
+            id: "kitchen".into(),
+            path: "/home/ann/Kitchen quotes".into(),
+            on: false
+        }]
+    );
+    page.click(cx, ("project-source-remove", 1usize));
+    assert_eq!(page.asked(), [], "removing asks once more");
+    page.click(cx, ("project-source-remove", 1usize));
+    assert_eq!(
+        page.asked(),
+        [ProjectCommand::RemoveSource {
+            id: "kitchen".into(),
+            path: "/data/projects/kitchen/plan.pdf".into()
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn a_note_is_written_inside_the_project(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., vec![kitchen()]);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    page.click(cx, "project-add");
+    page.click(cx, "project-add-note");
+    page.type_text(cx, "project-note-title", "Colours");
+    page.type_text(cx, "project-note-text", "Sage green");
+    page.asked();
+    page.click(cx, "project-note-save");
+    assert_eq!(
+        page.asked(),
+        [ProjectCommand::AddNote {
+            id: "kitchen".into(),
+            title: "Colours".into(),
+            text: "Sage green".into()
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn deleting_asks_twice_and_can_be_undone(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., vec![kitchen()]);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    page.asked();
+    page.click(cx, "project-delete");
+    assert_eq!(page.asked(), []);
+    page.click(cx, "project-delete");
+    assert_eq!(
+        page.asked(),
+        [ProjectCommand::Delete {
+            id: "kitchen".into()
+        }]
+    );
+    let mut book = ProjectBook::new(vec![kitchen()]);
+    let deleted = book.delete("kitchen", Timestamp(9)).unwrap();
+    page.tell(cx, ProjectEvent::Changed(Box::new(deleted)));
+    assert!(!page.shows(cx, ("project-card", 0usize)));
+    page.click(cx, "projects-deleted");
+    page.click(cx, ("project-restore", 0usize));
+    assert_eq!(
+        page.asked(),
+        [ProjectCommand::Restore {
+            id: "kitchen".into()
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn files_dropped_on_a_project_chat_join_the_project(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., vec![kitchen()]);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    page.click(cx, "project-new-chat");
+    page.asked();
+    cx.update_window(page.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let at = window.find("sovra-chat-main").bounds().center();
+        let paths = gpui_kit::ExternalPaths(["/home/ann/tiles.jpg".into()].into_iter().collect());
+        window.dispatch_event(
+            gpui_kit::PlatformInput::FileDrop(gpui_kit::FileDropEvent::Entered {
+                position: at,
+                paths,
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui_kit::PlatformInput::FileDrop(gpui_kit::FileDropEvent::Submit { position: at }),
+            cx,
+        );
+    })
+    .unwrap();
+    settle(cx);
+    assert_eq!(
+        page.asked(),
+        [ProjectCommand::AddPaths {
+            id: "kitchen".into(),
+            paths: vec!["/home/ann/tiles.jpg".into()]
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn the_chat_says_what_it_uses_and_lets_the_person_choose(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., vec![kitchen()]);
+    assert!(
+        !page.shows(cx, "chat-project-strip"),
+        "an ordinary chat says nothing about projects"
+    );
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    page.click(cx, "project-new-chat");
+    page.asked();
+    cx.update_window(page.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let label = window
+            .find("chat-project-strip")
+            .label()
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            label.contains("Kitchen refit") && label.contains("Using 2 things"),
+            "{label}"
+        );
+    })
+    .unwrap();
+    page.click(cx, "chat-project-using");
+    page.click(cx, ("project-source-on", 2usize));
+    assert_eq!(
+        page.asked(),
+        [ProjectCommand::SetSourceOn {
+            id: "kitchen".into(),
+            path: "/data/projects/kitchen/Sizes.md".into(),
+            on: true
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn the_page_fits_every_window_and_text_size(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (1280., 820., 200)] {
+        let page = open(cx, width, height, vec![kitchen()]);
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::from_percent(scale), cx));
+        cx.update_window(page.window.into(), |_, window, cx| {
+            page.shell
+                .update(cx, |shell, cx| shell.select_tab(NavTab::Projects, cx));
+            window.render_frame(cx);
+            let area = window.find("projects-page").bounds();
+            for id in ["project-create", "project-name-input"] {
+                let item = window.find(id).bounds();
+                assert!(
+                    item.left() >= area.left() && item.right() <= area.right(),
+                    "{width}x{height}@{scale}: {id} {item:?} in {area:?}"
+                );
+            }
+            window.scroll(
+                "projects-page",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-200.))),
+                cx,
+            );
+            window.render_frame(cx);
+            window.click(("project-card", 0usize), cx);
+            window.render_frame(cx);
+            for id in ["project-new-chat", "project-add", "project-delete"] {
+                let item = window.find(id).bounds();
+                assert!(
+                    item.left() >= area.left() && item.right() <= area.right(),
+                    "{width}x{height}@{scale}: {id} {item:?} in {area:?}"
+                );
+            }
+        })
+        .unwrap();
+    }
+}

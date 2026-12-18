@@ -149,6 +149,7 @@ impl MemoryStore for Store {
 fn claims(count: usize) -> VecDeque<MemoryClaim> {
     (0..count)
         .map(|index| MemoryClaim {
+            apart: Vec::new(),
             episode: Episode {
                 id: EpisodeId(format!("episode:{index}")),
                 session_id: format!("chat-{index}"),

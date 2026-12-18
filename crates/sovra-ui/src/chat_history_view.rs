@@ -38,13 +38,22 @@ pub(crate) fn render_chat_history_section(
     let t = design::tokens(cx);
     let reference_now = crate::shell::wall_time();
     // "Today" and "Yesterday" are days on the person's own clock.
-    let grouped = sovra_core::group_threads_in(
+    let mut grouped = sovra_core::group_threads_in(
         &state.threads,
         state.history_filter,
         &state.history_search,
         reference_now,
         &state.local_zone_or_utc(),
     );
+
+    // A deleted project takes its chats with it, until it is restored.
+    grouped
+        .pinned
+        .retain(|thread| !state.projects.hides_chat(&thread.id));
+    for (_, items) in &mut grouped.groups {
+        items.retain(|thread| !state.projects.hides_chat(&thread.id));
+    }
+    grouped.groups.retain(|(_, items)| !items.is_empty());
 
     // Shown only while saved conversations cannot be read or written.
     let notice = state
@@ -196,6 +205,11 @@ fn render_thread_list(
                 ThreadRowFlags {
                     active: thread.id == state.session_id,
                     renaming: state.renaming_thread_id.as_deref() == Some(&thread.id),
+                    project: state
+                        .projects
+                        .book
+                        .of_chat(&thread.id)
+                        .map(|project| project.name.as_str()),
                 },
                 reference_now,
                 rename_thread_input,
@@ -312,9 +326,11 @@ impl HistoryLineKind {
 
 /// Whether this history row is the open conversation, and whether its name is being edited.
 #[derive(Clone, Copy)]
-struct ThreadRowFlags {
+struct ThreadRowFlags<'a> {
     active: bool,
     renaming: bool,
+    /// The project the conversation is in.
+    project: Option<&'a str>,
 }
 
 /// A history title or preview. A leading known shortcut is the same pill used
@@ -389,7 +405,7 @@ fn render_thread_row(
     thread: &ChatThread,
     skills: &SkillCatalog,
     idx: usize,
-    flags: ThreadRowFlags,
+    flags: ThreadRowFlags<'_>,
     reference_now: Timestamp,
     rename_thread_input: &Entity<InputState>,
     cx: &mut Context<Shell>,
@@ -490,6 +506,32 @@ fn render_thread_row(
                     .min_w_0()
                     .gap(t.space.hair)
                     .child(title_row)
+                    .children(flags.project.map(|name| {
+                        h_flex()
+                            .id(("chat-thread-project", idx))
+                            .test_support()
+                            .aria_label(format!("In the project {name}"))
+                            .w_full()
+                            .min_w_0()
+                            .items_center()
+                            .gap(t.space.hair)
+                            .child(
+                                Icon::new(IconName::Folder)
+                                    .xsmall()
+                                    .flex_shrink_0()
+                                    .text_color(t.text_secondary),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_left()
+                                    .sovra_text(TextRole::Caption, cx)
+                                    .text_color(t.text_secondary)
+                                    .child(name.to_owned()),
+                            )
+                    }))
                     .children(preview),
             )
             .on_click(cx.listener(move |shell, _, _, cx| shell.select_thread(&thread_id, cx))),
@@ -573,6 +615,17 @@ fn render_thread_actions(
                 shell.begin_rename_thread(&id_ren, window, cx);
             })),
         )
+        .children((!thread.is_untouched_draft()).then(|| {
+            let id = thread.id.clone();
+            action_btn(
+                ("chat-thread-project-move", idx),
+                IconName::FolderPlus,
+                "Put in a project",
+                "Put this conversation in a project",
+                cx,
+            )
+            .on_click(cx.listener(move |shell, _, _, cx| shell.choose_project_for(&id, cx)))
+        }))
         .child({
             // Deleting asks twice: the first click only arms the button.
             let armed =

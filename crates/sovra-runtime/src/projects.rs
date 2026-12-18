@@ -1,0 +1,830 @@
+//! Projects: applies changes in order, keeps them saved, and answers "what may
+//! this chat read?" for every reader ([`ProjectGate`]).
+//!
+//! Changes are applied in memory before the next command is taken, so a chat
+//! added to a project is inside it before its first message runs. Copying files
+//! and writing to the store happen after, in this runtime's own tasks.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_channel::{Receiver, Sender};
+use sovra_core::file_index::{FileIndex, IndexCommand};
+use sovra_core::projects::{
+    FileScope, MAX_PROJECT_NOTE, PROJECT_RECORD, Project, ProjectBook, ProjectCommand,
+    ProjectError, ProjectEvent, ProjectSource, SourceKind, note_file_name,
+};
+use sovra_core::{Command, Event, MemoryStore};
+use tokio::sync::watch;
+
+mod files;
+#[cfg(test)]
+mod tests;
+
+/// How long a reader waits for projects to be read at start before it refuses.
+const OPEN_WAIT: Duration = Duration::from_secs(5);
+const RETRY: Duration = Duration::from_secs(5);
+const PAGE: usize = 100;
+/// One file copied into a project.
+const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
+/// Chats opened with a project that the recent list does not hold.
+const MAX_LOADED_CHATS: usize = 200;
+const NOT_OPEN: &str = "Sovra couldn't open your projects, so it is not reading saved details or folders yet. Wait a moment and try again.";
+const NOT_SAVED: &str =
+    "Your latest project changes could not be saved yet. Sovra keeps trying while it is open.";
+const CHANGED_ELSEWHERE: &str =
+    "This project was changed on another computer. It has been reloaded; make your change again.";
+
+/// Who is reading.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Viewer {
+    /// The person, on a page that shows everything they saved.
+    Owner,
+    /// A chat, by conversation ID.
+    Chat(String),
+    /// Work outside any chat: Code, or a question from someone in a group.
+    Outside,
+}
+
+impl Viewer {
+    fn session(&self) -> Option<&str> {
+        match self {
+            Self::Chat(session) => Some(session),
+            Self::Owner | Self::Outside => None,
+        }
+    }
+}
+
+/// The projects as they are now. `None` until they are read; readers wait for
+/// that, and refuse rather than guess when it does not happen.
+#[derive(Debug, Clone)]
+pub(crate) struct ProjectGate(watch::Sender<Option<Arc<ProjectBook>>>);
+
+impl Default for ProjectGate {
+    /// No projects: every chat reads what it always did.
+    fn default() -> Self {
+        Self(watch::Sender::new(Some(Arc::default())))
+    }
+}
+
+impl ProjectGate {
+    pub(crate) async fn book(&self) -> Result<Arc<ProjectBook>, String> {
+        let mut changes = self.0.subscribe();
+        let open = tokio::time::timeout(OPEN_WAIT, changes.wait_for(Option::is_some)).await;
+        match open {
+            Ok(Ok(book)) => book.clone().ok_or_else(|| NOT_OPEN.to_owned()),
+            _ => Err(NOT_OPEN.to_owned()),
+        }
+    }
+
+    pub(crate) async fn files(&self, session: Option<&str>) -> Result<FileScope, String> {
+        Ok(self.book().await?.files_for(session))
+    }
+
+    /// What the AI is told about the project this chat is in.
+    pub(crate) async fn guidance(&self, session: &str) -> Option<String> {
+        self.book().await.ok()?.guidance(session)
+    }
+
+    fn publish(&self, book: Option<ProjectBook>) {
+        self.0.send_replace(book.map(Arc::new));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set(&self, book: ProjectBook) {
+        self.publish(Some(book));
+    }
+
+    /// The folder reader for one conversation.
+    pub(crate) fn scoped(
+        &self,
+        reader: Option<&Arc<dyn sovra_core::file_index::IndexedFiles>>,
+        session: Option<&str>,
+    ) -> Option<Arc<dyn sovra_core::file_index::IndexedFiles>> {
+        reader.map(|inner| {
+            Arc::new(files::ScopedFiles {
+                inner: inner.clone(),
+                gate: self.clone(),
+                session: session.map(str::to_owned),
+            }) as Arc<dyn sovra_core::file_index::IndexedFiles>
+        })
+    }
+}
+
+/// Whether `viewer` may use something learned in `source`.
+pub(crate) fn may_recall(book: &ProjectBook, viewer: &Viewer, source: &str) -> bool {
+    matches!(viewer, Viewer::Owner) || book.may_recall(viewer.session(), source)
+}
+
+/// What the projects runtime needs from the rest of Sovra.
+pub(crate) struct Services {
+    pub(crate) store: Option<Arc<dyn MemoryStore>>,
+    pub(crate) index: Option<Arc<dyn FileIndex>>,
+    /// Folder changes that the person did not ask for by name in Knowledge.
+    pub(crate) index_commands: Option<Sender<IndexCommand>>,
+    pub(crate) commands: Sender<Command>,
+    /// Where each project's own folder is made. `None` takes folders only.
+    pub(crate) directory: Option<PathBuf>,
+}
+
+pub(crate) struct ProjectsRuntime {
+    shared: Arc<Shared>,
+    saves: Sender<Project>,
+    saver: tokio::task::JoinHandle<()>,
+    jobs: tokio::task::JoinSet<()>,
+    handle: tokio::runtime::Handle,
+}
+
+struct Shared {
+    gate: ProjectGate,
+    services: Services,
+    events: Sender<Event>,
+    saves: Sender<Project>,
+    /// Every change reads, edits and publishes the book under this lock.
+    writing: std::sync::Mutex<()>,
+    /// The window has asked for its projects. Nothing is said about opening
+    /// them before that.
+    asked: std::sync::atomic::AtomicBool,
+}
+
+impl Shared {
+    fn asked(&self) -> bool {
+        self.asked.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    async fn say(&self, event: ProjectEvent) {
+        let _ = self.events.send(Event::Projects(event)).await;
+    }
+
+    async fn failed(&self, id: Option<&str>, message: String) {
+        self.say(ProjectEvent::Failed {
+            id: id.map(str::to_owned),
+            message,
+        })
+        .await;
+    }
+
+    /// Applies one change at once, then queues what changed to be saved.
+    fn apply(
+        &self,
+        change: impl FnOnce(&mut ProjectBook) -> Result<Vec<Project>, ProjectError>,
+    ) -> Result<Vec<Project>, String> {
+        let _writing = self
+            .writing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(current) = self.gate.0.borrow().clone() else {
+            return Err(NOT_OPEN.to_owned());
+        };
+        let mut next = (*current).clone();
+        let mut changed = change(&mut next).map_err(|error| error.0)?;
+        changed.retain(|project| {
+            current
+                .get(&project.id)
+                .is_none_or(|old| old.revision != project.revision)
+        });
+        self.gate.publish(Some(next));
+        for project in &changed {
+            let _ = self.saves.try_send(project.clone());
+        }
+        Ok(changed)
+    }
+
+    async fn run(
+        &self,
+        id: Option<&str>,
+        change: impl FnOnce(&mut ProjectBook) -> Result<Vec<Project>, ProjectError>,
+    ) -> bool {
+        match self.apply(change) {
+            Ok(changed) => {
+                for (at, project) in changed.iter().enumerate() {
+                    // One step can touch a project twice; only its final state
+                    // is worth telling.
+                    if changed[at + 1..].iter().any(|later| later.id == project.id) {
+                        continue;
+                    }
+                    self.say(ProjectEvent::Changed(Box::new(project.clone())))
+                        .await;
+                }
+                true
+            }
+            Err(message) => {
+                self.failed(id, message).await;
+                false
+            }
+        }
+    }
+
+    /// The project's own folder, made private to this account.
+    fn home(&self, id: &str) -> Result<PathBuf, String> {
+        let directory = self
+            .services
+            .directory
+            .as_ref()
+            .ok_or("Files can't be added in this session. Add a folder instead.")?;
+        crate::private_storage::private_directory(directory)?;
+        let home = directory.join(id);
+        crate::private_storage::private_directory(&home)?;
+        std::fs::canonicalize(&home).map_err(|error| reason(&error))
+    }
+
+    /// Checks and copies on a blocking worker, then adds what worked.
+    async fn add(self: Arc<Self>, id: String, request: Request) {
+        let worker = self.clone();
+        let for_id = id.clone();
+        let prepared = tokio::task::spawn_blocking(move || worker.prepare(&for_id, request)).await;
+        let prepared = match prepared {
+            Ok(Ok(prepared)) => prepared,
+            Ok(Err(message)) => return self.failed(Some(&id), message).await,
+            Err(error) => {
+                tracing::error!(%error, "adding to a project stopped");
+                let message = "Adding stopped unexpectedly. Try again.".to_owned();
+                return self.failed(Some(&id), message).await;
+            }
+        };
+        let Prepared {
+            home,
+            sources,
+            problems,
+        } = prepared;
+        let added = sources.len();
+        if added > 0 {
+            let folders = roots_to_read(home.as_deref(), &sources);
+            let copies: Vec<PathBuf> = sources
+                .iter()
+                .filter(|source| source.kind != SourceKind::Folder)
+                .map(|source| source.path.clone())
+                .collect();
+            // The project claims the folders before they are connected, so no
+            // other chat can read one in between.
+            if !self
+                .run(Some(&id), |book| {
+                    book.add_sources(&id, home.as_deref(), sources, crate::now())
+                        .map(|project| vec![project])
+                })
+                .await
+            {
+                let _ = tokio::task::spawn_blocking(move || {
+                    for copy in copies {
+                        let _ = std::fs::remove_file(copy);
+                    }
+                })
+                .await;
+                return;
+            }
+            if let Some(index) = &self.services.index_commands {
+                for path in folders {
+                    let _ = index.send(IndexCommand::AddRoot { path }).await;
+                }
+            }
+        }
+        self.say(ProjectEvent::Added {
+            id,
+            added,
+            problems,
+        })
+        .await;
+    }
+
+    fn prepare(&self, id: &str, request: Request) -> Result<Prepared, String> {
+        let mut prepared = Prepared::default();
+        match request {
+            Request::Note { title, text } => {
+                if text.trim().is_empty() {
+                    return Err("Write something in the note first.".into());
+                }
+                if text.chars().count() > MAX_PROJECT_NOTE {
+                    return Err("This note is too long. Save it as a file and add that.".into());
+                }
+                let home = self.home(id)?;
+                let title = if title.trim().is_empty() {
+                    text.split_whitespace()
+                        .take(6)
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                } else {
+                    title
+                };
+                let path = free_path(&home, &note_file_name(&title))?;
+                std::fs::write(&path, text).map_err(|error| reason(&error))?;
+                prepared.sources.push(own(path, SourceKind::Note));
+                prepared.home = Some(home);
+            }
+            Request::Paths(paths) => {
+                let connected: Vec<PathBuf> = match &self.services.index {
+                    Some(index) => index
+                        .list()
+                        .map_err(|error| error.to_string())?
+                        .into_iter()
+                        .map(|root| root.path)
+                        .collect(),
+                    None => Vec::new(),
+                };
+                for path in paths {
+                    let name = path.file_name().map_or_else(
+                        || path.display().to_string(),
+                        |name| name.to_string_lossy().into_owned(),
+                    );
+                    match self.take(id, &path, &connected, &mut prepared) {
+                        Ok(source) => prepared.sources.push(source),
+                        Err(why) => prepared.problems.push(format!("{name}: {why}")),
+                    }
+                }
+            }
+        }
+        Ok(prepared)
+    }
+
+    fn take(
+        &self,
+        id: &str,
+        path: &Path,
+        connected: &[PathBuf],
+        prepared: &mut Prepared,
+    ) -> Result<ProjectSource, String> {
+        let path = std::fs::canonicalize(path).map_err(|error| reason(&error))?;
+        let details = std::fs::metadata(&path).map_err(|error| reason(&error))?;
+        if details.is_dir() {
+            if path.parent().is_none() {
+                return Err("This is the whole computer. Choose one folder.".into());
+            }
+            let claimed = self
+                .gate
+                .0
+                .borrow()
+                .as_ref()
+                .is_some_and(|book| !book.files_for(None).allows_root(&path));
+            // Already read by every chat: on its own, or inside a connected folder.
+            let shared = !claimed
+                && connected.iter().any(|root| {
+                    path.starts_with(root)
+                        && self
+                            .gate
+                            .0
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|book| book.files_for(None).allows_root(root))
+                });
+            return Ok(ProjectSource {
+                path,
+                kind: SourceKind::Folder,
+                on: true,
+                shared,
+            });
+        }
+        if !details.is_file() {
+            return Err("Only files and folders can be added.".into());
+        }
+        if details.len() > MAX_FILE_BYTES {
+            return Err("It is larger than 512 MB. Add the folder it is in instead.".into());
+        }
+        let home = match &prepared.home {
+            Some(home) => home.clone(),
+            None => self.home(id)?,
+        };
+        let name = path
+            .file_name()
+            .ok_or("It has no name.")?
+            .to_string_lossy()
+            .into_owned();
+        let copy = free_path(&home, &name)?;
+        if let Err(error) = std::fs::copy(&path, &copy) {
+            let _ = std::fs::remove_file(&copy);
+            return Err(reason(&error));
+        }
+        prepared.home = Some(home);
+        Ok(own(copy, SourceKind::File))
+    }
+
+    /// Disconnects a folder nothing uses any more, and puts a copied file away.
+    async fn let_go(&self, source: ProjectSource) {
+        let still_used = self
+            .gate
+            .0
+            .borrow()
+            .as_ref()
+            .is_none_or(|book| book.uses_folder(&source.path));
+        if still_used {
+            return;
+        }
+        if source.kind == SourceKind::Folder {
+            if source.shared {
+                return;
+            }
+            let Some(index) = self.services.index.clone() else {
+                return;
+            };
+            let roots = tokio::task::spawn_blocking(move || index.list()).await;
+            if let Ok(Ok(roots)) = roots
+                && let Some(root) = roots.into_iter().find(|root| root.path == source.path)
+            {
+                let remove = IndexCommand::Remove { root_id: root.id };
+                let _ = self
+                    .services
+                    .commands
+                    .send(Command::FileIndex(remove))
+                    .await;
+            }
+            return;
+        }
+        // Words a person wrote are moved aside, not erased. Hidden folders are not read.
+        let _ = tokio::task::spawn_blocking(move || {
+            let home = source.path.parent()?;
+            let aside = home.join(".removed");
+            crate::private_storage::private_directory(&aside).ok()?;
+            let name = source.path.file_name()?.to_string_lossy().into_owned();
+            std::fs::rename(&source.path, free_path(&aside, &name).ok()?).ok()
+        })
+        .await;
+    }
+
+    async fn load_chats(self: Arc<Self>, id: String) {
+        let Some(store) = self.services.store.clone() else {
+            return;
+        };
+        let chats: Vec<String> = match self.gate.book().await {
+            Ok(book) => book.get(&id).map_or_else(Vec::new, |project| {
+                project
+                    .chats
+                    .iter()
+                    .rev()
+                    .take(MAX_LOADED_CHATS)
+                    .cloned()
+                    .collect()
+            }),
+            Err(message) => return self.failed(Some(&id), message).await,
+        };
+        let mut threads = Vec::new();
+        for chat in chats {
+            match store.chat_thread(&chat).await {
+                Ok(Some(thread)) => threads.push(thread),
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "could not read a project's chat");
+                    let message = "Some of this project's chats could not be opened. Try again.";
+                    self.failed(Some(&id), message.into()).await;
+                    break;
+                }
+            }
+        }
+        if !threads.is_empty() {
+            let _ = self.events.send(Event::ChatHistoryLoaded { threads }).await;
+        }
+    }
+}
+
+enum Request {
+    Paths(Vec<PathBuf>),
+    Note { title: String, text: String },
+}
+
+#[derive(Default)]
+struct Prepared {
+    home: Option<PathBuf>,
+    sources: Vec<ProjectSource>,
+    problems: Vec<String>,
+}
+
+fn own(path: PathBuf, kind: SourceKind) -> ProjectSource {
+    ProjectSource {
+        path,
+        kind,
+        on: true,
+        shared: false,
+    }
+}
+
+fn roots_to_read(home: Option<&Path>, sources: &[ProjectSource]) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = sources
+        .iter()
+        .filter(|source| source.kind == SourceKind::Folder)
+        .map(|source| source.path.clone())
+        .collect();
+    if sources
+        .iter()
+        .any(|source| source.kind != SourceKind::Folder)
+    {
+        roots.extend(home.map(Path::to_path_buf));
+    }
+    roots
+}
+
+fn reason(error: &std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => "It is no longer there.".into(),
+        std::io::ErrorKind::PermissionDenied => "This computer won't let Sovra read it.".into(),
+        std::io::ErrorKind::StorageFull => "There is no room left on this computer.".into(),
+        _ => format!("It could not be read ({error})."),
+    }
+}
+
+/// A path in `folder` nothing uses yet: `quote.pdf`, then `quote (2).pdf`.
+fn free_path(folder: &Path, name: &str) -> Result<PathBuf, String> {
+    let given = Path::new(name);
+    let stem = given
+        .file_stem()
+        .map_or_else(|| "File".into(), |stem| stem.to_string_lossy().into_owned());
+    let end = given
+        .extension()
+        .map_or_else(String::new, |end| format!(".{}", end.to_string_lossy()));
+    (1..1_000)
+        .map(|number| {
+            folder.join(if number == 1 {
+                name.to_owned()
+            } else {
+                format!("{stem} ({number}){end}")
+            })
+        })
+        .find(|path| !path.exists())
+        .ok_or_else(|| "There are too many files with this name.".into())
+}
+
+impl ProjectsRuntime {
+    /// `gate` is the one every reader already holds; it closes here and opens
+    /// once the saved projects are read.
+    pub(crate) fn start(
+        gate: ProjectGate,
+        services: Services,
+        events: Sender<Event>,
+        handle: &tokio::runtime::Handle,
+    ) -> Self {
+        let (saves, queue) = async_channel::unbounded();
+        let shared = Arc::new(Shared {
+            gate,
+            services,
+            events,
+            saves: saves.clone(),
+            writing: std::sync::Mutex::new(()),
+            asked: std::sync::atomic::AtomicBool::new(false),
+        });
+        if shared.services.store.is_some() {
+            shared.gate.publish(None);
+        }
+        let saver = handle.spawn(keep_saved(shared.clone(), queue));
+        Self {
+            shared,
+            saves,
+            saver,
+            jobs: tokio::task::JoinSet::new(),
+            handle: handle.clone(),
+        }
+    }
+
+    /// Tells the window what is saved, now or as soon as it has been read.
+    async fn load(&self) {
+        self.shared
+            .asked
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let open = self.shared.gate.0.borrow().clone();
+        if let Some(book) = open {
+            self.shared
+                .say(ProjectEvent::Loaded(book.all().to_vec()))
+                .await;
+        }
+    }
+
+    /// Returns once the change holds for everything that runs after it.
+    pub(crate) async fn handle(&mut self, command: ProjectCommand) {
+        while self.jobs.try_join_next().is_some() {}
+        if command == ProjectCommand::Load {
+            return self.load().await;
+        }
+        if let Err(message) = self.shared.gate.book().await {
+            return self.shared.failed(None, message).await;
+        }
+        let shared = self.shared.clone();
+        let now = crate::now();
+        match command {
+            ProjectCommand::Load => {}
+            ProjectCommand::Create { id, name, chat } => {
+                shared
+                    .run(Some(&id), |book| {
+                        let mut changed = vec![book.create(&id, &name, now)?];
+                        if let Some(chat) = chat {
+                            changed.extend(book.add_chat(&id, &chat, now)?);
+                        }
+                        Ok(changed)
+                    })
+                    .await;
+            }
+            ProjectCommand::Rename { id, name } => {
+                shared
+                    .run(Some(&id), |book| Ok(vec![book.rename(&id, &name, now)?]))
+                    .await;
+            }
+            ProjectCommand::SetAbout { id, about } => {
+                shared
+                    .run(Some(&id), |book| {
+                        Ok(vec![book.set_about(&id, &about, now)?])
+                    })
+                    .await;
+            }
+            ProjectCommand::SetSourceOn { id, path, on } => {
+                shared
+                    .run(Some(&id), |book| {
+                        Ok(vec![book.set_source_on(&id, &path, on, now)?])
+                    })
+                    .await;
+            }
+            ProjectCommand::RemoveSource { id, path } => {
+                let mut removed = None;
+                shared
+                    .run(Some(&id), |book| {
+                        let (project, source) = book.remove_source(&id, &path, now)?;
+                        removed = Some(source);
+                        Ok(vec![project])
+                    })
+                    .await;
+                if let Some(source) = removed {
+                    self.jobs
+                        .spawn_on(async move { shared.let_go(source).await }, &self.handle);
+                }
+            }
+            ProjectCommand::AddChat { id, session_id } => {
+                shared
+                    .run(Some(&id), |book| book.add_chat(&id, &session_id, now))
+                    .await;
+            }
+            ProjectCommand::RemoveChat { session_id } => {
+                shared
+                    .run(None, |book| Ok(book.remove_chat(&session_id, now)))
+                    .await;
+            }
+            ProjectCommand::Delete { id } => {
+                shared
+                    .run(Some(&id), |book| Ok(vec![book.delete(&id, now)?]))
+                    .await;
+            }
+            ProjectCommand::Restore { id } => {
+                shared
+                    .run(Some(&id), |book| Ok(vec![book.restore(&id, now)?]))
+                    .await;
+            }
+            ProjectCommand::AddPaths { id, paths } => {
+                self.jobs
+                    .spawn_on(shared.add(id, Request::Paths(paths)), &self.handle);
+            }
+            ProjectCommand::AddNote { id, title, text } => {
+                self.jobs
+                    .spawn_on(shared.add(id, Request::Note { title, text }), &self.handle);
+            }
+            ProjectCommand::LoadChats { id } => {
+                self.jobs.spawn_on(shared.load_chats(id), &self.handle);
+            }
+        }
+    }
+
+    /// The person connected folders in Knowledge, for every chat. A project
+    /// that already used one stops keeping it to itself.
+    pub(crate) fn connected(&mut self, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        let shared = self.shared.clone();
+        self.jobs.spawn_on(
+            async move {
+                let found = tokio::task::spawn_blocking(move || {
+                    paths
+                        .into_iter()
+                        .filter_map(|path| std::fs::canonicalize(path).ok())
+                        .collect::<Vec<_>>()
+                })
+                .await
+                .unwrap_or_default();
+                if shared.gate.book().await.is_ok() {
+                    shared
+                        .run(None, |book| Ok(book.share_folders(&found, crate::now())))
+                        .await;
+                }
+            },
+            &self.handle,
+        );
+    }
+
+    pub(crate) async fn stop(&mut self) {
+        self.jobs.abort_all();
+        while self.jobs.join_next().await.is_some() {}
+        self.saves.close();
+        let _ = tokio::time::timeout(Duration::from_secs(10), &mut self.saver).await;
+    }
+}
+
+impl Drop for ProjectsRuntime {
+    fn drop(&mut self) {
+        self.saver.abort();
+    }
+}
+
+async fn read_all(store: &dyn MemoryStore) -> Result<Vec<Project>, String> {
+    let mut projects = Vec::new();
+    loop {
+        let page = store
+            .list_records(PROJECT_RECORD, projects.len(), PAGE)
+            .await
+            .map_err(|error| error.to_string())?;
+        let last = page.len() < PAGE;
+        for row in page {
+            projects.push(Project::from_row(&row).map_err(|error| error.0)?);
+        }
+        if last {
+            return Ok(projects);
+        }
+    }
+}
+
+/// Reads the saved projects, trying until it works, and opens the gate.
+async fn open(shared: &Shared, store: &dyn MemoryStore) {
+    let mut told = false;
+    loop {
+        match read_all(store).await {
+            Ok(projects) => {
+                shared
+                    .gate
+                    .publish(Some(ProjectBook::new(projects.clone())));
+                if shared.asked() {
+                    shared.say(ProjectEvent::Loaded(projects)).await;
+                }
+                return;
+            }
+            Err(error) => {
+                tracing::error!(%error, "saved projects could not be read");
+                if !told && shared.asked() {
+                    told = true;
+                    shared.failed(None, NOT_OPEN.into()).await;
+                }
+                tokio::time::sleep(RETRY).await;
+            }
+        }
+    }
+}
+
+enum Saved {
+    Yes,
+    /// Another computer saved a different change first.
+    Conflict,
+    Later,
+}
+
+async fn save(store: &dyn MemoryStore, project: &Project) -> Saved {
+    let row = match project.row() {
+        Ok(row) => row,
+        Err(error) => {
+            tracing::error!(%error, "a project could not be written");
+            return Saved::Conflict;
+        }
+    };
+    let Err(error) = store.save_record(&row, project.revision - 1).await else {
+        return Saved::Yes;
+    };
+    match store.record(PROJECT_RECORD, &project.id).await {
+        // The write landed but its answer was lost.
+        Ok(Some(json)) if json == row.record_json => Saved::Yes,
+        Ok(Some(json))
+            if Project::from_row(&json)
+                .is_ok_and(|known| known.revision + 1 != project.revision) =>
+        {
+            Saved::Conflict
+        }
+        _ => {
+            tracing::warn!(%error, "a project could not be saved yet");
+            Saved::Later
+        }
+    }
+}
+
+async fn keep_saved(shared: Arc<Shared>, queue: Receiver<Project>) {
+    let Some(store) = shared.services.store.clone() else {
+        // Nowhere to save: projects last as long as this window.
+        while queue.recv().await.is_ok() {}
+        return;
+    };
+    open(&shared, store.as_ref()).await;
+    while let Ok(project) = queue.recv().await {
+        let mut told = false;
+        loop {
+            match save(store.as_ref(), &project).await {
+                Saved::Yes => break,
+                Saved::Conflict => {
+                    while queue.try_recv().is_ok() {}
+                    shared.gate.publish(None);
+                    open(&shared, store.as_ref()).await;
+                    shared
+                        .failed(Some(&project.id), CHANGED_ELSEWHERE.into())
+                        .await;
+                    break;
+                }
+                Saved::Later => {
+                    if !told {
+                        told = true;
+                        shared.failed(Some(&project.id), NOT_SAVED.into()).await;
+                    }
+                    if queue.is_closed() {
+                        break;
+                    }
+                    tokio::time::sleep(RETRY).await;
+                }
+            }
+        }
+    }
+}

@@ -178,6 +178,21 @@ A paired phone can fetch a sent attachment by its chat and attachment IDs. Each 
 
 A paired phone can answer a terminal card that is already waiting in a chat, and only with a choice that card offers. Allow once runs that command once. Always allow saves the same rule the desktop card would save. Don't allow declines it. A choice the card does not offer does not run the command and does not change another card.
 
+### Projects
+
+A [project](docs/projects.md) limits what Sovra's own look-ups may return in a chat.
+Files, notes and folders added to a project, and details learned from its chats, are
+returned only in that project's chats, unless the folder is also connected in
+**Knowledge**. The runtime checks this on every read, in `sovra-core` rules that do not
+depend on the AI's instructions. If the saved projects cannot be read, look-ups are
+refused. Deleting a project keeps its contents held back until it is restored; it does
+not erase them.
+
+This is a boundary between one person's own chats, not between people using the same
+computer. Approved terminal commands, plugins and connected services are not limited by
+it, and anyone who can read the data folder can read the copied files there. What a chat
+looks up is still sent to the AI that chat uses.
+
 ### Many coding agents
 
 Coding agents can list the other agents in their project and send them short messages.

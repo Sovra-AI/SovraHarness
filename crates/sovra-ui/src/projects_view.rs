@@ -1,0 +1,1415 @@
+//! Projects: one named place for the chats, files and notes of one piece of work.
+//!
+//! Saved state is folded by the shell (`WorkspaceState::projects`); this view
+//! keeps only what is being typed. A name is enough to start, one **Add**
+//! button takes everything, and a section appears once there is something in it.
+
+use std::path::PathBuf;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
+    button::ButtonVariants as _,
+    h_flex,
+    input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    switch::Switch,
+    v_flex,
+};
+use gpui_kit::{
+    AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, TestSupportExt as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _,
+};
+use sovra_core::artifacts::ArtifactKind;
+use sovra_core::file_index::IndexStatus;
+use sovra_core::projects::{Project, ProjectCommand, ProjectSource, SourceKind};
+use sovra_core::{Command, Timestamp, format_relative_time};
+
+use crate::RuntimeClient;
+use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use crate::shell::{PendingDelete, Shell, wall_time};
+use crate::widgets::record_fields::{input, textarea};
+
+/// Chats offered under **Add**: the recent ones; older ones are one search away.
+const OFFERED_CHATS: usize = 20;
+
+/// What is open under the project's name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Panel {
+    Closed,
+    Add,
+    Note,
+    Chats,
+    Name,
+    About,
+}
+
+pub(crate) struct ProjectsView {
+    shell: WeakEntity<Shell>,
+    name: Entity<InputState>,
+    rename: Entity<InputState>,
+    about: Entity<TextareaState>,
+    note_title: Entity<InputState>,
+    note_text: Entity<TextareaState>,
+    panel: Panel,
+    /// The project being created; the typed name stays until it exists.
+    creating: Option<String>,
+    /// A chat the person is putting into a project.
+    filing: Option<String>,
+    show_deleted: bool,
+    picker: Option<Task<()>>,
+    scroll: gpui_kit::ScrollHandle,
+    _events: [Subscription; 2],
+}
+
+fn things(count: usize) -> String {
+    match count {
+        0 => "Nothing added yet".into(),
+        1 => "1 thing".into(),
+        count => format!("{count} things"),
+    }
+}
+
+fn chats(count: usize) -> String {
+    match count {
+        0 => "no chats yet".into(),
+        1 => "1 chat".into(),
+        count => format!("{count} chats"),
+    }
+}
+
+/// A chat by name, without its messages.
+struct ChatRow {
+    id: String,
+    title: String,
+    updated_at: Timestamp,
+    in_project: bool,
+}
+
+struct SavedRow {
+    id: String,
+    title: String,
+    kind: ArtifactKind,
+    session_id: String,
+}
+
+/// What one drawing of the page needs from the shared state.
+struct Shown {
+    loaded: bool,
+    adding: Option<String>,
+    opened: Option<Project>,
+    active: Vec<Project>,
+    deleted: Vec<Project>,
+    /// Chats with something in them, newest first.
+    chats: Vec<ChatRow>,
+    saved: Vec<SavedRow>,
+    reading: Vec<PathBuf>,
+}
+
+impl Shown {
+    fn of(shell: &Shell) -> Self {
+        let state = &shell.state;
+        let book = &state.projects.book;
+        let mut chats: Vec<_> = state
+            .threads
+            .iter()
+            .filter(|thread| thread.is_active() && !thread.is_untouched_draft())
+            .map(|thread| ChatRow {
+                id: thread.id.clone(),
+                title: thread.title.clone(),
+                updated_at: thread.updated_at,
+                in_project: book.of_chat(&thread.id).is_some(),
+            })
+            .collect();
+        chats.sort_by_key(|chat| std::cmp::Reverse(chat.updated_at));
+        Self {
+            loaded: state.projects.loaded,
+            adding: state.projects.adding.clone(),
+            opened: state.projects.opened().cloned(),
+            active: book.active().into_iter().cloned().collect(),
+            deleted: book.deleted().into_iter().cloned().collect(),
+            chats,
+            saved: state
+                .artifacts
+                .artifacts
+                .iter()
+                .filter(|artifact| book.of_chat(&artifact.source.session_id).is_some())
+                .map(|artifact| SavedRow {
+                    id: artifact.id.clone(),
+                    title: artifact.title.clone(),
+                    kind: artifact.kind,
+                    session_id: artifact.source.session_id.clone(),
+                })
+                .collect(),
+            reading: reading_folders(shell),
+        }
+    }
+
+    fn chats_of(&self, project: &Project) -> Vec<&ChatRow> {
+        self.chats
+            .iter()
+            .filter(|chat| project.chats.contains(&chat.id))
+            .collect()
+    }
+}
+
+/// Connected folders Sovra has not finished reading.
+fn reading_folders(shell: &Shell) -> Vec<PathBuf> {
+    shell
+        .file_index
+        .state
+        .roots
+        .iter()
+        .filter(|root| root.status == IndexStatus::Scanning)
+        .map(|root| PathBuf::from(&root.path))
+        .collect()
+}
+
+fn source_icon(kind: SourceKind) -> IconName {
+    match kind {
+        SourceKind::Folder => IconName::Folder,
+        SourceKind::File => IconName::FileText,
+        SourceKind::Note => IconName::StickyNote,
+    }
+}
+
+fn section_title(id: &'static str, text: &'static str, cx: &App) -> impl IntoElement + use<> {
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Heading)
+        .aria_label(text)
+        .sovra_text(TextRole::SectionTitle, cx)
+        .child(text)
+}
+
+fn caption(id: &'static str, text: impl Into<SharedString>, cx: &App) -> AnyElement {
+    let text = text.into();
+    div()
+        .id(id)
+        .test_support()
+        .aria_label(text.clone())
+        .w_full()
+        .min_w_0()
+        .whitespace_normal()
+        .sovra_text(TextRole::Caption, cx)
+        .text_color(design::tokens(cx).text_secondary)
+        .child(design::paragraph(text))
+        .into_any_element()
+}
+
+/// One thing a project can read: its name, whether it is being read, and a switch.
+fn source_row(
+    reading: &[PathBuf],
+    project: &Project,
+    source: &ProjectSource,
+    index: usize,
+    cx: &App,
+) -> impl IntoElement + gpui_kit::ParentElement + use<> {
+    let t = design::tokens(cx);
+    let label = source.label();
+    let reading = source.on && reading.contains(&source.path);
+    let (id, path, on) = (project.id.clone(), source.path.clone(), source.on);
+    h_flex()
+        .id(("project-source", index))
+        .test_support()
+        .aria_label(label.clone())
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .gap(t.space.small)
+        .child(
+            Icon::new(source_icon(source.kind))
+                .small()
+                .flex_shrink_0()
+                .text_color(t.text_secondary),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .sovra_text(TextRole::Body, cx)
+                .when(!source.on, |name| name.text_color(t.text_secondary))
+                .child(label.clone()),
+        )
+        .when(reading, |row| {
+            row.child(
+                div()
+                    .flex_shrink_0()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child("Reading…"),
+            )
+        })
+        .child(
+            Switch::new(("project-source-on", index))
+                .checked(on)
+                .small()
+                .accessibility_label(format!("Use {label} in this project's chats"))
+                .tooltip(if on {
+                    "Stop using this in answers"
+                } else {
+                    "Use this in answers"
+                })
+                .on_click(move |on: &bool, _, cx: &mut App| {
+                    send(
+                        ProjectCommand::SetSourceOn {
+                            id: id.clone(),
+                            path: path.clone(),
+                            on: *on,
+                        },
+                        cx,
+                    );
+                }),
+        )
+}
+
+fn send(command: ProjectCommand, cx: &mut App) {
+    if let Err(error) = cx
+        .global::<RuntimeClient>()
+        .0
+        .send(Command::Projects(command))
+    {
+        tracing::warn!(%error, "a project change was not sent");
+    }
+}
+
+/// Above the message box of a chat in a project: which project, and what the
+/// answer can use. Nothing at all in an ordinary chat.
+pub(crate) fn composer_strip(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    let t = design::tokens(cx);
+    let project = shell.state.chat_project().filter(|p| p.is_active())?;
+    let id = project.id.clone();
+    let using = match project.in_use() {
+        0 => "Nothing to read yet".to_owned(),
+        1 => "Using 1 thing".to_owned(),
+        count => format!("Using {count} things"),
+    };
+    let open = shell.project_uses_open;
+    let add_id = project.id.clone();
+    let bar = h_flex()
+        .id("chat-project-strip")
+        .test_support()
+        .aria_label(format!("In the project {}. {using}", project.name))
+        .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
+        .gap(t.space.compact)
+        .child(
+            design::button("chat-project-open", "", cx)
+                .ghost()
+                .xsmall()
+                .min_h(t.layout.compact_control_height)
+                .max_w_full()
+                .accessibility_label(format!("Open the project {}", project.name))
+                .tooltip("Open this project")
+                .child(
+                    Icon::new(IconName::Folder)
+                        .xsmall()
+                        .flex_shrink_0()
+                        .text_color(cx.theme().link),
+                )
+                .child(div().min_w_0().truncate().child(project.name.clone()))
+                .on_click(cx.listener(move |shell, _, _, cx| shell.open_project(&id, cx))),
+        )
+        .child(
+            design::button("chat-project-using", using, cx)
+                .ghost()
+                .xsmall()
+                .min_h(t.layout.compact_control_height)
+                .icon(if open {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                })
+                .selected(open)
+                .toggled(open)
+                .tooltip("Choose what Sovra reads for its answers here")
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    let nothing_yet = shell
+                        .state
+                        .chat_project()
+                        .is_some_and(|project| project.sources.is_empty());
+                    if nothing_yet {
+                        shell.open_project_adding(&add_id, cx);
+                    } else {
+                        shell.project_uses_open = !shell.project_uses_open;
+                        cx.notify();
+                    }
+                })),
+        );
+    let reading = reading_folders(shell);
+    let list = (open && !project.sources.is_empty()).then(|| {
+        v_flex()
+            .id("chat-project-sources")
+            .test_support()
+            .w_full()
+            .max_h(t.layout.composer_menu_compact_max_height)
+            .overflow_y_scroll()
+            .gap(t.space.compact)
+            .p(t.space.small)
+            .sovra_surface(Surface::Subtle, cx)
+            .children(
+                project
+                    .sources
+                    .iter()
+                    .enumerate()
+                    .map(|(index, source)| source_row(&reading, project, source, index, cx)),
+            )
+    });
+    Some(
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.compact)
+            .children(list)
+            .child(bar)
+            .into_any_element(),
+    )
+}
+
+impl ProjectsView {
+    pub(crate) fn new(
+        shell: WeakEntity<Shell>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Kitchen refit"));
+        let rename = input("", window, cx);
+        let events = [
+            cx.subscribe_in(&name, window, |view, _, event, _, cx| match event {
+                InputEvent::PressEnter { .. } => view.create(cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            }),
+            cx.subscribe_in(&rename, window, |view, _, event, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    view.save_name(cx);
+                }
+            }),
+        ];
+        Self {
+            shell,
+            name,
+            rename,
+            about: textarea("", window, cx),
+            note_title: cx.new(|cx| InputState::new(window, cx).placeholder("Measurements")),
+            note_text: textarea("", window, cx),
+            panel: Panel::Closed,
+            creating: None,
+            filing: None,
+            show_deleted: false,
+            picker: None,
+            scroll: gpui_kit::ScrollHandle::new(),
+            _events: events,
+        }
+    }
+
+    /// Back to a quiet page: nothing open, scrolled to the top.
+    pub(crate) fn settle(&mut self, cx: &mut Context<Self>) {
+        self.panel = Panel::Closed;
+        self.filing = None;
+        self.scroll.set_offset(gpui_kit::Point::default());
+        cx.notify();
+    }
+
+    pub(crate) fn add_now(&mut self, cx: &mut Context<Self>) {
+        self.panel = Panel::Add;
+        cx.notify();
+    }
+
+    /// The person is choosing a project for this chat.
+    pub(crate) fn file_chat(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        self.filing = Some(session_id.to_owned());
+        cx.notify();
+    }
+
+    /// `/projects kitchen refit` fills the name in; pressing Create stays the person's step.
+    pub(crate) fn suggest_name(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.name.update(cx, |input, cx| {
+            input.set_value(name.to_owned(), window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn create(&mut self, cx: &mut Context<Self>) {
+        let name = self.name.read(cx).value().trim().to_owned();
+        let Some(shell) = self.shell.upgrade() else {
+            return;
+        };
+        if name.is_empty() || self.creating.is_some() {
+            return;
+        }
+        let chat = self.filing.clone();
+        let id = shell.update(cx, |shell, cx| {
+            let id = shell.state.fresh_project_id();
+            shell.state.projects.open = Some(id.clone());
+            shell.state.projects.notice = None;
+            send(
+                ProjectCommand::Create {
+                    id: id.clone(),
+                    name,
+                    chat,
+                },
+                cx,
+            );
+            id
+        });
+        self.creating = Some(id);
+        cx.notify();
+    }
+
+    fn save_name(&mut self, cx: &mut Context<Self>) {
+        let name = self.rename.read(cx).value().trim().to_owned();
+        if let Some(id) = self.open_id(cx)
+            && !name.is_empty()
+        {
+            send(ProjectCommand::Rename { id, name }, cx);
+            self.panel = Panel::Closed;
+            cx.notify();
+        }
+    }
+
+    fn open_id(&self, cx: &App) -> Option<String> {
+        let shell = self.shell.upgrade()?;
+        let shell = shell.read(cx);
+        shell.state.projects.opened().map(|p| p.id.clone())
+    }
+
+    fn toggle(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        self.panel = if self.panel == panel {
+            Panel::Closed
+        } else {
+            panel
+        };
+        cx.notify();
+    }
+
+    fn add_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if let (Some(shell), Some(id)) = (self.shell.upgrade(), self.open_id(cx)) {
+            shell.update(cx, |shell, cx| shell.add_to_project(&id, paths, cx));
+            self.panel = Panel::Closed;
+            cx.notify();
+        }
+    }
+
+    fn choose(&mut self, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.open_id(cx) else {
+            return;
+        };
+        let selection = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: !folder,
+            directories: folder,
+            multiple: true,
+            prompt: Some("Add to project".into()),
+        });
+        self.picker = Some(cx.spawn_in(window, async move |this, cx| {
+            let chosen = selection.await;
+            let _ = this.update(cx, |view, cx| {
+                let Some(shell) = view.shell.upgrade() else {
+                    return;
+                };
+                match chosen {
+                    // The project that was open when the picker opened, even if
+                    // another one is on screen by now.
+                    Ok(Ok(Some(paths))) => {
+                        shell.update(cx, |shell, cx| shell.add_to_project(&project, paths, cx));
+                        view.panel = Panel::Closed;
+                    }
+                    Ok(Ok(None)) => {}
+                    _ => shell.update(cx, |shell, cx| {
+                        shell.state.projects.notice = Some(
+                            "The file picker couldn't open. Drag the files onto this page instead."
+                                .into(),
+                        );
+                        shell.refresh(cx);
+                    }),
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn save_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.note_text.read(cx).value().to_string();
+        let title = self.note_title.read(cx).value().trim().to_owned();
+        let (Some(shell), Some(id)) = (self.shell.upgrade(), self.open_id(cx)) else {
+            return;
+        };
+        if text.trim().is_empty() {
+            shell.update(cx, |shell, cx| {
+                shell.state.projects.notice = Some("Write something in the note first.".into());
+                shell.refresh(cx);
+            });
+            return;
+        }
+        let title = if title.is_empty() {
+            "Note".into()
+        } else {
+            title
+        };
+        shell.update(cx, |shell, _| {
+            shell.state.projects.adding = Some(id.clone());
+            shell.state.projects.notice = None;
+        });
+        send(ProjectCommand::AddNote { id, title, text }, cx);
+        self.note_title
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.note_text
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.panel = Panel::Closed;
+        cx.notify();
+    }
+
+    fn list(&self, shown: &Shown, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let (projects, deleted) = (&shown.active, &shown.deleted);
+        let filing = self
+            .filing
+            .as_ref()
+            .and_then(|id| shown.chats.iter().find(|chat| chat.id == *id));
+        let now = wall_time();
+        let typed = !self.name.read(cx).value().trim().is_empty();
+        let mut page = v_flex().w_full().min_w_0().gap(t.space.large);
+        page = match filing {
+            Some(thread) => page.child(
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(t.space.small)
+                    .child(design::page_header(
+                        "Put this chat in a project",
+                        format!(
+                            "“{}” moves with everything said in it. Only that project's chats can use what was said.",
+                            thread.title
+                        ),
+                        cx,
+                    ))
+                    .child(
+                        h_flex().child(
+                            design::button("project-filing-cancel", "Cancel", cx).on_click(
+                                cx.listener(|view, _, _, cx| view.settle(cx)),
+                            ),
+                        ),
+                    ),
+            ),
+            None => page.child(design::page_header(
+                "Projects",
+                "Keep the chats, files and notes for one thing together. What you say in a project stays in it.",
+                cx,
+            )),
+        };
+        page = page.child(
+            v_flex()
+                .id("project-create-form")
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.small)
+                .p(t.space.medium)
+                .sovra_surface(Surface::Matte, cx)
+                .child(
+                    div()
+                        .sovra_text(TextRole::Caption, cx)
+                        .child("What are you working on?"),
+                )
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .flex_wrap()
+                        .gap(t.space.small)
+                        .child(
+                            div().flex_1().min_w(t.layout.card_min_width).child(
+                                Input::new(&self.name)
+                                    .id("project-name-input")
+                                    .aria_label("Project name"),
+                            ),
+                        )
+                        .child(
+                            design::primary_button("project-create", "Create project", cx)
+                                .disabled(!typed || self.creating.is_some())
+                                .on_click(cx.listener(|view, _, _, cx| view.create(cx))),
+                        ),
+                ),
+        );
+        if !shown.loaded {
+            page = page.child(caption("projects-loading", "Opening your projects…", cx));
+        } else if projects.is_empty() && filing.is_none() {
+            page = page.child(caption(
+                "projects-empty",
+                "Try one for a trip, a course, a client or a room you are redoing. A name is all it needs; you can add files whenever you like.",
+                cx,
+            ));
+        }
+        page = page.child(
+            v_flex()
+                .id("projects-list")
+                .test_support()
+                .w_full()
+                .gap(t.space.small)
+                .children(projects.iter().enumerate().map(|(index, project)| {
+                    let id = project.id.clone();
+                    let details = format!(
+                        "{} · {} · {}",
+                        things(project.sources.len()),
+                        chats(shown.chats_of(project).len()),
+                        format_relative_time(project.updated_at, now)
+                    );
+                    design::button(("project-card", index), "", cx)
+                        .ghost()
+                        .accessibility_label(if filing.is_some() {
+                            format!("Move the chat to {}", project.name)
+                        } else {
+                            format!("Open the project {}", project.name)
+                        })
+                        .w_full()
+                        .h_auto()
+                        .p(t.space.medium)
+                        .items_center()
+                        .justify_start()
+                        .gap(t.space.medium)
+                        .sovra_surface(Surface::Matte, cx)
+                        .child(
+                            Icon::new(IconName::Folder)
+                                .flex_shrink_0()
+                                .text_color(cx.theme().link),
+                        )
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .items_start()
+                                .gap(t.space.hair)
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .truncate()
+                                        .text_left()
+                                        .sovra_text(TextRole::SectionTitle, cx)
+                                        .child(project.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .truncate()
+                                        .text_left()
+                                        .sovra_text(TextRole::Caption, cx)
+                                        .text_color(t.text_secondary)
+                                        .child(details),
+                                ),
+                        )
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            let moving = view.filing.take();
+                            if let Some(shell) = view.shell.upgrade() {
+                                if let Some(session_id) = moving {
+                                    send(
+                                        ProjectCommand::AddChat {
+                                            id: id.clone(),
+                                            session_id,
+                                        },
+                                        cx,
+                                    );
+                                }
+                                shell.update(cx, |shell, cx| shell.show_project(&id, cx));
+                                view.settle(cx);
+                            }
+                        }))
+                })),
+        );
+        if !deleted.is_empty() && filing.is_none() {
+            page = page.child(
+                h_flex().child(
+                    design::button(
+                        "projects-deleted",
+                        format!("Recently deleted ({})", deleted.len()),
+                        cx,
+                    )
+                    .ghost()
+                    .small()
+                    .icon(if self.show_deleted {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .toggled(self.show_deleted)
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.show_deleted = !view.show_deleted;
+                        cx.notify();
+                    })),
+                ),
+            );
+            if self.show_deleted {
+                page = page.child(v_flex().w_full().gap(t.space.small).children(
+                    deleted.iter().enumerate().map(|(index, project)| {
+                        let id = project.id.clone();
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(t.space.small)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .sovra_text(TextRole::Body, cx)
+                                    .child(project.name.clone()),
+                            )
+                            .child(
+                                design::button(("project-restore", index), "Restore", cx)
+                                    .small()
+                                    .accessibility_label(format!("Restore {}", project.name))
+                                    .on_click(move |_, _, cx| {
+                                        send(ProjectCommand::Restore { id: id.clone() }, cx);
+                                    }),
+                            )
+                    }),
+                ));
+            }
+        }
+        page.into_any_element()
+    }
+
+    fn add_panel(cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        v_flex()
+            .id("project-add-panel")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .p(t.space.medium)
+            .sovra_surface(Surface::Matte, cx)
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .child(
+                        design::button("project-add-files", "Files", cx)
+                            .icon(IconName::FileText)
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.choose(false, window, cx);
+                            })),
+                    )
+                    .child(
+                        design::button("project-add-folder", "Folder", cx)
+                            .icon(IconName::Folder)
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.choose(true, window, cx);
+                            })),
+                    )
+                    .child(
+                        design::button("project-add-note", "Write a note", cx)
+                            .icon(IconName::StickyNote)
+                            .on_click(cx.listener(|view, _, _, cx| view.toggle(Panel::Note, cx))),
+                    )
+                    .child(
+                        design::button("project-add-chat", "A chat you already had", cx)
+                            .icon(IconName::MessageCircle)
+                            .on_click(cx.listener(|view, _, _, cx| view.toggle(Panel::Chats, cx))),
+                    ),
+            )
+            .child(caption(
+                "project-add-help",
+                "You can also drag files and folders onto this page. Files are copied into the project. Folders stay where they are, and Sovra keeps up with changes in them.",
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    fn note_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        v_flex()
+            .id("project-note-panel")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .p(t.space.medium)
+            .sovra_surface(Surface::Matte, cx)
+            .child(
+                Input::new(&self.note_title)
+                    .id("project-note-title")
+                    .aria_label("Note title"),
+            )
+            .child(
+                div()
+                    .id("project-note-text")
+                    .test_support()
+                    .w_full()
+                    .child(Textarea::new(&self.note_text).aria_label("Note")),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .child(
+                        design::primary_button("project-note-save", "Save note", cx).on_click(
+                            cx.listener(|view, _, window, cx| view.save_note(window, cx)),
+                        ),
+                    )
+                    .child(
+                        design::button("project-note-cancel", "Cancel", cx)
+                            .on_click(cx.listener(|view, _, _, cx| view.toggle(Panel::Note, cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// Chats in no project, newest first. One press moves one in.
+    fn chats_panel(shown: &Shown, project: &Project, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let offered: Vec<_> = shown
+            .chats
+            .iter()
+            .filter(|chat| !chat.in_project)
+            .take(OFFERED_CHATS)
+            .collect();
+        let none = offered.is_empty();
+        v_flex()
+            .id("project-chats-panel")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.compact)
+            .p(t.space.medium)
+            .sovra_surface(Surface::Matte, cx)
+            .child(caption(
+                "project-chats-help",
+                if none {
+                    "There are no other chats to add."
+                } else {
+                    "Choose a chat to move here. Only this project's chats can use what was said in it. For an older chat, open it and press Put in a project."
+                },
+                cx,
+            ))
+            .children(offered.into_iter().enumerate().map(|(index, thread)| {
+                let (id, session_id) = (project.id.clone(), thread.id.clone());
+                design::button(("project-offer-chat", index), "", cx)
+                    .ghost()
+                    .w_full()
+                    .justify_start()
+                    .accessibility_label(format!("Move {} here", thread.title))
+                    .child(
+                        Icon::new(IconName::Plus)
+                            .xsmall()
+                            .flex_shrink_0()
+                            .text_color(t.text_secondary),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().text_left().child(thread.title.clone()))
+                    .on_click(move |_, _, cx| {
+                        send(
+                            ProjectCommand::AddChat {
+                                id: id.clone(),
+                                session_id: session_id.clone(),
+                            },
+                            cx,
+                        );
+                    })
+            }))
+            .child(
+                h_flex().child(
+                    design::button("project-chats-done", "Done", cx)
+                        .on_click(cx.listener(|view, _, _, cx| view.toggle(Panel::Chats, cx))),
+                ),
+            )
+            .into_any_element()
+    }
+
+    fn header(&self, shown: &Shown, project: &Project, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let delete_key = PendingDelete::project(&project.id);
+        let armed = PendingDelete::is(cx, &delete_key);
+        let (new_chat_id, delete_id) = (project.id.clone(), project.id.clone());
+        let (old_name, old_about) = (project.name.clone(), project.about.clone());
+        let adding = shown.adding.as_deref() == Some(&project.id);
+        let name = if self.panel == Panel::Name {
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .gap(t.space.small)
+                .child(
+                    div().flex_1().min_w(t.layout.card_min_width).child(
+                        Input::new(&self.rename)
+                            .id("project-rename-input")
+                            .aria_label("Project name"),
+                    ),
+                )
+                .child(
+                    design::button("project-rename-save", "Save", cx)
+                        .on_click(cx.listener(|view, _, _, cx| view.save_name(cx))),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .id("project-title")
+                .test_support()
+                .role(Role::Heading)
+                .aria_label(project.name.clone())
+                .w_full()
+                .min_w_0()
+                .whitespace_normal()
+                .sovra_text(TextRole::PageTitle, cx)
+                .child(design::paragraph(project.name.clone()))
+                .into_any_element()
+        };
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .child(
+                h_flex().child(
+                    design::button("project-back", "All projects", cx)
+                        .ghost()
+                        .small()
+                        .icon(IconName::ArrowLeft)
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            if let Some(shell) = view.shell.upgrade() {
+                                shell.update(cx, Shell::close_project);
+                            }
+                            view.settle(cx);
+                        })),
+                ),
+            )
+            .child(name)
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(t.space.small)
+                    .child(
+                        design::primary_button("project-new-chat", "New chat", cx)
+                            .icon(IconName::Plus)
+                            .tooltip("Ask about anything in this project")
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                if let Some(shell) = view.shell.upgrade() {
+                                    let id = new_chat_id.clone();
+                                    shell.update(cx, |shell, cx| {
+                                        shell.start_project_chat(&id, window, cx);
+                                    });
+                                }
+                            })),
+                    )
+                    .child(
+                        design::button("project-add", if adding { "Adding…" } else { "Add" }, cx)
+                            .icon(IconName::Paperclip)
+                            .tooltip("Add files, a folder, a note or a chat")
+                            .selected(self.panel == Panel::Add)
+                            .disabled(adding)
+                            .on_click(cx.listener(|view, _, _, cx| view.toggle(Panel::Add, cx))),
+                    )
+                    .child(
+                        design::button("project-rename", "Rename", cx)
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                let name = old_name.clone();
+                                view.rename.update(cx, |state, cx| {
+                                    state.set_value(name, window, cx);
+                                });
+                                view.toggle(Panel::Name, cx);
+                            })),
+                    )
+                    .child(
+                        design::button("project-about", "Instructions", cx)
+                            .ghost()
+                            .small()
+                            .tooltip("What every chat in this project should know")
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                let about = old_about.clone();
+                                view.about.update(cx, |state, cx| {
+                                    state.set_value(about, window, cx);
+                                });
+                                view.toggle(Panel::About, cx);
+                            })),
+                    )
+                    .child(
+                        design::button(
+                            "project-delete",
+                            if armed { "Delete project?" } else { "Delete" },
+                            cx,
+                        )
+                        .ghost()
+                        .small()
+                        .tooltip(if armed {
+                            "Click again to delete. You can restore it under Recently deleted."
+                        } else {
+                            "Put this project and its chats away. Your own folders are not touched."
+                        })
+                        .when(armed, |button| button.text_color(cx.theme().danger))
+                        .on_click(cx.listener(
+                            move |view, _, window, cx| {
+                                if let Some(shell) = view.shell.upgrade() {
+                                    let id = delete_id.clone();
+                                    shell.update(cx, |shell, cx| {
+                                        shell.request_delete_project(&id, window, cx);
+                                    });
+                                }
+                                cx.notify();
+                            },
+                        )),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn about_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        v_flex()
+            .id("project-about-panel")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .p(t.space.medium)
+            .sovra_surface(Surface::Matte, cx)
+            .child(caption(
+                "project-about-help",
+                "Anything every chat here should know. For example: “The budget is 8,000 and the builder is called Sam.”",
+                cx,
+            ))
+            .child(
+                div().id("project-about-text").test_support().w_full().child(Textarea::new(&self.about).aria_label("Instructions for this project")),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .child(
+                        design::primary_button("project-about-save", "Save", cx).on_click(
+                            cx.listener(|view, _, _, cx| {
+                                let about = view.about.read(cx).value().to_string();
+                                if let Some(id) = view.open_id(cx) {
+                                    send(ProjectCommand::SetAbout { id, about }, cx);
+                                    view.panel = Panel::Closed;
+                                    cx.notify();
+                                }
+                            }),
+                        ),
+                    )
+                    .child(
+                        design::button("project-about-cancel", "Cancel", cx)
+                            .on_click(cx.listener(|view, _, _, cx| view.toggle(Panel::About, cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn sources(shown: &Shown, project: &Project, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        v_flex()
+            .id("project-sources")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .child(section_title(
+                "project-sources-title",
+                "What Sovra can use here",
+                cx,
+            ))
+            .children(
+                project
+                    .sources
+                    .iter()
+                    .enumerate()
+                    .map(|(index, source)| {
+                        let label = source.label();
+                        let key = PendingDelete::project_thing(&project.id, &source.path);
+                        let armed = PendingDelete::is(cx, &key);
+                        let (id, path) = (project.id.clone(), source.path.clone());
+                        source_row(&shown.reading, project, source, index, cx).child(
+                            design::button(
+                                ("project-source-remove", index),
+                                if armed { "Remove?" } else { "" },
+                                cx,
+                            )
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Close)
+                            .min_h(t.layout.compact_control_height)
+                            .accessibility_label(if armed {
+                                format!("Click again to remove {label}")
+                            } else {
+                                format!("Remove {label}")
+                            })
+                            .tooltip(match source.kind {
+                                SourceKind::Folder => {
+                                    "Take this out of the project. The folder itself is not touched."
+                                }
+                                SourceKind::File => {
+                                    "Take this copy out of the project. Your own file is not touched."
+                                }
+                                SourceKind::Note => "Take this note out of the project.",
+                            })
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                if let Some(shell) = view.shell.upgrade() {
+                                    shell.update(cx, |shell, cx| {
+                                        shell.request_remove_project_thing(&id, &path, cx);
+                                    });
+                                }
+                                cx.notify();
+                            })),
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .into_any_element()
+    }
+
+    fn detail(&self, shown: &Shown, project: &Project, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let chats = shown.chats_of(project);
+        let saved: Vec<_> = shown
+            .saved
+            .iter()
+            .filter(|saved| project.chats.contains(&saved.session_id))
+            .collect();
+        let now = wall_time();
+        let nothing = project.sources.is_empty() && chats.is_empty() && saved.is_empty();
+        let mut page = v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.large)
+            .child(self.header(shown, project, cx));
+        page = match self.panel {
+            Panel::Add => page.child(Self::add_panel(cx)),
+            Panel::Note => page.child(self.note_panel(cx)),
+            Panel::Chats => page.child(Self::chats_panel(shown, project, cx)),
+            Panel::About => page.child(self.about_panel(cx)),
+            Panel::Closed | Panel::Name => page,
+        };
+        if !project.about.is_empty() && self.panel != Panel::About {
+            page = page.child(caption("project-about-shown", project.about.clone(), cx));
+        }
+        if nothing && self.panel == Panel::Closed {
+            page = page.child(caption(
+                "project-empty",
+                "Press New chat and ask away. To let Sovra read something, press Add or drag files and folders here.",
+                cx,
+            ));
+        }
+        if !project.sources.is_empty() {
+            page = page.child(Self::sources(shown, project, cx));
+        }
+        if !chats.is_empty() {
+            page = page.child(
+                v_flex()
+                    .id("project-chats")
+                    .test_support()
+                    .w_full()
+                    .min_w_0()
+                    .gap(t.space.compact)
+                    .child(section_title("project-chats-title", "Chats", cx))
+                    .children(chats.into_iter().enumerate().map(|(index, thread)| {
+                        let (open_id, remove_id) = (thread.id.clone(), thread.id.clone());
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .items_center()
+                            .gap(t.space.compact)
+                            .child(
+                                design::button(("project-chat", index), "", cx)
+                                    .ghost()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .justify_start()
+                                    .accessibility_label(format!("Open {}", thread.title))
+                                    .child(
+                                        Icon::new(IconName::MessageCircle)
+                                            .small()
+                                            .flex_shrink_0()
+                                            .text_color(t.text_secondary),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_left()
+                                            .child(thread.title.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .sovra_text(TextRole::Caption, cx)
+                                            .text_color(t.text_secondary)
+                                            .child(format_relative_time(thread.updated_at, now)),
+                                    )
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        if let Some(shell) = view.shell.upgrade() {
+                                            let id = open_id.clone();
+                                            shell.update(cx, |shell, cx| {
+                                                shell.select_thread(&id, cx);
+                                            });
+                                        }
+                                    })),
+                            )
+                            .child(
+                                design::button(("project-chat-out", index), "", cx)
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::Close)
+                                    .min_h(t.layout.compact_control_height)
+                                    .accessibility_label(format!(
+                                        "Take {} out of this project",
+                                        thread.title
+                                    ))
+                                    .tooltip("Take this chat out of the project. It is kept, and your other chats can then use what was said in it.")
+                                    .on_click(move |_, _, cx| {
+                                        send(
+                                            ProjectCommand::RemoveChat {
+                                                session_id: remove_id.clone(),
+                                            },
+                                            cx,
+                                        );
+                                    }),
+                            )
+                    })),
+            );
+        }
+        if !saved.is_empty() {
+            page = page.child(
+                v_flex()
+                    .id("project-saved")
+                    .test_support()
+                    .w_full()
+                    .min_w_0()
+                    .gap(t.space.compact)
+                    .child(section_title("project-saved-title", "Saved work", cx))
+                    .children(saved.into_iter().enumerate().map(|(index, artifact)| {
+                        let id = artifact.id.clone();
+                        design::button(("project-artifact", index), "", cx)
+                            .ghost()
+                            .w_full()
+                            .justify_start()
+                            .accessibility_label(format!("Open {}", artifact.title))
+                            .child(
+                                Icon::new(crate::artifacts_view::kind_icon(artifact.kind))
+                                    .small()
+                                    .flex_shrink_0()
+                                    .text_color(t.text_secondary),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_left()
+                                    .child(artifact.title.clone()),
+                            )
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                if let Some(shell) = view.shell.upgrade() {
+                                    let id = id.clone();
+                                    shell.update(cx, |shell, cx| shell.open_artifact(&id, cx));
+                                }
+                            }))
+                    })),
+            );
+        }
+        page.into_any_element()
+    }
+}
+
+impl Render for ProjectsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = design::tokens(cx);
+        let Some(shell) = self.shell.upgrade() else {
+            return div().into_any_element();
+        };
+        let (exists, failed) = {
+            let projects = &shell.read(cx).state.projects;
+            (
+                self.creating
+                    .as_ref()
+                    .is_some_and(|id| projects.book.get(id).is_some()),
+                projects.notice.is_some(),
+            )
+        };
+        if exists {
+            self.creating = None;
+            self.settle(cx);
+            self.name
+                .update(cx, |state, cx| state.set_value("", window, cx));
+        } else if failed {
+            // The typed name is still there to try again.
+            self.creating = None;
+        }
+        let notice = shell.read(cx).state.projects.notice.clone();
+        let shown = Shown::of(shell.read(cx));
+        let project = shown.opened.as_ref().filter(|_| self.filing.is_none());
+        let body = match project {
+            Some(project) => self.detail(&shown, project, cx),
+            None => self.list(&shown, cx),
+        };
+        let accepts = project.is_some();
+        let highlight = cx.theme().accent;
+        v_flex()
+            .id("projects-page")
+            .test_support()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .p(t.space.large)
+            .when(accepts, |page| {
+                page.drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(highlight))
+                    .on_drop(cx.listener(|view, paths: &ExternalPaths, _, cx| {
+                        view.add_paths(paths.paths().to_vec(), cx);
+                    }))
+            })
+            .child(
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .max_w(t.layout.reading_width)
+                    .mx_auto()
+                    .gap(t.space.medium)
+                    .children(notice.map(|message| {
+                        h_flex()
+                            .id("projects-notice")
+                            .test_support()
+                            .role(Role::Alert)
+                            .aria_label(message.clone())
+                            .w_full()
+                            .min_w_0()
+                            .items_start()
+                            .gap(t.space.small)
+                            .p(t.space.medium)
+                            .sovra_surface(Surface::Subtle, cx)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .whitespace_normal()
+                                    .child(design::paragraph(message)),
+                            )
+                            .child(
+                                design::button("projects-notice-close", "OK", cx)
+                                    .small()
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        if let Some(shell) = view.shell.upgrade() {
+                                            shell.update(cx, |shell, cx| {
+                                                shell.state.projects.notice = None;
+                                                shell.refresh(cx);
+                                            });
+                                        }
+                                    })),
+                            )
+                    }))
+                    .child(body),
+            )
+            .into_any_element()
+    }
+}

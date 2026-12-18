@@ -43,6 +43,7 @@ pub mod oauth;
 pub mod people;
 pub mod plugins;
 pub mod pool;
+pub mod projects;
 mod protocol;
 pub mod providers;
 pub mod raspberry_pi;
