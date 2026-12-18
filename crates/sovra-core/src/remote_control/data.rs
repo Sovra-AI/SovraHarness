@@ -864,12 +864,7 @@ mod tests {
         );
         assert_eq!(older["messages"].as_array().unwrap().len(), 1);
         assert_eq!(older["approvals"][0]["command"], "touch made.txt");
-        assert!(
-            messages(&thread, None, None, &[])["approvals"]
-                .as_array()
-                .unwrap()
-                .is_empty()
-        );
+        assert_eq!(messages(&thread, None, None, &[])["approvals"], json!([]));
         let several = card(
             "call-e",
             "chat-1",

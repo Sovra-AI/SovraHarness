@@ -1507,9 +1507,9 @@ struct AllowDesk {
     /// Phone-control files. Dropped with the desk so the actor's directory is removed.
     storage: Fixture,
     terminal: crate::terminal::TerminalRuntime,
-    terminal_events: async_channel::Receiver<Event>,
+    terminal_events: Receiver<Event>,
     remote: RemoteRuntime,
-    remote_events: async_channel::Receiver<Event>,
+    remote_events: Receiver<Event>,
     endpoint: Arc<Endpoint>,
     phone: Phone,
     generation: DeviceId,
@@ -1532,7 +1532,7 @@ impl AllowDesk {
         let dir = std::env::temp_dir().join(format!(
             "sovra-phone-allow-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
+            SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_nanos()
@@ -1646,10 +1646,9 @@ impl AllowDesk {
         loop {
             if let sovra_core::terminal::TerminalEvent::Call(call) =
                 terminal_event(&self.terminal_events).await
+                && call.status == sovra_core::terminal::CallStatus::AwaitingApproval
             {
-                if call.status == sovra_core::terminal::CallStatus::AwaitingApproval {
-                    return call;
-                }
+                return call;
             }
         }
     }
@@ -1698,7 +1697,7 @@ impl AllowDesk {
 }
 
 async fn terminal_event(
-    events: &async_channel::Receiver<Event>,
+    events: &Receiver<Event>,
 ) -> sovra_core::terminal::TerminalEvent {
     let event = tokio::time::timeout(Duration::from_secs(20), events.recv())
         .await
@@ -1710,11 +1709,12 @@ async fn terminal_event(
     }
 }
 
-async fn remote_event(events: &async_channel::Receiver<Event>) -> RemoteEvent {
+async fn remote_event(events: &Receiver<Event>) -> RemoteEvent {
     loop {
-        match events.recv().await.expect("the phone channel stays open") {
-            Event::RemoteControl(event) => return *event,
-            _ => {}
+        if let Event::RemoteControl(event) =
+            events.recv().await.expect("the phone channel stays open")
+        {
+            return *event;
         }
     }
 }
@@ -1791,12 +1791,7 @@ async fn a_phone_answers_the_waiting_chat_card() {
             .choose(&once_card.call_id, "chat-1", CHOICE_ALLOW_ONCE)
             .await
     );
-    assert!(
-        desk.read().await["approvals"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
+    assert_eq!(desk.read().await["approvals"], serde_json::json!([]));
 
     let again = desk.spawn("touch twice.txt", "Create another marker");
     let again_card = desk.awaiting().await;
@@ -1845,10 +1840,9 @@ async fn a_phone_answers_the_waiting_chat_card() {
     let running = loop {
         if let sovra_core::terminal::TerminalEvent::Call(call) =
             terminal_event(&desk.terminal_events).await
+            && call.command == "mkdir -p kept-again"
         {
-            if call.command == "mkdir -p kept-again" {
-                break call;
-            }
+            break call;
         }
     };
     assert_ne!(running.status, CallStatus::AwaitingApproval);
@@ -1924,10 +1918,5 @@ async fn a_phone_answers_the_waiting_chat_card() {
             .choose(&expired_card.call_id, "chat-1", CHOICE_ALLOW_ONCE)
             .await
     );
-    assert!(
-        desk.read().await["approvals"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
+    assert_eq!(desk.read().await["approvals"], serde_json::json!([]));
 }
