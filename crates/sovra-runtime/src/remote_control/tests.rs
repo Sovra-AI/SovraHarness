@@ -1696,9 +1696,7 @@ impl AllowDesk {
     }
 }
 
-async fn terminal_event(
-    events: &Receiver<Event>,
-) -> sovra_core::terminal::TerminalEvent {
+async fn terminal_event(events: &Receiver<Event>) -> sovra_core::terminal::TerminalEvent {
     let event = tokio::time::timeout(Duration::from_secs(20), events.recv())
         .await
         .expect("a terminal event in time")
