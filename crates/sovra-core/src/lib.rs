@@ -9,6 +9,7 @@ mod agui;
 pub mod ai_tiers;
 pub mod artifacts;
 pub mod auth;
+pub mod bug_reports;
 mod capabilities;
 pub mod chat_history;
 pub mod chrome_helper;

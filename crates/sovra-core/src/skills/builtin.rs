@@ -50,6 +50,7 @@ impl Skill {
             "schedules" => "One-time and repeating tasks that run on their own",
             "agents" => "Use a cheap AI for easy questions and a strong one for hard ones",
             "development" => "Test Sovra while developing",
+            "report-bug" => "Report a problem with Sovra",
             "settings" => "Appearance, server sign-in & settings",
             "team" => "Chat with one helper or a chosen group",
             "build-ui" => "Build a screen of your own",
@@ -233,6 +234,10 @@ impl Skill {
             "sign-in" => (
                 "Connect Sovra to the account my organisation manages with Supabase, Google or Microsoft.".to_owned(),
                 "/sign-in".to_owned(),
+            ),
+            "report-bug" => (
+                "Sovra closed while I was writing. Help me tell the Sovra team what happened.".to_owned(),
+                "/report-bug".to_owned(),
             ),
             "settings" => (
                 "Opens Settings for appearance, text size, personal instructions, and optional Alpha server sign-in for an enterprise stats plugin."
@@ -759,6 +764,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Open Advanced sign-in and connect to the service that manages your account.",
             SkillAction::AdvancedSignIn,
             &["advanced-sign-in"],
+        ),
+        action(
+            "report-bug",
+            "Report a problem with Sovra",
+            "Open Bug reports to describe a problem or choose whether Sovra can share crash details automatically.",
+            SkillAction::ReportBug,
+            &[],
         ),
         action(
             "settings",

@@ -155,6 +155,24 @@ impl ModelsView {
             return self.render_remote_page(cx).into_any_element();
         }
         let t = design::tokens(cx);
+        if self.bug_reports_open {
+            let page = v_flex()
+                .w_full()
+                .max_w(t.layout.reading_width)
+                .min_w_0()
+                .flex_shrink_0()
+                .gap(t.space.small)
+                .child(
+                    design::button("settings-bug-reports-back", "Back to Settings", cx)
+                        .small()
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.bug_reports_open = false;
+                            cx.notify();
+                        })),
+                )
+                .child(self.render_bug_reports(cx));
+            return settings_page(page.into_any_element(), cx).into_any_element();
+        }
         let mut page = v_flex()
             .id("settings-column")
             .test_support()
@@ -204,6 +222,14 @@ impl ModelsView {
                     .w_full()
                     .gap(t.space.small)
                     .child(Self::render_appearance_section(cx))
+                    .child(
+                        design::button("settings-open-bug-reports", "Bug reports", cx)
+                            .small()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.bug_reports_open = true;
+                                cx.notify();
+                            })),
+                    )
                     .child(self.render_language_section(cx))
                     .child(Self::render_open_connections_section(cx))
                     .child(Self::render_open_groups_section(cx))
@@ -219,6 +245,110 @@ impl ModelsView {
             cx,
         )
         .into_any_element()
+    }
+
+    fn render_bug_reports(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        use sovra_core::bug_reports::BUG_FORM;
+        use sovra_core::github::{GitHubCommand, GitHubState};
+
+        let reports = &self.github.bug_reports;
+        let connected = match &self.github.state {
+            GitHubState::Connected(account) => Some(account),
+            _ => None,
+        };
+        let send = |command: GitHubCommand| {
+            cx.listener(
+                move |_: &mut Self,
+                      _: &gpui_kit::ClickEvent,
+                      _: &mut Window,
+                      cx: &mut Context<Self>| {
+                    if !crate::remote_control_view::is_remote_input(cx) {
+                        let _ = cx
+                            .global::<crate::RuntimeClient>()
+                            .0
+                            .send(sovra_core::Command::GitHub(command.clone()));
+                    }
+                },
+            )
+        };
+        let toggle = send(GitHubCommand::SetAutomaticBugReports(!reports.automatic));
+        let discard = send(GitHubCommand::DiscardBugReport);
+        let mut panel = settings_section(
+            "settings-bug-reports",
+            "Bug reports",
+            "Share an app version, platform and crash location with the Sovra team in a public GitHub issue. Automatic sending is off until you turn it on.",
+            cx,
+        );
+        if reports.available {
+            if let Some(account) = connected {
+                let label = if reports.automatic {
+                    "Turn off automatic reports"
+                } else {
+                    "Turn on automatic reports"
+                };
+                panel = panel
+                    .child(caption(format!("Automatic reports post under @{} and may include the saved crash below.", account.login), cx))
+                    .child(design::button("settings-automatic-bug-reports", label, cx).small().on_click(toggle));
+            } else {
+                panel = panel
+                    .child(caption("Connect GitHub to turn on automatic reports.", cx))
+                    .child(
+                        design::button("settings-bug-report-connect", "Open GitHub connection", cx)
+                            .small()
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                cx.emit(crate::models_view::OpenConnections {
+                                    kind: Some(sovra_core::CatalogueKind::GitHub),
+                                    keep_editor: false,
+                                });
+                            })),
+                    );
+            }
+        }
+        let mut actions = h_flex().flex_wrap().gap(design::tokens(cx).space.small);
+        if let Some(report) = &reports.pending {
+            let draft = report.draft_url();
+            panel = panel.child(caption(format!("Saved crash: {}", report.details()), cx));
+            actions = actions
+                .child(
+                    design::button(
+                        "settings-review-crash-report",
+                        "Review crash report on GitHub",
+                        cx,
+                    )
+                    .small()
+                    .on_click(move |_, _, cx| {
+                        if !crate::remote_control_view::is_remote_input(cx) {
+                            cx.open_url(&draft);
+                        }
+                    }),
+                )
+                .child(
+                    design::button("settings-discard-crash-report", "Discard saved crash", cx)
+                        .small()
+                        .on_click(discard),
+                );
+        }
+        if let Some(url) = reports.issue_url() {
+            actions = actions.child(
+                design::button(
+                    "settings-view-crash-issue",
+                    "View matching GitHub issue",
+                    cx,
+                )
+                .small()
+                .on_click(move |_, _, cx| cx.open_url(&url)),
+            );
+        }
+        if let Some(notice) = reports.notice {
+            panel = panel.child(caption(notice, cx));
+        }
+        panel.child(
+            actions.child(
+                design::button("settings-report-bug", "Describe a problem on GitHub", cx)
+                    .small()
+                    .on_click(|_, _, cx| cx.open_url(BUG_FORM)),
+            ),
+        )
     }
 
     /// Groups moved to their own tab; Settings keeps a signpost for people who look here.

@@ -9,6 +9,11 @@ Its findings are not a promise about later commits. For behavior in this checkou
 [Configuration and local data](configuration.md). Later product notes are in the
 [changelog](../CHANGELOG.md). A documentation refresh
 does not constitute a new security assessment.
+
+This checkout also documents the separately consented public crash reporting
+boundary in [Bug reports](bug-reports.md). Public posting uses the connected
+GitHub account after a click or separate automatic-reporting consent. It sends
+the app version, platform and recognized Sovra source location. This behavior is outside the historical baseline below.
 The assessment covers the major application trust boundaries; it does not
 prove every code path safe or establish compliance certification.
 
