@@ -116,8 +116,11 @@ mod disk {
 
     impl Usage {
         pub(super) fn now(root: &Path) -> Self {
+            // Shared target directories are how this Mac avoids building dependencies twice.
+            let target = std::env::var_os("CARGO_TARGET_DIR")
+                .map_or_else(|| root.join("target"), std::path::PathBuf::from);
             Self {
-                target_bytes: size_of(&root.join("target")),
+                target_bytes: size_of(&target),
                 free_bytes: free(root),
             }
         }
