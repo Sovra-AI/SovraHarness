@@ -44,12 +44,11 @@ fn client() -> Result<reqwest::Client, String> {
 async fn get(url: &str, limit: usize) -> Result<Reply, String> {
     let client = client()?;
     // One more try: a dropped connection would otherwise cost a screen its font for good.
-    let sent = match client.get(url).send().await {
-        Ok(response) => Ok(response),
-        Err(_) => {
-            tokio::time::sleep(Duration::from_millis(600)).await;
-            client.get(url).send().await
-        }
+    let sent = if let Ok(response) = client.get(url).send().await {
+        Ok(response)
+    } else {
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        client.get(url).send().await
     };
     let mut response = sent.map_err(|_| format!("{url} could not be reached."))?;
     if !response.status().is_success() {
@@ -234,7 +233,7 @@ impl Packages {
                 Some(directory) => tokio::fs::read_to_string(directory.join(&package.sha256))
                     .await
                     .ok()
-                    .filter(|text| checksum(&text) == package.sha256),
+                    .filter(|text| checksum(text) == package.sha256),
                 None => None,
             };
             let text = if let Some(text) = kept {

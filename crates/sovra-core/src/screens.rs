@@ -20,7 +20,10 @@ mod review;
 #[cfg(test)]
 mod tests;
 
+use std::fmt::Write as _;
+
 use serde::{Deserialize, Serialize};
+
 use serde_json::Value;
 
 use crate::mcp::ToolAccess;
@@ -346,15 +349,14 @@ impl ScreenSpec {
                 .ok_or_else(|| format!("This screen needs {}, which could not be loaded. Check your connection and open it again.", package.name))?;
             let path = match package.kind {
                 PackageKind::Style => {
-                    styles.push_str(&format!(
-                        "<link rel=\"stylesheet\" href=\"lib-{at}.css\">\n"
-                    ));
+                    let _ = writeln!(styles, "<link rel=\"stylesheet\" href=\"lib-{at}.css\">");
                     format!("workspace/lib-{at}.css")
                 }
                 PackageKind::Script => {
-                    scripts.push_str(&format!(
-                        "<script src=\"lib-{at}.js\" crossorigin=\"anonymous\"></script>\n"
-                    ));
+                    let _ = writeln!(
+                        scripts,
+                        "<script src=\"lib-{at}.js\" crossorigin=\"anonymous\"></script>"
+                    );
                     format!("workspace/lib-{at}.js")
                 }
             };
@@ -570,12 +572,11 @@ fn literal_keys(text: &str) -> Option<Vec<String>> {
                 }
             }
             '{' | '[' | '(' => depth += 1,
-            ')' | ']' => depth -= 1,
             '}' if depth == 0 => {
                 keys.extend(key_of(&part));
                 return Some(keys);
             }
-            '}' => depth -= 1,
+            ')' | ']' | '}' => depth -= 1,
             ',' if depth == 0 => {
                 keys.extend(key_of(&part));
                 part.clear();

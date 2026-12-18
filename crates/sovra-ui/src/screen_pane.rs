@@ -37,11 +37,19 @@ struct OpenScreen {
     /// The change the person just agreed to, until the service answers.
     changing: Option<u32>,
     problems: Vec<String>,
-    code: bool,
+    showing: Showing,
     confirm_remove: bool,
-    picking: bool,
     /// Covers the chat to give the screen all the room; the chat is one press away.
     full: bool,
+}
+
+/// What the pane shows of a live screen. One at a time: pointing at a part needs the page.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Showing {
+    Screen,
+    Code,
+    /// Waiting for the person to press the part they want changed.
+    Picking,
 }
 
 enum Stage {
@@ -107,9 +115,8 @@ impl Shell {
             question: None,
             changing: None,
             problems: Vec::new(),
-            code: false,
+            showing: Showing::Screen,
             confirm_remove: false,
-            picking: false,
             full,
         });
         cx.notify();
@@ -126,7 +133,7 @@ impl Shell {
         match self.shown_screen() {
             Some(OpenScreen {
                 stage: Stage::Live(_, view),
-                code: false,
+                showing: Showing::Screen | Showing::Picking,
                 ..
             }) => Some(view.clone()),
             _ => None,
@@ -225,7 +232,7 @@ impl Shell {
                 }
             }
             ScreenEvent::Picked { session, part } if is_live(session) => {
-                open.picking = false;
+                open.showing = Showing::Screen;
                 words = Some(format!("On my screen, change {part}: "));
             }
             ScreenEvent::Draft { session, text } if is_live(session) => words = Some(text.clone()),
@@ -308,8 +315,12 @@ impl Shell {
         let Stage::Live(_, view) = &open.stage else {
             return;
         };
-        open.picking = !open.picking;
-        let on = open.picking;
+        open.showing = if open.showing == Showing::Picking {
+            Showing::Screen
+        } else {
+            Showing::Picking
+        };
+        let on = open.showing == Showing::Picking;
         // What to do with the part is said in the chat, so it must be in view.
         if on {
             open.full = false;
@@ -354,7 +365,7 @@ impl Shell {
         let open = self.shown_screen()?;
         let t = design::tokens(cx);
         let body = match &open.stage {
-            _ if open.code => self.screen_code(&open.id, cx),
+            _ if open.showing == Showing::Code => self.screen_code(&open.id, cx),
             Stage::Opening => line("screen-opening", "Opening…", cx),
             Stage::Permission(sources) => Self::screen_permission(&open.id, sources, cx),
             Stage::Live(_, view) => view.clone().into_any_element(),
@@ -362,7 +373,7 @@ impl Shell {
         };
         // With large text in a small window the buttons above take most of the height,
         // so while it asks, the pane scrolls as one and Allow stays within reach.
-        let asking = !open.code && matches!(open.stage, Stage::Permission(_));
+        let asking = open.showing != Showing::Code && matches!(open.stage, Stage::Permission(_));
         Some(
             v_flex()
                 .id("screen-pane")
@@ -370,12 +381,15 @@ impl Shell {
                 .size_full()
                 .min_w_0()
                 .min_h_0()
-                .when(asking, |pane| pane.overflow_y_scroll())
+                .when(
+                    asking,
+                    gpui_kit::StatefulInteractiveElement::overflow_y_scroll,
+                )
                 .sovra_surface(Surface::Canvas, cx)
                 .child(self.screen_toolbar(open, cx))
                 .children(Self::screen_question(open, cx))
                 .children(self.screen_problem(open, cx))
-                .children(open.picking.then(|| {
+                .children((open.showing == Showing::Picking).then(|| {
                     line(
                         "screen-picking",
                         "Press the part you want to change, then say what to do in the chat.",
@@ -472,9 +486,9 @@ impl Shell {
                             send(ScreenCommand::Keep { id: keep.clone() }, cx);
                         })
                 }))
-                .children((live && !open.code).then(|| {
+                .children((live && open.showing != Showing::Code).then(|| {
                     design::button("screen-change", "Change", cx)
-                        .selected(open.picking)
+                        .selected(open.showing == Showing::Picking)
                         .accessibility_label("Point at a part of this screen to change it")
                         .on_click(cx.listener(|shell, _, _, cx| shell.pick_on_screen(cx)))
                 }))
@@ -499,7 +513,7 @@ impl Shell {
                 .child(
                     design::button(
                         "screen-code",
-                        if open.code {
+                        if open.showing == Showing::Code {
                             "See the screen"
                         } else {
                             "See the code"
@@ -508,7 +522,16 @@ impl Shell {
                     )
                     .on_click(cx.listener(|shell, _, _, cx| {
                         if let Some(open) = &mut shell.screen.open {
-                            open.code = !open.code;
+                            if open.showing == Showing::Picking
+                                && let Stage::Live(_, view) = &open.stage
+                            {
+                                view.update(cx, |view, _| view.pick(false));
+                            }
+                            open.showing = if open.showing == Showing::Code {
+                                Showing::Screen
+                            } else {
+                                Showing::Code
+                            };
                         }
                         cx.notify();
                     })),

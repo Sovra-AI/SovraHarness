@@ -160,7 +160,8 @@ fn draft() -> ScreenDraft {
 async fn a_screen_shows_nothing_until_the_person_allows_its_services() {
     let desk = Desk::new();
     let runtime = desk.runtime.clone();
-    let build = tokio::spawn(async move { runtime.build("chat", draft()).await });
+    let build = tokio::runtime::Handle::current()
+        .spawn(async move { runtime.build("chat", draft()).await });
     let ScreenEvent::Ready { id, session_id } = desk.next().await else {
         panic!("announced");
     };
@@ -291,7 +292,8 @@ async fn a_change_is_checked_kept_as_a_version_and_can_be_undone() {
         packages: None,
         ideas: Vec::new(),
     };
-    let changing = tokio::spawn(async move { runtime.change("chat", change).await });
+    let changing = tokio::runtime::Handle::current()
+        .spawn(async move { runtime.change("chat", change).await });
     assert!(matches!(desk.next().await, ScreenEvent::Ready { .. }));
     // Allowed already, so it opens at once.
     desk.send(ScreenCommand::Open {

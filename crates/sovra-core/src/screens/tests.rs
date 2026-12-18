@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde_json::json;
 
 use super::*;
@@ -82,7 +84,7 @@ fn empty_oversized_and_misnamed_screens_are_refused() {
 #[test]
 fn the_page_passes_the_same_checks_as_an_installed_plugin_page() {
     let page = spec("<h1>Hi</h1>", "await sovra.data('cases')")
-        .and_then(|spec| spec.page("<b>Cases</b>", &Default::default()))
+        .and_then(|spec| spec.page("<b>Cases</b>", &BTreeMap::default()))
         .expect("page");
     page.validate().expect("checked package");
     let index = &page.assets["workspace/index.html"];
@@ -138,10 +140,11 @@ fn the_question_shows_every_detail() {
         &source.arguments_with(&json!({"case_id": 12})),
         &[],
     );
-    assert_eq!(
-        text,
-        "Court records · Your open cases\ncase id: 12\nstatus: open"
-    );
+    // Detail order follows serde_json's map, which other crates' features can change.
+    let mut lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.remove(0), "Court records · Your open cases");
+    lines.sort_unstable();
+    assert_eq!(lines, ["case id: 12", "status: open"]);
 }
 
 #[test]
@@ -258,7 +261,7 @@ fn a_second_layer_of_escaping_is_undone_only_when_it_is_certain() {
 #[test]
 fn a_page_lets_sovra_see_what_went_wrong_in_its_script() {
     let page = ScreenSpec::new("", "<p></p>", "", "go()", Vec::new())
-        .and_then(|spec| spec.page("Cases", &Default::default()))
+        .and_then(|spec| spec.page("Cases", &BTreeMap::default()))
         .expect("a page");
     let index = &page.assets["workspace/index.html"];
     assert_eq!(index.matches("crossorigin=\"anonymous\"").count(), 2);
@@ -367,7 +370,7 @@ fn libraries_written_the_usual_way_are_collected_and_served_by_sovra() {
         kind: PackageKind::Script,
         sha256: "a".into(),
     }];
-    assert!(made.page("Cases", &Default::default()).is_err());
+    assert!(made.page("Cases", &BTreeMap::default()).is_err());
     let files = [("a".to_owned(), "var Chart".to_owned())].into();
     let page = made.page("Cases", &files).expect("a page");
     let index = &page.assets["workspace/index.html"];

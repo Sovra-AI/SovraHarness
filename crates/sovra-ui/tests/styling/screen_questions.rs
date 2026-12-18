@@ -1,5 +1,7 @@
 //! The form before a new screen fits any window, and its answers are what is sent.
 
+use std::fmt::Write as _;
+
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, TestAppContext, px, size};
@@ -81,7 +83,7 @@ fn questions_fit_any_window_and_send_what_was_chosen(cx: &mut TestAppContext) {
                 settle(cx);
                 let mut sent = String::new();
                 while let Ok(command) = commands.try_recv() {
-                    sent.push_str(&format!("{command:?}"));
+                    let _ = write!(sent, "{command:?}");
                     let _: &Command = &command;
                 }
                 assert!(

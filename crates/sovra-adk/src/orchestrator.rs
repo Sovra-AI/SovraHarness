@@ -217,7 +217,7 @@ pub(crate) fn build(mut parts: OrchestratorParts) -> Result<Arc<dyn Agent>, Erro
             spec,
             llm,
             tools,
-            instruction,
+            &instruction,
             &parts.standing_instruction,
         )?);
     }
@@ -349,7 +349,7 @@ fn child_agent(
     spec: &SpecialistAgentSpec,
     llm: Arc<dyn Llm>,
     tools: Vec<Arc<dyn Tool>>,
-    instruction: String,
+    instruction: &str,
     standing_instruction: &str,
 ) -> Result<Arc<dyn Agent>, Error> {
     // ADK Auto groups safe reads ahead of ordered calls. Only use it when
@@ -359,7 +359,7 @@ fn child_agent(
     let mut builder = crate::work_log::harden(
         LlmAgentBuilder::new(spec.id.as_str())
             .description(spec.description.clone())
-            .instruction(as_written(&instruction))
+            .instruction(as_written(instruction))
             .global_instruction(as_written(standing_instruction))
             .model(llm)
             .tool_execution_strategy(strategy),

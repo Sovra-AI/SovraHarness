@@ -270,9 +270,7 @@ pub fn used_without_asking(script: &str, named: &[String]) -> Vec<&'static str> 
 
 /// The browser would stop at the first line of a module loaded as a plain script.
 pub fn is_module(script: &str) -> bool {
-    let code = script
-        .trim_start()
-        .trim_start_matches(|c: char| c == '\u{feff}');
+    let code = script.trim_start().trim_start_matches('\u{feff}');
     let end = script.trim_end();
     let tail = &end[end
         .char_indices()
@@ -318,7 +316,9 @@ impl<'a> StyleParts<'a> {
         let mut fonts: Vec<String> = Vec::new();
         for (_, file) in &self.links {
             if let Some(file) = file
-                && file.ends_with(".woff2")
+                && std::path::Path::new(file)
+                    .extension()
+                    .is_some_and(|kind| kind.eq_ignore_ascii_case("woff2"))
                 && !fonts.contains(file)
             {
                 fonts.push(file.clone());
@@ -500,10 +500,11 @@ mod tests {
     #[test]
     fn a_forgotten_library_is_added_once() {
         assert_eq!(used_without_asking("ui.chart({})", &[]), ["chart.js@4"]);
-        assert!(
-            used_without_asking("new Chart(a)", &["https://x/Chart.js/4/c.js".into()]).is_empty()
+        assert_eq!(
+            used_without_asking("new Chart(a)", &["https://x/Chart.js/4/c.js".into()]),
+            [] as [&str; 0]
         );
-        assert!(used_without_asking("const d = 3;", &[]).is_empty());
+        assert_eq!(used_without_asking("const d = 3;", &[]), [] as [&str; 0]);
     }
 
     #[test]

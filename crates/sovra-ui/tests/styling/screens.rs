@@ -20,7 +20,7 @@ fn screen() -> Artifact {
         "",
         Vec::new(),
     )
-    .unwrap();
+    .expect("a plain heading is a valid screen");
     Artifact::from_draft(
         "cases".into(),
         ArtifactDraft {
