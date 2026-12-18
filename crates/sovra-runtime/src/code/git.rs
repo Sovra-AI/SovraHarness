@@ -20,6 +20,8 @@ const SLOW: Duration = Duration::from_secs(120);
 const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 /// Error text shown to the developer.
 const MAX_ERROR_CHARS: usize = 600;
+/// How many agents may be started with the same words before a name is refused.
+const MAX_SAME_NAME: u32 = 50;
 /// Longest single record (one path) taken from a streamed listing.
 const MAX_RECORD_BYTES: u64 = 16 * 1024;
 /// Said when git printed more than [`MAX_OUTPUT_BYTES`]. Cutting the list short
@@ -442,6 +444,144 @@ pub(super) async fn new_worktree_at(
         },
         root: folder,
     })
+}
+
+/// A new worktree for an agent, on `branch` or, when that name is taken, the first
+/// free `branch-2`, `branch-3`….
+pub(super) async fn new_agent_copy(
+    dir: &Path,
+    branch: &str,
+    directory: Option<&str>,
+    home: Option<&Path>,
+) -> Result<CreatedWorktree, String> {
+    root(dir).await?;
+    let head = git(dir, &["rev-parse", "--verify", "--quiet", "HEAD"], QUICK).await?;
+    if !head.success {
+        return Err(
+            "nothing is committed there yet. Commit the project once, or start the agent in the project itself."
+                .to_owned(),
+        );
+    }
+    for number in 1..=MAX_SAME_NAME {
+        let name = if number == 1 {
+            branch.to_owned()
+        } else {
+            format!("{branch}-{number}")
+        };
+        let taken = git(
+            dir,
+            &[
+                "show-ref",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{name}"),
+            ],
+            QUICK,
+        )
+        .await?;
+        if !taken.success {
+            return new_worktree_at(dir, &name, directory, home).await;
+        }
+    }
+    Err(format!(
+        "{MAX_SAME_NAME} branches are called {branch} already. Word the request differently."
+    ))
+}
+
+/// Commits what is left in the copy at `folder`, then merges its branch into the one
+/// checked out in `project`. Returns that branch. Whether the two join cleanly is
+/// worked out first, without touching the project, so a conflict leaves it as it was.
+pub(super) async fn bring_in(folder: &Path, project: &Path, title: &str) -> Result<String, String> {
+    let copy = status(folder)
+        .await?
+        .ok_or("This copy isn't a git folder any more.")?;
+    let branch = copy
+        .branch
+        .ok_or("This copy has no branch checked out, so there is nothing to bring in.")?;
+    let into = status(project)
+        .await?
+        .ok_or("The project isn't a git folder any more.")?
+        .branch
+        .ok_or("The project has no branch checked out. Switch to one first.")?;
+    if into == branch {
+        return Err("The project has this same branch checked out.".to_owned());
+    }
+    if !copy.files.is_empty() {
+        commit(folder, title).await?;
+    }
+    let new = git(
+        project,
+        &["rev-list", "--count", &format!("HEAD..refs/heads/{branch}")],
+        QUICK,
+    )
+    .await?;
+    if !new.success {
+        return Err(failure(&new));
+    }
+    if new.stdout.trim() == "0" {
+        return Err("There is nothing new to bring in.".to_owned());
+    }
+    let reference = format!("refs/heads/{branch}");
+    let tried = git(
+        project,
+        &[
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            "HEAD",
+            &reference,
+        ],
+        SLOW,
+    )
+    .await?;
+    if !tried.success {
+        return Err(conflict_message(&tried, &into));
+    }
+    let merged = git(
+        project,
+        &["merge", "--no-edit", "--no-autostash", &reference],
+        SLOW,
+    )
+    .await?;
+    if !merged.success {
+        let why = failure(&merged);
+        // A hook or a file changed this instant can still stop it half way.
+        let half = git(
+            project,
+            &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"],
+            QUICK,
+        )
+        .await?;
+        if half.success {
+            let undone = git(project, &["merge", "--abort"], SLOW).await?;
+            if !undone.success {
+                return Err(format!(
+                    "{why}\nThe merge is unfinished in the project: {}",
+                    failure(&undone)
+                ));
+            }
+        }
+        return Err(format!("The project was left as it was. {why}"));
+    }
+    Ok(into)
+}
+
+/// `merge-tree` prints the tree, then the files that conflict, then a blank line.
+fn conflict_message(tried: &Output, into: &str) -> String {
+    let files: Vec<&str> = tried
+        .stdout
+        .lines()
+        .skip(1)
+        .take_while(|line| !line.is_empty())
+        .take(5)
+        .collect();
+    if files.is_empty() {
+        return failure(tried);
+    }
+    format!(
+        "This work and {into} changed the same lines in {}. Nothing was changed. Ask this agent to merge {into} into its branch and settle it, then bring it in.",
+        files.join(", ")
+    )
 }
 
 /// Removes the Sovra-made worktree holding `folder`. Never forced: git refuses while

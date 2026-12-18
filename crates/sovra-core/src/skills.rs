@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-pub use builtin::{SkillCardCopy, builtin_skills};
+pub use builtin::{SkillCardCopy, builtin_skills, say_plugin_skills};
 
 pub const MAX_SKILL_BYTES: usize = 64 * 1024;
 pub const MAX_SKILLS: usize = 256;
@@ -27,6 +27,8 @@ const SELECTED_SKILL_MARKER: &str = "Active user-selected skill.";
 pub enum SkillAction {
     Dictate,
     ReadAloud,
+    Say,
+    SaySettings,
     AddFiles,
     IndexFolder,
     Help,
@@ -46,6 +48,10 @@ pub enum SkillAction {
     CodeReview,
     /// Opens Code's agent picker (`/agents`).
     CodeAgent,
+    /// Opens Code's Agents page: every coding agent at a glance.
+    CodeAgents,
+    /// Opens New agent with the words in its box: `/new-agent fix the login page`.
+    CodeNewAgent,
     /// Opens Code with `/fork` ready: the conversation is copied into a new session.
     CodeFork,
     /// Opens Code with `/export json` ready: the conversation saved as a file
@@ -63,6 +69,7 @@ pub enum SkillAction {
     Connections,
     /// Opens Connections on the card that asks for a web address.
     ConnectService,
+    LocalStorage,
     /// List saved MCP servers and the tools currently available in chat.
     ListMcpServers,
     RaspberryPi,
@@ -340,6 +347,11 @@ impl SkillCatalog {
             return Ok(None);
         }
         let skill = self.find(token).ok_or_else(|| {
+            if token.eq_ignore_ascii_case("say") || token.eq_ignore_ascii_case("say-settings") {
+                return SkillError(
+                    "Say is unavailable. Open Plugins and add or turn on Say.".into(),
+                );
+            }
             SkillError(format!(
                 "Unknown skill /{token}. Type / to see available skills."
             ))
@@ -500,6 +512,19 @@ impl Skill {
             return Err(SkillError("Invalid tool name in skill.".into()));
         }
         Ok(())
+    }
+
+    /// The settings menu can take its list of choices from the installed Say package.
+    pub fn reading_choices(&self) -> Option<crate::voice::ReadingChoices> {
+        if self.kind != SkillKind::Action(SkillAction::SaySettings) || !self.enabled {
+            return None;
+        }
+        Some(
+            self.metadata
+                .get(crate::voice::ReadingChoices::METADATA_KEY)
+                .and_then(|value| crate::voice::ReadingChoices::parse(value))
+                .unwrap_or_default(),
+        )
     }
 
     /// JSON wrapping keeps arbitrary Markdown visibly inside the selected procedure.

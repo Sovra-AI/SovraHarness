@@ -35,7 +35,9 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 | Dictate a draft or listen to a message | [Voice](voice.md) |
 | Pair a phone and control this computer | [Phone access](remote-control.md#enable-and-stop-access) |
 | Let a helper change code in a project folder | [Code tab](code-tab.md) |
+| Run many coding agents at once and keep track of them | [Many coding agents at once](coding-agents.md) |
 | Work with repositories and issues | [GitHub](github.md) |
+| Set up SQLite or MySQL and save records from chat | [Storage on this computer](local-storage.md) |
 | Link S3 buckets, Azure containers or WebDAV file servers | [Online storage](online-storage.md) |
 | Download plugins or publish a catalog | [Plugin contract and GitHub Pages](plugins.md) |
 | Describe a screen and have Sovra build it | [Screens](screens.md) |

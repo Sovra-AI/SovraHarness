@@ -23,7 +23,7 @@ const MODEL_SHA256: &str = "07609e5bd33aad37900b3fd62f4ec96f6daec88ca4d46b9d8b92
 const EXPECTED_DIM: usize = 512;
 const STAMP: &str = "SOURCE";
 
-/// For commands that still work without the model (`dev`, `run`, `ci`): a failed
+/// For commands that still work without the model (`build`, `dev`, `run`, `ci`): a failed
 /// download, say with no network, is reported and the build goes on without the
 /// built-in search helper. `dist` uses [`fetch`], which stops instead.
 pub(crate) fn fetch_or_warn(root: &Path) {
@@ -38,15 +38,24 @@ pub(crate) fn fetch_or_warn(root: &Path) {
 pub(crate) fn fetch(root: &Path) -> anyhow::Result<()> {
     let assets = root.join("crates/sovra-embed/assets/model");
     let stamp = format!("{REPO}@{REVISION} {TOKENIZER_SHA256} {MODEL_SHA256}\n");
-    if fs::read_to_string(assets.join(STAMP)).is_ok_and(|found| found == stamp)
-        && assets.join("vocab.txt").is_file()
-        && assets.join("embeddings.bin").is_file()
-    {
+    if current(&assets, &stamp) {
         return Ok(());
     }
     let cache = root.join("target/embedder-download");
-    fs::create_dir_all(&cache).context("create embedder download cache")?;
     fs::create_dir_all(&assets).context("create sovra-embed assets directory")?;
+    // Keep the lock outside the download directory, which is removed on success.
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(assets.join("download.lock"))
+        .context("open embedder download lock")?;
+    lock.lock().context("lock embedder download")?;
+    if current(&assets, &stamp) {
+        return Ok(());
+    }
+    fs::create_dir_all(&cache).context("create embedder download cache")?;
     let tokenizer = download(&cache, "tokenizer.json", TOKENIZER_SHA256)?;
     let model = download(&cache, "model.safetensors", MODEL_SHA256)?;
 
@@ -63,6 +72,12 @@ pub(crate) fn fetch(root: &Path) -> anyhow::Result<()> {
     // The 129 MB download has been converted; the stamp makes the next run a no-op.
     let _ = fs::remove_dir_all(&cache);
     Ok(())
+}
+
+fn current(assets: &Path, stamp: &str) -> bool {
+    fs::read_to_string(assets.join(STAMP)).is_ok_and(|found| found == stamp)
+        && assets.join("vocab.txt").is_file()
+        && assets.join("embeddings.bin").is_file()
 }
 
 /// Downloads `file` from the pinned revision unless a verified copy is cached.

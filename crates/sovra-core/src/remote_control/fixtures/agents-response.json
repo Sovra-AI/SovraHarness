@@ -1,0 +1,133 @@
+{
+  "agents": [
+    {
+      "asks": [
+        {
+          "call": "npm install",
+          "kind": "step",
+          "summary": "Run npm install",
+          "why": null
+        }
+      ],
+      "branch": null,
+      "doing": "Run npm install",
+      "files_changed": 0,
+      "helper": "Claude",
+      "id": "login",
+      "label": "Needs you",
+      "last_words": "",
+      "own_copy": true,
+      "plan": null,
+      "project": "shop",
+      "shared_files": 0,
+      "since_ms": 1765340540000,
+      "state": "needs_you",
+      "steps": 0,
+      "title": "Fix the login page"
+    },
+    {
+      "asks": [
+        {
+          "call": "q1",
+          "kind": "question",
+          "questions": [
+            {
+              "header": "Currency",
+              "multiple": false,
+              "options": [
+                {
+                  "description": "AED",
+                  "label": "Dirham"
+                },
+                {
+                  "description": "USD",
+                  "label": "Dollar"
+                }
+              ],
+              "question": "Which currency should prices use?"
+            }
+          ]
+        }
+      ],
+      "branch": null,
+      "doing": "Which currency should prices use?",
+      "files_changed": 0,
+      "helper": "Codex",
+      "id": "prices",
+      "label": "Needs you",
+      "last_words": "",
+      "own_copy": true,
+      "plan": null,
+      "project": "shop",
+      "shared_files": 0,
+      "since_ms": 1765340600000,
+      "state": "needs_you",
+      "steps": 0,
+      "title": "Add prices"
+    },
+    {
+      "asks": [],
+      "branch": null,
+      "doing": "All 12 tests pass.",
+      "files_changed": 0,
+      "helper": "Sovra",
+      "id": "tests",
+      "label": "Finished",
+      "last_words": "All 12 tests pass.",
+      "own_copy": false,
+      "plan": null,
+      "project": "shop",
+      "shared_files": 0,
+      "since_ms": 1765340720000,
+      "state": "finished",
+      "steps": 0,
+      "title": "Write the tests"
+    },
+    {
+      "asks": [],
+      "branch": null,
+      "doing": "Run npm test",
+      "files_changed": 1,
+      "helper": "Sovra",
+      "id": "search",
+      "label": "Working",
+      "last_words": "",
+      "own_copy": true,
+      "plan": {
+        "done": 1,
+        "total": 2
+      },
+      "project": "shop",
+      "shared_files": 0,
+      "since_ms": 1765340240000,
+      "state": "working",
+      "steps": 1,
+      "title": "Search box"
+    }
+  ],
+  "helpers": [
+    {
+      "id": null,
+      "name": "Sovra"
+    },
+    {
+      "id": "claude",
+      "name": "Claude"
+    },
+    {
+      "id": "codex",
+      "name": "Codex"
+    }
+  ],
+  "loading": false,
+  "needs_you": 2,
+  "projects": [
+    {
+      "busy": false,
+      "folder": "/home/me/shop",
+      "name": "shop"
+    }
+  ],
+  "total": 4,
+  "working": 1
+}

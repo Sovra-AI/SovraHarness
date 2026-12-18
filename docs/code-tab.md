@@ -8,6 +8,8 @@ Code works as it is. Opening a project, permission modes, approval cards, undo,
 settings files and running without a window are described in
 [Working in the Code workspace](#working-in-the-code-workspace); the rest of this
 guide covers what the helper can draw on and how to steer it.
+Running several at once, each with its own copy of the project, is in
+[Many coding agents at once](coding-agents.md).
 
 Developer words (diff, commit, subagent) are used on the Code tab only.
 
@@ -37,8 +39,9 @@ Developer words (diff, commit, subagent) are used on the Code tab only.
    **Files** (⌘B) shows the project's folders; click a file to read it in a tab, or type
    in **Find a file…** (⌘P) to jump to one by name. Files the helper changed are listed
    at the top under **Changed by the helper**; open one to see the change, and **File** for
-   the whole file. On a wide window the file sits
-   beside the conversation; on a narrow one **Chat** brings the conversation back.
+   the whole file. The conversation has the page to itself until you open a file. On a
+   wide window the file then sits beside it; on a narrow one **Chat** brings the
+   conversation back.
 3. **Draw and code.** Ask for a wiring drawing or a schematic and for the code that goes
    with it. The helper saves the drawing as an SVG file; click it in **Files** to see the
    picture (**Source** shows the text behind it); a Markdown file reads as a page the same way. A Raspberry Pi or Pico project also has
@@ -65,7 +68,9 @@ under **More**, where **How much it thinks** offers No thinking, Think a little 
 default: fast, and good for most coding), Think, Think hard and Think deeply. The choice
 is saved with the project. **Undo** appears on the same row after a request changed
 files, and the round button at the end sends, or stops the helper while it works. A
-goal is one line above the box.
+goal is one line above the box. Drag the top edge of the box to make it taller or
+shorter, or focus the edge and use the arrow keys; double-click the edge to let the box
+follow its text again. Sovra remembers the size.
 
 **Auto** is the mode for not being asked about every step. Edits and commands run
 without asking, and the helper may look at your other folders (another project, a
@@ -79,14 +84,15 @@ before anything outside the project, as before.
 
 Everything else (who does the coding, model, thinking, agent, language, instructions,
 the project's name, git) sits behind **More** at the top right, each choice under its
-name. **Show thinking** shows or hides the helper's reasoning in the conversation, and
+name. On a wide window it stands beside the conversation; on a narrow one, above it. **Show thinking** shows or hides the helper's reasoning in the conversation, and
 **Archive** puts the project away. The cross closes **More**, and so does sending a
 request. Under **Git** there, **Commit…** stages every change and commits it, **Branch…**
 creates a branch or switches to one, and **New worktree…** creates the branch in its own
 folder (under `.sovra/worktrees`, or `worktree.directory` in `opencode.json`) and opens
 a session there, leaving this session's files alone. **Remove worktree…** appears only
 in that session, and git refuses while the worktree still has uncommitted changes.
-**Projects** on the left lists your recent and archived projects.
+The list on the left shows every agent, the ones that need you first, and the archive
+button there shows the ones you put away. It stays open where there is room.
 
 A paired phone shows Code as a screen of its own and can do the same things from it:
 start in a project, follow the helper as it works, allow or decline a step, answer its

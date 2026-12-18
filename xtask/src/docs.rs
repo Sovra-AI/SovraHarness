@@ -51,6 +51,9 @@ const SALES_ASSETS: &[&str] = &[
     "docs/assets/readme/headline-light.svg",
     "<!-- sovra-source-version -->",
     "Build Sovra from source",
+    "scripts/build-macos.sh",
+    "scripts/build-windows.ps1",
+    "scripts/build-linux.sh",
 ];
 
 /// Folders whose Markdown is read, all the way down, besides the checkout's own
@@ -1049,6 +1052,8 @@ mod tests {
             }
             if asset.starts_with("<!--") {
                 writeln!(images, "Source version: <strong>0.1.0</strong> {asset}").unwrap();
+            } else if asset.starts_with("scripts/") {
+                writeln!(images, "`{asset}`").unwrap();
             } else {
                 writeln!(images, "<img src=\"{asset}\" alt=\"{asset}\">").unwrap();
             }

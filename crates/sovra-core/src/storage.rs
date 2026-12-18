@@ -14,6 +14,8 @@
 
 mod services;
 
+pub mod local;
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};

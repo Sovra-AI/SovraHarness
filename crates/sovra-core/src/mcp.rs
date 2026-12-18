@@ -811,6 +811,8 @@ impl McpState {
 /// What the screen asks the runtime to do. `Debug` hides secrets.
 #[derive(Clone, PartialEq, Eq)]
 pub enum McpCommand {
+    /// Start a Sovra-managed database and connect its built-in tools.
+    SetUpDatabase(crate::storage::local::LocalDatabase),
     /// Look for nearby computer names. Does not authenticate or change any device.
     DiscoverRaspberryPis,
     PairRaspberryPi {
@@ -972,6 +974,10 @@ impl std::fmt::Debug for McpCommand {
                         .collect::<Vec<_>>(),
                 )
                 .field("working_dir", working_dir)
+                .finish(),
+            Self::SetUpDatabase(database) => formatter
+                .debug_tuple("SetUpDatabase")
+                .field(database)
                 .finish(),
             Self::AddSample => formatter.write_str("AddSample"),
             Self::AddRaspberryPi(setup) => formatter

@@ -118,7 +118,9 @@ plugins, an account credential store or filesystem paths. Arguments are a JSON
 object no larger than 16 KB; the tool is responsible for its domain-specific
 validation. A successful call returns that tool's text, at most 64 KB. The
 module still answers with `{"text":"…"}` or `{"error":"…"}`; an error fails the
-call. Any network access uses the existing checked HTTPS
+call. The [WebAssembly sandbox guide](wasm-plugin-sandbox.md) explains
+how Sovra runs the tool and returns its result to the page.
+Any network access uses the existing checked HTTPS
 host broker, with cancellation tied to the workspace. This bridge does not add
 authenticated stock feeds, broker orders or other account connectors.
 
@@ -195,7 +197,7 @@ unsupported setup rather than pretending a browser opened. Linux build setup
 installs `libwebkit2gtk-4.1-dev`; installed Linux systems need the corresponding
 WebKitGTK 4.1 runtime, including when using the current AppImage. Missing shared
 libraries can prevent Sovra from starting at all. Follow the
-[Ubuntu 24.04 setup steps](getting-started.md#linux-ubuntu-2404-setup) before
+[Linux build steps](getting-started.md#build-from-source) before
 launching the AppImage. Browser state is ephemeral;
 durable workspace data belongs
 to the checked host bridge.

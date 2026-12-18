@@ -18,6 +18,7 @@ fn session(id: &str, mode: PermissionMode) -> CodeSessionSummary {
         device: None,
         language: None,
         worktree_root: None,
+        project: None,
     }
 }
 

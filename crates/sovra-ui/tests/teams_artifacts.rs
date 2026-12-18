@@ -311,7 +311,15 @@ fn mentions_route_to_the_team_and_agui_events_show_each_member(cx: &mut TestAppC
             .unwrap();
     }
     settle(cx);
-    let saved = drain(&commands)
+    let completed = drain(&commands);
+    assert!(completed.iter().any(|command| matches!(
+        command,
+        Command::GenerateChatTitle { session_id, prompt, reply }
+            if session_id == &session
+                && prompt.contains("is coffee healthy?")
+                && reply == "In moderation, yes."
+    )));
+    let saved = completed
         .into_iter()
         .filter_map(|command| {
             if let Command::SaveChatThread { thread } = command {

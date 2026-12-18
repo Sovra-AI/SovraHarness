@@ -49,6 +49,7 @@ pub(super) struct ProgramSpec {
     pub args: Vec<String>,
     pub private_env: Vec<(String, String)>,
     pub working_dir: Option<String>,
+    pub startup_timeout: Option<Duration>,
     /// The login shell's environment, so `npx`/`uvx` installed through shell
     /// profiles are found. `None` inherits the app's own environment.
     pub environment: Option<crate::terminal::LoginEnvironment>,
@@ -237,7 +238,12 @@ async fn run(
         tokio::spawn(collect_stderr(stderr, sink));
     }
 
-    let client = match tokio::time::timeout(START_TIMEOUT, client_info().serve(transport)).await {
+    let client = match tokio::time::timeout(
+        spec.startup_timeout.unwrap_or(START_TIMEOUT),
+        client_info().serve(transport),
+    )
+    .await
+    {
         Ok(Ok(client)) => client,
         Ok(Err(error)) => {
             tracing::warn!(service_id = %id, %error, "program did not answer its first hello");

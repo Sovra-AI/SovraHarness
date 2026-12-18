@@ -15,11 +15,19 @@ the desktop protocol they implement.
 Open **Skills → Use Sovra from your phone** or use `/remote-control`. The action
 works without a model and opens the pairing card. The computer must be running
 Sovra. Pairing is explicit; remembered clients can reconnect while access
-is enabled. **Stop phone control** closes access; **Forget** revokes a phone.
+is enabled.
+
+Choose **Disconnect** beside a phone on the computer or in **Settings** on
+the phone. One tap removes that pairing. Disconnecting the last phone also
+closes the pairing code and turns phone control off. Other phones stay paired.
+**Cancel pairing** withdraws an unused code. To reconnect, pair again with a
+fresh code. If the phone cannot confirm removal, it clears its local pairing
+and asks you to check the list on the computer. If saving fails on the computer,
+access stops and the card asks you to retry **Disconnect** before restarting.
 
 Once a phone is paired, the computer stays reachable: access comes back on by
 itself at every launch, with a fresh activation generation and no pairing code,
-until **Stop phone control** is pressed. Stop holds across restarts too. A start
+until the last phone disconnects. Access then stays off across restarts. A start
 that fails (no network yet, a locked keychain) is retried after 5 s, then at
 growing intervals up to a minute, and so is a listener that dies mid-run; the
 status card says so. A computer with no phone paired starts with access off: there
@@ -35,7 +43,7 @@ relay and direct addresses the phone already saved. A phone that is open says
 Hello on that address and continues. It does not need to be forgotten, and it
 does not need **Pair another phone**. Hello also reports the address the computer
 has now, so the next dial can follow a computer that has actually moved.
-**Stop phone control** stays stopped across that gap. A pairing code that was
+A disconnected phone stays disconnected across that gap. A pairing code that was
 open is dropped with the old listener. Setting the clock backwards, or an
 ordinary one-second check, does not restart access.
 
@@ -104,7 +112,7 @@ Treat names as untrusted display text, never as identifiers.
 
 The QR is a bearer invitation: anyone who captures it before use can attempt
 pairing. Show it only on explicit first setup or **Pair another phone**, and show
-the connected phone with an immediate **Forget** control. Do not add a guessable
+the connected phone with an immediate **Disconnect** control. Do not add a guessable
 six-digit fallback without a separately reviewed PAKE or throttled rendezvous
 service. Pairing over the Internet works by sharing this invitation privately;
 do not promise remote first-time pairing without an existing trusted channel.
@@ -148,15 +156,17 @@ input or pairing.
 | Operation | Inputs | Result |
 | --- | --- | --- |
 | Pair | Invitation secret, phone display name; identity comes from TLS | Paired acknowledgment after durable save |
+| Disconnect | Version and `{"op":"disconnect"}` only. The authenticated peer can remove only itself, even without a control session. | After durable removal the desktop closes this phone’s connections with QUIC application code `0x5356`. An already absent phone gets `not_paired`. Both signals clear the saved pairing. A timeout or ordinary close cannot confirm removal. |
 | Hello | Version; identity comes from TLS | Current activation generation, fresh connection session, protocol limits and `address`: where the computer is now (its key, relay and direct addresses in pairing-code order). Save it after every Hello and dial it next time: that is how a phone follows the computer to a new network with no lookup service. The key is pinned, so only the computer itself can move. |
 | Inspect | Generation, session and sequence; optionally the `view` already held | Bounded native control snapshot, observed target IDs, revision and view, or `unchanged` when the held view is still current |
 | Screenshot | Generation, session and sequence | Bounded image of the current Sovra window |
 | Click, type, key, scroll | Generation, session, sequence, observed revision and validated action arguments | Delivered acknowledgment or typed refusal |
 | Attach photo | Generation, session, sequence, observed revision, chat ID and bounded JPEG | Queued for preparation in the open draft. Inspect for readiness or a reading error before sending. |
-| Data | Generation, session, sequence and a query: `chats`, `messages`, `schedules` or `skills` | The records themselves, not the window (see *Record reads*) |
+| Data | Generation, session, sequence and a query: `chats`, `messages`, `schedules`, `skills`, `notifications`, `agents`, `outputs` or `output` | The records themselves, not the window (see *Record reads*) |
+| Agent | Generation, session, sequence and one action on a coding agent | `{accepted: true}`, or a typed refusal (see *Coding agents*) |
 
 The outer request has `version` and `operation`; `operation.op` is `pair`, `hello`,
-`control`, `data` or `workspace`. Control embeds the validated native `request`, whose `action` is
+`control`, `data`, `agent` or `workspace`. Control embeds the validated native `request`, whose `action` is
 `inspect`, `screenshot`, `click`, `type`, `key`, `scroll` or `attach_photo`. Fixed 32-byte values
 are represented by 64 hexadecimal characters. Requests cannot supply a claimed
 phone identity. Replies use the `status` tag: `paired`, `ready`, `result` or
@@ -177,7 +187,9 @@ There is one shared Sovra window. Desktop and phone changes are visible to each
 other. The phone uses screenshots and accessible control bounds to present the
 current app and sends observed target IDs for clicks, not arbitrary coordinates
 or internal commands. Phone controls must support composing chats, sending,
-viewing replies and stopping ongoing work through real app controls. Sensitive
+viewing replies and stopping ongoing work through real app controls. Coding agents
+are the one exception, because a person running several must reach one that is not on
+screen: a phone sends one of seven typed actions, described under *Coding agents*. Sensitive
 entry retains desktop masking. This is not a general filesystem, shell, raw
 `Command` or credential API; existing confirmations remain visible and required.
 
@@ -193,7 +205,7 @@ Enforced protocol limits: 256 KiB request frames (UI text retains its 4 KiB limi
 frames, 5 MiB PNGs, 1000 observed controls, 4096-byte text, 100 scroll lines,
 16 connections, 8 pending UI calls, 5-second transport deadlines (a reply gets 20 more
 seconds per MiB it carries, so a window snapshot still reaches a phone on a slow relay) and 3-second UI
-deadlines. After 4096 requests on the shared sequence (control, record reads and workspace),
+deadlines. After 4096 requests on the shared sequence (control, record reads, agent actions and workspace),
 require a fresh Hello session with a new
 random nonce; never reuse previous session IDs. Rate-limit handshake
 and pairing attempts globally so new keys cannot bypass limits: the runtime
@@ -281,7 +293,8 @@ new phone is being paired. `query.kind` is one of:
 | `messages` | `chat` (its id), `before`, `limit` (1–200, default 50) | `chat`, `title`, `messages`: `[{id, from: "you"\|"sovra", author, text, timestamp, at_ms}]` oldest first within the page, the newest page when `before` is absent; `total`; `before`: the position to ask for next for older ones, absent at the beginning |
 | `schedules` | none | `schedules`: `[{id, name, cadence, next, status: "active"\|"paused", last}]` in the Schedules page's own words; `time_zone` |
 | `skills` | none | `skills`: `[{name, title, description, argument_hint, workspace}]`, enabled ones only. `workspace` is the plugin id when the skill opens a plugin workspace, otherwise `null` |
-| `notifications` | `limit` (1–200, default 50) | `notifications`: `[{key, kind: "update"\|"schedule"\|"general", priority: "low"\|"normal"\|"high", title, body, at_ms, read, count, action: {label, detail}\|null}]` newest first; `unread` (the bell's count: unread normal and high items); `total`; `update`: `{current, status, summary}` or null |
+| `notifications` | `limit` (1–200, default 50) | `notifications`: `[{key, kind: "update"\|"schedule"\|"general"\|"agent", priority: "low"\|"normal"\|"high", title, body, at_ms, read, count, action: {label, detail}\|null}]` newest first; `unread` (the bell's count: unread normal and high items); `total`; `update`: `{current, status, summary}` or null |
+| `agents` | `limit` (1–200, default 50) | `agents`: one card per coding agent, the ones that need the person first: `id`, `title`, `project`, `branch`, `helper`, `own_copy`, `state` (`needs_you`, `stuck`, `finished`, `working` or `quiet`), `label` (the word to show), `since_ms`, `doing`, `steps`, `plan` (`{done, total}` or null), `files_changed`, `shared_files`, `last_words` and `asks`. Also `total`, `needs_you`, `working`, `projects` (`{folder, name, busy}`), `helpers` (`{id, name}`, where a null id is Sovra's own) and `loading`, true while the computer still reads its sessions |
 | `outputs` | `chat` (chat or Code session id) | `outputs`, up to 200 saved results, newest first. Each has an id, title, kind, suggested file name and version timestamp. |
 | `output` | `chat`, `id`, `updated_at_ms`, `offset` | Up to 64 KiB of exported UTF-8 text. The reply echoes id, version and byte offset. Use `next` as the following offset until it is null. A missing item, wrong session, changed version or invalid offset is refused. A `static_website` result carries a JSON object with text files keyed by relative path and an `index.html` entry point. |
 
@@ -300,6 +313,33 @@ ask for the chats again. A store that cannot be read returns `storage_unavailabl
 The checked fixtures are [`data-request.json`](../crates/sovra-core/src/remote_control/fixtures/data-request.json),
 [`notifications-request.json`](../crates/sovra-core/src/remote_control/fixtures/notifications-request.json)
 and the reply [`notifications-response.json`](../crates/sovra-core/src/remote_control/fixtures/notifications-response.json).
+
+### Coding agents
+
+`agent` acts on one coding agent without it being open in the window. It carries
+`generation`, `session` and `sequence` like a read. `request.act` is one of:
+
+| `act` | Fields | What it does |
+| --- | --- | --- |
+| `open` | `agent` | Opens it in the window; the phone then shows it as [Code](#code-on-a-phone) |
+| `seen` | `agent` | Marks its news as read |
+| `answer` | `agent`, `call`, `allow` | Allows one waiting step once, or declines it |
+| `reply` | `agent`, `call`, `answers` (a list of answers per question) | Answers its question |
+| `send` | `agent`, `text` | Sends it a message, as the person |
+| `stop` | `agent` | Stops it |
+| `start` | `project`, `text`, `helper` (optional), `own_copy` | Starts a new one |
+
+What a phone cannot do this way is part of the contract, in
+[`agents.rs`](../crates/sovra-core/src/remote_control/agents.rs): there is no "always
+allow" and no change of permission mode; a step or question is answered only while that
+exact one is waiting; an agent is started only in a project the computer already has on
+its list, only with a helper installed there, and always in **Ask first**. Unknown
+actions and fields are refused. A `doing` or `summary` that ends in `…` was shortened:
+offer to open the agent so the person sees the whole step before allowing it.
+Fixtures: [`agents-request.json`](../crates/sovra-core/src/remote_control/fixtures/agents-request.json),
+[`agents-response.json`](../crates/sovra-core/src/remote_control/fixtures/agents-response.json) and
+[`agent-answer-request.json`](../crates/sovra-core/src/remote_control/fixtures/agent-answer-request.json).
+An older computer answers `invalid_request`; hide the list then.
 
 ## Code on a phone
 
@@ -344,7 +384,7 @@ test their readers against. Change a name there and the phone apps change with i
 | How much the helper asks | `Button` | `<choice>. Choose how much the helper asks before it acts`: it names the current choice, and pressing it opens or closes the list of choices |
 | The list of those choices, while open | `RadioGroup` | `How much the helper may do`; inside it each choice is a `Button` named `<choice>: <what it means>`, the current one `checked`. Pressing one sets it and closes the list |
 | The open project | `Button` | `Project <title>. Copy its folder path` |
-| The top bar | `Button` | `Projects`, `New project`, `Files`, `Project <title>. Copy its folder path`, `Review changes: every file that differs from the last commit`, `More: name, model, thinking, language, instructions and git`, `<Run> this project`, `Deploy to <board>`, and, when the project has a board, `Runs on <name or name · address>. Change where it runs`; `Projects`, `Files`, `Review changes…` and `More: …` are `checked` while what they open is showing. In a narrow window `New project` is absent (the projects list has `Start something new` instead) and Review is a `Review changes: …` button under More instead |
+| The top bar | `Button` | `Projects`, `Agents` (`Agents: 1 needs you · 2 working` when something is going on), `New agent`, `Files`, `Project <title>. Copy its folder path`, `Review changes: every file that differs from the last commit`, `More: name, model, thinking, language, instructions and git`, `<Run> this project`, `Deploy to <board>`, and, when the project has a board, `Runs on <name or name · address>. Change where it runs`; `Projects`, `Files`, `Review changes…` and `More: …` are `checked` while what they open is showing. In a narrow window `Agents` and `New agent` are absent (the projects list has `All agents`, and that page has `New agent`) and Review is a `Review changes: …` button under More instead |
 | The review | `Group` | `Review changes`; a text input `Compare with a branch or commit; empty for the last commit`, `Compare`, a `Status` saying how many files differ and how many are reviewed, and per file a `Figure` with its changes and a `Button` `Mark reviewed: <path>` (`Reviewed: <path>` once marked) |
 | The files | `Group` | `Files`; a text input `Find a file by name`, `Folder <name>` and `Open <name>` buttons, indented by depth, `<n> changed by the helper`, `See the change to <name>`. On a board project, `Pins of the <board>` opens the pin drawing |
 | The open file | `Group` | `File viewer`; a `Code` element named `<path>` then the file's text, or a `Figure` with what the helper changed in it; `Back to the conversation` where the viewer takes the whole pane |
@@ -359,12 +399,17 @@ The conversation is not virtualised: requests, replies and steps that have scrol
 of the window are still reported, with `visible` false, so a phone reads the whole
 conversation. A press needs a visible target; scroll the conversation to it first.
 
+`Projects` shows the list of agents and projects, which stands beside the conversation
+in a wide window from the start. `Start something new` in it begins a new project.
+Once something has been archived, `Recent` and `Archived` in it choose which ones show.
+
 In a window too narrow for them side by side, Code shows one of the projects list, the
 files, the file viewer or the conversation. A phone reads whichever is there and uses
 `Close`, `Back to the conversation`, `Files` and `Projects` to move between them.
 
-The settings scroll on their own above the conversation, and both are reported as tall as
-their content, so below the settings' window the two overlap on paper.
+The settings scroll on their own: beside the conversation in a wide window, above it in a
+narrower one or while a file is open. Above it, both are reported as tall as their content,
+so below the settings' window the two overlap on paper.
 
 The chat model and the Code project's model are named choices, the same way the
 permission list is. On the chat message box, a button named `<name>. Change the chat model`
@@ -421,7 +466,7 @@ Read operations reconnect once automatically after a connection loss. There is
 no background polling. Mutations never reconnect or replay automatically. If a
 reply is lost, inspect again and decide what happened before sending more input.
 Pair retries first try Hello, so a lost successful pairing acknowledgment does
-not require a new QR. EOF closes the client endpoint. Forget the test phone on
+not require a new QR. EOF closes the client endpoint. Disconnect the test phone on
 the desktop before removing its credential directory.
 
 Run the production-adapter integration test with:
@@ -467,6 +512,20 @@ size-based write deadline as other replies. They share the eight in-flight
 record-read slots with `data`. Other controls keep their short
 request deadlines. Assets remain bounded to 64 files, 512 KiB each and 2 MiB total.
 The final encoded reply is also subject to the 8 MiB transport limit.
+
+## Activity in phone chat
+
+Paired Android and iOS apps show the team board, research progress, work steps,
+and progress cards inline as the computer works. A team reply shows the
+helper’s name and role. Each card fits the phone’s chat width with a row for
+each visible step or helper.
+
+Chat observations can include `message_id`, `speaker` and `activity_cards`
+on message elements. `live_team` carries the running team card when its
+message scrolls out of the desktop window. Saved message records carry the same optional speaker
+and card fields. Cards contain a title, status and bounded rows of visible
+labels. The phone treats them as read-only content. Computers running an
+older version omit the fields and the phone still displays the conversation.
 
 ## Photos and voice in phone chat
 

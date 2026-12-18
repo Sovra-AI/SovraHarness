@@ -38,14 +38,14 @@
       "target": "22797b7906a2449b",
       "visible": true,
       "bounds": {
-        "x": 80.0,
+        "x": 12.0,
         "y": 7.5,
-        "width": 1001.0,
+        "width": 1069.0,
         "height": 18.0
       }
     },
     {
-      "target": "2084112b2b52d125",
+      "target": "1be875c18b33eaea",
       "visible": true,
       "bounds": {
         "x": 0.0,
@@ -65,7 +65,7 @@
       }
     },
     {
-      "target": "132ccae0eff9a97e",
+      "target": "42b6b6727709c139",
       "label": "Code workspace",
       "role": "Group",
       "visible": true,
@@ -77,7 +77,7 @@
       }
     },
     {
-      "target": "52a1a8384adcfdc9",
+      "target": "0fa813c3f77a2b30",
       "label": "Collapse sidebar",
       "role": "Button",
       "visible": true,
@@ -89,7 +89,7 @@
       }
     },
     {
-      "target": "a37a100970a78f8e",
+      "target": "c5debe1c6b74a45d",
       "label": "Projects",
       "role": "Button",
       "visible": true,
@@ -97,12 +97,37 @@
       "bounds": {
         "x": 264.0,
         "y": 42.0,
-        "width": 124.0,
+        "width": 32.0,
         "height": 36.0
       }
     },
     {
-      "target": "15fd64a266e4dfff",
+      "target": "62b24177dba47163",
+      "label": "Agents",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 304.0,
+        "y": 42.0,
+        "width": 107.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "7adf7d7db1db1b84",
+      "label": "New agent",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 419.0,
+        "y": 42.0,
+        "width": 132.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "beb2b92943cc8528",
       "label": "Start a fresh conversation",
       "role": "Button",
       "visible": true,
@@ -114,7 +139,7 @@
       }
     },
     {
-      "target": "6c090cf201837a28",
+      "target": "278b67b08658114e",
       "label": "Projects",
       "role": "List",
       "visible": true,
@@ -126,7 +151,7 @@
       }
     },
     {
-      "target": "1cc6baf75eab0766",
+      "target": "c9a2e6b81517fb7e",
       "label": "Start a project",
       "role": "Group",
       "visible": true,
@@ -138,31 +163,44 @@
       }
     },
     {
-      "target": "e244a6e849b761e0",
+      "target": "a79fc470b32730b7",
+      "label": "All agents",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 264.0,
+        "y": 95.0,
+        "width": 167.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "c40cf048cef11778",
       "label": "Start something new",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 331.0,
-        "y": 107.5,
-        "width": 82.0,
+        "x": 435.0,
+        "y": 95.0,
+        "width": 32.0,
         "height": 36.0
       }
     },
     {
-      "target": "334834dccaa6140d",
+      "target": "52a034887db97b8f",
       "label": "Close",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 421.0,
-        "y": 107.5,
-        "width": 74.0,
+        "x": 471.0,
+        "y": 95.0,
+        "width": 32.0,
         "height": 36.0
       }
     },
     {
-      "target": "c12598cd8e1323b9",
+      "target": "3695f4844efb3723",
       "label": "Chat",
       "role": "Button",
       "visible": true,
@@ -175,7 +213,7 @@
       }
     },
     {
-      "target": "440625a12c185393",
+      "target": "8129243224831f12",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -185,7 +223,7 @@
       }
     },
     {
-      "target": "1357a7289c032531",
+      "target": "28c42833c5f7b98d",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -195,7 +233,7 @@
       }
     },
     {
-      "target": "c9f30f5610fbdbea",
+      "target": "fc61960576833767",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -205,7 +243,29 @@
       }
     },
     {
-      "target": "25b26d73dd8964f2",
+      "target": "300a868335738fe8",
+      "visible": true,
+      "bounds": {
+        "x": 264.0,
+        "y": 139.0,
+        "width": 239.0,
+        "height": 32.0
+      }
+    },
+    {
+      "target": "33e71fe61ba6f7d9",
+      "label": "Find a Code session",
+      "role": "TextInput",
+      "visible": true,
+      "bounds": {
+        "x": 275.0,
+        "y": 145.0,
+        "width": 217.0,
+        "height": 20.0
+      }
+    },
+    {
+      "target": "fa28a283c4c3b117",
       "label": "Code",
       "role": "Button",
       "visible": true,
@@ -218,17 +278,7 @@
       }
     },
     {
-      "target": "4d97f3f564a8dd52",
-      "visible": true,
-      "bounds": {
-        "x": 272.0,
-        "y": 156.0,
-        "width": 223.0,
-        "height": 32.0
-      }
-    },
-    {
-      "target": "cfdcf0cc214ef284",
+      "target": "4e578dbfddbd595e",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -238,7 +288,7 @@
       }
     },
     {
-      "target": "330d7e7a6e3af385",
+      "target": "118d385ccb908c61",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -248,19 +298,33 @@
       }
     },
     {
-      "target": "2113ddf313b351f5",
-      "label": "Find a Code session",
-      "role": "TextInput",
+      "target": "658ccc861e6463f1",
+      "label": "Recent",
+      "role": "Button",
       "visible": true,
+      "checked": true,
       "bounds": {
-        "x": 283.0,
-        "y": 162.0,
-        "width": 201.0,
-        "height": 20.0
+        "x": 264.0,
+        "y": 179.0,
+        "width": 83.0,
+        "height": 36.0
       }
     },
     {
-      "target": "e5f0b47bb038e883",
+      "target": "45987ed622dec5bc",
+      "label": "Archived",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 351.0,
+        "y": 179.0,
+        "width": 100.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "d098c9b07eb95327",
       "label": "Skills",
       "role": "Button",
       "visible": true,
@@ -273,7 +337,7 @@
       }
     },
     {
-      "target": "533abda107b0009f",
+      "target": "8659cae535625eaf",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -283,7 +347,7 @@
       }
     },
     {
-      "target": "38eaafc8790dcdc1",
+      "target": "84ebac8c0add042b",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -293,33 +357,7 @@
       }
     },
     {
-      "target": "a4de97e335ecdfd1",
-      "label": "Recent",
-      "role": "Button",
-      "visible": true,
-      "checked": true,
-      "bounds": {
-        "x": 272.0,
-        "y": 196.0,
-        "width": 83.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "5a634a33a0a7a4d0",
-      "label": "Archived",
-      "role": "Button",
-      "visible": true,
-      "checked": false,
-      "bounds": {
-        "x": 359.0,
-        "y": 196.0,
-        "width": 100.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "6ef4b604ad31fc13",
+      "target": "56f54437cefb22ed",
       "label": "Where should this be saved?",
       "role": "Heading",
       "visible": true,
@@ -331,7 +369,7 @@
       }
     },
     {
-      "target": "9c369c751395b47b",
+      "target": "88a20c195a32b4bf",
       "label": "Plugins",
       "role": "Button",
       "visible": true,
@@ -344,7 +382,7 @@
       }
     },
     {
-      "target": "ff4d7c18316d34cc",
+      "target": "a543f8dabfae561b",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -354,7 +392,7 @@
       }
     },
     {
-      "target": "3db02928b4633be4",
+      "target": "b8a7926c3805186f",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -364,7 +402,32 @@
       }
     },
     {
-      "target": "f511e2c3f375335d",
+      "target": "adbedc08930eb552",
+      "label": "Resume Garden site",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 260.0,
+        "y": 223.0,
+        "width": 223.0,
+        "height": 47.0
+      }
+    },
+    {
+      "target": "48dc776d2141f320",
+      "label": "Remove Garden site from the list",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 483.0,
+        "y": 228.5,
+        "width": 24.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "4bd9068b8906b966",
       "label": "Team",
       "role": "Button",
       "visible": true,
@@ -377,7 +440,7 @@
       }
     },
     {
-      "target": "7f80ab6567d9fdbb",
+      "target": "117e91738cc02638",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -387,32 +450,7 @@
       }
     },
     {
-      "target": "1699a7e6465847c1",
-      "label": "Remove Garden site from the list",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 272.0,
-        "y": 248.0,
-        "width": 32.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "07552fe17a716a64",
-      "label": "Resume Garden site",
-      "role": "Button",
-      "visible": true,
-      "checked": true,
-      "bounds": {
-        "x": 306.0,
-        "y": 248.0,
-        "width": 189.0,
-        "height": 49.0
-      }
-    },
-    {
-      "target": "949c235a465b170a",
+      "target": "da7567726c78afa8",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -422,7 +460,7 @@
       }
     },
     {
-      "target": "ce65b6f879a8d9c7",
+      "target": "a2ba0fcc01106b87",
       "label": "Your new project gets a folder of its own. Keep the one below, type another place, or choose a folder. Nothing is made until you start.",
       "visible": true,
       "bounds": {
@@ -433,7 +471,7 @@
       }
     },
     {
-      "target": "58aed45a84dcbde7",
+      "target": "689f30344531da96",
       "label": "Artifacts",
       "role": "Button",
       "visible": true,
@@ -446,7 +484,20 @@
       }
     },
     {
-      "target": "3dbe4317a1bec736",
+      "target": "c23d6626cc8aac57",
+      "label": "Resume Recipe box",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 260.0,
+        "y": 272.0,
+        "width": 223.0,
+        "height": 47.0
+      }
+    },
+    {
+      "target": "40bb14be8fce80cf",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -456,7 +507,19 @@
       }
     },
     {
-      "target": "68e633976e862198",
+      "target": "e2918d5076e77083",
+      "label": "Remove Recipe box from the list",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 483.0,
+        "y": 277.5,
+        "width": 24.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "fa95c296f434e947",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -466,32 +529,7 @@
       }
     },
     {
-      "target": "dd98909bf67661bf",
-      "label": "Remove Recipe box from the list",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 272.0,
-        "y": 301.0,
-        "width": 32.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "541291607b76a9fb",
-      "label": "Resume Recipe box",
-      "role": "Button",
-      "visible": true,
-      "checked": false,
-      "bounds": {
-        "x": 306.0,
-        "y": 301.0,
-        "width": 189.0,
-        "height": 49.0
-      }
-    },
-    {
-      "target": "db6812e019d2b1f0",
+      "target": "5ffd9afb065c34ea",
       "label": "Schedules",
       "role": "Button",
       "visible": true,
@@ -504,7 +542,7 @@
       }
     },
     {
-      "target": "b86e5ec0564aa5d9",
+      "target": "57567ad98d03b08a",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -514,7 +552,7 @@
       }
     },
     {
-      "target": "691bc99a94d5c809",
+      "target": "fbe95e83dcd3ceff",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -524,7 +562,7 @@
       }
     },
     {
-      "target": "5f12977ea58fdeb4",
+      "target": "1e8384be8f938ca0",
       "label": "Groups",
       "role": "Button",
       "visible": true,
@@ -537,7 +575,7 @@
       }
     },
     {
-      "target": "5c6ae0c42719abcd",
+      "target": "202e2671657e6f61",
       "label": "The helper starts on this as soon as you choose: “Build a website for our garden club”",
       "role": "Note",
       "visible": true,
@@ -549,7 +587,7 @@
       }
     },
     {
-      "target": "5cda1e7125ccda9d",
+      "target": "9cefb1d38b36ddeb",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -559,7 +597,7 @@
       }
     },
     {
-      "target": "4be75d04df76e63b",
+      "target": "d398429678f5ff0c",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -569,7 +607,7 @@
       }
     },
     {
-      "target": "1277c5d9fd350869",
+      "target": "5e8c5a270f000e94",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -579,7 +617,7 @@
       }
     },
     {
-      "target": "d9e36fca7a90e37f",
+      "target": "6d28f3cd1e3f137f",
       "label": "The new project will be saved in /Users/sam/Projects/website-garden-club",
       "role": "Note",
       "visible": true,
@@ -591,7 +629,7 @@
       }
     },
     {
-      "target": "d903313a9a778c92",
+      "target": "ba23bc647d0db6c7",
       "label": "Models",
       "role": "Button",
       "visible": true,
@@ -604,7 +642,7 @@
       }
     },
     {
-      "target": "7edfc16ff4f5a56e",
+      "target": "ebee4bb51e56ebfb",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -614,7 +652,7 @@
       }
     },
     {
-      "target": "40a3d0d2a3516dcb",
+      "target": "0dda915c51e6a335",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -624,7 +662,7 @@
       }
     },
     {
-      "target": "eb910b611db632ac",
+      "target": "9db692b56b586c23",
       "visible": true,
       "bounds": {
         "x": 680.0,
@@ -634,7 +672,7 @@
       }
     },
     {
-      "target": "25d23350263d5350",
+      "target": "dce49955dc0e32f5",
       "label": "Folder for the new project",
       "role": "TextInput",
       "visible": true,
@@ -646,7 +684,7 @@
       }
     },
     {
-      "target": "2796be64fef8a3c3",
+      "target": "ea561b5c64a2bfe0",
       "label": "Training",
       "role": "Button",
       "visible": true,
@@ -659,7 +697,7 @@
       }
     },
     {
-      "target": "d42df11ff2979056",
+      "target": "9183cfc3725a6e48",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -669,7 +707,7 @@
       }
     },
     {
-      "target": "e87d350bcac52774",
+      "target": "f0eb8f12e6e6f62c",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -679,7 +717,7 @@
       }
     },
     {
-      "target": "5abe56bf76469273",
+      "target": "67ef35d555187910",
       "label": "My AIs",
       "role": "Button",
       "visible": true,
@@ -692,7 +730,7 @@
       }
     },
     {
-      "target": "054f7ca2b9a5ddbf",
+      "target": "9677fcb38789ae57",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -702,7 +740,7 @@
       }
     },
     {
-      "target": "0c6e23440125b615",
+      "target": "6ff11dc53db82423",
       "label": "Start here",
       "role": "Button",
       "visible": true,
@@ -714,7 +752,7 @@
       }
     },
     {
-      "target": "5a9b4ed4caced69f",
+      "target": "8d1e2f77b0ed2306",
       "label": "Choose another folder…",
       "role": "Button",
       "visible": true,
@@ -726,7 +764,7 @@
       }
     },
     {
-      "target": "b8287cafb2479119",
+      "target": "2f987c6480341cf7",
       "label": "Keep working on Garden site",
       "role": "Button",
       "visible": true,
@@ -738,7 +776,7 @@
       }
     },
     {
-      "target": "eb54ea8277e6df58",
+      "target": "c2c0ecf107c31c7f",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -748,7 +786,7 @@
       }
     },
     {
-      "target": "fe417e9481922b99",
+      "target": "5929d1f078652cd3",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -758,7 +796,7 @@
       }
     },
     {
-      "target": "3a262203ddcfc432",
+      "target": "3adb7f39174c9694",
       "visible": true,
       "bounds": {
         "x": 33.0,
@@ -768,7 +806,7 @@
       }
     },
     {
-      "target": "956576b853af7a32",
+      "target": "708e43dd8b54795e",
       "label": "Search chats",
       "role": "TextInput",
       "visible": true,
@@ -780,7 +818,7 @@
       }
     },
     {
-      "target": "76927dd163e661ec",
+      "target": "a17c6726e656012b",
       "label": "Filter conversations",
       "role": "RadioGroup",
       "visible": true,
@@ -792,7 +830,7 @@
       }
     },
     {
-      "target": "cb551d0c72f3d448",
+      "target": "139c11962b4e36d8",
       "label": "Chats",
       "role": "Button",
       "visible": true,
@@ -804,7 +842,7 @@
       }
     },
     {
-      "target": "88f2447812200d8e",
+      "target": "ed85a04396c8a247",
       "label": "Scheduled",
       "role": "Button",
       "visible": true,
@@ -816,7 +854,7 @@
       }
     },
     {
-      "target": "924c8af592e3b76b",
+      "target": "db82abf4aa2af319",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -826,7 +864,7 @@
       }
     },
     {
-      "target": "7328dda1da2177e7",
+      "target": "2ae8164e3e1c0c17",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -836,7 +874,7 @@
       }
     },
     {
-      "target": "e17b26905f3c8992",
+      "target": "8f014b428542ed9f",
       "label": "Take a guided tour",
       "role": "Button",
       "visible": true,
@@ -848,7 +886,7 @@
       }
     },
     {
-      "target": "2c4d710f464fb449",
+      "target": "179f3ef02600edca",
       "label": "Sign out",
       "role": "Button",
       "visible": true,
@@ -865,7 +903,7 @@
       "bounds": {
         "x": 8.0,
         "y": 798.5,
-        "width": 103.0,
+        "width": 60.0,
         "height": 18.0
       }
     },
@@ -875,9 +913,9 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 1220.0,
+        "x": 1255.0,
         "y": 798.5,
-        "width": 52.0,
+        "width": 17.0,
         "height": 18.0
       }
     },
@@ -892,7 +930,7 @@
       }
     },
     {
-      "target": "12eb68a3a22d7008",
+      "target": "7e7b69d496ff6072",
       "label": "Knowledge",
       "role": "Button",
       "visible": false,
@@ -905,7 +943,7 @@
       }
     },
     {
-      "target": "54e5f534f29f1994",
+      "target": "c498c620bbe16eeb",
       "visible": false,
       "bounds": {
         "x": 38.0,
@@ -915,7 +953,7 @@
       }
     },
     {
-      "target": "c43fe4c08fab2aad",
+      "target": "49eba307c9fb40a0",
       "visible": false,
       "bounds": {
         "x": 16.0,
@@ -925,7 +963,7 @@
       }
     },
     {
-      "target": "d70d8175962d1704",
+      "target": "103b195ab5094728",
       "label": "Connections",
       "role": "Button",
       "visible": false,
@@ -938,7 +976,7 @@
       }
     },
     {
-      "target": "2becda6a110f47f0",
+      "target": "31211c77bfee17fc",
       "visible": false,
       "bounds": {
         "x": 38.0,
@@ -948,7 +986,7 @@
       }
     },
     {
-      "target": "58f1be528ed6d313",
+      "target": "6b9a16bebdd1b648",
       "visible": false,
       "bounds": {
         "x": 16.0,
@@ -958,7 +996,7 @@
       }
     },
     {
-      "target": "2d76a12c94cd275c",
+      "target": "99e34db7878f521e",
       "label": "Settings",
       "role": "Button",
       "visible": false,
@@ -971,7 +1009,7 @@
       }
     },
     {
-      "target": "df1ab8d879b37ba9",
+      "target": "99dc26818633384c",
       "visible": false,
       "bounds": {
         "x": 38.0,
@@ -981,7 +1019,7 @@
       }
     },
     {
-      "target": "a52654716950fb56",
+      "target": "2096dc19ffd20df0",
       "visible": false,
       "bounds": {
         "x": 16.0,
@@ -991,11 +1029,13 @@
       }
     }
   ],
-  "total": 88,
+  "total": 91,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
-  "revision": "acaaf27f2193644f",
-  "view": "1d1d270fc74ecc21"
+  "chat_session": "chat-00000000000000000000000000000000-0",
+  "code_session": "garden",
+  "revision": "fcdf2738d3e07452",
+  "view": "9476d38dc90d4698"
 }

@@ -174,6 +174,7 @@ pub enum ChromeKey {
     LoginHintCreate,
     LoginGoogleWaiting,
     LoginGoogleWaitingHint,
+    LoginCopyLink,
     LoginOpenAgain,
     LoginCancel,
     NavChat,
@@ -285,7 +286,7 @@ impl ChromeKey {
         CHROME_PLACES[self as usize] as usize
     }
 
-    pub const ALL: [Self; 100] = [
+    pub const ALL: [Self; 101] = [
         Self::LoginWelcomeTitle,
         Self::LoginWelcomeSubtitle,
         Self::LoginCreateTitle,
@@ -386,6 +387,7 @@ impl ChromeKey {
         Self::NavPluginsTooltip,
         Self::LoginContinueGuest,
         Self::LoginGuestHint,
+        Self::LoginCopyLink,
     ];
 }
 
@@ -1062,7 +1064,10 @@ fn arabic(key: ChromeKey) -> &'static str {
             "اسمك يكفي للبدء. البريد وكلمة المرور اختياريان ويعملان على هذا الحاسوب فقط. لا تتوفر إعادة تعيين كلمة المرور عبر البريد."
         }
         ChromeKey::LoginGoogleWaiting => "أكمل تسجيل الدخول عبر Google في المتصفح.",
-        ChromeKey::LoginGoogleWaitingHint => "وافق هناك ثم عد — تتحدّث هذه الشاشة من تلقاء نفسها.",
+        ChromeKey::LoginGoogleWaitingHint => {
+            "اختر حسابك في المتصفح. إذا لم تُفتح الصفحة، انسخ رابط تسجيل الدخول والصقه في المتصفح."
+        }
+        ChromeKey::LoginCopyLink => "انسخ رابط تسجيل الدخول",
         ChromeKey::LoginOpenAgain => "افتح الصفحة مجدداً",
         ChromeKey::LoginCancel => "إلغاء",
         ChromeKey::NavChat => "محادثة",
@@ -1178,8 +1183,9 @@ fn english(key: ChromeKey) -> &'static str {
         }
         ChromeKey::LoginGoogleWaiting => "Finish signing in with Google in your browser.",
         ChromeKey::LoginGoogleWaitingHint => {
-            "Approve there and come back — this screen updates by itself."
+            "Choose your account in your browser. If the page didn’t open, copy the sign-in link and paste it into your browser."
         }
+        ChromeKey::LoginCopyLink => "Copy sign-in link",
         ChromeKey::LoginOpenAgain => "Open the page again",
         ChromeKey::LoginCancel => "Cancel",
         ChromeKey::NavChat => "Chat",

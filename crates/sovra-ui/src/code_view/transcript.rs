@@ -884,7 +884,7 @@ impl CodeView {
             .collect()
     }
 
-    fn answer_question(
+    pub(super) fn answer_question(
         &mut self,
         session_id: &str,
         call_id: &str,

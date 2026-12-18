@@ -140,6 +140,11 @@ pub(crate) struct RemoteData {
     pub(crate) schedules: Option<ScheduleReader>,
     pub(crate) notifications:
         Option<tokio::sync::watch::Receiver<sovra_core::notifications::Inbox>>,
+    /// Every coding agent as of now, and the way to them.
+    pub(crate) agents: Option<(
+        tokio::sync::watch::Receiver<sovra_core::code::board::AgentBoard>,
+        Sender<sovra_core::code::CodeCommand>,
+    )>,
     pub(crate) updates: Option<tokio::sync::watch::Receiver<sovra_core::updates::UpdateState>>,
     pub(crate) open_chat: OpenChat,
     pub(crate) workspaces: Option<crate::plugins::workspace::WorkspaceHost>,
@@ -156,6 +161,7 @@ impl RemoteData {
             skills: Arc::new(tokio::sync::RwLock::new(Arc::new(SkillCatalog::default()))),
             schedules: None,
             notifications: None,
+            agents: None,
             updates: None,
             open_chat: Arc::default(),
             workspaces: None,
@@ -293,6 +299,18 @@ impl RemoteData {
                 None => Err("Schedules are not running in this session.".to_owned()),
             },
             DataQuery::Skills {} => Ok(data::skills(self.skills.read().await.skills())),
+            DataQuery::Agents { limit } => match &self.agents {
+                Some((board, commands)) => {
+                    let board = board.borrow().clone();
+                    if !board.loaded {
+                        // Saved agents are read when the Code page first opens; a phone
+                        // asking for them is a reason to read them too.
+                        let _ = commands.try_send(sovra_core::code::CodeCommand::Load);
+                    }
+                    Ok(data::agents(&board, limit))
+                }
+                None => Err("Coding agents are unavailable in this session.".to_owned()),
+            },
             DataQuery::Notifications { limit } => {
                 let inbox = self
                     .notifications
@@ -746,6 +764,10 @@ impl Actor {
                 });
                 self.publish().await;
             }
+            RemoteCommand::CancelPairing => {
+                self.clear_invitation();
+                self.publish().await;
+            }
             RemoteCommand::PairAnother => {
                 if let Err(error) = self.invite() {
                     self.state.error = Some(error);
@@ -753,32 +775,7 @@ impl Actor {
                 self.publish().await;
             }
             RemoteCommand::Forget { device } => {
-                let mut candidate = self.policy.clone();
-                candidate.forget(device);
-                if let Err(error) = self.save(&candidate).await {
-                    self.disable().await;
-                    self.state.error = Some(format!(
-                        "Phone was not forgotten. Remote control stopped. Retry Forget before restarting. {error}"
-                    ));
-                } else {
-                    self.policy = candidate;
-                    for connection in self
-                        .connections
-                        .values()
-                        .filter(|connection| connection.peer() == device)
-                    {
-                        connection.close();
-                    }
-                    if self
-                        .controller
-                        .as_ref()
-                        .is_some_and(|owner| owner.phone == device)
-                    {
-                        self.clear_controller();
-                    }
-                    self.state.error = None;
-                }
-                self.publish().await;
+                self.disconnect_phone(device).await;
             }
             RemoteCommand::UiReply {
                 generation,
@@ -907,6 +904,45 @@ impl Actor {
         Ok(())
     }
 
+    async fn disconnect_phone(&mut self, device: DeviceId) {
+        if !self
+            .policy
+            .phones()
+            .iter()
+            .any(|phone| phone.device == device)
+        {
+            return;
+        }
+        let mut candidate = self.policy.clone();
+        candidate.forget(device);
+        if let Err(error) = self.save(&candidate).await {
+            self.retry_at = None;
+            self.disable().await;
+            self.state.error = Some(format!(
+                "Phone could not be disconnected permanently. Access stopped. Retry Disconnect before restarting. {error}"
+            ));
+        } else {
+            self.policy = candidate;
+            self.state.error = None;
+            // Send the authenticated close before ordinary shutdown can mask it.
+            for connection in self.connections.values().filter(|c| c.peer() == device) {
+                connection.revoke();
+            }
+            if self.policy.phones().is_empty() {
+                self.retry_at = None;
+                self.preserve_address = None;
+                self.disable().await;
+            } else if self
+                .controller
+                .as_ref()
+                .is_some_and(|owner| owner.phone == device)
+            {
+                self.clear_controller();
+            }
+        }
+        self.publish().await;
+    }
+
     async fn disable(&mut self) {
         self.policy.disable();
         self.state.generation = None;
@@ -926,6 +962,7 @@ impl Actor {
     }
 
     fn clear_invitation(&mut self) {
+        self.policy.cancel_invitation();
         self.state.invitation = None;
         self.state.invitation_expires_at = None;
         self.state.qr.clear();
@@ -1059,6 +1096,18 @@ impl Actor {
                     }
                 }
             }
+            RemoteOperation::Disconnect {} => {
+                if self
+                    .policy
+                    .phones()
+                    .iter()
+                    .any(|phone| phone.device == peer)
+                {
+                    self.disconnect_phone(peer).await;
+                    return;
+                }
+                access_failure(AccessError::NotPaired)
+            }
             RemoteOperation::Hello {} => self.hello(id, peer).await,
             RemoteOperation::Control { .. } => {
                 self.control(id, peer, &request, reply).await;
@@ -1068,12 +1117,61 @@ impl Actor {
                 self.data(id, peer, &request, reply);
                 return;
             }
+            RemoteOperation::Agent { .. } => self.agent(id, peer, &request),
             RemoteOperation::Workspace { .. } => {
                 self.workspace(id, peer, &request, reply);
                 return;
             }
         };
         let _ = reply.send(response);
+    }
+
+    /// One thing for one coding agent: the same phone, session and sequence checks as
+    /// a control, then handed to the Code runtime, whose own rules still apply. The
+    /// reply says it was taken; what came of it shows in the next `agents` read.
+    fn agent(&mut self, id: u64, peer: DeviceId, envelope: &RemoteRequest) -> RemoteResponse {
+        let RemoteOperation::Agent { generation, .. } = &envelope.operation else {
+            return failure(ErrorCode::InvalidRequest, "Not an agent request.");
+        };
+        if let Err(error) = self.policy.authorize(envelope.version, peer, &generation.0) {
+            return access_failure(error);
+        }
+        let Some(owner) = self
+            .controller
+            .as_mut()
+            .filter(|owner| owner.connection == id && owner.phone == peer)
+        else {
+            return failure(
+                ErrorCode::StaleSession,
+                "Connect with Hello before reaching an agent.",
+            );
+        };
+        let request = match owner.guard.admit_agent(envelope) {
+            Ok(request) => request,
+            Err(code) => return failure(code, "Ask for the agents again, then retry."),
+        };
+        if self.state.invitation.is_some() {
+            return failure(
+                ErrorCode::Busy,
+                "Agents wait while a phone is being paired.",
+            );
+        }
+        let Some((board, commands)) = &self.data.agents else {
+            return failure(
+                ErrorCode::StorageUnavailable,
+                "Coding agents are unavailable in this session.",
+            );
+        };
+        let command = match request.command(&board.borrow()) {
+            Ok(command) => command,
+            Err(message) => return failure(ErrorCode::StaleObservation, message),
+        };
+        if commands.try_send(command).is_err() {
+            return failure(ErrorCode::StorageUnavailable, "Sovra is closing.");
+        }
+        RemoteResponse::Result {
+            value: serde_json::json!({ "accepted": true }),
+        }
     }
 
     fn workspace(

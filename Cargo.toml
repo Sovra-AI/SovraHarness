@@ -4,7 +4,7 @@ members = ["crates/*", "xtask"]
 default-members = ["crates/sovra-app"]
 
 [workspace.package]
-version = "0.23.0"
+version = "0.30.0"
 edition = "2024"
 rust-version = "1.99.1"
 license = "LicenseRef-SustainableUse-1.0"
@@ -20,6 +20,7 @@ hound = "3.5.1"
 macos-privacy = { version = "=0.1.0", default-features = false }
 ctrlc = { version = "=3.5.4", features = ["termination"] }
 windows = { version = "=0.62.2", default-features = false, features = ["Security_Authorization_AppCapabilityAccess"] }
+ashpd = { version = "=0.13.13", default-features = false, features = ["async-io", "open_uri"] }
 open = "=5.4.5"
 csv = "1.4.0"
 rust-stemmers = "1.2.0"

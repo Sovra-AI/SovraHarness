@@ -37,6 +37,9 @@ backport policy.
   Secrets must never enter repository files, logs, or commit history.
 - Signing and notarization credentials exist only as GitHub Actions
   secrets consumed by `.github/workflows/release.yml`.
+- The paused Apple Silicon packaging workflow targets a self-hosted Mac.
+  The update rehearsal uses a disposable self-hosted Mac and accepts a
+  manual run on `main` only. GitHub Actions is disabled for the repository.
 - If a secret is ever committed, treat it as compromised: rotate it
   immediately, then remove it from history.
 
@@ -80,6 +83,14 @@ and revocation in Settings. Debug `cargo xtask dev` starts it on; ordinary and
 release launches start it off. The bridge cannot enable its own access. See
 [Development MCP](docs/development-mcp.md) for the control boundary.
 
+[Say](docs/voice.md#read-pasted-text-with-say) registers two user-invoked
+shortcuts for the desktop Voice controls when installed from the designated
+public repository, its catalog package, or a matching local plugin folder.
+The app checks that the package contributes only those two controls before
+turning it on automatically. Playback uses the
+same local engine and process-argument handling as built-in read-aloud.
+Repository settings describe available voices and speeds.
+
 ## Known limits
 
 These remain true after the connection, sign-in, file-permission, split-secret,
@@ -91,6 +102,12 @@ and plugin-deadline checks:
   policy does not claim an OS sandbox, and it does not claim that an installer
   is signed when the signing secret was absent: that installer is not uploaded,
   and the platforms whose signature check passed are still uploaded.
+- One-click local database setup enables Sovra's built-in MCP tools for reading,
+  adding, editing, archiving and restoring records in an app-owned database. MySQL runs as the desktop user
+  from pinned SHA-256-verified packages. It listens on a private Unix socket,
+  with a fresh password for its limited SQL account on each start. The record
+  files use local filesystem protection. Records returned to chat may go to
+  the selected model provider. [Storage on this computer](docs/local-storage.md).
 - Online storage on the public internet, and on a home or office network, uses
   HTTPS. Plain HTTP is only for a service on this computer.
 - A sign-in name is resolved before it is used, and Sovra connects only to the
@@ -140,6 +157,30 @@ Static previews use visible project files recorded by Code’s successful writes
 The phone can display these offline from the development server. Each update
 requires the result ID, session and current version to fetch its contents.
 
+**Disconnect** revokes the selected phone. A phone can remove only its own
+authenticated identity. Disconnecting the last phone stops listening and
+invalidates any pairing code. If the computer is offline, check its paired
+phones when it returns and disconnect any remaining entry there.
+
 A paired phone can stage a user-selected JPEG in the currently observed chat. The desktop checks the session, revision, chat identity and size, decodes the image using the normal attachment reader, and chooses its own storage ID. Sending the draft uses the saved picture model, or the active chat model when it supports image input and no picture model was assigned. Phone dictation uses the phone’s speech service and supplies editable text.
 
 A paired phone can fetch a sent attachment by its chat and attachment IDs. Each chunk requires a live authenticated session and a matching attachment on a message in an active chat. The phone cannot supply a filesystem path. iPhone previews a temporary private copy. Android grants read access to the selected viewer for that file.
+
+### Many coding agents
+
+Coding agents can list the other agents in their project and send them short messages.
+Each agent's connection to Sovra's local tool server has its own secret, so the sender
+is known and cannot be claimed. A message is labelled as another agent's words and never
+as the person's approval. It stays inside one project, cannot wake an agent the person
+stopped, and is held for the person when the receiver may do more without asking than
+the sender. Counts limit how many are sent between two of the person's own requests.
+The label is a convention the receiving model reads, not an enforced barrier: an agent
+can still be persuaded by what another one writes, within its own permission mode.
+An agent's own copy (a Git worktree) keeps edits apart. It is not a sandbox.
+
+A paired phone can read the list of agents (titles, project folders, file names and the
+start of each reply) and allow or decline one waiting step, answer, message, stop or
+start an agent. It cannot choose "always allow", change a permission mode, start work in
+a project the computer does not already list, or start an agent that acts without
+asking first. Anyone holding an unlocked paired phone can do these things; remove a lost
+phone under **Remote control**.

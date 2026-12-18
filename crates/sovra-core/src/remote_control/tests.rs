@@ -54,6 +54,17 @@ fn identity_generation_and_activation_are_independent_gates() {
 }
 
 #[test]
+fn cancelled_code_cannot_pair_a_phone() {
+    let mut access = enabled();
+    access.invite(&SECRET, 0).unwrap();
+    access.cancel_invitation();
+    assert_eq!(
+        access.pair(1, PHONE, "Test", &SECRET, 1),
+        Err(AccessError::InvalidInvitation)
+    );
+}
+
+#[test]
 fn invitation_is_single_use_and_expiry_boundary_is_exclusive() {
     let mut access = enabled();
     let expires = access.invite(&SECRET, 100).unwrap();
@@ -253,4 +264,5 @@ fn pairing_keeps_access_on_across_restarts_until_an_explicit_stop() {
     let mut forgotten = restored;
     forgotten.forget(PHONE);
     assert!(!forgotten.starts_at_launch());
+    assert!(!forgotten.keep_on());
 }

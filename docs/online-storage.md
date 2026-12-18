@@ -1,7 +1,8 @@
 # Online storage
 
-How a person links a storage bucket or file server from **Connections →
-Online storage**, and what Sovra can then do with the files there.
+Open **Connections → Storage** and choose **Add storage** under **Online
+storage** to link a bucket or file server. To start a database on this
+computer, see [Storage on this computer](local-storage.md).
 
 A *place* is one bucket, one Azure container, or one web folder. You can link
 up to 32 places, each from a different service or the same one. Sovra lists,

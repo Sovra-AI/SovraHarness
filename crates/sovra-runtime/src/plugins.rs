@@ -147,7 +147,7 @@ pub(crate) fn listing(
             .filter(|plugin| plugin.enabled && requested(&plugin.entry.id));
         for plugin in existing.chain(candidate) {
             let admitted = store.package(&plugin.entry).and_then(|package| {
-                let skills = package.skills(true);
+                let skills = sovra_core::skills::say_plugin_skills(plugin, &package);
                 let mut candidates = all.clone();
                 candidates.extend(skills.clone());
                 SkillCatalog::new(candidates)?;
@@ -388,7 +388,7 @@ pub(crate) async fn handle(
                 id: entry.id.clone(),
                 package: entry.verify_package(&bytes)?,
                 left_out,
-                enabled: enable_on_add && turns_on_at_install(&entry),
+                enabled: false,
             });
             downloaded = Some(Download {
                 entry,
@@ -598,6 +598,7 @@ pub(crate) async fn handle(
         PluginCommand::AddFromGitHub { .. } | PluginCommand::AddFromFolder { .. }
     );
     let updating = matches!(&command, PluginCommand::ApplyUpdate { .. });
+    let installing = matches!(&command, PluginCommand::Install { .. });
     let removing = match &command {
         PluginCommand::Remove { id } => Some(id.clone()),
         PluginCommand::Browse { .. }
@@ -653,6 +654,20 @@ pub(crate) async fn handle(
                     enabled: switched_on,
                     github,
                 };
+                if (adding || installing) && plugin.entry.api_version == 1 {
+                    let package = plugin.entry.verify_package(&bytes)?;
+                    if package.is_say(&plugin) {
+                        plugin.enabled = true;
+                        if installing {
+                            details = Some(PluginEvent::Added {
+                                id: plugin.entry.id.clone(),
+                                package,
+                                left_out: Vec::new(),
+                                enabled: true,
+                            });
+                        }
+                    }
+                }
                 if let Some(existing) = library
                     .installed
                     .iter_mut()
@@ -758,6 +773,12 @@ pub(crate) async fn handle(
             root,
             catalog: found.clone(),
         });
+    }
+    if let Some(PluginEvent::Added { id, enabled, .. }) = &mut discovered {
+        *enabled = library
+            .installed
+            .iter()
+            .any(|plugin| plugin.entry.id == *id && plugin.enabled);
     }
     Ok((library, discovered.or(details)))
 }

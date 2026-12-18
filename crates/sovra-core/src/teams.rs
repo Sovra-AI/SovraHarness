@@ -14,6 +14,8 @@ mod profile;
 mod roster;
 mod route;
 pub use profile::{HelperPersonality, HelperVoice};
+pub(crate) const TEAM_DRAFT_TITLE: &str = "My team";
+
 pub use route::{
     Confidence, TeamRoom, chat_members, continue_hands_back, room_blurb, room_from_json,
     room_title, room_to_json, round_signature, route_speakers,
@@ -713,6 +715,15 @@ impl TeamActivity {
             }
         }
         lanes
+    }
+
+    pub fn stop(&mut self, status: impl Into<String>) {
+        for row in &mut self.speakers {
+            if matches!(row.state, SpeakerState::Waiting | SpeakerState::Speaking) {
+                row.state = SpeakerState::Failed;
+            }
+        }
+        self.finish(status);
     }
 
     pub fn finish(&mut self, status: impl Into<String>) {

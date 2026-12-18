@@ -99,10 +99,10 @@ meant for live, replaceable progress.
 
 ## Teams: a kanban board, members side by side
 
-A team turn ([Teams and artifacts](teams-and-artifacts.md)) runs in rounds. All
-members chosen for a round **answer at the same time**. Each sees the
-conversation as it stood when the round began, and their replies stream into
-separate messages together. The Conductor then reads every reply and decides
+A team turn ([Teams and artifacts](teams-and-artifacts.md)) runs in rounds.
+Up to three members answer at a time. Each sees the conversation as it stood
+when the round began, and their replies stream into separate messages. The
+Conductor then reads every reply and decides
 whether another round helps. A moderated turn stops after 3 rounds or 8
 replies. A continue that only repeats the round hands back instead of starting
 another. Reply slots and AG-UI ids are handed out before the round starts, so

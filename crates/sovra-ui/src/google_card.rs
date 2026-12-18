@@ -139,7 +139,9 @@ fn render(
     let body = match &google.state {
         GoogleState::Loading => caption("Checking your Google connection…", cx).into_any_element(),
         GoogleState::Unavailable { .. } => client_setup(view, cx).into_any_element(),
-        GoogleState::NotConnected => not_connected(cx).into_any_element(),
+        GoogleState::NotConnected => {
+            not_connected(google.signed_in_without_services(), cx).into_any_element()
+        }
         GoogleState::Connecting { url, adding } => connecting(url, *adding, cx).into_any_element(),
         GoogleState::Connected(account) => {
             connected(account, view.confirm_disconnect, cx).into_any_element()
@@ -173,7 +175,7 @@ fn render(
         .gap(t.space.medium)
         .p(t.space.large)
         .sovra_surface(Surface::Glass, cx)
-        .child(header(&google.state, cx))
+        .child(header(google, cx))
         .children(google.notice.clone().map(|notice| {
             div()
                 .id("google-notice")
@@ -200,9 +202,15 @@ fn paragraph(text: impl Into<gpui_kit::SharedString>, cx: &Context<GoogleCard>) 
         .child(text.into())
 }
 
-fn header(state: &GoogleState, cx: &Context<GoogleCard>) -> impl IntoElement + use<> {
+fn header(google: &GoogleConnection, cx: &Context<GoogleCard>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    let connected = matches!(state, GoogleState::Connected(_));
+    let account_only = google.signed_in_without_services().is_some();
+    let connected = account_only || matches!(google.state, GoogleState::Connected(_));
+    let status = if account_only {
+        "Connected"
+    } else {
+        google.state.status_label()
+    };
     h_flex()
         .w_full()
         .min_w_0()
@@ -232,7 +240,8 @@ fn header(state: &GoogleState, cx: &Context<GoogleCard>) -> impl IntoElement + u
                         .size(t.layout.icon_small)
                         .text_color(t.accent.green)
                 }))
-                .child(state.status_label()),
+                .aria_label(status)
+                .child(status),
         )
 }
 
@@ -293,15 +302,35 @@ fn client_setup(view: &GoogleCard, cx: &mut Context<GoogleCard>) -> impl IntoEle
     )
 }
 
-fn not_connected(cx: &mut Context<GoogleCard>) -> impl IntoElement + use<> {
+fn not_connected(
+    signed_in: Option<&str>,
+    cx: &mut Context<GoogleCard>,
+) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
+    let (summary, action, command) = match signed_in {
+        Some(email) => (
+            format!("Signed in as {email}. Choose which Google services Sovra can use."),
+            "Choose Google services",
+            GoogleCommand::ConnectSignedInAccount {
+                email: email.to_owned(),
+            },
+        ),
+        None => (
+            "Connect your Google account and Sovra can read your email, see your calendar, \
+             find your files and contacts, and keep your to-do list — whenever you ask."
+                .to_owned(),
+            "Connect Google",
+            GoogleCommand::Connect,
+        ),
+    };
     v_flex()
         .gap(t.space.medium)
-        .child(paragraph(
-            "Connect your Google account and Sovra can read your email, see your calendar, \
-             find your files and contacts, and keep your to-do list — whenever you ask.",
-            cx,
-        ))
+        .child(
+            paragraph(summary.clone(), cx)
+                .id("google-account-summary")
+                .aria_label(summary)
+                .test_support(),
+        )
         .child(
             v_flex()
                 .gap(t.space.compact)
@@ -316,9 +345,9 @@ fn not_connected(cx: &mut Context<GoogleCard>) -> impl IntoElement + use<> {
         )
         .child(
             h_flex().child(
-                design::primary_button("google-connect", "Connect Google", cx)
+                design::primary_button("google-connect", action, cx)
                     .icon(Icon::new(IconName::Plug))
-                    .on_click(cx.listener(|_, _, _, cx| send(GoogleCommand::Connect, cx))),
+                    .on_click(cx.listener(move |_, _, _, cx| send(command.clone(), cx))),
             ),
         )
         .child(caption(
@@ -343,7 +372,6 @@ fn connecting(
             )
         },
     );
-    let open_url = url.to_owned();
     let copy_url = url.to_owned();
     v_flex()
         .gap(t.space.medium)
@@ -360,7 +388,9 @@ fn connecting(
                 .child(
                     design::button("google-open-again", "Open the page again", cx)
                         .icon(Icon::new(IconName::ExternalLink))
-                        .on_click(move |_, _, cx| cx.open_url(&open_url)),
+                        .on_click(
+                            cx.listener(|_, _, _, cx| send(GoogleCommand::OpenSignInPage, cx)),
+                        ),
                 )
                 .child(
                     design::button("google-copy-link", "Copy link", cx)

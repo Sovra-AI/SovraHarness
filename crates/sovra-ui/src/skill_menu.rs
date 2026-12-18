@@ -240,6 +240,8 @@ impl Shell {
             SkillAction::AddFiles
                 | SkillAction::Dictate
                 | SkillAction::ReadAloud
+                | SkillAction::Say
+                | SkillAction::SaySettings
                 | SkillAction::IndexFolder
                 | SkillAction::Code
                 | SkillAction::CodeGoal
@@ -247,6 +249,8 @@ impl Shell {
                 | SkillAction::CodeInit
                 | SkillAction::CodeReview
                 | SkillAction::CodeAgent
+                | SkillAction::CodeAgents
+                | SkillAction::CodeNewAgent
                 | SkillAction::CodeFork
                 | SkillAction::CodeSave
                 | SkillAction::BrowseWeb
@@ -262,6 +266,8 @@ impl Shell {
         match action {
             SkillAction::Dictate => self.voice_skill(false, arguments, window, cx),
             SkillAction::ReadAloud => self.voice_skill(true, arguments, window, cx),
+            SkillAction::Say => self.say_skill(Some(arguments), window, cx),
+            SkillAction::SaySettings => self.say_skill(None, window, cx),
             SkillAction::AddFiles => self.choose_files(window, cx),
             SkillAction::IndexFolder => self.choose_index_folder(window, cx),
             SkillAction::Help => {
@@ -329,6 +335,20 @@ impl Shell {
             SkillAction::CodeReview => {
                 self.continue_in_code(format!("/review {arguments}").trim_end().to_owned(), cx);
             }
+            SkillAction::CodeAgents => {
+                self.clear_composer(window, cx);
+                self.select_tab(NavTab::Code, cx);
+                self.code_view
+                    .update(cx, crate::code_view::CodeView::show_agents);
+            }
+            SkillAction::CodeNewAgent => {
+                let prompt = arguments.to_owned();
+                self.clear_composer(window, cx);
+                self.select_tab(NavTab::Code, cx);
+                self.code_view.update(cx, |view, cx| {
+                    view.new_agent_with(&prompt, window, cx);
+                });
+            }
             SkillAction::CodeAgent => self.continue_in_code("/agents".to_owned(), cx),
             SkillAction::CodeFork => self.continue_in_code("/fork".to_owned(), cx),
             SkillAction::CodeSave => {
@@ -378,6 +398,42 @@ impl Shell {
                         input.set_value(words, window, cx);
                     });
                 });
+            }
+            SkillAction::LocalStorage => {
+                use sovra_core::{Command, mcp::McpCommand, storage::local::LocalDatabase};
+                let arguments = arguments.to_ascii_lowercase();
+                let mut words = arguments.split_whitespace();
+                if let Some(name) = words.next() {
+                    let operation = words.next();
+                    let database = LocalDatabase::from_slug(name);
+                    let command = match (database, operation, words.next()) {
+                        (Some(database), Some("pause"), None) => Some(McpCommand::SetEnabled {
+                            id: database.service_id(),
+                            enabled: false,
+                        }),
+                        (Some(database), None | Some("resume"), None) if database.available() => {
+                            Some(McpCommand::SetUpDatabase(database))
+                        }
+                        _ => None,
+                    };
+                    let Some(command) = command else {
+                        self.skill_menu.notice = Some(
+                            "Use /local-storage to open Storage and see the database choices on this computer.".into(),
+                        );
+                        cx.notify();
+                        return;
+                    };
+                    let _ = cx
+                        .global::<crate::RuntimeClient>()
+                        .0
+                        .send(Command::Mcp(command));
+                }
+                self.present_connections(
+                    Some(sovra_core::CatalogueKind::Storage),
+                    false,
+                    window,
+                    cx,
+                );
             }
             SkillAction::ListMcpServers => {
                 let models = self.models();
@@ -761,6 +817,7 @@ mod tests {
             device: None,
             language: None,
             worktree_root: None,
+            project: None,
             thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
             engine: None,
             agent: None,

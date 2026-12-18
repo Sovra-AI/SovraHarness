@@ -1,0 +1,65 @@
+{
+  "revision": "chat-observed",
+  "chat_session": "team-chat",
+  "elements": [
+    {
+      "target": "board",
+      "label": "",
+      "role": "Article",
+      "visible": true,
+      "bounds": {
+        "x": 10,
+        "y": 10,
+        "width": 240,
+        "height": 90
+      },
+      "message_id": "team-board",
+      "activity_cards": [
+        {
+          "title": "Your team",
+          "status": "Priya is answering…",
+          "rows": [
+            {
+              "title": "Priya",
+              "state": "Working",
+              "detail": "Researcher"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "target": "reply",
+      "label": "Start with a short list.",
+      "role": "Article",
+      "visible": true,
+      "bounds": {
+        "x": 10,
+        "y": 105,
+        "width": 240,
+        "height": 55
+      },
+      "message_id": "priya-reply",
+      "speaker": {
+        "name": "Priya",
+        "role": "Researcher"
+      }
+    }
+  ],
+  "live_team": {
+    "message_id": "team-board",
+    "activity_cards": [
+      {
+        "title": "Your team",
+        "status": "Priya is answering…",
+        "rows": [
+          {
+            "title": "Priya",
+            "state": "Working",
+            "detail": "Researcher"
+          }
+        ]
+      }
+    ]
+  }
+}

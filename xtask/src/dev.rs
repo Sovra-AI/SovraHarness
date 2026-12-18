@@ -66,12 +66,25 @@ fn acquire_lock(lock_path: &Path) -> anyhow::Result<WatchLock> {
 /// One-shot: report disk usage, then build and launch the app with `SOVRA_DEV=1`.
 /// No file watching — re-run `cargo xtask dev` to reload after edits.
 pub(crate) fn run(root: &Path, second: bool) -> anyhow::Result<()> {
+    #[cfg(target_os = "linux")]
+    anyhow::ensure!(
+        std::env::var_os("DISPLAY").is_some_and(|value| !value.is_empty())
+            || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty()),
+        "No Linux desktop display is configured. Open a terminal or start a new tmux session \
+         from your desktop, then rerun `just dev`. For a build without a window, run `just build-linux --debug`."
+    );
     let target = target_dir(root)?;
     let mut state = target.join("dev");
     if second {
         state.push("second");
     }
-    let lock = acquire_lock(&state.join("watch.lock"))?;
+    let lock = acquire_lock(&state.join("watch.lock")).with_context(|| {
+        if second {
+            "Could not reserve the second dev slot. Close its running window before retrying."
+        } else {
+            "Could not reserve the main dev slot. Close its running window or try `just dev --second`."
+        }
+    })?;
 
     println!("Sovra dev: one-shot build and launch (no auto-reload).");
     let slot = if second { " --second" } else { "" };
@@ -82,28 +95,25 @@ pub(crate) fn run(root: &Path, second: bool) -> anyhow::Result<()> {
     );
 
     report_budget(&target, budget_bytes());
+    crate::embedder::fetch_or_warn(root);
+    let binary = crate::build_app::executable(root, false)?;
 
     #[cfg(target_os = "macos")]
-    let result = crate::macos_dev::run(root, &target, &state, second);
+    let result = crate::macos_dev::run(root, &binary, &state, second);
     #[cfg(not(target_os = "macos"))]
-    let result = launch_direct(root, &target, &state, second);
+    let result = launch_direct(root, &binary, &state, second);
     drop(lock); // Held for this session; the OS releases it even after a crash.
     result
 }
 
 #[cfg(not(target_os = "macos"))]
-fn launch_direct(root: &Path, target: &Path, state: &Path, second: bool) -> anyhow::Result<()> {
-    crate::run(
-        Command::new(env!("CARGO"))
-            .args(["build", "--package", "sovra-app"])
-            .current_dir(root),
-    )?;
+fn launch_direct(root: &Path, executable: &Path, state: &Path, second: bool) -> anyhow::Result<()> {
     // A running Windows executable cannot be replaced by the other slot's rebuild.
-    let name = format!("sovra{}", std::env::consts::EXE_SUFFIX);
-    let binary = state.join(&name);
-    std::fs::copy(target.join("debug").join(name), &binary)
-        .context("copy the development executable to its launch slot")?;
-    crate::auth_plugin::stage(root, state)?;
+    let binary = state.join(format!("sovra{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(executable, &binary)
+        .with_context(|| format!("stage the development executable at {}", binary.display()))?;
+    crate::auth_plugin::stage(root, state)
+        .context("Sovra built successfully but could not prepare the development sign-in plugin")?;
     let mut command = Command::new(binary);
     command.current_dir(root);
     command.env("SOVRA_SECOND_DEVELOPMENT", if second { "1" } else { "0" });
@@ -112,7 +122,11 @@ fn launch_direct(root: &Path, target: &Path, state: &Path, second: bool) -> anyh
     if std::env::var_os("RUST_BACKTRACE").is_none() {
         command.env("RUST_BACKTRACE", "1");
     }
-    crate::run(&mut command)
+    println!(
+        "Launching Sovra Development from {}",
+        command.get_program().to_string_lossy()
+    );
+    crate::run(&mut command).context("Sovra built successfully but the development app exited with an error. See the app output above.")
 }
 
 pub(crate) fn budget_gib() -> u64 {

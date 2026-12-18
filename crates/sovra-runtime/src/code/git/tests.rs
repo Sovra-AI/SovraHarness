@@ -152,3 +152,89 @@ async fn removing_a_worktree_keeps_its_branch_and_refuses_unsaved_work() {
         .await
         .expect("the branch outlives its worktree");
 }
+
+fn shell(dir: &Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(output.status.success(), "git {args:?}");
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+#[tokio::test]
+async fn a_copys_work_is_brought_in_and_the_projects_own_edits_stay() {
+    let repo = repository();
+    let copy = new_agent_copy(repo.path(), "sovra/api", None, None)
+        .await
+        .unwrap();
+    let second = new_agent_copy(repo.path(), "sovra/api", None, None)
+        .await
+        .unwrap();
+    assert_ne!(copy.root, second.root);
+    assert_eq!(
+        bring_in(&copy.folder, repo.path(), "Nothing").await,
+        Err("There is nothing new to bring in.".to_owned())
+    );
+    // Uncommitted work in the copy is committed on the way; an unrelated unsaved
+    // file in the project is left alone.
+    std::fs::write(copy.folder.join("api.txt"), "api\n").unwrap();
+    std::fs::write(repo.path().join("notes.txt"), "mine\n").unwrap();
+    assert_eq!(
+        bring_in(&copy.folder, repo.path(), "Write the API").await,
+        Ok("main".to_owned())
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.path().join("api.txt")).unwrap(),
+        "api\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.path().join("notes.txt")).unwrap(),
+        "mine\n"
+    );
+}
+
+#[tokio::test]
+async fn work_that_conflicts_leaves_the_project_exactly_as_it_was() {
+    let repo = repository();
+    let copy = new_agent_copy(repo.path(), "sovra/readme", None, None)
+        .await
+        .unwrap();
+    std::fs::write(copy.folder.join("README.md"), "theirs\n").unwrap();
+    std::fs::write(repo.path().join("README.md"), "ours\n").unwrap();
+    shell(repo.path(), &["commit", "--quiet", "-am", "Ours"]);
+    let before = shell(repo.path(), &["rev-parse", "HEAD"]);
+    let error = bring_in(&copy.folder, repo.path(), "Theirs")
+        .await
+        .unwrap_err();
+    assert!(
+        error.contains("README.md") && error.contains("Nothing was changed"),
+        "{error}"
+    );
+    assert_eq!(shell(repo.path(), &["rev-parse", "HEAD"]), before);
+    assert_eq!(
+        std::fs::read_to_string(repo.path().join("README.md")).unwrap(),
+        "ours\n"
+    );
+    // The same file edited but not committed in the project stops it too.
+    shell(repo.path(), &["reset", "--quiet", "--hard", "HEAD~1"]);
+    std::fs::write(repo.path().join("README.md"), "unsaved\n").unwrap();
+    assert!(bring_in(&copy.folder, repo.path(), "Theirs").await.is_err());
+    assert_eq!(
+        std::fs::read_to_string(repo.path().join("README.md")).unwrap(),
+        "unsaved\n"
+    );
+}
+
+#[tokio::test]
+async fn a_project_with_nothing_committed_says_what_to_do() {
+    let temp = tempfile::tempdir().unwrap();
+    shell(temp.path(), &["init", "--quiet"]);
+    let error = new_agent_copy(temp.path(), "sovra/x", None, None)
+        .await
+        .err()
+        .expect("no copy");
+    assert!(error.contains("nothing is committed"), "{error}");
+}

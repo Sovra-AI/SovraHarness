@@ -377,6 +377,9 @@ pub fn headless_line(event: &CodeEvent, timestamp: u64) -> Option<String> {
 pub fn event_session(event: &CodeEvent) -> Option<&str> {
     match event {
         CodeEvent::Opened(session) => Some(&session.id),
+        CodeEvent::Seen { session_id } | CodeEvent::BroughtIn { session_id, .. } => {
+            Some(session_id)
+        }
         CodeEvent::ConversationRestored { session_id, .. }
         | CodeEvent::Renamed { session_id, .. }
         | CodeEvent::GoalChanged { session_id, .. }
@@ -432,6 +435,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::BoardAccess { .. }
         | CodeEvent::EnginesFound { .. }
         | CodeEvent::EngineInstall { .. }
+        | CodeEvent::AgentNotStarted { .. }
         | CodeEvent::Error(_) => None,
     }
 }
@@ -577,6 +581,7 @@ mod tests {
             device: None,
             language: None,
             worktree_root: None,
+            project: None,
         };
         let sessions = [
             session("newest-other", "/other", false),

@@ -6,13 +6,15 @@ use sovra_core::{
     Command, Event,
     group::{DeviceId, PeerAddress},
     models::InterfaceScale,
-    remote_control::{InvitationSecret, PairingTicket, RemoteCommand, RemoteEvent, RemoteState},
+    remote_control::{
+        InvitationSecret, PairedPhone, PairingTicket, RemoteCommand, RemoteEvent, RemoteState,
+    },
 };
 use sovra_runtime::Client;
 use sovra_ui::{Shell, design};
 
 #[gpui_kit::test]
-fn phone_badge_and_stop_fit_all_supported_sizes(cx: &mut TestAppContext) {
+fn phone_badge_and_disconnect_fit_all_supported_sizes(cx: &mut TestAppContext) {
     for mode in [ThemeMode::Dark, ThemeMode::Light] {
         for (width, height, scale) in [
             (640., 420., 100),
@@ -33,6 +35,10 @@ fn phone_badge_and_stop_fit_all_supported_sizes(cx: &mut TestAppContext) {
                 .send_blocking(Event::RemoteControl(Box::new(RemoteEvent::State(
                     RemoteState {
                         generation: Some(DeviceId([1; 32])),
+                        phones: vec![PairedPhone {
+                            device: DeviceId([4; 32]),
+                            name: "My phone".into(),
+                        }],
                         invitation: Some(PairingTicket {
                             version: 1,
                             address: PeerAddress {
@@ -65,9 +71,13 @@ fn phone_badge_and_stop_fit_all_supported_sizes(cx: &mut TestAppContext) {
                     qr.right() <= pane.right(),
                     "pairing QR fits the pane at {width}px and {scale}%"
                 );
+                let disconnect = gpui_kit::SharedString::from(format!(
+                    "remote-control-disconnect-{}",
+                    DeviceId([4; 32]).to_hex()
+                ));
                 for _ in 0..100 {
                     window.render_frame(cx);
-                    let button = window.find("remote-control-toggle");
+                    let button = window.find(disconnect.clone());
                     let pane = window.find("settings-sections").bounds();
                     if button.visible()
                         && button.bounds().top() >= pane.top()
@@ -81,15 +91,17 @@ fn phone_badge_and_stop_fit_all_supported_sizes(cx: &mut TestAppContext) {
                         cx,
                     );
                 }
-                let button = window.find("remote-control-toggle");
+                let button = window.find(disconnect.clone());
                 assert!(button.visible());
                 assert!(button.bounds().right() <= px(width));
-                window.click("remote-control-toggle", cx);
+                window.click(disconnect, cx);
             })
             .unwrap();
             assert!(
-                std::iter::from_fn(|| commands.try_recv().ok())
-                    .any(|command| command == Command::RemoteControl(RemoteCommand::Stop))
+                std::iter::from_fn(|| commands.try_recv().ok()).any(|command| command
+                    == Command::RemoteControl(RemoteCommand::Forget {
+                        device: DeviceId([4; 32])
+                    }))
             );
             cx.update_window(window.into(), |_, window, _| window.remove_window())
                 .unwrap();

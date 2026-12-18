@@ -1402,13 +1402,12 @@ fn render_assistant_segment(
             ),
         );
     }
-    if (!raw || raw_open)
-        && let Some(part) = markdown
-            .answer
-            .segments
-            .get(segment)
-            .filter(|part| part.fed > part.start)
-    {
+    let part = markdown
+        .answer
+        .segments
+        .get(segment)
+        .filter(|part| (!raw || raw_open) && part.fed > part.start);
+    if let Some(part) = part {
         let source = sovra_core::artifacts::ArtifactSource {
             session_id: state.session_id.clone(),
             message_id: msg.id.clone(),
@@ -1668,6 +1667,16 @@ fn render_assistant_segment(
     } else {
         // Continuation rows keep the text aligned under the first row's text.
         div().w(t.chat.avatar).flex_shrink_0().into_any_element()
+    };
+    let content = if first && part.is_none() && !msg.widgets.is_empty() {
+        content
+            .id(("assistant-answer", index))
+            .test_support()
+            .role(Role::Article)
+            .aria_label(sovra_core::hide_memory_citation_tokens(&msg.text).into_owned())
+            .into_any_element()
+    } else {
+        content.into_any_element()
     };
     h_flex()
         .id(("assistant-msg", index * 100_000 + segment))

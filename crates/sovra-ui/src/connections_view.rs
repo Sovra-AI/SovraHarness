@@ -942,7 +942,7 @@ impl ModelsView {
     }
 
     fn current_catalogue(&self) -> ConnectionCatalogue {
-        catalogue_from(&CatalogueSources {
+        let mut catalogue = catalogue_from(&CatalogueSources {
             connections: &self.state.connections,
             catalogs: &self.state.catalogs,
             whatsapp: &self.connections.whatsapp,
@@ -953,7 +953,9 @@ impl ModelsView {
             storage: &self.storage,
             services: &self.services.services,
             probed: &self.connections.probed,
-        })
+        });
+        catalogue.apply_google_sign_in(&self.google);
+        catalogue
     }
 
     /// Sidebar count for the Connections tab, from the same catalogue the page shows.

@@ -9,6 +9,7 @@
 //! Design: `docs/connected-services.md`.
 
 mod builtin;
+mod database;
 mod endpoints;
 mod pi_deployment;
 mod pi_discovery;
@@ -19,6 +20,7 @@ mod raspberry_pi;
 mod sample;
 pub use raspberry_pi::{PiPrograms, run_raspberry_pi_mcp_server};
 
+pub use database::run_local_database_mcp_server;
 pub use sample::{SAMPLE_SERVER_FLAG, run_sample_mcp_server};
 
 use std::collections::HashMap;
@@ -753,6 +755,7 @@ impl Actor {
                 }
             }
             McpCommand::Import { text } => self.import(&text).await,
+            McpCommand::SetUpDatabase(database) => self.set_up_database(database).await,
             McpCommand::AddSample => self.add_sample().await,
             McpCommand::AddRaspberryPi(setup) => self.add_raspberry_pi(&setup).await,
             McpCommand::Approve { id } => self.approve(&id).await,
@@ -1109,6 +1112,48 @@ impl Actor {
         self.emit(McpEvent::Notice(notice)).await;
     }
 
+    async fn set_up_database(&mut self, database: sovra_core::storage::local::LocalDatabase) {
+        use sovra_core::storage::local::PROGRAM;
+        if self.sample_program.is_none() || !database.available() {
+            self.emit(McpEvent::Notice(
+                "This database is unavailable on this computer.".into(),
+            ))
+            .await;
+            return;
+        }
+        let id = database.service_id();
+        if let Some(live) = self.live(&id) {
+            let is_managed = matches!(&live.service.transport,
+                McpTransport::Program { command, args, .. }
+                if sovra_core::storage::local::LocalDatabase::from_program(command, args) == Some(database)
+            );
+            if !is_managed {
+                self.emit(McpEvent::Notice("A saved MCP connection conflicts with this database. Remove that connection and try again.".into())).await;
+            } else if !live.service.enabled
+                || !matches!(
+                    live.service.phase,
+                    McpPhase::Connecting | McpPhase::Connected
+                )
+            {
+                self.approve(&id).await;
+            }
+            return;
+        }
+        if self
+            .add_program(
+                database.name(),
+                PROGRAM.into(),
+                database.args(),
+                Vec::new(),
+                None,
+                true,
+            )
+            .await
+        {
+            self.approve(&id).await;
+        }
+    }
+
     /// Adds the built-in sample and starts it. It is Sovra's own program, so it
     /// needs no review.
     async fn add_sample(&mut self) {
@@ -1225,14 +1270,43 @@ impl Actor {
         let Some(updates) = self.inbox.upgrade() else {
             return;
         };
+        let managed_database =
+            sovra_core::storage::local::LocalDatabase::from_program(&command, &args);
+        let command = if managed_database.is_some() {
+            let Some(program) = self.sample_program.as_ref().and_then(|path| path.to_str()) else {
+                self.mark(
+                    id,
+                    McpPhase::Failed,
+                    "The built-in database tools are unavailable in this copy of Sovra.",
+                )
+                .await;
+                return;
+            };
+            program.to_owned()
+        } else {
+            command
+        };
         let spec = programs::ProgramSpec {
             id: id.to_owned(),
             generation: self.generation(),
             program: command,
             args,
-            private_env,
-            working_dir,
-            environment: self.environment.clone(),
+            private_env: if managed_database.is_some() {
+                Vec::new()
+            } else {
+                private_env
+            },
+            working_dir: if managed_database.is_some() {
+                None
+            } else {
+                working_dir
+            },
+            environment: if managed_database.is_some() {
+                None
+            } else {
+                self.environment.clone()
+            },
+            startup_timeout: managed_database.map(|_| Duration::from_mins(20)),
         };
         let handle = programs::start(spec, updates, &self.handle);
         self.programs.insert(id.to_owned(), handle);

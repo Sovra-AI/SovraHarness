@@ -6,13 +6,16 @@ use sha2::{Digest as _, Sha256};
 
 use crate::group::DeviceId;
 
+pub mod activity;
 pub mod data;
 mod observation;
 mod session;
 mod state;
+pub use agents::AgentOperation;
 pub use data::{DEFAULT_PAGE, DataQuery, MAX_PAGE};
 pub use observation::observation_revision;
 pub use state::{RemoteCommand, RemoteEvent, RemoteFailure, RemoteState};
+mod agents;
 mod transport;
 mod wire;
 mod workspace;
@@ -73,7 +76,7 @@ pub enum AccessError {
     StaleGeneration,
     #[error("This invitation is unavailable or expired. Create a new one on your computer.")]
     InvalidInvitation,
-    #[error("Forget a phone before pairing another one.")]
+    #[error("Disconnect a phone before pairing another one.")]
     PhoneLimit,
     #[error("Use a phone name of 1 to 80 bytes without control characters.")]
     InvalidName,
@@ -175,6 +178,11 @@ impl RemoteAccess {
     }
 
     /// `now_ms` is elapsed monotonic time from the runtime's fixed process origin.
+    /// Withdraw an unused code without interrupting already paired phones.
+    pub fn cancel_invitation(&mut self) {
+        self.invitation = None;
+    }
+
     /// Only an explicit local setup action may create or replace an invitation.
     pub fn invite(&mut self, secret: &InvitationSecret, now_ms: u64) -> Result<u64, AccessError> {
         if self.generation.is_none() {
@@ -228,7 +236,7 @@ impl RemoteAccess {
         });
         self.invitation = None;
         // Pairing is the person saying "reach this computer from my phone": it stays
-        // reachable from now on, including after restarts, until they press Stop.
+        // reachable from now on, including after restarts, until they disconnect the last phone.
         self.keep_on = true;
         Ok(())
     }
@@ -254,6 +262,9 @@ impl RemoteAccess {
     /// If durable revocation fails, disable access until storage is repaired.
     pub fn forget(&mut self, peer: DeviceId) {
         self.phones.retain(|phone| phone.device != peer);
+        if self.phones.is_empty() {
+            self.keep_on = false;
+        }
     }
 
     fn check_enabled(&self, version: u16) -> Result<(), AccessError> {

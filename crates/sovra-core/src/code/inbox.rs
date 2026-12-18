@@ -97,13 +97,14 @@ impl Inbox {
             .collect()
     }
 
-    /// Takes the oldest queued message to send as the next request once a turn
-    /// ended. Held messages stay.
+    /// Takes the oldest message still waiting to send as the next request once a
+    /// turn ended. A steered one is here when the turn had no later step to take it
+    /// in (another company's engine never does). Held messages stay.
     pub fn take_next(&mut self) -> Option<String> {
         let index = self
             .messages
             .iter()
-            .position(|message| message.delivery == Delivery::Queue)?;
+            .position(|message| message.delivery != Delivery::Held)?;
         Some(self.messages.remove(index).text)
     }
 

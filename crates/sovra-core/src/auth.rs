@@ -421,6 +421,8 @@ pub enum AuthCommand {
     ContinueAsGuest,
     /// Open the Google consent page in the browser and await the loopback redirect.
     StartGoogleSignIn,
+    /// Ask the desktop to open the current attempt in the default browser.
+    OpenGoogleSignInPage,
     /// Abandon a waiting Google flow (closes the loopback listener).
     CancelGoogleSignIn,
     SignOut,
@@ -442,6 +444,7 @@ impl std::fmt::Debug for AuthCommand {
             Self::Load => f.write_str("Load"),
             Self::ContinueLocalProfile { .. } => f.write_str("ContinueLocalProfile { … }"),
             Self::ContinueAsGuest => f.write_str("ContinueAsGuest"),
+            Self::OpenGoogleSignInPage => f.write_str("OpenGoogleSignInPage"),
             Self::StartGoogleSignIn => f.write_str("StartGoogleSignIn"),
             Self::CancelGoogleSignIn => f.write_str("CancelGoogleSignIn"),
             Self::SignOut => f.write_str("SignOut"),

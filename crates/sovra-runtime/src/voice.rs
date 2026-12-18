@@ -64,6 +64,8 @@ impl VoiceRuntime {
 struct Settings {
     disabled: bool,
     speed: Option<u16>,
+    #[serde(default)]
+    reading_voice: sovra_core::voice::ReadingVoice,
 }
 
 enum Update {
@@ -194,7 +196,7 @@ async fn serve(
                 worker.state.activity = VoiceActivity::Idle;
                 worker.state.message_id = None;
                 match result {
-                    Ok(Ok(Outcome::Installed)) => { worker.state.installed = true; worker.state.enabled = true; worker.state.notice = Some("Voice is ready. Choose the microphone to start talking, or Read aloud beside a message.".into()); worker.save().await; }
+                    Ok(Ok(Outcome::Installed)) => { worker.state.installed = true; worker.state.enabled = true; worker.state.notice = Some("Voice is ready. Choose the microphone to start talking, or Read aloud beside a message.".into()); worker.begin_prewarm(); worker.save().await; }
                     Ok(Ok(Outcome::Transcript { session_id, request_id, text, languages })) => { worker.state.detected_languages = languages; let _ = worker.events.send(Event::Voice(VoiceEvent::Transcript { session_id, request_id, text })).await; }
                     Ok(Ok(Outcome::Spoken)) => {}
                     Ok(Ok(Outcome::RecordingFailed(error))) => {
@@ -252,6 +254,7 @@ impl Worker {
                     self.lease = Some(lock);
                     self.state.installed = installed;
                     self.state.enabled = !settings.disabled;
+                    self.state.reading_voice = settings.reading_voice;
                     self.state.speed_percent = settings.speed.unwrap_or(100).clamp(75, 150);
                 }
                 Ok(Err(error)) => { self.state.supported = false; self.state.notice = Some(error); },
@@ -310,6 +313,7 @@ impl Worker {
                 &Settings {
                     disabled: !self.state.enabled,
                     speed: Some(self.state.speed_percent),
+                    reading_voice: self.state.reading_voice,
                 },
             )
             .await
@@ -356,6 +360,10 @@ impl Worker {
                 if enabled {
                     self.begin_prewarm();
                 }
+            }
+            VoiceCommand::SetReadingVoice(voice) => {
+                self.state.reading_voice = voice;
+                self.save().await;
             }
             VoiceCommand::SetSpeed(speed) => {
                 self.state.speed_percent = speed.clamp(75, 150);
@@ -593,6 +601,7 @@ impl Worker {
                 };
                 let (root, audio) = (config.directory.clone(), config.audio.clone());
                 let speed = self.state.speed_percent;
+                let voice = self.state.reading_voice;
                 self.state.activity = VoiceActivity::PreparingSpeech;
                 self.state.message_id = Some(message_id);
                 self.state.notice = None;
@@ -621,12 +630,13 @@ impl Worker {
                     if chunks.is_empty() {
                         return Ok(Outcome::Spoken);
                     }
-                    if engine.ready().await {
+                    if engine.ready(voice).await {
                         engine
-                            .synthesize(chunks[0], speed, &paths[0], &cancel)
+                            .synthesize(chunks[0], speed, voice, &paths[0], &cancel)
                             .await?;
                     } else {
-                        engine::synthesize(&root, chunks[0], speed, &paths[0], &cancel).await?;
+                        engine::synthesize(&root, chunks[0], speed, voice, &paths[0], &cancel)
+                            .await?;
                     }
                     for index in 0..chunks.len() {
                         wait_for_playback(&cancel, &paused).await?;
@@ -653,10 +663,11 @@ impl Worker {
                         let prepare_next = async {
                             if let Some(next) = chunks.get(index + 1) {
                                 let path = &paths[(index + 1) % 2];
-                                if engine.ready().await {
-                                    engine.synthesize(next, speed, path, &cancel).await?;
+                                if engine.ready(voice).await {
+                                    engine.synthesize(next, speed, voice, path, &cancel).await?;
                                 } else {
-                                    engine::synthesize(&root, next, speed, path, &cancel).await?;
+                                    engine::synthesize(&root, next, speed, voice, path, &cancel)
+                                        .await?;
                                 }
                             }
                             Ok::<(), String>(())

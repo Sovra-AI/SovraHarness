@@ -729,10 +729,11 @@ async fn an_engines_own_choice_can_be_changed() {
 
 #[test]
 fn context_says_only_what_there_is_to_say() {
-    assert_eq!(super::context(None, None, false, None), None);
+    assert_eq!(super::context(None, None, false, false, None), None);
     let told = super::context(
         Some("Go"),
         Some("Board: Pi".into()),
+        true,
         true,
         Some("Earlier".into()),
     )
@@ -740,6 +741,7 @@ fn context_says_only_what_there_is_to_say() {
     assert!(told.contains("written in Go"));
     assert!(told.contains("Board: Pi"));
     assert!(told.contains("search_knowledge"));
+    assert!(told.contains("message_agent"));
     assert!(told.ends_with("Earlier"));
 }
 
@@ -768,10 +770,17 @@ async fn live_engine_searches_knowledge_and_writes_a_file() {
         crate::remembering::MemoryControl::new(),
         None,
     );
-    let server = crate::code::knowledge::Server::start(knowledge, &handle)
-        .await
-        .expect("the knowledge server");
-    let servers = [server.tool()];
+    let (board_events, _seen) = async_channel::unbounded::<Event>();
+    let (reports, _reported) = async_channel::unbounded();
+    let server = crate::code::knowledge::Server::start(
+        Some(knowledge),
+        board_events.into(),
+        reports,
+        &handle,
+    )
+    .await
+    .expect("the knowledge server");
+    let servers = [server.tool_for("live").expect("a secret")];
     let (session, _options) = EngineSession::start(Start {
         engine,
         folder: &root,
@@ -796,7 +805,7 @@ async fn live_engine_searches_knowledge_and_writes_a_file() {
             events: events.into(),
             mode: PermissionMode::Auto,
             os: HostOs::current(),
-            context: super::context(None, None, true, None),
+            context: super::context(None, None, true, false, None),
             prompt: "First use the search_knowledge tool to look up \"favourite editor\". Then create a file named hello.txt in this folder containing the single word hi. Answer in one short sentence.".into(),
             named: name,
         }),

@@ -1,6 +1,7 @@
 //! Ordered, durable Code sessions. Project IO never runs on the UI or command loop.
 
 mod agent_defs;
+mod agents;
 mod approvals;
 mod board_key;
 mod console;
@@ -186,6 +187,8 @@ struct Template {
     mode: PermissionMode,
     model: Option<ModelKey>,
     worktree_root: Option<String>,
+    project: Option<String>,
+    engine: Option<String>,
 }
 
 /// A name for a session, worked out from its first request while it ran.
@@ -227,6 +230,18 @@ enum Report {
         command: String,
         output: Result<String, String>,
     },
+    /// The copy of the project for a new agent is ready, or couldn't be made.
+    AgentCopyMade {
+        start: Box<sovra_core::code::AgentStart>,
+        result: Result<git::CreatedWorktree, String>,
+    },
+    /// One agent writes to another; the answer goes back to the writer.
+    AgentMessage {
+        from: String,
+        to: String,
+        message: String,
+        reply: tokio::sync::oneshot::Sender<Result<String, String>>,
+    },
     WorktreeRemoved {
         session_id: String,
         result: Result<(), String>,
@@ -264,8 +279,11 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::Archive { session_id }
         | CodeCommand::Resume { session_id }
         | CodeCommand::NewWorktree { session_id, .. }
+        | CodeCommand::BringIn { session_id }
         | CodeCommand::RemoveWorktree { session_id } => Some(session_id),
         CodeCommand::Load
+        | CodeCommand::StartAgent(_)
+        | CodeCommand::Seen { .. }
         | CodeCommand::Open { .. }
         | CodeCommand::SuggestFolder { .. }
         | CodeCommand::Rename { .. }
@@ -353,15 +371,18 @@ impl CodeRuntime {
         let (installed, installs) = async_channel::unbounded();
         let spawner = handle.clone();
         let task = handle.spawn(async move {
-            // Another coding engine searches what Sovra remembers through this
-            // server; without it the engine still codes.
-            let knowledge_server = match &services.knowledge {
-                Some(knowledge) => knowledge::Server::start(knowledge.clone(), &spawner)
-                    .await
-                    .map_err(|error| tracing::warn!(%error, "knowledge tool server unavailable"))
-                    .ok(),
-                None => None,
-            };
+            // Another coding engine searches what Sovra remembers and reaches the other
+            // agents through this server; without it the engine still codes.
+            let events = Events::from(events);
+            let knowledge_server = knowledge::Server::start(
+                services.knowledge.clone(),
+                events.clone(),
+                reports.clone(),
+                &spawner,
+            )
+            .await
+            .map_err(|error| tracing::warn!(%error, "engine tool server unavailable"))
+            .ok();
             let mut actor = Actor {
                 spawner,
                 config,
@@ -372,7 +393,8 @@ impl CodeRuntime {
                 store: None,
                 approvals: None,
                 book: Book::default(),
-                events: events.into(),
+                events,
+                talk_budget: sovra_core::code::agent_talk::Budget::default(),
                 live: HashMap::new(),
                 slash: HashMap::new(),
                 git: HashMap::new(),
@@ -443,6 +465,11 @@ impl CodeRuntime {
             actor.stop_all().await;
         });
         Self { commands, task }
+    }
+
+    /// For a paired phone, whose requests arrive outside the window's commands.
+    pub(crate) fn sender(&self) -> Sender<CodeCommand> {
+        self.commands.clone()
     }
 
     pub(crate) fn send(&self, command: CodeCommand) {
@@ -518,6 +545,8 @@ struct Actor {
     approvals: Option<approvals::Approvals>,
     book: Book,
     events: Events,
+    /// How much agents wrote to each other since the person last spoke to them.
+    talk_budget: sovra_core::code::agent_talk::Budget,
     live: HashMap<String, Live>,
     /// Slash commands found for each open session's folder.
     slash: HashMap<String, Vec<sovra_core::code::SlashCommand>>,
@@ -692,6 +721,21 @@ impl Actor {
                 {
                     self.emit(CodeEvent::Error(message)).await;
                 }
+            }
+            Report::AgentCopyMade { start, result } => {
+                let title = sovra_core::code::board::title_for(&start.prompt);
+                if let Err(message) = self.agent_copy_made(*start, result).await {
+                    self.emit(CodeEvent::AgentNotStarted { title, message })
+                        .await;
+                }
+            }
+            Report::AgentMessage {
+                from,
+                to,
+                message,
+                reply,
+            } => {
+                let _ = reply.send(self.agent_message(&from, &to, &message).await);
             }
             Report::WorktreeRemoved { session_id, result } => {
                 let outcome = match result {
@@ -1106,6 +1150,15 @@ impl Actor {
                     .map_err(|error| format!("Couldn't create the folder {folder}: {error}"))?;
                 self.open(folder, None).await?;
             }
+            CodeCommand::StartAgent(start) => {
+                let title = sovra_core::code::board::title_for(&start.prompt);
+                if let Err(message) = self.start_agent(start).await {
+                    self.emit(CodeEvent::AgentNotStarted { title, message })
+                        .await;
+                }
+            }
+            CodeCommand::Seen { session_id } => self.emit(CodeEvent::Seen { session_id }).await,
+            CodeCommand::BringIn { session_id } => self.bring_in(session_id).await?,
             CodeCommand::SuggestFolder { name } => self.suggest_folder(name).await,
             CodeCommand::NewBoardProject {
                 model,
@@ -1206,6 +1259,7 @@ impl Actor {
                 self.emit(CodeEvent::DraftSaved { session_id, draft }).await;
             }
             CodeCommand::Send { session_id, prompt } => {
+                self.talk_budget.person_spoke(&session_id);
                 if let Some(input) = sovra_core::code::goal::slash_input(&prompt) {
                     self.goal_command(session_id, input.to_owned()).await?;
                 } else if self.busy(&session_id) {
@@ -1215,6 +1269,7 @@ impl Actor {
                 }
             }
             CodeCommand::Queue { session_id, prompt } => {
+                self.talk_budget.person_spoke(&session_id);
                 if self.busy(&session_id) {
                     self.enqueue(&session_id, &prompt, Delivery::Queue).await?;
                 } else {
@@ -1242,7 +1297,7 @@ impl Actor {
                 let event = live.shared.inbox_event();
                 self.emit(event).await;
                 if let Some(prompt) = now {
-                    self.send(session_id, prompt).await?;
+                    self.send_out(session_id, prompt).await?;
                 }
             }
             CodeCommand::Goal { session_id, input } => {
@@ -1257,7 +1312,7 @@ impl Actor {
                 if self.shell_runs.remove(&session_id) {
                     self.emit(CodeEvent::TurnEnded {
                         session_id: session_id.clone(),
-                        error: Some("Stopped.".into()),
+                        error: Some(sovra_core::code::board::STOPPED.into()),
                         undoable: false,
                     })
                     .await;
@@ -2095,6 +2150,7 @@ impl Actor {
                 return Ok(());
             }
         };
+        let project = Some(sovra_core::code::board::project_of(&source));
         let title = default_session_title(&format!("{} · {}", source.title, branch.trim()));
         let result = self
             .open_session(
@@ -2105,6 +2161,8 @@ impl Actor {
                     mode: source.mode,
                     model: source.model,
                     worktree_root: Some(created.root.to_string_lossy().into_owned()),
+                    project,
+                    engine: source.engine,
                 }),
             )
             .await;
@@ -2226,6 +2284,11 @@ impl Actor {
                     .as_ref()
                     .map(crate::mcp::RemoteTools::caller),
                 knowledge: self.services.knowledge.clone(),
+                talk: Some(agents::Talk {
+                    session_id: session.id.clone(),
+                    events: self.events.clone(),
+                    reports: self.reports.clone(),
+                }),
                 spawner: self.spawner.clone(),
                 in_background: std::sync::Mutex::new(std::collections::HashSet::new()),
                 agent: None,
@@ -2454,12 +2517,21 @@ impl Actor {
         };
         let event = live.shared.inbox_event();
         self.emit(event).await;
-        match self.send(session_id.to_owned(), prompt).await {
+        match self.send_out(session_id.to_owned(), prompt).await {
             Ok(()) => true,
             Err(message) => {
                 self.emit(CodeEvent::Error(message)).await;
                 false
             }
+        }
+    }
+
+    /// Sends a message that waited. One from another agent is shown as that agent's
+    /// words, not the person's.
+    async fn send_out(&mut self, session_id: String, prompt: String) -> Result<(), String> {
+        match sovra_core::code::agent_talk::shown(&prompt) {
+            Some(shown) => self.send_shown(session_id, prompt, Some(shown)).await,
+            None => self.send(session_id, prompt).await,
         }
     }
 
@@ -3445,7 +3517,7 @@ impl Actor {
     /// follow the stop is put behind it and `true` is returned: it runs again,
     /// in order, once the turn has ended.
     async fn settle_turn(&mut self, session_id: &str, after: Option<CodeCommand>) -> bool {
-        if self.begin_stop(session_id, "Stopped.") {
+        if self.begin_stop(session_id, sovra_core::code::board::STOPPED) {
             if let Some(after) = after
                 && let Some(run) = self
                     .live
@@ -3502,7 +3574,8 @@ impl Actor {
             if let Some(live) = self.live.get(&session) {
                 live.shared.stop_jobs();
             }
-            self.stop_turn(&session, "Stopped when Sovra closed.").await;
+            self.stop_turn(&session, sovra_core::code::board::STOPPED_BY_CLOSING)
+                .await;
         }
     }
 
@@ -3818,6 +3891,8 @@ impl Actor {
                 mode: session.mode,
                 model: session.model.clone(),
                 worktree_root: session.worktree_root.clone(),
+                project: session.project.clone(),
+                engine: None,
             }),
         )
         .await?;
@@ -3986,6 +4061,8 @@ impl Actor {
                 mode: session.mode,
                 model: session.model.clone(),
                 worktree_root: session.worktree_root.clone(),
+                project: session.project.clone(),
+                engine: None,
             }),
         )
         .await?;
@@ -4345,8 +4422,14 @@ impl Actor {
         let servers: Vec<_> = self
             .knowledge_server
             .iter()
-            .map(knowledge::Server::tool)
+            .filter_map(|server| server.tool_for(&session_id))
             .collect();
+        let remembers = !servers.is_empty() && self.services.knowledge.is_some();
+        let has_neighbours = self.events.with_board(|board| {
+            sovra_core::code::agent_talk::neighbours(board, &session_id)
+                .next()
+                .is_some()
+        });
         let home = self.config.as_ref().and_then(|config| config.home.clone());
         let earlier = self.events.transcript(&session_id, None);
         if !automatic {
@@ -4466,7 +4549,8 @@ impl Actor {
                         .device
                         .as_ref()
                         .map(sovra_core::code::DeviceTarget::prompt_context),
-                    !servers.is_empty(),
+                    remembers,
+                    !servers.is_empty() && has_neighbours,
                     joined
                         .then(|| sovra_core::code::acp::recap(&earlier))
                         .flatten(),
@@ -4692,6 +4776,7 @@ impl Actor {
             archived: false,
             device,
             language: None,
+            project: None,
             worktree_root: self
                 .book
                 .sessions
@@ -4705,6 +4790,8 @@ impl Actor {
             session.mode = like.mode.effective(false);
             session.model = like.model;
             session.worktree_root = like.worktree_root;
+            session.project = like.project;
+            session.engine = like.engine;
         }
         let mut next = self.book.clone();
         next.sessions.insert(0, session.clone());

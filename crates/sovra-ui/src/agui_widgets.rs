@@ -163,7 +163,7 @@ pub(crate) fn stopped_board(widget: &AgUiWidget) -> Option<AgUiWidget> {
     match widget {
         AgUiWidget::TeamActivity(activity) if !activity.finished => {
             let mut activity = activity.clone();
-            activity.finish(STOPPED);
+            activity.stop(STOPPED);
             Some(AgUiWidget::TeamActivity(activity))
         }
         AgUiWidget::ResearchBoard(board) if !board.finished => {

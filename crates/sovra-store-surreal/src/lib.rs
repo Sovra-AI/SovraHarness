@@ -1321,7 +1321,7 @@ impl ChatThreadRow {
             "scheduled" => ConversationKind::Scheduled,
             _ => ConversationKind::Chat,
         };
-        Ok(ChatThread {
+        let mut thread = ChatThread {
             id: self.session_id,
             title: self.title,
             kind,
@@ -1333,7 +1333,9 @@ impl ChatThreadRow {
             messages,
             deleted_at: self.deleted_at.map(Timestamp),
             room: sovra_core::teams::room_from_json(self.room_json.as_deref()),
-        })
+        };
+        thread.restore_legacy_team_title();
+        Ok(thread)
     }
 }
 

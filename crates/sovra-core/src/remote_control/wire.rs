@@ -31,6 +31,8 @@ pub enum RemoteOperation {
         name: String,
     },
     Hello {},
+    /// Revoke only the authenticated peer. An explicit connection close acknowledges it.
+    Disconnect {},
     Control {
         /// Random 32-byte values serialized as 64 hex digits, like endpoint IDs.
         generation: DeviceId,
@@ -55,6 +57,14 @@ pub enum RemoteOperation {
         session: DeviceId,
         sequence: u32,
         request: super::WorkspaceOperation,
+    },
+    /// Something for one coding agent, by its id in the `agents` read: an answer, a
+    /// message, stop, open or a new one. Never replayed, like a control.
+    Agent {
+        generation: DeviceId,
+        session: DeviceId,
+        sequence: u32,
+        request: super::AgentOperation,
     },
 }
 
@@ -222,6 +232,7 @@ mod tests {
     fn published_mobile_fixtures_match_the_wire_schema() {
         for text in [
             include_str!("fixtures/hello-request.json"),
+            include_str!("fixtures/disconnect-request.json"),
             include_str!("fixtures/pair-request.json"),
             include_str!("fixtures/inspect-request.json"),
             include_str!("fixtures/attach-photo-request.json"),
@@ -229,6 +240,8 @@ mod tests {
             include_str!("fixtures/attachment-request.json"),
             include_str!("fixtures/notifications-request.json"),
             include_str!("fixtures/workspace-request.json"),
+            include_str!("fixtures/agents-request.json"),
+            include_str!("fixtures/agent-answer-request.json"),
         ] {
             let request: RemoteRequest = serde_json::from_str(text).unwrap();
             assert_eq!(request.version, PROTOCOL_VERSION);
@@ -345,6 +358,7 @@ mod tests {
         assert_eq!(serde_json::to_string(&request).unwrap(), hello);
         for bad in [
             r#"{"version":1,"operation":{"op":"enable"}}"#,
+            r#"{"version":1,"operation":{"op":"disconnect","device_id":"spoof"}}"#,
             r#"{"version":1,"operation":{"op":"hello","device_id":"spoof"}}"#,
             r#"{"version":1,"operation":{"op":"hello"},"extra":true}"#,
         ] {

@@ -171,8 +171,9 @@ redacted or that every UI target is safe; see the UI observation limits below.
 
 Pairing is a continuing trust grant. The runtime can restore listening for a
 remembered phone after launch. During a new pairing invitation, UI controls pause,
-but authorized record reads continue. A user must therefore distinguish stopping
-control, forgetting a phone, and simply closing a pairing card. A compromised
+but authorized record reads continue. Disconnect revokes only the selected device.
+A remote disconnect takes its identity from the authenticated connection and
+cannot name another phone. Removing the last phone also stops listening. A compromised
 paired phone is a materially different threat from an unauthenticated network
 peer. The transport uses iroh endpoints restricted to the remote-control ALPN,
 obtains peer identity from the established connection, and bounds request and
@@ -257,7 +258,9 @@ local `cargo xtask ci`. GitHub Actions is paused.
 Binary publishing is paused, and the release workflow has no push or tag
 trigger. Previously published installers remain available and are not changed;
 verify their signatures separately when using one. Current source changes are
-built by users from this repository. Evidence: [source version procedure](releasing.md).
+built by users from this repository. The paused Apple Silicon workflow targets a
+self-hosted runner. An update rehearsal would use a disposable runner on a
+manual run from `main`, since Sovra uses the runner account's home. Evidence: [source version procedure](releasing.md).
 
 **AI-specific threat model.**
 A malicious document, repository instruction, retrieved fact or tool response
@@ -342,6 +345,14 @@ Evidence: [GitHub scopes](../crates/sovra-core/src/github.rs),
 [Google adapter](../crates/sovra-google/src/lib.rs),
 [Microsoft adapter](../crates/sovra-microsoft/src/lib.rs).
 
+The local database setup creates a database in the app profile and enables its
+built-in MCP server. The tools read, add, edit, archive and restore bounded
+records. They accept named fields and list names. MySQL uses fixed SQL and
+an account limited to reading and writing records and their archive flags. MySQL starts from pinned Oracle and Debian
+packages with digest checks, under the desktop user's account over a private
+Unix socket. The files rely on local filesystem protections. MCP results can
+reach the selected chat model. [Storage on this computer](local-storage.md).
+
 Online storage accepts plain HTTP only for a service on this computer.
 A home or office server has to use HTTPS. It describes
 separate permission to save and confirmation before replacement. Treat those
@@ -350,6 +361,10 @@ sharing. Native voice is another distinct trust boundary: its documented
 speech executable receives one-shot read-aloud text as a process argument,
 visible to software with process-list access. A resident speaker, when the
 installed library can stay loaded, receives that text on its input instead.
+The enabled Say package contributes two fixed native shortcuts. The host
+recognizes its public repository and catalog source, and verifies the two
+skills and settings in a local copy before activating it. The host owns audio access and validates the repository's voice and
+speed choices. Say text follows the same local synthesis path.
 Its local processing helps avoid sending
 raw audio to a speech provider, while subsequently sent transcripts still go
 to the selected chat model. These points are documented behavior, not live
@@ -374,7 +389,7 @@ remote exploits. Plain HTTP, Windows file access, sign-in names, plugin time,
 and release upload are stated as they behave now. A second Windows account was
 not used, and same-user malware is still outside what a file access list stops.
 Keep development access off when
-unneeded, forget lost phones, review trusted recipients and scheduled sends,
+unneeded, disconnect lost phones, review trusted recipients and scheduled sends,
 use limited service credentials, and protect the host and its backups. Those
 steps reduce exposure without implying they repair the implementation gaps.
 
@@ -457,6 +472,25 @@ through its confined media reader, and stores decoded and re-encoded pixels.
 Static previews use visible project files recorded by Code’s successful writes.
 The phone can display these offline from the development server. Each update
 requires the result ID, session and current version to fetch its contents.
+
+### Many coding agents
+
+Coding agents can list the other agents in their project and send them short messages.
+Each agent's connection to Sovra's local tool server has its own secret, so the sender
+is known and cannot be claimed. A message is labelled as another agent's words and never
+as the person's approval. It stays inside one project, cannot wake an agent the person
+stopped, and is held for the person when the receiver may do more without asking than
+the sender. Counts limit how many are sent between two of the person's own requests.
+The label is a convention the receiving model reads, not an enforced barrier: an agent
+can still be persuaded by what another one writes, within its own permission mode.
+An agent's own copy (a Git worktree) keeps edits apart. It is not a sandbox.
+
+A paired phone can read the list of agents (titles, project folders, file names and the
+start of each reply) and allow or decline one waiting step, answer, message, stop or
+start an agent. It cannot choose "always allow", change a permission mode, start work in
+a project the computer does not already list, or start an agent that acts without
+asking first. Anyone holding an unlocked paired phone can do these things; remove a lost
+phone under **Remote control**.
 
 ### Concurrent development windows
 

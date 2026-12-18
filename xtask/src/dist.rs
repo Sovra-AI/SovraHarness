@@ -331,6 +331,7 @@ mod tests {
         assert!(!triggers.contains("branches: [main]"));
         assert!(!triggers.contains("tags: [\"v*\"]"));
         assert!(workflow.contains("Binary releases are paused"));
+        assert!(workflow.contains("os: [self-hosted, macOS]"));
         let publish_job = &workflow[workflow.find("  publish:\n").expect("publish job")..];
         assert!(
             publish_job.contains("github.event_name == 'push'"),

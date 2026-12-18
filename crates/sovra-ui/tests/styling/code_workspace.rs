@@ -51,6 +51,14 @@ pub(super) fn open_more(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
     }
 }
 
+/// Shows the list of agents when it isn't docked already.
+pub(super) fn open_list(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+    if window.try_find("code-session-list").is_none() {
+        window.click("code-toggle-sessions", cx);
+        window.render_frame(cx);
+    }
+}
+
 pub(super) fn deliver(
     events: &async_channel::Sender<Event>,
     event: CodeEvent,
@@ -83,6 +91,7 @@ fn session(id: &str) -> CodeSessionSummary {
         device: None,
         language: None,
         worktree_root: None,
+        project: None,
     }
 }
 
@@ -265,7 +274,7 @@ fn code_folder_picker_rename_and_sessions_work_at_every_size(cx: &mut TestAppCon
             );
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
-                window.click("code-toggle-sessions", cx);
+                open_list(window, cx);
                 reveal(window, "code-session-list", "code-archived", cx);
                 window.click("code-archived", cx);
                 reveal(window, "code-session-list", "code-session-one", cx);
@@ -281,7 +290,11 @@ fn code_folder_picker_rename_and_sessions_work_at_every_size(cx: &mut TestAppCon
             deliver(&events, CodeEvent::Opened(saved), cx);
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
-                assert!(window.try_find("code-session-list").is_none());
+                // In a narrow window the list gives way to what was chosen in it.
+                assert_eq!(
+                    window.try_find("code-session-list").is_some(),
+                    width >= 2000.
+                );
                 open_more(window, cx);
                 reveal(window, "code-strip-scroll", "code-model", cx);
                 assert!(
@@ -392,7 +405,7 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
             window.find("code-draft-status").label(),
             Some("Draft could not be saved")
         );
-        window.click("code-toggle-sessions", cx);
+        open_list(window, cx);
         reveal(window, "code-session-list", "code-session-b", cx);
         window.click("code-session-b", cx);
     })
@@ -412,7 +425,7 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
             cx.read_from_clipboard().unwrap().text().unwrap(),
             "Other task"
         );
-        window.click("code-toggle-sessions", cx);
+        open_list(window, cx);
         reveal(window, "code-session-list", "code-session-a", cx);
         window.click("code-session-a", cx);
     })
@@ -878,10 +891,9 @@ fn deploy_and_the_board_show_only_for_a_board_project_at_every_size(cx: &mut Tes
                 window.render_frame(cx);
                 assert!(window.find("code-more").visible());
                 if width >= 1600. {
-                    assert!(window.find("code-new-project").visible());
-                    // Cursor's shape from the first moment: the middle is the editor,
-                    // the conversation sits at the right.
-                    assert!(window.find("code-editor-empty").visible());
+                    assert!(window.find("code-new-agent-open").visible());
+                    // The conversation has the middle until a file is opened.
+                    assert!(window.try_find("code-editor-empty").is_none());
                     assert!(window.find("code-workspace-scroll").visible());
                 }
                 assert!(window.try_find("code-deploy").is_none());
@@ -923,16 +935,10 @@ fn deploy_and_the_board_show_only_for_a_board_project_at_every_size(cx: &mut Tes
                     session_id: "board".into()
                 }
             );
-            // New project goes straight to the start page (from the bar, or from the
-            // Projects rail in a narrow pane).
+            // A new project goes straight to the start page from the list.
             cx.update_window(window.into(), |_, window, cx| {
-                if window.try_find("code-new-project").is_some() {
-                    window.click("code-new-project", cx);
-                } else {
-                    window.click("code-toggle-sessions", cx);
-                    window.render_frame(cx);
-                    window.click("code-new", cx);
-                }
+                open_list(window, cx);
+                window.click("code-new", cx);
                 window.render_frame(cx);
                 reveal(window, "code-workspace-scroll", "code-start-project", cx);
             })
@@ -2360,7 +2366,7 @@ fn typing_while_the_helper_works_steers_or_waits_at_every_size(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
-fn files_dock_beside_the_conversation_at_laptop_width(cx: &mut TestAppContext) {
+fn the_conversation_has_the_page_until_files_are_asked_for(cx: &mut TestAppContext) {
     let (client, commands, events) = Client::loopback();
     cx.update(|cx| sovra_ui::init(client, cx));
     let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
@@ -2385,10 +2391,15 @@ fn files_dock_beside_the_conversation_at_laptop_width(cx: &mut TestAppContext) {
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         window.render_frame(cx);
-        // A 1280-wide window: the tree docks at the left, the editor sits in the
-        // middle and the conversation keeps the right, as on a laptop in Cursor.
+        // A 1280-wide window: the agents at the left, the conversation beside them, and
+        // no empty editor in between. Files come when they are asked for.
+        assert!(window.find("code-session-list").visible());
+        assert!(window.try_find("code-files").is_none());
+        assert!(window.try_find("code-editor-empty").is_none());
+        assert!(window.find("code-workspace-scroll").visible());
+        window.click("code-toggle-files", cx);
+        window.render_frame(cx);
         assert!(window.find("code-files").visible());
-        assert!(window.find("code-editor-empty").visible());
         assert!(window.find("code-workspace-scroll").visible());
     })
     .unwrap();
@@ -2850,11 +2861,15 @@ fn more_opens_in_view_however_long_the_conversation_is(cx: &mut TestAppContext) 
             window.render_frame(cx);
             window.click("code-more", cx);
             window.render_frame(cx);
-            // The panel is on screen at once, above the conversation, without scrolling.
+            // The panel is on screen at once without scrolling: above the conversation,
+            // or beside it where there is room.
             let strip = window.find("code-strip-scroll");
             assert!(strip.visible());
             let scroll = window.find("code-workspace-scroll").bounds();
-            assert!(strip.bounds().bottom() <= scroll.top() + px(1.));
+            assert!(
+                strip.bounds().bottom() <= scroll.top() + px(1.)
+                    || strip.bounds().left() >= scroll.right() - px(1.)
+            );
             assert!(window.find("code-more-panel").visible());
             // A short window scrolls inside the panel, never the conversation.
             reveal(window, "code-strip-scroll", "code-model", cx);
@@ -3675,7 +3690,7 @@ fn going_back_from_the_start_page_leaves_the_request_unsent_in_the_open_project(
         held_on_the_start_page("Build a website for our garden club", cx);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.click("code-toggle-sessions", cx);
+        open_list(window, cx);
         window.render_frame(cx);
         // New is lit on the Start page; pressing it again goes back to the project.
         window.click("code-new", cx);
