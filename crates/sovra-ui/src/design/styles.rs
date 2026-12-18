@@ -133,6 +133,26 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App
         .font_weight(FontWeight::MEDIUM)
 }
 
+/// A toolbar button that shows only its icon when `short`, so the bar keeps to one
+/// row. The words stay as its tooltip and accessible name.
+pub fn bar_button(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    icon: IconName,
+    short: bool,
+    cx: &App,
+) -> Button {
+    let shown = if short { "" } else { label };
+    let button = button(id, shown, cx)
+        .flex_shrink_0()
+        .accessibility_label(label);
+    if short {
+        button.icon(icon).tooltip(label)
+    } else {
+        button
+    }
+}
+
 /// Title-bar controls fit the native chrome even at 200% interface size.
 /// Caption typography preserves room for both the label and keyboard focus.
 pub fn title_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {

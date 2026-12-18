@@ -156,6 +156,13 @@ fn workspace_samples_require_review_and_open_at_supported_sizes(cx: &mut TestApp
                     "the page leaves its pane at {scale}% {mode:?}: {page:?} {toolbar:?}"
                 );
                 assert!(page.left() >= px(0.) && page.right() <= px(width));
+                // Large text in a short window keeps the toolbar to one row, so the
+                // plugin's page is not squeezed into a strip.
+                let reopen = window.find("plugin-workspace-reopen").bounds();
+                assert!(
+                    (toolbar.center().y - reopen.center().y).abs() < px(1.),
+                    "the toolbar wrapped at {scale}% {mode:?}: {toolbar:?} {reopen:?}"
+                );
                 // At 200% in the smallest window the reason it could not open needs the room.
                 assert!(scale > 100 || page.size.height > px(0.));
                 // This display cannot show a page, so there is nothing to lose and

@@ -21,7 +21,9 @@ Sovra owns the surrounding controls, permission review, saved data and recovery.
 **Back to Plugins** returns to the library. **Reopen** creates a fresh view of the
 currently approved package. Both happen at once when the page has saved everything;
 otherwise Sovra asks first, so a draft is never lost by accident.
-The page fills the pane below these controls and never covers them. While a Sovra
+The page fills the pane below these controls and never covers them. In a small
+window with large text the controls shorten to stay on one row, so the page keeps its
+room. While a Sovra
 dialog, the notification list or the menu drawer is open, the page steps aside and
 comes back unchanged afterwards.
 **Save a copy** appears once the page has saved something. It puts the workspace's last saved data in saved work as JSON. It

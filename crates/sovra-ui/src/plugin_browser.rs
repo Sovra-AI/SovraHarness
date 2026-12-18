@@ -14,7 +14,7 @@ use gpui_kit::component::{
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Task, TestSupportExt as _, Window, div, relative,
+    Task, TestSupportExt as _, Window, div, prelude::FluentBuilder as _, relative,
 };
 use sovra_core::{
     Command,
@@ -936,6 +936,8 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 ))
                 .into_any_element();
         }
+        // Large text in a short window: one row of short controls leaves the page room.
+        let short = shell.short_window;
         return v_flex()
             .size_full()
             .min_w_0()
@@ -944,7 +946,7 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 h_flex()
                     .w_full()
                     .min_w_0()
-                    .flex_wrap()
+                    .when(!short, gpui_kit::Styled::flex_wrap)
                     .flex_shrink_0()
                     .items_center()
                     .px(t.space.medium)
@@ -953,29 +955,45 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .child(
-                        design::button("plugin-workspace-back", "Back to Plugins", cx).on_click(
-                            cx.listener(|shell, _, _, cx| {
-                                shell.leave_workspace(WorkspaceExit::Back, cx);
-                            }),
-                        ),
+                        design::button(
+                            "plugin-workspace-back",
+                            if short { "Back" } else { "Back to Plugins" },
+                            cx,
+                        )
+                        .flex_shrink_0()
+                        .accessibility_label("Back to Plugins")
+                        .on_click(cx.listener(|shell, _, _, cx| {
+                            shell.leave_workspace(WorkspaceExit::Back, cx);
+                        })),
                     )
                     .child(
                         div()
                             .min_w_0()
                             .flex_1()
-                            .whitespace_normal()
+                            .map(|title| {
+                                if short {
+                                    title.truncate()
+                                } else {
+                                    title.whitespace_normal()
+                                }
+                            })
                             .sovra_text(TextRole::SectionTitle, cx)
                             .child(view.read(cx).title().to_owned()),
                     )
                     .children(crate::plugin_workspace::WorkspaceView::copy_button(
-                        view, cx,
+                        view, short, cx,
                     ))
                     .child(
-                        design::button("plugin-workspace-reopen", "Reopen", cx).on_click(
-                            cx.listener(move |shell, _, _, cx| {
-                                shell.leave_workspace(WorkspaceExit::Reopen, cx);
-                            }),
-                        ),
+                        design::bar_button(
+                            "plugin-workspace-reopen",
+                            "Reopen",
+                            IconName::RefreshCw,
+                            short,
+                            cx,
+                        )
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            shell.leave_workspace(WorkspaceExit::Reopen, cx);
+                        })),
                     ),
             )
             // The page gets what the toolbar leaves, never the full height again.
