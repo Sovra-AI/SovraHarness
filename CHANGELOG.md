@@ -13,6 +13,33 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.33.0] — 2026-12-18
+
+- **Plugin pages fill their own space and stay inside it.** On large or high-resolution monitors a plugin's page could be drawn too small, in the wrong place and on top of the menu. It now fits the space below its toolbar on every display scale, follows the app's text size, and opens without a white flash. Nothing in Sovra hides behind it any more, including the notification list.
+- **Leaving a plugin page only asks when something is unsaved.** **Back to Plugins** and **Reopen** work at once when the page has saved everything. **Save a copy** now sits in the same toolbar.
+- **Plugin pages open reliably on Linux.** Opening one could fail with a message about the computer's webview even when everything needed was installed.
+- **Drop-down lists and tick boxes in plugin pages match Sovra's colours and text size** instead of the desktop's.
+- **The menu drawer closes when you press beside it** in a small window.
+
+- **Describe a screen and Sovra builds it.** Type `/build-ui` and say what you want to see, such as
+  a board of your open court cases. It opens beside the chat with live information from your
+  connected services. Keep it or throw it away, change it by pointing at a part or asking in chat,
+  and undo. The code stays out of the way unless you ask for it. See [Screens](docs/screens.md).
+- **Screens look designed and fit what you want.** Sovra looks at good designs on the web, asks a few
+  questions you answer by pressing, and offers next steps as buttons. Choose from four looks. Screens
+  can use charts, calendars, icons and fonts from the web; Sovra downloads and checks them, so the
+  screen itself still has no internet.
+- **Make a screen full size** and work with it by clicking. Lists of your own things get Add,
+  Change, Remove, tick and search buttons that work every time. A button that cannot do what it
+  says is caught while the screen is made, and a press that fails says so instead of doing nothing.
+- **Asking for a change to an open screen changes it**, without the questions again.
+- **`/build-ui` works on the Code page too**, and a paired phone gets a screen's questions as text.
+- **Words in curly brackets in a skill no longer stop a chat reply.**
+- **A screen asks before it changes anything.** It has no internet access, shows nothing from a
+  service until you allow it, and names what will be sent before each change.
+- **Raw answers from connected services are folded away in chat.** Press **See the information it
+  sent** to read one.
+
 ## [0.32.0] — 2026-12-17
 
 - **The Chrome plugin works after one click.** Sovra opened Chrome on a blank
@@ -5063,7 +5090,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.32.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.33.0...HEAD
+[0.33.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.29.1...v0.30.0
