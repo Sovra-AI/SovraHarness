@@ -10,7 +10,9 @@ mod artifacts;
 mod auth;
 mod chat_history;
 mod chrome;
-pub use chrome::install_chrome_plugin;
+#[cfg(unix)]
+pub use chrome::run_chrome_relay;
+pub use chrome::{CHROME_RELAY_FLAG, install_chrome_plugin};
 mod code;
 mod server;
 pub use code::{CodeConfig, run_code_headless};
@@ -722,6 +724,7 @@ async fn serve(
         screen_packages,
     );
     screens.tidy(&handle);
+    let home_folder = code.as_ref().and_then(|config| config.home.clone());
     let mut code = code::CodeRuntime::start(
         code,
         code::CodeServices {
@@ -877,6 +880,7 @@ async fn serve(
             updates: Some(updates.reader()),
             open_chat: Arc::clone(&open_chat),
             workspaces: Some(skills.workspaces.host.clone()),
+            home: home_folder,
         },
     );
     while let Ok(command) = commands.recv().await {
@@ -1304,14 +1308,9 @@ async fn serve(
             }
             Command::Chrome(sovra_core::chrome_helper::ChromeCommand::Prepare) => {
                 let events = events.clone();
+                let chrome_bridge = Arc::clone(&chrome_bridge);
                 handle.spawn(async move {
-                    let status = tokio::task::spawn_blocking(chrome::prepare_for_user)
-                        .await
-                        .unwrap_or_else(|_| {
-                            sovra_core::chrome_helper::ChromeStatus::from_step(
-                                sovra_core::chrome_helper::next_setup_step(false, false, false),
-                            )
-                        });
+                    let status = chrome_bridge.setup().await;
                     let _ = events.send(Event::Chrome(status)).await;
                 });
             }

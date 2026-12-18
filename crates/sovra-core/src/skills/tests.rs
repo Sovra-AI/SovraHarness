@@ -594,7 +594,8 @@ fn browse_the_web_shortcut_and_example_are_the_same_action() {
         );
     }
     let example = catalog.resolve(&copy.sample_draft).unwrap().unwrap();
-    assert!(example.arguments.contains("library website"));
+    // "Try the example" must open a real site, not "the library website".
+    assert!(crate::chrome_helper::web_address(example.arguments).is_some());
     let visible = format!("{} {}", copy.summary, copy.example_display);
     let lower = visible.to_lowercase();
     assert!(!lower.contains("git clone"));

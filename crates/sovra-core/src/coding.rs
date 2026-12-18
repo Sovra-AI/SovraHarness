@@ -235,7 +235,7 @@ pub fn is_project_folder_name(name: &str) -> bool {
 }
 
 /// Names Windows keeps for devices, which cannot be folders there.
-fn is_reserved_device_name(name: &str) -> bool {
+pub(crate) fn is_reserved_device_name(name: &str) -> bool {
     const DEVICES: &[&str] = &["con", "prn", "aux", "nul"];
     let lower = name.to_lowercase();
     DEVICES.contains(&lower.as_str())

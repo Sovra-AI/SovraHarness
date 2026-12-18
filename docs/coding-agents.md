@@ -57,8 +57,9 @@ agent and the next time Sovra opens.
 ### On a phone
 
 A paired phone reads the same list and can answer, message, stop, open or start an
-agent. A phone can only start one in a project the computer already has, always
-in **Ask first** mode, and it has no "always allow". What arrives while the app is
+agent. It can choose any folder of the computer, like in a file explorer, to open a
+project or to start a new one there. An agent started from a phone always begins in
+**Ask first** mode, and there is no "always allow". What arrives while the app is
 closed depends on the phone; see [Notifications](notifications.md#phones).
 
 ## The plan
@@ -107,10 +108,10 @@ closed depends on the phone; see [Notifications](notifications.md#phones).
 
 ### What has been checked
 
-| Part | Checked (2026-12-16) | Still to check |
+| Part | Checked (2026-12-17) | Still to check |
 | --- | --- | --- |
 | Computer | All automated tests. By hand with Claude, Codex and Grok running together: allowing from the list, an agent in its own copy, one agent messaging another, bringing a copy in, opening an agent from the bell. | OpenCode in this layout by hand |
-| Android | Unit tests. By hand on an Android 15 emulator paired with a computer: a notification with the app closed and with it open on another page, opening the agent from it, **Allow**, starting an agent, reconnecting after Sovra restarted. | A physical phone; the notification permission question |
+| Android | Unit tests. By hand on an Android 15 emulator paired with a computer: turning notifications on, a notification with the app closed and with it open on another page, opening the agent from it, the "needs you" card, **Allow**, opening a project and making a new one in a chosen folder, starting an agent there, reconnecting after Sovra restarted. | A physical phone |
 | iPhone | Shared code and its tests with a Swift compiler on Linux. Screens only against stand-ins for Apple's frameworks. | Everything below |
 
 To finish the iPhone check, on a Mac with Xcode and a paired iPhone:
@@ -139,6 +140,6 @@ To finish the iPhone check, on a Mac with Xcode and a paired iPhone:
   packages are not copied, so an agent may have to install them again. Two copies
   that start the same server may want the same port.
 - Copies use disk space until they are removed under **More → Git**.
-- An iPhone cannot be told anything while Sovra's app is closed unless a push
-  service exists. Sovra has none: adding one would send notice of your work through
-  another company's servers, which needs its own decision.
+- An iPhone hears nothing while Sovra's app is closed. That would need a push service
+  with Apple and Google accounts and a server to run; Sovra has none by choice. What
+  needs you is shown as soon as the phone app is opened.

@@ -34,6 +34,8 @@ const KNOWLEDGE_TOOL: &str = "search_knowledge";
 
 /// The JSON-RPC error an engine answers with when nobody is signed in.
 const AUTH_REQUIRED: i64 = -32000;
+/// JSON-RPC's code for "something went wrong in here".
+const INTERNAL_ERROR: i64 = -32603;
 
 /// A request failed, in the engine's words.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +50,12 @@ impl RpcError {
         self.code == AUTH_REQUIRED
             || self.message.to_ascii_lowercase().contains("auth")
                 && self.message.to_ascii_lowercase().contains("required")
+    }
+
+    /// The account the engine is signed in to has nothing left to spend.
+    pub fn out_of_credit(&self) -> bool {
+        let words = self.message.to_ascii_lowercase();
+        words.contains("402") && words.contains("payment required")
     }
 }
 
@@ -69,6 +77,20 @@ pub enum Incoming {
         method: String,
         params: Value,
     },
+}
+
+/// "Internal error" tells a person nothing; the reason is then in the details.
+fn error_words(error: &Value) -> &str {
+    let message = text(error, "message").unwrap_or_default();
+    if error.get("code").and_then(Value::as_i64) != Some(INTERNAL_ERROR) {
+        return message;
+    }
+    let details = error.get("data");
+    details
+        .and_then(Value::as_str)
+        .or_else(|| details.and_then(|details| text(details, "message")))
+        .filter(|words| !words.trim().is_empty())
+        .unwrap_or(message)
 }
 
 /// Reads one line. `None` for anything that is not a JSON-RPC message; engines
@@ -94,7 +116,7 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
             id,
             result: Err(RpcError {
                 code: error.get("code").and_then(Value::as_i64).unwrap_or(0),
-                message: text(&error, "message").unwrap_or_default().to_owned(),
+                message: error_words(&error).to_owned(),
             }),
         });
     }

@@ -108,7 +108,7 @@ expanded popup. Scroll its own pane if a control is clipped.
    polling until the expected state appears; `input_delivered` is not completion.
 5. Preserve native confirmation flows. Check failure, disabled, and empty states,
    and verify the minimum window and enlarged-text layouts with headless tests.
-6. Restore temporary settings/test data. All tests run locally through the harness built-in MCP server (`sovra --development-mcp`). GitHub is not a fallback test path.
+6. Restore temporary settings/test data. All tests run locally through the harness built-in MCP server (`sovra --development-mcp`).
 
 Example instruction to a coding assistant:
 

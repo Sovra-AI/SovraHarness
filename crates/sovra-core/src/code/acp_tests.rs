@@ -86,6 +86,33 @@ fn a_sign_in_error_is_recognised_by_code_or_words() {
 }
 
 #[test]
+fn an_internal_error_is_reported_with_the_reason_in_its_details() {
+    let error = |line: &str| match parse_line(line) {
+        Some(Incoming::Response {
+            result: Err(error), ..
+        }) => error,
+        other => panic!("{other:?}"),
+    };
+    let broke = error(
+        r#"{"jsonrpc":"2.0","id":4,"error":{"code":-32603,"message":"Internal error","data":{"message":"API error (status 402 Payment Required): usage balance exhausted","http_status":402}}}"#,
+    );
+    assert!(broke.message.ends_with("usage balance exhausted"));
+    assert!(broke.out_of_credit());
+    assert!(!broke.needs_sign_in());
+    let plain = error(
+        r#"{"jsonrpc":"2.0","id":4,"error":{"code":-32603,"message":"Internal error","data":"disk full"}}"#,
+    );
+    assert_eq!(plain.message, "disk full");
+    assert!(!plain.out_of_credit());
+    for bare in [
+        r#"{"jsonrpc":"2.0","id":4,"error":{"code":-32603,"message":"Internal error"}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"error":{"code":-32603,"message":"Internal error","data":{"message":" "}}}"#,
+    ] {
+        assert_eq!(error(bare).message, "Internal error");
+    }
+}
+
+#[test]
 fn requests_are_single_lines_with_the_fields_engines_expect() {
     let new: Value = serde_json::from_str(&new_session(
         2,

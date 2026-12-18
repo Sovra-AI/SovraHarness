@@ -42,6 +42,40 @@ starts it. [Say](voice.md#read-pasted-text-with-say) switches on as soon as it
 is added because it supplies only two built-in Voice controls. If adding fails, the page explains why and a pop-up says so too; it
 stays until you close it.
 
+### Chrome
+
+**Install Chrome** on the Chrome card, or `/install-chrome-plugin`, does all of
+the setup. Sovra adds Google Chrome when it is missing, opens a separate Chrome
+window with its own helper, and waits until that window has connected. **Ready**
+means the connection was made, not only that files were written. On Linux, adding
+Chrome itself uses Google's package and needs the computer password; the desktop
+asks for it, and Sovra does not see it. An installed Chrome is never replaced.
+
+Then ask for a web task in chat, or use `/browse-the-web`. A plain site name such
+as `en.wikipedia.org` is enough. Sovra opens the page, reads it from what is on
+screen downwards, types in ordinary boxes, follows links and scrolls while you
+watch. When the request names the steps, as in "open books.toscrape.com, click
+Travel, and tell me the first price", Sovra takes them itself. A later message
+such as "now click the first one" or "scroll down" goes on with the page that is open.
+
+Sovra opens the window again if you closed it, and an open window reconnects by
+itself after Sovra restarts. If the internet connection drops for a moment while
+a page opens, Sovra tries again.
+
+- The window uses its own profile, so it does not have the sign-ins from your
+  everyday Chrome. You can sign in to a site there yourself.
+- To stop it, choose the Sovra button in that window's toolbar, then **Stop**.
+  Sovra cannot use the window until you choose **Continue** there.
+- Sovra will not type a password or a card number.
+- Only one open Sovra can use Chrome at a time.
+
+Chrome forgets a helper added this way when it quits, so Sovra adds it at every
+launch through Chrome's local debugging connection
+([Extensions.loadUnpacked](https://chromedevtools.github.io/devtools-protocol/tot/Extensions/)).
+The helper's background worker keeps a
+[native messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging)
+connection to Sovra; it needs no other program.
+
 ### Add a plugin from chat or Skills
 
 Type `/install-plugin` and paste what you have:

@@ -1,0 +1,12 @@
+{
+  "path": "/home/me",
+  "name": "me",
+  "parent": "/home",
+  "repository": false,
+  "folders": [
+    { "path": "/home/me/Garden", "name": "Garden", "repository": false },
+    { "path": "/home/me/shop", "name": "shop", "repository": true }
+  ],
+  "more": false,
+  "places": [{ "path": "/home/me", "name": "Home" }]
+}

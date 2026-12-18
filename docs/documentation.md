@@ -62,7 +62,7 @@ external URLs. Check those when moving sections or changing links.
 Run `cargo xtask check-docs` and `git diff --check` while editing. Before
 submitting, all tests run locally through the harness built-in MCP server
 (Development mode, `sovra --development-mcp`,
-[Development MCP](development-mcp.md)). GitHub is not a fallback test path.
+[Development MCP](development-mcp.md)).
 Review Markdown and Mermaid rendering: passing a source check does not prove a
 diagram renders or an external service is reachable. Run documented commands
 when feasible and report checks that require unavailable platforms, credentials,

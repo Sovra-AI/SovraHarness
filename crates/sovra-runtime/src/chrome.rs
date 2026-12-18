@@ -3,20 +3,22 @@
 //! the connection, and loads the helper. The person does not finish that setup.
 
 use std::path::{Path, PathBuf};
+#[cfg(not(unix))]
 use std::sync::Arc;
 
 use base64::Engine;
 use sha2::{Digest, Sha256};
 #[cfg(not(unix))]
-use sovra_core::chrome_helper::ChromeFuture;
-use sovra_core::chrome_helper::{
-    ChromeAction, ChromeControl, ChromeStatus, SetupGap, next_setup_step, screens_for,
-};
+use sovra_core::chrome_helper::{ChromeAction, ChromeControl, ChromeFuture};
+use sovra_core::chrome_helper::{ChromeStatus, next_setup_step, screens_for};
 
 mod load;
 
 const MANIFEST: &str = include_str!("../assets/chrome/extension/manifest.json");
+const WORKER: &str = "extension/worker.js";
 const HOST_NAME: &str = "ai.sovra.chrome";
+/// Chrome starts Sovra with this flag to carry messages to the open Sovra.
+pub const CHROME_RELAY_FLAG: &str = "--chrome-relay";
 #[cfg(target_os = "macos")]
 const CHROME_DMG_URL: &str =
     "https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg";
@@ -43,18 +45,6 @@ const FILES: &[(&str, &str)] = &[
         "extension/worker.js",
         include_str!("../assets/chrome/extension/worker.js"),
     ),
-    (
-        "extension/launch.js",
-        include_str!("../assets/chrome/extension/launch.js"),
-    ),
-    (
-        "bridge/native.py",
-        include_str!("../assets/chrome/bridge/native.py"),
-    ),
-    (
-        "bridge/local.py",
-        include_str!("../assets/chrome/bridge/local.py"),
-    ),
 ];
 
 pub(crate) struct ChromePaths {
@@ -62,13 +52,14 @@ pub(crate) struct ChromePaths {
     pub chrome_binary: PathBuf,
     pub config_dir: PathBuf,
     pub stage_dir: PathBuf,
+    /// The Sovra program Chrome starts to carry messages.
+    pub relay: PathBuf,
 }
 
-pub(crate) fn user_paths() -> ChromePaths {
-    let home = std::env::var_os("HOME")
+fn user_home() -> PathBuf {
+    std::env::var_os("HOME")
         .filter(|home| !home.is_empty())
-        .map_or_else(|| PathBuf::from("."), PathBuf::from);
-    platform_paths(&home)
+        .map_or_else(|| PathBuf::from("."), PathBuf::from)
 }
 
 #[cfg(target_os = "macos")]
@@ -80,16 +71,29 @@ fn platform_paths(home: &Path) -> ChromePaths {
         ),
         config_dir: home.join("Library/Application Support/SovraHarness/chrome-profile"),
         stage_dir: home.join("Library/Application Support/SovraHarness/chrome-helper"),
+        relay: relay_program(),
     }
 }
 
 #[cfg(target_os = "linux")]
 fn platform_paths(home: &Path) -> ChromePaths {
+    // The package adds the first name through the alternatives system, which
+    // some distributions do not have.
+    let chrome = [
+        "/usr/bin/google-chrome",
+        "/usr/bin/google-chrome-stable",
+        "/opt/google/chrome/google-chrome",
+    ]
+    .into_iter()
+    .map(PathBuf::from)
+    .find(|path| path.is_file())
+    .unwrap_or_else(|| PathBuf::from("/usr/bin/google-chrome"));
     ChromePaths {
-        chrome_app: PathBuf::from("/usr/bin/google-chrome"),
-        chrome_binary: PathBuf::from("/usr/bin/google-chrome"),
+        chrome_app: chrome.clone(),
+        chrome_binary: chrome,
         config_dir: home.join(".local/share/sovra/chrome-profile"),
         stage_dir: home.join(".local/share/sovra/chrome-helper"),
+        relay: relay_program(),
     }
 }
 
@@ -100,6 +104,24 @@ fn platform_paths(home: &Path) -> ChromePaths {
         chrome_binary: home.join("AppData/Local/Google/Chrome/Application/chrome.exe"),
         config_dir: home.join("AppData/Local/SovraHarness/chrome-profile"),
         stage_dir: home.join("AppData/Local/SovraHarness/chrome-helper"),
+        relay: relay_program(),
+    }
+}
+
+fn relay_program() -> PathBuf {
+    let program = std::env::var_os("SOVRA_CHROME_RELAY")
+        .filter(|_| cfg!(test))
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok())
+        .unwrap_or_else(|| PathBuf::from("sovra"));
+    // Linux marks a program that was rebuilt or updated while it runs. The new
+    // one is at the same place.
+    match program
+        .to_str()
+        .and_then(|path| path.strip_suffix(" (deleted)"))
+    {
+        Some(path) => PathBuf::from(path),
+        None => program,
     }
 }
 
@@ -122,17 +144,6 @@ fn extension_id() -> Option<String> {
     )
 }
 
-fn extension_loaded(config: &Path) -> bool {
-    let Some(id) = extension_id() else {
-        return false;
-    };
-    let preferences = std::fs::read_to_string(config.join("Default/Preferences"))
-        .is_ok_and(|text| text.contains(&id));
-    let secure = std::fs::read_to_string(config.join("Default/Secure Preferences"))
-        .is_ok_and(|text| text.contains(&id));
-    preferences || secure || config.join("Default/Extensions").join(id).is_dir()
-}
-
 fn host_registered(config: &Path) -> bool {
     config
         .join("NativeMessagingHosts")
@@ -142,14 +153,11 @@ fn host_registered(config: &Path) -> bool {
 
 fn observe(paths: &ChromePaths) -> ChromeStatus {
     let installed = chrome_installed(paths);
-    let loaded = extension_loaded(&paths.config_dir);
+    // Chrome forgets the helper when it quits, and leaves its name behind in the
+    // saved settings. Only the open window says whether the helper is there.
+    let loaded = load::window_open(&paths.config_dir);
     let host = host_registered(&paths.config_dir);
-    let mut status = ChromeStatus::from_step(next_setup_step(installed, loaded, host));
-    // A saved helper in a closed profile is not the window Sovra drives.
-    if status.gap == SetupGap::Ready && !load::window_open(&paths.config_dir) {
-        status = ChromeStatus::from_step(next_setup_step(installed, false, host));
-    }
-    status
+    ChromeStatus::from_step(next_setup_step(installed, loaded, host))
 }
 
 /// Installs Chrome when this computer's official copy is missing, then the
@@ -162,20 +170,18 @@ pub(crate) fn prepare_with(paths: &ChromePaths, mut open: impl FnMut(&str)) -> C
         tracing::warn!(%error, "could not install Google Chrome");
     }
     if chrome_installed(paths) {
-        if let Err(error) = stage(&paths.stage_dir) {
+        let updated = stage(&paths.stage_dir).unwrap_or_else(|error| {
             tracing::warn!(%error, "could not prepare the Chrome helper folder");
-        }
-        if let Err(error) = write_host(&paths.stage_dir, &paths.config_dir) {
+            false
+        });
+        if let Err(error) = write_host(&paths.relay, &paths.config_dir) {
             tracing::warn!(%error, "could not connect the Chrome helper");
         }
-        if !extension_loaded(&paths.config_dir) {
-            if let Err(error) = load::load_helper(paths) {
-                tracing::warn!(%error, "could not load the Chrome helper");
-            }
-        } else if !load::window_open(&paths.config_dir)
-            && let Err(error) = load::open_installed_window(paths)
+        // An open window keeps the helper it started with.
+        if (updated || !load::window_open(&paths.config_dir))
+            && let Err(error) = load::load_helper(paths)
         {
-            tracing::warn!(%error, "could not open the Sovra Chrome window");
+            tracing::warn!(%error, "could not load the Chrome helper");
         }
     }
     let status = observe(paths);
@@ -184,13 +190,6 @@ pub(crate) fn prepare_with(paths: &ChromePaths, mut open: impl FnMut(&str)) -> C
         open(&screen);
     }
     status
-}
-
-pub(crate) fn prepare_for_user() -> ChromeStatus {
-    let home = std::env::var_os("HOME")
-        .filter(|home| !home.is_empty())
-        .map_or_else(|| PathBuf::from("."), PathBuf::from);
-    install_chrome_plugin(&home)
 }
 
 /// Installs and finishes the Sovra Chrome plugin for `home`.
@@ -202,31 +201,36 @@ pub fn install_chrome_plugin(home: &Path) -> ChromeStatus {
 }
 
 fn may_download_chrome(paths: &ChromePaths) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        !chrome_installed(paths) && paths.chrome_app == Path::new("/Applications/Google Chrome.app")
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = paths;
-        false
-    }
+    let official = if cfg!(target_os = "macos") {
+        Path::new("/Applications/Google Chrome.app")
+    } else if cfg!(target_os = "linux") {
+        Path::new("/usr/bin/google-chrome")
+    } else {
+        return false;
+    };
+    !chrome_installed(paths) && paths.chrome_app == official
 }
 
+#[cfg(target_os = "macos")]
 fn download_official_chrome(paths: &ChromePaths) -> std::io::Result<()> {
-    #[cfg(target_os = "macos")]
-    {
-        download_mac_chrome(paths)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = paths;
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "Sovra installs Google Chrome from the official Mac package",
-        ))
-    }
+    download_mac_chrome(paths)
 }
+
+#[cfg(target_os = "linux")]
+fn download_official_chrome(paths: &ChromePaths) -> std::io::Result<()> {
+    linux::install(&paths.stage_dir)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn download_official_chrome(_paths: &ChromePaths) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "Sovra cannot add Google Chrome on this computer",
+    ))
+}
+
+#[cfg(target_os = "linux")]
+mod linux;
 
 #[cfg(target_os = "macos")]
 fn download_mac_chrome(paths: &ChromePaths) -> std::io::Result<()> {
@@ -300,28 +304,72 @@ pub(crate) fn record_launch_args(stage: &Path, args: &[String]) -> std::io::Resu
     std::fs::write(stage.join("launch-args.txt"), body)
 }
 
-fn stage(dir: &Path) -> std::io::Result<()> {
-    for (relative, body) in FILES {
+/// The helper's files as they go on disk. The background script is named after
+/// its contents.
+///
+/// Chrome goes on running the background script it saved for this name, even
+/// when the file or the helper's version number has changed. After an update,
+/// the window would run the old script from the new folder.
+fn helper_files() -> Vec<(String, String)> {
+    let script = FILES
+        .iter()
+        .find(|(relative, _)| *relative == WORKER)
+        .map_or("", |(_, body)| body);
+    let digest = Sha256::digest(script.as_bytes());
+    let mark = u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]);
+    let name = format!("worker-{mark:08x}.js");
+    FILES
+        .iter()
+        .map(|(relative, body)| match *relative {
+            WORKER => (format!("extension/{name}"), (*body).to_owned()),
+            "extension/manifest.json" => (
+                (*relative).to_owned(),
+                body.replace("\"worker.js\"", &format!("\"{name}\"")),
+            ),
+            _ => ((*relative).to_owned(), (*body).to_owned()),
+        })
+        .collect()
+}
+
+/// The helper on disk, which the open window was started with, is this version's.
+#[cfg(unix)]
+fn helper_is_current(dir: &Path) -> bool {
+    helper_files()
+        .iter()
+        .all(|(relative, body)| holds(&dir.join(relative), body))
+}
+
+fn holds(path: &Path, body: &str) -> bool {
+    std::fs::read(path).is_ok_and(|current| current == body.as_bytes())
+}
+
+/// Writes the helper. True when any file differed from what was there.
+fn stage(dir: &Path) -> std::io::Result<bool> {
+    let mut updated = false;
+    for (relative, body) in helper_files() {
         let path = dir.join(relative);
+        if holds(&path, &body) {
+            continue;
+        }
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
         std::fs::write(path, body)?;
+        updated = true;
     }
-    Ok(())
+    Ok(updated)
 }
 
-fn write_host(stage: &Path, config: &Path) -> std::io::Result<()> {
+fn write_host(relay: &Path, config: &Path) -> std::io::Result<()> {
     let id = extension_id().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidData, "the helper has no id")
     })?;
     let hosts = config.join("NativeMessagingHosts");
     std::fs::create_dir_all(&hosts)?;
-    let native = stage.join("bridge/native.py");
     let launcher = hosts.join(format!("{HOST_NAME}-host"));
     let script = format!(
-        "#!/bin/sh\nPYTHON=$(command -v python3) || exit 1\nexec \"$PYTHON\" {} \"$@\"\n",
-        shell_quote(&native)
+        "#!/bin/sh\nexec {} {CHROME_RELAY_FLAG} \"$@\"\n",
+        shell_quote(relay)
     );
     write_private(&launcher, script.as_bytes(), 0o700)?;
     let manifest = serde_json::json!({
@@ -353,260 +401,45 @@ fn write_private(path: &Path, body: &[u8], mode: u32) -> std::io::Result<()> {
     Ok(())
 }
 
-fn not_connected(paths: &ChromePaths) -> String {
-    let status = observe(paths);
-    if status.gap == SetupGap::Ready {
-        "Press Start in the Sovra Chrome panel, then ask again.".to_owned()
-    } else {
-        status.guide
-    }
-}
+#[cfg(unix)]
+mod bridge;
+#[cfg(unix)]
+mod relay;
+#[cfg(unix)]
+pub(crate) use bridge::start;
+#[cfg(unix)]
+pub use relay::run_chrome_relay;
 
-pub(crate) fn start(handle: &tokio::runtime::Handle) -> Arc<dyn ChromeControl> {
-    #[cfg(unix)]
-    {
-        bridge::start(handle)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = handle;
-        Arc::new(Idle)
-    }
+#[cfg(not(unix))]
+pub(crate) fn start(_handle: &tokio::runtime::Handle) -> Arc<Chrome> {
+    Arc::new(Chrome)
 }
 
 #[cfg(not(unix))]
 #[derive(Debug)]
-struct Idle;
+pub(crate) struct Chrome;
 
 #[cfg(not(unix))]
-impl ChromeControl for Idle {
-    fn perform(&self, _action: ChromeAction) -> ChromeFuture {
-        let message = not_connected(&user_paths());
-        Box::pin(async move { Err(message) })
+impl Chrome {
+    pub(crate) async fn setup(&self) -> ChromeStatus {
+        tokio::task::spawn_blocking(|| prepare_with(&platform_paths(&user_home()), |_| {}))
+            .await
+            .unwrap_or_else(|_| ChromeStatus::from_step(next_setup_step(false, false, false)))
     }
 }
 
-#[cfg(unix)]
-mod bridge {
-    use super::{ChromeAction, not_connected, user_paths};
-    use sovra_core::chrome_helper::{ChromeControl, ChromeFuture};
-    use std::sync::Arc;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::UnixStream;
-
-    const MAX_FRAME: usize = 64 * 1024;
-
-    struct Job {
-        action: ChromeAction,
-        reply: tokio::sync::oneshot::Sender<Result<String, String>>,
-    }
-
-    #[derive(Debug)]
-    pub(crate) struct Bridge {
-        tx: tokio::sync::mpsc::Sender<Job>,
-    }
-
-    pub(crate) fn start(handle: &tokio::runtime::Handle) -> Arc<dyn ChromeControl> {
-        let (tx, rx) = tokio::sync::mpsc::channel(4);
-        drop(handle.spawn(serve(rx)));
-        Arc::new(Bridge { tx })
-    }
-
-    impl ChromeControl for Bridge {
-        fn perform(&self, action: ChromeAction) -> ChromeFuture {
-            let tx = self.tx.clone();
-            Box::pin(async move {
-                let (reply, incoming) = tokio::sync::oneshot::channel();
-                if tx.send(Job { action, reply }).await.is_err() {
-                    return Err(not_connected(&user_paths()));
-                }
-                incoming
-                    .await
-                    .unwrap_or_else(|_| Err(not_connected(&user_paths())))
-            })
-        }
-    }
-
-    fn runtime_dir() -> std::path::PathBuf {
-        std::env::var_os("SOVRA_CHROME_RUNTIME_DIR").map_or_else(
-            || {
-                let uid = nix::unistd::Uid::current().as_raw();
-                std::path::PathBuf::from(format!("/tmp/sovra-chrome-{uid}"))
-            },
-            std::path::PathBuf::from,
-        )
-    }
-
-    async fn serve(mut jobs: tokio::sync::mpsc::Receiver<Job>) {
-        let dir = runtime_dir();
-        if let Err(error) = std::fs::create_dir_all(&dir) {
-            tracing::warn!(%error, "Chrome helper folder is unavailable");
-            drain(jobs).await;
-            return;
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
-        }
-        let lock_path = dir.join("bridge.lock");
-        let lock = match std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(false)
-            .open(&lock_path)
-        {
-            Ok(file) => file,
-            Err(error) => {
-                tracing::warn!(%error, "Chrome helper lock is unavailable");
-                drain(jobs).await;
-                return;
-            }
-        };
-        if fs2::FileExt::try_lock_exclusive(&lock).is_err() {
-            tracing::info!("Chrome helper is already connected for this user");
-            drain(jobs).await;
-            return;
-        }
-        let socket = dir.join("bridge.sock");
-        let _ = std::fs::remove_file(&socket);
-        let listener = match tokio::net::UnixListener::bind(&socket) {
-            Ok(listener) => listener,
-            Err(error) => {
-                tracing::warn!(%error, "Chrome helper could not listen");
-                drain(jobs).await;
-                return;
-            }
-        };
-        let mut peer: Option<UnixStream> = None;
-        loop {
-            let waiting_for_chrome = peer.is_none();
-            tokio::select! {
-                accepted = listener.accept(), if waiting_for_chrome => {
-                    match accepted {
-                        Ok((mut stream, _)) => {
-                            if write_frame(&mut stream, &serde_json::json!({"ready": true})).await.is_ok() {
-                                peer = Some(stream);
-                            }
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, "Chrome helper missed a connection");
-                            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-                        }
-                    }
-                }
-                job = jobs.recv() => {
-                    let Some(job) = job else { break };
-                    peer = dispatch(peer, job).await;
-                }
-            }
-        }
-    }
-
-    async fn drain(mut jobs: tokio::sync::mpsc::Receiver<Job>) {
-        while let Some(job) = jobs.recv().await {
-            let _ = job.reply.send(Err(not_connected(&user_paths())));
-        }
-    }
-
-    async fn dispatch(peer: Option<UnixStream>, job: Job) -> Option<UnixStream> {
-        let Some(mut stream) = peer else {
-            let _ = job.reply.send(Err(not_connected(&user_paths())));
-            return None;
-        };
-        let id = format!("{:x}", next_id());
-        let message = action_message(&id, &job.action);
-        if write_frame(&mut stream, &message).await.is_err() {
-            let _ = job.reply.send(Err(not_connected(&user_paths())));
-            return None;
-        }
-        let reply =
-            tokio::time::timeout(std::time::Duration::from_secs(55), read_frame(&mut stream)).await;
-        match reply {
-            Ok(Ok(value))
-                if value.get("id").and_then(|item| item.as_str()) == Some(id.as_str()) =>
-            {
-                if let Some(error) = value.get("error").and_then(|item| item.as_str()) {
-                    let _ = job.reply.send(Err(error.to_owned()));
-                } else {
-                    let result = value
-                        .get("result")
-                        .map_or_else(|| value.to_string(), ToString::to_string);
-                    let _ = job.reply.send(Ok(result));
-                }
-                Some(stream)
-            }
-            _ => {
-                let _ = job.reply.send(Err(
-                    "The page took too long. Press Start in the Sovra Chrome panel, then ask again."
-                        .to_owned(),
-                ));
-                None
-            }
-        }
-    }
-
-    fn next_id() -> u64 {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    }
-
-    fn action_message(id: &str, action: &ChromeAction) -> serde_json::Value {
-        match action {
-            ChromeAction::Open(url) => serde_json::json!({"id": id, "action": "open", "url": url}),
-            ChromeAction::Snapshot => serde_json::json!({"id": id, "action": "snapshot"}),
-            ChromeAction::Click(field) => {
-                serde_json::json!({"id": id, "action": "click", "ref": field})
-            }
-            ChromeAction::Fill { field, text } => {
-                serde_json::json!({"id": id, "action": "fill", "ref": field, "text": text})
-            }
-            ChromeAction::Scroll(direction) => {
-                serde_json::json!({"id": id, "action": "scroll", "direction": direction})
-            }
-            ChromeAction::Stop => serde_json::json!({"id": id, "action": "stop"}),
-        }
-    }
-
-    async fn write_frame(
-        stream: &mut UnixStream,
-        message: &serde_json::Value,
-    ) -> std::io::Result<()> {
-        let payload = serde_json::to_vec(message).map_err(std::io::Error::other)?;
-        if payload.is_empty() || payload.len() > MAX_FRAME {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "message exceeds the bridge size limit",
-            ));
-        }
-        let size = u32::try_from(payload.len())
-            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-        stream.write_all(&size.to_ne_bytes()).await?;
-        stream.write_all(&payload).await?;
-        stream.flush().await
-    }
-
-    async fn read_frame(stream: &mut UnixStream) -> std::io::Result<serde_json::Value> {
-        let mut header = [0_u8; 4];
-        stream.read_exact(&mut header).await?;
-        let size = usize::try_from(u32::from_ne_bytes(header))
-            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-        if size == 0 || size > MAX_FRAME {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "invalid message size",
-            ));
-        }
-        let mut payload = vec![0_u8; size];
-        stream.read_exact(&mut payload).await?;
-        serde_json::from_slice(&payload).map_err(std::io::Error::other)
+#[cfg(not(unix))]
+impl ChromeControl for Chrome {
+    fn perform(&self, _action: ChromeAction) -> ChromeFuture {
+        let message = observe(&platform_paths(&user_home())).guide;
+        Box::pin(async move { Err(message) })
     }
 }
 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use sovra_core::chrome_helper::SetupGap;
 
     struct CloseWindow(PathBuf);
 
@@ -626,6 +459,7 @@ mod tests {
             chrome_app,
             config_dir: root.join("config"),
             stage_dir: root.join("stage"),
+            relay: PathBuf::from("/opt/sovra/sovra"),
         }
     }
 
@@ -640,6 +474,23 @@ mod tests {
         assert!(!lower.contains("load unpacked"), "{guide}");
         assert!(!lower.contains("switch"), "{guide}");
         assert!(!lower.contains("set up chrome"), "{guide}");
+    }
+
+    #[test]
+    fn the_manifest_starts_the_script_that_is_on_disk() {
+        let root = tempfile::tempdir().expect("temp");
+        assert!(!helper_is_current(root.path()));
+        assert!(stage(root.path()).expect("written"));
+        assert!(helper_is_current(root.path()));
+        assert!(!stage(root.path()).expect("unchanged"));
+        let extension = root.path().join("extension");
+        let manifest = std::fs::read_to_string(extension.join("manifest.json")).expect("manifest");
+        let manifest: serde_json::Value = serde_json::from_str(&manifest).expect("manifest");
+        let script = manifest["background"]["service_worker"]
+            .as_str()
+            .expect("script");
+        assert_ne!(script, "worker.js", "the name follows the contents");
+        assert!(extension.join(script).is_file());
     }
 
     #[test]
@@ -741,18 +592,12 @@ mod tests {
         let contacts =
             std::fs::read_to_string(stage.join("setup-contacts.txt")).unwrap_or_default();
         let args = std::fs::read_to_string(stage.join("launch-args.txt")).unwrap_or_default();
-        let prefs =
-            std::fs::read_to_string(profile.join("Default/Preferences")).unwrap_or_default();
-        let secure =
-            std::fs::read_to_string(profile.join("Default/Secure Preferences")).unwrap_or_default();
         let host = profile.join("NativeMessagingHosts/ai.sovra.chrome.json");
         let running = load::window_open(&profile);
         eprintln!(
-            "CHROME_PLUGIN_MODEL gap={:?} host={} extension_prefs={} extension_secure={} contacts={} forbidden={} running={} profile=sovra-chrome-profile",
+            "CHROME_PLUGIN_MODEL gap={:?} host={} contacts={} forbidden={} running={} profile=sovra-chrome-profile",
             status.gap,
             host.is_file(),
-            prefs.contains("kdflemgijfaemnkcfpgfoknbddcgadgo"),
-            secure.contains("kdflemgijfaemnkcfpgfoknbddcgadgo"),
             contacts.trim(),
             load::forbidden_flag(&args.lines().map(str::to_owned).collect::<Vec<_>>())
                 .unwrap_or("none"),
@@ -770,10 +615,6 @@ mod tests {
         banned(&status.guide);
         assert!(binary.is_file());
         assert!(host.is_file());
-        assert!(
-            prefs.contains("kdflemgijfaemnkcfpgfoknbddcgadgo")
-                || secure.contains("kdflemgijfaemnkcfpgfoknbddcgadgo")
-        );
         for host_name in [
             "api.openai.com",
             "api.anthropic.com",

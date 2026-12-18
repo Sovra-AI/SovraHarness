@@ -132,8 +132,8 @@ unsafe code; this does not claim that third-party dependencies contain none.
 
 ## Distribution and updates
 
-Sovra is currently distributed from source; binary installers, update feeds
-and GitHub Actions are paused. Users can build the host platform with
+Sovra is currently distributed from source; binary installers and
+update feeds are paused. Users can build the host platform with
 `cargo xtask dev`; the current version and steps are in the [README](../README.md).
 The code still contains Velopack installer hooks and the `AppUpdater` port for
 existing installs, but no new binary releases are published. See
@@ -144,7 +144,7 @@ and the [roadmap](roadmap.md).
 
 All tests run locally through the harness built-in MCP server
 ([Development MCP](development-mcp.md): Development mode and
-`sovra --development-mcp`). GitHub is not a fallback test path.
+`sovra --development-mcp`).
 
 - Pure rules are tested next to core code.
 - Runtime tests drive `Client` and inspect emitted events.

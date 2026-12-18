@@ -16,7 +16,7 @@
   <tr>
     <td align="center" bgcolor="#1b1c22">
       <sub><strong>🟣 GITHUB MAIN · CURRENT VERSION</strong></sub><br>
-      <strong>0.30.0</strong> <!-- sovra-source-version --><br>
+      <strong>0.32.0</strong> <!-- sovra-source-version --><br>
       <sub>Build from source</sub>
     </td>
   </tr>
@@ -141,7 +141,7 @@ Train a small model or teach a downloaded chat model with your text.
 <table>
   <tr>
     <td width="33%" valign="top"><b>Skills</b><br>Ready-made tasks. Try one in chat.</td>
-    <td width="33%" valign="top"><b>Code</b><br>See visual progress on your paired phone while Code works.</td>
+    <td width="33%" valign="top"><b>Code</b><br><a href="docs/coding-agents.md">Run many coding agents</a>. Follow them on your paired phone.</td>
     <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed. See patterns.</td>
   </tr>
   <tr>
@@ -255,8 +255,7 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
   or Grok Build to prepare the source version. `cargo xtask release` updates the
   source version in this README, the package manifests and changelog. Push tested
   source changes to `main`; users build Sovra from source. All tests run locally
-  through the harness built-in MCP server. GitHub is not a fallback test path.
-  GitHub Actions and binary publishing are paused.
+  through the harness built-in MCP server. Binary publishing is paused.
 - This repository is also a plugin with skills for working on Sovra. In Sovra,
   paste `Sovra-AI/SovraHarness` into **Plugins → Add from GitHub**. See
   [This repository as a plugin](docs/plugins.md#this-repository-as-a-plugin).

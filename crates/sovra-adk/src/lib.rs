@@ -261,6 +261,9 @@ pub struct AdkHarness {
     /// The scoped folder reader, so a question the folders answer is not
     /// forced to the web because it says "latest".
     own_records: Option<Arc<dyn sovra_core::file_index::IndexedFiles>>,
+    /// What the person asked earlier in this chat, newest first, so "now click
+    /// the first one" goes on in the Chrome window this chat opened.
+    earlier_requests: Arc<[String]>,
     /// Set by [`AdkHarness::with_artifact_saver`]; team members inherit it.
     artifact_saver: Option<ArtifactSaver>,
     /// Skills the model may apply unasked; appended only while `load_skill` is offered.
@@ -878,6 +881,8 @@ impl AdkHarness {
             ),
             tools_enabled,
             own_records: parent.and_then(|parent| parent.own_records.clone()),
+            earlier_requests: parent
+                .map_or_else(Arc::default, |parent| Arc::clone(&parent.earlier_requests)),
         })?;
         let sessions = parent.map_or_else(
             || Arc::new(InMemorySessionService::new()),
@@ -911,6 +916,8 @@ impl AdkHarness {
             file_model: parent.and_then(|parent| parent.file_model.clone()),
             plain_llm: parent.and_then(|parent| parent.plain_llm.clone()),
             own_records: parent.and_then(|parent| parent.own_records.clone()),
+            earlier_requests: parent
+                .map_or_else(Arc::default, |parent| Arc::clone(&parent.earlier_requests)),
             artifact_saver: None,
             skill_guide: None,
             context_window: parent.and_then(|parent| parent.context_window),

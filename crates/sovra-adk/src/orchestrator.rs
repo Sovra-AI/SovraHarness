@@ -155,6 +155,8 @@ pub(crate) struct OrchestratorParts {
     pub tools_enabled: bool,
     /// Connected folders, consulted before a question is forced to the web.
     pub own_records: Option<Arc<dyn sovra_core::file_index::IndexedFiles>>,
+    /// What the person asked earlier in this chat, newest first.
+    pub earlier_requests: Arc<[String]>,
 }
 
 pub(crate) fn build(mut parts: OrchestratorParts) -> Result<Arc<dyn Agent>, Error> {
@@ -265,6 +267,7 @@ pub(crate) fn build(mut parts: OrchestratorParts) -> Result<Arc<dyn Agent>, Erro
         SourcesFooter::wrap(parts.llm),
         FirstCall::Delegate { procedure_requests },
         parts.own_records,
+        parts.earlier_requests,
     );
     let mut builder = crate::work_log::harden(
         LlmAgentBuilder::new(ORCHESTRATOR_ID)

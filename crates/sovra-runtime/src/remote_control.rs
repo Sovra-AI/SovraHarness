@@ -1,4 +1,5 @@
 //! Phone control actor: persistence, owned connection tasks and bounded UI dispatch.
+mod folders;
 mod storage;
 mod worker;
 
@@ -119,6 +120,13 @@ const UI_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_QUERIES: usize = 8;
 const DATA_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// An admitted agent request: what to do, the folder it needs, and where it goes.
+type AgentRequest = (
+    sovra_core::code::CodeCommand,
+    Option<(String, Option<String>)>,
+    Sender<sovra_core::code::CodeCommand>,
+);
+
 /// Reads the current schedule book and the person's zone from the schedules runtime.
 pub(crate) type ScheduleReader = Arc<
     dyn Fn() -> Pin<Box<dyn Future<Output = Result<(ScheduleBook, LocalZone), String>> + Send>>
@@ -148,6 +156,8 @@ pub(crate) struct RemoteData {
     pub(crate) updates: Option<tokio::sync::watch::Receiver<sovra_core::updates::UpdateState>>,
     pub(crate) open_chat: OpenChat,
     pub(crate) workspaces: Option<crate::plugins::workspace::WorkspaceHost>,
+    /// The person's own folder, where choosing a project's folder begins.
+    pub(crate) home: Option<PathBuf>,
 }
 
 impl RemoteData {
@@ -165,6 +175,7 @@ impl RemoteData {
             updates: None,
             open_chat: Arc::default(),
             workspaces: None,
+            home: None,
         }
     }
 
@@ -311,6 +322,23 @@ impl RemoteData {
                 }
                 None => Err("Coding agents are unavailable in this session.".to_owned()),
             },
+            DataQuery::Folders { path } => {
+                let projects = self
+                    .agents
+                    .as_ref()
+                    .map(|(board, _)| board.borrow().projects())
+                    .unwrap_or_default();
+                // `invalid_request` to the first read means an older Sovra to a phone.
+                let refused = if path.is_some() {
+                    ErrorCode::InvalidRequest
+                } else {
+                    ErrorCode::StorageUnavailable
+                };
+                return match folders::read(path, self.home, projects).await {
+                    Ok(value) => RemoteResponse::Result { value },
+                    Err(error) => failure(refused, &error),
+                };
+            }
             DataQuery::Notifications { limit } => {
                 let inbox = self
                     .notifications
@@ -400,7 +428,7 @@ pub(super) enum WorkerMessage {
         generation: DeviceId,
         id: u64,
         peer: DeviceId,
-        request: RemoteRequest,
+        request: Box<RemoteRequest>,
         reply: oneshot::Sender<RemoteResponse>,
     },
 }
@@ -576,7 +604,7 @@ impl Actor {
                                 } else if over {
                                     let _ = reply.send(failure(ErrorCode::Busy, "Too many requests. Wait briefly."));
                                 } else {
-                                    self.incoming(id, peer, request, reply).await;
+                                    self.incoming(id, peer, *request, reply).await;
                                 }
                             }
                         }
@@ -1117,7 +1145,10 @@ impl Actor {
                 self.data(id, peer, &request, reply);
                 return;
             }
-            RemoteOperation::Agent { .. } => self.agent(id, peer, &request),
+            RemoteOperation::Agent { .. } => {
+                self.agent(id, peer, &request, reply);
+                return;
+            }
             RemoteOperation::Workspace { .. } => {
                 self.workspace(id, peer, &request, reply);
                 return;
@@ -1128,50 +1159,104 @@ impl Actor {
 
     /// One thing for one coding agent: the same phone, session and sequence checks as
     /// a control, then handed to the Code runtime, whose own rules still apply. The
-    /// reply says it was taken; what came of it shows in the next `agents` read.
-    fn agent(&mut self, id: u64, peer: DeviceId, envelope: &RemoteRequest) -> RemoteResponse {
-        let RemoteOperation::Agent { generation, .. } = &envelope.operation else {
-            return failure(ErrorCode::InvalidRequest, "Not an agent request.");
+    /// reply says it was taken; what came of it shows in the next `agents` read. A
+    /// folder the phone chose is checked, or made, first.
+    fn agent(
+        &mut self,
+        id: u64,
+        peer: DeviceId,
+        envelope: &RemoteRequest,
+        reply: oneshot::Sender<RemoteResponse>,
+    ) {
+        let (command, folder, commands) = match self.agent_command(id, peer, envelope) {
+            Ok(ready) => ready,
+            Err(refused) => {
+                let _ = reply.send(*refused);
+                return;
+            }
         };
-        if let Err(error) = self.policy.authorize(envelope.version, peer, &generation.0) {
-            return access_failure(error);
+        let hand_over = move || {
+            if commands.try_send(command).is_err() {
+                return failure(ErrorCode::StorageUnavailable, "Sovra is closing.");
+            }
+            RemoteResponse::Result {
+                value: serde_json::json!({ "accepted": true }),
+            }
+        };
+        let Some((folder, new_folder)) = folder else {
+            let _ = reply.send(hand_over());
+            return;
+        };
+        if self.queries.len() >= MAX_QUERIES {
+            let _ = reply.send(failure(
+                ErrorCode::Busy,
+                "Sovra is busy reading. Ask again shortly.",
+            ));
+            return;
         }
-        let Some(owner) = self
+        self.queries.spawn(async move {
+            let response = match tokio::time::timeout(
+                DATA_TIMEOUT,
+                folders::prepare(folder, new_folder),
+            )
+            .await
+            {
+                Ok(Ok(())) => hand_over(),
+                Ok(Err(message)) => failure(ErrorCode::InvalidRequest, &message),
+                Err(_) => failure(
+                    ErrorCode::OutcomeUnknown,
+                    "That folder is taking too long to answer. Look again before retrying.",
+                ),
+            };
+            let _ = reply.send(response);
+        });
+    }
+
+    fn agent_command(
+        &mut self,
+        id: u64,
+        peer: DeviceId,
+        envelope: &RemoteRequest,
+    ) -> Result<AgentRequest, Box<RemoteResponse>> {
+        let RemoteOperation::Agent { generation, .. } = &envelope.operation else {
+            return Err(refusal(ErrorCode::InvalidRequest, "Not an agent request."));
+        };
+        self.policy
+            .authorize(envelope.version, peer, &generation.0)
+            .map_err(|error| Box::new(access_failure(error)))?;
+        let owner = self
             .controller
             .as_mut()
             .filter(|owner| owner.connection == id && owner.phone == peer)
-        else {
-            return failure(
-                ErrorCode::StaleSession,
-                "Connect with Hello before reaching an agent.",
-            );
-        };
-        let request = match owner.guard.admit_agent(envelope) {
-            Ok(request) => request,
-            Err(code) => return failure(code, "Ask for the agents again, then retry."),
-        };
+            .ok_or_else(|| {
+                refusal(
+                    ErrorCode::StaleSession,
+                    "Connect with Hello before reaching an agent.",
+                )
+            })?;
+        let request = owner
+            .guard
+            .admit_agent(envelope)
+            .map_err(|code| refusal(code, "Ask for the agents again, then retry."))?;
         if self.state.invitation.is_some() {
-            return failure(
+            return Err(refusal(
                 ErrorCode::Busy,
                 "Agents wait while a phone is being paired.",
-            );
+            ));
         }
-        let Some((board, commands)) = &self.data.agents else {
-            return failure(
+        let (board, commands) = self.data.agents.as_ref().ok_or_else(|| {
+            refusal(
                 ErrorCode::StorageUnavailable,
                 "Coding agents are unavailable in this session.",
-            );
-        };
-        let command = match request.command(&board.borrow()) {
-            Ok(command) => command,
-            Err(message) => return failure(ErrorCode::StaleObservation, message),
-        };
-        if commands.try_send(command).is_err() {
-            return failure(ErrorCode::StorageUnavailable, "Sovra is closing.");
-        }
-        RemoteResponse::Result {
-            value: serde_json::json!({ "accepted": true }),
-        }
+            )
+        })?;
+        let command = request
+            .command(&board.borrow())
+            .map_err(|message| refusal(ErrorCode::StaleObservation, message))?;
+        let folder = request
+            .folder()
+            .map(|(folder, name)| (folder.to_owned(), name.map(str::to_owned)));
+        Ok((command, folder, commands.clone()))
     }
 
     fn workspace(
@@ -1430,6 +1515,11 @@ async fn accept(
         Some(endpoint) => endpoint.accept().await,
         None => std::future::pending().await,
     }
+}
+
+/// [`failure`] as a small error, for checks that stop at the first one.
+fn refusal(code: ErrorCode, message: &str) -> Box<RemoteResponse> {
+    Box::new(failure(code, message))
 }
 
 pub(super) fn failure(code: ErrorCode, message: &str) -> RemoteResponse {

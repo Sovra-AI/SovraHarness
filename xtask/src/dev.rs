@@ -110,7 +110,11 @@ pub(crate) fn run(root: &Path, second: bool) -> anyhow::Result<()> {
 fn launch_direct(root: &Path, executable: &Path, state: &Path, second: bool) -> anyhow::Result<()> {
     // A running Windows executable cannot be replaced by the other slot's rebuild.
     let binary = state.join(format!("sovra{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(executable, &binary)
+    // An open Chrome window starts this file for a moment to look for Sovra. A
+    // running file cannot be written, but another can take its place.
+    let staged = binary.with_extension("new");
+    std::fs::copy(executable, &staged)
+        .and_then(|_| std::fs::rename(&staged, &binary))
         .with_context(|| format!("stage the development executable at {}", binary.display()))?;
     crate::auth_plugin::stage(root, state)
         .context("Sovra built successfully but could not prepare the development sign-in plugin")?;

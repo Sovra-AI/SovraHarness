@@ -1,8 +1,9 @@
 //! Loads the staged helper into Sovra's own Chrome profile.
 //!
-//! Chrome's `Extensions.loadUnpacked` records the helper in that one process.
-//! The process stays open: it is the window Sovra drives. Quitting it would
-//! leave the helper out of every Chrome the person can see. The daily Chrome
+//! Chrome's `Extensions.loadUnpacked` adds the helper to that one process. Chrome
+//! forgets it when the process quits, so every launch loads it again: a window
+//! opened any other way has no helper and can only sit on a blank page. The
+//! process stays open because it is the window Sovra drives. The daily Chrome
 //! profile is never used.
 
 use std::io::{Read, Write};
@@ -29,7 +30,7 @@ pub(crate) fn launch_arguments(profile: &Path, port: u16) -> Vec<String> {
         format!("--remote-debugging-port={port}"),
         format!("--remote-allow-origins=http://127.0.0.1:{port}"),
         "--window-position=40,40".to_owned(),
-        "--window-size=640,420".to_owned(),
+        "--window-size=1200,820".to_owned(),
         "--new-window".to_owned(),
         "about:blank".to_owned(),
     ]
@@ -51,11 +52,12 @@ pub(crate) fn profile_allowed(path: &Path) -> bool {
     owned && !daily
 }
 
-/// The Sovra Chrome window is still open for this profile.
+/// A window Sovra opened with the helper is up for this profile. A window
+/// without the launch port never had the helper and does not count.
 pub(crate) fn window_open(profile: &Path) -> bool {
     #[cfg(unix)]
     {
-        unix::profile_running(profile)
+        unix::helper_running(profile)
     }
     #[cfg(not(unix))]
     {
@@ -65,31 +67,14 @@ pub(crate) fn window_open(profile: &Path) -> bool {
 }
 
 /// Closes only the Sovra profile window. The daily Chrome profile is ignored.
-#[cfg(test)]
 pub(crate) fn close_window(profile: &Path) {
     #[cfg(unix)]
     {
-        unix::stop_profile_processes(profile);
+        unix::quit_profile(profile);
     }
     #[cfg(not(unix))]
     {
         let _ = profile;
-    }
-}
-
-/// Opens the already installed helper when its window is not up.
-pub(crate) fn open_installed_window(paths: &ChromePaths) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        unix::open_window(paths)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = paths;
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "this computer opens the Chrome helper with its own tools",
-        ))
     }
 }
 
@@ -146,6 +131,9 @@ mod unix {
             .config_dir
             .canonicalize()
             .unwrap_or_else(|_| paths.config_dir.clone());
+        // Chrome hands a second launch to the process already using the profile,
+        // which would ignore the port and never get the helper.
+        quit_profile(&profile);
         let port = free_port()?;
         let args = launch_arguments(&profile, port);
         if let Some(flag) = forbidden_flag(&args) {
@@ -158,6 +146,10 @@ mod unix {
         let mut command = Command::new(&paths.chrome_binary);
         command
             .args(&args)
+            // Belongs to Sovra's own window. Chrome on X11 stops following
+            // window resizes when it inherits one.
+            .env_remove("DESKTOP_STARTUP_ID")
+            .env_remove("XDG_ACTIVATION_TOKEN")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -166,20 +158,11 @@ mod unix {
             command.process_group(0);
         }
         let child = command.spawn()?;
-        let pid = i32::try_from(child.id()).ok();
         let mut stop = StopChrome {
-            pid,
-            profile: profile.clone(),
+            profile,
             child: Some(child),
             keep: false,
         };
-        if stop.pid.is_none() {
-            stop.finish();
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "could not watch the Chrome setup process",
-            ));
-        }
         let loaded = (|| {
             super::super::record_contact(&paths.stage_dir, "127.0.0.1")?;
             let socket_url = browser_socket(port)?;
@@ -192,15 +175,13 @@ mod unix {
                 &serde_json::json!({ "path": extension }),
                 Duration::from_secs(20),
             )?;
-            tracing::debug!(result = %value, "loaded the Chrome helper");
-            drop(socket);
-            // This process is the window Sovra drives. Closing it removes the
-            // helper from the only Chrome that has it.
-            if !wait_until_helper_saved(&profile, Duration::from_secs(20)) {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    "Chrome did not keep the helper in the open window",
-                ));
+            let loaded = value
+                .pointer("/result/id")
+                .and_then(serde_json::Value::as_str);
+            if loaded.is_none() || loaded != super::super::extension_id().as_deref() {
+                return Err(std::io::Error::other(format!(
+                    "Chrome loaded something else: {value}"
+                )));
             }
             Ok(())
         })();
@@ -211,98 +192,6 @@ mod unix {
             stop.keep();
         }
         loaded
-    }
-
-    /// Opens the Sovra profile without a debugging port and leaves it open.
-    pub(super) fn open_window(paths: &ChromePaths) -> std::io::Result<()> {
-        if !paths.chrome_binary.is_file() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "Google Chrome is not on this computer",
-            ));
-        }
-        if !profile_allowed(&paths.config_dir) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "the Chrome helper only opens in Sovra's own profile",
-            ));
-        }
-        let _guard = launch_lock();
-        let profile = paths
-            .config_dir
-            .canonicalize()
-            .unwrap_or_else(|_| paths.config_dir.clone());
-        if profile_running(&profile) {
-            return Ok(());
-        }
-        let args = vec![
-            format!("--user-data-dir={}", profile.display()),
-            "--no-first-run".to_owned(),
-            "--no-default-browser-check".to_owned(),
-            "--disable-sync".to_owned(),
-            "--window-position=40,40".to_owned(),
-            "--window-size=640,420".to_owned(),
-            "--new-window".to_owned(),
-            "about:blank".to_owned(),
-        ];
-        if let Some(flag) = forbidden_flag(&args) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                format!("refusing to launch Chrome with {flag}"),
-            ));
-        }
-        let mut command = Command::new(&paths.chrome_binary);
-        command
-            .args(&args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        {
-            use std::os::unix::process::CommandExt as _;
-            command.process_group(0);
-        }
-        let child = command.spawn()?;
-        let mut stop = StopChrome {
-            pid: i32::try_from(child.id()).ok(),
-            profile: profile.clone(),
-            child: Some(child),
-            keep: false,
-        };
-        if wait_until_running(&profile, Duration::from_secs(20)) {
-            stop.keep();
-            Ok(())
-        } else {
-            stop.finish();
-            Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                "the Sovra Chrome window did not stay open",
-            ))
-        }
-    }
-
-    fn wait_until_helper_saved(profile: &Path, limit: Duration) -> bool {
-        let deadline = Instant::now() + limit;
-        while Instant::now() < deadline {
-            if super::super::extension_loaded(profile) && profile_running(profile) {
-                return true;
-            }
-            if !profile_running(profile) {
-                return false;
-            }
-            wait_briefly(Duration::from_millis(250));
-        }
-        super::super::extension_loaded(profile) && profile_running(profile)
-    }
-
-    fn wait_until_running(profile: &Path, limit: Duration) -> bool {
-        let deadline = Instant::now() + limit;
-        while Instant::now() < deadline {
-            if profile_running(profile) {
-                return true;
-            }
-            wait_briefly(Duration::from_millis(250));
-        }
-        profile_running(profile)
     }
 
     fn launch_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -648,47 +537,42 @@ mod unix {
         needles
     }
 
-    pub(super) fn profile_running(profile: &Path) -> bool {
-        if !profile_allowed(profile) {
-            return false;
-        }
-        let Ok(output) = Command::new("/bin/ps")
-            .args(["-ax", "-o", "pid=,command="])
-            .output()
-        else {
-            return false;
-        };
-        let text = String::from_utf8_lossy(&output.stdout);
-        let needles = profile_needles(profile);
-        text.lines()
-            .any(|line| needles.iter().any(|needle| line.contains(needle)))
+    fn profile_running(profile: &Path) -> bool {
+        !profile_pids(profile).is_empty()
     }
 
-    /// Waits until Chrome has left this profile, then gives the preference
-    /// file a moment to appear. Returns false when Chrome is still running.
+    pub(super) fn helper_running(profile: &Path) -> bool {
+        profile_processes(profile)
+            .iter()
+            .any(|(_, command)| command.contains("--remote-debugging-port="))
+    }
+
+    /// Asks Chrome to quit, so it can save its tabs and sign-ins, and forces it
+    /// only when it does not.
+    pub(super) fn quit_profile(profile: &Path) {
+        if !profile_running(profile) {
+            return;
+        }
+        signal_profile(profile, nix::sys::signal::Signal::SIGTERM);
+        if !wait_until_profile_exits(profile, Duration::from_secs(5)) {
+            stop_profile_processes(profile);
+            let _ = wait_until_profile_exits(profile, Duration::from_secs(2));
+        }
+    }
+
+    /// Returns false when Chrome is still running at the end.
     fn wait_until_profile_exits(profile: &Path, limit: Duration) -> bool {
         let deadline = Instant::now() + limit;
-        loop {
-            if !profile_running(profile) {
-                let mut checks = 0;
-                while checks < 8 && Instant::now() < deadline {
-                    if super::super::extension_loaded(profile) {
-                        return true;
-                    }
-                    wait_briefly(Duration::from_millis(250));
-                    checks += 1;
-                }
-                return !profile_running(profile);
-            }
+        while profile_running(profile) {
             if Instant::now() >= deadline {
                 return false;
             }
-            wait_briefly(Duration::from_millis(300));
+            wait_briefly(Duration::from_millis(200));
         }
+        true
     }
 
     struct StopChrome {
-        pid: Option<i32>,
         profile: PathBuf,
         child: Option<std::process::Child>,
         keep: bool,
@@ -698,34 +582,21 @@ mod unix {
         /// Leaves this Chrome running. Drop must not quit the window Sovra drives.
         fn keep(&mut self) {
             self.keep = true;
-            self.pid = None;
-            drop(self.child.take());
+            if let Some(mut child) = self.child.take() {
+                // Waits for the person to close the window, so the finished
+                // process does not linger in the process list.
+                let _ = std::thread::Builder::new()
+                    .name("sovra-chrome-window".to_owned())
+                    .spawn(move || child.wait());
+            }
         }
 
         fn finish(&mut self) {
-            // A normal quit lets Chrome save the helper. Force it only after
-            // that chance has passed.
-            self.signal(nix::sys::signal::Signal::SIGTERM);
-            if !wait_until_profile_exits(&self.profile, Duration::from_secs(5)) {
-                self.signal(nix::sys::signal::Signal::SIGKILL);
-                let _ = wait_until_profile_exits(&self.profile, Duration::from_secs(2));
-            }
+            quit_profile(&self.profile);
             if let Some(mut child) = self.child.take() {
                 let _ = child.kill();
                 let _ = child.wait();
             }
-            self.pid = None;
-            stop_profile_processes(&self.profile);
-        }
-
-        fn signal(&self, signal: nix::sys::signal::Signal) {
-            if let Some(pid) = self.pid
-                && pid > 0
-            {
-                let _ = nix::sys::signal::kill(nix::unistd::Pid::from_raw(-pid), signal);
-                let _ = nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), signal);
-            }
-            signal_profile(&self.profile, signal);
         }
     }
 
@@ -734,11 +605,7 @@ mod unix {
             if self.keep {
                 return;
             }
-            if self.pid.is_some() || self.child.is_some() {
-                self.finish();
-            } else {
-                stop_profile_processes(&self.profile);
-            }
+            self.finish();
         }
     }
 
@@ -748,38 +615,48 @@ mod unix {
         }
     }
 
-    pub(super) fn stop_profile_processes(profile: &Path) {
+    fn stop_profile_processes(profile: &Path) {
         signal_profile(profile, nix::sys::signal::Signal::SIGKILL);
     }
 
     fn profile_pids(profile: &Path) -> Vec<i32> {
+        profile_processes(profile)
+            .into_iter()
+            .map(|(pid, _)| pid)
+            .collect()
+    }
+
+    fn profile_processes(profile: &Path) -> Vec<(i32, String)> {
         if !profile_allowed(profile) {
             return Vec::new();
         }
         let Ok(output) = Command::new("/bin/ps")
-            .args(["-ax", "-o", "pid=,command="])
+            .args(["-ax", "-ww", "-o", "pid=,command="])
             .output()
         else {
             return Vec::new();
         };
         let text = String::from_utf8_lossy(&output.stdout);
         let needles = profile_needles(profile);
-        let mut pids = Vec::new();
-        for line in text.lines() {
-            if !needles.iter().any(|needle| line.contains(needle)) {
-                continue;
-            }
-            let Some(pid) = line
-                .split_whitespace()
-                .next()
-                .and_then(|pid| pid.parse::<i32>().ok())
-            else {
-                continue;
-            };
-            if pid > 0 {
-                pids.push(pid);
-            }
-        }
-        pids
+        text.lines()
+            .filter(|line| names_profile(line, &needles))
+            .filter_map(|line| {
+                let (pid, command) = line.trim_start().split_once(' ')?;
+                let pid = pid.parse::<i32>().ok().filter(|pid| *pid > 0)?;
+                Some((pid, command.to_owned()))
+            })
+            .collect()
+    }
+
+    /// The whole folder name, so `chrome-profile` does not match a longer one.
+    fn names_profile(line: &str, needles: &[String]) -> bool {
+        needles.iter().any(|needle| {
+            line.match_indices(needle.as_str()).any(|(at, found)| {
+                line[at + found.len()..]
+                    .chars()
+                    .next()
+                    .is_none_or(char::is_whitespace)
+            })
+        })
     }
 }

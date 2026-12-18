@@ -253,7 +253,7 @@ platform graphs and reachable inputs; a passing deny gate does not mean zero
 known advisories. No advisory exploitability determination is made here solely
 from an ignore entry.
 Evidence: [workspace lints](../Cargo.toml), [dependency policy](../deny.toml),
-local `cargo xtask ci`. GitHub Actions is paused.
+local `cargo xtask ci`.
 
 Binary publishing is paused, and the release workflow has no push or tag
 trigger. Previously published installers remain available and are not changed;
@@ -440,6 +440,7 @@ Evidence: [static hosting](../crates/sovra-runtime/src/artifacts/hosting.rs),
 | Pair a phone | Desktop → authenticated device | Device trust includes authorized observations and record reads |
 | Share group content | Local records → authorized member devices | Previously received data cannot be recalled by removing membership |
 | Train or export a model | Source records → model artifact | Treat resulting artifacts as potentially sensitive |
+| Browse a website in Chrome | Request → separate Chrome profile → page text to the model | No per-page confirmation; a local debugging port stays open with the window ([Chrome](plugins.md#chrome)) |
 | Open/build a website | Source → browser or native build tools | Browser requests and native build scripts have different permissions |
 
 **Review coverage and evidence limits.**
@@ -487,9 +488,10 @@ An agent's own copy (a Git worktree) keeps edits apart. It is not a sandbox.
 
 A paired phone can read the list of agents (titles, project folders, file names and the
 start of each reply) and allow or decline one waiting step, answer, message, stop or
-start an agent. It cannot choose "always allow", change a permission mode, start work in
-a project the computer does not already list, or start an agent that acts without
-asking first. Anyone holding an unlocked paired phone can do these things; remove a lost
+start an agent. It can read the names of this computer's folders, never of files, to
+choose where a project is, make one new folder for a new project, and start an agent in
+any folder you can open. It cannot choose "always allow", change a permission mode, or
+start an agent that acts without asking first. Anyone holding an unlocked paired phone can do these things; remove a lost
 phone under **Remote control**.
 
 ### Concurrent development windows
