@@ -329,6 +329,10 @@ pub(crate) struct CodeView {
     box_lines: Option<u8>,
     box_drag: Option<box_size::BoxDrag>,
     box_edge_focus: gpui_kit::FocusHandle,
+    /// The workspace itself, so its shortcuts work when no control in it has the keyboard.
+    focus: gpui_kit::FocusHandle,
+    /// The page last drawn. A change may have removed the control that had the keyboard.
+    drawn_page: Page,
     archived: bool,
     pending: Option<CodeCommand>,
     retry: Option<CodeCommand>,
@@ -681,6 +685,8 @@ impl CodeView {
             box_lines: None,
             box_drag: None,
             box_edge_focus: cx.focus_handle(),
+            focus: cx.focus_handle(),
+            drawn_page: Page::Session,
             archived: false,
             pending: None,
             retry: None,
@@ -1066,7 +1072,9 @@ impl CodeView {
                     self.resume_quietly(id.clone(), cx);
                 }
             }
-            CodeEvent::AgentNotStarted { message, .. } => self.agent_not_started(message),
+            CodeEvent::AgentNotStarted { title, message } => {
+                self.agent_not_started(title, message);
+            }
             CodeEvent::Opened(session) => {
                 if !self.rail_fits() {
                     self.rail_open = None;
@@ -4059,6 +4067,7 @@ impl Render for CodeView {
         self.sync_controls(&snapshot, window, cx);
         self.sync_new_agent(&snapshot, window, cx);
         self.note_seen(&snapshot, window, cx);
+        self.keep_keyboard(window, cx);
         let docked = self.width_class.fits_detail_pane();
         // A one-line toolbar leaves short windows room for the sessions list.
         let compact = self.width_class == design::WidthClass::Compact;
@@ -4069,6 +4078,7 @@ impl Render for CodeView {
             .role(Role::Group)
             .aria_label(readout::WORKSPACE)
             .key_context("CodeWorkspace")
+            .track_focus(&self.focus)
             .relative()
             .size_full()
             .min_w_0()

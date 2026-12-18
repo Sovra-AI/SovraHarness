@@ -1,0 +1,9 @@
+- **Bring into project** no longer undoes a merge of your own. If the project has a merge you haven't finished, Sovra says so and changes nothing.
+- A copy whose files are still in conflict is no longer brought in with the conflict marks in it. Sovra names the files and asks you to let the agent settle them first.
+- Only one git action runs in a project at a time, so two copies brought in together can't trip over each other.
+- A message from one agent to a busy Sovra helper now waits for the end of its turn. Before, the helper read it as if you had sent it.
+- After you open **Agents** or an agent from the keyboard, the Code shortcuts keep working. Before, Ctrl+Shift+N did nothing until you clicked somewhere in Code.
+- When an agent can't start, only its own request comes back in the **New agent** box. Before, a failed earlier start could hand back the words of one that was running, so it was easy to send it twice.
+- **Bring into project** stops being offered once Sovra has said there is nothing new to bring in.
+- On a computer with an old Git, own copies say "Update Git to version 2.38 or newer" in place of Git's usage text.
+- Paired phones and the bell are told about agents only when a card changed, not on every line an agent prints. Code stays quicker while agents are busy.

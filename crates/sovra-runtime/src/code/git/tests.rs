@@ -229,6 +229,78 @@ async fn work_that_conflicts_leaves_the_project_exactly_as_it_was() {
 }
 
 #[tokio::test]
+async fn a_merge_the_person_has_not_finished_is_never_undone() {
+    let repo = repository();
+    let copy = new_agent_copy(repo.path(), "sovra/api", None, None)
+        .await
+        .unwrap();
+    std::fs::write(copy.folder.join("api.txt"), "api\n").unwrap();
+    // The person's own merge, stopped on a conflict they are settling.
+    shell(repo.path(), &["switch", "--quiet", "-c", "other"]);
+    std::fs::write(repo.path().join("README.md"), "other\n").unwrap();
+    shell(repo.path(), &["commit", "--quiet", "-am", "Other"]);
+    shell(repo.path(), &["switch", "--quiet", "main"]);
+    std::fs::write(repo.path().join("README.md"), "main\n").unwrap();
+    shell(repo.path(), &["commit", "--quiet", "-am", "Main"]);
+    let merged = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo.path())
+        .args(["merge", "--quiet", "other"])
+        .output()
+        .unwrap();
+    assert!(!merged.status.success(), "the two edits conflict");
+    std::fs::write(repo.path().join("README.md"), "half settled\n").unwrap();
+    let error = bring_in(&copy.folder, repo.path(), "Write the API")
+        .await
+        .unwrap_err();
+    assert!(error.contains("merge that isn't finished"), "{error}");
+    assert!(
+        !shell(repo.path(), &["rev-parse", "--verify", "MERGE_HEAD"]).is_empty(),
+        "their merge is still in progress"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.path().join("README.md")).unwrap(),
+        "half settled\n"
+    );
+}
+
+#[tokio::test]
+async fn a_copy_with_files_still_in_conflict_is_not_brought_in() {
+    let repo = repository();
+    let copy = new_agent_copy(repo.path(), "sovra/readme", None, None)
+        .await
+        .unwrap();
+    std::fs::write(copy.folder.join("README.md"), "theirs\n").unwrap();
+    shell(&copy.folder, &["commit", "--quiet", "-am", "Theirs"]);
+    std::fs::write(repo.path().join("README.md"), "ours\n").unwrap();
+    shell(repo.path(), &["commit", "--quiet", "-am", "Ours"]);
+    // The agent began settling it in its copy and was stopped half way.
+    let merged = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&copy.folder)
+        .args(["merge", "--quiet", "main"])
+        .output()
+        .unwrap();
+    assert!(!merged.status.success(), "the two edits conflict");
+    let before = shell(repo.path(), &["rev-parse", "HEAD"]);
+    let error = bring_in(&copy.folder, repo.path(), "Theirs")
+        .await
+        .unwrap_err();
+    assert!(error.contains("README.md") && error.contains("conflict"), "{error}");
+    assert_eq!(shell(repo.path(), &["rev-parse", "HEAD"]), before);
+    assert!(
+        std::fs::read_to_string(copy.folder.join("README.md"))
+            .unwrap()
+            .contains("<<<<<<<"),
+        "the copy was not committed with its conflict marks"
+    );
+    assert!(
+        !shell(&copy.folder, &["rev-parse", "--verify", "MERGE_HEAD"]).is_empty(),
+        "the copy's own merge is still open"
+    );
+}
+
+#[tokio::test]
 async fn a_project_with_nothing_committed_says_what_to_do() {
     let temp = tempfile::tempdir().unwrap();
     shell(temp.path(), &["init", "--quiet"]);
@@ -237,4 +309,20 @@ async fn a_project_with_nothing_committed_says_what_to_do() {
         .err()
         .expect("no copy");
     assert!(error.contains("nothing is committed"), "{error}");
+}
+
+#[test]
+fn an_old_git_is_named_in_plain_words() {
+    let old = Output {
+        success: false,
+        stdout: String::new(),
+        stderr: "error: unknown switch `z'\nusage: git worktree list [<options>]".into(),
+    };
+    assert!(failure(&old).contains("Update Git to version 2.38"));
+    let other = Output {
+        success: false,
+        stdout: String::new(),
+        stderr: "fatal: not a valid object name".into(),
+    };
+    assert_eq!(failure(&other), "fatal: not a valid object name");
 }

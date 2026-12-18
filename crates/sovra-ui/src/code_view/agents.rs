@@ -176,6 +176,22 @@ impl CodeView {
         cx.notify();
     }
 
+    /// After the page changes, gives the keyboard to the workspace when the control
+    /// that had it is gone (the message box, a card's button). Without this the
+    /// workspace's shortcuts stop until something in it is clicked.
+    pub(super) fn keep_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drawn_page == self.page {
+            return;
+        }
+        self.drawn_page = self.page;
+        // Asked after this frame is drawn, when the window knows what the page holds.
+        cx.defer_in(window, |view, window, cx| {
+            if !view.focus.contains_focused(window, cx) {
+                view.focus.focus(window, cx);
+            }
+        });
+    }
+
     /// Whether the list may stand beside the page at this width, once what the person
     /// is looking at has its room: the list yields before the conversation is squeezed.
     pub(super) fn rail_fits(&self) -> bool {
@@ -942,9 +958,12 @@ impl CodeView {
     pub(super) fn copy_note(&self, session_id: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = design::tokens(cx);
         let shell = self.shell.upgrade()?;
-        let row = rows(&shell.read(cx).state.code)
-            .into_iter()
-            .find(|row| row.id == session_id)?;
+        // This one agent's row only: the whole list is not rebuilt to find it.
+        let row = {
+            let code = &shell.read(cx).state.code;
+            let running = code.transcripts.get(session_id).is_some_and(|t| t.running);
+            SessionRow::new(code.board.get(session_id)?, running)
+        };
         let shared = self.shared_files(session_id, cx);
         let ready = row.copy == OwnCopy::ToBringIn && !row.running;
         if !ready && shared.is_none() {

@@ -374,6 +374,35 @@ fn git_status(id: &str) -> CodeEvent {
     }
 }
 
+/// The shortcut Code binds for `key`.
+fn shortcut(key: &str) -> String {
+    let modifier = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+    format!("{modifier}-shift-{key}")
+}
+
+#[gpui_kit::test]
+fn shortcuts_still_work_after_the_agents_page_opens_from_the_keyboard(cx: &mut TestAppContext) {
+    let desk = desk(cx, SIZES[1]);
+    // One key press per step, as in the app: what Sovra does after a page is drawn
+    // happens between them.
+    desk.draw(cx, |window, cx| {
+        window.click("code-draft", cx);
+        window.press(&shortcut("a"), cx);
+        assert!(
+            window.try_find("code-agents-title").is_some(),
+            "the Agents page opened"
+        );
+    });
+    // The message box that had the keyboard is gone; the next shortcut must not be.
+    desk.draw(cx, |window, cx| {
+        window.press(&shortcut("n"), cx);
+        assert!(
+            window.try_find("code-new-agent-title").is_some(),
+            "New agent opened from the Agents page"
+        );
+    });
+}
+
 #[gpui_kit::test]
 fn the_message_box_is_dragged_taller_and_keeps_its_size(cx: &mut TestAppContext) {
     let desk = desk(cx, SIZES[1]);

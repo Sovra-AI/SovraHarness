@@ -233,17 +233,10 @@ impl Actor {
             return Ok("Held for the person to pass on, because that agent may do more without asking than you may.".into());
         }
         if busy {
-            let delivery = if target.engine.is_some() {
-                Delivery::Queue
-            } else {
-                Delivery::Steer
-            };
-            self.enqueue(&target.id, &letter, delivery).await?;
-            return Ok(if target.engine.is_some() {
-                "Delivered. It will read this when its current turn ends.".into()
-            } else {
-                "Delivered. It will read this at its next step.".into()
-            });
+            // Never steered into the turn: a steered message reaches the model as
+            // "the developer sent", and an agent must not speak with the person's voice.
+            self.enqueue(&target.id, &letter, Delivery::Queue).await?;
+            return Ok("Delivered. It will read this when its current turn ends.".into());
         }
         let shown = agent_talk::shown(&letter);
         self.send_shown(target.id, letter, shown).await?;
@@ -270,6 +263,24 @@ impl Actor {
             self.emit(CodeEvent::GitFailed {
                 session_id,
                 message: "Another git action is still running for this session.".into(),
+            })
+            .await;
+            return Ok(());
+        }
+        // One at a time in a project: two merges into the same folder would trip over
+        // each other, and the second could not tell whose half-done merge it met.
+        let others_at_work = self.book.sessions.iter().any(|other| {
+            other.id != session_id
+                && board::project_of(other) == project
+                && self
+                    .git
+                    .get(&other.id)
+                    .is_some_and(|running| !running.task.is_finished() && !running.refresh)
+        });
+        if others_at_work {
+            self.emit(CodeEvent::GitFailed {
+                session_id,
+                message: "Another git action is still running in this project. Try again when it has finished.".into(),
             })
             .await;
             return Ok(());

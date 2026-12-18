@@ -22,6 +22,9 @@ use super::{
 };
 use crate::Timestamp;
 
+/// What **Bring into project** says when the copy holds nothing the project lacks.
+pub const NOTHING_TO_BRING_IN: &str = "There is nothing new to bring in.";
+
 /// The words a turn ends with when the person stopped it: not a failure to report.
 pub const STOPPED: &str = "Stopped.";
 /// The same, when Sovra itself was closed.
@@ -575,6 +578,14 @@ impl AgentBoard {
                 let card = self.card(session_id)?;
                 card.files.clear();
                 card.to_bring_in = false;
+                Some(session_id)
+            }
+            // Everything it made is in the project already: stop offering it.
+            CodeEvent::GitFailed {
+                session_id,
+                message,
+            } if message == NOTHING_TO_BRING_IN => {
+                self.card(session_id)?.to_bring_in = false;
                 Some(session_id)
             }
             CodeEvent::EnginesFound { engines } => {

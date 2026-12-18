@@ -256,8 +256,16 @@ impl CodeView {
     }
 
     /// It could not start: the request goes back in the box, so nothing is lost.
-    pub(super) fn agent_not_started(&mut self, message: &str) {
-        if let Some(started) = self.new_agent.started.take() {
+    ///
+    /// Only the request this page is waiting on: another start that failed (an
+    /// earlier one, or one from a phone) must not hand back this one's words while
+    /// its agent is in fact running. The bell says which agent could not start.
+    pub(super) fn agent_not_started(&mut self, title: &str, message: &str) {
+        if let Some(started) = self
+            .new_agent
+            .started
+            .take_if(|started| started.title == title)
+        {
             self.new_agent.problem = Some(message.to_owned());
             self.new_agent.give_back = Some(started.prompt);
         }
