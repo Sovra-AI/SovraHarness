@@ -29,8 +29,8 @@ pub use responsive::{
 };
 pub use spinner::{spinner, status_icon, with_status_icon};
 pub use styles::{
-    FitsPane, SovraStyled, Surface, TextRole, button, markdown_style, page_header, primary_button,
-    round_icon_button, title_button,
+    FitsPane, SovraStyled, Surface, TextRole, bar_button, button, markdown_style, page_header,
+    primary_button, round_icon_button, title_button,
 };
 pub(crate) use styles::{slash_pill, text_with_slash_pills};
 pub use tokens::{
