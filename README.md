@@ -16,7 +16,7 @@
   <tr>
     <td align="center" bgcolor="#1b1c22">
       <sub><strong>🟣 GITHUB MAIN · CURRENT VERSION</strong></sub><br>
-      <strong>0.33.0</strong> <!-- sovra-source-version --><br>
+      <strong>0.34.0</strong> <!-- sovra-source-version --><br>
       <sub>Build from source</sub>
     </td>
   </tr>
@@ -67,7 +67,7 @@
 
 Add keys under **Models → API keys**. They stay in your keychain.
 
-On phones, dictate, switch models, tap **+** for camera, photos and chat options, or tap **Allow** when a command waits for your OK. **Disconnect** from either device.
+On phones, dictate, switch models, tap **+** for camera and photos, or **Allow** a waiting command. **Disconnect** from either device.
 
 [Run coding agents in parallel](docs/coding-agents.md) · [Set up SQLite or MySQL](docs/local-storage.md)
 
