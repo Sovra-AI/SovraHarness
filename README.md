@@ -142,12 +142,12 @@ Train a small model or teach a downloaded chat model with your text.
   <tr>
     <td width="33%" valign="top"><b>Skills</b><br>Ready-made tasks. Try one in chat.</td>
     <td width="33%" valign="top"><b>Code</b><br><a href="docs/coding-agents.md">Run many coding agents</a>. Follow them on your paired phone.</td>
-    <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed. See patterns.</td>
+    <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search, map, see patterns.</td>
   </tr>
   <tr>
     <td width="33%" valign="top"><b><a href="docs/projects.md">Projects</a></b><br>Chats and files, together.</td>
     <td width="33%" valign="top"><b>Helpers</b><br>A team for bigger jobs.</td>
-    <td width="33%" valign="top"><b>Schedules</b><br>Every Monday at 9, send the headlines.</td>
+    <td width="33%" valign="top"><b>Schedules</b><br>Headlines every Monday at 9.</td>
   </tr>
   <tr>
     <td width="33%" valign="top"><b>Connections</b><br>Search by words; GitHub changes need Allow.</td>
