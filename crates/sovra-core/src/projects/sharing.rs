@@ -50,9 +50,9 @@ pub fn chat_piece(thread: &ChatThread, person: &str) -> SharedPiece {
         .iter()
         .filter(|message| !message.text.trim().is_empty())
         .map(|message| match message.role {
-            MessageRole::User => format!("**{person}:** {}", message.text.trim()),
+            MessageRole::User => format!("{person}: {}", message.text.trim()),
             MessageRole::Assistant => format!(
-                "**Sovra:** {}",
+                "Sovra: {}",
                 crate::hide_memory_citation_tokens(&message.text).trim()
             ),
         })
@@ -103,6 +103,12 @@ pub fn shared_text(
         ));
     }
     Ok(text)
+}
+
+/// Whether a chat with this title is in a text made by [`shared_text`].
+pub fn has_shared_chat(text: &str, title: &str) -> bool {
+    let heading = format!("## Chat: {}", title.trim());
+    text.lines().any(|line| line == heading)
 }
 
 /// The newest version of `project` this computer shared with the group.
@@ -204,7 +210,7 @@ mod tests {
             &project(),
             &[piece("Colours", "Sage green")],
             &[],
-            &[piece("Worktops", "**Ann:** Marble?")],
+            &[piece("Worktops", "Ann: Marble?")],
         )
         .unwrap();
         for kept in [
@@ -216,6 +222,7 @@ mod tests {
         ] {
             assert!(text.contains(kept), "{kept} in {text}");
         }
+        assert!(has_shared_chat(&text, "Worktops") && !has_shared_chat(&text, "Work"));
         assert!(!text.contains("/home/ann"), "{text}");
         assert!(!text.contains("Saved work:"), "{text}");
     }

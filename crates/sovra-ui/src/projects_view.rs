@@ -27,8 +27,8 @@ use sovra_core::artifacts::ArtifactKind;
 use sovra_core::file_index::IndexStatus;
 use sovra_core::group::{GroupCommand, GroupEvent, OpHash, PersonId};
 use sovra_core::projects::{
-    OfferedProject, Project, ProjectCommand, ProjectSource, SHARED_PROJECT, SourceKind, my_shared,
-    offered_projects,
+    OfferedProject, Project, ProjectCommand, ProjectSource, SHARED_PROJECT, SourceKind,
+    has_shared_chat, my_shared, offered_projects,
 };
 use sovra_core::{Command, Timestamp, format_relative_time};
 
@@ -132,6 +132,8 @@ struct GroupShown {
     others: Vec<(PersonId, String)>,
     /// The open project as this computer last shared it.
     mine: Option<OpHash>,
+    /// Chats that went with it, to tick again for the next version.
+    sent_chats: BTreeSet<String>,
     offered: Vec<OfferedProject>,
 }
 
@@ -172,7 +174,14 @@ impl Shown {
                 .collect(),
             reading: reading_folders(shell),
             group: Self::group(shell, cx),
-            person: state.user.full_name.clone(),
+            // The name the group knows them by, when there is one.
+            person: {
+                let groups = shell.groups(cx);
+                groups
+                    .my_person()
+                    .and_then(|person| groups.group.as_ref()?.people.get(&person))
+                    .map_or_else(|| state.user.full_name.clone(), |me| me.name.clone())
+            },
             share_text: state
                 .projects
                 .share
@@ -186,17 +195,30 @@ impl Shown {
         let groups = shell.groups(cx);
         let me = groups.this_computer?;
         let projects = &shell.state.projects;
+        let mine = projects
+            .open
+            .as_ref()
+            .and_then(|id| my_shared(id, &me, &groups.artifacts));
         Some(GroupShown {
             name: groups.group.as_ref()?.name.clone(),
             can_share: groups
                 .my_role()
                 .is_some_and(sovra_core::group::Role::writes),
             others: groups.others(),
-            mine: projects
-                .open
-                .as_ref()
-                .and_then(|id| my_shared(id, &me, &groups.artifacts))
-                .map(|item| item.id),
+            mine: mine.map(|item| item.id),
+            sent_chats: mine.map_or_else(BTreeSet::new, |item| {
+                let opened = projects.opened();
+                shell
+                    .state
+                    .threads
+                    .iter()
+                    .filter(|thread| {
+                        opened.is_some_and(|project| project.chats.contains(&thread.id))
+                            && has_shared_chat(&item.content, &thread.title)
+                    })
+                    .map(|thread| thread.id.clone())
+                    .collect()
+            }),
             offered: offered_projects(&projects.book, &me, &groups.artifacts),
         })
     }
@@ -1132,7 +1154,13 @@ impl ProjectsView {
                             .disabled(adding)
                             .on_click(cx.listener(|view, _, _, cx| view.toggle(Panel::Add, cx))),
                     )
-                    .child(
+                    .child({
+                        let sent_chats = shown
+                            .group
+                            .as_ref()
+                            .map(|group| group.sent_chats.clone())
+                            .unwrap_or_default();
+
                         design::button(
                             "project-share",
                             if shown
@@ -1149,15 +1177,15 @@ impl ProjectsView {
                         .icon(IconName::Users)
                         .tooltip("Share this project with your group")
                         .selected(self.panel == Panel::Share)
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            // Each time starts from nothing ticked but saved work.
-                            view.share_chats.clear();
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            // Only chats they were already given start ticked.
+                            view.share_chats.clone_from(&sent_chats);
                             view.share_saved = true;
                             view.share_with = None;
                             view.forget_preview(cx);
                             view.toggle(Panel::Share, cx);
-                        })),
-                    )
+                        }))
+                    })
                     .child(
                         design::button("project-rename", "Rename", cx)
                             .ghost()

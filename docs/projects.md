@@ -99,7 +99,7 @@ own with your words in it as a note; their chats there are theirs. Nothing they 
 comes back to you unless they share their project too.
 
 To send changes, press **Shared** on the project, then **See what they get** and **Share
-this version**. They see **Get it** on their copy. If they had written in the shared
+this version**. Chats you had shared start ticked; untick any you want to leave out. They see **Get it** on their copy. If they had written in the shared
 note, their version stays in the project as **My changed copy**. **Stop sharing** asks once more, then
 their Sovra stops using the shared text. It cannot take back a copy someone already added.
 

@@ -14,8 +14,8 @@ use crate::Timestamp;
 
 mod sharing;
 pub use sharing::{
-    JoinedProject, OfferedProject, SHARED_PROJECT, SharedPiece, chat_piece, my_shared,
-    offered_projects, shared_text,
+    JoinedProject, OfferedProject, SHARED_PROJECT, SharedPiece, chat_piece, has_shared_chat,
+    my_shared, offered_projects, shared_text,
 };
 
 /// Kind under which projects are kept in the shared record table.
