@@ -176,14 +176,16 @@ impl CodeView {
         cx.notify();
     }
 
-    /// After the page changes, gives the keyboard to the workspace when the control
-    /// that had it is gone (the message box, a card's button). Without this the
-    /// workspace's shortcuts stop until something in it is clicked.
+    /// After the page changes or a panel opens or closes, gives the keyboard to the
+    /// workspace when the control that had it is gone (the message box, a card's
+    /// button, the terminal). Without this the workspace's shortcuts stop until
+    /// something in it is clicked.
     pub(super) fn keep_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.drawn_page == self.page {
+        let shown = (self.page, self.panels.strip, self.files_open);
+        if self.drawn == shown {
             return;
         }
-        self.drawn_page = self.page;
+        self.drawn = shown;
         // Asked after this frame is drawn, when the window knows what the page holds.
         cx.defer_in(window, |view, window, cx| {
             if !view.focus.contains_focused(window, cx) {

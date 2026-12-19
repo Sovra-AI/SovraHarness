@@ -404,6 +404,22 @@ fn shortcuts_still_work_after_the_agents_page_opens_from_the_keyboard(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn shortcuts_still_work_after_the_terminal_is_closed(cx: &mut TestAppContext) {
+    let desk = desk(cx, SIZES[1]);
+    desk.draw(cx, |window, cx| window.click("code-console-open", cx));
+    // The terminal takes the keyboard, then goes away with it.
+    desk.draw(cx, |window, cx| window.click("code-console-open", cx));
+    desk.draw(cx, |window, cx| {
+        assert!(window.try_find("code-console-panel").is_none(), "closed");
+        window.press(&shortcut("n"), cx);
+        assert!(
+            window.try_find("code-new-agent-title").is_some(),
+            "New agent opened after the terminal closed"
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn the_message_box_is_dragged_taller_and_keeps_its_size(cx: &mut TestAppContext) {
     let desk = desk(cx, SIZES[1]);
     let before = desk.draw(cx, |window, cx| {

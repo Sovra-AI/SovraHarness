@@ -331,8 +331,9 @@ pub(crate) struct CodeView {
     box_edge_focus: gpui_kit::FocusHandle,
     /// The workspace itself, so its shortcuts work when no control in it has the keyboard.
     focus: gpui_kit::FocusHandle,
-    /// The page last drawn. A change may have removed the control that had the keyboard.
-    drawn_page: Page,
+    /// The page and open panels last drawn. A change may have removed the control
+    /// that had the keyboard (the message box, the terminal).
+    drawn: (Page, Strip, Option<bool>),
     archived: bool,
     pending: Option<CodeCommand>,
     retry: Option<CodeCommand>,
@@ -686,7 +687,7 @@ impl CodeView {
             box_drag: None,
             box_edge_focus: cx.focus_handle(),
             focus: cx.focus_handle(),
-            drawn_page: Page::Session,
+            drawn: (Page::Session, Strip::None, None),
             archived: false,
             pending: None,
             retry: None,
