@@ -31,8 +31,12 @@ what was decided and what is still open. The rest of the Code tab is in
    changed nothing, Sovra says there is nothing new to bring in and stops offering it. Uncommitted work is committed first. If the changes do not fit
    together, the project is left exactly as it was and Sovra says why. Sovra also
    refuses, and changes nothing, when the project has a merge of your own that isn't
-   finished, or when the copy still has files in conflict. Own copies need Git 2.38 or newer. A card warns
+   finished, or when the copy still has files in conflict. The reason is shown beside
+   the button, on the card and under the conversation. Own copies need Git 2.38 or newer. A card warns
    early when two agents changed the same file.
+
+The two shortcuts work anywhere in Code, including straight after Code opens and
+after a panel such as **Terminal** is closed.
 
 ### Agents can talk to each other
 
