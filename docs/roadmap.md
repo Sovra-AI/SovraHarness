@@ -82,7 +82,7 @@ From [Models](models.md).
 
 ## Screen readers
 
-- **Messages that appear on their own are not read out.** A screen reader says what the keyboard lands on and what changes under it, such as a button's new name. A warning or confirmation that appears elsewhere on a page (for example "Write something in the note first.") is shown but not spoken, on every page. The pinned interface library has no way to mark a message as one to announce. This needs that support in the library, or a deliberate choice to move the keyboard to each message.
+- **Messages that appear on their own are read out only in Projects.** A screen reader says what the keyboard lands on. A warning or confirmation that appears elsewhere on a page is spoken only when it is marked as one to announce. Projects marks its messages (`design::announced`). The messages on the other pages are shown but not spoken, and each needs the same mark, chosen so that text that changes often does not chatter.
 
 ## Install and phones
 

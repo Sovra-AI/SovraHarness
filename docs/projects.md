@@ -116,8 +116,8 @@ each control's name, whether **Add**, **Share** and **More** are open, and
 where the keyboard landed after a page changes: "Projects", or "The project" and
 its name. **Delete** says "Delete project?" before the second press.
 
-**Limit:** a message that appears on its own, such as "Write something in the
-note first.", is shown but not read out. See the [roadmap](roadmap.md#screen-readers).
+A message that appears on its own, such as "Write something in the note
+first.", is read out without moving the cursor.
 
 ## Where it is kept
 

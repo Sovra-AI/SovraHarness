@@ -247,6 +247,17 @@ pub fn markdown_style(cx: &App) -> gpui_kit::component::text::TextViewStyle {
         .table(table)
 }
 
+/// Marks a message that appears on its own so a screen reader says it.
+///
+/// A screen reader only speaks what the keyboard lands on unless a message is
+/// marked as one to announce. The element needs an id and a role.
+pub(crate) fn announced<E: gpui_kit::StatefulInteractiveElement>(message: E) -> E {
+    message.a11y_synthetic_children(|node| {
+        node.parent_node()
+            .set_live(gpui_kit::accesskit::Live::Polite);
+    })
+}
+
 /// A shared title rhythm for workspace pages; actions sit beside this at wide sizes.
 pub fn page_header(
     title: impl Into<SharedString>,

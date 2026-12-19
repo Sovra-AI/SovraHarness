@@ -549,16 +549,18 @@ pub(crate) fn composer_strip(shell: &Shell, cx: &mut Context<Shell>) -> Option<A
                     .items_center()
                     .gap(t.space.small)
                     .child(
-                        div()
-                            .id("chat-project-notice")
-                            .test_support()
-                            .role(Role::Status)
-                            .aria_label(message.clone())
-                            .flex_1()
-                            .min_w_0()
-                            .whitespace_normal()
-                            .sovra_text(TextRole::Caption, cx)
-                            .child(design::paragraph(message)),
+                        design::announced(
+                            div()
+                                .id("chat-project-notice")
+                                .test_support()
+                                .role(Role::Status)
+                                .aria_label(message.clone()),
+                        )
+                        .flex_1()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Caption, cx)
+                        .child(design::paragraph(message)),
                     )
                     .child(
                         design::button("chat-project-notice-close", "OK", cx)
@@ -2285,36 +2287,38 @@ impl Render for ProjectsView {
                     .mx_auto()
                     .gap(t.space.medium)
                     .children(notice.map(|message| {
-                        h_flex()
-                            .id("projects-notice")
-                            .test_support()
-                            .role(Role::Alert)
-                            .aria_label(message.clone())
-                            .w_full()
-                            .min_w_0()
-                            .items_start()
-                            .gap(t.space.small)
-                            .p(t.space.medium)
-                            .sovra_surface(Surface::Subtle, cx)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .whitespace_normal()
-                                    .child(design::paragraph(message)),
-                            )
-                            .child(
-                                design::button("projects-notice-close", "OK", cx)
-                                    .small()
-                                    .on_click(cx.listener(|view, _, _, cx| {
-                                        if let Some(shell) = view.shell.upgrade() {
-                                            shell.update(cx, |shell, cx| {
-                                                shell.state.projects.notice = None;
-                                                shell.refresh(cx);
-                                            });
-                                        }
-                                    })),
-                            )
+                        design::announced(
+                            h_flex()
+                                .id("projects-notice")
+                                .test_support()
+                                .role(Role::Alert)
+                                .aria_label(message.clone()),
+                        )
+                        .w_full()
+                        .min_w_0()
+                        .items_start()
+                        .gap(t.space.small)
+                        .p(t.space.medium)
+                        .sovra_surface(Surface::Subtle, cx)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .whitespace_normal()
+                                .child(design::paragraph(message)),
+                        )
+                        .child(
+                            design::button("projects-notice-close", "OK", cx)
+                                .small()
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    if let Some(shell) = view.shell.upgrade() {
+                                        shell.update(cx, |shell, cx| {
+                                            shell.state.projects.notice = None;
+                                            shell.refresh(cx);
+                                        });
+                                    }
+                                })),
+                        )
                     }))
                     .child(body),
             )

@@ -7,3 +7,5 @@
   and its one-line description, and Projects announces its hints and explanations.
 - **Screen readers hear where the keyboard landed.** After opening a project or closing a
   panel, a screen reader says "The project" and its name, or "Projects" on the list.
+- **Screen readers hear messages in Projects.** A warning or confirmation is read out when it
+  appears, without moving the cursor. Other pages are on the roadmap.
