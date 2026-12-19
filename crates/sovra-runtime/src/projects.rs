@@ -145,6 +145,9 @@ struct Shared {
     saves: Sender<Project>,
     /// Every change reads, edits and publishes the book under this lock.
     writing: std::sync::Mutex<()>,
+    /// One change at a time is made and told to the window, so the window
+    /// hears of changes in the order they happened.
+    telling: tokio::sync::Mutex<()>,
     /// The window has asked for its projects. Nothing is said about opening
     /// them before that.
     asked: std::sync::atomic::AtomicBool,
@@ -198,6 +201,7 @@ impl Shared {
         id: Option<&str>,
         change: impl FnOnce(&mut ProjectBook) -> Result<Vec<Project>, ProjectError>,
     ) -> bool {
+        let _in_order = self.telling.lock().await;
         match self.apply(change) {
             Ok(changed) => {
                 for (at, project) in changed.iter().enumerate() {
@@ -240,18 +244,32 @@ impl Shared {
         std::fs::canonicalize(&home).map_err(|error| reason(&error))
     }
 
-    /// Checks and copies on a blocking worker, then adds what worked.
+    /// Adds, then says what came of a note by itself.
     async fn add(self: Arc<Self>, id: String, request: Request) {
+        let note = matches!(request, Request::Note { .. });
+        let kept = self.clone().add_now(id.clone(), request).await;
+        if note {
+            self.say(ProjectEvent::NoteAnswered { id, kept }).await;
+        }
+    }
+
+    /// Checks and copies on a blocking worker, then adds what worked.
+    /// Whether anything was added.
+    async fn add_now(self: Arc<Self>, id: String, request: Request) -> bool {
         let worker = self.clone();
         let for_id = id.clone();
         let prepared = tokio::task::spawn_blocking(move || worker.prepare(&for_id, request)).await;
         let prepared = match prepared {
             Ok(Ok(prepared)) => prepared,
-            Ok(Err(message)) => return self.failed(Some(&id), message).await,
+            Ok(Err(message)) => {
+                self.failed(Some(&id), message).await;
+                return false;
+            }
             Err(error) => {
                 tracing::error!(%error, "adding to a project stopped");
                 let message = "Adding stopped unexpectedly. Try again.".to_owned();
-                return self.failed(Some(&id), message).await;
+                self.failed(Some(&id), message).await;
+                return false;
             }
         };
         let Prepared {
@@ -282,7 +300,7 @@ impl Shared {
                     }
                 })
                 .await;
-                return;
+                return false;
             }
             if let Some(index) = &self.services.index_commands {
                 for path in folders {
@@ -296,6 +314,7 @@ impl Shared {
             problems,
         })
         .await;
+        added > 0
     }
 
     fn prepare(&self, id: &str, request: Request) -> Result<Prepared, String> {
@@ -773,6 +792,7 @@ impl ProjectsRuntime {
             events,
             saves: saves.clone(),
             writing: std::sync::Mutex::new(()),
+            telling: tokio::sync::Mutex::new(()),
             asked: std::sync::atomic::AtomicBool::new(false),
         });
         if shared.services.store.is_some() {

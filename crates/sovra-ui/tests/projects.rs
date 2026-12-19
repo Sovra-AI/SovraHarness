@@ -663,6 +663,13 @@ fn a_note_that_was_not_kept_is_still_there_to_try_again(cx: &mut TestAppContext)
             message: "The note could not be saved.".into(),
         },
     );
+    page.tell(
+        cx,
+        ProjectEvent::NoteAnswered {
+            id: "kitchen".into(),
+            kept: false,
+        },
+    );
     assert!(page.shows(cx, "project-note-panel"), "the note box is back");
     // Saving again sends the same words: nothing was thrown away.
     page.click(cx, "project-note-save");
@@ -679,7 +686,32 @@ fn a_note_that_was_not_kept_is_still_there_to_try_again(cx: &mut TestAppContext)
             problems: Vec::new(),
         },
     );
+    // Something else going wrong in the project is not taken for the note.
+    page.tell(
+        cx,
+        ProjectEvent::Failed {
+            id: Some("kitchen".into()),
+            message: "This project has too many chats.".into(),
+        },
+    );
     assert!(!page.shows(cx, "project-note-panel"));
+    page.tell(
+        cx,
+        ProjectEvent::NoteAnswered {
+            id: "kitchen".into(),
+            kept: true,
+        },
+    );
+    assert!(!page.shows(cx, "project-note-panel"));
+    page.click(cx, "project-add");
+    page.click(cx, "project-add-note");
+    page.asked();
+    page.click(cx, "project-note-save");
+    assert_eq!(
+        page.asked(),
+        [],
+        "the kept note's words are gone from the box"
+    );
 }
 
 #[gpui_kit::test]

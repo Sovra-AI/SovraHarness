@@ -86,7 +86,7 @@ pub(crate) struct ProjectsView {
     /// The project whose instructions are being changed.
     about_for: Option<String>,
     /// A note on its way to this project. Its words stay until it is kept.
-    saving_note: Option<String>,
+    saving_note: Option<(String, u64)>,
     /// Chats moved in while the list is open. They keep their rows.
     moved: Vec<String>,
     row_pressed: Option<std::time::Instant>,
@@ -857,7 +857,9 @@ impl ProjectsView {
             return;
         }
         let title = note_title(&text);
-        self.saving_note = Some(id.clone());
+        // The answer to this note is the next one counted for this project.
+        let answered = shell.read(cx).state.projects.note_answers;
+        self.saving_note = Some((id.clone(), answered));
         shell.update(cx, |shell, _| {
             shell.state.projects.adding = Some(id.clone());
             shell.state.projects.notice = None;
@@ -2160,11 +2162,13 @@ impl Render for ProjectsView {
         }
         let (open, note_kept) = {
             let projects = &shell.read(cx).state.projects;
-            let answered = self
-                .saving_note
-                .as_ref()
-                .filter(|id| projects.adding.as_ref() != Some(*id))
-                .map(|_| projects.notice.is_none());
+            let answered = self.saving_note.as_ref().and_then(|(id, before)| {
+                projects
+                    .note_answer
+                    .as_ref()
+                    .filter(|(project, _)| projects.note_answers > *before && project == id)
+                    .map(|(_, kept)| *kept)
+            });
             (
                 projects.opened().map(|project| project.id.clone()),
                 answered,
@@ -2177,7 +2181,7 @@ impl Render for ProjectsView {
             self.moved.clear();
         }
         if let Some(kept) = note_kept {
-            let id = self.saving_note.take();
+            let id = self.saving_note.take().map(|(id, _)| id);
             if kept {
                 self.note_for = None;
                 self.note

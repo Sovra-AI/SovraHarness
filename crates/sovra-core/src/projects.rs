@@ -228,6 +228,13 @@ pub enum ProjectEvent {
         id: Option<String>,
         message: String,
     },
+    /// What came of one note, said after its `Added` or `Failed`. Other
+    /// things happening to the project at the same moment cannot be taken
+    /// for it.
+    NoteAnswered {
+        id: String,
+        kept: bool,
+    },
 }
 
 /// Every project on this computer, deleted ones included: what was said in a
@@ -714,6 +721,10 @@ pub struct ProjectsState {
     pub share: Option<(String, String)>,
     /// The last thing that went wrong, in the person's words.
     pub notice: Option<String>,
+    /// How many notes have been answered, and the last answer: the project
+    /// and whether the note was kept.
+    pub note_answers: u64,
+    pub note_answer: Option<(String, bool)>,
 }
 
 impl ProjectsState {
@@ -753,6 +764,10 @@ impl ProjectsState {
                     self.adding = None;
                 }
                 self.notice = Some(message.clone());
+            }
+            ProjectEvent::NoteAnswered { id, kept } => {
+                self.note_answers += 1;
+                self.note_answer = Some((id.clone(), *kept));
             }
         }
     }
