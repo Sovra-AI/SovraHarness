@@ -8,7 +8,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, App, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled, TestSupportExt as _, div, relative, rems,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _,
+    div, relative, rems,
 };
 
 use super::tokens;
@@ -253,6 +254,7 @@ pub fn page_header(
     cx: &App,
 ) -> Div {
     let t = tokens(cx);
+    let (title, description) = (title.into(), description.into());
     let mut header = div()
         .flex()
         .flex_col()
@@ -270,7 +272,13 @@ pub fn page_header(
                 .min_w_0()
                 .whitespace_normal()
                 .sovra_text(TextRole::PageTitle, cx)
-                .child(super::paragraph(title).id("page-title")),
+                // Text with no role is not read out by a screen reader.
+                .child(
+                    super::paragraph(title.clone())
+                        .role(gpui_kit::Role::Heading)
+                        .aria_label(title)
+                        .id("page-title"),
+                ),
         )
         .child(
             div()
@@ -279,6 +287,11 @@ pub fn page_header(
                 .whitespace_normal()
                 .sovra_text(TextRole::Body, cx)
                 .text_color(t.text_secondary)
-                .child(super::paragraph(description).id("page-description")),
+                .child(
+                    super::paragraph(description.clone())
+                        .role(gpui_kit::Role::Note)
+                        .aria_label(description)
+                        .id("page-description"),
+                ),
         )
 }

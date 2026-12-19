@@ -3,3 +3,5 @@
   the page when the control that was pressed is gone.
 - **Add and Share say whether they are open.** A screen reader now hears whether the
   panel under each button is showing, as it already did for More.
+- **Screen readers hear page titles and help text.** Every page now announces its title
+  and its one-line description, and Projects announces its hints and explanations.

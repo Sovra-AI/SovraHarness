@@ -335,6 +335,8 @@ fn caption(id: &'static str, text: impl Into<SharedString>, cx: &App) -> AnyElem
     div()
         .id(id)
         .test_support()
+        // Text with no role is not read out by a screen reader.
+        .role(Role::Note)
         .aria_label(text.clone())
         .w_full()
         .min_w_0()
