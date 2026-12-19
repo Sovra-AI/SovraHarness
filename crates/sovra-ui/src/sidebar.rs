@@ -342,7 +342,7 @@ fn render_collapsed_sidebar(
                             .child(Icon::new(icon).small().text_color(color)),
                     )
                     .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.navigate_to_tab(tab, window, cx)
+                        shell.navigate_to_tab(tab, window, cx);
                     }))
                 })),
         )

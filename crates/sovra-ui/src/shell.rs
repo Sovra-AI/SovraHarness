@@ -2811,7 +2811,8 @@ impl Shell {
         }
         // A preview left open may no longer match the project.
         self.state.projects.share = None;
-        self.projects_view.update(cx, |view, cx| view.settle(cx));
+        self.projects_view
+            .update(cx, super::projects_view::ProjectsView::settle);
         if self.state.projects.loaded && self.state.projects.book.active().is_empty() {
             self.projects_view
                 .update(cx, |view, cx| view.type_name(window, cx));
