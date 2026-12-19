@@ -2322,9 +2322,41 @@ impl Shell {
         }));
     }
 
-    /// Native picker and drop targets share the same command path; no file IO occurs here.
+    /// File picks, pastes and drops share the same attachment preparation path.
     pub fn add_files(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
         self.add_files_to_session(&self.state.session_id.clone(), paths, cx);
+    }
+
+    pub(crate) fn add_pasted_image(&mut self, image: &gpui_kit::Image, cx: &mut Context<Self>) {
+        use sovra_core::files::{FileCommand, FileError, FilePrepared, MAX_FILE_BYTES};
+
+        let session_id = self.state.session_id.clone();
+        let id = self.next_file_id();
+        let draft = self.state.file_drafts.entry(session_id.clone()).or_default();
+        let name = format!("Pasted picture.{}", image.format.extension());
+        if image.bytes.len() as u64 > MAX_FILE_BYTES {
+            draft.notice = Some("Copy a picture of at most 20 MB.".into());
+        } else if draft.begin(id.clone(), name.clone())
+            && cx
+                .global::<RuntimeClient>()
+                .0
+                .send(Command::Files(FileCommand::PreparePastedImage {
+                    session_id: session_id.clone(),
+                    id: id.clone(),
+                    name,
+                    image: image.bytes.clone().into(),
+                }))
+                .is_err()
+        {
+            draft.apply(&FilePrepared {
+                session_id,
+                id,
+                result: Err(FileError(
+                    "The file reader is unavailable. Please try again.".into(),
+                )),
+            });
+        }
+        self.refresh(cx);
     }
 
     pub(crate) fn add_phone_photo(

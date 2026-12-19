@@ -7,13 +7,14 @@ use gpui_kit::component::{
     h_flex, input::Textarea, popover::Popover, v_flex,
 };
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, Context, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    div, prelude::FluentBuilder as _,
+    Animation, AnimationExt as _, AnyElement, ClipboardEntry, Context, ExternalPaths,
+    InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    prelude::FluentBuilder as _,
 };
 use sovra_core::ai_tiers::ThinkingLevel;
 use sovra_core::code::readout;
-use sovra_core::files::AttachmentState;
+use sovra_core::files::{AttachmentState, MAX_ATTACHMENTS};
 use sovra_core::models::{ChromeKey, ModelKey};
 
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
@@ -49,6 +50,22 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
     let short = shell.short_window;
     let mut bar = h_flex()
         .id("sovra-composer-bar")
+        .drag_over::<ExternalPaths>(|style, _, _, cx| {
+            style
+                .bg(cx.theme().tokens.drop_target)
+                .border_color(design::tokens(cx).chat.composer_focus_border)
+        })
+        .on_drop(cx.listener(|shell, paths: &ExternalPaths, _, cx| {
+            shell.add_files(
+                paths
+                    .paths()
+                    .iter()
+                    .take(MAX_ATTACHMENTS + 1)
+                    .cloned()
+                    .collect(),
+                cx,
+            );
+        }))
         .w_full()
         .items_end()
         .gap(t.space.hair)
@@ -291,6 +308,52 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                         .py(t.space.compact)
                         .child(
                             Textarea::new(composer_input)
+                                .on_paste({
+                                    let view = cx.entity().downgrade();
+                                    move |item, _, cx| {
+                                        if crate::remote_control_view::is_remote_input(cx) {
+                                            return true;
+                                        }
+                                        let mut paths = item
+                                            .entries()
+                                            .iter()
+                                            .filter_map(|entry| match entry {
+                                                ClipboardEntry::ExternalPaths(paths) => {
+                                                    Some(paths.paths())
+                                                }
+                                                _ => None,
+                                            })
+                                            .flatten()
+                                            .take(MAX_ATTACHMENTS + 1)
+                                            .peekable();
+                                        if paths.peek().is_some() {
+                                            return view
+                                                .update(cx, |shell, cx| {
+                                                    shell.add_files(paths.cloned().collect(), cx);
+                                                })
+                                                .is_ok();
+                                        }
+                                        if item
+                                            .entries()
+                                            .iter()
+                                            .any(|entry| matches!(entry, ClipboardEntry::String(_)))
+                                        {
+                                            return false;
+                                        }
+                                        if let Some(ClipboardEntry::Image(image)) = item
+                                            .entries()
+                                            .iter()
+                                            .find(|entry| matches!(entry, ClipboardEntry::Image(_)))
+                                        {
+                                            return view
+                                                .update(cx, |shell, cx| {
+                                                    shell.add_pasted_image(image, cx);
+                                                })
+                                                .is_ok();
+                                        }
+                                        false
+                                    }
+                                })
                                 .token(move |token, _, cx| {
                                     let Some((_, title, icon)) = selected_skill
                                         .as_ref()

@@ -65,7 +65,7 @@
 
 ## It's yours
 
-Add keys under **Models → API keys**. They stay in your keychain.
+Add keys under **Models → API keys**. They stay in your keychain. [Attach files in chat](docs/files.md).
 
 On phones, dictate, switch models, tap **+** for camera and photos, or **Allow** a waiting command. **Disconnect** from either device.
 

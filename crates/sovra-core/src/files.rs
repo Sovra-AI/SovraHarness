@@ -118,25 +118,31 @@ impl AttachmentState {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub struct PhotoBytes(pub Vec<u8>);
+pub struct ImageBytes(pub Vec<u8>);
 
-impl From<Vec<u8>> for PhotoBytes {
+impl From<Vec<u8>> for ImageBytes {
     fn from(bytes: Vec<u8>) -> Self {
         Self(bytes)
     }
 }
-impl std::fmt::Debug for PhotoBytes {
+impl std::fmt::Debug for ImageBytes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("PhotoBytes([redacted])")
+        f.write_str("ImageBytes([redacted])")
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileCommand {
+    PreparePastedImage {
+        session_id: String,
+        id: String,
+        name: String,
+        image: ImageBytes,
+    },
     PreparePhoto {
         session_id: String,
         id: String,
-        jpeg: PhotoBytes,
+        jpeg: ImageBytes,
     },
     Prepare {
         session_id: String,
@@ -268,6 +274,17 @@ pub trait FileStore: Send + Sync {
     fn read_document(&self, _name: &str, _bytes: &[u8]) -> Result<FileContent, FileError> {
         Err(FileError(
             "This copy of Sovra cannot read downloaded documents yet.".into(),
+        ))
+    }
+
+    fn prepare_pasted_image(
+        &self,
+        _id: &str,
+        _name: &str,
+        _image: &[u8],
+    ) -> Result<Attachment, FileError> {
+        Err(FileError(
+            "This computer cannot read pasted pictures.".into(),
         ))
     }
 

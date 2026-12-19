@@ -1,13 +1,15 @@
 # File reading in chat
 
-How the paperclip attaches files to a chat message, what readers extract, and
-how the document-reader helper covers long documents.
+Drag files from your file manager onto the chat message box, or copy files or a
+picture and paste them into the box with Ctrl+V (Windows or Linux) or Command+V
+(macOS). Pasting ordinary text inserts it in the message. To browse for files,
+open **+** and choose **Attach files**.
 
-The native paperclip opens the system file picker. Users can select multiple files,
-watch preparation, remove a file, and send a question or just the files. There is
-no upload to a provider during preparation. The composer explains that sending
-shares the prepared content with the selected service. Image thumbnails and file
-names remain visible in saved messages.
+Attachments appear above the message box while Sovra prepares them. You can remove
+an attachment before sending, or remove a file that couldn't be read and try
+another copy. Press **Send** to share the prepared content with the selected
+service, with or without a question. Preparation happens on your computer.
+Image thumbnails and file names remain visible in saved messages.
 
 ## Choosing the right model
 

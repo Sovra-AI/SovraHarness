@@ -1145,6 +1145,9 @@ async fn serve(
                 } else if let sovra_core::files::FileCommand::Prepare { session_id, id, .. }
                 | sovra_core::files::FileCommand::PreparePhoto {
                     session_id, id, ..
+                }
+                | sovra_core::files::FileCommand::PreparePastedImage {
+                    session_id, id, ..
                 } = command
                 {
                     let _ = events
