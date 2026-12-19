@@ -3347,7 +3347,7 @@ impl Render for Shell {
         let title_bar = (Self::app_owns_titlebar(window)
             || self.state.development.enabled
             || self.state.remote_control.generation.is_some())
-        .then(|| self.render_title_bar(cx));
+        .then(|| self.render_title_bar(window, cx));
         // Linux windows framed by the system have no bar of ours: the bell and the
         // update pill move to the bottom right instead, so they are always there.
         let has_bottom_status_controls = title_bar.is_none();
@@ -3563,13 +3563,19 @@ impl Shell {
 
     /// A drag strip in the chrome colour that names the open page, centred so it
     /// clears the macOS traffic lights and the Windows/Linux window controls alike.
-    fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_title_bar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let page = match self.state.route {
             ScreenRoute::Login => crate::WINDOW_BRAND,
             ScreenRoute::MainWorkspace => self.state.active_tab.label_in(&self.state.language),
         };
         let border = cx.theme().border;
         let muted_foreground = cx.theme().muted_foreground;
+        // Both badges and the bell must fit a narrow window, also with large text.
+        let narrow = design::WidthClass::of_window(window) == design::WidthClass::Compact;
         TitleBar::new()
             .sovra_surface(Surface::Chrome, cx)
             .border_color(border)
@@ -3586,12 +3592,22 @@ impl Shell {
                     .child(page),
             )
             .children(self.state.remote_control.generation.is_some().then(|| {
-                design::title_button("remote-control-badge", "Phone control on", cx)
+                let label = if narrow {
+                    "Phone on"
+                } else {
+                    "Phone control on"
+                };
+                design::title_button("remote-control-badge", label, cx)
                     .accessibility_label("Phone control is on. Open phone controls")
                     .on_click(cx.listener(|shell, _, _, cx| shell.open_remote_control(cx)))
             }))
             .children(self.state.development.enabled.then(|| {
-                design::title_button("development-mode-badge", "Development mode", cx)
+                let label = if narrow {
+                    "Dev mode"
+                } else {
+                    "Development mode"
+                };
+                design::title_button("development-mode-badge", label, cx)
                     .accessibility_label("Development mode is on. Open Settings")
                     .on_click(cx.listener(|shell, _, _, cx| {
                         shell.select_tab(NavTab::Settings, cx);
