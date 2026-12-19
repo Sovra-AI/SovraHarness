@@ -5,3 +5,5 @@
   panel under each button is showing, as it already did for More.
 - **Screen readers hear page titles and help text.** Every page now announces its title
   and its one-line description, and Projects announces its hints and explanations.
+- **Screen readers hear where the keyboard landed.** After opening a project or closing a
+  panel, a screen reader says "The project" and its name, or "Projects" on the list.

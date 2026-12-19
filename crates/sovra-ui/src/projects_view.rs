@@ -2240,10 +2240,18 @@ impl Render for ProjectsView {
             None => self.list(&shown, cx),
         };
         let accepts = project.is_some();
+        // The keyboard lands here after a page change. A name lets a screen
+        // reader say where the person now is.
+        let place = project.map_or_else(
+            || "Projects".to_owned(),
+            |project| format!("The project {}", project.name),
+        );
         let highlight = cx.theme().accent;
         v_flex()
             .id("projects-page")
             .test_support()
+            .role(Role::Group)
+            .aria_label(place)
             .track_focus(&self.page_focus)
             .tab_stop(false)
             .flex_1()

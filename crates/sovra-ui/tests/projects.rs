@@ -745,6 +745,28 @@ fn tab_still_works_after_a_panel_closes(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_screen_reader_is_told_which_page_the_keyboard_landed_on(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., vec![kitchen()]);
+    page.go(cx);
+    cx.update_window(page.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("projects-page").label().as_deref(),
+            Some("Projects")
+        );
+    })
+    .expect("window open");
+    page.click(cx, ("project-card", 0usize));
+    cx.update_window(page.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let landed = window.find("projects-page");
+        assert_eq!(landed.focused(), Some(true), "the page holds the keyboard");
+        assert_eq!(landed.label().as_deref(), Some("The project Kitchen refit"));
+    })
+    .expect("window open");
+}
+
+#[gpui_kit::test]
 fn putting_a_chat_in_a_project_keeps_the_cursor_in_the_name_box(cx: &mut TestAppContext) {
     let page = open(cx, 1280., 820., vec![kitchen()]);
     let mut thread = sovra_core::chat_history::ChatThread::new("tiles", Timestamp(1));

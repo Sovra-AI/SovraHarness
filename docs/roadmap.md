@@ -80,6 +80,10 @@ From [Models](models.md).
      optionally offered as a plugin's suggested connection. Hosted Foundry
      agents speak the Responses API, which Sovra does not support yet.
 
+## Screen readers
+
+- **Messages that appear on their own are not read out.** A screen reader says what the keyboard lands on and what changes under it, such as a button's new name. A warning or confirmation that appears elsewhere on a page (for example "Write something in the note first.") is shown but not spoken, on every page. The pinned interface library has no way to mark a message as one to announce. This needs that support in the library, or a deliberate choice to move the keyboard to each message.
+
 ## Install and phones
 
 - **Notifications on a closed phone.** Phones read the bell's list while connected; nothing wakes a closed phone app, since that would route news through Apple's or another push server. [Notifications and updates](notifications.md).

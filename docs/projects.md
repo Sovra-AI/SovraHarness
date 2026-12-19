@@ -109,6 +109,16 @@ their Sovra stops using the shared text. It cannot take back a copy someone alre
 What you share becomes one of the group's shared documents. Helpers on the
 computers of everyone who has it may use it, in ordinary chats as well, and that includes yours.
 
+## With a keyboard or a screen reader
+
+Everything on these pages works with Tab, Enter and Escape. A screen reader says
+each control's name, whether **Add**, **Share** and **More** are open, and
+where the keyboard landed after a page changes: "Projects", or "The project" and
+its name. **Delete** says "Delete project?" before the second press.
+
+**Limit:** a message that appears on its own, such as "Write something in the
+note first.", is shown but not read out. See the [roadmap](roadmap.md#screen-readers).
+
 ## Where it is kept
 
 Projects are saved with your chats in Sovra's own database. Copied files and
