@@ -550,7 +550,7 @@ fn a_hidden_folder_is_left_out_of_files_groups_and_totals() {
 
     let mut query = CatalogQuery::default();
     assert_eq!(store.catalogue(&query).unwrap().total_files, 4);
-    query.filter.hidden = vec![(root.id.clone(), "Kitchen/".into())];
+    query.filter.hidden = vec![(root.id, "Kitchen/".into())];
     let page = store.catalogue(&query).unwrap();
     assert_eq!(
         page.total_files, 2,
