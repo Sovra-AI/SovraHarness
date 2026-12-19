@@ -269,16 +269,10 @@ fn deleting_asks_twice_and_can_be_undone(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
-fn files_dropped_on_a_project_chat_join_the_project(cx: &mut TestAppContext) {
-    let page = open(cx, 1280., 820., vec![kitchen()]);
-    page.go(cx);
-    page.click(cx, ("project-card", 0usize));
-    page.click(cx, "project-new-chat");
-    page.asked();
+fn drop_photo(page: &Page, cx: &mut TestAppContext, on: &'static str) {
     cx.update_window(page.window.into(), |_, window, cx| {
         window.render_frame(cx);
-        let at = window.find("sovra-chat-main").bounds().center();
+        let at = window.find(on).bounds().center();
         let paths = gpui_kit::ExternalPaths(["/home/ann/tiles.jpg".into()].into_iter().collect());
         window.dispatch_event(
             gpui_kit::PlatformInput::FileDrop(gpui_kit::FileDropEvent::Entered {
@@ -292,14 +286,46 @@ fn files_dropped_on_a_project_chat_join_the_project(cx: &mut TestAppContext) {
             cx,
         );
     })
-    .unwrap();
+    .expect("window open");
     settle(cx);
+}
+
+#[gpui_kit::test]
+fn files_dropped_on_a_project_chat_join_the_project(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., vec![kitchen()]);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    page.click(cx, "project-new-chat");
+    page.asked();
+    drop_photo(&page, cx, "sovra-chat-main");
     assert_eq!(
         page.asked(),
         [ProjectCommand::AddPaths {
             id: "kitchen".into(),
             paths: vec!["/home/ann/tiles.jpg".into()]
         }]
+    );
+}
+
+#[gpui_kit::test]
+fn files_dropped_on_the_message_box_go_with_that_message_only(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., vec![kitchen()]);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    page.click(cx, "project-new-chat");
+    while page.commands.try_recv().is_ok() {}
+    drop_photo(&page, cx, "chat-composer-input");
+    let sent: Vec<_> = std::iter::from_fn(|| page.commands.try_recv().ok()).collect();
+    assert!(
+        sent.iter()
+            .any(|command| matches!(command, Command::Files(_))),
+        "{sent:?}"
+    );
+    assert!(
+        !sent
+            .iter()
+            .any(|command| matches!(command, Command::Projects(_))),
+        "{sent:?}"
     );
 }
 

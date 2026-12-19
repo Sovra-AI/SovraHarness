@@ -2360,7 +2360,11 @@ impl Shell {
 
         let session_id = self.state.session_id.clone();
         let id = self.next_file_id();
-        let draft = self.state.file_drafts.entry(session_id.clone()).or_default();
+        let draft = self
+            .state
+            .file_drafts
+            .entry(session_id.clone())
+            .or_default();
         let name = format!("Pasted picture.{}", image.format.extension());
         if image.bytes.len() as u64 > MAX_FILE_BYTES {
             draft.notice = Some("Copy a picture of at most 20 MB.".into());

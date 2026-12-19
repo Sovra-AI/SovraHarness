@@ -19,8 +19,9 @@ a new one. From inside a project, use **Add → A chat you already had**.
 
 ## Add things
 
-Press **Add**, or drag files and folders onto the project's page or onto one of
-its chats.
+Press **Add**, or drag files and folders onto the project's page or onto the
+conversation in one of its chats. A file dropped on the message box goes with that
+message only, as in any chat.
 
 | What you add | What happens |
 | --- | --- |

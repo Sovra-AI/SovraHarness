@@ -1186,7 +1186,9 @@ async fn serve(
                     session_id, id, ..
                 }
                 | sovra_core::files::FileCommand::PreparePastedImage {
-                    session_id, id, ..
+                    session_id,
+                    id,
+                    ..
                 } = command
                 {
                     let _ = events
