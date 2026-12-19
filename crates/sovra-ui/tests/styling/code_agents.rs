@@ -404,6 +404,21 @@ fn shortcuts_still_work_after_the_agents_page_opens_from_the_keyboard(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn shortcuts_work_as_soon_as_code_is_opened_from_another_page(cx: &mut TestAppContext) {
+    let desk = desk(cx, SIZES[1]);
+    desk.draw(cx, |window, cx| window.click("nav-chat", cx));
+    desk.draw(cx, |window, cx| window.click("nav-code", cx));
+    // Nothing in Code has been clicked.
+    desk.draw(cx, |window, cx| {
+        window.press(&shortcut("n"), cx);
+        assert!(
+            window.try_find("code-new-agent-title").is_some(),
+            "New agent opened straight after arriving on Code"
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn shortcuts_still_work_after_the_terminal_is_closed(cx: &mut TestAppContext) {
     let desk = desk(cx, SIZES[1]);
     desk.draw(cx, |window, cx| window.click("code-console-open", cx));

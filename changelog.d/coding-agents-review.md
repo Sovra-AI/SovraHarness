@@ -9,3 +9,4 @@
 - Paired phones and the bell are told about agents only when a card changed, not on every line an agent prints. Code stays quicker while agents are busy.
 - When **Bring into project** is refused, the reason is shown beside the button, on the card and under the conversation. Before, it was only under **More**, so the button seemed to do nothing.
 - Code shortcuts such as **New agent** keep working after **Terminal**, **Files**, **Review** or **More** is closed. Before, closing the terminal took the keyboard with it.
+- Code shortcuts work as soon as Code opens from the sidebar or a notification. Before, you had to click inside Code first.

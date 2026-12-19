@@ -176,12 +176,12 @@ impl CodeView {
         cx.notify();
     }
 
-    /// After the page changes or a panel opens or closes, gives the keyboard to the
+    /// After Code opens, its page changes or a panel opens or closes, gives the keyboard to the
     /// workspace when the control that had it is gone (the message box, a card's
     /// button, the terminal). Without this the workspace's shortcuts stop until
     /// something in it is clicked.
     pub(super) fn keep_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = (self.page, self.panels.strip, self.files_open);
+        let shown = Some((self.page, self.panels.strip, self.files_open));
         if self.drawn == shown {
             return;
         }

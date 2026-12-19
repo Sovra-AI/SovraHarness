@@ -333,7 +333,8 @@ pub(crate) struct CodeView {
     focus: gpui_kit::FocusHandle,
     /// The page and open panels last drawn. A change may have removed the control
     /// that had the keyboard (the message box, the terminal).
-    drawn: (Page, Strip, Option<bool>),
+    /// `None` when Code has just been opened from another page.
+    drawn: Option<(Page, Strip, Option<bool>)>,
     archived: bool,
     pending: Option<CodeCommand>,
     retry: Option<CodeCommand>,
@@ -687,7 +688,7 @@ impl CodeView {
             box_drag: None,
             box_edge_focus: cx.focus_handle(),
             focus: cx.focus_handle(),
-            drawn: (Page::Session, Strip::None, None),
+            drawn: None,
             archived: false,
             pending: None,
             retry: None,
@@ -849,6 +850,8 @@ impl CodeView {
     }
 
     pub(crate) fn load(&mut self, cx: &mut Context<Self>) {
+        // Code is being opened: its shortcuts must work before anything in it is clicked.
+        self.drawn = None;
         if self.pending.is_none() {
             self.send(CodeCommand::Load, cx);
         }
