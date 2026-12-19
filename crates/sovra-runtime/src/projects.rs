@@ -11,9 +11,11 @@ use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use sovra_core::file_index::{FileIndex, IndexCommand};
+use sovra_core::group::MAX_SHARED_ARTIFACT_BYTES;
 use sovra_core::projects::{
-    FileScope, MAX_PROJECT_NOTE, PROJECT_RECORD, Project, ProjectBook, ProjectCommand,
-    ProjectError, ProjectEvent, ProjectSource, SourceKind, note_file_name,
+    FileScope, JoinedProject, MAX_PROJECT_NOTE, PROJECT_RECORD, Project, ProjectBook,
+    ProjectCommand, ProjectError, ProjectEvent, ProjectSource, SharedPiece, SourceKind, chat_piece,
+    note_file_name, shared_text,
 };
 use sovra_core::{Command, Event, MemoryStore};
 use tokio::sync::watch;
@@ -439,6 +441,122 @@ impl Shared {
         .await;
     }
 
+    /// Reads the project's notes, and the saved work and chats the person
+    /// ticked, into the text a group would receive.
+    async fn prepare_share(
+        self: Arc<Self>,
+        id: String,
+        person: String,
+        with_saved: bool,
+        chats: Vec<String>,
+    ) {
+        let result = self.share_text(&id, &person, with_saved, &chats).await;
+        match result {
+            Ok(text) => self.say(ProjectEvent::ShareReady { id, text }).await,
+            Err(message) => self.failed(Some(&id), message).await,
+        }
+    }
+
+    async fn share_text(
+        &self,
+        id: &str,
+        person: &str,
+        with_saved: bool,
+        chats: &[String],
+    ) -> Result<String, String> {
+        const UNREADABLE: &str = "Part of this project could not be read. Nothing was shared.";
+        let book = self.gate.book().await?;
+        let project = book
+            .get(id)
+            .filter(|project| project.is_active())
+            .ok_or("This project is no longer here.")?;
+        let mut notes = Vec::new();
+        for source in &project.sources {
+            // What came from the group is the group's already.
+            let from_group = project
+                .joined
+                .as_ref()
+                .is_some_and(|joined| joined.note == source.path);
+            if source.kind != SourceKind::Note || from_group {
+                continue;
+            }
+            let text = tokio::fs::read_to_string(&source.path)
+                .await
+                .map_err(|_| UNREADABLE)?;
+            notes.push(SharedPiece {
+                title: source.label(),
+                text,
+            });
+        }
+        let (mut saved, mut spoken) = (Vec::new(), Vec::new());
+        if let Some(store) = &self.services.store {
+            if with_saved {
+                saved = store
+                    .list_artifacts()
+                    .await
+                    .map_err(|_| UNREADABLE)?
+                    .into_iter()
+                    .filter(|artifact| project.chats.contains(&artifact.source.session_id))
+                    .map(|artifact| SharedPiece {
+                        title: artifact.title,
+                        text: artifact.content,
+                    })
+                    .collect();
+            }
+            for chat in chats.iter().filter(|chat| project.chats.contains(chat)) {
+                let thread = store.chat_thread(chat).await.map_err(|_| UNREADABLE)?;
+                if let Some(thread) = thread {
+                    spoken.push(chat_piece(&thread, person));
+                }
+            }
+        }
+        shared_text(project, &notes, &saved, &spoken).map_err(|error| error.0)
+    }
+
+    /// Keeps what a group shared as a note in a project of this computer's own.
+    async fn join(&self, id: String, name: String, by: String, version: String, text: String) {
+        if text.trim().is_empty() || text.len() > MAX_SHARED_ARTIFACT_BYTES {
+            return self
+                .failed(Some(&id), "This shared project could not be added.".into())
+                .await;
+        }
+        let known = match self.gate.book().await {
+            Ok(book) => book.get(&id).cloned(),
+            Err(message) => return self.failed(Some(&id), message).await,
+        };
+        let written = self.home(&id).and_then(|home| {
+            let note = match known.as_ref().and_then(|project| project.joined.as_ref()) {
+                Some(joined) => joined.note.clone(),
+                None => free_path(&home, &note_file_name(&format!("From {by}")))?,
+            };
+            std::fs::write(&note, &text).map_err(|error| reason(&error))?;
+            Ok((home, note))
+        });
+        let (home, note) = match written {
+            Ok(written) => written,
+            Err(message) => return self.failed(Some(&id), message).await,
+        };
+        let root = home.clone();
+        let joined = JoinedProject {
+            shared: version,
+            by,
+            note,
+        };
+        let added = self
+            .run(Some(&id), |book| {
+                let mut changed = Vec::new();
+                if known.is_none() {
+                    changed.push(book.create(&id, &name, crate::now())?);
+                }
+                changed.push(book.set_joined(&id, &home, joined, crate::now())?);
+                Ok(changed)
+            })
+            .await;
+        if added && let Some(index) = &self.services.index_commands {
+            let _ = index.send(IndexCommand::AddRoot { path: root }).await;
+        }
+    }
+
     async fn load_chats(self: Arc<Self>, id: String) {
         let Some(store) = self.services.store.clone() else {
             return;
@@ -669,6 +787,22 @@ impl ProjectsRuntime {
                 self.jobs
                     .spawn_on(shared.add(id, Request::Note { title, text }), &self.handle);
             }
+            ProjectCommand::PrepareShare {
+                id,
+                person,
+                saved,
+                chats,
+            } => {
+                self.jobs
+                    .spawn_on(shared.prepare_share(id, person, saved, chats), &self.handle);
+            }
+            ProjectCommand::Join {
+                id,
+                name,
+                by,
+                shared: version,
+                text,
+            } => shared.join(id, name, by, version, text).await,
             ProjectCommand::LoadChats { id } => {
                 self.jobs.spawn_on(shared.load_chats(id), &self.handle);
             }

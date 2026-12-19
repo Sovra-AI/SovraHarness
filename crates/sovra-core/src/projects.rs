@@ -12,6 +12,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::Timestamp;
 
+mod sharing;
+pub use sharing::{
+    JoinedProject, OfferedProject, SHARED_PROJECT, SharedPiece, chat_piece, my_shared,
+    offered_projects, shared_text,
+};
+
 /// Kind under which projects are kept in the shared record table.
 pub const PROJECT_RECORD: &str = "project";
 pub const MAX_PROJECTS: usize = 500;
@@ -83,12 +89,12 @@ pub struct Project {
     /// Chats in the project, by conversation ID. A chat is in one project at most.
     #[serde(default)]
     pub chats: Vec<String>,
-    /// Recurring prompts that run in the project, by schedule ID.
-    #[serde(default)]
-    pub schedules: Vec<String>,
     /// The project's own folder for copied files and notes, once it has one.
     #[serde(default)]
     pub home: Option<PathBuf>,
+    /// Set when it was added from a group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joined: Option<JoinedProject>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[serde(default)]
@@ -176,6 +182,24 @@ pub enum ProjectCommand {
     LoadChats {
         id: String,
     },
+    /// Writes out what sharing would send, so the person can read it first.
+    /// Notes always go; saved work when `saved`; only the chats named.
+    PrepareShare {
+        id: String,
+        /// How the person is named in the chats they share.
+        person: String,
+        saved: bool,
+        chats: Vec<String>,
+    },
+    /// Adds a project someone shared with the group, or (when `id` exists)
+    /// brings this computer's copy up to `shared`.
+    Join {
+        id: String,
+        name: String,
+        by: String,
+        shared: String,
+        text: String,
+    },
     Delete {
         id: String,
     },
@@ -194,6 +218,11 @@ pub enum ProjectEvent {
         id: String,
         added: usize,
         problems: Vec<String>,
+    },
+    /// Exactly what sharing would send.
+    ShareReady {
+        id: String,
+        text: String,
     },
     Failed {
         id: Option<String>,
@@ -268,12 +297,6 @@ impl ProjectBook {
             .find(|project| project.chats.iter().any(|chat| chat == session_id))
     }
 
-    pub fn of_schedule(&self, schedule_id: &str) -> Option<&Project> {
-        self.projects
-            .iter()
-            .find(|project| project.schedules.iter().any(|id| id == schedule_id))
-    }
-
     /// Replaces or adds one project as saved.
     pub fn put(&mut self, project: Project) {
         match self.projects.iter_mut().find(|old| old.id == project.id) {
@@ -324,8 +347,8 @@ impl ProjectBook {
             about: String::new(),
             sources: Vec::new(),
             chats: Vec::new(),
-            schedules: Vec::new(),
             home: None,
+            joined: None,
             created_at: now,
             updated_at: now,
             deleted_at: None,
@@ -428,6 +451,29 @@ impl ProjectBook {
         Ok((project, removed))
     }
 
+    /// Records which version of the group's project this one holds.
+    pub fn set_joined(
+        &mut self,
+        id: &str,
+        home: &Path,
+        joined: JoinedProject,
+        now: Timestamp,
+    ) -> Result<Project, ProjectError> {
+        self.change(id, now, |project| {
+            project.home.get_or_insert_with(|| home.to_path_buf());
+            if !project.sources.iter().any(|s| s.path == joined.note) {
+                project.sources.push(ProjectSource {
+                    path: joined.note.clone(),
+                    kind: SourceKind::Note,
+                    on: true,
+                    shared: false,
+                });
+            }
+            project.joined = Some(joined);
+            Ok(())
+        })
+    }
+
     /// Moves a chat into a project, out of any other. Returns every project
     /// that changed.
     pub fn add_chat(
@@ -467,32 +513,6 @@ impl ProjectBook {
                 project.updated_at = now.max(project.updated_at);
                 changed.push(project.clone());
             }
-        }
-        changed
-    }
-
-    /// Runs a recurring prompt in a project, or (`None`) in no project.
-    pub fn set_schedule(
-        &mut self,
-        schedule_id: &str,
-        id: Option<&str>,
-        now: Timestamp,
-    ) -> Vec<Project> {
-        let mut changed = Vec::new();
-        for project in &mut self.projects {
-            let has = project.schedules.iter().any(|known| known == schedule_id);
-            let wants = id == Some(project.id.as_str()) && project.is_active();
-            if has == wants {
-                continue;
-            }
-            if wants {
-                project.schedules.push(schedule_id.to_owned());
-            } else {
-                project.schedules.retain(|known| known != schedule_id);
-            }
-            project.revision += 1;
-            project.updated_at = now.max(project.updated_at);
-            changed.push(project.clone());
         }
         changed
     }
@@ -679,6 +699,8 @@ pub struct ProjectsState {
     pub open: Option<String>,
     /// A project being given files, until the runtime answers.
     pub adding: Option<String>,
+    /// What sharing would send, once it is written out: project and text.
+    pub share: Option<(String, String)>,
     /// The last thing that went wrong, in the person's words.
     pub notice: Option<String>,
 }
@@ -707,6 +729,9 @@ impl ProjectsState {
                     self.adding = None;
                 }
                 self.notice = (!problems.is_empty()).then(|| problems.join(" "));
+            }
+            ProjectEvent::ShareReady { id, text } => {
+                self.share = Some((id.clone(), text.clone()));
             }
             ProjectEvent::Failed { id, message } => {
                 if id.is_none() || self.adding == *id {

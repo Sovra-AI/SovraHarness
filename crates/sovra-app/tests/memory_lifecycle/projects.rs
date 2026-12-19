@@ -263,3 +263,73 @@ fn a_deleted_project_keeps_its_secrets_and_comes_back() {
     assert!(fixture.sent().contains("TILECODE"));
     driver.close();
 }
+
+#[test]
+fn a_shared_project_carries_its_words_and_is_readable_where_it_lands() {
+    let fixture = Fixture::with_tools();
+    let quote = fixture.root.join("quote.txt");
+    std::fs::write(&quote, "Marble worktop price QUOTECODE.").unwrap();
+    let mut driver = fixture.start_with_index(Some(fixture.index()));
+    driver.project(ProjectCommand::Create {
+        id: "kitchen".into(),
+        name: "Kitchen".into(),
+        chat: None,
+    });
+    driver.add(ProjectCommand::AddPaths {
+        id: "kitchen".into(),
+        paths: vec![quote],
+    });
+    driver.add(ProjectCommand::AddNote {
+        id: "kitchen".into(),
+        title: "Colours".into(),
+        text: "The marble worktop should match NOTECODE.".into(),
+    });
+    driver.send(Command::Projects(ProjectCommand::PrepareShare {
+        id: "kitchen".into(),
+        person: "Ann".into(),
+        saved: true,
+        chats: Vec::new(),
+    }));
+    let Event::Projects(ProjectEvent::ShareReady { text, .. }) =
+        driver.wait(|event| matches!(event, Event::Projects(ProjectEvent::ShareReady { .. })))
+    else {
+        unreachable!()
+    };
+    assert!(
+        text.contains("NOTECODE") && text.contains("quote.txt"),
+        "{text}"
+    );
+    assert!(!text.contains("QUOTECODE"), "files are named, never sent");
+
+    // The same text, arriving on a computer that adds it.
+    let joined = driver.project(ProjectCommand::Join {
+        id: "theirs".into(),
+        name: "Kitchen".into(),
+        by: "Ann".into(),
+        shared: "ab".repeat(32),
+        text: text.clone(),
+    });
+    assert_eq!(joined.joined.as_ref().unwrap().by, "Ann");
+    let home = joined.home.clone().unwrap();
+    driver.read(&home, 1);
+    driver.send(Command::Projects(ProjectCommand::AddChat {
+        id: "theirs".into(),
+        session_id: "their-chat".into(),
+    }));
+    driver.changed();
+    fixture.sent();
+    driver.ask("their-chat", QUESTION);
+    assert!(fixture.sent().contains("NOTECODE"));
+
+    // A newer version replaces the words, and is the same one thing.
+    let newer = driver.project(ProjectCommand::Join {
+        id: "theirs".into(),
+        name: "Kitchen".into(),
+        by: "Ann".into(),
+        shared: "cd".repeat(32),
+        text: text.replace("NOTECODE", "NEWERCODE"),
+    });
+    assert_eq!(newer.sources.len(), 1);
+    let note = std::fs::read_to_string(&newer.sources[0].path).unwrap();
+    assert!(note.contains("NEWERCODE") && !note.contains("NOTECODE"));
+}

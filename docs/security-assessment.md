@@ -488,6 +488,12 @@ computer. Approved terminal commands, plugins and connected services are not lim
 it, and anyone who can read the data folder can read the copied files there. What a chat
 looks up is still sent to the AI that chat uses.
 
+Sharing a project with a group sends one text document. The person sees its text first;
+the preview stops after 6,000 characters and says how many more words are sent. It holds
+the project's instructions and notes, and the saved work and chats the person ticked. File
+and folder names are included. Their contents, their locations and remembered details are
+not. It then follows the rules for every document shared with that group.
+
 ### Many coding agents
 
 Coding agents can list the other agents in their project and send them short messages.

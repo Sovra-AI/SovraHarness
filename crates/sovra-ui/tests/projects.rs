@@ -5,14 +5,20 @@ use std::path::PathBuf;
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle, px, size};
+use sovra_core::artifacts::ArtifactKind;
+use sovra_core::group::{
+    DetailStatus, GroupCommand, GroupEvent, GroupProblem, OpHash, SharedArtifact,
+};
 use sovra_core::models::InterfaceScale;
 use sovra_core::projects::{
-    Project, ProjectBook, ProjectCommand, ProjectEvent, ProjectSource, SourceKind,
+    JoinedProject, Project, ProjectBook, ProjectCommand, ProjectEvent, ProjectSource,
+    SHARED_PROJECT, SourceKind,
 };
 use sovra_core::{Command, Event, NavTab, Timestamp};
 use sovra_runtime::Client;
 use sovra_ui::{Shell, design};
 
+use crate::groups::{MUM, dads_list, family};
 use crate::nav::click_in_sidebar;
 
 struct Page {
@@ -368,4 +374,153 @@ fn the_page_fits_every_window_and_text_size(cx: &mut TestAppContext) {
         })
         .unwrap();
     }
+}
+
+fn group_tells(page: &Page, cx: &mut TestAppContext, event: GroupEvent) {
+    page.events
+        .send_blocking(Event::Group(Box::new(event)))
+        .expect("headless test fixture is available");
+    settle(cx);
+}
+
+fn in_family(page: &Page, cx: &mut TestAppContext, shared: Vec<SharedArtifact>) {
+    group_tells(
+        page,
+        cx,
+        GroupEvent::Loaded {
+            this_computer: MUM,
+            group: Some(family()),
+        },
+    );
+    group_tells(page, cx, GroupEvent::Artifacts(shared));
+}
+
+#[gpui_kit::test]
+fn sharing_shows_the_exact_text_before_anything_is_sent(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 1600., vec![kitchen()]);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    page.click(cx, "project-share");
+    assert!(
+        page.shows(cx, "project-share-groups"),
+        "without a group it says how to get one"
+    );
+
+    in_family(&page, cx, Vec::new());
+    page.asked();
+    page.click(cx, "project-share-prepare");
+    assert!(matches!(
+        page.asked().as_slice(),
+        [ProjectCommand::PrepareShare { id, chats, saved: true, .. }] if id == "kitchen" && chats.is_empty()
+    ));
+    page.tell(
+        cx,
+        ProjectEvent::ShareReady {
+            id: "kitchen".into(),
+            text: "# Kitchen refit".into(),
+        },
+    );
+    assert!(page.shows(cx, "project-share-preview"));
+    while page.commands.try_recv().is_ok() {}
+    page.click(cx, "project-share-send");
+    let sent = std::iter::from_fn(|| page.commands.try_recv().ok())
+        .find_map(|command| match command {
+            Command::Group(GroupCommand::ShareArtifact {
+                title,
+                language,
+                content,
+                local_id,
+                with,
+                ..
+            }) => Some((title, language, content, local_id, with)),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        sent,
+        (
+            "Kitchen refit".into(),
+            SHARED_PROJECT.into(),
+            "# Kitchen refit".into(),
+            "kitchen".into(),
+            None
+        )
+    );
+    group_tells(
+        &page,
+        cx,
+        GroupEvent::Problem(GroupProblem::Other("Disk full".into())),
+    );
+    assert!(page.shows(cx, "projects-notice"), "a failed share says so");
+    assert!(
+        page.shows(cx, "project-share-send"),
+        "and can be tried again"
+    );
+}
+
+#[gpui_kit::test]
+fn a_project_from_the_group_is_added_and_kept_up_to_date(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 1600., Vec::new());
+    let shared = SharedArtifact {
+        id: OpHash([6; 32]),
+        title: "Trip to Rome".into(),
+        kind: ArtifactKind::Document,
+        language: SHARED_PROJECT.into(),
+        content: "# Trip to Rome".into(),
+        ..dads_list()
+    };
+    in_family(&page, cx, vec![dads_list(), shared.clone()]);
+    page.go(cx);
+    page.asked();
+    page.click(cx, ("project-join", 0usize));
+    let asked = page.asked();
+    let [
+        ProjectCommand::Join {
+            id,
+            name,
+            by,
+            shared: version,
+            text,
+        },
+    ] = asked.as_slice()
+    else {
+        panic!("{asked:?}");
+    };
+    assert_eq!((name.as_str(), by.as_str()), ("Trip to Rome", "Dad"));
+    assert_eq!(text, "# Trip to Rome");
+
+    let mut book = ProjectBook::default();
+    book.create(id, name, Timestamp(5)).unwrap();
+    let joined = book
+        .set_joined(
+            id,
+            std::path::Path::new("/data/projects/rome"),
+            JoinedProject {
+                shared: version.clone(),
+                by: by.clone(),
+                note: "/data/projects/rome/From Dad.md".into(),
+            },
+            Timestamp(6),
+        )
+        .unwrap();
+    page.tell(cx, ProjectEvent::Changed(Box::new(joined)));
+    assert!(page.shows(cx, "project-title"));
+    assert!(!page.shows(cx, "project-newer"));
+
+    let newer = SharedArtifact {
+        id: OpHash([7; 32]),
+        content: "# Trip to Rome, day two".into(),
+        replaces: vec![shared.id],
+        shared_at: Timestamp(9),
+        ..shared.clone()
+    };
+    let old = SharedArtifact {
+        status: DetailStatus::Replaced { by: vec![newer.id] },
+        ..shared
+    };
+    group_tells(&page, cx, GroupEvent::Artifacts(vec![newer, old]));
+    page.click(cx, "project-get-newer");
+    assert!(
+        matches!(page.asked().as_slice(), [ProjectCommand::Join { id: same, text, .. }] if same == id && text.ends_with("day two"))
+    );
 }

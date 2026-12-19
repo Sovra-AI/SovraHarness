@@ -4,12 +4,14 @@
 //! keeps only what is being typed. A name is enough to start, one **Add**
 //! button takes everything, and a section appears once there is something in it.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
     button::ButtonVariants as _,
+    checkbox::Checkbox,
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     switch::Switch,
@@ -23,7 +25,11 @@ use gpui_kit::{
 };
 use sovra_core::artifacts::ArtifactKind;
 use sovra_core::file_index::IndexStatus;
-use sovra_core::projects::{Project, ProjectCommand, ProjectSource, SourceKind};
+use sovra_core::group::{GroupCommand, GroupEvent, OpHash, PersonId};
+use sovra_core::projects::{
+    OfferedProject, Project, ProjectCommand, ProjectSource, SHARED_PROJECT, SourceKind, my_shared,
+    offered_projects,
+};
 use sovra_core::{Command, Timestamp, format_relative_time};
 
 use crate::RuntimeClient;
@@ -43,6 +49,7 @@ enum Panel {
     Chats,
     Name,
     About,
+    Share,
 }
 
 pub(crate) struct ProjectsView {
@@ -58,6 +65,13 @@ pub(crate) struct ProjectsView {
     /// A chat the person is putting into a project.
     filing: Option<String>,
     show_deleted: bool,
+    share_saved: bool,
+    /// Chats ticked for sharing. None are to begin with.
+    share_chats: BTreeSet<String>,
+    /// One person instead of everyone in the group.
+    share_with: Option<PersonId>,
+    /// The project on its way to the group, until the group answers.
+    sharing: Option<String>,
     picker: Option<Task<()>>,
     scroll: gpui_kit::ScrollHandle,
     _events: [Subscription; 2],
@@ -105,10 +119,24 @@ struct Shown {
     chats: Vec<ChatRow>,
     saved: Vec<SavedRow>,
     reading: Vec<PathBuf>,
+    group: Option<GroupShown>,
+    person: String,
+    /// What sharing the open project would send.
+    share_text: Option<String>,
+}
+
+/// The group on the Groups page, as far as projects go.
+struct GroupShown {
+    name: String,
+    can_share: bool,
+    others: Vec<(PersonId, String)>,
+    /// The open project as this computer last shared it.
+    mine: Option<OpHash>,
+    offered: Vec<OfferedProject>,
 }
 
 impl Shown {
-    fn of(shell: &Shell) -> Self {
+    fn of(shell: &Shell, cx: &App) -> Self {
         let state = &shell.state;
         let book = &state.projects.book;
         let mut chats: Vec<_> = state
@@ -143,7 +171,34 @@ impl Shown {
                 })
                 .collect(),
             reading: reading_folders(shell),
+            group: Self::group(shell, cx),
+            person: state.user.full_name.clone(),
+            share_text: state
+                .projects
+                .share
+                .as_ref()
+                .filter(|(id, _)| state.projects.open.as_ref() == Some(id))
+                .map(|(_, text)| text.clone()),
         }
+    }
+
+    fn group(shell: &Shell, cx: &App) -> Option<GroupShown> {
+        let groups = shell.groups(cx);
+        let me = groups.this_computer?;
+        let projects = &shell.state.projects;
+        Some(GroupShown {
+            name: groups.group.as_ref()?.name.clone(),
+            can_share: groups
+                .my_role()
+                .is_some_and(sovra_core::group::Role::writes),
+            others: groups.others(),
+            mine: projects
+                .open
+                .as_ref()
+                .and_then(|id| my_shared(id, &me, &groups.artifacts))
+                .map(|item| item.id),
+            offered: offered_projects(&projects.book, &me, &groups.artifacts),
+        })
     }
 
     fn chats_of(&self, project: &Project) -> Vec<&ChatRow> {
@@ -171,6 +226,20 @@ fn source_icon(kind: SourceKind) -> IconName {
         SourceKind::Folder => IconName::Folder,
         SourceKind::File => IconName::FileText,
         SourceKind::Note => IconName::StickyNote,
+    }
+}
+
+/// The start of what will be sent. Laying out half a megabyte on every draw
+/// would freeze the page.
+fn preview(text: &str) -> String {
+    const SHOWN: usize = 6_000;
+    match text.char_indices().nth(SHOWN) {
+        Some((end, _)) => format!(
+            "{}…\n\n(It goes on: about {} more words are sent too.)",
+            &text[..end],
+            text[end..].split_whitespace().count()
+        ),
+        None => text.to_owned(),
     }
 }
 
@@ -402,6 +471,10 @@ impl ProjectsView {
             creating: None,
             filing: None,
             show_deleted: false,
+            share_saved: true,
+            share_chats: BTreeSet::new(),
+            share_with: None,
+            sharing: None,
             picker: None,
             scroll: gpui_kit::ScrollHandle::new(),
             _events: events,
@@ -721,6 +794,58 @@ impl ProjectsView {
                         }))
                 })),
         );
+        let offered: Vec<_> = shown
+            .group
+            .iter()
+            .flat_map(|group| &group.offered)
+            .filter(|offer| offer.joined.is_none())
+            .collect();
+        if !offered.is_empty() && filing.is_none() {
+            page = page.child(
+                v_flex()
+                    .id("projects-offered")
+                    .test_support()
+                    .w_full()
+                    .gap(t.space.small)
+                    .child(section_title(
+                        "projects-offered-title",
+                        "Shared with you",
+                        cx,
+                    ))
+                    .children(offered.into_iter().enumerate().map(|(index, offer)| {
+                        let offer = offer.clone();
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(t.space.small)
+                            .p(t.space.medium)
+                            .sovra_surface(Surface::Matte, cx)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(t.layout.card_min_width)
+                                    .sovra_text(TextRole::Body, cx)
+                                    .child(design::paragraph(format!(
+                                        "{}, from {}",
+                                        offer.name, offer.by
+                                    ))),
+                            )
+                            .child(
+                                design::button(("project-join", index), "Add to my projects", cx)
+                                    .small()
+                                    .accessibility_label(format!(
+                                        "Add {} to my projects",
+                                        offer.name
+                                    ))
+                                    .on_click(
+                                        cx.listener(move |view, _, _, cx| view.join(&offer, cx)),
+                                    ),
+                            )
+                    })),
+            );
+        }
         if !deleted.is_empty() && filing.is_none() {
             page = page.child(
                 h_flex().child(
@@ -1008,6 +1133,32 @@ impl ProjectsView {
                             .on_click(cx.listener(|view, _, _, cx| view.toggle(Panel::Add, cx))),
                     )
                     .child(
+                        design::button(
+                            "project-share",
+                            if shown
+                                .group
+                                .as_ref()
+                                .is_some_and(|group| group.mine.is_some())
+                            {
+                                "Shared"
+                            } else {
+                                "Share"
+                            },
+                            cx,
+                        )
+                        .icon(IconName::Users)
+                        .tooltip("Share this project with your group")
+                        .selected(self.panel == Panel::Share)
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            // Each time starts from nothing ticked but saved work.
+                            view.share_chats.clear();
+                            view.share_saved = true;
+                            view.share_with = None;
+                            view.forget_preview(cx);
+                            view.toggle(Panel::Share, cx);
+                        })),
+                    )
+                    .child(
                         design::button("project-rename", "Rename", cx)
                             .ghost()
                             .small()
@@ -1060,6 +1211,333 @@ impl ProjectsView {
                     ),
             )
             .into_any_element()
+    }
+
+    /// How a share ended, as the group reports it.
+    pub(crate) fn group_event(&mut self, event: &GroupEvent, cx: &mut Context<Self>) {
+        match event {
+            GroupEvent::Shared { .. } if self.sharing.take().is_some() => {
+                self.panel = Panel::Closed;
+            }
+            GroupEvent::Problem(problem) if self.sharing.take().is_some() => {
+                if let Some(shell) = self.shell.upgrade() {
+                    let message = format!("This project was not shared. {}", problem.message());
+                    // The shell is being updated with this very event.
+                    cx.defer(move |cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.state.projects.notice = Some(message);
+                            shell.refresh(cx);
+                        });
+                    });
+                }
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn forget_preview(&self, cx: &mut Context<Self>) {
+        if let Some(shell) = self.shell.upgrade() {
+            shell.update(cx, |shell, _| shell.state.projects.share = None);
+        }
+        cx.notify();
+    }
+
+    fn send_to_group(
+        &mut self,
+        project: (String, String),
+        text: String,
+        newer_of: Option<OpHash>,
+        cx: &mut Context<Self>,
+    ) {
+        let (id, name) = project;
+        let sent =
+            cx.global::<RuntimeClient>()
+                .0
+                .send(Command::Group(GroupCommand::ShareArtifact {
+                    title: name,
+                    kind: ArtifactKind::Document,
+                    language: SHARED_PROJECT.into(),
+                    content: text,
+                    new_version_of: newer_of,
+                    local_id: id.clone(),
+                    with: self.share_with.filter(|_| newer_of.is_none()),
+                }));
+        match sent {
+            Ok(()) => self.sharing = Some(id),
+            Err(error) => tracing::warn!(%error, "a project was not shared"),
+        }
+        cx.notify();
+    }
+
+    fn share_panel(&self, shown: &Shown, project: &Project, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let panel = v_flex()
+            .id("project-share-panel")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .p(t.space.medium)
+            .sovra_surface(Surface::Matte, cx);
+        let Some(group) = shown.group.as_ref().filter(|group| group.can_share) else {
+            return panel
+                .child(caption(
+                    "project-share-no-group",
+                    if shown.group.is_some() {
+                        "You can read what this group shares, but not add to it. Ask an admin of the group to change what you can do."
+                    } else {
+                        "Sharing goes to a group: your family, friends or a team. Start one or join one first, then come back here."
+                    },
+                    cx,
+                ))
+                .child(h_flex().child(
+                    design::primary_button("project-share-groups", "Open Groups", cx).on_click(
+                        cx.listener(|view, _, _, cx| {
+                            if let Some(shell) = view.shell.upgrade() {
+                                shell.update(cx, |shell, cx| {
+                                    shell.select_tab(sovra_core::NavTab::Groups, cx);
+                                });
+                            }
+                        }),
+                    ),
+                ))
+                .into_any_element();
+        };
+        let saved = shown
+            .saved
+            .iter()
+            .filter(|saved| project.chats.contains(&saved.session_id))
+            .count();
+        let chats = shown.chats_of(project);
+        let id = project.id.clone();
+        if let Some(text) = &shown.share_text {
+            let (name, words, newer_of) = (project.name.clone(), text.clone(), group.mine);
+            let to = match self.share_with {
+                Some(person) if group.mine.is_none() => group
+                    .others
+                    .iter()
+                    .find(|(id, _)| *id == person)
+                    .map_or_else(|| group.name.clone(), |(_, name)| name.clone()),
+                _ => group.name.clone(),
+            };
+            let sending = self.sharing.is_some();
+            return panel
+                .child(section_title(
+                    "project-share-preview-title",
+                    "This is exactly what they get",
+                    cx,
+                ))
+                .child(
+                    div()
+                        .id("project-share-preview")
+                        .test_support()
+                        .w_full()
+                        .max_h(t.layout.composer_menu_max_height)
+                        .overflow_y_scroll()
+                        .p(t.space.small)
+                        .sovra_surface(Surface::Subtle, cx)
+                        .sovra_text(TextRole::Caption, cx)
+                        // The whole text is sent; a long one is cut short only on screen.
+                        .child(design::paragraph(preview(text))),
+                )
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap(t.space.small)
+                        .child(
+                            design::primary_button(
+                                "project-share-send",
+                                if sending {
+                                    "Sharing…".to_owned()
+                                } else if newer_of.is_some() {
+                                    "Share this version".to_owned()
+                                } else {
+                                    format!("Share with {to}")
+                                },
+                                cx,
+                            )
+                            .disabled(sending)
+                            .on_click(cx.listener(
+                                move |view, _, _, cx| {
+                                    view.send_to_group(
+                                        (id.clone(), name.clone()),
+                                        words.clone(),
+                                        newer_of,
+                                        cx,
+                                    );
+                                },
+                            )),
+                        )
+                        .child(
+                            design::button("project-share-back", "Change what's in it", cx)
+                                .disabled(sending)
+                                .on_click(cx.listener(|view, _, _, cx| view.forget_preview(cx))),
+                        ),
+                )
+                .into_any_element();
+        }
+        let person = shown.person.clone();
+        panel
+            .child(caption(
+                "project-share-help",
+                "Your instructions and notes go, with the names of your files and folders. The files themselves stay on this computer, and so does what Sovra remembers.",
+                cx,
+            ))
+            .when(saved > 0, |panel| {
+                panel.child(
+                    Checkbox::new("project-share-saved")
+                        .label(format!("Saved work ({saved})"))
+                        .checked(self.share_saved)
+                        .on_click(cx.listener(|view, on: &bool, _, cx| {
+                            view.share_saved = *on;
+                            cx.notify();
+                        })),
+                )
+            })
+            .when(!chats.is_empty(), |panel| {
+                panel
+                    .child(caption(
+                        "project-share-chats-help",
+                        "Tick any chats they may read:",
+                        cx,
+                    ))
+                    .children(chats.into_iter().enumerate().map(|(index, chat)| {
+                        let session = chat.id.clone();
+                        Checkbox::new(("project-share-chat", index))
+                            .label(chat.title.clone())
+                            .checked(self.share_chats.contains(&chat.id))
+                            .on_click(cx.listener(move |view, on: &bool, _, cx| {
+                                if *on {
+                                    view.share_chats.insert(session.clone());
+                                } else {
+                                    view.share_chats.remove(&session);
+                                }
+                                cx.notify();
+                            }))
+                    }))
+            })
+            .when(group.mine.is_none() && group.others.len() > 1, |panel| {
+                let everyone = format!("Everyone in {}", group.name);
+                panel.child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap(t.space.compact)
+                        .child(
+                            design::button("project-share-everyone", everyone, cx)
+                                .small()
+                                .selected(self.share_with.is_none())
+                                .toggled(self.share_with.is_none())
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.share_with = None;
+                                    cx.notify();
+                                })),
+                        )
+                        .children(group.others.iter().enumerate().map(
+                            |(index, (person, name))| {
+                                let person = *person;
+                                let chosen = self.share_with == Some(person);
+                                design::button(
+                                    ("project-share-person", index),
+                                    format!("Just {name}"),
+                                    cx,
+                                )
+                                .small()
+                                .selected(chosen)
+                                .toggled(chosen)
+                                .on_click(cx.listener(
+                                    move |view, _, _, cx| {
+                                        view.share_with = Some(person);
+                                        cx.notify();
+                                    },
+                                ))
+                            },
+                        )),
+                )
+            })
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .child(
+                        design::primary_button("project-share-prepare", "See what they get", cx)
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                send(
+                                    ProjectCommand::PrepareShare {
+                                        id: id.clone(),
+                                        person: person.clone(),
+                                        saved: view.share_saved,
+                                        chats: view.share_chats.iter().cloned().collect(),
+                                    },
+                                    cx,
+                                );
+                            })),
+                    )
+                    .children(group.mine.map(|shared| {
+                        let key = PendingDelete::project(&format!("share:{}", project.id));
+                        let armed = PendingDelete::is(cx, &key);
+                        design::button(
+                            "project-share-stop",
+                            if armed { "Stop sharing?" } else { "Stop sharing" },
+                            cx,
+                        )
+                        .tooltip("Their Sovra stops using it. Copies they made are theirs.")
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            let sure = view.shell.upgrade().is_some_and(|shell| {
+                                shell.update(cx, |shell, cx| shell.confirm_delete(key.clone(), cx))
+                            });
+                            if sure {
+                                let _ = cx
+                                    .global::<RuntimeClient>()
+                                    .0
+                                    .send(Command::Group(GroupCommand::Withdraw {
+                                        detail: shared,
+                                    }));
+                                view.panel = Panel::Closed;
+                            }
+                            cx.notify();
+                        }))
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// Adds a project from the group, or brings this computer's copy up to date.
+    fn join(&self, offer: &OfferedProject, cx: &mut Context<Self>) {
+        let Some(shell) = self.shell.upgrade() else {
+            return;
+        };
+        let (id, by, name, shared) = (
+            offer.joined.clone(),
+            offer.by.clone(),
+            offer.name.clone(),
+            offer.id,
+        );
+        shell.update(cx, |shell, cx| {
+            let Some(text) = shell
+                .groups(cx)
+                .artifacts
+                .iter()
+                .find(|item| item.id == shared)
+                .map(|item| item.content.to_string())
+            else {
+                return;
+            };
+            let id = id.unwrap_or_else(|| shell.state.fresh_project_id());
+            shell.state.projects.notice = None;
+            shell.state.projects.open = Some(id.clone());
+            send(
+                ProjectCommand::Join {
+                    id,
+                    name,
+                    by,
+                    shared: shared.to_hex(),
+                    text,
+                },
+                cx,
+            );
+            shell.refresh(cx);
+        });
     }
 
     fn about_panel(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1186,8 +1664,41 @@ impl ProjectsView {
             Panel::Note => page.child(self.note_panel(cx)),
             Panel::Chats => page.child(Self::chats_panel(shown, project, cx)),
             Panel::About => page.child(self.about_panel(cx)),
+            Panel::Share => page.child(self.share_panel(shown, project, cx)),
             Panel::Closed | Panel::Name => page,
         };
+        if let Some(offer) = shown.group.as_ref().and_then(|group| {
+            group
+                .offered
+                .iter()
+                .find(|offer| offer.joined.as_ref() == Some(&project.id) && offer.newer)
+        }) {
+            let offer = offer.clone();
+            page =
+                page.child(
+                    h_flex()
+                        .id("project-newer")
+                        .test_support()
+                        .w_full()
+                        .min_w_0()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(t.space.small)
+                        .p(t.space.medium)
+                        .sovra_surface(Surface::Subtle, cx)
+                        .child(div().flex_1().min_w(t.layout.card_min_width).child(
+                            design::paragraph(format!(
+                                "{} shared a newer version of this project.",
+                                offer.by
+                            )),
+                        ))
+                        .child(
+                            design::button("project-get-newer", "Get it", cx)
+                                .small()
+                                .on_click(cx.listener(move |view, _, _, cx| view.join(&offer, cx))),
+                        ),
+                );
+        }
         if !project.about.is_empty() && self.panel != Panel::About {
             page = page.child(caption("project-about-shown", project.about.clone(), cx));
         }
@@ -1345,7 +1856,7 @@ impl Render for ProjectsView {
             self.creating = None;
         }
         let notice = shell.read(cx).state.projects.notice.clone();
-        let shown = Shown::of(shell.read(cx));
+        let shown = Shown::of(shell.read(cx), cx);
         let project = shown.opened.as_ref().filter(|_| self.filing.is_none());
         let body = match project {
             Some(project) => self.detail(&shown, project, cx),

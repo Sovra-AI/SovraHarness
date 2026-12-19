@@ -5,3 +5,7 @@
   not used in your other chats. Deleting a project puts its chats away with it, and
   **Recently deleted** brings everything back. Type `/projects` in a chat to open the page.
   See [Projects](docs/projects.md).
+- **Share a project with your group.** Press **Share** in a project, tick the saved work
+  and chats they may read, look at the exact text, then send it. Others press **Add to my
+  projects**, and **Get it** when you share a newer version. Files stay on your computer;
+  only their names are sent.

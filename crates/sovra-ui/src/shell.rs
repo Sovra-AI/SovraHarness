@@ -1060,6 +1060,9 @@ impl Shell {
                         if let sovra_core::Event::Group(event) = &event {
                             shell.chat.share.apply(event);
                             shell
+                                .projects_view
+                                .update(cx, |view, cx| view.group_event(event, cx));
+                            shell
                                 .artifacts_view
                                 .update(cx, |view, cx| view.group_event(event, cx));
                             shell

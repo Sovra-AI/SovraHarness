@@ -73,6 +73,36 @@ looks up to the AI you chose, as any chat does.
   **Recently deleted** on the Projects page and press **Restore** to bring
   everything back. Until then, what it held stays out of your other chats.
 
+## Share it with a group
+
+You need to be in a [group](groups.md) first. Projects use the group that is open on
+the **Groups** page.
+
+1. Open the project and press **Share**.
+2. Untick **Saved work** if it should stay with you, and tick any chats they may read.
+   Nothing but saved work is ticked to begin with. In a group of three or more you can
+   choose one person instead of everyone.
+3. Press **See what they get**. Sovra shows the text that will be sent.
+4. Press **Share with** and the group's name.
+
+| Goes to the group | Stays on your computer |
+| --- | --- |
+| The project's name, instructions and notes | Your files and folders; only their names go |
+| Saved work, when ticked | What Sovra remembers from your chats |
+| Chats you tick, without pictures | Every other chat |
+
+It can be up to 512 KB. The other person sees it on their **Projects** page under
+**Shared with you** and presses **Add to my projects**. That makes a project of their
+own with your words in it as a note; their chats there are theirs. Nothing they add
+comes back to you unless they share their project too.
+
+To send changes, press **Shared** on the project, then **See what they get** and **Share
+this version**. They see **Get it** on their copy. **Stop sharing** asks once more, then
+their Sovra stops using the shared text. It cannot take back a copy someone already added.
+
+What you share becomes one of the group's shared documents. Helpers on everyone's
+computers may use it, in ordinary chats as well, and that includes yours.
+
 ## Where it is kept
 
 Projects are saved with your chats in Sovra's own database. Copied files and
@@ -80,4 +110,3 @@ notes are in `projects` inside the [data folder](configuration.md), readable onl
 by your user account on macOS and Linux. A removed copy is moved to a hidden
 `.removed` folder there. You can have up to 500 projects, each with 200 things.
 
-Sharing a project with a [group](groups.md) is not available yet.
