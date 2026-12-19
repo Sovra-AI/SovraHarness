@@ -136,13 +136,21 @@ mod tests {
                 "{address}"
             );
         }
-        for (typed, folder) in [
-            ("/home/someone/dice", "/home/someone/dice"),
-            ("file:///home/someone/dice", "/home/someone/dice"),
+        let mut folders = vec![
             ("~/plugins/dice", "/home/someone/plugins/dice"),
-            ("'/tmp/my plugin'", "/tmp/my plugin"),
             ("C:\\plugins\\dice", "C:\\plugins\\dice"),
-        ] {
+        ];
+        if cfg!(unix) {
+            // A path that starts with `/` is a full path only here.
+            folders.extend([
+                ("/home/someone/dice", "/home/someone/dice"),
+                ("file:///home/someone/dice", "/home/someone/dice"),
+                ("'/tmp/my plugin'", "/tmp/my plugin"),
+            ]);
+        } else {
+            folders.push(("file://C:\\plugins\\dice", "C:\\plugins\\dice"));
+        }
+        for (typed, folder) in folders {
             assert_eq!(
                 install_target(typed, Some(home)),
                 Ok(InstallTarget::Folder(PathBuf::from(folder))),

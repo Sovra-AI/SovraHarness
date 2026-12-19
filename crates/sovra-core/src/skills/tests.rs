@@ -706,7 +706,13 @@ fn say_shortcuts_follow_verified_install_sources_and_enabled_state() {
         installed.github = None;
         let folder_catalogue = SkillCatalog::new(say_plugin_skills(&installed, &package)).unwrap();
         assert!(folder_catalogue.find("say").is_none());
-        installed.catalog_url = "file:///plugins/my-copy-of-say".into();
+        // A full path on the system the test runs on.
+        installed.catalog_url = if cfg!(windows) {
+            "file://C:\\plugins\\my-copy-of-say"
+        } else {
+            "file:///plugins/my-copy-of-say"
+        }
+        .into();
         let local = SkillCatalog::new(say_plugin_skills(&installed, &package)).unwrap();
         assert_eq!(local.resolve("/say hello").is_ok(), enabled);
         let mut package = package;
