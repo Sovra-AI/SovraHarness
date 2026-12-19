@@ -20,16 +20,16 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, TestSupportExt as _, WeakEntity, Window, div,
-    prelude::FluentBuilder as _,
+    IntoElement, KeyDownEvent, ParentElement as _, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _,
+    WeakEntity, Window, div, prelude::FluentBuilder as _,
 };
 use sovra_core::artifacts::ArtifactKind;
 use sovra_core::file_index::IndexStatus;
 use sovra_core::group::{GroupCommand, GroupEvent, OpHash, PersonId};
 use sovra_core::projects::{
-    OfferedProject, Project, ProjectCommand, ProjectSource, SHARED_PROJECT, SourceKind,
-    has_shared_chat, my_shared, offered_projects,
+    MAX_PROJECT_ABOUT, MAX_PROJECT_NAME, MAX_PROJECT_NOTE, OfferedProject, Project, ProjectCommand,
+    ProjectSource, SHARED_PROJECT, SourceKind, has_shared_chat, my_shared, offered_projects,
 };
 use sovra_core::{Command, Timestamp, format_relative_time};
 
@@ -40,6 +40,10 @@ use crate::widgets::record_fields::{input, textarea};
 
 /// Chats offered under **Add**: the recent ones; older ones are one search away.
 const OFFERED_CHATS: usize = 20;
+
+/// A row that goes away when pressed lets the next one slide under the pointer.
+/// The second press of a double-click must not land on that one.
+const ROW_PAUSE: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// What is open under the project's name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +79,17 @@ pub(crate) struct ProjectsView {
     /// The project on its way to the group, until the group answers.
     sharing: Option<String>,
     picker: Option<Task<()>>,
+    /// The project the page last showed. A different one starts with nothing open.
+    seen: Option<String>,
+    /// The project whose note is being written, so it is not saved in another.
+    note_for: Option<String>,
+    /// The project whose instructions are being changed.
+    about_for: Option<String>,
+    /// A note on its way to this project. Its words stay until it is kept.
+    saving_note: Option<String>,
+    /// Chats moved in while the list is open. They keep their rows.
+    moved: Vec<String>,
+    row_pressed: Option<std::time::Instant>,
     scroll: gpui_kit::ScrollHandle,
     _events: [Subscription; 2],
 }
@@ -427,6 +442,9 @@ pub(crate) fn composer_strip(shell: &Shell, cx: &mut Context<Shell>) -> Option<A
     };
     let open = shell.project_uses_open;
     let add_id = project.id.clone();
+    let adding = shell.state.projects.adding.as_ref() == Some(&project.id);
+    // A file dropped on this chat is answered here, where the person is looking.
+    let notice = shell.state.projects.notice.clone();
     let bar = h_flex()
         .id("chat-project-strip")
         .test_support()
@@ -503,7 +521,21 @@ pub(crate) fn composer_strip(shell: &Shell, cx: &mut Context<Shell>) -> Option<A
             .min_w_0()
             .gap(t.space.compact)
             .children(list)
-            .child(bar)
+            .children(notice.map(|message| {
+                div()
+                    .id("chat-project-notice")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(message.clone())
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Caption, cx)
+                    .child(design::paragraph(message))
+            }))
+            .child(bar.when(adding, |bar| {
+                bar.child(caption("chat-project-adding", "Adding to the project…", cx))
+            }))
             .into_any_element(),
     )
 }
@@ -523,10 +555,10 @@ impl ProjectsView {
                 InputEvent::Change => cx.notify(),
                 _ => {}
             }),
-            cx.subscribe_in(&rename, window, |view, _, event, _, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    view.save_name(cx);
-                }
+            cx.subscribe_in(&rename, window, |view, _, event, _, cx| match event {
+                InputEvent::PressEnter { .. } => view.save_name(cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
             }),
         ];
         Self {
@@ -549,6 +581,12 @@ impl ProjectsView {
             share_with: None,
             sharing: None,
             picker: None,
+            seen: None,
+            note_for: None,
+            about_for: None,
+            saving_note: None,
+            moved: Vec::new(),
+            row_pressed: None,
             scroll: gpui_kit::ScrollHandle::new(),
             _events: events,
         }
@@ -558,12 +596,14 @@ impl ProjectsView {
     pub(crate) fn settle(&mut self, cx: &mut Context<Self>) {
         self.panel = Panel::Closed;
         self.more = false;
+        self.moved.clear();
         self.filing = None;
         self.scroll.set_offset(gpui_kit::Point::default());
         cx.notify();
     }
 
-    pub(crate) fn add_now(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn add_now(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.seen = Some(id.to_owned());
         self.panel = Panel::Add;
         cx.notify();
     }
@@ -623,13 +663,93 @@ impl ProjectsView {
 
     fn save_name(&mut self, cx: &mut Context<Self>) {
         let name = self.rename.read(cx).value().trim().to_owned();
-        if let Some(id) = self.open_id(cx)
-            && !name.is_empty()
-        {
-            send(ProjectCommand::Rename { id, name }, cx);
-            self.panel = Panel::Closed;
-            cx.notify();
+        let Some(id) = self.open_id(cx) else {
+            return;
+        };
+        if name.is_empty() {
+            return;
         }
+        if name.chars().count() > MAX_PROJECT_NAME {
+            // The typed name stays to be shortened.
+            self.say(
+                format!("Use a name of at most {MAX_PROJECT_NAME} characters."),
+                cx,
+            );
+            return;
+        }
+        send(ProjectCommand::Rename { id, name }, cx);
+        self.panel = Panel::Closed;
+        cx.notify();
+    }
+
+    fn say(&self, message: String, cx: &mut Context<Self>) {
+        if let Some(shell) = self.shell.upgrade() {
+            shell.update(cx, |shell, cx| {
+                shell.state.projects.notice = Some(message);
+                shell.refresh(cx);
+            });
+        }
+    }
+
+    /// Whether a press on a row that then goes away should count.
+    fn row_press(&mut self) -> bool {
+        let now = std::time::Instant::now();
+        let counts = self
+            .row_pressed
+            .is_none_or(|at| now.duration_since(at) > ROW_PAUSE);
+        if counts {
+            self.row_pressed = Some(now);
+        }
+        counts
+    }
+
+    /// Opens the note box. Words written for another project do not follow.
+    fn write_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.open_id(cx);
+        let other = self.note_for != id;
+        self.note.update(cx, |note, cx| {
+            if other {
+                note.set_value("", window, cx);
+            }
+            note.focus(window, cx);
+        });
+        self.note_for = id;
+        self.toggle(Panel::Note, cx);
+    }
+
+    /// Opens the instructions. What was being typed for this project is kept
+    /// when another panel was opened in between.
+    fn write_about(&mut self, about: String, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.open_id(cx);
+        let keep = id.is_some() && self.about_for == id;
+        self.about.update(cx, |state, cx| {
+            if !keep {
+                state.set_value(about, window, cx);
+            }
+            state.focus(window, cx);
+        });
+        self.about_for = id;
+        self.toggle(Panel::About, cx);
+    }
+
+    fn save_about(&mut self, cx: &mut Context<Self>) {
+        let about = self.about.read(cx).value().to_string();
+        let Some(id) = self.open_id(cx) else {
+            return;
+        };
+        if about.chars().count() > MAX_PROJECT_ABOUT {
+            self.say(
+                format!(
+                    "Use at most {MAX_PROJECT_ABOUT} characters, or add a note for longer text."
+                ),
+                cx,
+            );
+            return;
+        }
+        send(ProjectCommand::SetAbout { id, about }, cx);
+        self.about_for = None;
+        self.panel = Panel::Closed;
+        cx.notify();
     }
 
     fn open_id(&self, cx: &App) -> Option<String> {
@@ -640,6 +760,7 @@ impl ProjectsView {
 
     fn toggle(&mut self, panel: Panel, cx: &mut Context<Self>) {
         self.more = false;
+        self.moved.clear();
         self.panel = if self.panel == panel {
             Panel::Closed
         } else {
@@ -693,7 +814,7 @@ impl ProjectsView {
         }));
     }
 
-    fn save_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn save_note(&mut self, cx: &mut Context<Self>) {
         let text = self.note.read(cx).value().to_string();
         let (Some(shell), Some(id)) = (self.shell.upgrade(), self.open_id(cx)) else {
             return;
@@ -705,14 +826,20 @@ impl ProjectsView {
             });
             return;
         }
+        if text.chars().count() > MAX_PROJECT_NOTE {
+            self.say(
+                "This note is too long. Save it as a file and add that.".into(),
+                cx,
+            );
+            return;
+        }
         let title = note_title(&text);
+        self.saving_note = Some(id.clone());
         shell.update(cx, |shell, _| {
             shell.state.projects.adding = Some(id.clone());
             shell.state.projects.notice = None;
         });
         send(ProjectCommand::AddNote { id, title, text }, cx);
-        self.note
-            .update(cx, |state, cx| state.set_value("", window, cx));
         self.panel = Panel::Closed;
         cx.notify();
     }
@@ -809,7 +936,11 @@ impl ProjectsView {
                     let details = format!(
                         "{} · {} · {}",
                         things(project.sources.len()),
-                        chats(shown.chats_of(project).len()),
+                        chats(match shown.chats_of(project).len() {
+                            // Older chats are loaded when the project opens.
+                            0 => project.chats.len(),
+                            loaded => loaded,
+                        }),
                         format_relative_time(project.updated_at, now)
                     );
                     design::button(("project-card", index), "", cx)
@@ -969,9 +1100,11 @@ impl ProjectsView {
                                 design::button(("project-restore", index), "Restore", cx)
                                     .small()
                                     .accessibility_label(format!("Restore {}", project.name))
-                                    .on_click(move |_, _, cx| {
-                                        send(ProjectCommand::Restore { id: id.clone() }, cx);
-                                    }),
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        if view.row_press() {
+                                            send(ProjectCommand::Restore { id: id.clone() }, cx);
+                                        }
+                                    })),
                             )
                     }),
                 ));
@@ -1013,8 +1146,7 @@ impl ProjectsView {
                         design::button("project-add-note", "Write a note", cx)
                             .icon(IconName::StickyNote)
                             .on_click(cx.listener(|view, _, window, cx| {
-                                view.note.update(cx, |note, cx| note.focus(window, cx));
-                                view.toggle(Panel::Note, cx);
+                                view.write_note(window, cx);
                             })),
                     )
                     .child(
@@ -1053,9 +1185,8 @@ impl ProjectsView {
                     .flex_wrap()
                     .gap(t.space.small)
                     .child(
-                        design::primary_button("project-note-save", "Save note", cx).on_click(
-                            cx.listener(|view, _, window, cx| view.save_note(window, cx)),
-                        ),
+                        design::primary_button("project-note-save", "Save note", cx)
+                            .on_click(cx.listener(|view, _, _, cx| view.save_note(cx))),
                     )
                     .child(
                         design::button("project-note-cancel", "Cancel", cx)
@@ -1066,12 +1197,12 @@ impl ProjectsView {
     }
 
     /// Chats in no project, newest first. One press moves one in.
-    fn chats_panel(shown: &Shown, project: &Project, cx: &mut Context<Self>) -> AnyElement {
+    fn chats_panel(&self, shown: &Shown, project: &Project, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let offered: Vec<_> = shown
             .chats
             .iter()
-            .filter(|chat| !chat.in_project)
+            .filter(|chat| !chat.in_project || self.moved.contains(&chat.id))
             .take(OFFERED_CHATS)
             .collect();
         let none = offered.is_empty();
@@ -1094,19 +1225,26 @@ impl ProjectsView {
             ))
             .children(offered.into_iter().enumerate().map(|(index, thread)| {
                 let (id, session_id) = (project.id.clone(), thread.id.clone());
+                let moved = self.moved.contains(&thread.id);
                 design::button(("project-offer-chat", index), "", cx)
                     .ghost()
                     .w_full()
                     .justify_start()
-                    .accessibility_label(format!("Move {} here", thread.title))
+                    .disabled(moved)
+                    .accessibility_label(if moved {
+                        format!("Moved {} here", thread.title)
+                    } else {
+                        format!("Move {} here", thread.title)
+                    })
                     .child(
-                        Icon::new(IconName::Plus)
+                        Icon::new(if moved { IconName::Check } else { IconName::Plus })
                             .xsmall()
                             .flex_shrink_0()
                             .text_color(t.text_secondary),
                     )
                     .child(div().flex_1().min_w_0().truncate().text_left().child(thread.title.clone()))
-                    .on_click(move |_, _, cx| {
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.moved.push(session_id.clone());
                         send(
                             ProjectCommand::AddChat {
                                 id: id.clone(),
@@ -1114,7 +1252,8 @@ impl ProjectsView {
                             },
                             cx,
                         );
-                    })
+                        cx.notify();
+                    }))
             }))
             .child(
                 h_flex().child(
@@ -1147,7 +1286,12 @@ impl ProjectsView {
                 )
                 .child(
                     design::button("project-rename-save", "Save", cx)
+                        .disabled(self.rename.read(cx).value().trim().is_empty())
                         .on_click(cx.listener(|view, _, _, cx| view.save_name(cx))),
+                )
+                .child(
+                    design::button("project-rename-cancel", "Cancel", cx)
+                        .on_click(cx.listener(|view, _, _, cx| view.toggle(Panel::Name, cx))),
                 )
                 .into_any_element()
         } else {
@@ -1288,12 +1432,7 @@ impl ProjectsView {
                             .small()
                             .tooltip("What every chat in this project should know")
                             .on_click(cx.listener(move |view, _, window, cx| {
-                                let about = old_about.clone();
-                                view.about.update(cx, |state, cx| {
-                                    state.set_value(about, window, cx);
-                                    state.focus(window, cx);
-                                });
-                                view.toggle(Panel::About, cx);
+                                view.write_about(old_about.clone(), window, cx);
                             })),
                     )
                     .child(
@@ -1330,8 +1469,14 @@ impl ProjectsView {
     /// How a share ended, as the group reports it.
     pub(crate) fn group_event(&mut self, event: &GroupEvent, cx: &mut Context<Self>) {
         match event {
-            GroupEvent::Shared { .. } if self.sharing.take().is_some() => {
-                self.panel = Panel::Closed;
+            GroupEvent::Shared { .. } => {
+                // Another project may be on the page by now, with its own panel.
+                if let Some(id) = self.sharing.take()
+                    && self.panel == Panel::Share
+                    && self.seen.as_ref() == Some(&id)
+                {
+                    self.panel = Panel::Closed;
+                }
             }
             GroupEvent::Problem(problem) if self.sharing.take().is_some() => {
                 if let Some(shell) = self.shell.upgrade() {
@@ -1435,7 +1580,7 @@ impl ProjectsView {
                     .map_or_else(|| group.name.clone(), |(_, name)| name.clone()),
                 _ => group.name.clone(),
             };
-            let sending = self.sharing.is_some();
+            let sending = self.sharing.as_deref() == Some(project.id.as_str());
             return panel
                 .child(section_title(
                     "project-share-preview-title",
@@ -1696,19 +1841,15 @@ impl ProjectsView {
                     .gap(t.space.small)
                     .child(
                         design::primary_button("project-about-save", "Save", cx).on_click(
-                            cx.listener(|view, _, _, cx| {
-                                let about = view.about.read(cx).value().to_string();
-                                if let Some(id) = view.open_id(cx) {
-                                    send(ProjectCommand::SetAbout { id, about }, cx);
-                                    view.panel = Panel::Closed;
-                                    cx.notify();
-                                }
-                            }),
+                            cx.listener(|view, _, _, cx| view.save_about(cx)),
                         ),
                     )
                     .child(
                         design::button("project-about-cancel", "Cancel", cx)
-                            .on_click(cx.listener(|view, _, _, cx| view.toggle(Panel::About, cx))),
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.about_for = None;
+                                view.toggle(Panel::About, cx);
+                            })),
                     ),
             )
             .into_any_element()
@@ -1794,7 +1935,7 @@ impl ProjectsView {
         page = match self.panel {
             Panel::Add => page.child(Self::add_panel(cx)),
             Panel::Note => page.child(self.note_panel(cx)),
-            Panel::Chats => page.child(Self::chats_panel(shown, project, cx)),
+            Panel::Chats => page.child(self.chats_panel(shown, project, cx)),
             Panel::About => page.child(self.about_panel(cx)),
             Panel::Share => page.child(self.share_panel(shown, project, cx)),
             Panel::Closed | Panel::Name => page,
@@ -1909,14 +2050,16 @@ impl ProjectsView {
                                         thread.title
                                     ))
                                     .tooltip("Take this chat out of the project. It is kept, and your other chats can then use what was said in it.")
-                                    .on_click(move |_, _, cx| {
-                                        send(
-                                            ProjectCommand::RemoveChat {
-                                                session_id: remove_id.clone(),
-                                            },
-                                            cx,
-                                        );
-                                    }),
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        if view.row_press() {
+                                            send(
+                                                ProjectCommand::RemoveChat {
+                                                    session_id: remove_id.clone(),
+                                                },
+                                                cx,
+                                            );
+                                        }
+                                    })),
                             )
                     })),
             );
@@ -1991,6 +2134,35 @@ impl Render for ProjectsView {
             // The typed name is still there to try again.
             self.creating = None;
         }
+        let (open, note_kept) = {
+            let projects = &shell.read(cx).state.projects;
+            let answered = self
+                .saving_note
+                .as_ref()
+                .filter(|id| projects.adding.as_ref() != Some(*id))
+                .map(|_| projects.notice.is_none());
+            (
+                projects.opened().map(|project| project.id.clone()),
+                answered,
+            )
+        };
+        if open != self.seen {
+            self.seen = open;
+            self.panel = Panel::Closed;
+            self.more = false;
+            self.moved.clear();
+        }
+        if let Some(kept) = note_kept {
+            let id = self.saving_note.take();
+            if kept {
+                self.note_for = None;
+                self.note
+                    .update(cx, |state, cx| state.set_value("", window, cx));
+            } else if id == self.seen {
+                // The words are still there to try again.
+                self.panel = Panel::Note;
+            }
+        }
         let notice = shell.read(cx).state.projects.notice.clone();
         let shown = Shown::of(shell.read(cx), cx);
         let project = shown.opened.as_ref().filter(|_| self.filing.is_none());
@@ -2010,6 +2182,16 @@ impl Render for ProjectsView {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .p(t.space.large)
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" && (view.panel != Panel::Closed || view.more) {
+                    // What was typed stays for the next time the panel opens.
+                    view.panel = Panel::Closed;
+                    view.more = false;
+                    view.moved.clear();
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .when(accepts, |page| {
                 page.drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(highlight))
                     .on_drop(cx.listener(|view, paths: &ExternalPaths, _, cx| {

@@ -599,3 +599,151 @@ fn a_shared_project_says_who_has_it(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+fn garden() -> Project {
+    let mut book = ProjectBook::default();
+    book.create("garden", "Garden", Timestamp(3))
+        .expect("headless test fixture is available")
+}
+
+fn open_card(page: &Page, cx: &mut TestAppContext, name: &str) {
+    let label = format!("Open the project {name}");
+    let index = (0..2usize)
+        .find(|index| {
+            cx.update_window(page.window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window
+                    .try_find(("project-card", *index))
+                    .is_some_and(|card| card.label() == Some(label.as_str()))
+            })
+            .expect("headless test fixture is available")
+        })
+        .expect("the project is listed");
+    page.click(cx, ("project-card", index));
+}
+
+fn press(page: &Page, cx: &mut TestAppContext, key: &str) {
+    cx.simulate_keystrokes(page.window.into(), key);
+    settle(cx);
+}
+
+#[gpui_kit::test]
+fn enter_creates_the_project(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., Vec::new());
+    page.go(cx);
+    page.asked();
+    page.type_text(cx, "project-name-input", "Trip to Rome");
+    press(&page, cx, "enter");
+    let asked = page.asked();
+    assert!(
+        matches!(asked.first(), Some(ProjectCommand::Create { name, .. }) if name == "Trip to Rome"),
+        "{asked:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_note_that_was_not_kept_is_still_there_to_try_again(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., vec![kitchen()]);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    page.click(cx, "project-add");
+    page.click(cx, "project-add-note");
+    page.type_text(cx, "project-note-text", "Tiles are 60 by 60");
+    page.asked();
+    page.click(cx, "project-note-save");
+    let asked = page.asked();
+    assert!(
+        matches!(asked.as_slice(), [ProjectCommand::AddNote { text, .. }] if text == "Tiles are 60 by 60"),
+        "{asked:?}"
+    );
+    page.tell(
+        cx,
+        ProjectEvent::Failed {
+            id: Some("kitchen".into()),
+            message: "The note could not be saved.".into(),
+        },
+    );
+    assert!(page.shows(cx, "project-note-panel"), "the note box is back");
+    // Saving again sends the same words: nothing was thrown away.
+    page.click(cx, "project-note-save");
+    let again = page.asked();
+    assert!(
+        matches!(again.as_slice(), [ProjectCommand::AddNote { text, .. }] if text == "Tiles are 60 by 60"),
+        "{again:?}"
+    );
+    page.tell(
+        cx,
+        ProjectEvent::Added {
+            id: "kitchen".into(),
+            added: 1,
+            problems: Vec::new(),
+        },
+    );
+    assert!(!page.shows(cx, "project-note-panel"));
+}
+
+#[gpui_kit::test]
+fn a_note_begun_in_one_project_is_not_saved_in_another(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., vec![kitchen(), garden()]);
+    page.go(cx);
+    open_card(&page, cx, "Kitchen refit");
+    page.click(cx, "project-add");
+    page.click(cx, "project-add-note");
+    page.type_text(cx, "project-note-text", "Kitchen secret");
+    page.click(cx, "project-note-cancel");
+    page.click(cx, "project-back");
+    open_card(&page, cx, "Garden");
+    assert!(
+        !page.shows(cx, "project-note-panel"),
+        "nothing is left open"
+    );
+    page.click(cx, "project-add");
+    page.click(cx, "project-add-note");
+    page.asked();
+    page.click(cx, "project-note-save");
+    assert_eq!(page.asked(), [], "the other project's words did not follow");
+}
+
+#[gpui_kit::test]
+fn rename_can_be_cancelled_and_escape_closes_what_is_open(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., vec![kitchen()]);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    page.click(cx, "project-more");
+    page.click(cx, "project-rename");
+    assert!(page.shows(cx, "project-rename-input"));
+    page.click(cx, "project-rename-cancel");
+    assert!(page.shows(cx, "project-title"));
+
+    page.click(cx, "project-more");
+    page.click(cx, "project-rename");
+    press(&page, cx, "escape");
+    assert!(page.shows(cx, "project-title"), "Escape leaves the rename");
+    assert_eq!(page.asked(), [], "and nothing was changed");
+}
+
+#[gpui_kit::test]
+fn a_drop_on_a_project_chat_is_answered_in_the_chat(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., vec![kitchen()]);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    page.click(cx, "project-new-chat");
+    drop_photo(&page, cx, "sovra-chat-main");
+    assert!(
+        page.shows(cx, "chat-project-adding"),
+        "it says it is adding"
+    );
+    page.tell(
+        cx,
+        ProjectEvent::Added {
+            id: "kitchen".into(),
+            added: 0,
+            problems: vec!["tiles.jpg is too big to add.".into()],
+        },
+    );
+    assert!(!page.shows(cx, "chat-project-adding"));
+    assert!(
+        page.shows(cx, "chat-project-notice"),
+        "and why it was left out"
+    );
+}

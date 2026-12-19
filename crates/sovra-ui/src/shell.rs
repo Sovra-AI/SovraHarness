@@ -2813,7 +2813,7 @@ impl Shell {
     pub(crate) fn open_project_adding(&mut self, id: &str, cx: &mut Context<Self>) {
         self.open_project(id, cx);
         self.projects_view
-            .update(cx, crate::projects_view::ProjectsView::add_now);
+            .update(cx, |view, cx| view.add_now(id, cx));
     }
 
     pub(crate) fn close_project(&mut self, cx: &mut Context<Self>) {
