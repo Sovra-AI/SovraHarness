@@ -865,7 +865,13 @@ impl CodeView {
                 caption(format!("{} more after this", row.asks.len() - 1), cx).px(t.space.small),
             );
         }
-        card.children(self.card_actions(row, cx)).into_any_element()
+        // Why its work could not be brought in, beside the button that was pressed.
+        let problem = (row.copy == OwnCopy::ToBringIn)
+            .then(|| self.copy_problem("card", &row.id, cx))
+            .flatten();
+        card.children(problem.map(|problem| div().w_full().min_w_0().px(t.space.small).child(problem)))
+            .children(self.card_actions(row, cx))
+            .into_any_element()
     }
 
     /// What can be done with an agent from its card, besides opening it.
@@ -989,7 +995,34 @@ impl CodeView {
                         cx,
                     )
                 }))
+                .children(ready.then(|| self.copy_problem("open", session_id, cx)).flatten())
                 .children(ready.then(|| Self::bring_in_button("open", session_id, &row.title, cx)))
+                .into_any_element(),
+        )
+    }
+
+    /// What git last refused for this copy, such as "the project has a merge that
+    /// isn't finished". Shown where **Bring into project** is, so pressing it never
+    /// seems to do nothing; the same words are under More, with the git controls.
+    fn copy_problem(&self, place: &'static str, session_id: &str, cx: &App) -> Option<AnyElement> {
+        let shell = self.shell.upgrade()?;
+        let error = shell
+            .read(cx)
+            .state
+            .code
+            .git
+            .get(session_id)?
+            .error
+            .clone()?;
+        Some(
+            caption(error.clone(), cx)
+                .id(gpui_kit::SharedString::from(format!(
+                    "code-bring-in-problem-{place}-{session_id}"
+                )))
+                .test_support()
+                .role(Role::Alert)
+                .aria_label(error)
+                .text_color(cx.theme().danger)
                 .into_any_element(),
         )
     }

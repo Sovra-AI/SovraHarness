@@ -516,5 +516,29 @@ fn a_finished_copy_is_brought_in_from_its_conversation(cx: &mut TestAppContext) 
             })),
             "at {at:?}"
         );
+        // Refused: the reason stands beside the button, here and on the agent's card.
+        let why = "The project has a merge that isn't finished. Finish it or cancel it there, then bring this in.";
+        desk.deliver(
+            CodeEvent::GitFailed {
+                session_id: "three".into(),
+                message: why.into(),
+            },
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            // Read, not scrolled to: at the smallest window with large text the
+            // sentence is taller than the pane it scrolls in.
+            assert_eq!(
+                window.find("code-bring-in-problem-open-three").label(),
+                Some(why),
+                "at {at:?}"
+            );
+            show_all(window, cx);
+            assert_eq!(
+                window.find("code-bring-in-problem-card-three").label(),
+                Some(why),
+                "at {at:?}"
+            );
+        });
     }
 }

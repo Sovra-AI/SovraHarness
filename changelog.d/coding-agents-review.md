@@ -7,3 +7,4 @@
 - **Bring into project** stops being offered once Sovra has said there is nothing new to bring in.
 - On a computer with an old Git, own copies say "Update Git to version 2.38 or newer" in place of Git's usage text.
 - Paired phones and the bell are told about agents only when a card changed, not on every line an agent prints. Code stays quicker while agents are busy.
+- When **Bring into project** is refused, the reason is shown beside the button, on the card and under the conversation. Before, it was only under **More**, so the button seemed to do nothing.
