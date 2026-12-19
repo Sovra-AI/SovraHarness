@@ -1386,7 +1386,7 @@ impl ProjectsView {
             ))
             .when(saved > 0, |panel| {
                 panel.child(
-                    Checkbox::new("project-share-saved")
+                    Checkbox::new("project-share-saved").cursor_pointer()
                         .label(format!("Saved work ({saved})"))
                         .checked(self.share_saved)
                         .on_click(cx.listener(|view, on: &bool, _, cx| {
@@ -1404,7 +1404,7 @@ impl ProjectsView {
                     ))
                     .children(chats.into_iter().enumerate().map(|(index, chat)| {
                         let session = chat.id.clone();
-                        Checkbox::new(("project-share-chat", index))
+                        Checkbox::new(("project-share-chat", index)).cursor_pointer()
                             .label(chat.title.clone())
                             .checked(self.share_chats.contains(&chat.id))
                             .on_click(cx.listener(move |view, on: &bool, _, cx| {

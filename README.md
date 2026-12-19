@@ -145,8 +145,8 @@ Train a small model or teach a downloaded chat model with your text.
     <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed. See patterns.</td>
   </tr>
   <tr>
-    <td width="33%" valign="top"><b><a href="docs/projects.md">Projects</a></b><br>Keep the chats and files for one thing together.</td>
-    <td width="33%" valign="top"><b>Helpers</b><br>A team for the bigger jobs.</td>
+    <td width="33%" valign="top"><b><a href="docs/projects.md">Projects</a></b><br>Chats and files, together.</td>
+    <td width="33%" valign="top"><b>Helpers</b><br>A team for bigger jobs.</td>
     <td width="33%" valign="top"><b>Schedules</b><br>Every Monday at 9, send the headlines.</td>
   </tr>
   <tr>
