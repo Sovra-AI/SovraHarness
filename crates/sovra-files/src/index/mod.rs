@@ -949,6 +949,14 @@ fn io_error(error: &std::io::Error) -> IndexError {
 }
 const DB_ERROR: &str = "The local file index could not be updated: ";
 
+/// Starts a transaction that will write, waiting for its turn. One that reads
+/// first and writes later is refused at once, without waiting, when another
+/// connection wrote in between.
+fn writing(db: &mut Connection) -> Result<rusqlite::Transaction<'_>, IndexError> {
+    db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|error| db_error(&error))
+}
+
 fn db_error(error: &rusqlite::Error) -> IndexError {
     IndexError(format!(
         "{DB_ERROR}{error}. Check available disk space and retry."

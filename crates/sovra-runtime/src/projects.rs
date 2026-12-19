@@ -525,14 +525,25 @@ impl Shared {
             Err(message) => return self.failed(Some(&id), message).await,
         };
         let written = self.home(&id).and_then(|home| {
+            let mut kept = None;
             let note = match known.as_ref().and_then(|project| project.joined.as_ref()) {
-                Some(joined) => joined.note.clone(),
+                Some(joined) => {
+                    // Words the person changed stay, as a note of their own.
+                    let edited = std::fs::read(&joined.note)
+                        .is_ok_and(|now| fingerprint(&now) != joined.written);
+                    if edited {
+                        let own = free_path(&home, &note_file_name("My changed copy"))?;
+                        std::fs::rename(&joined.note, &own).map_err(|error| reason(&error))?;
+                        kept = Some(own);
+                    }
+                    joined.note.clone()
+                }
                 None => free_path(&home, &note_file_name(&format!("From {by}")))?,
             };
             std::fs::write(&note, &text).map_err(|error| reason(&error))?;
-            Ok((home, note))
+            Ok((home, note, kept))
         });
-        let (home, note) = match written {
+        let (home, note, kept) = match written {
             Ok(written) => written,
             Err(message) => return self.failed(Some(&id), message).await,
         };
@@ -541,6 +552,7 @@ impl Shared {
             shared: version,
             by,
             note,
+            written: fingerprint(text.as_bytes()),
         };
         let added = self
             .run(Some(&id), |book| {
@@ -549,6 +561,15 @@ impl Shared {
                     changed.push(book.create(&id, &name, crate::now())?);
                 }
                 changed.push(book.set_joined(&id, &home, joined, crate::now())?);
+                if let Some(path) = kept {
+                    let own = ProjectSource {
+                        path,
+                        kind: SourceKind::Note,
+                        on: true,
+                        shared: false,
+                    };
+                    changed.push(book.add_sources(&id, None, vec![own], crate::now())?);
+                }
                 Ok(changed)
             })
             .await;
@@ -638,6 +659,11 @@ fn reason(error: &std::io::Error) -> String {
 }
 
 /// A path in `folder` nothing uses yet: `quote.pdf`, then `quote (2).pdf`.
+fn fingerprint(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    sovra_core::group::OpHash(sha2::Sha256::digest(bytes).into()).to_hex()
+}
+
 fn free_path(folder: &Path, name: &str) -> Result<PathBuf, String> {
     let given = Path::new(name);
     let stem = given

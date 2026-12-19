@@ -330,6 +330,22 @@ fn a_shared_project_carries_its_words_and_is_readable_where_it_lands() {
         text: text.replace("NOTECODE", "NEWERCODE"),
     });
     assert_eq!(newer.sources.len(), 1);
-    let note = std::fs::read_to_string(&newer.sources[0].path).unwrap();
+    let path = newer.sources[0].path.clone();
+    let note = std::fs::read_to_string(&path).unwrap();
     assert!(note.contains("NEWERCODE") && !note.contains("NOTECODE"));
+
+    // Someone who wrote in it keeps what they wrote.
+    std::fs::write(&path, "My own words OWNCODE.").unwrap();
+    driver.send(Command::Projects(ProjectCommand::Join {
+        id: "theirs".into(),
+        name: "Kitchen".into(),
+        by: "Ann".into(),
+        shared: "ef".repeat(32),
+        text: "Third version.".into(),
+    }));
+    let latest = driver.changed();
+    assert_eq!(latest.sources.len(), 2);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "Third version.");
+    let own = std::fs::read_to_string(&latest.sources[1].path).unwrap();
+    assert!(own.contains("OWNCODE"));
 }

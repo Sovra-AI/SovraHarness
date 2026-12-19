@@ -1605,7 +1605,16 @@ impl ProjectsView {
                         let key = PendingDelete::project_thing(&project.id, &source.path);
                         let armed = PendingDelete::is(cx, &key);
                         let (id, path) = (project.id.clone(), source.path.clone());
+                        let opens = source.path.clone();
                         source_row(&shown.reading, project, source, index, cx).child(
+                            design::button(("project-source-open", index), "Open", cx)
+                                .ghost()
+                                .xsmall()
+                                .min_h(t.layout.compact_control_height)
+                                .accessibility_label(format!("Open {label}"))
+                                .tooltip("Opens it in the app your computer uses for it")
+                                .on_click(move |_, _, cx| cx.open_with_system(&opens)),
+                        ).child(
                             design::button(
                                 ("project-source-remove", index),
                                 if armed { "Remove?" } else { "" },

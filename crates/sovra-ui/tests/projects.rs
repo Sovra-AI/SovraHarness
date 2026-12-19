@@ -499,6 +499,7 @@ fn a_project_from_the_group_is_added_and_kept_up_to_date(cx: &mut TestAppContext
                 shared: version.clone(),
                 by: by.clone(),
                 note: "/data/projects/rome/From Dad.md".into(),
+                written: String::new(),
             },
             Timestamp(6),
         )

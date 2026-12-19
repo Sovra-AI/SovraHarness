@@ -26,6 +26,9 @@ pub struct JoinedProject {
     pub by: String,
     /// The note that holds what was shared.
     pub note: std::path::PathBuf,
+    /// Fingerprint of the note as it was written, to notice the person's own edits.
+    #[serde(default)]
+    pub written: String,
 }
 
 /// A titled piece of text that goes into the shared document.

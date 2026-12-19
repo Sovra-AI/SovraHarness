@@ -9,3 +9,5 @@
   and chats they may read, look at the exact text, then send it. Others press **Add to my
   projects**, and **Get it** when you share a newer version. Files stay on your computer;
   only their names are sent.
+- **Adding a folder while another is being read no longer fails.** Sovra could report
+  "database is locked" and leave the folder unread. It now waits for its turn.

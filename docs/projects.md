@@ -64,6 +64,8 @@ looks up to the AI you chose, as any chat does.
 
 ## Take things out, or delete a project
 
+- **Open** beside a thing opens it in the app your computer uses for it. That is how
+  to read or change a note, including one that came from a group.
 - **Remove** beside a thing asks once more, then takes it out. Your own files and
   folders are never touched. A folder that only this project used is also
   disconnected from search.
@@ -97,7 +99,8 @@ own with your words in it as a note; their chats there are theirs. Nothing they 
 comes back to you unless they share their project too.
 
 To send changes, press **Shared** on the project, then **See what they get** and **Share
-this version**. They see **Get it** on their copy. **Stop sharing** asks once more, then
+this version**. They see **Get it** on their copy. If they had written in the shared
+note, their version stays in the project as **My changed copy**. **Stop sharing** asks once more, then
 their Sovra stops using the shared text. It cannot take back a copy someone already added.
 
 What you share becomes one of the group's shared documents. Helpers on everyone's
