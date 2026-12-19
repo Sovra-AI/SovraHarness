@@ -146,6 +146,11 @@ fn ranking_is_stable_and_metadata_excludes_instruction_bodies() {
     assert_eq!(catalog.search("files")[0].name, "files");
     assert_eq!(catalog.search("WEB")[0].name, "web-search");
     assert_eq!(catalog.search("current information")[0].name, "web-search");
+    assert_eq!(
+        catalog.search("one thing together")[0].name,
+        "projects",
+        "the words on the card find it"
+    );
     assert_eq!(catalog.search("zzzzzz"), [] as [&Skill; 0]);
     assert_eq!(catalog.search("")[0].name, "files");
     let block = catalog.find("web-search").unwrap().instruction_block();

@@ -87,7 +87,8 @@ pub fn shared_text(
     let named: Vec<String> = project
         .sources
         .iter()
-        .filter(|source| source.kind != SourceKind::Note)
+        // Switched off is out of the project for now, and not part of what is shared.
+        .filter(|source| source.on && source.kind != SourceKind::Note)
         .map(|source| format!("- {}", source.label()))
         .collect();
     if !named.is_empty() {

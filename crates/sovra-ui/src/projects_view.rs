@@ -15,6 +15,7 @@ use gpui_kit::component::{
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     switch::Switch,
+    text::TextView,
     v_flex,
 };
 use gpui_kit::{
@@ -57,8 +58,9 @@ pub(crate) struct ProjectsView {
     name: Entity<InputState>,
     rename: Entity<InputState>,
     about: Entity<TextareaState>,
-    note_title: Entity<InputState>,
-    note_text: Entity<TextareaState>,
+    note: Entity<TextareaState>,
+    /// Rename, Instructions and Delete are showing.
+    more: bool,
     panel: Panel,
     /// The project being created; the typed name stays until it exists.
     creating: Option<String>,
@@ -251,6 +253,24 @@ fn source_icon(kind: SourceKind) -> IconName {
     }
 }
 
+/// What a note is called: its first line, cut short between words.
+fn note_title(text: &str) -> String {
+    const LONGEST: usize = 48;
+    let line = text
+        .lines()
+        .map(|line| line.trim().trim_start_matches('#').trim())
+        .find(|line| !line.is_empty())
+        .unwrap_or("Note");
+    if line.chars().count() <= LONGEST {
+        return line.to_owned();
+    }
+    let start: String = line.chars().take(LONGEST).collect();
+    start
+        .rsplit_once(' ')
+        .map_or(start.as_str(), |(words, _)| words)
+        .to_owned()
+}
+
 /// The start of what will be sent. Laying out half a megabyte on every draw
 /// would freeze the page.
 fn preview(text: &str) -> String {
@@ -290,18 +310,31 @@ fn caption(id: &'static str, text: impl Into<SharedString>, cx: &App) -> AnyElem
         .into_any_element()
 }
 
-/// One thing a project can read: its name, whether it is being read, and a switch.
+/// One thing a project can read: its name, whether it is being read, and a
+/// switch. On the project's page (`opens`) the name opens it, as a chat's does.
 fn source_row(
     reading: &[PathBuf],
     project: &Project,
     source: &ProjectSource,
     index: usize,
+    opens: bool,
     cx: &App,
 ) -> impl IntoElement + gpui_kit::ParentElement + use<> {
     let t = design::tokens(cx);
     let label = source.label();
     let reading = source.on && reading.contains(&source.path);
     let (id, path, on) = (project.id.clone(), source.path.clone(), source.on);
+    let icon = Icon::new(source_icon(source.kind))
+        .small()
+        .flex_shrink_0()
+        .text_color(t.text_secondary);
+    let name = div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .sovra_text(TextRole::Body, cx)
+        .when(!source.on, |name| name.text_color(t.text_secondary))
+        .child(label.clone());
     h_flex()
         .id(("project-source", index))
         .test_support()
@@ -310,21 +343,28 @@ fn source_row(
         .min_w_0()
         .items_center()
         .gap(t.space.small)
-        .child(
-            Icon::new(source_icon(source.kind))
-                .small()
-                .flex_shrink_0()
-                .text_color(t.text_secondary),
-        )
-        .child(
-            div()
+        .child(if opens {
+            let path = source.path.clone();
+            design::button(("project-source-open", index), "", cx)
+                .ghost()
                 .flex_1()
                 .min_w_0()
-                .truncate()
-                .sovra_text(TextRole::Body, cx)
-                .when(!source.on, |name| name.text_color(t.text_secondary))
-                .child(label.clone()),
-        )
+                .justify_start()
+                .accessibility_label(format!("Open {label}"))
+                .tooltip("Opens it in the app your computer uses for it")
+                .child(icon)
+                .child(name.text_left())
+                .on_click(move |_, _, cx| cx.open_with_system(&path))
+                .into_any_element()
+        } else {
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(t.space.small)
+                .child(icon)
+                .child(name)
+                .into_any_element()
+        })
         .when(reading, |row| {
             row.child(
                 div()
@@ -374,7 +414,8 @@ pub(crate) fn composer_strip(shell: &Shell, cx: &mut Context<Shell>) -> Option<A
     let project = shell.state.chat_project().filter(|p| p.is_active())?;
     let id = project.id.clone();
     let using = match project.in_use() {
-        0 => "Nothing to read yet".to_owned(),
+        0 if project.sources.is_empty() => "Add something to read".to_owned(),
+        0 => "Everything is switched off".to_owned(),
         1 => "Using 1 thing".to_owned(),
         count => format!("Using {count} things"),
     };
@@ -433,24 +474,23 @@ pub(crate) fn composer_strip(shell: &Shell, cx: &mut Context<Shell>) -> Option<A
                 })),
         );
     let reading = reading_folders(shell);
-    let list = (open && !project.sources.is_empty()).then(|| {
-        v_flex()
-            .id("chat-project-sources")
-            .test_support()
-            .w_full()
-            .max_h(t.layout.composer_menu_compact_max_height)
-            .overflow_y_scroll()
-            .gap(t.space.compact)
-            .p(t.space.small)
-            .sovra_surface(Surface::Subtle, cx)
-            .children(
-                project
-                    .sources
-                    .iter()
-                    .enumerate()
-                    .map(|(index, source)| source_row(&reading, project, source, index, cx)),
-            )
-    });
+    let list =
+        (open && !project.sources.is_empty()).then(|| {
+            v_flex()
+                .id("chat-project-sources")
+                .test_support()
+                .w_full()
+                .max_h(t.layout.composer_menu_compact_max_height)
+                .overflow_y_scroll()
+                .gap(t.space.compact)
+                .p(t.space.small)
+                .sovra_surface(Surface::Subtle, cx)
+                .children(
+                    project.sources.iter().enumerate().map(|(index, source)| {
+                        source_row(&reading, project, source, index, false, cx)
+                    }),
+                )
+        });
     Some(
         v_flex()
             .w_full()
@@ -468,7 +508,8 @@ impl ProjectsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Kitchen refit"));
+        let name =
+            cx.new(|cx| InputState::new(window, cx).placeholder("For example: Kitchen refit"));
         let rename = input("", window, cx);
         let events = [
             cx.subscribe_in(&name, window, |view, _, event, _, cx| match event {
@@ -487,8 +528,12 @@ impl ProjectsView {
             name,
             rename,
             about: textarea("", window, cx),
-            note_title: cx.new(|cx| InputState::new(window, cx).placeholder("Measurements")),
-            note_text: textarea("", window, cx),
+            note: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(3, 10)
+                    .placeholder("Write or paste anything Sovra should know here")
+            }),
+            more: false,
             panel: Panel::Closed,
             creating: None,
             filing: None,
@@ -506,6 +551,7 @@ impl ProjectsView {
     /// Back to a quiet page: nothing open, scrolled to the top.
     pub(crate) fn settle(&mut self, cx: &mut Context<Self>) {
         self.panel = Panel::Closed;
+        self.more = false;
         self.filing = None;
         self.scroll.set_offset(gpui_kit::Point::default());
         cx.notify();
@@ -517,8 +563,19 @@ impl ProjectsView {
     }
 
     /// The person is choosing a project for this chat.
-    pub(crate) fn file_chat(&mut self, session_id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn file_chat(
+        &mut self,
+        session_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.filing = Some(session_id.to_owned());
+        self.type_name(window, cx);
+    }
+
+    /// Puts the cursor in the new project's name.
+    pub(crate) fn type_name(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.name.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
     }
 
@@ -576,6 +633,7 @@ impl ProjectsView {
     }
 
     fn toggle(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        self.more = false;
         self.panel = if self.panel == panel {
             Panel::Closed
         } else {
@@ -630,8 +688,7 @@ impl ProjectsView {
     }
 
     fn save_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.note_text.read(cx).value().to_string();
-        let title = self.note_title.read(cx).value().trim().to_owned();
+        let text = self.note.read(cx).value().to_string();
         let (Some(shell), Some(id)) = (self.shell.upgrade(), self.open_id(cx)) else {
             return;
         };
@@ -642,19 +699,13 @@ impl ProjectsView {
             });
             return;
         }
-        let title = if title.is_empty() {
-            "Note".into()
-        } else {
-            title
-        };
+        let title = note_title(&text);
         shell.update(cx, |shell, _| {
             shell.state.projects.adding = Some(id.clone());
             shell.state.projects.notice = None;
         });
         send(ProjectCommand::AddNote { id, title, text }, cx);
-        self.note_title
-            .update(cx, |state, cx| state.set_value("", window, cx));
-        self.note_text
+        self.note
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.panel = Panel::Closed;
         cx.notify();
@@ -955,7 +1006,10 @@ impl ProjectsView {
                     .child(
                         design::button("project-add-note", "Write a note", cx)
                             .icon(IconName::StickyNote)
-                            .on_click(cx.listener(|view, _, _, cx| view.toggle(Panel::Note, cx))),
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.note.update(cx, |note, cx| note.focus(window, cx));
+                                view.toggle(Panel::Note, cx);
+                            })),
                     )
                     .child(
                         design::button("project-add-chat", "A chat you already had", cx)
@@ -982,16 +1036,11 @@ impl ProjectsView {
             .p(t.space.medium)
             .sovra_surface(Surface::Matte, cx)
             .child(
-                Input::new(&self.note_title)
-                    .id("project-note-title")
-                    .aria_label("Note title"),
-            )
-            .child(
                 div()
                     .id("project-note-text")
                     .test_support()
                     .w_full()
-                    .child(Textarea::new(&self.note_text).aria_label("Note")),
+                    .child(Textarea::new(&self.note).aria_label("Note")),
             )
             .child(
                 h_flex()
@@ -1117,6 +1166,8 @@ impl ProjectsView {
                     design::button("project-back", "All projects", cx)
                         .ghost()
                         .small()
+                        // Lines up with the title below it.
+                        .px_0()
                         .icon(IconName::ArrowLeft)
                         .on_click(cx.listener(|view, _, _, cx| {
                             if let Some(shell) = view.shell.upgrade() {
@@ -1187,6 +1238,32 @@ impl ProjectsView {
                         }))
                     })
                     .child(
+                        design::button("project-more", "More", cx)
+                            .ghost()
+                            .icon(if self.more {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            })
+                            .selected(self.more)
+                            .toggled(self.more)
+                            .tooltip("Rename, instructions and delete")
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.more = !view.more;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .when(self.more, |header| {
+                header.child(
+                    h_flex()
+                        .id("project-more-actions")
+                        .test_support()
+                        .w_full()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(t.space.small)
+                    .child(
                         design::button("project-rename", "Rename", cx)
                             .ghost()
                             .small()
@@ -1194,6 +1271,7 @@ impl ProjectsView {
                                 let name = old_name.clone();
                                 view.rename.update(cx, |state, cx| {
                                     state.set_value(name, window, cx);
+                                    state.focus(window, cx);
                                 });
                                 view.toggle(Panel::Name, cx);
                             })),
@@ -1207,6 +1285,7 @@ impl ProjectsView {
                                 let about = old_about.clone();
                                 view.about.update(cx, |state, cx| {
                                     state.set_value(about, window, cx);
+                                    state.focus(window, cx);
                                 });
                                 view.toggle(Panel::About, cx);
                             })),
@@ -1236,8 +1315,9 @@ impl ProjectsView {
                                 cx.notify();
                             },
                         )),
-                    ),
-            )
+                    )
+                )
+            })
             .into_any_element()
     }
 
@@ -1367,7 +1447,11 @@ impl ProjectsView {
                         .sovra_surface(Surface::Subtle, cx)
                         .sovra_text(TextRole::Caption, cx)
                         // The whole text is sent; a long one is cut short only on screen.
-                        .child(design::paragraph(preview(text))),
+                        .child(
+                            TextView::markdown("project-share-text", preview(text))
+                                .selectable(true)
+                                .scrollable(false),
+                        ),
                 )
                 .child(
                     h_flex()
@@ -1409,7 +1493,7 @@ impl ProjectsView {
         panel
             .child(caption(
                 "project-share-help",
-                "Your instructions and notes go, with the names of your files and folders. The files themselves stay on this computer, and so does what Sovra remembers.",
+                "They get your instructions, your notes and the names of your files. The files themselves, anything switched off and what Sovra remembers stay on this computer.",
                 cx,
             ))
             .when(saved > 0, |panel| {
@@ -1617,7 +1701,7 @@ impl ProjectsView {
             .test_support()
             .w_full()
             .min_w_0()
-            .gap(t.space.small)
+            .gap(t.space.compact)
             .child(section_title(
                 "project-sources-title",
                 "What Sovra can use here",
@@ -1633,16 +1717,7 @@ impl ProjectsView {
                         let key = PendingDelete::project_thing(&project.id, &source.path);
                         let armed = PendingDelete::is(cx, &key);
                         let (id, path) = (project.id.clone(), source.path.clone());
-                        let opens = source.path.clone();
-                        source_row(&shown.reading, project, source, index, cx).child(
-                            design::button(("project-source-open", index), "Open", cx)
-                                .ghost()
-                                .xsmall()
-                                .min_h(t.layout.compact_control_height)
-                                .accessibility_label(format!("Open {label}"))
-                                .tooltip("Opens it in the app your computer uses for it")
-                                .on_click(move |_, _, cx| cx.open_with_system(&opens)),
-                        ).child(
+                        source_row(&shown.reading, project, source, index, true, cx).child(
                             design::button(
                                 ("project-source-remove", index),
                                 if armed { "Remove?" } else { "" },
@@ -1737,7 +1812,11 @@ impl ProjectsView {
                 );
         }
         if !project.about.is_empty() && self.panel != Panel::About {
-            page = page.child(caption("project-about-shown", project.about.clone(), cx));
+            page = page.child(caption(
+                "project-about-shown",
+                format!("Every chat here knows: {}", project.about),
+                cx,
+            ));
         }
         if nothing && self.panel == Panel::Closed {
             page = page.child(caption(
@@ -1745,9 +1824,6 @@ impl ProjectsView {
                 "Press New chat and ask away. To let Sovra read something, press Add or drag files and folders here.",
                 cx,
             ));
-        }
-        if !project.sources.is_empty() {
-            page = page.child(Self::sources(shown, project, cx));
         }
         if !chats.is_empty() {
             page = page.child(
@@ -1824,6 +1900,9 @@ impl ProjectsView {
                             )
                     })),
             );
+        }
+        if !project.sources.is_empty() {
+            page = page.child(Self::sources(shown, project, cx));
         }
         if !saved.is_empty() {
             page = page.child(

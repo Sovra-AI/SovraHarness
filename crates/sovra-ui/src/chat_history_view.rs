@@ -624,7 +624,9 @@ fn render_thread_actions(
                 "Put this conversation in a project",
                 cx,
             )
-            .on_click(cx.listener(move |shell, _, _, cx| shell.choose_project_for(&id, cx)))
+            .on_click(
+                cx.listener(move |shell, _, window, cx| shell.choose_project_for(&id, window, cx)),
+            )
         }))
         .child({
             // Deleting asks twice: the first click only arms the button.

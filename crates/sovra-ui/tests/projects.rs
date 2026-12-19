@@ -226,8 +226,7 @@ fn a_note_is_written_inside_the_project(cx: &mut TestAppContext) {
     page.click(cx, ("project-card", 0usize));
     page.click(cx, "project-add");
     page.click(cx, "project-add-note");
-    page.type_text(cx, "project-note-title", "Colours");
-    page.type_text(cx, "project-note-text", "Sage green");
+    page.type_text(cx, "project-note-text", "Colours");
     page.asked();
     page.click(cx, "project-note-save");
     assert_eq!(
@@ -235,7 +234,7 @@ fn a_note_is_written_inside_the_project(cx: &mut TestAppContext) {
         [ProjectCommand::AddNote {
             id: "kitchen".into(),
             title: "Colours".into(),
-            text: "Sage green".into()
+            text: "Colours".into()
         }]
     );
 }
@@ -246,6 +245,7 @@ fn deleting_asks_twice_and_can_be_undone(cx: &mut TestAppContext) {
     page.go(cx);
     page.click(cx, ("project-card", 0usize));
     page.asked();
+    page.click(cx, "project-more");
     page.click(cx, "project-delete");
     assert_eq!(page.asked(), []);
     page.click(cx, "project-delete");
@@ -364,6 +364,8 @@ fn the_page_fits_every_window_and_text_size(cx: &mut TestAppContext) {
             window.render_frame(cx);
             window.click(("project-card", 0usize), cx);
             window.render_frame(cx);
+            window.click("project-more", cx);
+            window.render_frame(cx);
             for id in ["project-new-chat", "project-add", "project-delete"] {
                 let item = window.find(id).bounds();
                 assert!(
@@ -421,6 +423,20 @@ fn sharing_shows_the_exact_text_before_anything_is_sent(cx: &mut TestAppContext)
         },
     );
     assert!(page.shows(cx, "project-share-preview"));
+    // Changing the project drops a preview that no longer matches it.
+    let mut book = ProjectBook::new(vec![kitchen()]);
+    let renamed = book
+        .rename("kitchen", "Kitchen refit", Timestamp(20))
+        .unwrap();
+    page.tell(cx, ProjectEvent::Changed(Box::new(renamed)));
+    assert!(!page.shows(cx, "project-share-preview"));
+    page.tell(
+        cx,
+        ProjectEvent::ShareReady {
+            id: "kitchen".into(),
+            text: "# Kitchen refit".into(),
+        },
+    );
     while page.commands.try_recv().is_ok() {}
     page.click(cx, "project-share-send");
     let sent = std::iter::from_fn(|| page.commands.try_recv().ok())
@@ -524,4 +540,14 @@ fn a_project_from_the_group_is_added_and_kept_up_to_date(cx: &mut TestAppContext
     assert!(
         matches!(page.asked().as_slice(), [ProjectCommand::Join { id: same, text, .. }] if same == id && text.ends_with("day two"))
     );
+}
+
+#[gpui_kit::test]
+fn pressing_projects_again_goes_back_to_all_of_them(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., vec![kitchen()]);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    assert!(page.shows(cx, "project-title"));
+    page.go(cx);
+    assert!(page.shows(cx, ("project-card", 0usize)));
 }

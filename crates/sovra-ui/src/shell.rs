@@ -1931,6 +1931,9 @@ impl Shell {
         // Native buttons preserve mouse focus. Release the old page's input so
         // Tab reaches controls on the newly opened page.
         self.focus_handle.focus(window, cx);
+        if tab == NavTab::Projects {
+            self.press_projects(window, cx);
+        }
         self.history_overlay_open = false;
         self.select_tab(tab, cx);
     }
@@ -2785,14 +2788,34 @@ impl Shell {
     }
 
     /// "Put in a project" on a conversation: choose one, or name a new one.
-    pub(crate) fn choose_project_for(&mut self, session_id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn choose_project_for(
+        &mut self,
+        session_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.state.projects.notice = None;
         self.projects_view.update(cx, |view, cx| {
             view.settle(cx);
-            view.file_chat(session_id, cx);
+            view.file_chat(session_id, window, cx);
         });
         self.history_overlay_open = false;
         self.select_tab(NavTab::Projects, cx);
+    }
+
+    /// A press on Projects. Pressed while it is showing it goes back to the
+    /// list, and the first visit is ready for a name.
+    fn press_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.active_tab == NavTab::Projects {
+            self.close_project(cx);
+        }
+        // A preview left open may no longer match the project.
+        self.state.projects.share = None;
+        self.projects_view.update(cx, |view, cx| view.settle(cx));
+        if self.state.projects.loaded && self.state.projects.book.active().is_empty() {
+            self.projects_view
+                .update(cx, |view, cx| view.type_name(window, cx));
+        }
     }
 
     /// `/projects`, with or without a name for a new one.

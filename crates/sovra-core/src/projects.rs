@@ -183,7 +183,7 @@ pub enum ProjectCommand {
         id: String,
     },
     /// Writes out what sharing would send, so the person can read it first.
-    /// Notes always go; saved work when `saved`; only the chats named.
+    /// Notes that are switched on go; saved work when `saved`; only the chats named.
     PrepareShare {
         id: String,
         /// How the person is named in the chats they share.
@@ -714,6 +714,10 @@ impl ProjectsState {
                 self.forget_missing();
             }
             ProjectEvent::Changed(project) => {
+                // What was written out for sharing no longer matches it.
+                if self.share.as_ref().is_some_and(|(id, _)| *id == project.id) {
+                    self.share = None;
+                }
                 // A late answer must not bring back an older copy.
                 if self
                     .book

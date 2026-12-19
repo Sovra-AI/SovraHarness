@@ -26,15 +26,15 @@ its chats.
 | --- | --- |
 | Files | Copied into the project. Your own file is not changed, and later changes to it are not picked up. Up to 512 MB each. |
 | A folder | Read where it is. Sovra keeps up with changes in it. |
-| A note | Saved as a text file in the project. |
+| A note | Saved as a text file in the project, named after its first line. |
 | A chat | Moved into the project with everything said in it. |
 
 A new file or folder shows **Reading…** until Sovra has finished with it.
 
 Above the message box, a project chat shows the project's name and **Using 3
 things**. Press it to switch any of them off or on. The change applies from the
-next thing Sovra looks up. **Instructions** on the project's page is for anything
-every chat there should know.
+next thing Sovra looks up. **More**, then **Instructions**, on the project's
+page is for anything every chat there should know.
 
 **Chats** and **Saved work** appear on the page once there are some. Saved work
 lists what you saved from the project's chats; it is also in **Artifacts**.
@@ -64,14 +64,14 @@ looks up to the AI you chose, as any chat does.
 
 ## Take things out, or delete a project
 
-- **Open** beside a thing opens it in the app your computer uses for it. That is how
-  to read or change a note, including one that came from a group.
-- **Remove** beside a thing asks once more, then takes it out. Your own files and
+- Press a file, folder or note to open it in the app your computer uses for it. That is
+  how to read or change a note, including one that came from a group.
+- The cross beside a thing asks once more, then takes it out. Your own files and
   folders are never touched. A folder that only this project used is also
   disconnected from search.
 - The cross beside a chat takes it out of the project and keeps it. Your other
   chats can then use what was said in it.
-- **Delete** asks once more, then puts the project and its chats away. Open
+- **More**, then **Delete**, asks once more, then puts the project and its chats away. Open
   **Recently deleted** on the Projects page and press **Restore** to bring
   everything back. Until then, what it held stays out of your other chats.
 
@@ -90,6 +90,7 @@ the **Groups** page.
 | Goes to the group | Stays on your computer |
 | --- | --- |
 | The project's name, instructions and notes | Your files and folders; only their names go |
+| | Anything switched off in the project |
 | Saved work, when ticked | What Sovra remembers from your chats |
 | Chats you tick, without pictures | Every other chat |
 

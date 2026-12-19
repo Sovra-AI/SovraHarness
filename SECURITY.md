@@ -195,8 +195,8 @@ looks up is still sent to the AI that chat uses.
 
 Sharing a project with a group sends one text document. The person sees its text first;
 the preview stops after 6,000 characters and says how many more words are sent. It holds
-the project's instructions and notes, and the saved work and chats the person ticked. File
-and folder names are included. Their contents, their locations and remembered details are
+the project's instructions and switched-on notes, and the saved work and chats the person
+ticked. Names of switched-on files and folders are included. Their contents, their locations and remembered details are
 not. It then follows the rules for every document shared with that group.
 
 ### Many coding agents

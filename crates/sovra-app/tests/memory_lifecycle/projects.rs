@@ -284,6 +284,16 @@ fn a_shared_project_carries_its_words_and_is_readable_where_it_lands() {
         title: "Colours".into(),
         text: "The marble worktop should match NOTECODE.".into(),
     });
+    let off = driver.add(ProjectCommand::AddNote {
+        id: "kitchen".into(),
+        title: "Private".into(),
+        text: "Switched off OFFCODE.".into(),
+    });
+    driver.project(ProjectCommand::SetSourceOn {
+        id: "kitchen".into(),
+        path: off.sources.last().unwrap().path.clone(),
+        on: false,
+    });
     driver.send(Command::Projects(ProjectCommand::PrepareShare {
         id: "kitchen".into(),
         person: "Ann".into(),
@@ -300,6 +310,7 @@ fn a_shared_project_carries_its_words_and_is_readable_where_it_lands() {
         "{text}"
     );
     assert!(!text.contains("QUOTECODE"), "files are named, never sent");
+    assert!(!text.contains("OFFCODE"), "switched off stays here");
 
     // The same text, arriving on a computer that adds it.
     let joined = driver.project(ProjectCommand::Join {

@@ -558,7 +558,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "projects",
             "Projects",
-            "Give a piece of work a name and keep its chats, files, folders and notes together. Chats in a project can use what you add to it, and what is said in a project stays there. Type a name after the shortcut to start one.",
+            "Name what you are working on and keep its chats, files and notes together. What you say in a project stays in it.",
             SkillAction::Projects,
             &["new-project", "my-projects"],
         ),

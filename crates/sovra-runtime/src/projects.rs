@@ -441,7 +441,7 @@ impl Shared {
         .await;
     }
 
-    /// Reads the project's notes, and the saved work and chats the person
+    /// Reads the project's switched-on notes, and the saved work and chats the person
     /// ticked, into the text a group would receive.
     async fn prepare_share(
         self: Arc<Self>,
@@ -477,7 +477,7 @@ impl Shared {
                 .joined
                 .as_ref()
                 .is_some_and(|joined| joined.note == source.path);
-            if source.kind != SourceKind::Note || from_group {
+            if source.kind != SourceKind::Note || from_group || !source.on {
                 continue;
             }
             let text = tokio::fs::read_to_string(&source.path)
