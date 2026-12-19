@@ -13,6 +13,10 @@ use crate::{
     chat_history::{ChatThread, ConversationKind},
     schedules::{ScheduleBook, ScheduleItem, ScheduleStatus, latest_runs},
     skills::Skill,
+    terminal::{
+        CHOICE_ALLOW_ONCE, CHOICE_ALWAYS_ALLOW, CHOICE_DENY, CallStatus, TerminalCall,
+        approval_choices,
+    },
 };
 
 use super::WireError;
@@ -40,6 +44,13 @@ pub enum DataQuery {
         before: Option<usize>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<usize>,
+    },
+    /// Answer one waiting terminal card in that chat. `choice` is a button id
+    /// from the chat's `approvals` list (`allow_once`, `always_allow`, `deny`).
+    Approval {
+        chat: String,
+        id: String,
+        choice: String,
     },
     /// Saved outputs belonging to a conversation, newest first.
     Outputs {
@@ -91,7 +102,8 @@ impl DataQuery {
             | Self::Outputs { .. }
             | Self::Output { .. }
             | Self::Attachment { .. }
-            | Self::Folders { .. } => None,
+            | Self::Folders { .. }
+            | Self::Approval { .. } => None,
         };
         if limit.is_some_and(|limit| limit == 0 || limit > MAX_PAGE) {
             return Err(WireError);
@@ -109,10 +121,22 @@ impl DataQuery {
         if let Self::Messages { chat, .. }
         | Self::Outputs { chat }
         | Self::Attachment { chat, .. }
-        | Self::Output { chat, .. } = self
+        | Self::Output { chat, .. }
+        | Self::Approval { chat, .. } = self
             && (chat.is_empty()
                 || chat.len() > MAX_CHAT_ID_BYTES
                 || chat.chars().any(char::is_control))
+        {
+            return Err(WireError);
+        }
+        if let Self::Approval { id, choice, .. } = self
+            && (id.is_empty()
+                || id.len() > MAX_CHAT_ID_BYTES
+                || id.chars().any(char::is_control)
+                || !matches!(
+                    choice.as_str(),
+                    CHOICE_ALLOW_ONCE | CHOICE_ALWAYS_ALLOW | CHOICE_DENY
+                ))
         {
             return Err(WireError);
         }
@@ -167,9 +191,40 @@ pub fn attachment_refs(files: &[crate::files::Attachment]) -> Vec<Value> {
         .collect()
 }
 
+/// One waiting terminal card, as the desktop card would show it: the command,
+/// why it asks, and only the buttons that card offers.
+fn phone_approval(call: &TerminalCall) -> Value {
+    json!({
+        "id": call.call_id,
+        "command": call.command,
+        "reason": call.description,
+        "choices": approval_choices(&call.prompt)
+            .into_iter()
+            .map(|choice| json!({"id": choice.id, "label": choice.label}))
+            .collect::<Vec<_>>(),
+    })
+}
+
+/// Waiting cards for `chat`, oldest call id first. A finished card is left out.
+pub fn waiting_approvals(chat: &str, calls: &[TerminalCall]) -> Vec<Value> {
+    let mut waiting: Vec<&TerminalCall> = calls
+        .iter()
+        .filter(|call| call.session_id == chat && call.status == CallStatus::AwaitingApproval)
+        .collect();
+    waiting.sort_by(|left, right| left.call_id.cmp(&right.call_id));
+    waiting.into_iter().map(phone_approval).collect()
+}
+
 /// One page of a chat, oldest first within the page. `before` in the reply is the
 /// position to ask for next to go further back, absent at the beginning.
-pub fn messages(thread: &ChatThread, before: Option<usize>, limit: Option<usize>) -> Value {
+/// `calls` are this computer's terminal cards; only a card still waiting in this
+/// chat is offered, whether or not the desktop window has drawn it.
+pub fn messages(
+    thread: &ChatThread,
+    before: Option<usize>,
+    limit: Option<usize>,
+    calls: &[TerminalCall],
+) -> Value {
     let total = thread.messages.len();
     let end = before.unwrap_or(total).min(total);
     let start = end.saturating_sub(DataQuery::page(limit));
@@ -207,6 +262,7 @@ pub fn messages(thread: &ChatThread, before: Option<usize>, limit: Option<usize>
         "messages": page,
         "total": total,
         "before": (start > 0).then_some(start),
+        "approvals": waiting_approvals(&thread.id, calls),
     })
 }
 
@@ -488,7 +544,7 @@ mod tests {
         let last = asked.messages.last_mut().unwrap();
         last.text = "A few questions.".into();
         last.widgets = vec![AgUiWidget::ScreenQuestions(form)];
-        let page = messages(&asked, None, None);
+        let page = messages(&asked, None, None, &[]);
         let text = page["messages"][1]["text"].as_str().unwrap();
         assert!(text.starts_with("A few questions."));
         assert!(text.contains("- What first? Overdue / This week"));
@@ -667,7 +723,7 @@ mod tests {
             thumbnail: vec![1, 2, 3],
         });
         assert_eq!(
-            messages(&chat, None, None)["messages"][0]["attachments"],
+            messages(&chat, None, None, &[])["messages"][0]["attachments"],
             json!([{"id":"file-1","name":"Phone photo.jpg","mime":"image/jpeg"}])
         );
     }
@@ -675,7 +731,7 @@ mod tests {
     #[test]
     fn messages_page_backwards_from_the_newest() {
         let thread = thread("t", 1, false, 7);
-        let newest = messages(&thread, None, Some(3));
+        let newest = messages(&thread, None, Some(3), &[]);
         let texts = |value: &Value| -> Vec<String> {
             value["messages"]
                 .as_array()
@@ -689,18 +745,137 @@ mod tests {
         assert_eq!(newest["total"], 7);
         assert_eq!(newest["messages"][1]["from"], "sovra");
         assert_eq!(newest["messages"][0]["from"], "you");
-        let older = messages(&thread, Some(4), Some(3));
+        let older = messages(&thread, Some(4), Some(3), &[]);
         assert_eq!(texts(&older), ["answer 1", "question 2", "answer 3"]);
         assert_eq!(older["before"], 1);
-        let oldest = messages(&thread, Some(1), Some(3));
+        let oldest = messages(&thread, Some(1), Some(3), &[]);
         assert_eq!(texts(&oldest), ["question 0"]);
         assert!(oldest["before"].is_null(), "nothing further back");
         assert_eq!(
-            messages(&thread, Some(99), Some(2))["messages"]
+            messages(&thread, Some(99), Some(2), &[])["messages"]
                 .as_array()
                 .unwrap()
                 .len(),
             2
+        );
+        assert_eq!(newest["approvals"], json!([]));
+    }
+
+    fn card(
+        id: &str,
+        chat: &str,
+        command: &str,
+        description: &str,
+        rules: &[&str],
+        status: CallStatus,
+    ) -> TerminalCall {
+        TerminalCall {
+            call_id: id.into(),
+            session_id: chat.into(),
+            command: command.into(),
+            description: description.into(),
+            working_dir: "/home/ada".into(),
+            status,
+            permission: crate::terminal::Permission::Pending,
+            prompt: crate::terminal::ApprovalPrompt {
+                risks: Vec::new(),
+                suggested_rules: rules
+                    .iter()
+                    .map(|rule| {
+                        crate::terminal::AllowRule::new(vec![(*rule).to_owned()]).expect("rule")
+                    })
+                    .collect(),
+            },
+        }
+    }
+
+    #[test]
+    fn a_waiting_chat_card_is_the_prompt_the_desktop_shows() {
+        let thread = thread("chat-1", 1, false, 2);
+        let touch = card(
+            "call-b",
+            "chat-1",
+            "touch made.txt",
+            "Create the marker file",
+            &["touch"],
+            CallStatus::AwaitingApproval,
+        );
+        let remove = card(
+            "call-a",
+            "chat-1",
+            "rm notes.txt",
+            "Remove the notes",
+            &[],
+            CallStatus::AwaitingApproval,
+        );
+        let finished = card(
+            "call-c",
+            "chat-1",
+            "mkdir done",
+            "Already finished",
+            &["mkdir"],
+            CallStatus::Declined,
+        );
+        let other = card(
+            "call-d",
+            "chat-2",
+            "touch elsewhere.txt",
+            "A different chat",
+            &["touch"],
+            CallStatus::AwaitingApproval,
+        );
+        let page = messages(&thread, None, Some(1), &[touch, remove, finished, other]);
+        assert_eq!(
+            page["approvals"],
+            json!([
+                {
+                    "id": "call-a",
+                    "command": "rm notes.txt",
+                    "reason": "Remove the notes",
+                    "choices": [
+                        {"id": "allow_once", "label": "Allow once"},
+                        {"id": "deny", "label": "Don't allow"},
+                    ],
+                },
+                {
+                    "id": "call-b",
+                    "command": "touch made.txt",
+                    "reason": "Create the marker file",
+                    "choices": [
+                        {"id": "allow_once", "label": "Allow once"},
+                        {"id": "always_allow", "label": "Always allow “touch”"},
+                        {"id": "deny", "label": "Don't allow"},
+                    ],
+                },
+            ])
+        );
+        let older = messages(
+            &thread,
+            Some(1),
+            Some(1),
+            &[card(
+                "call-b",
+                "chat-1",
+                "touch made.txt",
+                "Create the marker file",
+                &["touch"],
+                CallStatus::AwaitingApproval,
+            )],
+        );
+        assert_eq!(older["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(older["approvals"][0]["command"], "touch made.txt");
+        assert_eq!(messages(&thread, None, None, &[])["approvals"], json!([]));
+        let several = card(
+            "call-e",
+            "chat-1",
+            "npm install && npm test",
+            "Install and test",
+            &["npm install", "npm test"],
+            CallStatus::AwaitingApproval,
+        );
+        assert_eq!(
+            messages(&thread, None, None, &[several])["approvals"][0]["choices"][1]["label"],
+            "Always allow these"
         );
     }
 
@@ -734,6 +909,24 @@ mod tests {
             messages(&"x".repeat(MAX_CHAT_ID_BYTES + 1))
                 .validate()
                 .is_err()
+        );
+        assert!(
+            DataQuery::Approval {
+                chat: "chat-1".into(),
+                id: "call-1".into(),
+                choice: CHOICE_ALLOW_ONCE.into(),
+            }
+            .validate()
+            .is_ok()
+        );
+        assert!(
+            DataQuery::Approval {
+                chat: "chat-1".into(),
+                id: "call-1".into(),
+                choice: "run".into(),
+            }
+            .validate()
+            .is_err()
         );
         assert!(serde_json::from_str::<DataQuery>(r#"{"kind":"chats","extra":1}"#).is_err());
         assert_eq!(

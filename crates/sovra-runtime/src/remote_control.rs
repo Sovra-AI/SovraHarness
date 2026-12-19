@@ -158,6 +158,8 @@ pub(crate) struct RemoteData {
     pub(crate) workspaces: Option<crate::plugins::workspace::WorkspaceHost>,
     /// The person's own folder, where choosing a project's folder begins.
     pub(crate) home: Option<PathBuf>,
+    /// Waiting terminal cards. `None` when this session has no terminal.
+    pub(crate) approvals: Option<crate::terminal::PhoneBridge>,
 }
 
 impl RemoteData {
@@ -176,6 +178,7 @@ impl RemoteData {
             open_chat: Arc::default(),
             workspaces: None,
             home: None,
+            approvals: None,
         }
     }
 
@@ -207,7 +210,14 @@ impl RemoteData {
                 limit,
             } => match threads(MAX_PAGE).await {
                 Ok(threads) => match threads.iter().find(|thread| thread.id == chat) {
-                    Some(thread) => Ok(data::messages(thread, before, limit)),
+                    Some(thread) => {
+                        let calls = self
+                            .approvals
+                            .as_ref()
+                            .map(crate::terminal::PhoneBridge::waiting)
+                            .unwrap_or_default();
+                        Ok(data::messages(thread, before, limit, &calls))
+                    }
                     None => {
                         return failure(
                             ErrorCode::InvalidRequest,
@@ -309,6 +319,13 @@ impl RemoteData {
                     .map(|(book, zone)| data::schedules(&book, crate::schedules::now(), &zone)),
                 None => Err("Schedules are not running in this session.".to_owned()),
             },
+            DataQuery::Approval { chat, id, choice } => {
+                let applied = self
+                    .approvals
+                    .as_ref()
+                    .is_some_and(|approvals| approvals.decide(&chat, &id, &choice));
+                Ok(serde_json::json!({ "applied": applied }))
+            }
             DataQuery::Skills {} => Ok(data::skills(self.skills.read().await.skills())),
             DataQuery::Agents { limit } => match &self.agents {
                 Some((board, commands)) => {

@@ -605,6 +605,57 @@ pub fn quoted_rules(rules: &[AllowRule]) -> String {
     }
 }
 
+/// Wire id for **Allow once**.
+pub const CHOICE_ALLOW_ONCE: &str = "allow_once";
+/// Wire id for **Always allow**, only when the card has a rule to save.
+pub const CHOICE_ALWAYS_ALLOW: &str = "always_allow";
+/// Wire id for **Don't allow**.
+pub const CHOICE_DENY: &str = "deny";
+
+/// One button on the approval card, in the order the card shows them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalChoice {
+    /// Stable id a phone sends back. The label is the words on the button.
+    pub id: &'static str,
+    pub label: String,
+    pub decision: TerminalDecision,
+}
+
+/// The buttons the approval card shows for `prompt`. **Always allow** is absent
+/// when there is no rule to save, and its label names that rule.
+pub fn approval_choices(prompt: &ApprovalPrompt) -> Vec<ApprovalChoice> {
+    let mut choices = vec![ApprovalChoice {
+        id: CHOICE_ALLOW_ONCE,
+        label: "Allow once".to_owned(),
+        decision: TerminalDecision::AllowOnce,
+    }];
+    if !prompt.suggested_rules.is_empty() {
+        let label = match prompt.suggested_rules.as_slice() {
+            [rule] => format!("Always allow “{rule}”"),
+            _ => "Always allow these".to_owned(),
+        };
+        choices.push(ApprovalChoice {
+            id: CHOICE_ALWAYS_ALLOW,
+            label,
+            decision: TerminalDecision::AlwaysAllow,
+        });
+    }
+    choices.push(ApprovalChoice {
+        id: CHOICE_DENY,
+        label: "Don't allow".to_owned(),
+        decision: TerminalDecision::Deny,
+    });
+    choices
+}
+
+/// The decision for a choice id the card actually offers.
+pub fn approval_decision(prompt: &ApprovalPrompt, choice: &str) -> Option<TerminalDecision> {
+    approval_choices(prompt)
+        .into_iter()
+        .find(|choice_button| choice_button.id == choice)
+        .map(|choice_button| choice_button.decision)
+}
+
 /// One terminal command as the chat shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalCall {

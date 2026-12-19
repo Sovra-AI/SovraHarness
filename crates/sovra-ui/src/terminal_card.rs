@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 use sovra_core::Command;
 use sovra_core::terminal::{
-    CallStatus, CallView, Risk, TerminalCommand, TerminalDecision, quoted_rules,
+    CallStatus, CallView, Risk, TerminalCommand, TerminalDecision, approval_choices, quoted_rules,
 };
 
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
@@ -444,31 +444,29 @@ fn approval_actions(
         }
     };
     let rules = &call.prompt.suggested_rules;
-    let mut buttons = h_flex().w_full().flex_wrap().gap(t.space.small).child(
-        design::primary_button(("terminal-allow-once", index), "Allow once", cx)
-            .accessibility_label(format!("Allow this command once: {}", call.command))
-            .on_click(decide(TerminalDecision::AllowOnce)),
-    );
-    if !rules.is_empty() {
-        let label = match rules.as_slice() {
-            [rule] => format!("Always allow “{rule}”"),
-            _ => "Always allow these".to_owned(),
+    let mut buttons = h_flex().w_full().flex_wrap().gap(t.space.small);
+    for choice in approval_choices(&call.prompt) {
+        let decision = choice.decision;
+        let id = match decision {
+            TerminalDecision::AllowOnce => "terminal-allow-once",
+            TerminalDecision::AlwaysAllow => "terminal-always-allow",
+            TerminalDecision::Deny => "terminal-deny",
         };
-        buttons = buttons.child(
-            design::button(("terminal-always-allow", index), label, cx)
+        let mut button = match decision {
+            TerminalDecision::AllowOnce => design::primary_button((id, index), choice.label, cx)
+                .accessibility_label(format!("Allow this command once: {}", call.command)),
+            TerminalDecision::AlwaysAllow => design::button((id, index), choice.label, cx)
                 .accessibility_label(format!(
                     "Always allow commands starting with {}",
                     quoted_rules(rules)
-                ))
-                .on_click(decide(TerminalDecision::AlwaysAllow)),
-        );
+                )),
+            TerminalDecision::Deny => design::button((id, index), choice.label, cx)
+                .ghost()
+                .accessibility_label("Don't run this command"),
+        };
+        button = button.on_click(decide(decision));
+        buttons = buttons.child(button);
     }
-    buttons = buttons.child(
-        design::button(("terminal-deny", index), "Don't allow", cx)
-            .ghost()
-            .accessibility_label("Don't run this command")
-            .on_click(decide(TerminalDecision::Deny)),
-    );
     let hint = if rules.is_empty() {
         "This kind of command is checked every time, so there's no “always” option.".to_owned()
     } else {

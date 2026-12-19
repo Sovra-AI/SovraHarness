@@ -6,7 +6,7 @@
 //! depend on. The observations are also kept in `tests/fixtures/phone/`, which the
 //! phone apps copy and test their readers against; a fixture that no longer says what
 //! the page says fails here. Rewrite them with
-//! `SOVRA_WRITE_PHONE_FIXTURES=1 cargo test -p sovra-ui --test styling code_phone`.
+//! `SOVRA_WRITE_PHONE_FIXTURES=1 cargo test -p sovra-ui --test integration styling::code_phone`.
 
 use super::code_workspace::deliver;
 use super::knowledge_profile::settle;
@@ -922,8 +922,14 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
     assert!(change.contains("\n− const title = 'Hello';"));
     assert!(has(&approval, "Figure", &change), "{}", names(&approval));
     assert!(has(&approval, "Button", "Allow: Edit src/app.js"));
+    assert!(has(&approval, "Button", "Always allow: Edit src/app.js"));
     assert!(has(&approval, "Button", "Allow all edits"));
     assert!(has(&approval, "Button", "Decline"));
+    assert_eq!(
+        anywhere(&approval, "Button", "Allow: Edit src/app.js").expect("Allow")["visible"],
+        false,
+        "the step has scrolled out of the window"
+    );
     keep("code-approval", &approval);
     // A press against an old look is refused once the answers have appeared.
     let allow = anywhere(&approval, "Button", "Allow: Edit src/app.js").expect("Allow")["target"]

@@ -77,11 +77,51 @@ struct Shared {
     handle: tokio::runtime::Handle,
 }
 
-/// One approval card and the chat it belongs to.
+/// One approval card and the chat it belongs to. `call` is the card as it was
+/// when it started waiting, so a phone can show it without the desktop window.
 #[derive(Debug)]
 struct Waiting {
     session_id: String,
+    call: TerminalCall,
     answer: oneshot::Sender<TerminalDecision>,
+}
+
+/// Waiting approval cards a paired phone can read and answer. The decision goes
+/// through the same oneshot the desktop Allow buttons use.
+#[derive(Clone)]
+pub(crate) struct PhoneBridge {
+    shared: Arc<Shared>,
+}
+
+impl PhoneBridge {
+    /// Cards still waiting for an answer, in any chat.
+    pub(crate) fn waiting(&self) -> Vec<TerminalCall> {
+        lock(&self.shared.waiting)
+            .values()
+            .map(|waiting| waiting.call.clone())
+            .collect()
+    }
+
+    /// Answer `call_id` in `session_id` when that card is still waiting and it
+    /// offers `choice`. The wrong chat, a finished card, or a choice that card
+    /// does not show leaves every card waiting.
+    pub(crate) fn decide(&self, session_id: &str, call_id: &str, choice: &str) -> bool {
+        let mut waiting = lock(&self.shared.waiting);
+        let Some(card) = waiting.get(call_id) else {
+            return false;
+        };
+        if card.session_id != session_id {
+            return false;
+        }
+        let Some(decision) = sovra_core::terminal::approval_decision(&card.call.prompt, choice)
+        else {
+            return false;
+        };
+        let card = waiting
+            .remove(call_id)
+            .expect("the card was present under this lock");
+        card.answer.send(decision).is_ok()
+    }
 }
 
 /// Tells a chat turn whether it is waiting for the person to answer a terminal
@@ -188,6 +228,13 @@ impl TerminalRuntime {
     /// A handle chat turns use to tell waiting for the person from the AI going quiet.
     pub(crate) fn approval_watch(&self) -> ApprovalWatch {
         ApprovalWatch(self.shared.clone())
+    }
+
+    /// The phone's view of waiting cards. `None` when this session has no terminal.
+    pub(crate) fn phone_bridge(&self) -> Option<PhoneBridge> {
+        self.shared.as_ref().map(|shared| PhoneBridge {
+            shared: Arc::clone(shared),
+        })
     }
 
     /// Runs Code tab commands with this shell and login environment. The Code tab
@@ -606,6 +653,7 @@ async fn execute_owned(
             call.call_id.clone(),
             Waiting {
                 session_id: call.session_id.clone(),
+                call: call.clone(),
                 answer,
             },
         );

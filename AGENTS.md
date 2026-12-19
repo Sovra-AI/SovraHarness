@@ -124,6 +124,7 @@ work to make room. Do not start that cleanup during an unrelated task.
 | Layering check only     | `cargo xtask check-deps`    |
 | Styling check only      | `cargo xtask check-styles`  |
 | Docs links + mermaid    | `cargo xtask check-docs`    |
+| Local gate              | `cargo xtask ci` (every check, lean build under 10 GB disk) · `cargo xtask ci --full` (also links examples, with debug info and incremental cache) |
 | One crate's tests       | `cargo nextest run -p <crate>` (or `cargo test -p <crate>`) |
 | Install dev tools       | `cargo xtask setup`         |
 | Speed benchmarks        | `cargo bench -p sovra-core --bench search` (before/after any optimisation; `docs/performance.md`) |
@@ -373,6 +374,10 @@ architecture. Changing it requires a stated reason in the same change.
 - UI: headless GPUI tests with `#[gpui_kit::test]` and `Client::loopback()` to script events
   (see `crates/sovra-ui/tests/shell.rs`).
 - Bug fix ⇒ regression test first.
+- `sovra-core`, `sovra-runtime`, `sovra-ui` and `sovra-app` build **one** integration-test
+  binary each (`autotests = false`). A new `tests/<name>.rs` needs a `mod <name>;` line in
+  that crate's `tests/integration.rs`; `cargo xtask check-tests` fails until it has one.
+  Run one file's tests with `cargo nextest run -p <crate> --test integration <name>::`.
 
 ## Never
 

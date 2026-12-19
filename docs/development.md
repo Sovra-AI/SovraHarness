@@ -249,14 +249,47 @@ All tests run locally through the harness built-in MCP server. Launch with
 | `cargo xtask check-docs` | Documentation link and diagram checks |
 | `cargo xtask check-deps` | Allowed crate dependencies and ownership |
 | `cargo xtask check-styles` | Native styling boundaries |
+| `cargo xtask check-tests` | Every `tests/*.rs` file is a module of its crate's one test binary |
 | `cargo xtask fix` | Apply formatting and Clippy fixes; review the diff afterward |
 | `cargo xtask fetch-embedder` | Download and verify the built-in search helper's model; needed for `sovra-embed`'s reference tests |
 | `cargo nextest run -p <crate>` | Test one crate |
+| `cargo nextest run -p <crate> --test integration <file>::` | Run one integration-test file of `sovra-core`, `sovra-runtime`, `sovra-ui` or `sovra-app` |
 | `cargo bench -p sovra-core --bench search` | Time the search hot paths; see [Performance](performance.md) |
 
 For behavior changes, inspect and exercise the native app using the harness
 built-in MCP server, as required by [AGENTS.md](../AGENTS.md). Installing a package on macOS, Windows, or Linux is a
 separate check from those tests.
+
+### One test binary per crate
+
+`sovra-core`, `sovra-runtime`, `sovra-ui` and `sovra-app` set `autotests = false`
+and build a single integration-test binary from `tests/integration.rs`; every
+other `tests/*.rs` file is a module of it. Cargo used to link a separate
+executable for each of those 46 files, each carrying the whole dependency graph
+(80–220 MB apiece). Linking them dominated `cargo xtask ci` time and disk. A
+new test file needs a `mod <name>;` line in `tests/integration.rs`;
+`cargo xtask check-tests`, the edit hook and CI fail until it has one. Test
+names now start with the file's module (`styling::…`, `two_computers::…`), so
+`--exact` filters need that prefix.
+
+### Lean gate and `--full`
+
+`cargo xtask ci` is the everyday gate before a merge. It runs every check:
+formatting, Clippy on every target (examples and benchmarks included), layering,
+test layout, styles, docs, plugin, release, deny, shear and the tests. It builds
+lean so it fits in under 10 GB of disk on a shared Mac:
+
+- no incremental cache (`CARGO_INCREMENTAL=0`); a one-off build never reuses it,
+  and it was most of what a test build added to `target/`;
+- no debug info for Sovra's own crates. Dependencies are built without it anyway,
+  so their artifacts are shared with `cargo xtask dev` instead of built twice;
+- tests pass `--tests`, so the example programs are type-checked by Clippy but
+  not linked.
+
+The run ends with a line such as `disk: target/ 0.0 GB -> 8.1 GB (+8.1 GB); 9.4 GB
+free`. `cargo xtask ci --full` is the complete gate: tests also link the
+examples, and Sovra's crates keep their debug info and incremental cache. Run it
+when a change touches examples or build settings and there is room on the disk.
 
 ## Monitoring the build cache
 

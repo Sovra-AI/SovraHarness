@@ -11,6 +11,7 @@
 
 mod auth_plugin;
 mod build_app;
+mod ci;
 mod clean_cache;
 mod deps;
 mod dev;
@@ -26,6 +27,7 @@ mod plugin_compiler;
 mod pr;
 mod release;
 mod styles;
+mod test_layout;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -42,10 +44,13 @@ cargo xtask <command>
   run          Run the desktop app (debug build, without SOVRA_DEV)
   clean-cache  Report / reclaim Cargo target (and optional ~/.cargo) disk use when idle
                Prefer `just clear-cache` to reclaim reclaimable build artefacts
-  ci           Every gate CI runs: fmt, clippy, check-deps, check-styles, check-docs, check-plugin,
-               check-release, deny, shear, tests; then says whether a release is due
+  ci [--full]  Every gate: fmt, clippy, check-deps, check-tests, check-styles, check-docs,
+               check-plugin, check-release, deny, shear, tests; says the disk it used and whether
+               a release is due. Builds lean (under 10 GB); --full also links examples, with
+               debug info and the incremental cache
   fix          Auto-fix: cargo fmt + clippy --fix
   check-deps   Enforce the crate layering rules (see xtask/src/deps.rs)
+  check-tests  Check that every tests/*.rs file is a module of its crate's one test binary
   check-styles Enforce the UI colour boundary and single SVG brand asset
   check-docs   Enforce README mermaid graphs and that docs markdown links resolve
   hook         Agent post-edit hook: reads hook JSON on stdin, checks the edited file
@@ -107,9 +112,10 @@ fn dispatch(args: &[String]) -> anyhow::Result<ExitCode> {
             cargo(&["run", "--package", "sovra-app"])?;
         }
         Some("clean-cache") => clean_cache::run(&root()?, &args[1..])?,
-        Some("ci") => ci()?,
+        Some("ci") => ci::run(&root()?, ci::Gate::from_args(&args[1..])?)?,
         Some("fix") => fix()?,
         Some("check-deps") => deps::check(&root()?)?,
+        Some("check-tests") => test_layout::check(&root()?)?,
         Some("check-styles") => styles::check(&root()?)?,
         Some("check-docs") => docs::check(&root()?)?,
         Some("hook") => return Ok(hook::run(&root()?)),
@@ -149,42 +155,9 @@ fn ship(args: &[String]) -> anyhow::Result<()> {
     if dry_run {
         return release::prepare(&root, args);
     }
-    ci()?;
+    ci::run(&root, ci::Gate::Lean)?;
     release::prepare(&root, args)?;
     release::push_release_commit(&root)
-}
-
-fn ci() -> anyhow::Result<()> {
-    // With the model present the tests that compare it with its reference run too.
-    embedder::fetch_or_warn(&root()?);
-    step("fmt", || cargo(&["fmt", "--all", "--check"]))?;
-    step("clippy", || {
-        cargo(&[
-            "clippy",
-            "--workspace",
-            "--all-targets",
-            "--",
-            "-D",
-            "warnings",
-        ])
-    })?;
-    step("check-deps", || deps::check(&root()?))?;
-    step("check-styles", || styles::check(&root()?))?;
-    step("check-docs", || docs::check(&root()?))?;
-    step("check-plugin", || plugin::check(&root()?))?;
-    step("check-release", || release::check(&root()?))?;
-    step("deny", || cargo(&["deny", "--all-features", "check"]))?;
-    step("shear", || cargo(&["shear"]))?;
-    step("test", || {
-        if has_cargo_subcommand("nextest") {
-            cargo(&["nextest", "run", "--workspace", "--no-tests", "pass"])
-        } else {
-            cargo(&["test", "--workspace"])
-        }
-    })?;
-    println!("\nxtask ci: all gates passed");
-    release::remind(&root()?);
-    Ok(())
 }
 
 fn fix() -> anyhow::Result<()> {
@@ -199,7 +172,7 @@ fn fix() -> anyhow::Result<()> {
     cargo(&["fmt", "--all"])
 }
 
-fn step(name: &str, f: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
+pub(crate) fn step(name: &str, f: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
     println!("\n==> {name}");
     f().with_context(|| format!("`{name}` failed"))
 }
@@ -226,6 +199,13 @@ fn invocation_root(cwd: &Path, manifest: Option<&Path>) -> anyhow::Result<PathBu
 
 fn cargo(args: &[&str]) -> anyhow::Result<()> {
     run(Command::new(env!("CARGO")).args(args).current_dir(root()?))
+}
+
+pub(crate) fn cargo_with_env(args: &[&str], env: &[(&str, &str)]) -> anyhow::Result<()> {
+    run(Command::new(env!("CARGO"))
+        .args(args)
+        .envs(env.iter().copied())
+        .current_dir(root()?))
 }
 
 fn without_package_metadata(command: &mut Command) {
@@ -268,7 +248,7 @@ fn run(command: &mut Command) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn has_cargo_subcommand(name: &str) -> bool {
+pub(crate) fn has_cargo_subcommand(name: &str) -> bool {
     Command::new(env!("CARGO"))
         .args([name, "--help"])
         .output()

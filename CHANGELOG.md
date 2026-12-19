@@ -13,6 +13,26 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.34.0] — 2026-12-18
+
+- **The local check fits on a nearly full disk.** `cargo xtask ci` now builds
+  without the incremental cache and without debug info for Sovra's own crates,
+  aiming for under 10 GB of disk. Every lint and check still runs, and the run
+  ends by saying how much disk it used. `cargo xtask ci --full` is the complete
+  gate as before. See [Development](docs/development.md#lean-gate-and---full).
+
+- **The local check runs faster and needs far less disk.** `sovra-core`,
+  `sovra-runtime`, `sovra-ui` and `sovra-app` now build one integration-test
+  program each instead of one per test file (46 programs of 80–220 MB, each
+  linking the whole app). `cargo xtask ci` and CI no longer link the example
+  programs either; Clippy still checks they compile. A new
+  `cargo xtask check-tests` gate fails when a test file is left out of its
+  crate's `tests/integration.rs`. See [Development](docs/development.md#one-test-binary-per-crate).
+
+- **A paired phone can allow a command the chat is waiting on.** The phone shows
+  the same Allow once, Always allow and Don't allow choices as the computer, and
+  the command continues instead of waiting until the approval time runs out.
+
 ## [0.33.0] — 2026-12-18
 
 - **Plugin pages fill their own space and stay inside it.** On large or high-resolution monitors a plugin's page could be drawn too small, in the wrong place and on top of the menu. It now fits the space below its toolbar on every display scale, follows the app's text size, and opens without a white flash. Nothing in Sovra hides behind it any more, including the notification list.
@@ -5090,7 +5110,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.33.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.34.0...HEAD
+[0.34.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.30.0...v0.31.0

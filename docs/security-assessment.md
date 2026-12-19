@@ -437,7 +437,7 @@ Evidence: [static hosting](../crates/sovra-runtime/src/artifacts/hosting.rs),
 | Call a connected tool | App → external service or local process | Its credentials and implementation define additional access |
 | Enable plugin network access | WebAssembly → approved destinations | Sandboxing does not prevent disclosure to a destination deliberately allowed |
 | Ask for mined patterns | Plugin → local activity recorded for that plugin | The answer is measures and status for that plugin's own in-scope activity, including groups, unusual steps, recurrence, change, out-of-date steps, and flow. Raw records, other plugins, and excluded activity are not returned. Discovery stays on this computer |
-| Pair a phone | Desktop → authenticated device | Device trust includes authorized observations and record reads |
+| Pair a phone | Desktop → authenticated device | Device trust includes authorized observations, record reads, and answering a terminal card that is already waiting, only with a choice that card offers |
 | Share group content | Local records → authorized member devices | Previously received data cannot be recalled by removing membership |
 | Train or export a model | Source records → model artifact | Treat resulting artifacts as potentially sensitive |
 | Browse a website in Chrome | Request → separate Chrome profile → page text to the model | No per-page confirmation; a local debugging port stays open with the window ([Chrome](plugins.md#chrome)) |
@@ -462,7 +462,6 @@ Verification: local source links resolve and `git diff --check` passed.
 The full repository CI suite was not run for this documentation-only assessment:
 the shared machine lacked sufficient free disk to start the queued check.
 No test pass, live security validation or release-status verdict is claimed.
-
 
 ### Code progress pictures
 
@@ -505,6 +504,8 @@ A paired phone can stage a user-selected JPEG in the currently observed chat. Th
 
 A paired phone can fetch a sent attachment by its chat and attachment IDs. Each chunk requires a live authenticated session and a matching attachment on a message in an active chat. The phone cannot supply a filesystem path. iPhone previews a temporary private copy. Android grants read access to the selected viewer for that file.
 
+A paired phone can answer a terminal card that is already waiting in a chat, and only with a choice that card offers. Allow once runs that command once. Always allow saves the same rule the desktop card would save. Don't allow declines it. A choice the card does not offer does not run the command and does not change another card.
+
 ### Screens written by a model
 
 `/build-ui` runs model-written HTML and JavaScript inside Sovra. The page is treated as hostile.
@@ -530,3 +531,4 @@ A paired phone can fetch a sent attachment by its chat and attachment IDs. Each 
 Evidence: [screen rules](../crates/sovra-core/src/screens.rs),
 [screen runtime](../crates/sovra-runtime/src/screens.rs),
 [library downloads](../crates/sovra-runtime/src/screens/packages.rs).
+
