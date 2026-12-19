@@ -747,3 +747,39 @@ fn a_drop_on_a_project_chat_is_answered_in_the_chat(cx: &mut TestAppContext) {
         "and why it was left out"
     );
 }
+
+#[gpui_kit::test]
+fn a_shared_project_that_was_deleted_is_not_offered_again_as_new(cx: &mut TestAppContext) {
+    let shared = SharedArtifact {
+        id: OpHash([6; 32]),
+        title: "Trip to Rome".into(),
+        kind: ArtifactKind::Document,
+        language: SHARED_PROJECT.into(),
+        content: "# Trip to Rome".into(),
+        ..dads_list()
+    };
+    let mut book = ProjectBook::default();
+    book.create("rome", "Trip to Rome", Timestamp(5)).unwrap();
+    book.set_joined(
+        "rome",
+        std::path::Path::new("/data/projects/rome"),
+        JoinedProject {
+            shared: shared.id.to_hex(),
+            by: "Dad".into(),
+            note: "/data/projects/rome/From Dad.md".into(),
+            written: String::new(),
+        },
+        Timestamp(6),
+    )
+    .unwrap();
+    let deleted = book.delete("rome", Timestamp(7)).unwrap();
+
+    let page = open(cx, 1280., 1600., vec![deleted]);
+    in_family(&page, cx, vec![shared]);
+    page.go(cx);
+    assert!(
+        !page.shows(cx, ("project-join", 0usize)),
+        "adding it again would make two of it"
+    );
+    assert!(page.shows(cx, "projects-deleted"), "it can be restored");
+}
