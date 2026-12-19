@@ -577,3 +577,25 @@ fn pressing_projects_again_goes_back_to_all_of_them(cx: &mut TestAppContext) {
     page.go(cx);
     assert!(page.shows(cx, ("project-card", 0usize)));
 }
+
+#[gpui_kit::test]
+fn a_shared_project_says_who_has_it(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 1600., vec![kitchen()]);
+    let mine = SharedArtifact {
+        title: "Kitchen refit".into(),
+        language: SHARED_PROJECT.into(),
+        author: MUM,
+        origin: "kitchen".into(),
+        ..dads_list()
+    };
+    in_family(&page, cx, vec![mine]);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    page.click(cx, "project-share");
+    cx.update_window(page.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let audience = window.find("project-share-audience");
+        assert_eq!(audience.label(), Some("Shared with: Everyone in Family"));
+    })
+    .unwrap();
+}

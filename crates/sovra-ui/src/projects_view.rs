@@ -134,6 +134,8 @@ struct GroupShown {
     others: Vec<(PersonId, String)>,
     /// The open project as this computer last shared it.
     mine: Option<OpHash>,
+    /// Who has it, when it is shared: everyone, or "Just you and Bob".
+    audience: String,
     /// Chats that went with it, to tick again for the next version.
     sent_chats: BTreeSet<String>,
     offered: Vec<OfferedProject>,
@@ -201,13 +203,17 @@ impl Shown {
             .open
             .as_ref()
             .and_then(|id| my_shared(id, &me, &groups.artifacts));
+        let group = groups.group.as_ref()?;
         Some(GroupShown {
-            name: groups.group.as_ref()?.name.clone(),
+            name: group.name.clone(),
             can_share: groups
                 .my_role()
                 .is_some_and(sovra_core::group::Role::writes),
             others: groups.others(),
             mine: mine.map(|item| item.id),
+            audience: mine
+                .and_then(|item| groups.space_label(&item.space))
+                .unwrap_or_else(|| format!("Everyone in {}", group.name)),
             sent_chats: mine.map_or_else(BTreeSet::new, |item| {
                 let opened = projects.opened();
                 shell
@@ -1436,6 +1442,13 @@ impl ProjectsView {
                     "This is exactly what they get",
                     cx,
                 ))
+                .when(newer_of.is_some(), |panel| {
+                    panel.child(caption(
+                        "project-share-audience",
+                        format!("Goes to: {}", group.audience),
+                        cx,
+                    ))
+                })
                 .child(
                     div()
                         .id("project-share-preview")
@@ -1496,6 +1509,13 @@ impl ProjectsView {
                 "They get your instructions, your notes and the names of your files. The files themselves, anything switched off and what Sovra remembers stay on this computer.",
                 cx,
             ))
+            .when(group.mine.is_some(), |panel| {
+                panel.child(caption(
+                    "project-share-audience",
+                    format!("Shared with: {}", group.audience),
+                    cx,
+                ))
+            })
             .when(saved > 0, |panel| {
                 panel.child(
                     Checkbox::new("project-share-saved").cursor_pointer()

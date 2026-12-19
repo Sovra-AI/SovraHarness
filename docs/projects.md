@@ -100,13 +100,14 @@ It can be up to 512 KB. The other person sees it on their **Projects** page unde
 own with your words in it as a note; their chats there are theirs. Nothing they add
 comes back to you unless they share their project too.
 
-To send changes, press **Shared** on the project, then **See what they get** and **Share
+To send changes, press **Shared** on the project. It says who has it, and the new version
+goes to the same people. Then press **See what they get** and **Share
 this version**. Chats you had shared start ticked; untick any you want to leave out. They see **Get it** on their copy. If they had written in the shared
 note, their version stays in the project as **My changed copy**. **Stop sharing** asks once more, then
 their Sovra stops using the shared text. It cannot take back a copy someone already added.
 
-What you share becomes one of the group's shared documents. Helpers on everyone's
-computers may use it, in ordinary chats as well, and that includes yours.
+What you share becomes one of the group's shared documents. Helpers on the
+computers of everyone who has it may use it, in ordinary chats as well, and that includes yours.
 
 ## Where it is kept
 
