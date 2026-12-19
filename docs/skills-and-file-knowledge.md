@@ -208,7 +208,8 @@ For progress and classification, see [File understanding](file-ontology.md).
   more distinctive words that matches nothing is retried with any of them,
   ranked so passages with more of the words come first. Every timestamp in a
   file tool result also has a `<name>_utc` copy in plain UTC.
-- Matching passages are inserted just before the latest question. For Ollama,
+- Matching passages are inserted just before the latest question, for every AI. One that
+  cannot use tools gets the passages alone and is told it cannot search further. For Ollama,
   OpenAI-compatible servers and OpenRouter, Sovra then sends one leading system
   message and turns any later system entry into a user-role note. Some servers
   keep only the first system message or reject later ones.
