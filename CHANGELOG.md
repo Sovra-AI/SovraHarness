@@ -13,6 +13,11 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.35.2] — 2026-12-19
+
+- **Plugin pages keep their room with large text.** In a small window with large
+  text, the bar above a plugin page stays on one row instead of wrapping over it.
+
 ## [0.35.1] — 2026-12-19
 
 - **Code keeps room for the conversation at large text sizes.** The edge you drag
@@ -5150,7 +5155,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.1...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.2...HEAD
+[0.35.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.1...v0.35.2
 [0.35.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.0...v0.35.1
 [0.35.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.34.2...v0.35.0
 [0.34.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.34.1...v0.34.2
