@@ -48,6 +48,42 @@ impl Allowed {
             .is_some_and(|root| self.scope.allows(root, path))
     }
 
+    /// Folders inside the readable ones that this chat may not read, so a
+    /// listing leaves them out of its counts as well as its names.
+    fn hidden(&self) -> Vec<(String, String)> {
+        let walled: Vec<&PathBuf> = match &self.scope {
+            FileScope::Ordinary { private } => private.iter().collect(),
+            FileScope::Project { sources, .. } => sources
+                .iter()
+                // The closest thing decides, so a folder with something
+                // switched on inside it is not left out whole. A file's path
+                // followed by `/` matches nothing.
+                .filter(|(path, on)| {
+                    !*on && !sources
+                        .iter()
+                        .any(|(inner, on)| *on && inner != path && inner.starts_with(path))
+                })
+                .map(|(path, _)| path)
+                .collect(),
+        };
+        let mut hidden = Vec::new();
+        for (id, root) in &self.roots {
+            for folder in &walled {
+                let Ok(inside) = folder.strip_prefix(root) else {
+                    continue;
+                };
+                let parts: Vec<_> = inside
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                    .collect();
+                if !parts.is_empty() {
+                    hidden.push((id.clone(), format!("{}/", parts.join("/"))));
+                }
+            }
+        }
+        hidden
+    }
+
     fn root(&self, root_id: &str) -> Result<(), IndexError> {
         if self.roots.contains_key(root_id) {
             Ok(())
@@ -283,6 +319,7 @@ impl IndexedFiles for ScopedFiles {
             return Err(IndexError(allowed.nothing()));
         };
         query.filter.roots = roots;
+        query.filter.hidden = allowed.hidden();
         let by_directory = query.group_by == Some(CatalogGroupBy::Directory);
         let mut page = self.inner.catalogue(query).await?;
         let listed = page.files.len();
