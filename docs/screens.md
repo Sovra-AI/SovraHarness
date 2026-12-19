@@ -35,6 +35,7 @@ mistakes, so check the result and ask for a change when something is off.
 | **See the code** | Shows what the model wrote. You never need it |
 | **Throw away** / **Delete** | Removes the screen. It asks twice |
 | **Ask Sovra to fix it** | Appears when part of the screen is not working |
+| **Sealed box** | Says what the screen cannot reach, and opens [What a screen can reach](#what-a-screen-can-reach) |
 
 On the **Code** page, `/build-ui` opens a new chat and builds the screen there. On a paired phone
 the questions arrive as text you can answer in your own words, and a saved screen is described
@@ -54,6 +55,8 @@ waits for **Allow this once**. When the number of a record matches one record th
 the question gives its name too. After the change the screen loads its information again.
 
 ## What a screen can reach
+
+A screen is code a model wrote, so it runs in a sealed box, like plugin code does.
 
 - It has no internet access and no browser storage. It cannot load pictures from the web.
 - It can use chart, calendar, table and icon libraries and fonts from the public library sites jsDelivr

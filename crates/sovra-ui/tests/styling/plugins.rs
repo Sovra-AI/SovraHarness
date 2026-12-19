@@ -142,10 +142,19 @@ fn workspace_samples_require_review_and_open_at_supported_sizes(cx: &mut TestApp
             cx.run_until_parked();
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
-                for id in ["plugin-workspace-back", "plugin-workspace-reopen"] {
+                for id in [
+                    "plugin-workspace-back",
+                    "plugin-workspace-sealed-box",
+                    "plugin-workspace-reopen",
+                ] {
                     let bounds = window.find(id).bounds();
-                    assert!(bounds.left() >= px(0.) && bounds.right() <= px(width));
-                    assert!(bounds.top() >= px(0.) && bounds.bottom() <= px(height));
+                    assert!(
+                        bounds.left() >= px(0.)
+                            && bounds.right() <= px(width)
+                            && bounds.top() >= px(0.)
+                            && bounds.bottom() <= px(height),
+                        "{id} leaves the window at {width}x{height} {scale}% {mode:?}: {bounds:?}"
+                    );
                 }
                 // The page gets exactly the space below its toolbar, never the
                 // controls above it and never past the window.
@@ -153,11 +162,16 @@ fn workspace_samples_require_review_and_open_at_supported_sizes(cx: &mut TestApp
                 let toolbar = window.find("plugin-workspace-back").bounds();
                 assert!(
                     page.top() >= toolbar.bottom() && page.bottom() <= px(height),
-                    "the page leaves its pane at {scale}% {mode:?}: {page:?} {toolbar:?}"
+                    "the page leaves its pane at {scale}% {mode:?}: {page:?} below back {toolbar:?}, reopen {:?}, sealed box {:?}",
+                    window.find("plugin-workspace-reopen").bounds(),
+                    window.find("plugin-workspace-sealed-box").bounds(),
                 );
                 assert!(page.left() >= px(0.) && page.right() <= px(width));
                 // At 200% in the smallest window the reason it could not open needs the room.
                 assert!(scale > 100 || page.size.height > px(0.));
+                // The page is someone else's code: the toolbar says it is sealed in, with
+                // the guide one click away.
+                window.click("plugin-workspace-sealed-box", cx);
                 // This display cannot show a page, so there is nothing to lose and
                 // leaving must not ask. The question itself is tested in the crate.
                 window.click("plugin-workspace-back", cx);
@@ -167,6 +181,11 @@ fn workspace_samples_require_review_and_open_at_supported_sizes(cx: &mut TestApp
                 window.remove_window();
             })
             .unwrap();
+            assert_eq!(
+                cx.opened_url().as_deref(),
+                Some(sovra_core::plugins::WORKSPACE_SAFETY_GUIDE),
+                "Sealed box opens the workspace guide"
+            );
         }
     }
 }

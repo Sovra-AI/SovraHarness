@@ -18,7 +18,8 @@ it on, and choose **Open workspace**. The person installing it needs no compiler
 Node, package manager or local web server. Publishers bundle their page in advance.
 
 Sovra owns the surrounding controls, permission review, saved data and recovery.
-**Back to Plugins** returns to the library. **Reopen** creates a fresh view of the
+**Back to Plugins** (**Back** in a narrow window, where the toolbar keeps to one row
+so the page keeps its room) returns to the library. **Reopen** creates a fresh view of the
 currently approved package. Both happen at once when the page has saved everything;
 otherwise Sovra asks first, so a draft is never lost by accident.
 The page fills the pane below these controls and never covers them. While a Sovra
@@ -26,6 +27,21 @@ dialog, the notification list or the menu drawer is open, the page steps aside a
 comes back unchanged afterwards.
 **Save a copy** appears once the page has saved something. It puts the workspace's last saved data in saved work as JSON. It
 waits for the ordinary artifact-save result and does not execute that copy.
+
+## What a workspace can reach
+
+A workspace is someone else's code, so it runs in a sealed box. **Sealed box** in
+its toolbar says so and opens this section.
+
+- It cannot reach the internet, open other web pages, download files or use the clipboard.
+- It cannot see your files, your accounts or other plugins.
+- It can keep one small set of its own details on this computer, such as a draft.
+- It can ask Sovra to run only the tools its plugin brings, which you approved with
+  **Allow and turn on**. A tool that contacts a website can reach only the sites
+  listed when you allowed it.
+- Turning the plugin off or removing it stops the page straight away.
+
+The rest of this page is for people who make workspaces.
 
 ## Install once, open from Skills
 

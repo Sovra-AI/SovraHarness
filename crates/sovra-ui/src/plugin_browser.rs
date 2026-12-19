@@ -936,10 +936,24 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 ))
                 .into_any_element();
         }
+        // A narrow pane keeps the toolbar to one row: at large text the full labels
+        // and a wrapped title took three rows and pushed the page out of the window.
+        let narrow = shell.plugins.width_class < design::WidthClass::Expanded;
+        let title = div()
+            .min_w_0()
+            .flex_1()
+            .sovra_text(TextRole::SectionTitle, cx)
+            .child(view.read(cx).title().to_owned());
         return v_flex()
+            .relative()
             .size_full()
             .min_w_0()
             .min_h_0()
+            // The library is not drawn while a workspace is open, so the workspace
+            // measures the same pane itself and a resize still reaches the toolbar.
+            .child(design::width_probe(cx, |shell: &mut Shell| {
+                &mut shell.plugins.width_class
+            }))
             .child(
                 h_flex()
                     .w_full()
@@ -947,26 +961,32 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                     .flex_wrap()
                     .flex_shrink_0()
                     .items_center()
-                    .px(t.space.medium)
+                    .px(if narrow {
+                        t.space.small
+                    } else {
+                        t.space.medium
+                    })
                     .py(t.space.small)
                     .gap(t.space.small)
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .child(
-                        design::button("plugin-workspace-back", "Back to Plugins", cx).on_click(
-                            cx.listener(|shell, _, _, cx| {
-                                shell.leave_workspace(WorkspaceExit::Back, cx);
-                            }),
-                        ),
+                        design::button(
+                            "plugin-workspace-back",
+                            if narrow { "Back" } else { "Back to Plugins" },
+                            cx,
+                        )
+                        .icon(IconName::ArrowLeft)
+                        .accessibility_label("Back to Plugins")
+                        .on_click(cx.listener(|shell, _, _, cx| {
+                            shell.leave_workspace(WorkspaceExit::Back, cx);
+                        })),
                     )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .whitespace_normal()
-                            .sovra_text(TextRole::SectionTitle, cx)
-                            .child(view.read(cx).title().to_owned()),
-                    )
+                    .child(if narrow {
+                        title.text_ellipsis()
+                    } else {
+                        title.whitespace_normal()
+                    })
                     .children(crate::plugin_workspace::WorkspaceView::copy_button(
                         view, cx,
                     ))
@@ -976,7 +996,16 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                                 shell.leave_workspace(WorkspaceExit::Reopen, cx);
                             }),
                         ),
-                    ),
+                    )
+                    // Last, so if the row still wraps it goes beside Reopen; beside the
+                    // title it squeezed the title into a tall sliver.
+                    .child(sealed_box_button(
+                        "plugin-workspace-sealed-box",
+                        WORKSPACE_SEALED_BOX,
+                        sovra_core::plugins::WORKSPACE_SAFETY_GUIDE,
+                        narrow,
+                        cx,
+                    )),
             )
             // The page gets what the toolbar leaves, never the full height again.
             .child(
@@ -1148,6 +1177,32 @@ fn safety_note(width: design::WidthClass, cx: &mut Context<Shell>) -> impl IntoE
             .icon(IconName::ExternalLink)
             .on_click(|_, _, cx| cx.open_url(PLUGIN_SAFETY_GUIDE)),
     )
+}
+
+/// What a plugin's own page can reach, in the words the Plugins page and website use.
+pub(crate) const WORKSPACE_SEALED_BOX: &str = "This page runs in a sealed box. It cannot reach the internet or see your files, and it can only ask Sovra for what you allowed.";
+
+/// The **Sealed box** button on every page that shows code someone else wrote (a plugin's
+/// workspace, a screen an AI made): the same shield and words as the Plugins safety note,
+/// with the promise in its tooltip and spoken label, and the matching guide one click away.
+pub(crate) fn sealed_box_button(
+    id: &'static str,
+    promise: &'static str,
+    guide: &'static str,
+    // A narrow pane shows only the shield: a label there wrapped the toolbar onto a new
+    // row and, at large text, left the page itself no room at all.
+    compact: bool,
+    cx: &gpui_kit::App,
+) -> gpui_kit::component::button::Button {
+    design::button(id, if compact { "" } else { "Sealed box" }, cx)
+        .small()
+        .ghost()
+        .icon(IconName::ShieldCheck)
+        .tooltip(promise)
+        .accessibility_label(format!(
+            "{promise} Opens the guide to how the sealed box works."
+        ))
+        .on_click(move |_, _, cx| cx.open_url(guide))
 }
 
 /// The two tabs: what the Sovra team makes, and what the person added themselves.
