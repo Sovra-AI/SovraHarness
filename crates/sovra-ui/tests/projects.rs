@@ -745,6 +745,44 @@ fn tab_still_works_after_a_panel_closes(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn putting_a_chat_in_a_project_keeps_the_cursor_in_the_name_box(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., vec![kitchen()]);
+    let mut thread = sovra_core::chat_history::ChatThread::new("tiles", Timestamp(1));
+    thread.title = "Tiles".into();
+    thread.last_message_preview = "Which tiles?".into();
+    thread.messages = vec![sovra_core::ChatMessage::user("ask", "Which tiles?", "")];
+    page.events
+        .send_blocking(Event::ChatHistoryLoaded {
+            threads: vec![thread],
+        })
+        .expect("headless test fixture is available");
+    settle(cx);
+    // A project is still open when the person files a chat from the sidebar.
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    page.asked();
+    cx.update_window(page.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        // A row shows its actions once it is the chat on screen.
+        click_in_sidebar(window, ("chat-thread-row", 0usize), cx);
+        window.render_frame(cx);
+        let row = 0usize;
+        click_in_sidebar(window, ("chat-thread-project-move", row), cx);
+        window.render_frame(cx);
+        window.render_frame(cx);
+        window.input("Bathroom", cx);
+        window.render_frame(cx);
+    })
+    .expect("window open");
+    press(&page, cx, "enter");
+    let asked = page.asked();
+    assert!(
+        matches!(asked.first(), Some(ProjectCommand::Create { name, chat: Some(chat), .. }) if name == "Bathroom" && chat == "tiles"),
+        "{asked:?}"
+    );
+}
+
+#[gpui_kit::test]
 fn enter_creates_the_project(cx: &mut TestAppContext) {
     let page = open(cx, 1280., 820., Vec::new());
     page.go(cx);

@@ -754,7 +754,11 @@ impl ProjectsState {
                 {
                     self.book.put((**project).clone());
                 }
-                self.forget_missing();
+                // Another project changing says nothing about the open one,
+                // which may be new and not answered for yet.
+                if self.open.as_deref() == Some(project.id.as_str()) {
+                    self.forget_missing();
+                }
             }
             ProjectEvent::Added { id, problems, .. } => {
                 if self.adding.as_deref() == Some(id) {
@@ -1076,6 +1080,22 @@ mod tests {
         state.apply(&ProjectEvent::Changed(Box::new(deleted)));
         assert!(state.open.is_none());
         assert!(state.hides_chat("k1") && !state.hides_chat("g1"));
+    }
+
+    #[test]
+    fn a_project_being_made_stays_open_while_another_one_changes() {
+        let mut book = book();
+        let mut state = ProjectsState::default();
+        state.apply(&ProjectEvent::Loaded(book.all().to_vec()));
+        // The window opens the new project before the answer comes back, and
+        // a chat moving out of its old project is heard about first.
+        state.open = Some("bathroom".into());
+        let renamed = book.rename("kitchen", "Old kitchen", NOW).unwrap();
+        state.apply(&ProjectEvent::Changed(Box::new(renamed)));
+        assert_eq!(state.open.as_deref(), Some("bathroom"));
+        let made = book.create("bathroom", "Bathroom", NOW).unwrap();
+        state.apply(&ProjectEvent::Changed(Box::new(made)));
+        assert_eq!(state.opened().unwrap().name, "Bathroom");
     }
 
     #[test]

@@ -2213,8 +2213,9 @@ impl Render for ProjectsView {
             self.focus = PageFocus::Wanted;
         }
         if std::mem::replace(&mut self.focus, PageFocus::Kept) == PageFocus::Wanted {
-            // The list's name box keeps focus when the person was sent to it.
-            let naming = self.seen.is_none()
+            // The list's name box keeps focus when the person was sent to it,
+            // which filing a chat does even while a project is open.
+            let naming = (self.seen.is_none() || self.filing.is_some())
                 && gpui_kit::Focusable::focus_handle(self.name.read(cx), cx).is_focused(window);
             if !naming {
                 self.page_focus.focus(window, cx);
