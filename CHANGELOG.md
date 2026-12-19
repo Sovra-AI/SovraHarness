@@ -13,6 +13,12 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.35.0] — 2026-12-19
+
+- **Paste or drag attachments into chat.** Paste a copied picture or file, or
+  drag files onto the message box. Review the attachments above your draft
+  before sending.
+
 ## [0.34.2] — 2026-12-19
 
 - When a new agent can't get its own copy of the project, the reason is said once, in plain words, with what to do next. Before, it appeared twice and included Git's progress lines.
@@ -5129,7 +5135,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.34.2...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.0...HEAD
+[0.35.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.34.2...v0.35.0
 [0.34.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.34.1...v0.34.2
 [0.34.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.34.0...v0.34.1
 [0.34.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.33.0...v0.34.0
