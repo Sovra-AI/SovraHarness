@@ -376,7 +376,11 @@ fn git_status(id: &str) -> CodeEvent {
 
 /// The shortcut Code binds for `key`.
 fn shortcut(key: &str) -> String {
-    let modifier = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+    let modifier = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
     format!("{modifier}-shift-{key}")
 }
 

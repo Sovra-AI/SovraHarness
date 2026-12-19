@@ -871,9 +871,11 @@ impl CodeView {
         let problem = (row.copy == OwnCopy::ToBringIn)
             .then(|| self.copy_problem("card", &row.id, cx))
             .flatten();
-        card.children(problem.map(|problem| div().w_full().min_w_0().px(t.space.small).child(problem)))
-            .children(self.card_actions(row, cx))
-            .into_any_element()
+        card.children(
+            problem.map(|problem| div().w_full().min_w_0().px(t.space.small).child(problem)),
+        )
+        .children(self.card_actions(row, cx))
+        .into_any_element()
     }
 
     /// What can be done with an agent from its card, besides opening it.

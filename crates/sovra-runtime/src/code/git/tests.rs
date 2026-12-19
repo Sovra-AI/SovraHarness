@@ -286,7 +286,10 @@ async fn a_copy_with_files_still_in_conflict_is_not_brought_in() {
     let error = bring_in(&copy.folder, repo.path(), "Theirs")
         .await
         .unwrap_err();
-    assert!(error.contains("README.md") && error.contains("conflict"), "{error}");
+    assert!(
+        error.contains("README.md") && error.contains("conflict"),
+        "{error}"
+    );
     assert_eq!(shell(repo.path(), &["rev-parse", "HEAD"]), before);
     assert!(
         std::fs::read_to_string(copy.folder.join("README.md"))
