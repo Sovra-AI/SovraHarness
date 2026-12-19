@@ -530,7 +530,7 @@ pub(crate) fn composer_strip(shell: &Shell, cx: &mut Context<Shell>) -> Option<A
                 h_flex()
                     .w_full()
                     .min_w_0()
-                    .items_start()
+                    .items_center()
                     .gap(t.space.small)
                     .child(
                         div()
