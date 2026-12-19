@@ -601,7 +601,7 @@ pub(super) struct NewAgent {
     pub(super) own_copy: Option<bool>,
     pub(super) refresh: bool,
     started: Option<StartedAgent>,
-    problem: Option<String>,
+    pub(super) problem: Option<String>,
     give_back: Option<String>,
 }
 

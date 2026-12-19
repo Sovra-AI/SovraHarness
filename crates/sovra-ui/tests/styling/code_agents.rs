@@ -290,6 +290,10 @@ fn a_new_agent_starts_from_one_box_and_gets_its_own_copy_when_one_is_busy(cx: &m
         desk.draw(cx, |window, cx| {
             window.render_frame(cx);
             reveal(window, "code-new-agent", "code-new-agent-problem", cx);
+            assert!(
+                window.try_find("code-error").is_none(),
+                "the reason is said once, beside the box, at {at:?}"
+            );
             reveal(window, "code-new-agent", "code-new-agent-start", cx);
             window.click("code-new-agent-start", cx);
         });

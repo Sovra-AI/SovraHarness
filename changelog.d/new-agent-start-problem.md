@@ -1,0 +1,1 @@
+- When a new agent can't get its own copy of the project, the reason is said once, in plain words, with what to do next. Before, it appeared twice and included Git's progress lines.

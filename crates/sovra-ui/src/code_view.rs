@@ -4200,7 +4200,15 @@ impl Render for CodeView {
                             })),
                     ),
             );
-        } else if let Some(error) = self.notice.as_ref().or(snapshot.error.as_ref()) {
+        } else if let Some(error) = self
+            .notice
+            .as_ref()
+            .or(snapshot.error.as_ref())
+            // The New agent page says this beside its own box; once is enough.
+            .filter(|error| {
+                !(self.page == Page::New && self.new_agent.problem.as_ref() == Some(*error))
+            })
+        {
             root = root.child(
                 h_flex()
                     .min_w_0()

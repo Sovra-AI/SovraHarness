@@ -103,9 +103,7 @@ impl Actor {
         start: AgentStart,
         result: Result<git::CreatedWorktree, String>,
     ) -> Result<(), String> {
-        let created = result.map_err(|message| {
-            format!("Couldn't make a copy of the project for this agent: {message}")
-        })?;
+        let created = result.map_err(|message| copy_not_made(&message))?;
         // A copy of a copy still belongs to the first project.
         let project = self
             .book
@@ -320,5 +318,36 @@ impl Actor {
             },
         );
         Ok(())
+    }
+}
+
+/// Why an agent's own copy could not be made, without git's progress lines: only its
+/// last line says what went wrong. The way on is named, because the agent can still
+/// work in the project folder itself.
+fn copy_not_made(git_said: &str) -> String {
+    let reason = git_said
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("it gave no reason")
+        .trim_start_matches("fatal: ")
+        .trim_end_matches('.');
+    format!(
+        "Couldn't make a copy of the project for this agent. Git said: {reason}. You can switch off \"Give it its own copy of the project\" and start again."
+    )
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use super::copy_not_made;
+
+    #[test]
+    fn only_the_reason_git_gave_is_shown() {
+        let said = "Preparing worktree (new branch 'sovra/x')\nfatal: could not create leading directories of '/p/.git': Permission denied\n";
+        assert_eq!(
+            copy_not_made(said),
+            "Couldn't make a copy of the project for this agent. Git said: could not create leading directories of '/p/.git': Permission denied. You can switch off \"Give it its own copy of the project\" and start again."
+        );
     }
 }
