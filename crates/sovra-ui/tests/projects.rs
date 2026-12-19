@@ -694,6 +694,57 @@ fn press(page: &Page, cx: &mut TestAppContext, key: &str) {
 }
 
 #[gpui_kit::test]
+fn tab_reaches_a_project_that_was_just_opened(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., vec![kitchen()]);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    assert!(page.shows(cx, "project-title"));
+    // The card that was pressed is gone; the keyboard still has somewhere to start.
+    cx.update_window(page.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.press("tab", cx);
+        assert_eq!(
+            window.find("project-back").focused(),
+            Some(true),
+            "Tab lands on the page's first control"
+        );
+    })
+    .expect("window open");
+}
+
+#[gpui_kit::test]
+fn tab_reaches_a_project_opened_from_its_chat(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., vec![kitchen()]);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    page.click(cx, "project-new-chat");
+    page.click(cx, "chat-project-open");
+    assert!(page.shows(cx, "project-title"));
+    cx.update_window(page.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.press("tab", cx);
+        assert_eq!(window.find("project-back").focused(), Some(true));
+    })
+    .expect("window open");
+}
+
+#[gpui_kit::test]
+fn tab_still_works_after_a_panel_closes(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., vec![kitchen()]);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    page.click(cx, "project-add");
+    page.click(cx, "project-add-note");
+    page.click(cx, "project-note-cancel");
+    cx.update_window(page.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.press("tab", cx);
+        assert_eq!(window.find("project-back").focused(), Some(true));
+    })
+    .expect("window open");
+}
+
+#[gpui_kit::test]
 fn enter_creates_the_project(cx: &mut TestAppContext) {
     let page = open(cx, 1280., 820., Vec::new());
     page.go(cx);

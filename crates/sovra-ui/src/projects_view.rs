@@ -57,6 +57,14 @@ enum Panel {
     Share,
 }
 
+/// Whether the next frame moves keyboard focus to the page.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PageFocus {
+    Kept,
+    /// The page was just arrived at or changed.
+    Wanted,
+}
+
 pub(crate) struct ProjectsView {
     shell: WeakEntity<Shell>,
     name: Entity<InputState>,
@@ -68,6 +76,12 @@ pub(crate) struct ProjectsView {
     panel: Panel,
     /// The project being created; the typed name stays until it exists.
     creating: Option<String>,
+    /// The page itself. When the page changes, the control that was pressed
+    /// is gone; focus moves here so Tab and Escape still have a place to start.
+    page_focus: gpui_kit::FocusHandle,
+    focus: PageFocus,
+    /// The panel on the last frame, to notice one closing.
+    panel_shown: Panel,
     /// A chat the person is putting into a project.
     filing: Option<String>,
     show_deleted: bool,
@@ -597,6 +611,9 @@ impl ProjectsView {
             more: false,
             panel: Panel::Closed,
             creating: None,
+            page_focus: cx.focus_handle(),
+            focus: PageFocus::Kept,
+            panel_shown: Panel::Closed,
             filing: None,
             show_deleted: false,
             share_saved: true,
@@ -621,6 +638,7 @@ impl ProjectsView {
         self.more = false;
         self.moved.clear();
         self.filing = None;
+        self.focus = PageFocus::Wanted;
         self.scroll.set_offset(gpui_kit::Point::default());
         cx.notify();
     }
@@ -2179,6 +2197,22 @@ impl Render for ProjectsView {
             self.panel = Panel::Closed;
             self.more = false;
             self.moved.clear();
+            self.focus = PageFocus::Wanted;
+        }
+        // A panel that closes takes the pressed control with it, and so does a
+        // row that is removed. The keyboard keeps a place to go on from.
+        let closed = self.panel == Panel::Closed && self.panel_shown != Panel::Closed;
+        self.panel_shown = self.panel;
+        if closed || window.focused(cx).is_none() {
+            self.focus = PageFocus::Wanted;
+        }
+        if std::mem::replace(&mut self.focus, PageFocus::Kept) == PageFocus::Wanted {
+            // The list's name box keeps focus when the person was sent to it.
+            let naming = self.seen.is_none()
+                && gpui_kit::Focusable::focus_handle(self.name.read(cx), cx).is_focused(window);
+            if !naming {
+                self.page_focus.focus(window, cx);
+            }
         }
         if let Some(kept) = note_kept {
             let id = self.saving_note.take().map(|(id, _)| id);
@@ -2203,6 +2237,8 @@ impl Render for ProjectsView {
         v_flex()
             .id("projects-page")
             .test_support()
+            .track_focus(&self.page_focus)
+            .tab_stop(false)
             .flex_1()
             .min_w_0()
             .min_h_0()
