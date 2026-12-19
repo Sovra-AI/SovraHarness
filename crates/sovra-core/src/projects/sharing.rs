@@ -156,11 +156,21 @@ pub fn offered_projects(
         .into_iter()
         .filter_map(|item| {
             let versions = lineage_ids(item.id, shared);
-            let mine = book.all().iter().find_map(|project| {
-                let from = project.joined.as_ref()?;
-                let version = OpHash::from_hex(&from.shared).ok()?;
-                versions.contains(&version).then_some((project, version))
-            });
+            let copies: Vec<_> = book
+                .all()
+                .iter()
+                .filter_map(|project| {
+                    let from = project.joined.as_ref()?;
+                    let version = OpHash::from_hex(&from.shared).ok()?;
+                    versions.contains(&version).then_some((project, version))
+                })
+                .collect();
+            // A copy still in use comes before one that was put away.
+            let mine = copies
+                .iter()
+                .find(|(project, _)| project.is_active())
+                .or(copies.first())
+                .copied();
             // One the person deleted is not offered again as new: restoring it
             // brings it back, and adding it twice would make two of it.
             if mine.is_some_and(|(project, _)| !project.is_active()) {

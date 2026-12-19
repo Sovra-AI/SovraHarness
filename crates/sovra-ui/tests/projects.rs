@@ -746,6 +746,18 @@ fn a_drop_on_a_project_chat_is_answered_in_the_chat(cx: &mut TestAppContext) {
         page.shows(cx, "chat-project-notice"),
         "and why it was left out"
     );
+    page.click(cx, "chat-project-notice-close");
+    assert!(!page.shows(cx, "chat-project-notice"), "OK puts it away");
+
+    // Something that went wrong elsewhere is not said in this chat.
+    page.tell(
+        cx,
+        ProjectEvent::Failed {
+            id: None,
+            message: "Use a name of at most 80 characters.".into(),
+        },
+    );
+    assert!(!page.shows(cx, "chat-project-notice"));
 }
 
 #[gpui_kit::test]

@@ -444,7 +444,12 @@ pub(crate) fn composer_strip(shell: &Shell, cx: &mut Context<Shell>) -> Option<A
     let add_id = project.id.clone();
     let adding = shell.state.projects.adding.as_ref() == Some(&project.id);
     // A file dropped on this chat is answered here, where the person is looking.
-    let notice = shell.state.projects.notice.clone();
+    let notice = shell
+        .state
+        .projects
+        .notice
+        .clone()
+        .filter(|_| shell.project_drop.as_ref() == Some(&project.id));
     let bar = h_flex()
         .id("chat-project-strip")
         .test_support()
@@ -522,16 +527,34 @@ pub(crate) fn composer_strip(shell: &Shell, cx: &mut Context<Shell>) -> Option<A
             .gap(t.space.compact)
             .children(list)
             .children(notice.map(|message| {
-                div()
-                    .id("chat-project-notice")
-                    .test_support()
-                    .role(Role::Status)
-                    .aria_label(message.clone())
+                h_flex()
                     .w_full()
                     .min_w_0()
-                    .whitespace_normal()
-                    .sovra_text(TextRole::Caption, cx)
-                    .child(design::paragraph(message))
+                    .items_start()
+                    .gap(t.space.small)
+                    .child(
+                        div()
+                            .id("chat-project-notice")
+                            .test_support()
+                            .role(Role::Status)
+                            .aria_label(message.clone())
+                            .flex_1()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .sovra_text(TextRole::Caption, cx)
+                            .child(design::paragraph(message)),
+                    )
+                    .child(
+                        design::button("chat-project-notice-close", "OK", cx)
+                            .ghost()
+                            .xsmall()
+                            .flex_shrink_0()
+                            .on_click(cx.listener(|shell, _, _, cx| {
+                                shell.state.projects.notice = None;
+                                shell.project_drop = None;
+                                cx.notify();
+                            })),
+                    )
             }))
             .child(bar.when(adding, |bar| {
                 bar.child(caption("chat-project-adding", "Adding to the project…", cx))
@@ -1225,7 +1248,8 @@ impl ProjectsView {
             ))
             .children(offered.into_iter().enumerate().map(|(index, thread)| {
                 let (id, session_id) = (project.id.clone(), thread.id.clone());
-                let moved = self.moved.contains(&thread.id);
+                // Ticked once it really is here; a refused move can be tried again.
+                let moved = thread.in_project && self.moved.contains(&thread.id);
                 design::button(("project-offer-chat", index), "", cx)
                     .ghost()
                     .w_full()

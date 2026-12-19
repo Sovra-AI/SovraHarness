@@ -220,6 +220,9 @@ pub struct Shell {
     projects_view: Entity<crate::projects_view::ProjectsView>,
     /// The list of what a project chat can use is open above the message box.
     pub(crate) project_uses_open: bool,
+    /// The project a file was last dropped into from its chat. What came of
+    /// it is said in that chat, and nowhere else.
+    pub(crate) project_drop: Option<String>,
     records_view: Entity<crate::records_view::RecordsView>,
     /// Which of the Artifacts pages is showing.
     saved_page: SavedPage,
@@ -1521,6 +1524,7 @@ impl Shell {
             decisions_view,
             projects_view,
             project_uses_open: false,
+            project_drop: None,
             records_view,
             saved_page: SavedPage::Work,
             _team_ask: team_ask,
@@ -2787,6 +2791,7 @@ impl Shell {
     pub(crate) fn show_project(&mut self, id: &str, cx: &mut Context<Self>) {
         self.state.projects.open = Some(id.to_owned());
         self.state.projects.notice = None;
+        self.project_drop = None;
         let missing = self.state.projects.opened().is_some_and(|project| {
             project
                 .chats
@@ -2819,6 +2824,7 @@ impl Shell {
     pub(crate) fn close_project(&mut self, cx: &mut Context<Self>) {
         self.state.projects.open = None;
         self.state.projects.notice = None;
+        self.project_drop = None;
         self.forget_pending_delete(cx);
         self.refresh(cx);
     }
@@ -2901,7 +2907,10 @@ impl Shell {
             .filter(|project| project.is_active())
             .map(|project| project.id.clone());
         match project {
-            Some(id) => self.add_to_project(&id, paths, cx),
+            Some(id) => {
+                self.project_drop = Some(id.clone());
+                self.add_to_project(&id, paths, cx);
+            }
             None => self.add_files(paths, cx),
         }
     }

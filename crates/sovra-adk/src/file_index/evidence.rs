@@ -79,7 +79,14 @@ impl Llm for EvidenceModel {
                 Vec::new()
             };
             if !findings.is_empty() {
-                notices.push(FINDINGS_NOTICE.into());
+                notices.push(
+                    if self.tools {
+                        FINDINGS_NOTICE
+                    } else {
+                        PLAIN_FINDINGS_NOTICE
+                    }
+                    .into(),
+                );
             }
             let included = passages.len();
             // Seen live with a local model: evidence placed above the long
@@ -113,6 +120,9 @@ impl Llm for EvidenceModel {
 }
 
 const FINDINGS_NOTICE: &str = "No passage matched the question's wording, so findings Sovra read automatically and whose wording or file path mentions a word of the question follow. Each has a path, line and reference for read_indexed_file; read it before stating an exact value. list_file_findings finds more.";
+
+/// The same, for a model that cannot open a file to check.
+const PLAIN_FINDINGS_NOTICE: &str = "No passage matched the question's wording, so findings Sovra read automatically and whose wording or file path mentions a word of the question follow. Each has a path and line. Say which file a value comes from, and that it is what Sovra noted, not a passage you read.";
 
 /// Kinds that answer everyday questions, most useful first.
 const FINDING_KINDS: [FindingKind; 4] = [

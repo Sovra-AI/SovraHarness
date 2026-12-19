@@ -448,7 +448,12 @@ impl Shared {
             let aside = home.join(".removed");
             crate::private_storage::private_directory(&aside).ok()?;
             let name = source.path.file_name()?.to_string_lossy().into_owned();
-            std::fs::rename(&source.path, free_path(&aside, &name).ok()?).ok()
+            let kept = free_path(&aside, &name).ok()?;
+            if std::fs::rename(&source.path, &kept).is_err() {
+                // The name was taken for nothing.
+                let _ = std::fs::remove_file(&kept);
+            }
+            Some(())
         })
         .await;
     }
@@ -558,6 +563,16 @@ impl Shared {
             }
             Err(message) => return self.failed(Some(&id), message).await,
         };
+        if known.as_ref().is_some_and(|project| !project.is_active()) {
+            // Nothing is written into a project that was put away.
+            return self
+                .failed(
+                    Some(&id),
+                    "This project was deleted. Restore it under Recently deleted first.".into(),
+                )
+                .await;
+        }
+        let fresh = known.is_none();
         let written = self.home(&id).and_then(|home| {
             let mut kept = None;
             let note = match known.as_ref().and_then(|project| project.joined.as_ref()) {
@@ -567,14 +582,24 @@ impl Shared {
                         .is_ok_and(|now| fingerprint(&now) != joined.written);
                     if edited {
                         let own = free_path(&home, &note_file_name("My changed copy"))?;
-                        std::fs::rename(&joined.note, &own).map_err(|error| reason(&error))?;
+                        if let Err(error) = std::fs::rename(&joined.note, &own) {
+                            let _ = std::fs::remove_file(&own);
+                            return Err(reason(&error));
+                        }
                         kept = Some(own);
                     }
                     joined.note.clone()
                 }
                 None => free_path(&home, &note_file_name(&format!("From {by}")))?,
             };
-            std::fs::write(&note, &text).map_err(|error| reason(&error))?;
+            if let Err(error) = std::fs::write(&note, &text) {
+                if fresh {
+                    // The name was only just taken for this.
+                    let _ = std::fs::remove_file(&note);
+                    let _ = std::fs::remove_dir(&home);
+                }
+                return Err(reason(&error));
+            }
             Ok((home, note, kept))
         });
         let (home, note, kept) = match written {
@@ -582,7 +607,7 @@ impl Shared {
             Err(message) => return self.failed(Some(&id), message).await,
         };
         let root = home.clone();
-        let (fresh, new_note) = (known.is_none(), note.clone());
+        let new_note = note.clone();
         let joined = JoinedProject {
             shared: version,
             by,
