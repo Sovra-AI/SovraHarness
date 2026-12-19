@@ -670,6 +670,15 @@ pub enum FileScope {
     },
 }
 
+/// Where a path the index keeps with `/` is, inside its connected folder.
+/// Built piece by piece: a `/` is not a separator in every system's long-form
+/// paths, and one joined piece would hide a folder inside.
+pub fn inside(root: &Path, relative: &str) -> PathBuf {
+    let mut path = root.to_path_buf();
+    path.extend(relative.split('/').filter(|part| !part.is_empty()));
+    path
+}
+
 impl FileScope {
     /// Whether anything in this connected folder may be read.
     pub fn allows_root(&self, root: &Path) -> bool {
@@ -690,10 +699,7 @@ impl FileScope {
         if !self.allows_root(root) {
             return false;
         }
-        // Segment by segment: a `/` is not a separator on every system's
-        // long-form paths, and one joined piece would hide a folder inside.
-        let mut file = root.to_path_buf();
-        file.extend(relative.split('/').filter(|part| !part.is_empty()));
+        let file = inside(root, relative);
         match self {
             // A folder connected for every chat can contain one kept to a project.
             Self::Ordinary { private } => !private.iter().any(|folder| file.starts_with(folder)),
@@ -835,6 +841,33 @@ pub fn note_file_name(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Long-form Windows paths do not treat `/` as a separator, so a file two
+    /// folders down has to be placed piece by piece to be found inside a
+    /// folder kept to a project.
+    #[cfg(windows)]
+    #[test]
+    fn a_long_form_windows_path_still_keeps_a_private_folder_private() {
+        let root = Path::new(r"\\?\C:\Users\ann\Documents");
+        let private = root.join("Garden");
+        assert_eq!(
+            inside(root, "Garden/plans/beds.txt"),
+            Path::new(r"\\?\C:\Users\ann\Documents\Garden\plans\beds.txt")
+        );
+        let ordinary = FileScope::Ordinary {
+            private: vec![private.clone()],
+        };
+        assert!(!ordinary.allows(root, "Garden/plans/beds.txt"));
+        assert!(ordinary.allows(root, "Recipes/soup.txt"));
+
+        let project = FileScope::Project {
+            name: "Garden".into(),
+            home: None,
+            sources: vec![(root.to_path_buf(), true), (private.join("plans"), false)],
+        };
+        assert!(project.allows(root, "Garden/tools.txt"));
+        assert!(!project.allows(root, "Garden/plans/beds.txt"));
+    }
 
     const NOW: Timestamp = Timestamp(10);
 

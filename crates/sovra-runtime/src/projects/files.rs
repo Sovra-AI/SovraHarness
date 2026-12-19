@@ -342,7 +342,9 @@ impl IndexedFiles for ScopedFiles {
                             FileScope::Project { sources, .. } => {
                                 allowed.scope.allows(root, &inside)
                                     || sources.iter().any(|(path, on)| {
-                                        *on && path.starts_with(root.join(&group.key))
+                                        *on && path.starts_with(sovra_core::projects::inside(
+                                            root, &group.key,
+                                        ))
                                     })
                             }
                         })
