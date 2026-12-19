@@ -1396,6 +1396,8 @@ impl ProjectsView {
                             .icon(IconName::Paperclip)
                             .tooltip("Add files, a folder, a note or a chat")
                             .selected(self.panel == Panel::Add)
+                            // A screen reader says whether what it opens is showing.
+                            .toggled(self.panel == Panel::Add)
                             .disabled(adding)
                             .on_click(cx.listener(|view, _, _, cx| view.toggle(Panel::Add, cx))),
                     )
@@ -1422,6 +1424,8 @@ impl ProjectsView {
                         .icon(IconName::Users)
                         .tooltip("Share this project with your group")
                         .selected(self.panel == Panel::Share)
+                        // A screen reader says whether what it opens is showing.
+                        .toggled(self.panel == Panel::Share)
                         .on_click(cx.listener(move |view, _, _, cx| {
                             // Only chats they were already given start ticked.
                             view.share_chats.clone_from(&sent_chats);
