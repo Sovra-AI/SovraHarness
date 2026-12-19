@@ -3625,6 +3625,25 @@ impl Render for Shell {
             .track_focus(&self.focus_handle)
             .tab_stop(false)
             .size_full()
+            // After a key press the interface library treats nothing as under
+            // the pointer until the mouse moves, and a file dragged in from
+            // another program does not count as moving. Saying where the
+            // pointer is lets a file dropped straight after typing land.
+            .on_drag_move::<gpui_kit::ExternalPaths>(|event, window, cx| {
+                if window.last_input_was_keyboard() {
+                    let position = event.event.position;
+                    window.defer(cx, move |window, cx| {
+                        let _ = window.dispatch_event(
+                            gpui_kit::PlatformInput::MouseMove(gpui_kit::MouseMoveEvent {
+                                position,
+                                pressed_button: Some(gpui_kit::MouseButton::Left),
+                                modifiers: gpui_kit::Modifiers::default(),
+                            }),
+                            cx,
+                        );
+                    });
+                }
+            })
             .sovra_surface(Surface::Canvas, cx)
             .sovra_text(TextRole::Body, cx)
             .children(title_bar)

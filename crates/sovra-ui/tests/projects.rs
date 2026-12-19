@@ -290,6 +290,72 @@ fn drop_photo(page: &Page, cx: &mut TestAppContext, on: &'static str) {
     settle(cx);
 }
 
+/// A file dragged in from another program, arriving the way the system sends
+/// it: first over the window, then let go.
+fn drag_photo_in(page: &Page, cx: &mut TestAppContext, on: &'static str) {
+    let at = cx
+        .update_window(page.window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let at = window.find(on).bounds().center();
+            let paths =
+                gpui_kit::ExternalPaths(["/home/ann/tiles.jpg".into()].into_iter().collect());
+            window.dispatch_event(
+                gpui_kit::PlatformInput::FileDrop(gpui_kit::FileDropEvent::Entered {
+                    position: at,
+                    paths,
+                }),
+                cx,
+            );
+            at
+        })
+        .expect("window open");
+    settle(cx);
+    cx.update_window(page.window.into(), |_, window, cx| {
+        window.dispatch_event(
+            gpui_kit::PlatformInput::FileDrop(gpui_kit::FileDropEvent::Submit { position: at }),
+            cx,
+        );
+    })
+    .expect("window open");
+    settle(cx);
+}
+
+#[gpui_kit::test]
+fn a_file_dropped_straight_after_typing_is_still_added(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., vec![kitchen()]);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    page.asked();
+    // The last thing the person did was press a key, with the pointer elsewhere.
+    press(&page, cx, "escape");
+    drag_photo_in(&page, cx, "projects-page");
+    assert_eq!(
+        page.asked(),
+        [ProjectCommand::AddPaths {
+            id: "kitchen".into(),
+            paths: vec!["/home/ann/tiles.jpg".into()],
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn a_file_dropped_on_a_chat_straight_after_typing_is_still_taken(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., vec![kitchen()]);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    page.click(cx, "project-new-chat");
+    page.asked();
+    press(&page, cx, "h");
+    drag_photo_in(&page, cx, "sovra-chat-main");
+    assert_eq!(
+        page.asked(),
+        [ProjectCommand::AddPaths {
+            id: "kitchen".into(),
+            paths: vec!["/home/ann/tiles.jpg".into()],
+        }]
+    );
+}
+
 #[gpui_kit::test]
 fn files_dropped_on_a_project_chat_join_the_project(cx: &mut TestAppContext) {
     let page = open(cx, 1280., 820., vec![kitchen()]);
