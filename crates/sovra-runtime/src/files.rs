@@ -18,7 +18,8 @@ use crate::models::{FileModel, ModelExecution};
 
 enum AttachmentInput {
     Path(std::path::PathBuf),
-    Photo(sovra_core::files::PhotoBytes),
+    Photo(sovra_core::files::ImageBytes),
+    PastedImage(String, sovra_core::files::ImageBytes),
 }
 
 pub(crate) struct FileRuntime {
@@ -45,6 +46,7 @@ impl FileRuntime {
                             let (session_id, id, input) = match command {
                                 FileCommand::Prepare { session_id, id, path } => (session_id, id, AttachmentInput::Path(path)),
                                 FileCommand::PreparePhoto { session_id, id, jpeg } => (session_id, id, AttachmentInput::Photo(jpeg)),
+                                FileCommand::PreparePastedImage { session_id, id, name, image } => (session_id, id, AttachmentInput::PastedImage(name, image)),
                                 FileCommand::Discard { id } => {
                                     if active.contains(&id) { cancelled.insert(id); }
                                     else { discard(&store, id).await; }
@@ -66,6 +68,7 @@ impl FileRuntime {
                                     tokio::task::spawn_blocking(move || match input {
                                         AttachmentInput::Path(path) => store.prepare(&file_id, &path),
                                         AttachmentInput::Photo(jpeg) => store.prepare_photo(&file_id, &jpeg.0),
+                                        AttachmentInput::PastedImage(name, image) => store.prepare_pasted_image(&file_id, &name, &image.0),
                                     }).await
                                         .unwrap_or_else(|_| Err(FileError("This file couldn't be prepared. Please try exporting another copy.".into())))
                                 } else { Err(FileError("File reading has stopped. Please try again.".into())) };

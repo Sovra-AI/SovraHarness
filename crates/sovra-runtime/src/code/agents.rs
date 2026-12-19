@@ -103,9 +103,7 @@ impl Actor {
         start: AgentStart,
         result: Result<git::CreatedWorktree, String>,
     ) -> Result<(), String> {
-        let created = result.map_err(|message| {
-            format!("Couldn't make a copy of the project for this agent: {message}")
-        })?;
+        let created = result.map_err(|message| copy_not_made(&message))?;
         // A copy of a copy still belongs to the first project.
         let project = self
             .book
@@ -233,17 +231,10 @@ impl Actor {
             return Ok("Held for the person to pass on, because that agent may do more without asking than you may.".into());
         }
         if busy {
-            let delivery = if target.engine.is_some() {
-                Delivery::Queue
-            } else {
-                Delivery::Steer
-            };
-            self.enqueue(&target.id, &letter, delivery).await?;
-            return Ok(if target.engine.is_some() {
-                "Delivered. It will read this when its current turn ends.".into()
-            } else {
-                "Delivered. It will read this at its next step.".into()
-            });
+            // Never steered into the turn: a steered message reaches the model as
+            // "the developer sent", and an agent must not speak with the person's voice.
+            self.enqueue(&target.id, &letter, Delivery::Queue).await?;
+            return Ok("Delivered. It will read this when its current turn ends.".into());
         }
         let shown = agent_talk::shown(&letter);
         self.send_shown(target.id, letter, shown).await?;
@@ -270,6 +261,24 @@ impl Actor {
             self.emit(CodeEvent::GitFailed {
                 session_id,
                 message: "Another git action is still running for this session.".into(),
+            })
+            .await;
+            return Ok(());
+        }
+        // One at a time in a project: two merges into the same folder would trip over
+        // each other, and the second could not tell whose half-done merge it met.
+        let others_at_work = self.book.sessions.iter().any(|other| {
+            other.id != session_id
+                && board::project_of(other) == project
+                && self
+                    .git
+                    .get(&other.id)
+                    .is_some_and(|running| !running.task.is_finished() && !running.refresh)
+        });
+        if others_at_work {
+            self.emit(CodeEvent::GitFailed {
+                session_id,
+                message: "Another git action is still running in this project. Try again when it has finished.".into(),
             })
             .await;
             return Ok(());
@@ -309,5 +318,36 @@ impl Actor {
             },
         );
         Ok(())
+    }
+}
+
+/// Why an agent's own copy could not be made, without git's progress lines: only its
+/// last line says what went wrong. The way on is named, because the agent can still
+/// work in the project folder itself.
+fn copy_not_made(git_said: &str) -> String {
+    let reason = git_said
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("it gave no reason")
+        .trim_start_matches("fatal: ")
+        .trim_end_matches('.');
+    format!(
+        "Couldn't make a copy of the project for this agent. Git said: {reason}. You can switch off \"Give it its own copy of the project\" and start again."
+    )
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use super::copy_not_made;
+
+    #[test]
+    fn only_the_reason_git_gave_is_shown() {
+        let said = "Preparing worktree (new branch 'sovra/x')\nfatal: could not create leading directories of '/p/.git': Permission denied\n";
+        assert_eq!(
+            copy_not_made(said),
+            "Couldn't make a copy of the project for this agent. Git said: could not create leading directories of '/p/.git': Permission denied. You can switch off \"Give it its own copy of the project\" and start again."
+        );
     }
 }

@@ -28,9 +28,15 @@ what was decided and what is still open. The rest of the Code tab is in
    Clicking one opens that agent. Looking at an agent clears its news.
 5. **Bring into project.** Offered each time an agent in its own copy finishes, on
    its card and under its conversation, this adds its changes to the project. If it
-   changed nothing, Sovra says there is nothing new to bring in. Uncommitted work is committed first. If the changes do not fit
-   together, the project is left exactly as it was and Sovra says why. A card warns
+   changed nothing, Sovra says there is nothing new to bring in and stops offering it. Uncommitted work is committed first. If the changes do not fit
+   together, the project is left exactly as it was and Sovra says why. Sovra also
+   refuses, and changes nothing, when the project has a merge of your own that isn't
+   finished, or when the copy still has files in conflict. The reason is shown beside
+   the button, on the card and under the conversation. Own copies need Git 2.38 or newer. A card warns
    early when two agents changed the same file.
+
+The two shortcuts work anywhere in Code, including straight after Code opens and
+after a panel such as **Terminal** is closed.
 
 ### Agents can talk to each other
 
@@ -83,7 +89,7 @@ closed depends on the phone; see [Notifications](notifications.md#phones).
 | --- | --- | --- |
 | The Agent Client Protocol (ACP) connects an editor to **one** agent. Its documentation sends agent-to-agent traffic elsewhere, and its subagents live inside one program. | [Related protocols](https://agentclientprotocol.com/get-started/related-protocols), [subagents](https://agentclientprotocol.com/protocol/v1/subagents) | Sovra is the client of every agent and passes messages between them. |
 | ACP lets the client hand each agent MCP servers when a session starts; HTTP ones only if the agent says it supports them. | [Session setup](https://agentclientprotocol.com/protocol/v1/session-setup) | Each agent gets a private local MCP server with `list_agents` and `message_agent`. |
-| ACP v1 has no second prompt during a turn; v2 (preview) does. Zed queues by default. | [v2 prompt lifecycle](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle), [Zed](https://zed.dev/docs/ai/agent-panel) | A message for a busy outside agent waits until its turn ends. Sovra's own helper reads it at its next step. |
+| ACP v1 has no second prompt during a turn; v2 (preview) does. Zed queues by default. | [v2 prompt lifecycle](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle), [Zed](https://zed.dev/docs/ai/agent-panel) | A message from another agent waits until the busy agent's turn ends, for every program. It is never slipped into the turn, where the model would read it as coming from you. |
 | A2A is made for agents on different servers. | [A2A](https://a2a-protocol.org/) | Not used inside one computer. |
 | A message between agents must not count as the person's word, and its sender must be proven. | [OWASP agentic threats](https://genai.owasp.org/) | Sender from the connection's secret, plain labelling, message limits, holding. |
 | Tools for many agents sort by what the person must do, not by age. | Survey of Claude Code, Codex, Cursor, Conductor and similar tools | The five groups above, with "couldn't finish" apart from "finished". |

@@ -174,6 +174,24 @@ impl FileStore for LocalFileStore {
         prepare_bytes("connected-document", name, bytes)
     }
 
+    fn prepare_pasted_image(
+        &self,
+        id: &str,
+        name: &str,
+        image: &[u8],
+    ) -> Result<Attachment, FileError> {
+        self.location(id)?;
+        if image.len() as u64 > MAX_FILE_BYTES {
+            return Err(FileError("Copy a picture of at most 20 MB.".into()));
+        }
+        let content = prepare_bytes(id, name, image)?;
+        if content.attachment.purpose != ModelPurpose::Images || content.media.is_empty() {
+            return Err(FileError("This pasted picture could not be read.".into()));
+        }
+        self.save(&content, None, image)?;
+        Ok(content.attachment)
+    }
+
     fn prepare_photo(&self, id: &str, jpeg: &[u8]) -> Result<Attachment, FileError> {
         self.location(id)?;
         if jpeg.len() > 168 * 1024 || !jpeg.starts_with(&[0xff, 0xd8, 0xff]) {

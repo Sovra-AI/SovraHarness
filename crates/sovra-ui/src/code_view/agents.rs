@@ -176,6 +176,24 @@ impl CodeView {
         cx.notify();
     }
 
+    /// After Code opens, its page changes or a panel opens or closes, gives the keyboard to the
+    /// workspace when the control that had it is gone (the message box, a card's
+    /// button, the terminal). Without this the workspace's shortcuts stop until
+    /// something in it is clicked.
+    pub(super) fn keep_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = Some((self.page, self.panels.strip, self.files_open));
+        if self.drawn == shown {
+            return;
+        }
+        self.drawn = shown;
+        // Asked after this frame is drawn, when the window knows what the page holds.
+        cx.defer_in(window, |view, window, cx| {
+            if !view.focus.contains_focused(window, cx) {
+                view.focus.focus(window, cx);
+            }
+        });
+    }
+
     /// Whether the list may stand beside the page at this width, once what the person
     /// is looking at has its room: the list yields before the conversation is squeezed.
     pub(super) fn rail_fits(&self) -> bool {
@@ -849,7 +867,15 @@ impl CodeView {
                 caption(format!("{} more after this", row.asks.len() - 1), cx).px(t.space.small),
             );
         }
-        card.children(self.card_actions(row, cx)).into_any_element()
+        // Why its work could not be brought in, beside the button that was pressed.
+        let problem = (row.copy == OwnCopy::ToBringIn)
+            .then(|| self.copy_problem("card", &row.id, cx))
+            .flatten();
+        card.children(
+            problem.map(|problem| div().w_full().min_w_0().px(t.space.small).child(problem)),
+        )
+        .children(self.card_actions(row, cx))
+        .into_any_element()
     }
 
     /// What can be done with an agent from its card, besides opening it.
@@ -942,9 +968,12 @@ impl CodeView {
     pub(super) fn copy_note(&self, session_id: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = design::tokens(cx);
         let shell = self.shell.upgrade()?;
-        let row = rows(&shell.read(cx).state.code)
-            .into_iter()
-            .find(|row| row.id == session_id)?;
+        // This one agent's row only: the whole list is not rebuilt to find it.
+        let row = {
+            let code = &shell.read(cx).state.code;
+            let running = code.transcripts.get(session_id).is_some_and(|t| t.running);
+            SessionRow::new(code.board.get(session_id)?, running)
+        };
         let shared = self.shared_files(session_id, cx);
         let ready = row.copy == OwnCopy::ToBringIn && !row.running;
         if !ready && shared.is_none() {
@@ -970,7 +999,34 @@ impl CodeView {
                         cx,
                     )
                 }))
+                .children(ready.then(|| self.copy_problem("open", session_id, cx)).flatten())
                 .children(ready.then(|| Self::bring_in_button("open", session_id, &row.title, cx)))
+                .into_any_element(),
+        )
+    }
+
+    /// What git last refused for this copy, such as "the project has a merge that
+    /// isn't finished". Shown where **Bring into project** is, so pressing it never
+    /// seems to do nothing; the same words are under More, with the git controls.
+    fn copy_problem(&self, place: &'static str, session_id: &str, cx: &App) -> Option<AnyElement> {
+        let shell = self.shell.upgrade()?;
+        let error = shell
+            .read(cx)
+            .state
+            .code
+            .git
+            .get(session_id)?
+            .error
+            .clone()?;
+        Some(
+            caption(error.clone(), cx)
+                .id(gpui_kit::SharedString::from(format!(
+                    "code-bring-in-problem-{place}-{session_id}"
+                )))
+                .test_support()
+                .role(Role::Alert)
+                .aria_label(error)
+                .text_color(cx.theme().danger)
                 .into_any_element(),
         )
     }

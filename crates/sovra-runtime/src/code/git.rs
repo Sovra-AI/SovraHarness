@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use sovra_core::code::{
-    FileChange, GitStatus, GitWorktree, MAX_REVIEW_FILES, alternative_worktree_folder,
+    FileChange, FileState, GitStatus, GitWorktree, MAX_REVIEW_FILES, alternative_worktree_folder,
     configured_worktree_folder, parse_name_status, sovra_worktree, valid_branch_name,
     valid_commit_message, valid_review_base,
 };
@@ -20,6 +20,7 @@ const SLOW: Duration = Duration::from_secs(120);
 const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 /// Error text shown to the developer.
 const MAX_ERROR_CHARS: usize = 600;
+const OLD_GIT: &str = "The Git on this computer is too old for this. Update Git to version 2.38 or newer, then try again.";
 /// How many agents may be started with the same words before a name is refused.
 const MAX_SAME_NAME: u32 = 50;
 /// Longest single record (one path) taken from a streamed listing.
@@ -188,6 +189,12 @@ async fn git_with(
 
 /// The readable part of a failed git call.
 fn failure(output: &Output) -> String {
+    // Own copies use `worktree list -z` (Git 2.36) and `merge-tree --write-tree`
+    // (2.38). An older Git answers with its usage text, which tells a person nothing.
+    let unknown = ["unknown switch", "unknown option", "usage: git merge-tree"];
+    if unknown.iter().any(|sign| output.stderr.contains(sign)) {
+        return OLD_GIT.to_owned();
+    }
     let text = output.stderr.trim();
     let text = if text.is_empty() {
         output.stdout.trim()
@@ -497,6 +504,7 @@ pub(super) async fn bring_in(folder: &Path, project: &Path, title: &str) -> Resu
         .ok_or("This copy isn't a git folder any more.")?;
     let branch = copy
         .branch
+        .clone()
         .ok_or("This copy has no branch checked out, so there is nothing to bring in.")?;
     let into = status(project)
         .await?
@@ -505,6 +513,28 @@ pub(super) async fn bring_in(folder: &Path, project: &Path, title: &str) -> Resu
         .ok_or("The project has no branch checked out. Switch to one first.")?;
     if into == branch {
         return Err("The project has this same branch checked out.".to_owned());
+    }
+    // A merge already open in the project is the person's own. Starting another would
+    // fail, and undoing "ours" afterwards would throw away what they had settled.
+    if merging(project).await? {
+        return Err(
+            "The project has a merge that isn't finished. Finish it or cancel it there, then bring this in."
+                .to_owned(),
+        );
+    }
+    // Committing would mark these settled and carry the conflict marks into the project.
+    if copy.conflicted() {
+        let files: Vec<&str> = copy
+            .files
+            .iter()
+            .filter(|file| file.staged == FileState::Conflicted)
+            .map(|file| file.path.as_str())
+            .take(5)
+            .collect();
+        return Err(format!(
+            "This copy has files still in conflict: {}. Ask its agent to settle them, then bring it in.",
+            files.join(", ")
+        ));
     }
     if !copy.files.is_empty() {
         commit(folder, title).await?;
@@ -519,7 +549,7 @@ pub(super) async fn bring_in(folder: &Path, project: &Path, title: &str) -> Resu
         return Err(failure(&new));
     }
     if new.stdout.trim() == "0" {
-        return Err("There is nothing new to bring in.".to_owned());
+        return Err(sovra_core::code::board::NOTHING_TO_BRING_IN.to_owned());
     }
     let reference = format!("refs/heads/{branch}");
     let tried = git(
@@ -546,13 +576,7 @@ pub(super) async fn bring_in(folder: &Path, project: &Path, title: &str) -> Resu
     if !merged.success {
         let why = failure(&merged);
         // A hook or a file changed this instant can still stop it half way.
-        let half = git(
-            project,
-            &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"],
-            QUICK,
-        )
-        .await?;
-        if half.success {
+        if merging(project).await? {
             let undone = git(project, &["merge", "--abort"], SLOW).await?;
             if !undone.success {
                 return Err(format!(
@@ -564,6 +588,17 @@ pub(super) async fn bring_in(folder: &Path, project: &Path, title: &str) -> Resu
         return Err(format!("The project was left as it was. {why}"));
     }
     Ok(into)
+}
+
+/// Whether a merge is open in `dir`: begun and neither finished nor cancelled.
+async fn merging(dir: &Path) -> Result<bool, String> {
+    Ok(git(
+        dir,
+        &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"],
+        QUICK,
+    )
+    .await?
+    .success)
 }
 
 /// `merge-tree` prints the tree, then the files that conflict, then a blank line.

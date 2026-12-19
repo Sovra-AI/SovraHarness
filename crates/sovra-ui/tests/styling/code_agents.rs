@@ -290,6 +290,10 @@ fn a_new_agent_starts_from_one_box_and_gets_its_own_copy_when_one_is_busy(cx: &m
         desk.draw(cx, |window, cx| {
             window.render_frame(cx);
             reveal(window, "code-new-agent", "code-new-agent-problem", cx);
+            assert!(
+                window.try_find("code-error").is_none(),
+                "the reason is said once, beside the box, at {at:?}"
+            );
             reveal(window, "code-new-agent", "code-new-agent-start", cx);
             window.click("code-new-agent-start", cx);
         });
@@ -372,6 +376,70 @@ fn git_status(id: &str) -> CodeEvent {
             ..Default::default()
         }),
     }
+}
+
+/// The shortcut Code binds for `key`.
+fn shortcut(key: &str) -> String {
+    let modifier = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    format!("{modifier}-shift-{key}")
+}
+
+#[gpui_kit::test]
+fn shortcuts_still_work_after_the_agents_page_opens_from_the_keyboard(cx: &mut TestAppContext) {
+    let desk = desk(cx, SIZES[1]);
+    // One key press per step, as in the app: what Sovra does after a page is drawn
+    // happens between them.
+    desk.draw(cx, |window, cx| {
+        window.click("code-draft", cx);
+        window.press(&shortcut("a"), cx);
+        assert!(
+            window.try_find("code-agents-title").is_some(),
+            "the Agents page opened"
+        );
+    });
+    // The message box that had the keyboard is gone; the next shortcut must not be.
+    desk.draw(cx, |window, cx| {
+        window.press(&shortcut("n"), cx);
+        assert!(
+            window.try_find("code-new-agent-title").is_some(),
+            "New agent opened from the Agents page"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn shortcuts_work_as_soon_as_code_is_opened_from_another_page(cx: &mut TestAppContext) {
+    let desk = desk(cx, SIZES[1]);
+    desk.draw(cx, |window, cx| window.click("nav-chat", cx));
+    desk.draw(cx, |window, cx| window.click("nav-code", cx));
+    // Nothing in Code has been clicked.
+    desk.draw(cx, |window, cx| {
+        window.press(&shortcut("n"), cx);
+        assert!(
+            window.try_find("code-new-agent-title").is_some(),
+            "New agent opened straight after arriving on Code"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn shortcuts_still_work_after_the_terminal_is_closed(cx: &mut TestAppContext) {
+    let desk = desk(cx, SIZES[1]);
+    desk.draw(cx, |window, cx| window.click("code-console-open", cx));
+    // The terminal takes the keyboard, then goes away with it.
+    desk.draw(cx, |window, cx| window.click("code-console-open", cx));
+    desk.draw(cx, |window, cx| {
+        assert!(window.try_find("code-console-panel").is_none(), "closed");
+        window.press(&shortcut("n"), cx);
+        assert!(
+            window.try_find("code-new-agent-title").is_some(),
+            "New agent opened after the terminal closed"
+        );
+    });
 }
 
 #[gpui_kit::test]
@@ -487,5 +555,29 @@ fn a_finished_copy_is_brought_in_from_its_conversation(cx: &mut TestAppContext) 
             })),
             "at {at:?}"
         );
+        // Refused: the reason stands beside the button, here and on the agent's card.
+        let why = "The project has a merge that isn't finished. Finish it or cancel it there, then bring this in.";
+        desk.deliver(
+            CodeEvent::GitFailed {
+                session_id: "three".into(),
+                message: why.into(),
+            },
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            // Read, not scrolled to: at the smallest window with large text the
+            // sentence is taller than the pane it scrolls in.
+            assert_eq!(
+                window.find("code-bring-in-problem-open-three").label(),
+                Some(why),
+                "at {at:?}"
+            );
+            show_all(window, cx);
+            assert_eq!(
+                window.find("code-bring-in-problem-card-three").label(),
+                Some(why),
+                "at {at:?}"
+            );
+        });
     }
 }

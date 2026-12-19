@@ -105,7 +105,16 @@ impl Worker {
                     let derived = self.deriver.observe(&event, now);
                     // Streamed words change no card a phone lists; everything else may.
                     if matches!(&event, Event::Code(code) if !matches!(code, CodeEvent::Delta { .. })) {
-                        self.agents.send_replace(self.deriver.agents().clone());
+                        // Most events (a line of console output, a token count) change
+                        // no card: copy the board and wake its readers only when one did.
+                        let board = self.deriver.agents();
+                        self.agents.send_if_modified(|shown| {
+                            let changed = shown != board;
+                            if changed {
+                                shown.clone_from(board);
+                            }
+                            changed
+                        });
                     }
                     // Forward first, so the window sees the change before the news of it.
                     if self.downstream.send(event).await.is_err() {
