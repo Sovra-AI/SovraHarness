@@ -745,6 +745,28 @@ fn tab_still_works_after_a_panel_closes(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn typing_in_a_filled_box_carries_on_from_the_end(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., vec![kitchen()]);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    page.click(cx, "project-more");
+    page.click(cx, "project-rename");
+    cx.update_window(page.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.input(" two", cx);
+        window.render_frame(cx);
+    })
+    .expect("window open");
+    page.asked();
+    press(&page, cx, "enter");
+    let asked = page.asked();
+    assert!(
+        matches!(asked.first(), Some(ProjectCommand::Rename { name, .. }) if name == "Kitchen refit two"),
+        "{asked:?}"
+    );
+}
+
+#[gpui_kit::test]
 fn a_screen_reader_is_told_which_page_the_keyboard_landed_on(cx: &mut TestAppContext) {
     let page = open(cx, 1280., 820., vec![kitchen()]);
     page.go(cx);

@@ -9,3 +9,5 @@
   panel, a screen reader says "The project" and its name, or "Projects" on the list.
 - **Screen readers hear messages in Projects.** A warning or confirmation is read out when it
   appears, without moving the cursor. Other pages are on the roadmap.
+- **Typing carries on from the end.** Rename, Instructions and a suggested project name put the
+  cursor after the words already there, not in front of them.

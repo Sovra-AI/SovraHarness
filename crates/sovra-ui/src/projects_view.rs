@@ -581,6 +581,14 @@ pub(crate) fn composer_strip(shell: &Shell, cx: &mut Context<Shell>) -> Option<A
     )
 }
 
+/// Puts words in a box with the cursor after them, so typing carries on
+/// from the end instead of landing in front.
+fn fill(input: &mut InputState, text: String, window: &mut Window, cx: &mut Context<InputState>) {
+    let end = text.len();
+    input.set_value(text, window, cx);
+    input.set_selected_range(end..end, cx);
+}
+
 impl ProjectsView {
     pub(crate) fn new(
         shell: WeakEntity<Shell>,
@@ -673,7 +681,7 @@ impl ProjectsView {
     /// `/projects kitchen refit` fills the name in; pressing Create stays the person's step.
     pub(crate) fn suggest_name(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.name.update(cx, |input, cx| {
-            input.set_value(name.to_owned(), window, cx);
+            fill(input, name.to_owned(), window, cx);
             input.focus(window, cx);
         });
         cx.notify();
@@ -769,7 +777,10 @@ impl ProjectsView {
         let keep = id.is_some() && self.about_for == id;
         self.about.update(cx, |state, cx| {
             if !keep {
+                // The cursor goes after the words, as `fill` does for a one-line box.
+                let end = about.len();
                 state.set_value(about, window, cx);
+                state.set_selected_range(end..end, cx);
             }
             state.focus(window, cx);
         });
@@ -1472,7 +1483,7 @@ impl ProjectsView {
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 let name = old_name.clone();
                                 view.rename.update(cx, |state, cx| {
-                                    state.set_value(name, window, cx);
+                                    fill(state, name, window, cx);
                                     state.focus(window, cx);
                                 });
                                 view.toggle(Panel::Name, cx);
