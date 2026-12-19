@@ -154,20 +154,25 @@ pub fn offered_projects(
     offered.sort_by_key(|item| std::cmp::Reverse((item.shared_at, item.id)));
     offered
         .into_iter()
-        .map(|item| {
+        .filter_map(|item| {
             let versions = lineage_ids(item.id, shared);
-            let mine = book.active().into_iter().find_map(|project| {
+            let mine = book.all().iter().find_map(|project| {
                 let from = project.joined.as_ref()?;
                 let version = OpHash::from_hex(&from.shared).ok()?;
                 versions.contains(&version).then_some((project, version))
             });
-            OfferedProject {
+            // One the person deleted is not offered again as new: restoring it
+            // brings it back, and adding it twice would make two of it.
+            if mine.is_some_and(|(project, _)| !project.is_active()) {
+                return None;
+            }
+            Some(OfferedProject {
                 id: item.id,
                 name: item.title.clone(),
                 by: item.shared_by.clone(),
                 joined: mine.map(|(project, _)| project.id.clone()),
                 newer: mine.is_none_or(|(_, version)| version != item.id),
-            }
+            })
         })
         .collect()
 }

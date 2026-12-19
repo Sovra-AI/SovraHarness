@@ -13,9 +13,9 @@ use async_channel::{Receiver, Sender};
 use sovra_core::file_index::{FileIndex, IndexCommand};
 use sovra_core::group::MAX_SHARED_ARTIFACT_BYTES;
 use sovra_core::projects::{
-    FileScope, JoinedProject, MAX_PROJECT_NOTE, PROJECT_RECORD, Project, ProjectBook,
-    ProjectCommand, ProjectError, ProjectEvent, ProjectSource, SharedPiece, SourceKind, chat_piece,
-    note_file_name, shared_text,
+    FileScope, JoinedProject, MAX_PROJECT_NAME, MAX_PROJECT_NOTE, PROJECT_RECORD, Project,
+    ProjectBook, ProjectCommand, ProjectError, ProjectEvent, ProjectSource, SharedPiece,
+    SourceKind, chat_piece, note_file_name, shared_text,
 };
 use sovra_core::{Command, Event, MemoryStore};
 use tokio::sync::watch;
@@ -213,6 +213,12 @@ impl Shared {
             }
             Err(message) => {
                 self.failed(id, message).await;
+                // The window may have shown the change already. It gets the
+                // projects as they really are.
+                let book = self.gate.0.borrow().clone();
+                if let Some(book) = book {
+                    self.say(ProjectEvent::Loaded(book.all().to_vec())).await;
+                }
                 false
             }
         }
@@ -220,6 +226,9 @@ impl Shared {
 
     /// The project's own folder, made private to this account.
     fn home(&self, id: &str) -> Result<PathBuf, String> {
+        if !sovra_core::projects::valid_id(id) {
+            return Err("This project is no longer here.".into());
+        }
         let directory = self
             .services
             .directory
@@ -309,7 +318,10 @@ impl Shared {
                     title
                 };
                 let path = free_path(&home, &note_file_name(&title))?;
-                std::fs::write(&path, text).map_err(|error| reason(&error))?;
+                if let Err(error) = std::fs::write(&path, text) {
+                    let _ = std::fs::remove_file(&path);
+                    return Err(reason(&error));
+                }
                 prepared.sources.push(own(path, SourceKind::Note));
                 prepared.home = Some(home);
             }
@@ -520,8 +532,30 @@ impl Shared {
                 .failed(Some(&id), "This shared project could not be added.".into())
                 .await;
         }
+        // The name is another person's: it is made to fit, not refused.
+        let name: String = name
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(MAX_PROJECT_NAME)
+            .collect();
+        let name = if name.is_empty() {
+            "Shared project".to_owned()
+        } else {
+            name
+        };
         let known = match self.gate.book().await {
-            Ok(book) => book.get(&id).cloned(),
+            Ok(book) => {
+                let known = book.get(&id).cloned();
+                // Nothing is written for a project that cannot be made.
+                if known.is_none()
+                    && let Err(error) = ProjectBook::clone(&book).create(&id, &name, crate::now())
+                {
+                    return self.failed(Some(&id), error.0).await;
+                }
+                known
+            }
             Err(message) => return self.failed(Some(&id), message).await,
         };
         let written = self.home(&id).and_then(|home| {
@@ -548,6 +582,7 @@ impl Shared {
             Err(message) => return self.failed(Some(&id), message).await,
         };
         let root = home.clone();
+        let (fresh, new_note) = (known.is_none(), note.clone());
         let joined = JoinedProject {
             shared: version,
             by,
@@ -573,6 +608,11 @@ impl Shared {
                 Ok(changed)
             })
             .await;
+        if !added && fresh {
+            // Nothing is left behind for a project that was not made.
+            let _ = std::fs::remove_file(&new_note);
+            let _ = std::fs::remove_dir(&root);
+        }
         if added && let Some(index) = &self.services.index_commands {
             let _ = index.send(IndexCommand::AddRoot { path: root }).await;
         }
@@ -672,16 +712,24 @@ fn free_path(folder: &Path, name: &str) -> Result<PathBuf, String> {
     let end = given
         .extension()
         .map_or_else(String::new, |end| format!(".{}", end.to_string_lossy()));
-    (1..1_000)
-        .map(|number| {
-            folder.join(if number == 1 {
-                name.to_owned()
-            } else {
-                format!("{stem} ({number}){end}")
-            })
-        })
-        .find(|path| !path.exists())
-        .ok_or_else(|| "There are too many files with this name.".into())
+    for number in 1..1_000 {
+        let path = folder.join(if number == 1 {
+            name.to_owned()
+        } else {
+            format!("{stem} ({number}){end}")
+        });
+        // Made empty here and now, so two adds at once never choose the same.
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(_) => return Ok(path),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(reason(&error)),
+        }
+    }
+    Err("There are too many files with this name.".into())
 }
 
 impl ProjectsRuntime {

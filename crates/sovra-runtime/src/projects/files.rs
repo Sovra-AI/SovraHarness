@@ -294,15 +294,20 @@ impl IndexedFiles for ScopedFiles {
             page.groups.retain(|group| {
                 group.root_id.as_ref().is_none_or(|root_id| {
                     // Any name works: only the folder it would be in matters.
-                    let inside = std::path::Path::new(&group.key).join("file");
+                    let inside = format!("{}/file", group.key);
                     allowed
                         .roots
                         .get(root_id)
                         .is_some_and(|root| match &allowed.scope {
-                            FileScope::Ordinary { .. } => {
-                                allowed.scope.allows(root, &inside.to_string_lossy())
+                            FileScope::Ordinary { .. } => allowed.scope.allows(root, &inside),
+                            // A folder stays listed when it can be read, or
+                            // when something inside it can.
+                            FileScope::Project { sources, .. } => {
+                                allowed.scope.allows(root, &inside)
+                                    || sources.iter().any(|(path, on)| {
+                                        *on && path.starts_with(root.join(&group.key))
+                                    })
                             }
-                            FileScope::Project { .. } => true,
                         })
                 })
             });

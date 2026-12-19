@@ -250,7 +250,8 @@ fn clean_name(name: &str) -> Result<String, ProjectError> {
     Ok(name)
 }
 
-fn valid_id(id: &str) -> bool {
+/// Whether this can name a project, and so a folder of its own.
+pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
         && id
@@ -402,7 +403,14 @@ impl ProjectBook {
                 project.home = home.map(Path::to_path_buf);
             }
             for source in sources {
-                if project.sources.iter().any(|old| old.path == source.path) {
+                if let Some(old) = project
+                    .sources
+                    .iter_mut()
+                    .find(|old| old.path == source.path)
+                {
+                    // Added again after it was disconnected from every chat: it
+                    // is this project's now, not everyone's.
+                    old.shared = old.shared && source.shared;
                     continue;
                 }
                 if project.sources.len() >= MAX_PROJECT_SOURCES {
@@ -675,7 +683,10 @@ impl FileScope {
         if !self.allows_root(root) {
             return false;
         }
-        let file = root.join(relative);
+        // Segment by segment: a `/` is not a separator on every system's
+        // long-form paths, and one joined piece would hide a folder inside.
+        let mut file = root.to_path_buf();
+        file.extend(relative.split('/').filter(|part| !part.is_empty()));
         match self {
             // A folder connected for every chat can contain one kept to a project.
             Self::Ordinary { private } => !private.iter().any(|folder| file.starts_with(folder)),
@@ -781,9 +792,27 @@ pub fn note_file_name(title: &str) -> String {
         })
         .collect();
     let mut name = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
-    name = name.trim_matches('.').trim().chars().take(80).collect();
-    if name.is_empty() {
+    // Systems limit a name in bytes, and some keep a few names for devices.
+    let mut bytes = 0;
+    name = name
+        .trim_matches('.')
+        .trim()
+        .chars()
+        .take(80)
+        .take_while(|c| {
+            bytes += c.len_utf8();
+            bytes <= 200
+        })
+        .collect();
+    let name_upper = name.to_ascii_uppercase();
+    let device = matches!(name_upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (name_upper.len() == 4
+            && (name_upper.starts_with("COM") || name_upper.starts_with("LPT"))
+            && name_upper.ends_with(|c: char| c.is_ascii_digit()));
+    if name.trim().is_empty() {
         name = "Note".into();
+    } else if device {
+        name = format!("Note {name}");
     }
     format!("{name}.md")
 }
@@ -1008,5 +1037,55 @@ mod tests {
             "Paint which colour.md"
         );
         assert_eq!(note_file_name(" ../.. "), "Note.md");
+    }
+
+    #[test]
+    fn a_long_or_reserved_note_title_is_still_a_usable_file_name() {
+        let name = note_file_name(&"🌹".repeat(80));
+        assert!(name.len() <= 255, "{}", name.len());
+        assert!(name.starts_with('🌹'));
+        assert_eq!(note_file_name("con"), "Note con.md");
+        assert_eq!(note_file_name("Com1"), "Note Com1.md");
+        assert_eq!(note_file_name("Common"), "Common.md");
+    }
+
+    #[test]
+    fn a_folder_added_again_after_it_left_every_chat_is_the_projects_own() {
+        let folder = |shared| ProjectSource {
+            path: "/home/ann/Tax".into(),
+            kind: SourceKind::Folder,
+            on: true,
+            shared,
+        };
+        let mut book = ProjectBook::default();
+        book.create("tax", "Tax", NOW).unwrap();
+        book.add_sources("tax", None, vec![folder(true)], NOW)
+            .unwrap();
+        assert!(book.files_for(None).allows_root(Path::new("/home/ann/Tax")));
+        // It was disconnected from every chat, then added to the project again.
+        let again = book
+            .add_sources("tax", None, vec![folder(false)], NOW)
+            .unwrap();
+        assert_eq!(again.sources.len(), 1);
+        assert!(!again.sources[0].shared);
+        assert!(!book.files_for(None).allows_root(Path::new("/home/ann/Tax")));
+    }
+
+    #[test]
+    fn a_projects_folder_inside_a_connected_one_stays_out_of_other_chats() {
+        let mut book = ProjectBook::default();
+        book.create("kitchen", "Kitchen", NOW).unwrap();
+        let folder = ProjectSource {
+            path: "/home/ann/Documents/Kitchen".into(),
+            kind: SourceKind::Folder,
+            on: true,
+            shared: false,
+        };
+        book.add_sources("kitchen", None, vec![folder], NOW)
+            .unwrap();
+        let ordinary = book.files_for(None);
+        let documents = Path::new("/home/ann/Documents");
+        assert!(!ordinary.allows(documents, "Kitchen/plans/plan.txt"));
+        assert!(ordinary.allows(documents, "Letters/bank.txt"));
     }
 }

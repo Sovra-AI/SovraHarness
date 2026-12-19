@@ -204,5 +204,11 @@ fn a_second_file_with_the_same_name_keeps_the_first() {
     std::fs::write(folder.join("quote.pdf"), "one").unwrap();
     let next = free_path(&folder, "quote.pdf").unwrap();
     assert_eq!(next, folder.join("quote (2).pdf"));
+    // The name is taken at once, so a second add at the same moment gets another.
+    assert!(next.exists());
+    assert_eq!(
+        free_path(&folder, "quote.pdf").unwrap(),
+        folder.join("quote (3).pdf")
+    );
     let _ = std::fs::remove_dir_all(&folder);
 }

@@ -98,7 +98,7 @@ the **Groups** page.
 It can be up to 512 KB. The other person sees it on their **Projects** page under
 **Shared with you** and presses **Add to my projects**. That makes a project of their
 own with your words in it as a note; their chats there are theirs. Nothing they add
-comes back to you unless they share their project too.
+comes back to you unless they share their project too. If they delete that project, it is not offered again: **Restore** under **Recently deleted** brings it back.
 
 To send changes, press **Shared** on the project. It says who has it, and the new version
 goes to the same people. Then press **See what they get** and **Share
