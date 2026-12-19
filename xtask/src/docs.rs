@@ -826,6 +826,9 @@ mod tests {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
+        // nextest runs each test in its own process, so this name repeats whenever the
+        // OS reuses a process id. Start empty, or an earlier test's files decide the result.
+        let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("docs")).unwrap();
         dir
     }

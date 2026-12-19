@@ -84,6 +84,12 @@ selectable here as the ordinary chat AI. See [Training](training.md).
 connection key or a model is missing, the page offers the next setup step instead.
 The choice is the same one saved in Models and restored when Sovra starts.
 
+Every control on My AIs works from a paired phone too (**More → My AIs**). Each
+picker shows what it is set to; tapping it lists its choices on the phone, and
+tapping a choice sets it on the computer. What is below the window's edge is listed
+as well. **Chat** on the phone opens the chat there, as it does on the computer.
+See [My AIs on a phone](remote-control.md#my-ais-on-a-phone).
+
 ### Thinking levels
 
 The chat box and **My AIs → How long your chat AI thinks** share one saved level:

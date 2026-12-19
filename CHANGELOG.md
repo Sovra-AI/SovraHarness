@@ -13,6 +13,21 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.35.1] — 2026-12-19
+
+- **Code keeps room for the conversation at large text sizes.** The edge you drag
+  to resize the message box now sits on the box's top border instead of taking a
+  row of its own.
+- **Plugin workspaces stay inside the window at large text sizes.** When the
+  toolbar wraps, the "Opening…" line and copy notices shrink instead of pushing
+  the page below the window.
+
+- **Every My AIs control works from a paired phone.** Each picker on My AIs now says
+  what it is set to, and while one is open its choices are named, so the Sovra phone
+  apps list them to tap. Headings, explanations, the question tester and the controls
+  below the window's edge reach the phone too. See
+  [My AIs on a phone](docs/remote-control.md#my-ais-on-a-phone).
+
 ## [0.35.0] — 2026-12-19
 
 - **Paste or drag attachments into chat.** Paste a copied picture or file, or
@@ -5135,7 +5150,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.1...HEAD
+[0.35.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.0...v0.35.1
 [0.35.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.34.2...v0.35.0
 [0.34.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.34.1...v0.34.2
 [0.34.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.34.0...v0.34.1

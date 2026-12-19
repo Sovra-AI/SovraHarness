@@ -26,13 +26,22 @@ use sovra_core::models::{ModelCommand, ModelKey};
 use sovra_core::providers::ModelTier;
 
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
-use crate::models_view::{Choice, ModelsView, Selector, caption, select_control};
+use crate::models_view::{Choice, ModelsView, Selector, caption, named_select_control};
+use sovra_core::code::readout::setting_label;
 
 /// Separates connection and model IDs inside one picker value. Neither may
 /// contain control characters, so this cannot collide.
 const KEY_SEPARATOR: char = '\u{1f}';
 /// Picker value for "use my chat AI".
 const CHAT_MODEL: &str = "";
+/// What the tier AI pickers say when they use the chat AI.
+const USE_CHAT_MODEL: &str = "Use my chat AI";
+/// What the thinking pickers say before a level is chosen.
+const AI_DECIDES: &str = "AI decides";
+/// The chat AI's thinking picker, on My AIs.
+const CHAT_THINKING: &str = "Chat AI thinking";
+/// The question box under "Try a question".
+const TEST_QUESTION: &str = "Type a question to see how it is sorted";
 
 fn encode(key: &ModelKey) -> String {
     format!("{}{KEY_SEPARATOR}{}", key.connection_id, key.model_id)
@@ -59,7 +68,7 @@ fn thinking_from(value: &str) -> Option<ThinkingLevel> {
 fn thinking_choices() -> Vec<Choice> {
     ThinkingLevel::ALL
         .into_iter()
-        .map(|level| Choice::new(&thinking_value(level), level.label()))
+        .map(|level| Choice::new(&thinking_value(level), level.label()).readable())
         .collect()
 }
 
@@ -82,6 +91,47 @@ fn thinking_label(tier: ModelTier) -> &'static str {
         ModelTier::Standard => "Thinking for medium questions",
         ModelTier::Deep => "Thinking for complex questions",
     }
+}
+
+/// What a thinking picker shows now.
+fn shown_thinking(select: &Entity<Selector>, cx: &gpui_kit::App) -> &'static str {
+    select
+        .read(cx)
+        .selected_value()
+        .and_then(|value| thinking_from(value))
+        .map_or(AI_DECIDES, ThinkingLevel::label)
+}
+
+/// A section title a phone reads as a heading.
+fn heading(
+    id: impl Into<gpui_kit::ElementId>,
+    text: &'static str,
+    cx: &gpui_kit::App,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .role(gpui_kit::Role::Heading)
+        .aria_label(text)
+        .min_w_0()
+        .whitespace_normal()
+        .sovra_text(TextRole::SectionTitle, cx)
+        .child(text)
+        .test_support()
+}
+
+/// An explanation under a title. Drawn text is never reported, so it is named too:
+/// a phone shows the same words.
+fn said(
+    id: impl Into<gpui_kit::ElementId>,
+    text: impl Into<gpui_kit::SharedString>,
+    cx: &gpui_kit::App,
+) -> impl IntoElement {
+    let text = text.into();
+    caption(text.clone(), cx)
+        .id(id)
+        .aria_label(text)
+        .whitespace_normal()
+        .test_support()
 }
 
 fn new_selector(
@@ -127,9 +177,7 @@ impl AiTiersView {
         let chat_thinking = new_selector(thinking_choices(), window, cx);
         let tier_models = [(); 3].map(|()| new_selector(Vec::new(), window, cx));
         let tier_thinking = [(); 3].map(|()| new_selector(thinking_choices(), window, cx));
-        let test_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Type a question to see how it is sorted")
-        });
+        let test_input = cx.new(|cx| InputState::new(window, cx).placeholder(TEST_QUESTION));
         let mut subscriptions = vec![
             cx.observe_in(&models, window, |view, _, window, cx| view.sync(window, cx)),
             cx.subscribe_in(
@@ -236,6 +284,20 @@ impl AiTiersView {
             .clone()
     }
 
+    /// What a tier's AI picker shows now: a model's name, or "Use my chat AI".
+    fn shown_model(&self, tier: ModelTier, cx: &gpui_kit::App) -> String {
+        let value = self.tier_models[tier_index(tier)].read(cx).selected_value();
+        match value.and_then(|value| decode(value)) {
+            None => USE_CHAT_MODEL.to_owned(),
+            Some(key) => self
+                .models
+                .read(cx)
+                .state()
+                .model(&key)
+                .map_or_else(|| key.model_id.clone(), |model| model.name.clone()),
+        }
+    }
+
     fn send(&self, command: ModelCommand, cx: &mut Context<Self>) {
         self.models
             .update(cx, |models, cx| models.send(command, cx));
@@ -300,11 +362,11 @@ impl AiTiersView {
             .as_ref()
             .is_none_or(|(_, before)| *before != ready);
         self.synced = Some(snapshot);
-        let mut items = vec![Choice::new(CHAT_MODEL, "Use my chat AI")];
+        let mut items = vec![Choice::new(CHAT_MODEL, USE_CHAT_MODEL).readable()];
         items.extend(
             ready
                 .iter()
-                .map(|(key, name)| Choice::new(&encode(key), name)),
+                .map(|(key, name)| Choice::new(&encode(key), name).readable()),
         );
         self.chat_thinking.update(cx, |select, cx| {
             select.set_selected_value(&thinking_value(routing.chat_thinking), window, cx);
@@ -347,32 +409,35 @@ impl AiTiersView {
             .gap(t.space.small)
             .rounded(t.radius.card)
             .sovra_surface(Surface::Matte, cx)
-            .child(
-                div()
-                    .min_w_0()
-                    .whitespace_normal()
-                    .sovra_text(TextRole::SectionTitle, cx)
-                    .child(tier_title(tier)),
-            )
-            .child(caption(tier_examples(tier), cx).whitespace_normal())
+            .child(heading(("tier-title", index), tier_title(tier), cx))
+            .child(said(("tier-examples", index), tier_examples(tier), cx))
             .child(caption("AI", cx))
-            .child(div().w_full().child(select_control(
+            .child(div().w_full().child(named_select_control(
                 &self.tier_models[index],
                 model_label(tier),
-                "Use my chat AI",
+                setting_label(model_label(tier), &self.shown_model(tier, cx)).into(),
+                USE_CHAT_MODEL,
                 cx,
             )))
             .child(caption("Thinking", cx))
-            .child(div().w_full().child(select_control(
-                &self.tier_thinking[index],
-                thinking_label(tier),
-                "AI decides",
-                cx,
-            )))
             .child(
-                caption(self.routing(cx).choice(tier).thinking.description(), cx)
-                    .whitespace_normal(),
+                div().w_full().child(named_select_control(
+                    &self.tier_thinking[index],
+                    thinking_label(tier),
+                    setting_label(
+                        thinking_label(tier),
+                        shown_thinking(&self.tier_thinking[index], cx),
+                    )
+                    .into(),
+                    AI_DECIDES,
+                    cx,
+                )),
             )
+            .child(said(
+                ("tier-thinking-meaning", index),
+                self.routing(cx).choice(tier).thinking.description(),
+                cx,
+            ))
     }
 
     fn render_sorter(
@@ -457,7 +522,7 @@ impl AiTiersView {
             .w_full()
             .min_w_0()
             .gap(t.space.small)
-            .child(div().sovra_text(TextRole::SectionTitle, cx).child("How questions are sorted"))
+            .child(heading("tier-sorter-title", "How questions are sorted", cx))
             .child(
                 h_flex()
                     .w_full()
@@ -531,18 +596,12 @@ impl AiTiersView {
             .w_full()
             .min_w_0()
             .gap(t.space.small)
-            .child(
-                div()
-                    .sovra_text(TextRole::SectionTitle, cx)
-                    .child("Try a question"),
-            )
-            .child(
-                caption(
-                    "Nothing is sent to any AI. This only shows where a question would go.",
-                    cx,
-                )
-                .whitespace_normal(),
-            )
+            .child(heading("tier-tester-title", "Try a question", cx))
+            .child(said(
+                "tier-tester-note",
+                "Nothing is sent to any AI. This only shows where a question would go.",
+                cx,
+            ))
             .child(
                 h_flex()
                     .w_full()
@@ -553,7 +612,7 @@ impl AiTiersView {
                         div()
                             .flex_1()
                             .min_w(t.layout.card_min_width)
-                            .child(Input::new(&self.test_input)),
+                            .child(Input::new(&self.test_input).aria_label(TEST_QUESTION)),
                     )
                     .child(
                         design::button("tier-test-btn", "Sort it", cx)
@@ -621,26 +680,29 @@ impl Render for AiTiersView {
                     .p(t.space.medium)
                     .gap(t.space.small)
                     .sovra_surface(Surface::Matte, cx)
-                    .child(div().sovra_text(TextRole::SectionTitle, cx).child("How long your chat AI thinks"))
-                    .child(
-                        caption(
-                            if enabled {
-                                "Used when sorting by difficulty is off. Each difficulty below has its own setting."
-                            } else {
-                                "More thinking gives steadier answers to hard questions, but is slower and costs more."
-                            },
-                            cx,
-                        )
-                        .whitespace_normal(),
-                    )
+                    .child(heading("chat-thinking-title", "How long your chat AI thinks", cx))
+                    .child(said(
+                        "chat-thinking-note",
+                        if enabled {
+                            "Used when sorting by difficulty is off. Each difficulty below has its own setting."
+                        } else {
+                            "More thinking gives steadier answers to hard questions, but is slower and costs more."
+                        },
+                        cx,
+                    ))
                     .child(
                         div()
                             .w_full()
                             .max_w(t.layout.reading_width)
-
-                            .child(select_control(&self.chat_thinking, "Chat AI thinking", "AI decides", cx)),
+                            .child(named_select_control(
+                                &self.chat_thinking,
+                                CHAT_THINKING,
+                                setting_label(CHAT_THINKING, shown_thinking(&self.chat_thinking, cx)).into(),
+                                AI_DECIDES,
+                                cx,
+                            )),
                     )
-                    .child(caption(routing.chat_thinking.description(), cx).whitespace_normal()),
+                    .child(said("chat-thinking-meaning", routing.chat_thinking.description(), cx)),
             )
             .child(
                 h_flex()
@@ -656,17 +718,15 @@ impl Render for AiTiersView {
                             .min_w_0()
                             .gap(t.space.compact)
                             .child(div().whitespace_normal().sovra_text(TextRole::SectionTitle, cx).child("Choose an AI by how hard the question is"))
-                            .child(
-                                caption(
-                                    if ready {
-                                        "Save money and time on easy questions, and use your strongest AI for hard ones. Write \"think hard\" or \"quickly\" in a message to choose yourself."
-                                    } else {
-                                        "Choose a chat AI first."
-                                    },
-                                    cx,
-                                )
-                                .whitespace_normal(),
-                            ),
+                            .child(said(
+                                "tier-routing-note",
+                                if ready {
+                                    "Save money and time on easy questions, and use your strongest AI for hard ones. Write \"think hard\" or \"quickly\" in a message to choose yourself."
+                                } else {
+                                    "Choose a chat AI first."
+                                },
+                                cx,
+                            )),
                     )
                     .child(div().flex_shrink_0().child(switch)),
             )

@@ -80,6 +80,9 @@ pub(crate) fn render_my_ais_view(
 
     v_flex()
         .id("sovra-my-ais-view")
+        // A phone reaches what is below the window's edge by scrolling this.
+        .role(gpui_kit::Role::ScrollView)
+        .aria_label("My AIs")
         .test_support()
         .flex_1()
         .min_w_0()
