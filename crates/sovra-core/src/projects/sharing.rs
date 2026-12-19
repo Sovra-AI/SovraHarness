@@ -6,6 +6,8 @@
 //! other. The person sees the exact text before it is sent. Files are named,
 //! never sent, and what Sovra remembers is never part of it.
 
+use std::fmt::Write as _;
+
 use serde::{Deserialize, Serialize};
 
 use super::{Project, SourceKind};
@@ -74,7 +76,7 @@ pub fn shared_text(
     }
     for (heading, pieces) in [("Note", notes), ("Saved work", saved), ("Chat", chats)] {
         for piece in pieces.iter().filter(|piece| !piece.text.trim().is_empty()) {
-            text.push_str(&format!("\n## {heading}: {}\n\n", piece.title.trim()));
+            let _ = write!(text, "\n## {heading}: {}\n\n", piece.title.trim());
             text.push_str(piece.text.trim());
             text.push('\n');
         }

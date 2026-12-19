@@ -310,7 +310,7 @@ fn a_shared_project_carries_its_words_and_is_readable_where_it_lands() {
         text: text.clone(),
     });
     assert_eq!(joined.joined.as_ref().unwrap().by, "Ann");
-    let home = joined.home.clone().unwrap();
+    let home = joined.home.unwrap();
     driver.read(&home, 1);
     driver.send(Command::Projects(ProjectCommand::AddChat {
         id: "theirs".into(),
