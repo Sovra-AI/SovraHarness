@@ -13,6 +13,11 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.35.3] — 2026-12-19
+
+- **The bell stays in view with large text.** In a narrow window the "Phone control
+  on" and "Development mode" buttons shorten, so they no longer push the bell out.
+
 ## [0.35.2] — 2026-12-19
 
 - **Plugin pages keep their room with large text.** In a small window with large
@@ -5155,7 +5160,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.2...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.3...HEAD
+[0.35.3]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.2...v0.35.3
 [0.35.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.1...v0.35.2
 [0.35.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.0...v0.35.1
 [0.35.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.34.2...v0.35.0
