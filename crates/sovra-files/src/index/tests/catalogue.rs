@@ -533,3 +533,35 @@ fn whole_map_pages_every_file_once_and_rechecks_grants() {
     store.remove(&root.id).unwrap();
     assert!(store.map_folder(&root.id, &after, true).is_err());
 }
+
+#[test]
+fn a_hidden_folder_is_left_out_of_files_groups_and_totals() {
+    let fixture = Fixture::new();
+    let documents = fixture.0.join("documents");
+    std::fs::create_dir_all(documents.join("Kitchen/plans")).unwrap();
+    std::fs::create_dir_all(documents.join("Kitchen2")).unwrap();
+    std::fs::write(documents.join("letter.txt"), "to the bank\n").unwrap();
+    std::fs::write(documents.join("Kitchen/quote.txt"), "private quote\n").unwrap();
+    std::fs::write(documents.join("Kitchen/plans/plan.md"), "private plan\n").unwrap();
+    std::fs::write(documents.join("Kitchen2/other.txt"), "not hidden\n").unwrap();
+    let store = fixture.store();
+    let root = store.add_root(&documents).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+
+    let mut query = CatalogQuery::default();
+    assert_eq!(store.catalogue(&query).unwrap().total_files, 4);
+    query.filter.hidden = vec![(root.id, "Kitchen/".into())];
+    let page = store.catalogue(&query).unwrap();
+    assert_eq!(
+        page.total_files, 2,
+        "a folder that only begins the same stays"
+    );
+    let names: Vec<_> = page.files.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(names, ["Kitchen2/other.txt", "letter.txt"]);
+    assert_eq!(page.total_known_bytes, 23);
+
+    query.group_by = Some(CatalogGroupBy::Extension);
+    let groups = store.catalogue(&query).unwrap().groups;
+    assert_eq!(groups.iter().map(|group| group.files).sum::<u64>(), 2);
+    assert!(groups.iter().all(|group| group.key != "md"), "{groups:?}");
+}

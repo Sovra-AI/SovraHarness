@@ -22,8 +22,9 @@ use crate::chat_history_view::render_chat_history_section;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::shell::{Shell, logo};
 
-const PRIMARY_TABS: [NavTab; 8] = [
+const PRIMARY_TABS: [NavTab; 9] = [
     NavTab::Chat,
+    NavTab::Projects,
     NavTab::Code,
     NavTab::Skills,
     NavTab::Plugins,
@@ -340,7 +341,9 @@ fn render_collapsed_sidebar(
                             .test_support()
                             .child(Icon::new(icon).small().text_color(color)),
                     )
-                    .on_click(cx.listener(move |shell, _, _, cx| shell.select_tab(tab, cx)))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.navigate_to_tab(tab, window, cx);
+                    }))
                 })),
         )
         .child(profile)
@@ -396,6 +399,7 @@ fn render_new_chat_button(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
 fn nav_tab_meta(tab: NavTab) -> (&'static str, IconName) {
     match tab {
         NavTab::Code => ("nav-code", IconName::Code),
+        NavTab::Projects => ("nav-projects", IconName::Folder),
         NavTab::Chat => ("nav-chat", IconName::MessageCircle),
         NavTab::Team => ("nav-team", IconName::Users),
         NavTab::Artifacts => ("nav-artifacts", IconName::LibraryBig),

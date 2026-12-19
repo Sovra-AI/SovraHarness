@@ -619,6 +619,7 @@ pub(crate) fn render_chat_column(
     // The empty list yields its height to the welcome block.
     area.flex_grow = Some(if welcome { 0. } else { 1. });
     area.flex_basis = Some(px(0.).into());
+    let drop_highlight = cx.theme().accent;
     v_flex()
         .id("sovra-chat-main")
         .test_support()
@@ -629,6 +630,12 @@ pub(crate) fn render_chat_column(
         .px(t.space.large)
         .pb(t.space.medium)
         .overflow_hidden()
+        .drag_over::<gpui_kit::ExternalPaths>(move |style, _, _, _| style.bg(drop_highlight))
+        .on_drop(
+            cx.listener(|shell, paths: &gpui_kit::ExternalPaths, _, cx| {
+                shell.drop_on_chat(paths.paths().to_vec(), cx);
+            }),
+        )
         .children(welcome.then(|| render_welcome(state, cx)))
         .child(transcript.clone().cached(area))
         .children(crate::skill_menu::render(shell, cx).map(|menu| {

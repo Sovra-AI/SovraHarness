@@ -14,6 +14,10 @@ contacts. **Guide** explains how Sovra remembers. Expand the sections you need
 together. **Overview** folds them and returns to search. You can reopen the
 last search results there.
 
+This page shows everything you have, including what was said in your
+[projects](projects.md). Chats see less: a project's files and what was said in it are
+used only in that project's chats.
+
 ## What has happened
 
 **What has happened** is on this page, under search and apart from **Files**

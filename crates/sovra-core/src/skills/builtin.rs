@@ -40,6 +40,7 @@ impl Skill {
             "index-folder" => "Connect folders on your computer",
             "help" => "Browse all skills & shortcuts",
             "new" => "Start a fresh chat",
+            "projects" => "Keep chats and files for one thing together",
             "models" => "Choose or connect your AI",
             "explore-knowledge" => "Explore your connected sources",
             "knowledge" => "See what Sovra remembers",
@@ -177,6 +178,10 @@ impl Skill {
             "help" => (
                 "Opens this Skills & Shortcuts guide anytime.".to_owned(),
                 "/help ".to_owned(),
+            ),
+            "projects" => (
+                "Start a project called Kitchen refit, add the folder with the quotes and plans, then ask which quote is the best value.".to_owned(),
+                "/projects Kitchen refit".to_owned(),
             ),
             "new" => (
                 "Starts a clean conversation right away.".to_owned(),
@@ -549,6 +554,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Choose files to read and discuss in chat. You can also drag files or paste a copied picture or file into the message box.",
             SkillAction::AddFiles,
             &["file-system", "attach"],
+        ),
+        action(
+            "projects",
+            "Projects",
+            "Name what you are working on and keep its chats, files and notes together. What you say in a project stays in it.",
+            SkillAction::Projects,
+            &["new-project", "my-projects"],
         ),
         action(
             "code",

@@ -1,0 +1,1139 @@
+//! Projects: one named place for the chats, files and notes of one piece of work.
+//!
+//! A project is a lens over things Sovra already keeps. It holds the IDs of its
+//! chats and where its files are; it never holds their contents. Everything a
+//! project chat may read, and everything the other chats must not, is decided
+//! here ([`ProjectBook::files_for`], [`ProjectBook::may_recall`]). The runtime
+//! asks before every read, so the rules do not depend on the AI or the window.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::Timestamp;
+
+mod sharing;
+pub use sharing::{
+    JoinedProject, OfferedProject, SHARED_PROJECT, SharedPiece, chat_piece, has_shared_chat,
+    my_shared, offered_projects, shared_text,
+};
+
+/// Kind under which projects are kept in the shared record table.
+pub const PROJECT_RECORD: &str = "project";
+pub const MAX_PROJECTS: usize = 500;
+pub const MAX_PROJECT_NAME: usize = 80;
+pub const MAX_PROJECT_ABOUT: usize = 4_000;
+pub const MAX_PROJECT_SOURCES: usize = 200;
+pub const MAX_PROJECT_CHATS: usize = 10_000;
+pub const MAX_PROJECT_NOTE: usize = 100_000;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct ProjectError(pub String);
+
+fn refuse<T>(message: impl Into<String>) -> Result<T, ProjectError> {
+    Err(ProjectError(message.into()))
+}
+
+/// What a thing in a project is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceKind {
+    /// A folder on this computer, read where it is.
+    Folder,
+    /// A copy of one file, kept in the project's own folder.
+    File,
+    /// Words the person wrote, kept as a text file in the project's own folder.
+    Note,
+}
+
+/// One thing a project's chats can read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectSource {
+    /// The full path on this computer, with links resolved.
+    pub path: PathBuf,
+    pub kind: SourceKind,
+    /// Switched off, it stays in the project but is not read.
+    pub on: bool,
+    /// The folder was already connected for every chat when it was added, so
+    /// other chats keep reading it.
+    #[serde(default)]
+    pub shared: bool,
+}
+
+impl ProjectSource {
+    /// The name a person knows it by.
+    pub fn label(&self) -> String {
+        let name = match self.kind {
+            SourceKind::Note => self.path.file_stem(),
+            SourceKind::Folder | SourceKind::File => self.path.file_name(),
+        };
+        name.map_or_else(
+            || self.path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Project {
+    pub id: String,
+    /// Moves by one with every save, so a stale copy never replaces a newer one.
+    pub revision: u64,
+    pub name: String,
+    /// What the person wants every chat in the project to know.
+    #[serde(default)]
+    pub about: String,
+    #[serde(default)]
+    pub sources: Vec<ProjectSource>,
+    /// Chats in the project, by conversation ID. A chat is in one project at most.
+    #[serde(default)]
+    pub chats: Vec<String>,
+    /// The project's own folder for copied files and notes, once it has one.
+    #[serde(default)]
+    pub home: Option<PathBuf>,
+    /// Set when it was added from a group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joined: Option<JoinedProject>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    #[serde(default)]
+    pub deleted_at: Option<Timestamp>,
+}
+
+impl Project {
+    pub fn is_active(&self) -> bool {
+        self.deleted_at.is_none()
+    }
+
+    /// How many things its chats read now.
+    pub fn in_use(&self) -> usize {
+        self.sources.iter().filter(|source| source.on).count()
+    }
+
+    pub fn row(&self) -> Result<crate::records::RecordRow, ProjectError> {
+        let json = serde_json::to_string(self)
+            .map_err(|error| ProjectError(format!("This project could not be written: {error}")))?;
+        Ok(crate::records::RecordRow {
+            kind: PROJECT_RECORD.into(),
+            id: self.id.clone(),
+            revision: self.revision,
+            sort: format!("{:020}", self.created_at.millis()),
+            summary_json: json.clone(),
+            record_json: json,
+        })
+    }
+
+    /// Reads a saved project. An unreadable one is an error, never skipped:
+    /// skipping it would open its chats and files to every other chat.
+    pub fn from_row(json: &str) -> Result<Self, ProjectError> {
+        serde_json::from_str(json)
+            .map_err(|error| ProjectError(format!("A saved project could not be read: {error}")))
+    }
+}
+
+/// What the person asks for. Every path and ID is checked again by the book.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectCommand {
+    /// Asks for every project; answered with [`ProjectEvent::Loaded`].
+    Load,
+    Create {
+        id: String,
+        name: String,
+        /// "Make this a project": the chat that starts it.
+        chat: Option<String>,
+    },
+    Rename {
+        id: String,
+        name: String,
+    },
+    SetAbout {
+        id: String,
+        about: String,
+    },
+    /// Files are copied into the project; folders stay where they are.
+    AddPaths {
+        id: String,
+        paths: Vec<PathBuf>,
+    },
+    AddNote {
+        id: String,
+        title: String,
+        text: String,
+    },
+    SetSourceOn {
+        id: String,
+        path: PathBuf,
+        on: bool,
+    },
+    /// Takes it out of the project. The person's own folder is never touched.
+    RemoveSource {
+        id: String,
+        path: PathBuf,
+    },
+    AddChat {
+        id: String,
+        session_id: String,
+    },
+    RemoveChat {
+        session_id: String,
+    },
+    /// Asks for the project's chats that the recent list does not hold.
+    LoadChats {
+        id: String,
+    },
+    /// Writes out what sharing would send, so the person can read it first.
+    /// Notes that are switched on go; saved work when `saved`; only the chats named.
+    PrepareShare {
+        id: String,
+        /// How the person is named in the chats they share.
+        person: String,
+        saved: bool,
+        chats: Vec<String>,
+    },
+    /// Adds a project someone shared with the group, or (when `id` exists)
+    /// brings this computer's copy up to `shared`.
+    Join {
+        id: String,
+        name: String,
+        by: String,
+        shared: String,
+        text: String,
+    },
+    Delete {
+        id: String,
+    },
+    Restore {
+        id: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectEvent {
+    /// Every saved project, sent once they are read.
+    Loaded(Vec<Project>),
+    Changed(Box<Project>),
+    /// Adding finished; some things may have been left out, with the reason.
+    Added {
+        id: String,
+        added: usize,
+        problems: Vec<String>,
+    },
+    /// Exactly what sharing would send.
+    ShareReady {
+        id: String,
+        text: String,
+    },
+    Failed {
+        id: Option<String>,
+        message: String,
+    },
+    /// What came of one note, said after its `Added` or `Failed`. Other
+    /// things happening to the project at the same moment cannot be taken
+    /// for it.
+    NoteAnswered {
+        id: String,
+        kept: bool,
+    },
+}
+
+/// Every project on this computer, deleted ones included: what was said in a
+/// deleted project stays out of other chats until it is restored.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectBook {
+    projects: Vec<Project>,
+}
+
+fn clean_name(name: &str) -> Result<String, ProjectError> {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() {
+        return refuse("Give the project a name.");
+    }
+    if name.chars().count() > MAX_PROJECT_NAME {
+        return refuse(format!(
+            "Use a name of at most {MAX_PROJECT_NAME} characters."
+        ));
+    }
+    Ok(name)
+}
+
+/// Whether this can name a project, and so a folder of its own.
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+impl ProjectBook {
+    pub fn new(projects: Vec<Project>) -> Self {
+        Self { projects }
+    }
+
+    pub fn all(&self) -> &[Project] {
+        &self.projects
+    }
+
+    /// Projects to show, most recently used first.
+    pub fn active(&self) -> Vec<&Project> {
+        self.listed(Project::is_active)
+    }
+
+    pub fn deleted(&self) -> Vec<&Project> {
+        self.listed(|project| !project.is_active())
+    }
+
+    fn listed(&self, keep: impl Fn(&Project) -> bool) -> Vec<&Project> {
+        let mut projects: Vec<_> = self.projects.iter().filter(|p| keep(p)).collect();
+        projects.sort_by(|a, b| {
+            b.updated_at
+                .cmp(&a.updated_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        projects
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Project> {
+        self.projects.iter().find(|project| project.id == id)
+    }
+
+    /// The project a conversation is in, whether or not it is deleted.
+    pub fn of_chat(&self, session_id: &str) -> Option<&Project> {
+        self.projects
+            .iter()
+            .find(|project| project.chats.iter().any(|chat| chat == session_id))
+    }
+
+    /// Replaces or adds one project as saved.
+    pub fn put(&mut self, project: Project) {
+        match self.projects.iter_mut().find(|old| old.id == project.id) {
+            Some(old) => *old = project,
+            None => self.projects.push(project),
+        }
+    }
+
+    fn change(
+        &mut self,
+        id: &str,
+        now: Timestamp,
+        change: impl FnOnce(&mut Project) -> Result<(), ProjectError>,
+    ) -> Result<Project, ProjectError> {
+        let Some(project) = self
+            .projects
+            .iter_mut()
+            .find(|project| project.id == id && project.is_active())
+        else {
+            return refuse("This project is no longer here.");
+        };
+        let mut next = project.clone();
+        change(&mut next)?;
+        if next != *project {
+            next.revision += 1;
+            next.updated_at = now.max(project.updated_at);
+            *project = next;
+        }
+        Ok(project.clone())
+    }
+
+    pub fn create(
+        &mut self,
+        id: &str,
+        name: &str,
+        now: Timestamp,
+    ) -> Result<Project, ProjectError> {
+        if !valid_id(id) || self.get(id).is_some() {
+            return refuse("The project could not be created. Try again.");
+        }
+        if self.projects.len() >= MAX_PROJECTS {
+            return refuse(format!("Sovra keeps up to {MAX_PROJECTS} projects."));
+        }
+        let project = Project {
+            id: id.to_owned(),
+            revision: 1,
+            name: clean_name(name)?,
+            about: String::new(),
+            sources: Vec::new(),
+            chats: Vec::new(),
+            home: None,
+            joined: None,
+            created_at: now,
+            updated_at: now,
+            deleted_at: None,
+        };
+        self.projects.push(project.clone());
+        Ok(project)
+    }
+
+    pub fn rename(
+        &mut self,
+        id: &str,
+        name: &str,
+        now: Timestamp,
+    ) -> Result<Project, ProjectError> {
+        let name = clean_name(name)?;
+        self.change(id, now, |project| {
+            project.name = name;
+            Ok(())
+        })
+    }
+
+    pub fn set_about(
+        &mut self,
+        id: &str,
+        about: &str,
+        now: Timestamp,
+    ) -> Result<Project, ProjectError> {
+        let about = about.trim();
+        if about.chars().count() > MAX_PROJECT_ABOUT {
+            return refuse(format!(
+                "Use at most {MAX_PROJECT_ABOUT} characters, or add a note for longer text."
+            ));
+        }
+        self.change(id, now, |project| {
+            about.clone_into(&mut project.about);
+            Ok(())
+        })
+    }
+
+    /// Adds things already checked by the runtime (real folders, finished
+    /// copies). Adding something twice keeps the first.
+    pub fn add_sources(
+        &mut self,
+        id: &str,
+        home: Option<&Path>,
+        sources: Vec<ProjectSource>,
+        now: Timestamp,
+    ) -> Result<Project, ProjectError> {
+        self.change(id, now, |project| {
+            if project.home.is_none() {
+                project.home = home.map(Path::to_path_buf);
+            }
+            for source in sources {
+                if let Some(old) = project
+                    .sources
+                    .iter_mut()
+                    .find(|old| old.path == source.path)
+                {
+                    // Added again after it was disconnected from every chat: it
+                    // is this project's now, not everyone's.
+                    old.shared = old.shared && source.shared;
+                    continue;
+                }
+                if project.sources.len() >= MAX_PROJECT_SOURCES {
+                    return refuse(format!(
+                        "A project holds up to {MAX_PROJECT_SOURCES} things. Add a folder instead of many files."
+                    ));
+                }
+                project.sources.push(source);
+            }
+            Ok(())
+        })
+    }
+
+    pub fn set_source_on(
+        &mut self,
+        id: &str,
+        path: &Path,
+        on: bool,
+        now: Timestamp,
+    ) -> Result<Project, ProjectError> {
+        self.change(id, now, |project| {
+            let Some(source) = project.sources.iter_mut().find(|s| s.path == path) else {
+                return refuse("That is no longer in this project.");
+            };
+            source.on = on;
+            Ok(())
+        })
+    }
+
+    pub fn remove_source(
+        &mut self,
+        id: &str,
+        path: &Path,
+        now: Timestamp,
+    ) -> Result<(Project, ProjectSource), ProjectError> {
+        let mut removed = None;
+        let project = self.change(id, now, |project| {
+            let Some(at) = project.sources.iter().position(|s| s.path == path) else {
+                return refuse("That is no longer in this project.");
+            };
+            removed = Some(project.sources.remove(at));
+            Ok(())
+        })?;
+        let removed =
+            removed.ok_or_else(|| ProjectError("That is no longer in this project.".into()))?;
+        Ok((project, removed))
+    }
+
+    /// Records which version of the group's project this one holds.
+    pub fn set_joined(
+        &mut self,
+        id: &str,
+        home: &Path,
+        joined: JoinedProject,
+        now: Timestamp,
+    ) -> Result<Project, ProjectError> {
+        self.change(id, now, |project| {
+            project.home.get_or_insert_with(|| home.to_path_buf());
+            if !project.sources.iter().any(|s| s.path == joined.note) {
+                project.sources.push(ProjectSource {
+                    path: joined.note.clone(),
+                    kind: SourceKind::Note,
+                    on: true,
+                    shared: false,
+                });
+            }
+            project.joined = Some(joined);
+            Ok(())
+        })
+    }
+
+    /// Moves a chat into a project, out of any other. Returns every project
+    /// that changed.
+    pub fn add_chat(
+        &mut self,
+        id: &str,
+        session_id: &str,
+        now: Timestamp,
+    ) -> Result<Vec<Project>, ProjectError> {
+        if session_id.is_empty() || session_id.len() > 256 {
+            return refuse("This chat cannot be added.");
+        }
+        let Some(project) = self.get(id).filter(|project| project.is_active()) else {
+            return refuse("This project is no longer here.");
+        };
+        if project.chats.iter().any(|chat| chat == session_id) {
+            return Ok(Vec::new());
+        }
+        if project.chats.len() >= MAX_PROJECT_CHATS {
+            return refuse("This project has too many chats. Start another project.");
+        }
+        let mut changed = self.remove_chat(session_id, now);
+        changed.push(self.change(id, now, |project| {
+            project.chats.push(session_id.to_owned());
+            Ok(())
+        })?);
+        Ok(changed)
+    }
+
+    /// Makes a chat an ordinary one again.
+    pub fn remove_chat(&mut self, session_id: &str, now: Timestamp) -> Vec<Project> {
+        let mut changed = Vec::new();
+        for project in &mut self.projects {
+            let before = project.chats.len();
+            project.chats.retain(|chat| chat != session_id);
+            if project.chats.len() != before {
+                project.revision += 1;
+                project.updated_at = now.max(project.updated_at);
+                changed.push(project.clone());
+            }
+        }
+        changed
+    }
+
+    pub fn delete(&mut self, id: &str, now: Timestamp) -> Result<Project, ProjectError> {
+        self.change(id, now, |project| {
+            project.deleted_at = Some(now);
+            Ok(())
+        })
+    }
+
+    pub fn restore(&mut self, id: &str, now: Timestamp) -> Result<Project, ProjectError> {
+        let Some(project) = self
+            .projects
+            .iter_mut()
+            .find(|project| project.id == id && !project.is_active())
+        else {
+            return refuse("This project is no longer here.");
+        };
+        project.deleted_at = None;
+        project.revision += 1;
+        project.updated_at = now.max(project.updated_at);
+        Ok(project.clone())
+    }
+
+    /// The person connected these folders for every chat, so a project that
+    /// uses one no longer keeps it to itself.
+    pub fn share_folders(&mut self, paths: &[PathBuf], now: Timestamp) -> Vec<Project> {
+        let mut changed = Vec::new();
+        for project in &mut self.projects {
+            let mut touched = false;
+            for source in &mut project.sources {
+                if source.kind == SourceKind::Folder
+                    && !source.shared
+                    && paths.contains(&source.path)
+                {
+                    source.shared = true;
+                    touched = true;
+                }
+            }
+            if touched {
+                project.revision += 1;
+                project.updated_at = now.max(project.updated_at);
+                changed.push(project.clone());
+            }
+        }
+        changed
+    }
+
+    /// Whether any project, deleted ones included, still uses this folder.
+    pub fn uses_folder(&self, path: &Path) -> bool {
+        self.projects.iter().any(|project| {
+            project.home.as_deref() == Some(path)
+                || project.sources.iter().any(|source| source.path == path)
+        })
+    }
+
+    /// Folders only their own project's chats may read.
+    fn private_folders(&self) -> Vec<PathBuf> {
+        let mut folders = Vec::new();
+        for project in &self.projects {
+            folders.extend(project.home.clone());
+            folders.extend(
+                project
+                    .sources
+                    .iter()
+                    .filter(|source| source.kind == SourceKind::Folder && !source.shared)
+                    .map(|source| source.path.clone()),
+            );
+        }
+        folders
+    }
+
+    /// Which files a conversation may read. `None` is work outside any chat
+    /// (Code, a question from a group), which counts as an ordinary chat.
+    pub fn files_for(&self, session_id: Option<&str>) -> FileScope {
+        match session_id.and_then(|session| self.of_chat(session)) {
+            None => FileScope::Ordinary {
+                private: self.private_folders(),
+            },
+            Some(project) => FileScope::Project {
+                name: project.name.clone(),
+                home: project.home.clone(),
+                sources: project
+                    .sources
+                    .iter()
+                    .map(|source| (source.path.clone(), source.on))
+                    .collect(),
+            },
+        }
+    }
+
+    /// Whether something learned in `source` may be used in `reader`. What is
+    /// said in a project stays there; what is said outside is known everywhere.
+    pub fn may_recall(&self, reader: Option<&str>, source: &str) -> bool {
+        self.of_chat(source).is_none_or(|project| {
+            reader
+                .and_then(|session| self.of_chat(session))
+                .is_some_and(|reading| reading.id == project.id)
+        })
+    }
+
+    /// Whether two conversations learn into the same place. A detail may only
+    /// correct or replace another that has the same readers.
+    pub fn same_readers(&self, one: &str, other: &str) -> bool {
+        let id = |session| self.of_chat(session).map(|project| project.id.as_str());
+        id(one) == id(other)
+    }
+
+    /// What the AI is told about the project a conversation is in.
+    pub fn guidance(&self, session_id: &str) -> Option<String> {
+        let project = self.of_chat(session_id)?;
+        let mut guidance = format!(
+            "This chat is in the person's project \"{}\". The connected-folder tools read only this project's own files, folders and notes.",
+            project.name
+        );
+        if project.in_use() == 0 {
+            guidance.push_str(
+                " The project has nothing to read yet. If the answer needs the person's files, say they can press Add in the project.",
+            );
+        }
+        if !project.about.is_empty() {
+            guidance.push_str("\nWhat the person wrote about this project:\n");
+            guidance.push_str(&project.about);
+        }
+        Some(guidance)
+    }
+}
+
+/// The files one conversation may read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileScope {
+    /// Every connected folder except those kept to a project.
+    Ordinary { private: Vec<PathBuf> },
+    /// Only the project's things that are switched on.
+    Project {
+        name: String,
+        home: Option<PathBuf>,
+        sources: Vec<(PathBuf, bool)>,
+    },
+}
+
+/// Where a path the index keeps with `/` is, inside its connected folder.
+/// Built piece by piece: a `/` is not a separator in every system's long-form
+/// paths, and one joined piece would hide a folder inside.
+pub fn inside(root: &Path, relative: &str) -> PathBuf {
+    let mut path = root.to_path_buf();
+    path.extend(relative.split('/').filter(|part| !part.is_empty()));
+    path
+}
+
+impl FileScope {
+    /// Whether anything in this connected folder may be read.
+    pub fn allows_root(&self, root: &Path) -> bool {
+        match self {
+            Self::Ordinary { private } => !private.iter().any(|folder| folder == root),
+            Self::Project { home, sources, .. } => {
+                sources.iter().any(|(path, on)| *on && path == root)
+                    || (home.as_deref() == Some(root)
+                        && sources
+                            .iter()
+                            .any(|(path, on)| *on && path.starts_with(root)))
+            }
+        }
+    }
+
+    /// Whether this file, named relative to its connected folder, may be read.
+    pub fn allows(&self, root: &Path, relative: &str) -> bool {
+        if !self.allows_root(root) {
+            return false;
+        }
+        let file = inside(root, relative);
+        match self {
+            // A folder connected for every chat can contain one kept to a project.
+            Self::Ordinary { private } => !private.iter().any(|folder| file.starts_with(folder)),
+            // The closest folder or file decides, so one thing inside a folder
+            // can be off while the rest is on, or the other way round.
+            Self::Project { sources, .. } => sources
+                .iter()
+                .filter(|(path, _)| file.starts_with(path))
+                .max_by_key(|(path, _)| path.components().count())
+                .is_some_and(|(_, on)| *on),
+        }
+    }
+}
+
+/// What the window keeps about projects.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectsState {
+    pub book: ProjectBook,
+    pub loaded: bool,
+    /// The project on the Projects page; `None` shows the list.
+    pub open: Option<String>,
+    /// A project being given files, until the runtime answers.
+    pub adding: Option<String>,
+    /// What sharing would send, once it is written out: project and text.
+    pub share: Option<(String, String)>,
+    /// The last thing that went wrong, in the person's words.
+    pub notice: Option<String>,
+    /// How many notes have been answered, and the last answer: the project
+    /// and whether the note was kept.
+    pub note_answers: u64,
+    pub note_answer: Option<(String, bool)>,
+}
+
+impl ProjectsState {
+    pub fn apply(&mut self, event: &ProjectEvent) {
+        match event {
+            ProjectEvent::Loaded(projects) => {
+                self.book = ProjectBook::new(projects.clone());
+                self.loaded = true;
+                self.forget_missing();
+            }
+            ProjectEvent::Changed(project) => {
+                // What was written out for sharing no longer matches it.
+                if self.share.as_ref().is_some_and(|(id, _)| *id == project.id) {
+                    self.share = None;
+                }
+                // A late answer must not bring back an older copy.
+                if self
+                    .book
+                    .get(&project.id)
+                    .is_none_or(|known| known.revision <= project.revision)
+                {
+                    self.book.put((**project).clone());
+                }
+                self.forget_missing();
+            }
+            ProjectEvent::Added { id, problems, .. } => {
+                if self.adding.as_deref() == Some(id) {
+                    self.adding = None;
+                }
+                self.notice = (!problems.is_empty()).then(|| problems.join(" "));
+            }
+            ProjectEvent::ShareReady { id, text } => {
+                self.share = Some((id.clone(), text.clone()));
+            }
+            ProjectEvent::Failed { id, message } => {
+                if id.is_none() || self.adding == *id {
+                    self.adding = None;
+                }
+                self.notice = Some(message.clone());
+            }
+            ProjectEvent::NoteAnswered { id, kept } => {
+                self.note_answers += 1;
+                self.note_answer = Some((id.clone(), *kept));
+            }
+        }
+    }
+
+    fn forget_missing(&mut self) {
+        if let Some(open) = &self.open
+            && !self.book.get(open).is_some_and(Project::is_active)
+        {
+            self.open = None;
+        }
+    }
+
+    pub fn opened(&self) -> Option<&Project> {
+        self.book
+            .get(self.open.as_deref()?)
+            .filter(|project| project.is_active())
+    }
+
+    /// A chat whose project is deleted is put away with it.
+    pub fn hides_chat(&self, session_id: &str) -> bool {
+        self.book
+            .of_chat(session_id)
+            .is_some_and(|project| !project.is_active())
+    }
+}
+
+/// A file name that is safe on every system, from a note's title.
+pub fn note_file_name(title: &str) -> String {
+    let cleaned: String = title
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let mut name = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Systems limit a name in bytes, and some keep a few names for devices.
+    let mut bytes = 0;
+    name = name
+        .trim_matches('.')
+        .trim()
+        .chars()
+        .take(80)
+        .take_while(|c| {
+            bytes += c.len_utf8();
+            bytes <= 200
+        })
+        .collect();
+    let name_upper = name.to_ascii_uppercase();
+    let device = matches!(name_upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (name_upper.len() == 4
+            && (name_upper.starts_with("COM") || name_upper.starts_with("LPT"))
+            && name_upper.ends_with(|c: char| c.is_ascii_digit()));
+    if name.trim().is_empty() {
+        name = "Note".into();
+    } else if device {
+        name = format!("Note {name}");
+    }
+    format!("{name}.md")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Long-form Windows paths do not treat `/` as a separator, so a file two
+    /// folders down has to be placed piece by piece to be found inside a
+    /// folder kept to a project.
+    #[cfg(windows)]
+    #[test]
+    fn a_long_form_windows_path_still_keeps_a_private_folder_private() {
+        let root = Path::new(r"\\?\C:\Users\ann\Documents");
+        let private = root.join("Garden");
+        assert_eq!(
+            inside(root, "Garden/plans/beds.txt"),
+            Path::new(r"\\?\C:\Users\ann\Documents\Garden\plans\beds.txt")
+        );
+        let ordinary = FileScope::Ordinary {
+            private: vec![private.clone()],
+        };
+        assert!(!ordinary.allows(root, "Garden/plans/beds.txt"));
+        assert!(ordinary.allows(root, "Recipes/soup.txt"));
+
+        let project = FileScope::Project {
+            name: "Garden".into(),
+            home: None,
+            sources: vec![(root.to_path_buf(), true), (private.join("plans"), false)],
+        };
+        assert!(project.allows(root, "Garden/tools.txt"));
+        assert!(!project.allows(root, "Garden/plans/beds.txt"));
+    }
+
+    const NOW: Timestamp = Timestamp(10);
+
+    fn folder(path: &str, shared: bool) -> ProjectSource {
+        ProjectSource {
+            path: path.into(),
+            kind: SourceKind::Folder,
+            on: true,
+            shared,
+        }
+    }
+
+    fn file(path: &str) -> ProjectSource {
+        ProjectSource {
+            path: path.into(),
+            kind: SourceKind::File,
+            on: true,
+            shared: false,
+        }
+    }
+
+    /// Kitchen with one chat and one private folder; Garden with one chat.
+    fn book() -> ProjectBook {
+        let mut book = ProjectBook::default();
+        book.create("kitchen", "Kitchen", NOW).unwrap();
+        book.create("garden", "Garden", NOW).unwrap();
+        book.add_chat("kitchen", "k1", NOW).unwrap();
+        book.add_chat("garden", "g1", NOW).unwrap();
+        book.add_sources(
+            "kitchen",
+            Some(Path::new("/data/kitchen")),
+            vec![
+                folder("/home/a/Documents/Kitchen", false),
+                file("/data/kitchen/quote.pdf"),
+            ],
+            NOW,
+        )
+        .unwrap();
+        book
+    }
+
+    #[test]
+    fn a_name_is_all_a_project_needs() {
+        let mut book = ProjectBook::default();
+        let made = book.create("p", "  Our   kitchen ", NOW).unwrap();
+        assert_eq!(made.name, "Our kitchen");
+        assert!(book.create("q", "   ", NOW).is_err());
+        assert!(
+            book.create("p", "Again", NOW).is_err(),
+            "an ID is used once"
+        );
+        assert!(book.create("../x", "Bad id", NOW).is_err());
+        assert!(book.create("q", &"a".repeat(81), NOW).is_err());
+    }
+
+    #[test]
+    fn a_chat_is_in_one_project_at_most() {
+        let mut book = book();
+        let changed = book.add_chat("garden", "k1", NOW).unwrap();
+        assert_eq!(changed.len(), 2, "both projects are saved");
+        assert_eq!(book.of_chat("k1").unwrap().id, "garden");
+        assert_eq!(book.get("kitchen").unwrap().chats.len(), 0);
+        assert_eq!(book.add_chat("garden", "k1", NOW).unwrap().len(), 0);
+        assert_eq!(book.remove_chat("k1", NOW).len(), 1);
+        assert!(book.of_chat("k1").is_none());
+    }
+
+    #[test]
+    fn a_project_chat_reads_only_its_own_files() {
+        let book = book();
+        let scope = book.files_for(Some("k1"));
+        let kitchen = Path::new("/home/a/Documents/Kitchen");
+        assert!(scope.allows(kitchen, "plan.txt"));
+        assert!(scope.allows(Path::new("/data/kitchen"), "quote.pdf"));
+        assert!(
+            !scope.allows(Path::new("/data/kitchen"), "other.pdf"),
+            "a file that is not in the project's list is not read"
+        );
+        assert!(!scope.allows_root(Path::new("/home/a/Documents")));
+        assert!(!book.files_for(Some("g1")).allows_root(kitchen));
+    }
+
+    #[test]
+    fn other_chats_do_not_read_a_projects_files() {
+        let book = book();
+        for session in [None, Some("ordinary")] {
+            let scope = book.files_for(session);
+            assert!(!scope.allows_root(Path::new("/home/a/Documents/Kitchen")));
+            assert!(!scope.allows_root(Path::new("/data/kitchen")));
+            // Documents itself is connected for everything and contains Kitchen.
+            let documents = Path::new("/home/a/Documents");
+            assert!(scope.allows(documents, "letter.txt"));
+            assert!(!scope.allows(documents, "Kitchen/plan.txt"));
+            assert!(scope.allows(documents, "Kitchen2/plan.txt"));
+        }
+    }
+
+    #[test]
+    fn a_folder_already_connected_stays_readable_everywhere() {
+        let mut book = book();
+        book.add_sources("garden", None, vec![folder("/home/a/Plants", true)], NOW)
+            .unwrap();
+        let plants = Path::new("/home/a/Plants");
+        assert!(book.files_for(None).allows(plants, "rose.txt"));
+        assert!(book.files_for(Some("g1")).allows(plants, "rose.txt"));
+        assert!(!book.files_for(Some("k1")).allows_root(plants));
+        // Connecting a private folder for everything opens it.
+        let kitchen = PathBuf::from("/home/a/Documents/Kitchen");
+        assert_eq!(
+            book.share_folders(std::slice::from_ref(&kitchen), NOW)
+                .len(),
+            1
+        );
+        assert!(book.files_for(None).allows(&kitchen, "plan.txt"));
+    }
+
+    #[test]
+    fn switching_one_thing_off_leaves_the_rest() {
+        let mut book = book();
+        let kitchen = Path::new("/home/a/Documents/Kitchen");
+        book.add_sources(
+            "kitchen",
+            None,
+            vec![folder("/home/a/Documents/Kitchen/Old", false)],
+            NOW,
+        )
+        .unwrap();
+        let old = Path::new("/home/a/Documents/Kitchen/Old");
+        book.set_source_on("kitchen", old, false, NOW).unwrap();
+        let scope = book.files_for(Some("k1"));
+        assert!(!scope.allows(kitchen, "Old/plan.txt"));
+        assert!(scope.allows(kitchen, "plan.txt"));
+        book.set_source_on("kitchen", old, true, NOW).unwrap();
+        book.set_source_on("kitchen", kitchen, false, NOW).unwrap();
+        let scope = book.files_for(Some("k1"));
+        assert!(scope.allows(old, "plan.txt"));
+        assert!(!scope.allows_root(kitchen));
+        assert_eq!(book.get("kitchen").unwrap().in_use(), 2);
+    }
+
+    #[test]
+    fn what_is_said_in_a_project_stays_there() {
+        let mut book = book();
+        assert!(book.may_recall(Some("k1"), "k1"));
+        assert!(book.may_recall(Some("k1"), "ordinary"));
+        assert!(!book.may_recall(Some("ordinary"), "k1"));
+        assert!(!book.may_recall(Some("g1"), "k1"));
+        assert!(!book.may_recall(None, "k1"));
+        assert!(!book.same_readers("k1", "ordinary"));
+        assert!(book.same_readers("ordinary", "another"));
+        // Deleting a project does not let its details out.
+        book.delete("kitchen", NOW).unwrap();
+        assert!(!book.may_recall(Some("ordinary"), "k1"));
+        assert!(!book.files_for(None).allows_root(Path::new("/data/kitchen")));
+    }
+
+    #[test]
+    fn a_deleted_project_comes_back_whole() {
+        let mut book = book();
+        let before = book.get("kitchen").unwrap().clone();
+        book.delete("kitchen", NOW).unwrap();
+        assert_eq!(book.active().len(), 1);
+        assert_eq!(book.deleted().len(), 1);
+        assert!(book.rename("kitchen", "New", NOW).is_err());
+        let back = book.restore("kitchen", NOW).unwrap();
+        assert_eq!(back.chats, before.chats);
+        assert_eq!(back.sources, before.sources);
+        assert_eq!(back.revision, before.revision + 2);
+    }
+
+    #[test]
+    fn guidance_carries_what_the_person_wrote() {
+        let mut book = book();
+        assert!(book.guidance("ordinary").is_none());
+        book.set_about("kitchen", "Budget is 8,000.", NOW).unwrap();
+        let guidance = book.guidance("k1").unwrap();
+        assert!(guidance.contains("Kitchen") && guidance.contains("Budget is 8,000."));
+        assert!(book.guidance("g1").unwrap().contains("press Add"));
+    }
+
+    #[test]
+    fn a_saved_project_reads_back_and_an_unreadable_one_is_an_error() {
+        let project = book().get("kitchen").unwrap().clone();
+        let row = project.row().unwrap();
+        assert_eq!(Project::from_row(&row.record_json).unwrap(), project);
+        assert!(Project::from_row("{}").is_err());
+        // A record from before later fields existed still opens.
+        let old = r#"{"id":"p","revision":1,"name":"Old","created_at":1,"updated_at":1}"#;
+        assert_eq!(Project::from_row(old).unwrap().chats.len(), 0);
+    }
+
+    #[test]
+    fn the_window_ignores_an_older_copy_and_leaves_a_deleted_project() {
+        let mut book = book();
+        let mut state = ProjectsState {
+            open: Some("kitchen".into()),
+            ..ProjectsState::default()
+        };
+        state.apply(&ProjectEvent::Loaded(book.all().to_vec()));
+        let old = book.get("kitchen").unwrap().clone();
+        let renamed = book.rename("kitchen", "New kitchen", NOW).unwrap();
+        state.apply(&ProjectEvent::Changed(Box::new(renamed)));
+        state.apply(&ProjectEvent::Changed(Box::new(old)));
+        assert_eq!(state.opened().unwrap().name, "New kitchen");
+        let deleted = book.delete("kitchen", NOW).unwrap();
+        state.apply(&ProjectEvent::Changed(Box::new(deleted)));
+        assert!(state.open.is_none());
+        assert!(state.hides_chat("k1") && !state.hides_chat("g1"));
+    }
+
+    #[test]
+    fn a_note_title_becomes_a_safe_file_name() {
+        assert_eq!(
+            note_file_name("Paint: which/colour?"),
+            "Paint which colour.md"
+        );
+        assert_eq!(note_file_name(" ../.. "), "Note.md");
+    }
+
+    #[test]
+    fn a_long_or_reserved_note_title_is_still_a_usable_file_name() {
+        let name = note_file_name(&"🌹".repeat(80));
+        assert!(name.len() <= 255, "{}", name.len());
+        assert!(name.starts_with('🌹'));
+        assert_eq!(note_file_name("con"), "Note con.md");
+        assert_eq!(note_file_name("Com1"), "Note Com1.md");
+        assert_eq!(note_file_name("Common"), "Common.md");
+    }
+
+    #[test]
+    fn a_folder_added_again_after_it_left_every_chat_is_the_projects_own() {
+        let folder = |shared| ProjectSource {
+            path: "/home/ann/Tax".into(),
+            kind: SourceKind::Folder,
+            on: true,
+            shared,
+        };
+        let mut book = ProjectBook::default();
+        book.create("tax", "Tax", NOW).unwrap();
+        book.add_sources("tax", None, vec![folder(true)], NOW)
+            .unwrap();
+        assert!(book.files_for(None).allows_root(Path::new("/home/ann/Tax")));
+        // It was disconnected from every chat, then added to the project again.
+        let again = book
+            .add_sources("tax", None, vec![folder(false)], NOW)
+            .unwrap();
+        assert_eq!(again.sources.len(), 1);
+        assert!(!again.sources[0].shared);
+        assert!(!book.files_for(None).allows_root(Path::new("/home/ann/Tax")));
+    }
+
+    #[test]
+    fn a_projects_folder_inside_a_connected_one_stays_out_of_other_chats() {
+        let mut book = ProjectBook::default();
+        book.create("kitchen", "Kitchen", NOW).unwrap();
+        let folder = ProjectSource {
+            path: "/home/ann/Documents/Kitchen".into(),
+            kind: SourceKind::Folder,
+            on: true,
+            shared: false,
+        };
+        book.add_sources("kitchen", None, vec![folder], NOW)
+            .unwrap();
+        let ordinary = book.files_for(None);
+        let documents = Path::new("/home/ann/Documents");
+        assert!(!ordinary.allows(documents, "Kitchen/plans/plan.txt"));
+        assert!(ordinary.allows(documents, "Letters/bank.txt"));
+    }
+}

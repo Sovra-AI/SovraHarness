@@ -243,6 +243,15 @@ fn filter(filter: &CatalogFilter) -> Result<(String, Vec<Value>), IndexError> {
         )
         .expect("SQL fragment");
     }
+    for (root, prefix) in &filter.hidden {
+        let root = bind(&mut values, root.clone().into());
+        let prefix = bind(&mut values, prefix.clone().into());
+        write!(
+            sql,
+            " AND NOT (f.root_id={root} AND substr(f.path,1,length({prefix}))={prefix})"
+        )
+        .expect("SQL fragment");
+    }
     for (value, column, substring) in [
         (&filter.path_prefix, "f.path", false),
         (&filter.name_contains, "f.filename", true),

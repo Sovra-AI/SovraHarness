@@ -199,7 +199,12 @@ impl Sources {
         .map_err(|e| e.0)
     }
     async fn personal(&self, text: &str, language: Language) -> Result<Vec<Excerpt>, String> {
-        let Some(reader) = recalling::reader(self.memory.as_ref(), &self.control, None) else {
+        let Some(reader) = recalling::reader(
+            self.memory.as_ref(),
+            &self.control,
+            None,
+            crate::projects::Viewer::Owner,
+        ) else {
             return Ok(vec![]);
         };
         let query = MemorySearch {

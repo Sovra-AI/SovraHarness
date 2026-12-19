@@ -19,6 +19,7 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 | Task | Guide |
 | --- | --- |
 | Discover capabilities and create reusable instructions | [Skills and folder knowledge](skills-and-file-knowledge.md) |
+| Keep the chats and files for one thing together | [Projects](projects.md) |
 | Read documents, images, or recordings | [Files in chat](files.md) |
 | Review and correct saved knowledge | [Knowledge](knowledge.md) |
 | Find patterns in what you have already done | [What has happened](knowledge.md#what-has-happened) |

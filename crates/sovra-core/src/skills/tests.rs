@@ -146,6 +146,11 @@ fn ranking_is_stable_and_metadata_excludes_instruction_bodies() {
     assert_eq!(catalog.search("files")[0].name, "files");
     assert_eq!(catalog.search("WEB")[0].name, "web-search");
     assert_eq!(catalog.search("current information")[0].name, "web-search");
+    assert_eq!(
+        catalog.search("one thing together")[0].name,
+        "projects",
+        "the words on the card find it"
+    );
     assert_eq!(catalog.search("zzzzzz"), [] as [&Skill; 0]);
     assert_eq!(catalog.search("")[0].name, "files");
     let block = catalog.find("web-search").unwrap().instruction_block();
@@ -701,7 +706,13 @@ fn say_shortcuts_follow_verified_install_sources_and_enabled_state() {
         installed.github = None;
         let folder_catalogue = SkillCatalog::new(say_plugin_skills(&installed, &package)).unwrap();
         assert!(folder_catalogue.find("say").is_none());
-        installed.catalog_url = "file:///plugins/my-copy-of-say".into();
+        // A full path on the system the test runs on.
+        installed.catalog_url = if cfg!(windows) {
+            "file://C:\\plugins\\my-copy-of-say"
+        } else {
+            "file:///plugins/my-copy-of-say"
+        }
+        .into();
         let local = SkillCatalog::new(say_plugin_skills(&installed, &package)).unwrap();
         assert_eq!(local.resolve("/say hello").is_ok(), enabled);
         let mut package = package;

@@ -36,6 +36,8 @@ pub enum SkillAction {
     /// `/install-plugin <GitHub address or folder>` adds a plugin of your own.
     InstallPlugin,
     NewChat,
+    /// Opens Projects; words after `/projects` become the new one's name.
+    Projects,
     Models,
     Training,
     Code,
@@ -314,7 +316,7 @@ impl SkillCatalog {
         })
     }
 
-    /// Stable SRX ranking: exact, prefix, alias, title, substring, description.
+    /// Stable SRX ranking: exact, prefix, alias, title, substring, description, card.
     pub fn search(&self, query: &str) -> Vec<&Skill> {
         self.search_all(query)
             .into_iter()
@@ -598,6 +600,13 @@ fn score(skill: &Skill, query: &str) -> Option<u8> {
         && crate::text_search::Needle::new(query).found_in(&skill.description)
     {
         Some(5)
+    } else if query.len() >= 3 && {
+        // The words on the skill's card are the ones a person has seen.
+        let card = skill.friendly_card_copy();
+        let needle = crate::text_search::Needle::new(query);
+        needle.found_in(&card.friendly_title) || needle.found_in(&card.summary)
+    } {
+        Some(6)
     } else {
         None
     }

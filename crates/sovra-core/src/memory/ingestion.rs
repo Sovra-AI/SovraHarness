@@ -183,6 +183,9 @@ pub struct MemoryClaim {
     pub generation: u64,
     pub attempt: u32,
     pub lease_until: Timestamp,
+    /// Conversations in other projects. An identical detail learned there is not
+    /// reused, because this conversation's readers would never see it.
+    pub apart: Vec<String>,
 }
 
 impl MemoryClaim {

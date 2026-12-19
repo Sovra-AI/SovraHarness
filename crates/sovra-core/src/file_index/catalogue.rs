@@ -23,6 +23,11 @@ pub struct CatalogFilter {
     pub max_bytes: Option<u64>,
     pub has_text: Option<bool>,
     pub extraction: Option<ExtractionState>,
+    /// Folders left out of files, groups and totals alike: a connected folder's
+    /// ID and a relative path ending in `/`. Set by Sovra for a chat that may
+    /// not read them, never by a model.
+    #[serde(skip)]
+    pub hidden: Vec<(String, String)>,
 }
 
 impl CatalogFilter {

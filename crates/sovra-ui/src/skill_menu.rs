@@ -256,6 +256,7 @@ impl Shell {
                 | SkillAction::BrowseWeb
                 | SkillAction::InstallChromePlugin
                 | SkillAction::Plugins
+                | SkillAction::Projects
                 | SkillAction::DiscoverPatterns
                 | SkillAction::ConfirmHelper
                 | SkillAction::TryHelperFirst
@@ -285,6 +286,11 @@ impl Shell {
                 self.install_plugin_shortcut(arguments, cx);
             }
             SkillAction::NewChat => self.start_new_chat(window, cx),
+            SkillAction::Projects => {
+                let name = arguments.trim().to_owned();
+                self.clear_composer(window, cx);
+                self.projects_from_skill(&name, window, cx);
+            }
             SkillAction::Code => {
                 // The words go to Code; the chat box is left empty behind them.
                 let request = arguments.trim().to_owned();

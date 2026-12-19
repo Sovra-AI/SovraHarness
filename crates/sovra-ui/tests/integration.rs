@@ -27,6 +27,7 @@ mod mcp_manage;
 mod models;
 mod native_surface;
 mod people;
+mod projects;
 mod remote_control;
 mod shell;
 mod styling;

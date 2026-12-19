@@ -117,6 +117,11 @@ impl IndexRuntime {
         }
     }
 
+    /// Connects folders a project asked for, behind whatever is already queued.
+    pub(crate) fn adder(&self) -> Option<Sender<IndexCommand>> {
+        self.store.as_ref().map(|_| self.commands.clone())
+    }
+
     pub(crate) fn send(&mut self, command: IndexCommand) {
         let Some(store) = self.store.clone() else {
             let _ = self.events.try_send(Event::FileIndex(read_failure(
