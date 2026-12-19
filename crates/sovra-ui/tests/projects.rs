@@ -750,10 +750,7 @@ fn a_screen_reader_is_told_which_page_the_keyboard_landed_on(cx: &mut TestAppCon
     page.go(cx);
     cx.update_window(page.window.into(), |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(
-            window.find("projects-page").label().as_deref(),
-            Some("Projects")
-        );
+        assert_eq!(window.find("projects-page").label(), Some("Projects"));
     })
     .expect("window open");
     page.click(cx, ("project-card", 0usize));
@@ -761,7 +758,7 @@ fn a_screen_reader_is_told_which_page_the_keyboard_landed_on(cx: &mut TestAppCon
         window.render_frame(cx);
         let landed = window.find("projects-page");
         assert_eq!(landed.focused(), Some(true), "the page holds the keyboard");
-        assert_eq!(landed.label().as_deref(), Some("The project Kitchen refit"));
+        assert_eq!(landed.label(), Some("The project Kitchen refit"));
     })
     .expect("window open");
 }
