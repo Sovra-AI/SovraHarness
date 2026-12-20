@@ -807,7 +807,16 @@ fn render_qr_card(ticket: &WhatsAppQrTicket, cx: &Context<ModelsView>) -> impl I
 pub(crate) fn scan_code(
     id: &'static str,
     matrix: Vec<Vec<bool>>,
-    cx: &Context<ModelsView>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    scan_code_named(id, "Pairing QR code", matrix, cx)
+}
+
+pub(crate) fn scan_code_named(
+    id: &'static str,
+    label: &'static str,
+    matrix: Vec<Vec<bool>>,
+    cx: &App,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let dark = t.scan_code_dark;
@@ -856,7 +865,7 @@ pub(crate) fn scan_code(
     div()
         .id(id)
         .test_support()
-        .aria_label("Pairing QR code")
+        .aria_label(label)
         .w_full()
         .max_w(side)
         .flex_shrink_0()
@@ -1110,6 +1119,7 @@ impl ModelsView {
                             })),
                     ),
             )
+            .child(Self::render_phone_install_connections(cx))
             .child(summary);
 
         let query = self.connection_search.read(cx).value().to_string();

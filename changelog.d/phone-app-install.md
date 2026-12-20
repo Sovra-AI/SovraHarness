@@ -1,0 +1,1 @@
+- Start the Android or iPhone app install from Connections or Skills. Chat checks for the official release, shows the link to scan on your phone, and guides you to pairing. Installation on a real phone is marked untested.

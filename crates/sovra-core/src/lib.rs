@@ -42,6 +42,7 @@ pub mod models;
 pub mod notifications;
 pub mod oauth;
 pub mod people;
+pub mod phone_install;
 pub mod plugins;
 pub mod pool;
 pub mod projects;

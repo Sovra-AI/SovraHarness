@@ -23,6 +23,7 @@ mod dns;
 mod download;
 mod voice;
 pub use voice::VoiceConfig;
+mod phone_install;
 mod presence;
 pub use presence::{
     CONTROL_USAGE, Claim, ControlRequest, ExitProcess, Ownership, PresenceConfig, PresenceError,
@@ -730,6 +731,11 @@ async fn serve(
     auth.configure_plugin(auth_plugin);
     let google = google::GoogleRuntime::start(google, events.clone(), &handle);
     // The plugin reader uses the same connection for private plugin repositories.
+    let mut phone_install = phone_install::PhoneInstaller::new(
+        github.clone(),
+        remote_control.as_ref().map(|services| services.qr.clone()),
+        events.clone(),
+    );
     let plugin_github = github.clone();
     let github = github::GitHubRuntime::start(github, bug_reports, events.clone(), &handle);
     let microsoft =
@@ -1119,6 +1125,7 @@ async fn serve(
             Command::Voice(command) => voice.send(command),
             Command::Google(command) => google.send(command),
             Command::GitHub(command) => github.send(command),
+            Command::PhoneInstall(command) => phone_install.handle(command).await,
             Command::Storage(command) => storage.send(command),
             Command::Microsoft(command) => microsoft.send(command),
             Command::Schedule(command) => schedules.send(command),

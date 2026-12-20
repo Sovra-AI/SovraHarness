@@ -34,7 +34,7 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 | Use Gmail drafts, Calendar, Drive, Contacts, or Tasks | [Google](google.md) |
 | Connect Outlook, OneDrive and other Microsoft services | [Microsoft 365](microsoft-365.md) |
 | Dictate a draft or listen to a message | [Voice](voice.md) |
-| Pair a phone and control this computer | [Phone access](remote-control.md#enable-and-stop-access) |
+| Install Sovra on a phone and pair it with this computer | [Phone access](remote-control.md#install-the-phone-app) |
 | Let a helper change code in a project folder | [Code tab](code-tab.md) |
 | Run many coding agents at once and keep track of them | [Many coding agents at once](coding-agents.md) |
 | Report a crash or bug | [Bug reports](bug-reports.md) |

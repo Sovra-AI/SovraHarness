@@ -21,6 +21,7 @@ pub enum Command {
     Projects(crate::projects::ProjectCommand),
     Training(crate::training::TrainingCommand),
     RemoteControl(crate::remote_control::RemoteCommand),
+    PhoneInstall(crate::phone_install::PhoneInstallCommand),
     Development(crate::development::DevelopmentCommand),
     /// The bell's list: mark read, dismiss, clear.
     Notifications(crate::notifications::NotificationCommand),
@@ -128,6 +129,7 @@ pub enum Event {
     Projects(crate::projects::ProjectEvent),
     Training(crate::training::TrainingEvent),
     RemoteControl(Box<crate::remote_control::RemoteEvent>),
+    PhoneInstall(Box<crate::phone_install::PhoneInstallEvent>),
     Development(crate::development::DevelopmentEvent),
     Notifications(crate::notifications::NotificationEvent),
     Updates(crate::updates::UpdateEvent),
@@ -253,6 +255,7 @@ impl Event {
             Self::FilePrepared(prepared) => Some(&prepared.session_id),
             Self::Code(_)
             | Self::RemoteControl(_)
+            | Self::PhoneInstall(_)
             | Self::Decisions(_)
             | Self::Records(_)
             | Self::Projects(_)

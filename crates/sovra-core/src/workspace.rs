@@ -1590,6 +1590,7 @@ impl WorkspaceState {
             )
             // The window decides whether to show an alert; nothing to keep.
             | Event::Notifications(crate::notifications::NotificationEvent::Alert(_))
+            | Event::PhoneInstall(_)
             | Event::FilePrepared(_) => None,
             Event::Teams(team_event) => {
                 self.team.apply(team_event);

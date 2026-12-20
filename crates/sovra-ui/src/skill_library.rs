@@ -1220,8 +1220,15 @@ fn card(
     let browse_example = example_arguments.clone();
     let chat_query = example_arguments.clone();
     let coding_draft = (skill.name == sovra_core::CODING_SKILL).then(|| skill.composer_draft());
+    let install_phone = match skill.kind {
+        SkillKind::Action(sovra_core::skills::SkillAction::InstallPhone(platform)) => {
+            Some(platform)
+        }
+        _ => None,
+    };
     let show_example = coding_draft.is_none()
-        && (!example_arguments.trim().is_empty()
+        && (install_phone.is_some()
+            || !example_arguments.trim().is_empty()
             || matches!(
                 skill.kind,
                 SkillKind::Action(
@@ -1342,6 +1349,10 @@ fn card(
                 .disabled(!enabled)
                 .accessibility_label(primary_accessible_label)
                 .on_click(cx.listener(move |shell, _, window, cx| {
+                    if let Some(platform) = install_phone {
+                        shell.check_phone_release(platform, cx);
+                        return;
+                    }
                     if let Some(draft) = &coding_draft {
                         shell
                             .state
@@ -1442,7 +1453,9 @@ fn card(
                 .ghost()
                 .disabled(!enabled)
                 .on_click(cx.listener(move |shell, _, window, cx| {
-                    if example_name == "plugins" {
+                    if let Some(platform) = install_phone {
+                        shell.check_phone_release(platform, cx);
+                    } else if example_name == "plugins" {
                         shell.run_skill_action(
                             sovra_core::skills::SkillAction::Plugins,
                             "",
