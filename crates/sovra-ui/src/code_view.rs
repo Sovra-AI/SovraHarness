@@ -11,6 +11,7 @@ mod git;
 mod goal;
 mod inbox;
 mod new_agent;
+mod panes;
 mod review;
 mod transcript;
 
@@ -73,11 +74,69 @@ gpui_kit::actions!(
         ToggleFiles,
         FindFile,
         CycleMode,
-        SaveOpenFile
+        SaveOpenFile,
+        // The Agents page: go to an agent by its own number, wherever its pane is.
+        GoToAgent1,
+        GoToAgent2,
+        GoToAgent3,
+        GoToAgent4,
+        GoToAgent5,
+        GoToAgent6,
+        GoToAgent7,
+        GoToAgent8,
+        GoToAgent9,
+        NextAgent,
+        PreviousAgent,
+        NextNeedsYou,
+        WriteToAgent,
+        OpenPane,
+        // In a pane: read what does not fit, without a mouse.
+        PaneLineUp,
+        PaneLineDown,
+        PanePageUp,
+        PanePageDown
     ]
 );
 
+/// A shortcut with the key this computer holds for them: Cmd on a Mac, Ctrl elsewhere.
+macro_rules! chord {
+    ($keys:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd", $keys)
+        } else {
+            concat!("ctrl", $keys)
+        }
+    };
+}
+
 pub(crate) fn init(cx: &mut App) {
+    let workspace = Some("CodeWorkspace");
+    cx.bind_keys([
+        KeyBinding::new(chord!("-1"), GoToAgent1, workspace),
+        KeyBinding::new(chord!("-2"), GoToAgent2, workspace),
+        KeyBinding::new(chord!("-3"), GoToAgent3, workspace),
+        KeyBinding::new(chord!("-4"), GoToAgent4, workspace),
+        KeyBinding::new(chord!("-5"), GoToAgent5, workspace),
+        KeyBinding::new(chord!("-6"), GoToAgent6, workspace),
+        KeyBinding::new(chord!("-7"), GoToAgent7, workspace),
+        KeyBinding::new(chord!("-8"), GoToAgent8, workspace),
+        KeyBinding::new(chord!("-9"), GoToAgent9, workspace),
+        // Some keyboards report the bracket with Shift as a brace; both are bound.
+        KeyBinding::new(chord!("-shift-]"), NextAgent, workspace),
+        KeyBinding::new(chord!("-}"), NextAgent, workspace),
+        KeyBinding::new(chord!("-shift-["), PreviousAgent, workspace),
+        KeyBinding::new(chord!("-{"), PreviousAgent, workspace),
+        KeyBinding::new(chord!("-shift-u"), NextNeedsYou, workspace),
+        // A chord, not a letter: it works while a message is being typed and never
+        // takes a letter out of one.
+        KeyBinding::new(chord!("-shift-m"), WriteToAgent, workspace),
+        KeyBinding::new("enter", OpenPane, Some("CodeAgentPane")),
+        // A message box inside the pane keeps its own arrow keys: it is nearer.
+        KeyBinding::new("up", PaneLineUp, Some("CodeAgentPane")),
+        KeyBinding::new("down", PaneLineDown, Some("CodeAgentPane")),
+        KeyBinding::new("pageup", PanePageUp, Some("CodeAgentPane")),
+        KeyBinding::new("pagedown", PanePageDown, Some("CodeAgentPane")),
+    ]);
     cx.bind_keys([
         KeyBinding::new(
             if cfg!(target_os = "macos") {
@@ -327,6 +386,8 @@ pub(crate) struct CodeView {
     new_agent: new_agent::NewAgent,
     /// Lines the message box was dragged to; `None` lets it follow its text.
     box_lines: Option<u8>,
+    /// The least and most lines the drafts were last given (see `fit_boxes`).
+    box_fit: Option<(usize, usize)>,
     box_drag: Option<box_size::BoxDrag>,
     box_edge_focus: gpui_kit::FocusHandle,
     /// The workspace itself, so its shortcuts work when no control in it has the keyboard.
@@ -363,6 +424,8 @@ pub(crate) struct CodeView {
     choices: Vec<CodeModelChoice>,
     refresh: ControlRefresh,
     selected: Option<String>,
+    /// The Agents page's panes: which one has the keyboard, where each is scrolled.
+    panes: panes::Panes,
     drafts: BTreeMap<String, Draft>,
     submitted_goals: BTreeMap<String, SubmittedGoal>,
     goal_details: BTreeSet<String>,
@@ -673,6 +736,7 @@ impl CodeView {
         ];
         let new_agent = new_agent::NewAgent::new(window, cx);
         let mut subscriptions = subscriptions;
+        subscriptions.push(cx.on_focus_lost(window, Self::keyboard_lost));
         subscriptions.extend(device_events);
         subscriptions.extend(new_agent.events(window, cx));
         Self {
@@ -685,6 +749,7 @@ impl CodeView {
             seen: None,
             new_agent,
             box_lines: None,
+            box_fit: None,
             box_drag: None,
             box_edge_focus: cx.focus_handle(),
             focus: cx.focus_handle(),
@@ -713,6 +778,7 @@ impl CodeView {
                 box_lines: true,
             },
             selected: None,
+            panes: panes::Panes::default(),
             drafts: BTreeMap::new(),
             submitted_goals: BTreeMap::new(),
             goal_details: BTreeSet::new(),
@@ -1232,6 +1298,7 @@ impl CodeView {
             | CodeEvent::Inbox { .. }
             | CodeEvent::Usage { .. }
             | CodeEvent::ConversationRestored { .. }
+            | CodeEvent::Peeked { .. }
             | CodeEvent::Seen { .. }
             | CodeEvent::BroughtIn { .. }
             | CodeEvent::Undone { .. } => {}
@@ -1357,13 +1424,34 @@ impl CodeView {
             return;
         }
         if let Some(arguments) = helper_slash_input(&prompt) {
-            // Typed here it is a choice, never a request for the helper.
-            let session = self.active(cx);
+            // Typed here it is a choice, never a request for the helper. In a pane
+            // of the Agents page it is for that pane's agent, not the open one.
+            let session = self.shell.upgrade().and_then(|shell| {
+                let sessions = &shell.read(cx).state.code.sessions;
+                sessions
+                    .iter()
+                    .find(|session| session.id == session_id)
+                    .cloned()
+            });
             let found = self
                 .shell
                 .upgrade()
                 .and_then(|shell| shell.read(cx).state.code.engines_found.clone());
-            if let Some(engine) = self.choose_helper(session, found.as_deref(), arguments, cx) {
+            // The choice is shown under More for the open agent. From a pane the
+            // Agents page stays in front, and the pane's own badge shows it.
+            let from_pane = self.page == Page::Agents;
+            let chosen = self.choose_helper(session, found.as_deref(), arguments, cx);
+            if from_pane {
+                self.page = Page::Agents;
+                self.panels.strip = Strip::None;
+                if arguments.trim().is_empty() {
+                    self.notice = Some(
+                        "Add a name to choose who does this agent's coding, such as Codex."
+                            .to_owned(),
+                    );
+                }
+            }
+            if let Some(engine) = chosen {
                 if installs_itself(engine) {
                     // Naming the helper is the yes: Sovra installs it now, and More
                     // is open on how that is going.
@@ -1671,6 +1759,10 @@ impl CodeView {
     ) {
         use sovra_core::code::builtin::{self, Builtin};
         let Some(session) = self.active(cx).filter(|session| session.id == session_id) else {
+            // Typed in a pane of the Agents page: these act on the open agent's
+            // own page, so they wait until that agent is opened. The words stay.
+            self.notice = Some("Open this agent to use that command.".to_owned());
+            cx.notify();
             return;
         };
         let id = session_id.to_owned();
@@ -2230,7 +2322,7 @@ impl CodeView {
         if let Some(draft) = self.drafts.get(&session.id) {
             return draft.input.clone();
         }
-        let (least, most) = box_size::lines_shown(self.box_lines);
+        let (least, most) = self.draft_lines();
         let input = cx.new(|cx| {
             let mut state = TextareaState::new(window, cx)
                 .placeholder("Ask for a change, a fix or an explanation…")
@@ -2310,7 +2402,7 @@ impl CodeView {
     ) -> AnyElement {
         let t = design::tokens(cx);
         match self.page {
-            Page::Agents => return self.agents_page(snapshot, cx),
+            Page::Agents => return self.agents_page(snapshot, window, cx),
             Page::New => return self.new_agent_page(snapshot, window, cx),
             Page::Start | Page::Session => {}
         }
@@ -4032,7 +4124,9 @@ impl CodeView {
                 && snapshot.rows.iter().any(|row| !row.archived)
                 && match self.width_class {
                     design::WidthClass::Compact | design::WidthClass::Medium => false,
-                    design::WidthClass::Expanded => beside == 0,
+                    // On the Agents page two panes side by side come before the
+                    // list: every agent is on the page itself.
+                    design::WidthClass::Expanded => beside == 0 && self.page != Page::Agents,
                     design::WidthClass::Large => beside <= 1,
                     design::WidthClass::ExtraLarge => true,
                 }
@@ -4072,6 +4166,7 @@ impl Render for CodeView {
         let t = design::tokens(cx);
         let snapshot = self.snapshot(cx);
         self.sync_controls(&snapshot, window, cx);
+        self.fit_boxes(cx);
         self.sync_new_agent(&snapshot, window, cx);
         self.note_seen(&snapshot, window, cx);
         self.keep_keyboard(window, cx);
@@ -4109,7 +4204,16 @@ impl Render for CodeView {
                 gpui_kit::MouseButton::Left,
                 cx.listener(|view, _, _, cx| view.end_box_drag(cx)),
             )
-            .on_action(cx.listener(|view, _: &ClosePanel, _, cx| {
+            .on_action(cx.listener(|view, _: &ClosePanel, window, cx| {
+                // Esc closes what is open first; only with nothing to close does
+                // it step back to the Agents page.
+                let closing = view.panels.rename
+                    || view.panels.modes == ModeList::Open
+                    || view.panels.models == ModeList::Open
+                    || view.panels.strip != Strip::None
+                    || (!view.rail_fits() && view.rail_open == Some(true))
+                    || (!view.files_dock()
+                        && (view.files_open == Some(true) || view.front != Front::Chat));
                 if !view.rail_fits() {
                     view.rail_open = None;
                 }
@@ -4121,7 +4225,49 @@ impl Render for CodeView {
                     view.files_open = Some(false);
                     view.front = Front::Chat;
                 }
+                if !closing {
+                    view.step_back(window, cx);
+                }
                 cx.notify();
+            }))
+            .on_action(cx.listener(|view, _: &GoToAgent1, window, cx| {
+                view.go_to_agent(1, window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &GoToAgent2, window, cx| {
+                view.go_to_agent(2, window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &GoToAgent3, window, cx| {
+                view.go_to_agent(3, window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &GoToAgent4, window, cx| {
+                view.go_to_agent(4, window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &GoToAgent5, window, cx| {
+                view.go_to_agent(5, window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &GoToAgent6, window, cx| {
+                view.go_to_agent(6, window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &GoToAgent7, window, cx| {
+                view.go_to_agent(7, window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &GoToAgent8, window, cx| {
+                view.go_to_agent(8, window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &GoToAgent9, window, cx| {
+                view.go_to_agent(9, window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &NextAgent, window, cx| {
+                view.step_agent(true, window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &PreviousAgent, window, cx| {
+                view.step_agent(false, window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &NextNeedsYou, window, cx| {
+                view.go_to_needing(window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &WriteToAgent, window, cx| {
+                view.write_to_agent(window, cx);
             }))
             .on_action(cx.listener(|view, _: &CycleMode, _, cx| {
                 if let Some(session) = view.active(cx) {

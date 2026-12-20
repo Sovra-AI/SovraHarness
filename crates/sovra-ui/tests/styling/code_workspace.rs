@@ -72,6 +72,7 @@ pub(super) fn deliver(
 
 fn session(id: &str) -> CodeSessionSummary {
     CodeSessionSummary {
+        number: None,
         thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
         engine: None,
         agent: None,

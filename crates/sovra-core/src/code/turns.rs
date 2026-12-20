@@ -440,6 +440,31 @@ impl CodeTranscript {
         })
     }
 
+    /// Drops all but the last `keep` entries, as the bounded prefix expires: the
+    /// positions of what stays are unchanged. For a reader that only shows the end
+    /// of a conversation, so the whole of a long one is not sent and kept for it.
+    pub fn keep_last(&mut self, keep: usize) {
+        let extra = self.entries.len().saturating_sub(keep);
+        if extra > 0 {
+            self.entries.drain(..extra);
+            self.removed_entries = self.removed_entries.saturating_add(extra);
+        }
+    }
+
+    /// This saved conversation with what was noted about the session since, before
+    /// it was started again: `later`'s lines follow the saved ones.
+    pub(super) fn followed_by(mut self, later: Self) -> Self {
+        for entry in later.entries {
+            self.push(entry);
+        }
+        self.running = later.running;
+        self.live = later.live;
+        if !later.todos.is_empty() {
+            self.todos = later.todos;
+        }
+        self
+    }
+
     /// Processes and approval waiters are not durable. Preserve their visible
     /// output while making interruption explicit when loading saved history.
     pub fn recover(&mut self) {
@@ -735,6 +760,33 @@ mod tests {
         assert_eq!(transcripts.remove("s1"), Some(CodeTranscript::default()));
         assert_eq!(transcripts.get("s1"), None);
         assert_eq!(transcripts.shared("s1"), None);
+    }
+
+    #[test]
+    fn keeping_the_end_leaves_every_position_as_it_was() {
+        let mut transcript = CodeTranscript::default();
+        for n in 0..5 {
+            transcript.start(&format!("request {n}"));
+        }
+        let cursor = transcript.cursor();
+        transcript.keep_last(9);
+        assert_eq!(
+            (transcript.entries.len(), transcript.removed_entries),
+            (5, 0)
+        );
+        transcript.keep_last(2);
+        assert_eq!(
+            transcript.entries,
+            [
+                CodeEntry::Prompt("request 3".into()),
+                CodeEntry::Prompt("request 4".into())
+            ]
+        );
+        assert_eq!(transcript.removed_entries, 3);
+        assert_eq!(transcript.cursor(), cursor);
+        transcript.keep_last(0);
+        assert_eq!(transcript.entries, [] as [CodeEntry; 0]);
+        assert_eq!(transcript.cursor(), cursor);
     }
 
     #[test]

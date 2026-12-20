@@ -150,6 +150,81 @@ pub fn width_probe<V: 'static>(
     .size_full()
 }
 
+/// How many columns at least `min` wide fit side by side in `width` with `gap`
+/// between them: never fewer than one, never more than `most`. All in rems.
+#[must_use]
+pub fn columns_that_fit(width: f32, min: f32, gap: f32, most: usize) -> usize {
+    let most = most.max(1);
+    if width.is_nan() || min <= 0. || gap < 0. {
+        return 1;
+    }
+    (1..=most)
+        .rev()
+        .find(|columns| {
+            // Small counts only: the cast is exact.
+            #[expect(clippy::cast_precision_loss, reason = "a handful of columns")]
+            let columns = *columns as f32;
+            columns * min + (columns - 1.) * gap <= width
+        })
+        .unwrap_or(1)
+}
+
+/// What [`columns_probe`] counts: columns at least `min` wide with `gap` between
+/// them, inside a container that keeps `inset` free at its two sides together,
+/// and never more than `most`.
+#[derive(Debug, Clone, Copy)]
+pub struct ColumnFit {
+    pub min: gpui_kit::Rems,
+    pub gap: gpui_kit::Rems,
+    pub inset: gpui_kit::Rems,
+    pub most: usize,
+}
+
+/// Measures the element it is placed in, like [`width_probe`], and stores how many
+/// columns fit in it (see [`columns_that_fit`]), notifying only when that number
+/// changes. Place it as an absolutely positioned child of the container the
+/// columns share.
+pub fn columns_probe<V: 'static>(
+    view: &Context<V>,
+    fit: ColumnFit,
+    columns: fn(&mut V) -> &mut usize,
+) -> impl IntoElement + use<V> {
+    let view: WeakEntity<V> = view.weak_entity();
+    canvas(
+        move |bounds: Bounds<Pixels>, window, cx| {
+            let measured = columns_that_fit(
+                bounds.size.width / window.rem_size() - fit.inset.0,
+                fit.min.0,
+                fit.gap.0,
+                fit.most,
+            );
+            let changed = view
+                .update(cx, |view, cx| {
+                    let current = columns(view);
+                    let changed = *current != measured;
+                    if changed {
+                        *current = measured;
+                        cx.notify();
+                    }
+                    changed
+                })
+                .unwrap_or(false);
+            if changed {
+                // As in `width_probe`: a notify during a draw asks for no frame.
+                let view = view.clone();
+                window.on_next_frame(move |_, cx| {
+                    view.update(cx, |_, cx| cx.notify()).ok();
+                });
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
 /// Applies a zoom level by changing the root font size of both registered themes.
 /// GPUI derives `rem` from it, so every token, text role and component scales.
 pub fn set_interface_scale(scale: InterfaceScale, cx: &mut App) {
@@ -229,6 +304,19 @@ mod tests {
         assert!((fit_within(90., reserve, cap).0 - 28.75).abs() < f32::EPSILON);
         // Nothing negative, however small.
         assert!(fit_within(2., reserve, cap).0.abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn columns_are_as_many_as_fit_with_their_gaps() {
+        // 25rem columns with a 1rem gap: two need 51, four need 103.
+        assert_eq!(columns_that_fit(20., 25., 1., 4), 1, "never none");
+        assert_eq!(columns_that_fit(50.9, 25., 1., 4), 1);
+        assert_eq!(columns_that_fit(51., 25., 1., 4), 2);
+        assert_eq!(columns_that_fit(102.9, 25., 1., 4), 3);
+        assert_eq!(columns_that_fit(103., 25., 1., 4), 4);
+        assert_eq!(columns_that_fit(500., 25., 1., 4), 4, "never past the most");
+        assert_eq!(columns_that_fit(f32::NAN, 25., 1., 4), 1);
+        assert_eq!(columns_that_fit(500., 0., 1., 4), 1);
     }
 
     #[test]

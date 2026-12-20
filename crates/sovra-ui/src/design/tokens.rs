@@ -158,6 +158,13 @@ pub struct LayoutTokens {
     /// Side of a QR code shown for a phone to scan; large enough for a camera at arm's length.
     pub scan_code: Rems,
     pub card_max_width: Rems,
+    /// Shortest one agent's live pane gets on the Agents page; a row of panes takes
+    /// the height there is above this, and the page scrolls below it.
+    pub pane_min_height: Rems,
+    /// Least room a pane keeps for what its agent writes, however much else it shows.
+    pub pane_tail_min_height: Rems,
+    /// Tallest a waiting request gets inside a pane before it scrolls there.
+    pub pane_request_max_height: Rems,
     pub dialog_width: Rems,
     pub side_panel_width: Rems,
     pub list_row_min_height: Rems,
@@ -478,6 +485,9 @@ fn build_tokens(cx: &App) -> SovraTokens {
             tour_progress: rem(4.),
             scan_code: rem(272.),
             card_max_width: rem(560.),
+            pane_min_height: rem(320.),
+            pane_tail_min_height: rem(112.),
+            pane_request_max_height: rem(144.),
             dialog_width: rem(432.),
             side_panel_width: rem(260.),
             list_row_min_height: rem(72.),

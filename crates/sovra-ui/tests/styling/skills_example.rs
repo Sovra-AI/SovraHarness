@@ -157,7 +157,7 @@ fn assert_example_inside(window: &mut Window, skill: &Skill, where_: &str) -> Bo
     example
 }
 
-fn card_index(window: &Window, skill: &Skill) -> usize {
+pub(super) fn card_index(window: &Window, skill: &Skill) -> usize {
     let copy = skill.friendly_card_copy();
     (0..160)
         .find(|&index| {

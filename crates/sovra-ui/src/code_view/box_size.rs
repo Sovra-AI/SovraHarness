@@ -11,6 +11,10 @@ const AUTO_LINES: (usize, usize) = (2, 8);
 /// The least and most lines it can be dragged to.
 const MIN_LINES: usize = 2;
 const MAX_LINES: usize = 40;
+/// Lines a pane's message box on the Agents page grows between. It holds the same
+/// draft as the conversation's box but never its dragged height: a pane has to keep
+/// room for what its agent writes and for its buttons.
+const PANE_LINES: (usize, usize) = (1, 4);
 
 /// A drag in progress.
 #[derive(Clone, Copy)]
@@ -48,13 +52,32 @@ impl CodeView {
 
     fn apply_box_lines(&mut self, lines: Option<u8>, cx: &mut Context<Self>) {
         self.box_lines = lines;
-        let (least, most) = lines_shown(lines);
+        self.box_fit = None;
+        self.fit_boxes(cx);
+        cx.notify();
+    }
+
+    /// The least and most lines a message box shows on the page in front.
+    pub(super) fn draft_lines(&self) -> (usize, usize) {
+        match self.page {
+            Page::Agents => PANE_LINES,
+            Page::Start | Page::New | Page::Session => lines_shown(self.box_lines),
+        }
+    }
+
+    /// Gives every draft the height of the page in front, when that changed: one
+    /// draft is shown in its agent's pane and in its conversation.
+    pub(super) fn fit_boxes(&mut self, cx: &mut Context<Self>) {
+        let (least, most) = self.draft_lines();
+        if self.box_fit == Some((least, most)) {
+            return;
+        }
+        self.box_fit = Some((least, most));
         for draft in self.drafts.values() {
             draft
                 .input
                 .update(cx, |input, cx| input.set_auto_grow(least, most, cx));
         }
-        cx.notify();
     }
 
     fn save_box_lines(&mut self, cx: &mut Context<Self>) {

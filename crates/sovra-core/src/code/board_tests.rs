@@ -5,6 +5,7 @@ use crate::code::{CallKind, FileChange, PermissionMode};
 
 pub(crate) fn session(id: &str, folder: &str) -> CodeSessionSummary {
     CodeSessionSummary {
+        number: None,
         id: id.into(),
         title: format!("Agent {id}"),
         folder: folder.into(),
@@ -226,6 +227,7 @@ fn the_board_puts_who_waited_longest_first_and_leaves_out_archived_ones() {
 #[test]
 fn copies_belong_to_their_project_and_overlaps_are_named() {
     let copy = |id: &str| CodeSessionSummary {
+        number: None,
         project: Some("/p".into()),
         worktree_root: Some(format!("/trees/{id}")),
         ..session(id, &format!("/trees/{id}"))
@@ -281,4 +283,204 @@ fn names_come_from_the_request() {
             Some(branch.as_str())
         );
     }
+}
+
+fn numbered(id: &str, number: Option<u32>) -> CodeSessionSummary {
+    CodeSessionSummary {
+        number,
+        ..session(id, "/p")
+    }
+}
+
+fn numbers(sessions: &[CodeSessionSummary]) -> Vec<(&str, Option<u32>)> {
+    sessions
+        .iter()
+        .map(|session| (session.id.as_str(), session.number))
+        .collect()
+}
+
+#[test]
+fn a_new_agent_gets_the_lowest_free_number_and_nobody_elses_changes() {
+    // Newest first, as the session book keeps them. A list from before numbers
+    // reads 1, 2, 3 in the order the agents were started.
+    let mut sessions = vec![
+        numbered("c", None),
+        numbered("b", None),
+        numbered("a", None),
+    ];
+    assert!(number_sessions(&mut sessions));
+    assert_eq!(
+        numbers(&sessions),
+        [("c", Some(3)), ("b", Some(2)), ("a", Some(1))]
+    );
+    assert!(!number_sessions(&mut sessions), "already numbered");
+
+    // Archiving 2 frees it; the others keep theirs however the list is ordered.
+    sessions[1].archived = true;
+    sessions.swap(0, 2);
+    assert!(number_sessions(&mut sessions));
+    assert_eq!(
+        numbers(&sessions),
+        [("a", Some(1)), ("b", None), ("c", Some(3))]
+    );
+
+    // The next agent takes the free 2, the one after it 4.
+    sessions.insert(0, numbered("d", None));
+    sessions.insert(0, numbered("e", None));
+    assert!(number_sessions(&mut sessions));
+    assert_eq!(
+        numbers(&sessions),
+        [
+            ("e", Some(4)),
+            ("d", Some(2)),
+            ("a", Some(1)),
+            ("b", None),
+            ("c", Some(3))
+        ]
+    );
+}
+
+#[test]
+fn a_number_held_twice_or_a_zero_is_put_right() {
+    let mut sessions = vec![
+        numbered("newer", Some(1)),
+        numbered("zero", Some(0)),
+        numbered("older", Some(1)),
+    ];
+    assert!(number_sessions(&mut sessions));
+    assert_eq!(
+        numbers(&sessions),
+        [("newer", Some(3)), ("zero", Some(2)), ("older", Some(1))]
+    );
+}
+
+#[test]
+fn the_first_agents_always_have_a_pane_and_later_ones_join_when_something_happens() {
+    let ids = ["a", "b", "c", "d", "e"];
+    let sessions: Vec<_> = ids
+        .iter()
+        .zip(1..)
+        .map(|(id, number)| numbered(id, Some(number)))
+        .collect();
+    let mut desk = Desk::with(&sessions);
+    let paned = |desk: &Desk, attended: Option<&str>| -> Vec<String> {
+        desk.board
+            .paned(attended, 3)
+            .iter()
+            .map(|card| card.id.clone())
+            .collect()
+    };
+    assert_eq!(paned(&desk, None), ["a", "b", "c"]);
+
+    // One of the first three starts working: nobody else gets or loses a pane.
+    desk.see(&started("b"));
+    assert_eq!(paned(&desk, None), ["a", "b", "c"]);
+
+    // A later one joins while something is happening to it, in number order.
+    desk.see(&started("e"));
+    assert_eq!(paned(&desk, None), ["a", "b", "c", "e"]);
+    // And so does the one being attended to, quiet as it is.
+    assert_eq!(paned(&desk, Some("d")), ["a", "b", "c", "d", "e"]);
+    assert_eq!(paned(&desk, Some("nobody")), ["a", "b", "c", "e"]);
+
+    // An archived agent has none, and the next by number takes its place.
+    desk.see(&CodeEvent::Archived {
+        session_id: "a".into(),
+    });
+    assert_eq!(paned(&desk, None), ["b", "c", "d", "e"]);
+    assert!(desk.board.paned(None, 0).iter().all(|card| card.id != "c"));
+}
+
+#[test]
+fn the_page_orders_by_number_while_the_list_orders_by_what_needs_you() {
+    let mut desk = Desk::with(&[
+        numbered("c", Some(3)),
+        numbered("b", Some(2)),
+        numbered("a", Some(1)),
+    ]);
+    let by_number = |desk: &Desk| -> Vec<String> {
+        desk.board
+            .by_number()
+            .iter()
+            .map(|card| card.id.clone())
+            .collect()
+    };
+    assert_eq!(by_number(&desk), ["a", "b", "c"]);
+
+    // The third agent asks: it goes first in the list, and nowhere on the page.
+    desk.see(&started("c"));
+    desk.see(&call("c", "1", CallState::Asking, None));
+    desk.see(&started("b"));
+    assert_eq!(desk.board.cards()[0].id, "c");
+    assert_eq!(by_number(&desk), ["a", "b", "c"]);
+    assert_eq!(desk.board.get("c").unwrap().number, Some(3));
+    assert_eq!(desk.board.numbered(2).unwrap().id, "b");
+    assert!(desk.board.numbered(9).is_none());
+
+    // Next and previous go round; the next one needing you is found from anywhere.
+    assert_eq!(desk.board.neighbour(Some("c"), true).unwrap().id, "a");
+    assert_eq!(desk.board.neighbour(Some("a"), false).unwrap().id, "c");
+    assert_eq!(desk.board.neighbour(None, true).unwrap().id, "a");
+    assert_eq!(desk.board.neighbour(None, false).unwrap().id, "c");
+    assert_eq!(desk.board.next_needing_you(Some("a")).unwrap().id, "c");
+    assert_eq!(desk.board.next_needing_you(Some("c")).unwrap().id, "c");
+    assert_eq!(desk.board.next_needing_you(None).unwrap().id, "c");
+    desk.see(&call("c", "1", CallState::Done, None));
+    assert!(desk.board.next_needing_you(None).is_none());
+
+    // An archived agent gives its number up and leaves the page.
+    desk.see(&CodeEvent::Archived {
+        session_id: "b".into(),
+    });
+    assert_eq!(by_number(&desk), ["a", "c"]);
+    assert!(desk.board.numbered(2).is_none());
+    assert_eq!(desk.board.get("b").unwrap().number, None);
+    let empty = AgentBoard::default();
+    assert!(empty.neighbour(None, true).is_none());
+    assert!(empty.neighbour(None, false).is_none());
+    assert!(empty.next_needing_you(None).is_none());
+}
+
+#[test]
+fn the_whole_waiting_request_is_kept_however_long_it_is() {
+    let mut desk = one();
+    desk.see(&started("a"));
+    let command = format!(
+        "Run: git push origin {}\nand a second line",
+        "x".repeat(900)
+    );
+    desk.see(&CodeEvent::Call {
+        session_id: "a".into(),
+        call: CodeCall {
+            call_id: "1".into(),
+            kind: CallKind::Command,
+            summary: command.clone(),
+            state: CallState::Asking,
+            note: Some("It sends your work to the internet.".into()),
+            output: String::new(),
+            change: None,
+            more_changes: Vec::new(),
+        },
+    });
+    let ask = &desk.board.get("a").unwrap().asks[0];
+    assert!(ask.line().chars().count() <= MAX_LINE + 1);
+    assert_eq!(
+        ask.whole(),
+        format!("{command}\n\nIt sends your work to the internet.")
+    );
+
+    let long = "Why? ".repeat(300);
+    let question = |text: &str| QuestionPrompt {
+        question: text.into(),
+        header: String::new(),
+        options: Vec::new(),
+        multiple: false,
+    };
+    desk.see(&CodeEvent::Question {
+        session_id: "a".into(),
+        call_id: "q".into(),
+        questions: Some(vec![question(&long), question("And this?")]),
+    });
+    let ask = &desk.board.get("a").unwrap().asks[1];
+    assert_eq!(ask.whole(), format!("{}\n\nAnd this?", long.trim()));
 }

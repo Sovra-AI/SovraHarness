@@ -68,6 +68,7 @@ pub(super) struct Desk {
 
 fn project(id: &str, title: &str, folder: &str) -> CodeSessionSummary {
     CodeSessionSummary {
+        number: None,
         thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
         id: id.into(),
         title: title.into(),
@@ -691,6 +692,7 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
     let recipes = project("recipes", "Recipe box", "/Users/sam/Projects/recipe-box");
     // Put away: the list then offers Recent and Archived.
     let blog = CodeSessionSummary {
+        number: None,
         archived: true,
         ..project("blog", "Old blog", "/Users/sam/Projects/old-blog")
     };

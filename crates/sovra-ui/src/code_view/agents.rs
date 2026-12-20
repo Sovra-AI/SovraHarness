@@ -1,6 +1,7 @@
 //! Every coding agent in one place: the list at the left, grouped by what the person
-//! has to do, and the **Agents** page with a card for each. A step can be allowed or
-//! a question answered in either, without opening the agent first.
+//! has to do. The **Agents** page beside it (a live pane for each agent) is in
+//! `panes.rs`. A step can be allowed or a question answered in either, without
+//! opening the agent first.
 //!
 //! What an agent is doing comes from `sovra_core::code::board`; the bell and paired
 //! phones read the same cards, so they always agree.
@@ -9,8 +10,6 @@ use super::*;
 use sovra_core::code::board::{AgentAsk, AgentCard, AgentState};
 use sovra_core::code::{CodeAnswer, inbox::QueuedMessage};
 
-/// Cards shown under "Earlier" on the Agents page; the list at the left has them all.
-const MAX_EARLIER: usize = 9;
 /// Shared files named on a card before "and N more".
 const MAX_SHARED: usize = 3;
 /// Answers offered as buttons on a card; a longer list is answered in the agent.
@@ -26,7 +25,7 @@ pub(super) enum RailItem {
 
 /// Whether an agent works in its own copy, and if that holds work to bring in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OwnCopy {
+pub(super) enum OwnCopy {
     No,
     BroughtIn,
     ToBringIn,
@@ -42,19 +41,23 @@ pub(super) struct SessionRow {
     /// A turn is running.
     pub(super) running: bool,
     pub(super) state: AgentState,
-    since: sovra_core::Timestamp,
-    doing: String,
-    asks: Vec<AgentAsk>,
+    /// Its own number, which it keeps while it is on the list.
+    pub(super) number: Option<u32>,
+    /// Who does the work, in a word: `Claude`, `Codex`, or the model Sovra's own
+    /// helper uses.
+    pub(super) helper: String,
+    pub(super) since: sovra_core::Timestamp,
+    pub(super) doing: String,
+    pub(super) asks: Vec<AgentAsk>,
     /// `my-app · feat/login · Claude`.
-    place: String,
-    copy: OwnCopy,
-    plan: Option<(usize, usize)>,
-    files: usize,
-    last_words: String,
+    pub(super) place: String,
+    pub(super) copy: OwnCopy,
+    pub(super) plan: Option<(usize, usize)>,
+    pub(super) files: usize,
 }
 
 impl SessionRow {
-    fn new(card: &AgentCard, running: bool) -> Self {
+    fn new(card: &AgentCard, session: Option<&CodeSessionSummary>, running: bool) -> Self {
         Self {
             id: card.id.clone(),
             title: card.title.clone(),
@@ -62,6 +65,8 @@ impl SessionRow {
             archived: card.archived,
             running,
             state: card.state,
+            number: card.number,
+            helper: helper_word(card, session),
             since: card.since,
             doing: card.doing.clone(),
             asks: card.asks.clone(),
@@ -73,7 +78,21 @@ impl SessionRow {
             },
             plan: card.plan,
             files: card.files.len(),
-            last_words: card.said_last(),
+        }
+    }
+
+    /// The second line of its row in the list: where it works while nothing is
+    /// happening, and otherwise who does the work and what it is doing. Not a
+    /// labelled element of its own: paired phones read the list's labels, and
+    /// their readers are not part of this change.
+    fn line(&self) -> String {
+        match self.state {
+            // The place already ends with who does the work.
+            AgentState::Quiet => self.place.clone(),
+            AgentState::NeedsYou
+            | AgentState::Stuck
+            | AgentState::Finished
+            | AgentState::Working => format!("{} · {}", self.helper, self.doing),
         }
     }
 
@@ -96,8 +115,27 @@ pub(super) fn rows(state: &CodeState) -> Vec<SessionRow> {
     shown
         .into_iter()
         .chain(archived)
-        .map(|card| SessionRow::new(card, running(&card.id)))
+        .map(|card| {
+            let session = state.sessions.iter().find(|session| session.id == card.id);
+            SessionRow::new(card, session, running(&card.id))
+        })
         .collect()
+}
+
+/// Who does an agent's work, in a word. Another helper is named as itself. Sovra's
+/// own helper is named by the model it uses once one is chosen for the project, so
+/// two of them on different models can be told apart.
+fn helper_word(card: &AgentCard, session: Option<&CodeSessionSummary>) -> String {
+    if card.engine.is_some() {
+        return card.helper().to_owned();
+    }
+    session
+        .and_then(|session| session.model.as_ref())
+        // `maker/model-name` is known by its last part.
+        .and_then(|key| key.model_id.rsplit('/').next())
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map_or_else(|| card.helper().to_owned(), str::to_owned)
 }
 
 /// `2 need you · 1 working`, or `None` when nothing is going on.
@@ -130,7 +168,7 @@ pub(super) fn inbox_words(message: &QueuedMessage) -> String {
 }
 
 /// The mark for a state. Colour is never the only sign: the shape differs too.
-fn state_icon(state: AgentState, cx: &App) -> AnyElement {
+pub(super) fn state_icon(state: AgentState, cx: &App) -> AnyElement {
     let t = design::tokens(cx);
     let icon = |name: IconName, colour| {
         Icon::new(name)
@@ -154,6 +192,8 @@ impl CodeView {
     /// Opens one agent because the person asked for it: from the bell, a computer
     /// notification, a phone or a card. It never waits behind another control.
     pub(crate) fn open_agent(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        // Opened from its pane: Esc brings the person back to that pane.
+        self.panes.back = (self.page == Page::Agents).then(|| session_id.to_owned());
         self.opening = Some(session_id.to_owned());
         self.dispatch(
             CodeCommand::Resume {
@@ -165,9 +205,16 @@ impl CodeView {
 
     /// The Agents page: everything that is going on.
     pub(crate) fn show_agents(&mut self, cx: &mut Context<Self>) {
+        self.panes.arriving = Some(self.page == Page::Session);
+        self.enter_agents(cx);
+    }
+
+    /// Puts the Agents page in front, leaving the pane it attends to as it is.
+    pub(super) fn enter_agents(&mut self, cx: &mut Context<Self>) {
         if let Some(carried) = &mut self.carried {
             carried.send = false;
         }
+        self.panes.back = None;
         self.page = Page::Agents;
         self.panels.strip = Strip::None;
         if !self.rail_fits() {
@@ -189,7 +236,12 @@ impl CodeView {
         // Asked after this frame is drawn, when the window knows what the page holds.
         cx.defer_in(window, |view, window, cx| {
             if !view.focus.contains_focused(window, cx) {
-                view.focus.focus(window, cx);
+                // On the Agents page the keyboard goes to the pane being attended
+                // to, so Enter, next and previous act on it at once.
+                match view.attended_pane().filter(|_| view.page == Page::Agents) {
+                    Some(pane) => pane.focus(window, cx),
+                    None => view.focus.focus(window, cx),
+                }
             }
         });
     }
@@ -444,13 +496,21 @@ impl CodeView {
         let t = design::tokens(cx);
         let id = row.id.clone();
         let remove_id = row.id.clone();
-        let line = match row.state {
-            AgentState::Quiet => row.place.clone(),
-            AgentState::NeedsYou
-            | AgentState::Stuck
-            | AgentState::Finished
-            | AgentState::Working => row.doing.clone(),
-        };
+        let line = row.line();
+        let number = row.number.map(|number| {
+            div()
+                .id(gpui_kit::SharedString::from(format!(
+                    "code-session-number-{}",
+                    row.id
+                )))
+                .test_support()
+                .role(Role::Note)
+                .aria_label(format!("Agent {number}"))
+                .flex_shrink_0()
+                .sovra_text(TextRole::Body, cx)
+                .text_color(t.text_secondary)
+                .child(number.to_string())
+        });
         let open = design::button(format!("code-session-{id}"), "", cx)
             .ghost()
             .selected(active)
@@ -475,6 +535,7 @@ impl CodeView {
                     .min_w_0()
                     .items_start()
                     .gap(t.space.small)
+                    .children(number)
                     .child(div().pt(t.space.hair).child(state_icon(row.state, cx)))
                     .child(
                         v_flex()
@@ -549,7 +610,7 @@ impl CodeView {
 
     /// The buttons that answer what an agent waits for. A step shows what it would do
     /// first; anything longer than a few words is answered in the agent itself.
-    fn ask_actions(
+    pub(super) fn ask_actions(
         place: &'static str,
         session_id: &str,
         title: &str,
@@ -570,7 +631,7 @@ impl CodeView {
             } => {
                 for (slug, label, answer) in [
                     ("allow", "Allow", CodeAnswer::Allow),
-                    ("decline", "Decline", CodeAnswer::Decline),
+                    ("decline", "Don't allow", CodeAnswer::Decline),
                 ] {
                     let (sid, cid) = (session_id.to_owned(), call_id.clone());
                     let id = format!("code-agent-{slug}-{place}-{session_id}");
@@ -642,299 +703,6 @@ impl CodeView {
         actions.into_any_element()
     }
 
-    /// The **Agents** page: a card for each agent, grouped by what the person has to do.
-    pub(super) fn agents_page(&self, snapshot: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
-        let t = design::tokens(cx);
-        let shown: Vec<&SessionRow> = snapshot.rows.iter().filter(|row| !row.archived).collect();
-        let heading = summary(&snapshot.rows).unwrap_or_else(|| {
-            if shown.is_empty() {
-                "Start one and watch it work. Start as many as you like.".to_owned()
-            } else {
-                "Nothing is running.".to_owned()
-            }
-        });
-        let mut page = v_flex()
-            .w_full()
-            .max_w(t.layout.page_width)
-            .min_w_0()
-            .gap(t.space.large)
-            .p(t.space.large)
-            .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(t.space.small)
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .flex_basis(t.layout.card_min_width)
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .id("code-agents-title")
-                                    .test_support()
-                                    .role(Role::Heading)
-                                    .aria_label("Agents")
-                                    .sovra_text(TextRole::PageTitle, cx)
-                                    .child("Agents"),
-                            )
-                            .child(
-                                div()
-                                    .id("code-agents-summary")
-                                    .test_support()
-                                    .role(Role::Status)
-                                    .aria_label(heading.clone())
-                                    .whitespace_normal()
-                                    .sovra_text(TextRole::Body, cx)
-                                    .text_color(t.text_secondary)
-                                    .child(heading),
-                            ),
-                    )
-                    .child(
-                        design::primary_button("code-agents-new", "New agent", cx)
-                            .icon(IconName::Plus)
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.show_new_agent(window, cx);
-                            })),
-                    ),
-            );
-        for state in AgentState::ALL {
-            let group: Vec<&&SessionRow> = shown.iter().filter(|row| row.state == state).collect();
-            if group.is_empty() {
-                continue;
-            }
-            let limit = if state == AgentState::Quiet {
-                MAX_EARLIER
-            } else {
-                usize::MAX
-            };
-            let mut cards = h_flex()
-                .w_full()
-                .min_w_0()
-                .flex_wrap()
-                .items_stretch()
-                .gap(t.space.medium);
-            for row in group.iter().take(limit) {
-                cards = cards.child(self.agent_card(row, cx));
-            }
-            let more = group.len().saturating_sub(limit);
-            page = page.child(
-                v_flex()
-                    .w_full()
-                    .min_w_0()
-                    .gap(t.space.small)
-                    .child(group_heading(state, group.len(), cx))
-                    .child(cards)
-                    .children((more > 0).then(|| {
-                        design::button(
-                            "code-agents-earlier",
-                            format!("Show the other {more} in the list"),
-                            cx,
-                        )
-                        .ghost()
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.rail_open = Some(true);
-                            cx.notify();
-                        }))
-                    })),
-            );
-        }
-        div()
-            .id("code-agents")
-            .test_support()
-            .role(Role::Group)
-            .aria_label("All agents")
-            .size_full()
-            .min_w_0()
-            .min_h_0()
-            .overflow_y_scroll()
-            .child(h_flex().w_full().min_w_0().justify_center().child(page))
-            .into_any_element()
-    }
-
-    fn agent_card(&self, row: &SessionRow, cx: &mut Context<Self>) -> AnyElement {
-        let t = design::tokens(cx);
-        let open_id = row.id.clone();
-        let mut facts = Vec::new();
-        if let Some((done, total)) = row.plan {
-            facts.push(format!("{done} of {total} steps done"));
-        }
-        match row.files {
-            0 => {}
-            1 => facts.push("1 file changed".to_owned()),
-            files => facts.push(format!("{files} files changed")),
-        }
-        if row.copy != OwnCopy::No {
-            facts.push("In its own copy".to_owned());
-        }
-        facts.push(sovra_core::notifications::when(
-            crate::notifications_view::now(),
-            row.since,
-        ));
-        let words = match row.state {
-            AgentState::Finished if !row.last_words.is_empty() => row.last_words.clone(),
-            _ => row.doing.clone(),
-        };
-        let shared = self.shared_files(&row.id, cx);
-        let mut card = v_flex()
-            .id(gpui_kit::SharedString::from(format!(
-                "code-agent-card-{}",
-                row.id
-            )))
-            .test_support()
-            .role(Role::Group)
-            .aria_label(format!("{}: {}", row.title, row.state.label()))
-            .flex_1()
-            .flex_basis(t.layout.detail_width)
-            .min_w_0()
-            .max_w(t.layout.card_max_width)
-            .gap(t.space.compact)
-            .p(t.space.small)
-            .rounded(t.radius.card)
-            .border_1()
-            .border_color(t.material_border)
-            .sovra_surface(Surface::Subtle, cx)
-            .child(
-                design::button(format!("code-agent-open-{}", row.id), "", cx)
-                    .ghost()
-                    .w_full()
-                    .justify_start()
-                    .px(t.space.small)
-                    .accessibility_label(format!("Open {}", row.title))
-                    .tooltip("Open this agent")
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .gap(t.space.small)
-                            .child(state_icon(row.state, cx))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .sovra_text(TextRole::SectionTitle, cx)
-                                    .child(row.title.clone()),
-                            ),
-                    )
-                    .on_click(cx.listener(move |view, _, _, cx| view.open_agent(&open_id, cx))),
-            )
-            .child(
-                v_flex()
-                    .w_full()
-                    .min_w_0()
-                    .flex_1()
-                    .gap(t.space.compact)
-                    .px(t.space.small)
-                    .child(caption(row.place.clone(), cx))
-                    .children((!words.is_empty()).then(|| {
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .whitespace_normal()
-                            .line_clamp(4)
-                            .sovra_text(TextRole::Body, cx)
-                            .child(words)
-                    }))
-                    .children(shared.map(|shared| {
-                        div()
-                            .id(gpui_kit::SharedString::from(format!(
-                                "code-agent-shared-{}",
-                                row.id
-                            )))
-                            .test_support()
-                            .role(Role::Note)
-                            .aria_label(shared.clone())
-                            .w_full()
-                            .min_w_0()
-                            .whitespace_normal()
-                            .sovra_text(TextRole::Caption, cx)
-                            .text_color(cx.theme().warning)
-                            .child(shared)
-                    }))
-                    .child(caption(facts.join(" · "), cx)),
-            );
-        for ask in row.asks.iter().take(1) {
-            if let AgentAsk::Step { why: Some(why), .. } = ask {
-                card = card.child(caption(why.clone(), cx).px(t.space.small));
-            }
-            card = card.child(Self::ask_actions("card", &row.id, &row.title, ask, cx));
-        }
-        if row.asks.len() > 1 {
-            card = card.child(
-                caption(format!("{} more after this", row.asks.len() - 1), cx).px(t.space.small),
-            );
-        }
-        // Why its work could not be brought in, beside the button that was pressed.
-        let problem = (row.copy == OwnCopy::ToBringIn)
-            .then(|| self.copy_problem("card", &row.id, cx))
-            .flatten();
-        card.children(
-            problem.map(|problem| div().w_full().min_w_0().px(t.space.small).child(problem)),
-        )
-        .children(self.card_actions(row, cx))
-        .into_any_element()
-    }
-
-    /// What can be done with an agent from its card, besides opening it.
-    fn card_actions(&self, row: &SessionRow, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let t = design::tokens(cx);
-        let actions = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.compact);
-        match row.state {
-            AgentState::Working => {
-                let id = row.id.clone();
-                Some(
-                    actions
-                        .child(
-                            design::button(format!("code-agent-stop-{}", row.id), "Stop", cx)
-                                .small()
-                                .ghost()
-                                .icon(IconName::Square)
-                                .accessibility_label(format!("Stop {}", row.title))
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    view.dispatch(
-                                        CodeCommand::Stop {
-                                            session_id: id.clone(),
-                                        },
-                                        cx,
-                                    );
-                                })),
-                        )
-                        .into_any_element(),
-                )
-            }
-            AgentState::NeedsYou => None,
-            AgentState::Finished | AgentState::Stuck | AgentState::Quiet => {
-                let id = row.id.clone();
-                let bring = (row.copy == OwnCopy::ToBringIn)
-                    .then(|| Self::bring_in_button("card", &row.id, &row.title, cx));
-                Some(
-                    actions
-                        .children(bring)
-                        .child(
-                            design::button(format!("code-agent-archive-{}", row.id), "Archive", cx)
-                                .small()
-                                .ghost()
-                                .accessibility_label(format!("Archive {}", row.title))
-                                .tooltip("Put it away. Its work and conversation stay.")
-                                .disabled(self.pending.is_some())
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    view.send(
-                                        CodeCommand::Archive {
-                                            session_id: id.clone(),
-                                        },
-                                        cx,
-                                    );
-                                })),
-                        )
-                        .into_any_element(),
-                )
-            }
-        }
-    }
-
     /// Puts a copy's work into the project it was copied from.
     pub(super) fn bring_in_button(
         place: &'static str,
@@ -972,7 +740,7 @@ impl CodeView {
         let row = {
             let code = &shell.read(cx).state.code;
             let running = code.transcripts.get(session_id).is_some_and(|t| t.running);
-            SessionRow::new(code.board.get(session_id)?, running)
+            SessionRow::new(code.board.get(session_id)?, None, running)
         };
         let shared = self.shared_files(session_id, cx);
         let ready = row.copy == OwnCopy::ToBringIn && !row.running;
@@ -1008,7 +776,12 @@ impl CodeView {
     /// What git last refused for this copy, such as "the project has a merge that
     /// isn't finished". Shown where **Bring into project** is, so pressing it never
     /// seems to do nothing; the same words are under More, with the git controls.
-    fn copy_problem(&self, place: &'static str, session_id: &str, cx: &App) -> Option<AnyElement> {
+    pub(super) fn copy_problem(
+        &self,
+        place: &'static str,
+        session_id: &str,
+        cx: &App,
+    ) -> Option<AnyElement> {
         let shell = self.shell.upgrade()?;
         let error = shell
             .read(cx)
@@ -1057,7 +830,7 @@ impl CodeView {
     }
 }
 
-fn caption(text: impl Into<gpui_kit::SharedString>, cx: &App) -> gpui_kit::Div {
+pub(super) fn caption(text: impl Into<gpui_kit::SharedString>, cx: &App) -> gpui_kit::Div {
     div()
         .w_full()
         .min_w_0()
@@ -1093,4 +866,43 @@ fn group_heading(state: AgentState, count: usize, cx: &App) -> AnyElement {
         .text_color(t.text_secondary)
         .child(label)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(state: AgentState) -> SessionRow {
+        SessionRow {
+            id: "three".into(),
+            title: "Tidy the styles".into(),
+            folder: "/projects/garden".into(),
+            archived: false,
+            running: state == AgentState::Working,
+            state,
+            number: Some(3),
+            helper: "Grok".into(),
+            since: sovra_core::Timestamp::default(),
+            doing: "Editing 2 files".into(),
+            asks: Vec::new(),
+            place: "garden · main · Grok".into(),
+            copy: OwnCopy::No,
+            plan: None,
+            files: 0,
+        }
+    }
+
+    #[test]
+    fn a_list_row_names_who_does_the_work_before_what_it_is_doing() {
+        for state in [
+            AgentState::NeedsYou,
+            AgentState::Stuck,
+            AgentState::Finished,
+            AgentState::Working,
+        ] {
+            assert_eq!(row(state).line(), "Grok · Editing 2 files", "{state:?}");
+        }
+        // With nothing happening the row says where it works, which names it too.
+        assert_eq!(row(AgentState::Quiet).line(), "garden · main · Grok");
+    }
 }

@@ -38,11 +38,22 @@ impl Events {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if let Event::Code(event) = &event {
             state.clock = crate::now();
-            state.apply(event);
+            if let CodeEvent::Peeked { .. } = event {
+                // A peek is for the screen: the end of a conversation nobody has
+                // started. Kept here it would be held a second time, joined to
+                // itself by a second peek, and saved as if it were the whole.
+                // Only the board reads it, for the agent's last words.
+                let now = state.clock;
+                state.board.apply(event, now);
+            } else {
+                state.apply(event);
+            }
             // This copy exists for the transcripts alone. Opened files and
             // folder listings belong to the screen; kept here they would pile
             // up for every session opened in this run.
             state.files.clear();
+            // The live tails are for the Agents page; nothing here reads them.
+            state.tails.clear();
             // An archived session's history is saved; opening it again restores
             // it from there, exactly as after a restart.
             if let CodeEvent::Archived { session_id } = event {
@@ -86,5 +97,72 @@ impl Events {
             preview.apply(event);
         }
         preview.transcripts.remove(session).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sovra_core::code::{CodeEntry, CodeSessionSummary, PermissionMode};
+
+    fn session(id: &str) -> CodeSessionSummary {
+        CodeSessionSummary {
+            number: Some(1),
+            thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
+            engine: None,
+            agent: None,
+            id: id.into(),
+            title: "Fix the login".into(),
+            folder: "/p".into(),
+            mode: PermissionMode::Manual,
+            model: None,
+            draft: String::new(),
+            archived: false,
+            device: None,
+            language: None,
+            worktree_root: None,
+            project: None,
+        }
+    }
+
+    #[test]
+    fn a_peeked_conversation_reaches_the_board_and_is_never_kept_for_saving() {
+        let (outgoing, _screen) = async_channel::unbounded();
+        let events = Events::from(outgoing);
+        let send = |event| events.try_send(Event::Code(event)).unwrap();
+        send(CodeEvent::Loaded {
+            sessions: vec![session("a")],
+            sandboxed: false,
+        });
+        // Said about the session before anyone started it.
+        send(CodeEvent::Notice {
+            session_id: "a".into(),
+            text: "The changes are in the project now, on main.".into(),
+        });
+        let noted = events.transcript("a", None);
+        assert_eq!(noted.entries.len(), 1);
+
+        let peeked = || CodeEvent::Peeked {
+            session_id: "a".into(),
+            transcript: Some(CodeTranscript {
+                entries: vec![
+                    CodeEntry::Prompt("Fix the login".into()),
+                    CodeEntry::Reply {
+                        text: "All done.".into(),
+                        thinking: String::new(),
+                    },
+                ],
+                ..CodeTranscript::default()
+            }),
+            error: None,
+        };
+        // Twice, as two windows would: nothing is joined to itself.
+        send(peeked());
+        send(peeked());
+        assert_eq!(events.transcript("a", None), noted);
+        assert_eq!(
+            events.with_board(|board| board.get("a").map(|card| card.last_words.clone())),
+            Some("All done.".to_owned())
+        );
     }
 }
