@@ -205,6 +205,34 @@ fn inspect_click_and_keyboard_drive_real_controls_and_reject_stale_requests(
             .to_owned()
     };
     let pages = find_target(&snapshot, "sidebar-nav-scroll");
+    // A drag is delivered inside an observed control and refused for anything else.
+    let dragged = request(
+        cx,
+        &events,
+        &commands,
+        "session",
+        UiRequest::Drag {
+            target: pages.clone(),
+            from: [500, 100],
+            to: [500, 900],
+        },
+    )
+    .unwrap();
+    assert_eq!(dragged["input_delivered"], true);
+    assert!(
+        request(
+            cx,
+            &events,
+            &commands,
+            "session",
+            UiRequest::Drag {
+                target: "session:not-a-control".into(),
+                from: [0, 0],
+                to: [1000, 1000],
+            },
+        )
+        .is_err()
+    );
     request(
         cx,
         &events,

@@ -36,6 +36,9 @@ impl WorkspaceView {
             UiRequest::Screenshot {} => {
                 return Err("Browser screenshots are not available through this renderer.".into());
             }
+            UiRequest::Drag { .. } => {
+                return Err("Dragging is not available in a plugin page.".into());
+            }
             UiRequest::Click { .. } => self.development_focus = true,
             UiRequest::Inspect {}
             | UiRequest::Scroll { .. }

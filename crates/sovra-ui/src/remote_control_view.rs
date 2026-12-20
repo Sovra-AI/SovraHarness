@@ -448,6 +448,12 @@ pub(crate) fn execute(
                 .map_err(|message| failure(ErrorCode::InvalidRequest, message))?;
             return Ok(Output::Data(serde_json::json!({"attached": true})));
         }
+        UiRequest::Drag { .. } => {
+            return Err(failure(
+                ErrorCode::InvalidRequest,
+                "Dragging is not available from a phone.",
+            ));
+        }
         UiRequest::Screenshot {} | UiRequest::Type { .. } | UiRequest::Key { .. } => request,
         UiRequest::Click { target } => UiRequest::Click {
             target: native_target(&snapshot, &target).ok_or_else(stale)?,

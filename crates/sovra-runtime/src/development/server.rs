@@ -57,6 +57,7 @@ fn tools() -> Vec<Tool> {
         ("type", "Type into the currently focused native input. Does not submit automatically or select a target. Click a field first. This edits real app state; use test data. Inspect afterwards.", json!({"text":{"type":"string","maxLength":4096}}), vec!["text"]),
         ("key", "Press a GPUI keystroke such as enter, escape, tab, cmd-a or ctrl-a in the live app. May submit data or trigger external work. Inspect afterwards; do not blindly retry.", json!({"key":{"type":"string","minLength":1,"maxLength":80}}), vec!["key"]),
         ("scroll", "Scroll a visible container by signed lines (negative scrolls down), using native pointer dispatch. Inspect afterwards to discover newly visible controls.", json!({"target":{"type":"string","minLength":1,"maxLength":2048},"lines":{"type":"integer","minimum":-100,"maximum":100}}), vec!["target","lines"]),
+        ("drag", "Press at one point of a visible control from inspect, move to another and release, using native pointer dispatch: selecting text, dragging an edge. Each point is [across, down] in thousandths of the control's visible box. Inspect afterwards.", json!({"target":{"type":"string","minLength":1,"maxLength":2048},"from":{"type":"array","items":{"type":"integer","minimum":0,"maximum":1000},"minItems":2,"maxItems":2},"to":{"type":"array","items":{"type":"integer","minimum":0,"maximum":1000},"minItems":2,"maxItems":2}}), vec!["target", "from", "to"]),
     ].into_iter().map(|(name, description, properties, required)| {
         let schema = json!({"type":"object","properties":properties,"required":required,"additionalProperties":false});
         Tool::new(format!("sovra_{name}"), description, schema.as_object().expect("schema literal is an object").clone())
@@ -93,7 +94,7 @@ impl ServerHandler for DevelopmentServer {
         let Some(action) = request.name.strip_prefix("sovra_").filter(|action| {
             matches!(
                 *action,
-                "inspect" | "screenshot" | "click" | "type" | "key" | "scroll"
+                "inspect" | "screenshot" | "click" | "type" | "key" | "scroll" | "drag"
             )
         }) else {
             return Err(ErrorData::invalid_params(
@@ -152,7 +153,7 @@ mod tests {
         });
         let client = ().serve(client_io).await.unwrap();
         let tools = client.list_all_tools().await.unwrap();
-        assert_eq!(tools.len(), 6);
+        assert_eq!(tools.len(), 7);
         for tool in tools {
             let readonly = matches!(tool.name.as_ref(), "sovra_inspect" | "sovra_screenshot");
             assert_eq!(tool.annotations.unwrap().read_only_hint, Some(readonly));

@@ -129,13 +129,34 @@ impl std::fmt::Debug for PhonePhoto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum UiRequest {
-    AttachPhoto { chat: String, jpeg: PhonePhoto },
+    AttachPhoto {
+        chat: String,
+        jpeg: PhonePhoto,
+    },
     Inspect {},
     Screenshot {},
-    Click { target: String },
-    Type { text: String },
-    Key { key: String },
-    Scroll { target: String, lines: i16 },
+    Click {
+        target: String,
+    },
+    Type {
+        text: String,
+    },
+    Key {
+        key: String,
+    },
+    Scroll {
+        target: String,
+        lines: i16,
+    },
+    /// Press at one point of an observed control, move to another and let go:
+    /// selecting text, dragging an edge. Each point is `[across, down]` in
+    /// thousandths of the control's own box, so `[0, 500]` is the middle of its
+    /// left edge.
+    Drag {
+        target: String,
+        from: [u16; 2],
+        to: [u16; 2],
+    },
 }
 
 impl UiRequest {
@@ -151,8 +172,7 @@ impl UiRequest {
                 }
                 Ok(())
             }
-            Self::Inspect {} | Self::Screenshot {} => Ok(()),
-            Self::Click { target } | Self::Scroll { target, .. }
+            Self::Click { target } | Self::Scroll { target, .. } | Self::Drag { target, .. }
                 if target.is_empty() || target.len() > MAX_TARGET_BYTES =>
             {
                 Err("target must be a nonempty ID from inspect, at most 2048 bytes")
@@ -166,9 +186,16 @@ impl UiRequest {
             Self::Key { key } if key.is_empty() || key.len() > 80 => {
                 Err("key must be a nonempty GPUI keystroke of at most 80 bytes")
             }
-            Self::Click { .. } | Self::Type { .. } | Self::Key { .. } | Self::Scroll { .. } => {
-                Ok(())
+            Self::Drag { from, to, .. } if from.iter().chain(to).any(|part| *part > 1000) => {
+                Err("drag points are thousandths of the target, 0 to 1000")
             }
+            Self::Inspect {}
+            | Self::Screenshot {}
+            | Self::Click { .. }
+            | Self::Type { .. }
+            | Self::Key { .. }
+            | Self::Scroll { .. }
+            | Self::Drag { .. } => Ok(()),
         }
     }
 }
@@ -277,6 +304,19 @@ mod tests {
             }
             .validate()
             .is_err()
+        );
+        let drag = |to: [u16; 2]| UiRequest::Drag {
+            target: "pane".into(),
+            from: [0, 500],
+            to,
+        };
+        assert!(drag([1000, 500]).validate().is_ok());
+        assert!(drag([1001, 500]).validate().is_err());
+        assert!(
+            serde_json::from_str::<UiRequest>(
+                r#"{"action":"drag","target":"pane","from":[0,500],"to":[1000,500]}"#
+            )
+            .is_ok()
         );
         assert!(
             serde_json::from_str::<UiRequest>(r#"{"action":"inspect","enable":true}"#).is_err()

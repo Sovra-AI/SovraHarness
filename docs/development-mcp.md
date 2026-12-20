@@ -24,7 +24,7 @@ Development mode enabled before tools can operate it.
 
 In debug builds, inspection also includes an open plugin workspace's real HTML
 controls. Targets beginning with the current `workspace` scope are handled by a
-fixed, bounded UI adapter: click, type, supported keys and scroll. It omits input
+fixed, bounded UI adapter: click, type, supported keys, scroll and drag. It omits input
 values, rejects stale observations, and exposes no JavaScript evaluation or host
 commands. Native confirmation dialogs continue through GPUI. The adapter is not
 injected in release builds. Renderer screenshots can omit the child browser;
@@ -94,6 +94,7 @@ A changed executable location requires updating the client command.
 | `sovra_type` | Text into the focused native input; click the intended input first. |
 | `sovra_key` | A GPUI keystroke, e.g. `tab`, `enter`, `escape`, `cmd-a` on macOS or `ctrl-a` where supported. |
 | `sovra_scroll` | Native wheel input over an observed container; negative lines scroll down. |
+| `sovra_drag` | Native pointer press, move and release inside one observed control, for selecting text or dragging an edge. Each point is `[across, down]` in thousandths of the control's visible box. Not available from a phone or inside a plugin page. |
 
 Each development endpoint controls its own window. Multiple clients can attach, but coordinate one
 assistant driving it at a time; do not run input tools in parallel.

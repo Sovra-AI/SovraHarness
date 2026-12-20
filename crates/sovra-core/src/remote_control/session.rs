@@ -43,6 +43,8 @@ impl SessionGuard {
         self.take_sequence(*generation, *session, *sequence)?;
         request.validate().map_err(|_| ErrorCode::InvalidRequest)?;
         let mutation = match request {
+            // A drag is a tool of the test server on the computer itself.
+            UiRequest::Drag { .. } => return Err(ErrorCode::InvalidRequest),
             UiRequest::Inspect {} | UiRequest::Screenshot {} => false,
             UiRequest::AttachPhoto { .. }
             | UiRequest::Click { .. }

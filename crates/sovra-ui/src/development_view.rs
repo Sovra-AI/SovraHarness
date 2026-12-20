@@ -294,6 +294,47 @@ pub(crate) fn execute(
             window.press(&key, cx);
             Ok(json!({"input_delivered": true, "next": "Inspect to verify the result."}))
         }
+        UiRequest::Drag {
+            target: id,
+            from,
+            to,
+        } => {
+            let element = target(window, &id, generation)?;
+            let bounds = observed_bounds(&element, &window.elements(), viewport);
+            if bounds.size.width <= gpui_kit::Pixels::default()
+                || bounds.size.height <= gpui_kit::Pixels::default()
+            {
+                return Err(
+                    "Target is clipped by its pane; scroll it into view and inspect again.".into(),
+                );
+            }
+            // Points are parts of what shows of the control, so a drag never
+            // starts or ends outside it.
+            let at = |[across, down]: [u16; 2]| {
+                point(
+                    bounds.left() + bounds.size.width * (f32::from(across) / 1000.),
+                    bounds.top() + bounds.size.height * (f32::from(down) / 1000.),
+                )
+            };
+            let (start, end) = (at(from), at(to));
+            window.pointer_move(start, None, cx);
+            window.pointer_down(start, MouseButton::Left, cx);
+            for step in 1..=8_u8 {
+                let part = f32::from(step) / 8.;
+                window.pointer_move(
+                    point(
+                        start.x + (end.x - start.x) * part,
+                        start.y + (end.y - start.y) * part,
+                    ),
+                    Some(MouseButton::Left),
+                    cx,
+                );
+            }
+            window.pointer_up(end, MouseButton::Left, cx);
+            window.render_frame(cx);
+            window.refresh();
+            Ok(json!({"input_delivered": true, "next": "Inspect to verify the result."}))
+        }
         UiRequest::Scroll { target: id, lines } => {
             let element = target(window, &id, generation)?;
             let bounds = observed_bounds(&element, &window.elements(), viewport);
@@ -343,7 +384,9 @@ pub(crate) fn execute_with_workspace(
             }
             UiRequest::Type { .. } | UiRequest::Key { .. } => view.read(cx).development_focused(),
             UiRequest::Inspect {} => true,
-            UiRequest::AttachPhoto { .. } | UiRequest::Screenshot {} => false,
+            UiRequest::AttachPhoto { .. } | UiRequest::Screenshot {} | UiRequest::Drag { .. } => {
+                false
+            }
         };
         if browser_target {
             if !view.read(cx).development_ready() {
