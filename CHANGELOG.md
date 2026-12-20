@@ -13,6 +13,17 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.45.1] — 2026-12-20
+
+- **Each agent's conversation keeps its own reading place.** Opening another agent
+  showed its conversation scrolled to wherever the previous one had been, and
+  coming back lost the place you had read to. Now a conversation opens at its
+  newest line the first time, and each one is where you left it when you return.
+- **A long conversation opens at its newest line.** A saved conversation could open
+  part-way down, and a step waiting for your answer could arrive below the window,
+  because its text was laid out a moment after it arrived. A reader at the end now
+  stays at the end; scrolling up, however little, leaves you where you are.
+
 ## [0.45.0] — 2026-12-20
 
 - **Every agent is told who else is working on the project, with every request.**
@@ -5401,7 +5412,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.45.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.45.1...HEAD
+[0.45.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.45.0...v0.45.1
 [0.45.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.44.0...v0.45.0
 [0.44.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.43.0...v0.44.0
 [0.43.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.42.0...v0.43.0
