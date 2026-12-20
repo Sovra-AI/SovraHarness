@@ -13,6 +13,39 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.41.0] — 2026-12-20
+
+- **Close Sovra and your agents carry on.** Closing the window while something is running
+  asks once, then keeps agents, terminals, training and phone access going. Open Sovra
+  again to find the same window, with your unsent words. With nothing running, closing
+  still quits. A crash, an update, or signing out of the computer, restarting it or
+  turning it off still stops agents. See [Close the window and agents carry on](docs/coding-agents.md#close-the-window-and-agents-carry-on).
+- **Your computer tells you when an agent needs you, even with the window closed.** Click
+  the notice to open that agent. Nothing can be allowed from a notice.
+- **See what is running and stop it in one place.** **Settings → When you close Sovra**
+  (or `/keep-working`) lists it and has **Stop everything and quit**.
+- **Quitting and updating ask before they stop work.** Both list what will stop, every
+  time, and Sovra saves before it ends.
+- **A Sovra that does not answer no longer leaves you with nothing.** Starting Sovra again
+  then offers **Try again** or **Stop it and open Sovra**.
+
+- **Opening Sovra twice shows the window you already have.** A second launch on the
+  same saved work brings the running window forward instead of starting a second copy
+  that could not open your chats or coding work.
+- **Ask or stop Sovra from a terminal.** `sovra --status` prints one line about what is
+  running, and `sovra --stop-agents` lists what will stop, asks, saves and quits.
+- **Sovra saves before it ends when the computer asks it to stop.** On Linux and macOS,
+  ending Sovra with Ctrl-C or from a service manager now saves first, and closing the
+  terminal that started it no longer ends it.
+- **`cargo xtask dev` says when the earlier build is still running.** It shows that window;
+  `cargo xtask dev --replace` stops it in order and starts the new build.
+- **Quitting no longer waits a minute for a computer that has gone.** Sovra used to finish
+  asking a group member for training work before it closed, even when that computer was off.
+
+- **A phone on the same network finds the computer again after phone access restarts.**
+  Sovra sometimes came back without the IPv6 port the phone had saved, when the computer
+  had not let go of it yet. It now waits for it.
+
 ## [0.40.0] — 2026-12-20
 
 - **More than one terminal for an agent.** The **+** in Code's Terminal opens another
@@ -5262,7 +5295,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.40.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.41.0...HEAD
+[0.41.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.39.1...v0.40.0
 [0.39.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.39.0...v0.39.1
 [0.39.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.38.0...v0.39.0
