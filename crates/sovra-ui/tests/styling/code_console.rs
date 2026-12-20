@@ -534,12 +534,9 @@ fn the_terminal_shortcut_says_what_to_do_when_no_project_is_open(cx: &mut TestAp
             window.try_find("code-console-panel").is_none(),
             "no terminal without a folder to start it in"
         );
-        let said = window.try_find("code-error").map(|notice| {
-            notice
-                .label()
-                .map(std::string::ToString::to_string)
-                .unwrap_or_default()
-        });
+        let said = window
+            .try_find("code-error")
+            .map(|notice| notice.label().map(ToString::to_string).unwrap_or_default());
         assert_eq!(
             said.as_deref(),
             Some("Open a project first. The terminal starts in that project's folder."),

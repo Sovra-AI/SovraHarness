@@ -62,20 +62,31 @@ impl CodeView {
     }
 
     /// `/code-terminal` and its Skills card: the terminal of the agent that is open.
-    pub(crate) fn show_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(session) = self.active(cx) {
-            self.page = Page::Session;
-            self.open_console(&session.id, window, cx);
-        } else {
-            self.no_project_for_terminal(cx);
-        }
+    /// It opens on the next draw, once Code knows which agent that is: straight
+    /// after Sovra starts, the page is still loading its projects.
+    pub(crate) fn show_terminal(&mut self, cx: &mut Context<Self>) {
+        self.terminal_wanted = true;
+        cx.notify();
     }
 
-    /// With no agent open there is no folder to start a shell in: say what to do.
-    fn no_project_for_terminal(&mut self, cx: &mut Context<Self>) {
-        self.notice =
-            Some("Open a project first. The terminal starts in that project's folder.".into());
-        cx.notify();
+    /// Opens the terminal that was asked for, or says why not, once the page has
+    /// finished loading.
+    pub(super) fn open_wanted_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.terminal_wanted {
+            return;
+        }
+        if let Some(session) = self.active(cx) {
+            self.terminal_wanted = false;
+            self.page = Page::Session;
+            self.open_console(&session.id, window, cx);
+        } else if self.pending.is_none() {
+            // Nothing is open and nothing is on its way: there is no folder to
+            // start a shell in, so say what to do.
+            self.terminal_wanted = false;
+            self.notice =
+                Some("Open a project first. The terminal starts in that project's folder.".into());
+            cx.notify();
+        }
     }
 
     /// Opens the Terminal strip on the terminal that was showing, starting its

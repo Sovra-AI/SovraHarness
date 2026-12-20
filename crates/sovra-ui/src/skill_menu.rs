@@ -345,13 +345,8 @@ impl Shell {
             SkillAction::CodeTerminal => {
                 self.clear_composer(window, cx);
                 self.select_tab(NavTab::Code, cx);
-                // After this update: the Code page reads which agent is open from
-                // the shell, which cannot be read while it is being changed here, and
-                // arriving on Code clears what the page was saying.
-                let code = self.code_view.clone();
-                window.defer(cx, move |window, cx| {
-                    code.update(cx, |view, cx| view.show_terminal(window, cx));
-                });
+                self.code_view
+                    .update(cx, crate::code_view::CodeView::show_terminal);
             }
             SkillAction::CodeNewAgent => {
                 let prompt = arguments.to_owned();
