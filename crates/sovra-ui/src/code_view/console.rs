@@ -61,6 +61,23 @@ impl CodeView {
         }
     }
 
+    /// `/code-terminal` and its Skills card: the terminal of the agent that is open.
+    pub(crate) fn show_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(session) = self.active(cx) {
+            self.page = Page::Session;
+            self.open_console(&session.id, window, cx);
+        } else {
+            self.no_project_for_terminal(cx);
+        }
+    }
+
+    /// With no agent open there is no folder to start a shell in: say what to do.
+    fn no_project_for_terminal(&mut self, cx: &mut Context<Self>) {
+        self.notice =
+            Some("Open a project first. The terminal starts in that project's folder.".into());
+        cx.notify();
+    }
+
     /// Opens the Terminal strip on the terminal that was showing, starting its
     /// shell if it isn't running.
     pub(super) fn open_console(
@@ -197,13 +214,25 @@ impl CodeView {
             );
             return;
         }
-        let data = if keys.modifiers.platform {
+        let shown = self.console_shown(session_id, cx);
+        let modes = self
+            .shell
+            .upgrade()
+            .and_then(|shell| {
+                let consoles = &shell.read(cx).state.code.consoles;
+                Some(consoles.get(session_id)?.get(&shown)?.key_modes())
+            })
+            .unwrap_or_default();
+        // Ctrl+Shift+V pastes, as in other terminals on Linux and Windows: plain
+        // Ctrl+V belongs to the program in the terminal.
+        let paste_chord = keys.modifiers.control && keys.modifiers.shift && keys.key == "v";
+        let data = if keys.modifiers.platform || paste_chord {
             // ⌘V pastes; other ⌘ shortcuts stay Sovra's.
             if keys.key != "v" {
                 return;
             }
             match cx.read_from_clipboard().and_then(|item| item.text()) {
-                Some(text) => paste_bytes(&text),
+                Some(text) => paste_bytes(&text, modes),
                 None => return,
             }
         } else {
@@ -212,6 +241,7 @@ impl CodeView {
                 keys.key_char.as_deref(),
                 keys.modifiers.control,
                 keys.modifiers.alt,
+                modes,
             ) else {
                 return;
             };

@@ -50,6 +50,8 @@ pub enum SkillAction {
     CodeAgent,
     /// Opens Code's Agents page: every coding agent at a glance.
     CodeAgents,
+    /// Opens Code's Terminal for the open agent: a shell in its project folder.
+    CodeTerminal,
     /// Opens New agent with the words in its box: `/new-agent fix the login page`.
     CodeNewAgent,
     /// Opens Code with `/fork` ready: the conversation is copied into a new session.

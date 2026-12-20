@@ -218,6 +218,14 @@ pub struct ConsoleScreen {
     pub cols: u16,
     /// The title the shell gave the terminal, if any.
     pub title: String,
+    /// The program asked for arrow keys in their application form (editors and
+    /// pagers do), so [`key_bytes`] sends those.
+    #[serde(default)]
+    pub application_cursor: bool,
+    /// The program asked for pasted text to be marked, so it can tell a paste from
+    /// typing and does not run pasted lines one by one ([`paste_bytes`]).
+    #[serde(default)]
+    pub bracketed_paste: bool,
     /// How the shell ended, once it has: `None` while it runs.
     pub ended: Option<String>,
 }
@@ -247,32 +255,76 @@ pub fn pane_cols(width: PaneWidth) -> u16 {
     }
 }
 
+/// What a terminal program has asked of the keyboard.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KeyModes {
+    pub application_cursor: bool,
+    pub bracketed_paste: bool,
+}
+
+impl ConsoleScreen {
+    pub fn key_modes(&self) -> KeyModes {
+        KeyModes {
+            application_cursor: self.application_cursor,
+            bracketed_paste: self.bracketed_paste,
+        }
+    }
+}
+
 /// The bytes a key sends to a terminal program: `key` is the key's name as the
 /// window reports it (`enter`, `left`, `a`), `typed` what it would type. `None`
-/// for keys a terminal has no use for (a lone modifier, a function key Sovra keeps).
-pub fn key_bytes(key: &str, typed: Option<&str>, ctrl: bool, alt: bool) -> Option<String> {
+/// for keys a terminal has no use for (a lone modifier).
+pub fn key_bytes(
+    key: &str,
+    typed: Option<&str>,
+    ctrl: bool,
+    alt: bool,
+    modes: KeyModes,
+) -> Option<String> {
+    // Arrows, Home and End have a second form that full-screen programs ask for.
+    let cursor = |letter: char| {
+        Some(if modes.application_cursor {
+            format!("\u{1b}O{letter}")
+        } else {
+            format!("\u{1b}[{letter}")
+        })
+    };
+    let fixed = |sequence: &str| Some(sequence.to_owned());
     let named = match key {
-        "enter" => Some("\r"),
-        "backspace" => Some("\u{7f}"),
-        "tab" => Some("\t"),
-        "escape" => Some("\u{1b}"),
-        "up" => Some("\u{1b}[A"),
-        "down" => Some("\u{1b}[B"),
-        "right" => Some("\u{1b}[C"),
-        "left" => Some("\u{1b}[D"),
-        "home" => Some("\u{1b}[H"),
-        "end" => Some("\u{1b}[F"),
-        "delete" => Some("\u{1b}[3~"),
-        "pageup" => Some("\u{1b}[5~"),
-        "pagedown" => Some("\u{1b}[6~"),
-        "space" if !ctrl => Some(" "),
+        "enter" => fixed("\r"),
+        "backspace" => fixed("\u{7f}"),
+        "tab" => fixed("\t"),
+        "escape" => fixed("\u{1b}"),
+        "up" => cursor('A'),
+        "down" => cursor('B'),
+        "right" => cursor('C'),
+        "left" => cursor('D'),
+        "home" => cursor('H'),
+        "end" => cursor('F'),
+        "insert" => fixed("\u{1b}[2~"),
+        "delete" => fixed("\u{1b}[3~"),
+        "pageup" => fixed("\u{1b}[5~"),
+        "pagedown" => fixed("\u{1b}[6~"),
+        "f1" => fixed("\u{1b}OP"),
+        "f2" => fixed("\u{1b}OQ"),
+        "f3" => fixed("\u{1b}OR"),
+        "f4" => fixed("\u{1b}OS"),
+        "f5" => fixed("\u{1b}[15~"),
+        "f6" => fixed("\u{1b}[17~"),
+        "f7" => fixed("\u{1b}[18~"),
+        "f8" => fixed("\u{1b}[19~"),
+        "f9" => fixed("\u{1b}[20~"),
+        "f10" => fixed("\u{1b}[21~"),
+        "f11" => fixed("\u{1b}[23~"),
+        "f12" => fixed("\u{1b}[24~"),
+        "space" if !ctrl => fixed(" "),
         _ => None,
     };
     if let Some(sequence) = named {
         return Some(if alt {
             format!("\u{1b}{sequence}")
         } else {
-            sequence.to_owned()
+            sequence
         });
     }
     if ctrl {
@@ -307,15 +359,34 @@ pub fn key_bytes(key: &str, typed: Option<&str>, ctrl: bool, alt: bool) -> Optio
     })
 }
 
-/// Pasted text as the shell should get it: line breaks as Enter, and within the
-/// input limit.
-pub fn paste_bytes(text: &str) -> String {
+/// The marks a program that asked for them gets around pasted text.
+const PASTE_START: &str = "\u{1b}[200~";
+const PASTE_END: &str = "\u{1b}[201~";
+
+/// Pasted text as the shell should get it: line breaks as Enter, within the input
+/// limit, and marked as a paste for a program that asked. The end mark is taken out
+/// of the text itself, so what is pasted cannot end the paste early and be run.
+pub fn paste_bytes(text: &str, modes: KeyModes) -> String {
     let text = text.replace("\r\n", "\r").replace('\n', "\r");
-    let mut end = text.len().min(MAX_INPUT_BYTES);
+    let text = if modes.bracketed_paste {
+        text.replace(PASTE_END, "")
+    } else {
+        text
+    };
+    let room = if modes.bracketed_paste {
+        MAX_INPUT_BYTES - PASTE_START.len() - PASTE_END.len()
+    } else {
+        MAX_INPUT_BYTES
+    };
+    let mut end = text.len().min(room);
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    text[..end].to_owned()
+    if modes.bracketed_paste {
+        format!("{PASTE_START}{}{PASTE_END}", &text[..end])
+    } else {
+        text[..end].to_owned()
+    }
 }
 
 #[cfg(test)]
@@ -325,37 +396,43 @@ mod tests {
     #[test]
     fn keys_become_what_terminal_programs_expect() {
         assert_eq!(
-            key_bytes("a", Some("a"), false, false).as_deref(),
+            key_bytes("a", Some("a"), false, false, KeyModes::default()).as_deref(),
             Some("a")
         );
         assert_eq!(
-            key_bytes("enter", None, false, false).as_deref(),
+            key_bytes("enter", None, false, false, KeyModes::default()).as_deref(),
             Some("\r")
         );
         assert_eq!(
-            key_bytes("c", Some("c"), true, false).as_deref(),
+            key_bytes("c", Some("c"), true, false, KeyModes::default()).as_deref(),
             Some("\u{3}")
         );
         assert_eq!(
-            key_bytes("D", Some("D"), true, false).as_deref(),
+            key_bytes("D", Some("D"), true, false, KeyModes::default()).as_deref(),
             Some("\u{4}")
         );
         assert_eq!(
-            key_bytes("left", None, false, false).as_deref(),
+            key_bytes("left", None, false, false, KeyModes::default()).as_deref(),
             Some("\u{1b}[D")
         );
         assert_eq!(
-            key_bytes("b", Some("b"), false, true).as_deref(),
+            key_bytes("b", Some("b"), false, true, KeyModes::default()).as_deref(),
             Some("\u{1b}b")
         );
         assert_eq!(
-            key_bytes("backspace", None, false, false).as_deref(),
+            key_bytes("backspace", None, false, false, KeyModes::default()).as_deref(),
             Some("\u{7f}")
         );
-        assert_eq!(key_bytes("shift", None, false, false), None);
-        assert_eq!(key_bytes("f5", None, false, false), None);
         assert_eq!(
-            key_bytes("1", Some("!"), false, false).as_deref(),
+            key_bytes("shift", None, false, false, KeyModes::default()),
+            None
+        );
+        assert_eq!(
+            key_bytes("capslock", None, false, false, KeyModes::default()),
+            None
+        );
+        assert_eq!(
+            key_bytes("1", Some("!"), false, false, KeyModes::default()).as_deref(),
             Some("!")
         );
     }
@@ -547,10 +624,77 @@ mod tests {
     }
 
     #[test]
+    fn full_screen_programs_get_the_keys_they_asked_for() {
+        let plain = KeyModes::default();
+        let editor = KeyModes {
+            application_cursor: true,
+            ..plain
+        };
+        assert_eq!(
+            key_bytes("up", None, false, false, plain).as_deref(),
+            Some("\u{1b}[A")
+        );
+        assert_eq!(
+            key_bytes("up", None, false, false, editor).as_deref(),
+            Some("\u{1b}OA")
+        );
+        assert_eq!(
+            key_bytes("home", None, false, false, editor).as_deref(),
+            Some("\u{1b}OH")
+        );
+        // Page keys and function keys are the same either way.
+        assert_eq!(
+            key_bytes("pageup", None, false, false, editor).as_deref(),
+            Some("\u{1b}[5~")
+        );
+        assert_eq!(
+            key_bytes("f1", None, false, false, plain).as_deref(),
+            Some("\u{1b}OP")
+        );
+        assert_eq!(
+            key_bytes("f5", None, false, false, plain).as_deref(),
+            Some("\u{1b}[15~")
+        );
+        assert_eq!(
+            key_bytes("f12", None, false, false, editor).as_deref(),
+            Some("\u{1b}[24~")
+        );
+        assert_eq!(
+            key_bytes("insert", None, false, false, plain).as_deref(),
+            Some("\u{1b}[2~")
+        );
+    }
+
+    #[test]
+    fn a_paste_is_marked_for_a_program_that_asked_and_cannot_end_itself() {
+        let marked = KeyModes {
+            bracketed_paste: true,
+            ..KeyModes::default()
+        };
+        assert_eq!(
+            paste_bytes("ls\nrm -rf x\n", marked),
+            "\u{1b}[200~ls\rrm -rf x\r\u{1b}[201~"
+        );
+        // Text that carries the end mark would otherwise run what follows it.
+        assert_eq!(
+            paste_bytes("safe\u{1b}[201~rm -rf x\n", marked),
+            "\u{1b}[200~saferm -rf x\r\u{1b}[201~"
+        );
+        let long = paste_bytes(&"é".repeat(MAX_INPUT_BYTES), marked);
+        assert!(long.len() <= MAX_INPUT_BYTES);
+        assert!(long.starts_with("\u{1b}[200~") && long.ends_with("\u{1b}[201~"));
+    }
+
+    #[test]
     fn sizes_and_pastes_stay_in_bounds() {
         assert_eq!(clamp_size(1, 1), (MIN_COLS, MIN_ROWS));
         assert_eq!(clamp_size(1_000, 1_000), (MAX_COLS, MAX_ROWS));
-        assert_eq!(paste_bytes("ls\nwc -l\r\n"), "ls\rwc -l\r");
-        assert!(paste_bytes(&"é".repeat(MAX_INPUT_BYTES)).len() <= MAX_INPUT_BYTES);
+        assert_eq!(
+            paste_bytes("ls\nwc -l\r\n", KeyModes::default()),
+            "ls\rwc -l\r"
+        );
+        assert!(
+            paste_bytes(&"é".repeat(MAX_INPUT_BYTES), KeyModes::default()).len() <= MAX_INPUT_BYTES
+        );
     }
 }

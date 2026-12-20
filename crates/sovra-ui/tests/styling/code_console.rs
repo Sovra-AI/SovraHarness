@@ -126,6 +126,8 @@ fn screen(history: u32, scrolled: u32) -> ConsoleScreen {
         cursor: (scrolled == 0).then_some((PANE_ROWS - 1, 2)),
         cols: 120,
         title: String::new(),
+        application_cursor: false,
+        bracketed_paste: false,
         ended: None,
     }
 }
@@ -358,4 +360,242 @@ fn the_terminal_shows_colours_and_earlier_output_at_every_size(cx: &mut TestAppC
             settle(cx);
         }
     }
+}
+
+/// A window on Code with its shell, and one agent open unless `empty`.
+fn desk(
+    cx: &mut TestAppContext,
+    empty: bool,
+) -> (
+    gpui_kit::AnyWindowHandle,
+    gpui_kit::Entity<Shell>,
+    async_channel::Receiver<sovra_core::Command>,
+    async_channel::Sender<sovra_core::Event>,
+) {
+    desk_of(cx, empty, (1280., 820.))
+}
+
+fn desk_of(
+    cx: &mut TestAppContext,
+    empty: bool,
+    (width, height): (f32, f32),
+) -> (
+    gpui_kit::AnyWindowHandle,
+    gpui_kit::Entity<Shell>,
+    async_channel::Receiver<sovra_core::Command>,
+    async_channel::Sender<sovra_core::Event>,
+) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut held = None;
+    let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(0, window, cx);
+            shell.select_tab(NavTab::Code, cx);
+            shell
+        });
+        held = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: Vec::new(),
+            sandboxed: false,
+        },
+        cx,
+    );
+    if !empty {
+        deliver(&events, CodeEvent::Opened(session()), cx);
+    }
+    while commands.try_recv().is_ok() {}
+    (
+        window.into(),
+        held.expect("the window made its shell"),
+        commands,
+        events,
+    )
+}
+
+fn opened(commands: &async_channel::Receiver<sovra_core::Command>) -> bool {
+    std::iter::from_fn(|| commands.try_recv().ok()).any(|command| {
+        matches!(
+            command,
+            sovra_core::Command::Code(CodeCommand::ConsoleOpen { console: 1, .. })
+        )
+    })
+}
+
+#[gpui_kit::test]
+fn the_terminal_opens_by_its_shortcut_and_from_its_skills_card(cx: &mut TestAppContext) {
+    for shortcut in ["/code-terminal", "/project-terminal", "/code-shell"] {
+        let (window, shell, commands, _events) = desk(cx, false);
+        cx.update_window(window, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.select_tab(NavTab::Chat, cx);
+                shell.fill_composer_draft(shortcut, window, cx);
+                // Enter first accepts the suggestion; the next one runs it.
+                shell.submit_composer(window, cx);
+                if shell.workspace().active_tab == NavTab::Chat {
+                    shell.submit_composer(window, cx);
+                }
+            });
+        })
+        .unwrap();
+        settle(cx);
+        cx.update_window(window, |_, window, cx| {
+            for _ in 0..3 {
+                window.render_frame(cx);
+            }
+            assert_eq!(
+                shell.read(cx).workspace().active_tab,
+                NavTab::Code,
+                "{shortcut} opens Code"
+            );
+            assert!(
+                window.try_find("code-console-panel").is_some(),
+                "{shortcut} shows the terminal"
+            );
+        })
+        .unwrap();
+        settle(cx);
+        assert!(opened(&commands), "{shortcut} starts the shell");
+        cx.update_window(window, |_, window, _| window.remove_window())
+            .unwrap();
+        settle(cx);
+    }
+    // The same from the Skills page: find the card, Try in chat, send.
+    let skill = sovra_core::skills::builtin_skills()
+        .into_iter()
+        .find(|skill| skill.name == "code-terminal")
+        .expect("the skill is in the catalogue");
+    let (window, shell, commands, _events) = desk_of(cx, false, (2560., 1440.));
+    cx.update_window(window, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
+        window.render_frame(cx);
+        window.click("skill-search", cx);
+        window.input("terminal in your project", cx);
+        window.render_frame(cx);
+        let index = super::skills_example::card_index(window, &skill);
+        window.click(("skill-use", index), cx);
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            for _ in 0..2 {
+                if shell.workspace().active_tab == NavTab::Chat {
+                    shell.submit_composer(window, cx);
+                }
+            }
+        });
+    })
+    .unwrap();
+    settle(cx);
+    cx.update_window(window, |_, window, cx| {
+        for _ in 0..3 {
+            window.render_frame(cx);
+        }
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Code);
+        assert!(window.try_find("code-console-panel").is_some());
+    })
+    .unwrap();
+    settle(cx);
+    assert!(opened(&commands), "the card starts the shell");
+}
+
+#[gpui_kit::test]
+fn the_terminal_shortcut_says_what_to_do_when_no_project_is_open(cx: &mut TestAppContext) {
+    let (window, shell, commands, events) = desk(cx, true);
+    cx.update_window(window, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.select_tab(NavTab::Chat, cx);
+            shell.fill_composer_draft("/code-terminal", window, cx);
+            shell.submit_composer(window, cx);
+            if shell.workspace().active_tab == NavTab::Chat {
+                shell.submit_composer(window, cx);
+            }
+        });
+    })
+    .unwrap();
+    settle(cx);
+    // Arriving on Code asks for its projects again; there are still none.
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: Vec::new(),
+            sandboxed: false,
+        },
+        cx,
+    );
+    cx.update_window(window, |_, window, cx| {
+        for _ in 0..3 {
+            window.render_frame(cx);
+        }
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Code);
+        assert!(
+            window.try_find("code-console-panel").is_none(),
+            "no terminal without a folder to start it in"
+        );
+        let said = window.try_find("code-error").map(|notice| {
+            notice
+                .label()
+                .map(std::string::ToString::to_string)
+                .unwrap_or_default()
+        });
+        assert_eq!(
+            said.as_deref(),
+            Some("Open a project first. The terminal starts in that project's folder."),
+            "the page says what to do"
+        );
+    })
+    .unwrap();
+    settle(cx);
+    assert!(!opened(&commands));
+}
+
+#[gpui_kit::test]
+fn function_keys_editor_arrows_and_a_marked_paste_reach_the_shell(cx: &mut TestAppContext) {
+    let (window, _shell, commands, events) = desk(cx, false);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("code-console-open", cx);
+    })
+    .unwrap();
+    settle(cx);
+    // An editor is running: it asked for its own arrow keys and for pastes to be marked.
+    let mut editing = screen(0, 0);
+    editing.application_cursor = true;
+    editing.bracketed_paste = true;
+    deliver(
+        &events,
+        CodeEvent::Console {
+            session_id: "t".into(),
+            console: 1,
+            screen: Some(editing),
+        },
+        cx,
+    );
+    while commands.try_recv().is_ok() {}
+    let typed = |cx: &mut TestAppContext, key: &'static str| {
+        cx.update_window(window, |_, window, cx| {
+            aim(window, cx);
+            window.click("code-console", cx);
+            window.press(key, cx);
+        })
+        .unwrap();
+        settle(cx);
+        match take(&commands, key) {
+            CodeCommand::ConsoleInput { data, .. } => data,
+            other => panic!("{key}: {other:?}"),
+        }
+    };
+    assert_eq!(typed(cx, "f5"), "\u{1b}[15~");
+    assert_eq!(typed(cx, "up"), "\u{1b}OA");
+    cx.update(|cx| {
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+            "cargo test\nrm -rf target\n".to_owned(),
+        ));
+    });
+    assert_eq!(
+        typed(cx, "ctrl-shift-v"),
+        "\u{1b}[200~cargo test\rrm -rf target\r\u{1b}[201~"
+    );
 }

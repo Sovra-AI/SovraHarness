@@ -658,7 +658,11 @@ menu as `/<service>:<prompt>`. If the project's `opencode.json` lists services
 add one, and a program asks you first.
 
 **Terminal** in the bar (under More in a narrow window) opens your own shell in the
-project folder. Type as in any terminal; ⌘V pastes. The cross hides it and it keeps
+project folder (`/code-terminal`, or **Type commands in your project yourself** on
+Skills, opens it too). Type as in any terminal; ⌘V pastes, and so does Ctrl+Shift+V
+on Linux and Windows. Function keys and the arrow keys work in editors and pagers.
+Text pasted into a program that supports it arrives as one paste, so pasted lines
+are not run one by one. The cross hides it and it keeps
 running, also when you close Sovra's window; **End terminal** stops the shell and what
 you started in it, and so does quitting Sovra.
 

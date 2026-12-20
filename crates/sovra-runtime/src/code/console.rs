@@ -150,6 +150,8 @@ fn picture(parser: &Mutex<Parser>) -> ConsoleScreen {
         cursor: (!screen.hide_cursor() && scrolled == 0).then(|| screen.cursor_position()),
         cols: cols.get(),
         title: parser.callbacks().0.clone(),
+        application_cursor: screen.application_cursor(),
+        bracketed_paste: screen.bracketed_paste(),
         ended: None,
     }
 }
@@ -392,6 +394,21 @@ mod tests {
         let screen = picture(&terminal(1, 10, "\u{1b}[44mab   \u{1b}[0m"));
         assert_eq!(screen.rows[0], "ab");
         assert_eq!(screen.styles[0].iter().map(|run| run.chars).sum::<u16>(), 5);
+    }
+
+    #[test]
+    fn what_a_program_asks_of_the_keyboard_is_passed_on() {
+        let plain = picture(&terminal(2, 20, "$ "));
+        assert!(!plain.application_cursor && !plain.bracketed_paste);
+        // An editor starting up asks for both; leaving it gives them back.
+        let editing = picture(&terminal(2, 20, "\u{1b}[?1h\u{1b}[?2004h"));
+        assert!(editing.application_cursor && editing.bracketed_paste);
+        let left = picture(&terminal(
+            2,
+            20,
+            "\u{1b}[?1h\u{1b}[?2004h\u{1b}[?1l\u{1b}[?2004l",
+        ));
+        assert!(!left.application_cursor && !left.bracketed_paste);
     }
 
     #[test]
