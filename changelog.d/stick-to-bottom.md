@@ -8,3 +8,6 @@
 - **Scrolling inside a box no longer moves the chat.** Turning the wheel in a thinking box, an
   expanded terminal card or a command's output moves that box, so the conversation around it
   keeps following.
+- **A long reply no longer disappears from the phone.** A reply with code blocks vanished from
+  a paired phone once its beginning scrolled off the top of the computer's window, which is
+  where the computer is while it follows the newest line. The phone now keeps the whole reply.

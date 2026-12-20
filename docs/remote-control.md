@@ -568,6 +568,12 @@ and card fields. Cards contain a title, status and bounded rows of visible
 labels. The phone treats them as read-only content. Computers running an
 older version omit the fields and the phone still displays the conversation.
 
+A long reply is drawn on the computer in parts, split at its code blocks, and
+only the first part is the message element. When that part has scrolled out of
+the desktop window, the first part still on screen is sent as the message
+element instead, with the whole reply as its text and the same `message_id`.
+The phone therefore keeps the full reply while the computer shows its end.
+
 ## Photos and voice in phone chat
 
 Tap **+** in the phone chat box to take a picture or select one from the photo library. The phone sends a resized JPEG to the paired computer and shows the attachment in the open draft. Add a question or send the picture on its own. Use the attachment’s Remove button to change your mind. If your chat model accepts pictures, you can send the photo directly. A saved picture-model choice takes priority. If a compatible model is still needed, the phone opens the compatible model list. Use **Show more** below the list to reach further models, then tap a model's name to use it for pictures. Tap **Choose a picture model** in the draft to reopen it. The photo stays in the draft while you choose.

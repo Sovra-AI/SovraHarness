@@ -309,6 +309,40 @@ pub(crate) fn execute(
                     if let Some(elements) = snapshot["elements"].as_array_mut() {
                         let mut activity =
                             sovra_core::remote_control::activity::ActivityBudget::default();
+                        // A long reply is drawn in parts, and only its first part says
+                        // it is the message. Once that part has scrolled away, the first
+                        // part still on screen stands for the whole reply, so the phone
+                        // keeps showing it.
+                        let mut said: std::collections::HashSet<u64> = elements
+                            .iter()
+                            .filter(|element| element["visible"] == true)
+                            .filter_map(|element| element["chat_message_index"].as_u64())
+                            .collect();
+                        for element in &mut *elements {
+                            let Some(index) = element["chat_segment_index"].as_u64() else {
+                                continue;
+                            };
+                            if let Some(fields) = element.as_object_mut() {
+                                fields.remove("chat_segment_index");
+                            }
+                            let message = usize::try_from(index)
+                                .ok()
+                                .and_then(|index| state.messages.get(index));
+                            let Some(message) = message else {
+                                continue;
+                            };
+                            if element["visible"] != true || !said.insert(index) {
+                                continue;
+                            }
+                            element["chat_message_index"] = index.into();
+                            element["role"] = "Article".into();
+                            element["label"] = sovra_core::development::LabelBudget::default()
+                                .bound(
+                                    Some("Article"),
+                                    &sovra_core::hide_memory_citation_tokens(&message.text),
+                                )
+                                .into();
+                        }
                         for element in &mut *elements {
                             let Some(message) = element["chat_message_index"]
                                 .as_u64()

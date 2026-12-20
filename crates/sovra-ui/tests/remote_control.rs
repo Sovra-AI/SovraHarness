@@ -371,6 +371,71 @@ fn the_window_tells_a_phone_which_conversation_it_shows(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn a_phone_keeps_a_long_reply_whose_start_has_scrolled_away(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    deliver(cx, &events, RemoteEvent::State(active()));
+    // Code blocks split a reply into parts; this one is many windows tall.
+    let story = (1..=40)
+        .map(|n| format!("Paragraph {n} of the story.\n\n```\ncode line {n}\n```\n"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut saved = sovra_core::ChatThread::new("long-chat", sovra_core::Timestamp(1));
+    saved.messages = vec![
+        sovra_core::ChatMessage::user("u1", "Tell me a long story", ""),
+        sovra_core::ChatMessage::assistant("a1", story, "", Vec::new()),
+    ];
+    events
+        .send_blocking(Event::ChatHistoryLoaded {
+            threads: vec![saved],
+        })
+        .unwrap();
+    cx.executor().advance_clock(Duration::from_millis(16));
+    cx.run_until_parked();
+    shell.update(cx, |shell, cx| shell.select_thread("long-chat", cx));
+    // The reply's text is laid out over a few frames before its height is known.
+    for _ in 0..8 {
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+        })
+        .unwrap();
+    }
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let elements = snapshot["elements"].as_array().unwrap();
+    // The chat opens at its end: the request and the reply's first part are far above.
+    assert!(
+        !elements
+            .iter()
+            .any(|e| e["visible"] == true && e["role"] == "Comment"),
+        "the window is at the end of the chat"
+    );
+    let replies: Vec<_> = elements
+        .iter()
+        .filter(|e| e["visible"] == true && e["role"] == "Article")
+        .collect();
+    assert_eq!(replies.len(), 1, "one bubble for the reply: {replies:?}");
+    assert_eq!(replies[0]["message_id"], "a1");
+    let text = replies[0]["label"].as_str().unwrap();
+    assert!(text.starts_with("Paragraph 1 of the story."), "{text}");
+    assert!(text.contains("Paragraph 40 of the story."), "{text}");
+    assert!(
+        elements
+            .iter()
+            .all(|e| e.get("chat_segment_index").is_none()),
+        "the phone is not sent the working field"
+    );
+}
+
+#[gpui_kit::test]
 fn a_phone_cannot_start_read_aloud(cx: &mut TestAppContext) {
     let (client, commands, events) = Client::loopback();
     cx.update(|cx| sovra_ui::init(client, cx));
