@@ -598,6 +598,9 @@ pub(crate) fn render_chat_column(
     shell: &Shell,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
+    if let Some(setup) = shell.render_phone_install_chat(cx) {
+        return setup;
+    }
     let Shell {
         state, transcript, ..
     } = shell;
@@ -651,6 +654,7 @@ pub(crate) fn render_chat_column(
                 .justify_center()
                 .child(column(cx).child(render_composer(shell, cx))),
         )
+        .into_any_element()
 }
 
 /// Starters for people who don't know what to ask an AI yet.

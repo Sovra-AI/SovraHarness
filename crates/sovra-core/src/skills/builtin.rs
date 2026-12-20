@@ -215,6 +215,14 @@ impl Skill {
                 "Open My AIs, turn on Choose an AI by how hard the question is, pick a strong AI that thinks hard for complex questions, then try: Think hard: plan a week of dinners for a family of four on a budget.".to_owned(),
                 "/my-ais ".to_owned(),
             ),
+            "install-android" => (
+                "Help me put Sovra on my Android phone, so I can read my chats away from my desk.".to_owned(),
+                "/install-android".to_owned(),
+            ),
+            "install-iphone" => (
+                "Help me put Sovra on my iPhone, so I can pick up a chat from the sofa.".to_owned(),
+                "/install-iphone".to_owned(),
+            ),
             "remote-control" => (
                 "Let me use Sovra from my phone.".to_owned(),
                 "/remote-control ".to_owned(),
@@ -743,6 +751,20 @@ pub fn builtin_skills() -> Vec<Skill> {
             "See which version you have and get the newest one. Sovra downloads new versions by itself; one click restarts it into the new one, and your chats stay as they are.",
             SkillAction::Updates,
             &["updates", "upgrade", "new-version", "check-for-updates"],
+        ),
+        action(
+            "install-android",
+            "Install Sovra on Android",
+            "Look for the official Android app and show you how to get it on your phone. Installing on a real phone is untested.",
+            SkillAction::InstallPhone(crate::phone_install::PhonePlatform::Android),
+            &[],
+        ),
+        action(
+            "install-iphone",
+            "Install Sovra on iPhone",
+            "Look for the official iPhone or iPad app and show you how to get it on your device. Installing on a real phone is untested.",
+            SkillAction::InstallPhone(crate::phone_install::PhonePlatform::IPhone),
+            &["install-ios"],
         ),
         action(
             "remote-control",

@@ -512,6 +512,9 @@ impl Shell {
                 self.plugins.begin_chrome_install();
                 cx.notify();
             }
+            SkillAction::InstallPhone(platform) => {
+                self.check_phone_release(platform, cx);
+            }
             SkillAction::RemoteControl => {
                 if !crate::remote_control_view::is_remote_input(cx) {
                     self.open_remote_control(cx);

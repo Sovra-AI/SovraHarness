@@ -59,6 +59,14 @@ pub trait GitHubConnector: Send + Sync + std::fmt::Debug {
     /// uses it only to read a repository GitHub hides from unsigned requests, so the
     /// person can add their own private plugins; public reads never carry it.
     fn access(&self) -> Option<GitHubKey>;
+    /// Public release metadata. Never uses the connected account or its key.
+    async fn phone_release(
+        &self,
+        _platform: crate::phone_install::PhonePlatform,
+    ) -> Result<Option<crate::phone_install::PhoneDownload>, crate::phone_install::PhoneLookupError>
+    {
+        Err(crate::phone_install::PhoneLookupError::Unavailable)
+    }
     /// One API call on behalf of an agent tool. The result is compact JSON for the
     /// model, with outside text already marked as untrusted.
     async fn call(&self, request: GitHubRequest) -> Result<serde_json::Value, GitHubError>;

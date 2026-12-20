@@ -83,4 +83,4 @@ From [Models](models.md).
 ## Install and phones
 
 - **Notifications on a closed phone.** Phones read the bell's list while connected; nothing wakes a closed phone app, since that would route news through Apple's or another push server. [Notifications and updates](notifications.md).
-- **Store releases of the phone apps.** Pairing in this repository talks to the separate iOS and Android apps linked in [Phone access](remote-control.md), built from source. No store release is published. That work is in those repositories, not in this one.
+- **Store releases of the phone apps.** Publish the Android and iOS apps and their [public install records](remote-control.md#publish-an-installable-release). The Connections handoff becomes available when each record is published.

@@ -10,6 +10,48 @@ list with a `notifications` data request while connected
 ([Notifications and updates](notifications.md#phones)). This guide documents
 the desktop protocol they implement.
 
+## Install the phone app
+
+In Sovra on Windows, macOS or Linux, open **Connections → Sovra on your phone** and
+choose **Install on Android** or **Install on iPhone or iPad**. You can also open
+the matching skill or use `/install-android` or `/install-iphone`. Chat checks the
+latest stable public release and shows a code to scan with your phone's camera.
+If you can't scan it, choose **Copy install link** and open the link on your phone.
+This flow works without a cable or a GitHub account. Connections, Skills and Chat
+mark installation as untested on a real phone.
+
+Follow the install prompt on your phone. Android uses Google Play when the official
+release links to it. A direct Android download may ask you to allow installation
+from your browser. On iPhone or iPad, Apple handles the install through the App
+Store or TestFlight. Once Sovra is installed, choose **Pair my phone after installing**
+and scan the new pairing code inside the Sovra app. This is when the phone gains
+access to your computer.
+
+Chat says when an install is unavailable or the check fails. Choose **Check again**
+to retry. If you already have Sovra on your phone, choose **Pair a phone with Sovra
+installed**. **Back to chat** returns you to your open conversation and draft.
+
+### Publish an installable release
+
+- [Android releases](https://github.com/Sovra-AI/SovraAndroid/releases) can link to
+  the live Play listing with the exact line
+  `Sovra Android install: https://play.google.com/store/apps/details?id=ai.sovra.remote`.
+  To distribute directly, publish a production-signed, standalone
+  `sovra-android.apk` on the latest stable release. Use a distribution key that
+  preserves updates and check that the APK works on a supported phone. A Play
+  upload key and a Play app-signing key can be different.
+- For iPhone and iPad, publish the native build through Apple, then publish the
+  matching release record in the [public SovraiOS repository](https://github.com/Sovra-AI/SovraiOS/releases).
+  In its release notes, put one line starting with `Sovra iOS install: `
+  followed by the live App Store URL in the form `https://apps.apple.com/app/id123456789`
+  or the public TestFlight invite in the form `https://testflight.apple.com/join/AbCd1234`.
+  Verify the link on a phone without developer access. TestFlight links need an
+  active build and available tester places. Use the App Store for general distribution.
+
+Publish these records after the linked build is available. Drafts and prereleases
+are excluded from the latest-release lookup. The desktop only hands off the link
+and cannot confirm whether the phone completed the install.
+
 ## Enable and stop access
 
 Open **Skills → Use Sovra from your phone** or use `/remote-control`. The action

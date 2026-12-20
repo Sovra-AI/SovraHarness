@@ -82,6 +82,7 @@ pub enum SkillAction {
     AdvancedSignIn,
     ReportBug,
     RemoteControl,
+    InstallPhone(crate::phone_install::PhonePlatform),
     /// Opens the bell's list of notifications.
     Notifications,
     /// Opens the list and looks for a new version of Sovra now.

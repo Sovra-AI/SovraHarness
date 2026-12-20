@@ -141,6 +141,7 @@ pub struct Shell {
     pub(crate) started_chat_drafts: std::collections::HashSet<String>,
     pub(crate) skills: sovra_core::skills::SkillCatalog,
     pub(crate) skill_menu: crate::skill_menu::MenuState,
+    pub(crate) phone_install: crate::phone_install_view::PhoneInstallUi,
     /// A coding helper being set up, and when that was asked: its set-up skill
     /// starts in chat as soon as its plugin is here.
     pub(crate) pending_helper_setup: Option<(&'static str, std::time::Instant)>,
@@ -242,6 +243,7 @@ pub struct Shell {
     _show_local_ai: Subscription,
     _show_models: Subscription,
     _open_groups: Subscription,
+    _install_phone: Subscription,
     _team_ask: Subscription,
     _try_asking: Subscription,
 }
@@ -431,6 +433,12 @@ impl Shell {
             &models,
             |shell, _, _: &crate::models_view::OpenGroups, cx| {
                 shell.select_tab(NavTab::Groups, cx);
+            },
+        );
+        let install_phone = cx.subscribe(
+            &models,
+            |shell, _, event: &crate::phone_install_view::InstallPhone, cx| {
+                shell.check_phone_release(event.0, cx);
             },
         );
         let models_tour = cx.subscribe(
@@ -765,6 +773,9 @@ impl Shell {
                                 models.terminal.apply(event);
                                 cx.notify();
                             });
+                        }
+                        if let sovra_core::Event::PhoneInstall(event) = &event {
+                            shell.phone_install.apply(event);
                         }
                         if let sovra_core::Event::RemoteControl(event) = &event {
                             shell.models.update(cx, |models, cx| {
@@ -1427,6 +1438,7 @@ impl Shell {
             _show_local_ai: show_local_ai,
             _show_models: show_models,
             _open_groups: open_groups,
+            _install_phone: install_phone,
             focus_handle,
             history_compact: Self::sidebar_rail(window),
             history_overlay_open: false,
@@ -1442,6 +1454,7 @@ impl Shell {
             started_chat_drafts: std::collections::HashSet::new(),
             skills: sovra_core::skills::SkillCatalog::default(),
             skill_menu: crate::skill_menu::MenuState::default(),
+            phone_install: crate::phone_install_view::PhoneInstallUi::default(),
             pending_helper_setup: None,
             skill_library,
             plugins,

@@ -166,6 +166,7 @@ pub(crate) fn tap(
                     | Event::Records(_)
                     | Event::Connections(_)
                     | Event::RemoteControl(_)
+                    | Event::PhoneInstall(_)
                     | Event::Development(_)
                     | Event::Notifications(_)
                     | Event::Updates(_)

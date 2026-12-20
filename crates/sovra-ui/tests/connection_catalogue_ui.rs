@@ -504,3 +504,93 @@ fn connections_search_finds_a_link_by_everyday_words(cx: &mut TestAppContext) {
     })
     .expect("window");
 }
+
+#[gpui_kit::test]
+fn phone_install_moves_into_chat_and_ignores_an_old_lookup(cx: &mut TestAppContext) {
+    use sovra_core::{
+        Command,
+        phone_install::{
+            InstallChannel, PhoneDownload, PhoneInstallCommand, PhoneInstallEvent,
+            PhoneInstallResult, PhonePlatform,
+        },
+    };
+
+    let (client, commands, events) = sovra_runtime::Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let shell = cx.new(|cx| sovra_ui::Shell::new(0, window, cx));
+        Root::new(shell, window, cx)
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        nav::click_in_sidebar(window, "nav-connections", cx);
+        window.render_frame(cx);
+        for id in ["install-android", "install-iphone"] {
+            let option = window.find(id);
+            assert!(option.visible());
+            assert!(option.label().unwrap().contains("Untested on a phone"));
+        }
+        window.click("install-android", cx);
+    })
+    .unwrap();
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("phone-install-untested").visible());
+        assert!(
+            window
+                .find("phone-install-status")
+                .label()
+                .unwrap()
+                .starts_with("Looking")
+        );
+    })
+    .unwrap();
+    let request = std::iter::from_fn(|| commands.try_recv().ok())
+        .find_map(|command| match command {
+            Command::PhoneInstall(PhoneInstallCommand::Check {
+                platform: PhonePlatform::Android,
+                request,
+            }) => Some(request),
+            _ => None,
+        })
+        .expect("the Connections button checks Android releases");
+    for (request, result) in [
+        (
+            request,
+            PhoneInstallResult::Ready {
+                download: PhoneDownload {
+                    url: "https://play.google.com/store/apps/details?id=ai.sovra.remote".into(),
+                    channel: InstallChannel::GooglePlay,
+                },
+                qr: vec![vec![true]],
+            },
+        ),
+        (request.wrapping_sub(1), PhoneInstallResult::Unpublished),
+    ] {
+        events
+            .send_blocking(Event::PhoneInstall(Box::new(PhoneInstallEvent {
+                request,
+                result,
+            })))
+            .unwrap();
+    }
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .find("phone-install-status")
+                .label()
+                .unwrap()
+                .contains("Google Play")
+        );
+        assert!(window.find("phone-install-qr").visible());
+        assert!(window.find("phone-install-copy").visible());
+        window.click("phone-install-close", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("phone-install-status").is_none());
+        assert!(window.find("chat-composer-input").visible());
+    })
+    .unwrap();
+}

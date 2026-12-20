@@ -159,6 +159,12 @@ Evidence: [endpoint](../crates/sovra-runtime/src/development/endpoint.rs),
 [private storage](../crates/sovra-runtime/src/private_storage.rs),
 [startup policy](../crates/sovra-app/src/main.rs).
 
+**Phone app distribution.** The desktop checks the latest stable public release
+from one fixed GitHub repository per platform on request. It accepts the exact
+Android APK asset path, the Sovra Google Play listing, or a supported Apple
+distribution URL from the official publication record. The camera handoff
+carries a public URL. The phone handles the install and pairing separately.
+
 **Phone control: layered authorization and replay defenses.**
 The runtime ties requests to the transport-reported peer and live activation.
 The session guard requires the exact activation, connection session and next

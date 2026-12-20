@@ -30,6 +30,7 @@ impl RuntimeStatus {
             | Event::Mcp(_)
             | Event::Terminal(_)
             | Event::RemoteControl(_)
+            | Event::PhoneInstall(_)
             | Event::Development(_)
             | Event::Notifications(_)
             | Event::Updates(_)
