@@ -3455,8 +3455,11 @@ impl Actor {
         let before = Arc::new(helper.history().await?);
         let rewind =
             (!automatic).then(|| (before.mark(), self.events.transcript(&session_id, None)));
-        // Pictures and files attached in the box go with a typed request only.
-        let carried = if automatic {
+        // Pictures and files attached in the box go with a typed request only. Carry
+        // on repeats an earlier request, which they were not attached to: they stay
+        // in the box, in sight, for the person's next message. (Another program is
+        // never handed them at all; see `send_engine`.)
+        let carried = if automatic || self.carrying.contains(&session_id) {
             Vec::new()
         } else {
             self.attached.remove(&session_id).unwrap_or_default()

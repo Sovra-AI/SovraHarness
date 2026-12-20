@@ -1560,6 +1560,17 @@ impl CodeView {
             self.run_builtin(session_id, builtin, window, cx);
             return;
         }
+        // A Sovra shortcut that does something (`/new-agent fix the login`) does it
+        // here as from chat or Skills. It is never a message for the helper.
+        if !project_command && self.run_typed_action(session_id, &prompt, window, cx) {
+            return;
+        }
+        // Not sent, so not cleared: the words and what is attached stay in the box.
+        if let Some(refusal) = self.attachment_refusal(session_id, cx) {
+            self.notice = Some(refusal);
+            cx.notify();
+            return;
+        }
         // A command file runs its shell blocks first, so it waits for the helper.
         if project_command && self.is_running(session_id, cx) {
             self.notice =
@@ -1606,6 +1617,81 @@ impl CodeView {
         self.panels.models = ModeList::Closed;
         self.recalled.remove(session_id);
         self.clear_draft(session_id, window, cx);
+    }
+
+    /// Why this agent's helper cannot be sent what is attached in the box, if it
+    /// cannot. Asked before sending: the runtime refuses too, but by then the box
+    /// would have emptied itself.
+    fn attachment_refusal(&self, session_id: &str, cx: &App) -> Option<String> {
+        let shell = self.shell.upgrade()?;
+        let code = &shell.read(cx).state.code;
+        let session = code
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)?;
+        sovra_core::code::attach::engine_refusal(
+            session.engine.as_deref(),
+            code.attached.get(session_id)?,
+        )
+    }
+
+    /// Runs the action a typed `/<skill> [words]` names, checked as chat checks it
+    /// (switched off, words missing). False when it names no action skill: then
+    /// the words are an ordinary request, or the helper's own command.
+    fn run_typed_action(
+        &mut self,
+        session_id: &str,
+        prompt: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use sovra_core::skills::SkillKind;
+        let Some(shell) = self.shell.upgrade() else {
+            return false;
+        };
+        let resolved = {
+            let skills = &shell.read(cx).skills;
+            let names_action = prompt
+                .trim_start()
+                .strip_prefix('/')
+                .and_then(|rest| rest.split_whitespace().next())
+                .and_then(|name| skills.find(name))
+                .is_some_and(|skill| matches!(skill.kind, SkillKind::Action(_)));
+            if !names_action {
+                return false;
+            }
+            skills.resolve(prompt).map(|invocation| {
+                invocation.and_then(|invocation| match invocation.skill.kind {
+                    SkillKind::Action(action) => Some((action, invocation.arguments.to_owned())),
+                    SkillKind::Procedure | SkillKind::Workspace { .. } => None,
+                })
+            })
+        };
+        match resolved {
+            Ok(Some((action, arguments))) => {
+                self.notice = None;
+                self.clear_draft(session_id, window, cx);
+                // The action reaches back into this page, so it runs once this
+                // update is over.
+                let shell = self.shell.clone();
+                window.defer(cx, move |window, cx| {
+                    let _ = shell.update(cx, |shell, cx| {
+                        shell.run_skill_action_from_code(action, &arguments, window, cx);
+                    });
+                });
+            }
+            Ok(None) => return false,
+            // Said here, with the words left in the box to put right.
+            Err(error) => self.notice = Some(error.to_string()),
+        }
+        cx.notify();
+        true
+    }
+
+    /// Says on this page why something asked for here did not happen.
+    pub(crate) fn say_not_done(&mut self, why: String, cx: &mut Context<Self>) {
+        self.notice = Some(why);
+        cx.notify();
     }
 
     /// Files matching the `@word` being typed; one click puts `@path ` in the box.
@@ -1812,6 +1898,15 @@ impl CodeView {
         if needs_idle && self.is_running(session_id, cx) {
             self.notice =
                 Some("The helper is still working. Stop it or wait for it to finish.".into());
+            cx.notify();
+            return;
+        }
+        // `/init` and `/review` are requests for the helper: one it cannot be sent
+        // with what is attached stays in the box, as any other message does.
+        if matches!(builtin, Builtin::Init(_) | Builtin::Review(_))
+            && let Some(refusal) = self.attachment_refusal(session_id, cx)
+        {
+            self.notice = Some(refusal);
             cx.notify();
             return;
         }

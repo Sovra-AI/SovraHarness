@@ -228,6 +228,34 @@ impl Shell {
         self.submit_composer(window, cx);
     }
 
+    /// [`Self::run_skill_action`] for a shortcut typed in Code's own message box.
+    /// Two things differ from chat, where the action expects to have been typed:
+    /// what the person was writing in chat is put back when the action emptied
+    /// that box, and a reason the action gives for not happening is said on Code
+    /// when that is still the page in front.
+    pub(crate) fn run_skill_action_from_code(
+        &mut self,
+        action: SkillAction,
+        arguments: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let writing = self.composer_input.read(cx).value().to_string();
+        self.skill_menu.notice = None;
+        self.run_skill_action(action, arguments, window, cx);
+        let said = self.skill_menu.notice.take();
+        if !writing.is_empty() && self.composer_input.read(cx).value().is_empty() {
+            self.fill_composer_draft(&writing, window, cx);
+        }
+        match said {
+            Some(said) if self.state.active_tab == NavTab::Code => {
+                self.code_view
+                    .update(cx, |view, cx| view.say_not_done(said, cx));
+            }
+            said => self.skill_menu.notice = said,
+        }
+    }
+
     pub(crate) fn run_skill_action(
         &mut self,
         action: SkillAction,
@@ -1008,6 +1036,32 @@ mod tests {
                 .iter()
                 .any(|command| matches!(command, Command::Plugins(_)))
         );
+    }
+
+    #[gpui_kit::test]
+    fn an_action_typed_in_code_keeps_what_was_being_written_in_chat(cx: &mut TestAppContext) {
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            open_project(&shell, &[], cx);
+            shell.update(cx, |shell, cx| {
+                shell.fill_composer_draft("Dear Sam, about Friday", window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                // Empties the chat box when typed in chat; nothing was interrupted.
+                shell.run_skill_action_from_code(SkillAction::CodeCarryOn, "", window, cx);
+            });
+            window.render_frame(cx);
+            let shell = shell.read(cx);
+            assert_eq!(
+                shell.composer_input.read(cx).value().as_ref(),
+                "Dear Sam, about Friday"
+            );
+            // Its reason is said on Code (tests/styling/code_agents.rs), not kept
+            // for the chat box.
+            assert_eq!(shell.skill_menu.notice, None);
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

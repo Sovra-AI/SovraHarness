@@ -2612,3 +2612,205 @@ fn terminals_are_panes_beside_the_agents_at_every_size(cx: &mut TestAppContext) 
         settle(cx);
     }
 }
+
+/// What the open agent's own message box holds.
+fn open_box(window: &mut gpui_kit::Window) -> String {
+    window
+        .find_by_label("Describe your next code change")
+        .value()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn type_and_send(window: &mut gpui_kit::Window, words: &str, cx: &mut gpui_kit::App) {
+    reveal(window, "code-composer", "code-draft", cx);
+    window.click("code-draft", cx);
+    window.input(words, cx);
+    window.render_frame(cx);
+    reveal(window, "code-composer", "code-send", cx);
+    window.click("code-send", cx);
+    window.render_frame(cx);
+}
+
+/// Whether anything went to an agent, or a box's saved copy was emptied.
+fn sent_or_emptied(sent: &[Command]) -> bool {
+    sent.iter().any(|command| match command {
+        Command::Code(
+            CodeCommand::Send { .. }
+            | CodeCommand::Queue { .. }
+            | CodeCommand::RunSlash { .. }
+            | CodeCommand::StartAgent(_),
+        ) => true,
+        Command::Code(CodeCommand::SaveDraft { draft, .. }) => draft.is_empty(),
+        _ => false,
+    })
+}
+
+#[gpui_kit::test]
+fn a_picture_another_helper_cannot_take_stays_in_the_box_with_the_words(cx: &mut TestAppContext) {
+    use sovra_core::code::attach::{AttachedItem, engine_refusal};
+    for at in SIZES {
+        // Agent one's coding is done by Claude, which Sovra can't pass pictures to.
+        let desk = desk(cx, at);
+        let picture = vec![AttachedItem {
+            id: 1,
+            name: "sketch.png".into(),
+            picture: true,
+            bytes: 4,
+        }];
+        desk.deliver(
+            CodeEvent::Attached {
+                session_id: "one".into(),
+                items: picture.clone(),
+            },
+            cx,
+        );
+        desk.drain();
+        let refusal = engine_refusal(Some("claude"), &picture).expect("Claude takes no pictures");
+        desk.draw(cx, |window, cx| {
+            type_and_send(window, "What is wrong in this picture?", cx);
+        });
+        let sent = desk.drain();
+        assert!(
+            !sent_or_emptied(&sent),
+            "nothing is sent and the box is not emptied at {at:?}: {sent:?}"
+        );
+        desk.draw(cx, |window, _| {
+            assert_eq!(
+                open_box(window),
+                "What is wrong in this picture?",
+                "the words stay in the box at {at:?}"
+            );
+            assert!(
+                window.try_find(("code-attached-item", 1_u64)).is_some(),
+                "the picture stays attached at {at:?}"
+            );
+            assert_eq!(
+                window.find("code-error").label(),
+                Some(refusal.as_str()),
+                "the reason is said at {at:?}"
+            );
+            // Nothing was tried, so there is nothing to try again.
+            assert!(window.try_find("code-retry").is_none());
+        });
+        // With the picture taken off, the same words go.
+        desk.deliver(
+            CodeEvent::Attached {
+                session_id: "one".into(),
+                items: Vec::new(),
+            },
+            cx,
+        );
+        // At the smallest window with the largest text the page's notice, which
+        // has no height limit, leaves the box only a sliver; the words are still
+        // in it, and there is nothing to press until the window is made taller.
+        let box_shows = desk.draw(cx, |window, _| window.find("code-composer").visible());
+        if box_shows {
+            desk.draw(cx, |window, cx| {
+                reveal(window, "code-composer", "code-send", cx);
+                window.click("code-send", cx);
+            });
+            assert!(
+                desk.drain().contains(&Command::Code(CodeCommand::Send {
+                    session_id: "one".into(),
+                    prompt: "What is wrong in this picture?".into(),
+                })),
+                "sent once the picture is off at {at:?}"
+            );
+        } else {
+            assert_eq!(at, SIZES[3], "the box shows at every other size");
+        }
+        cx.update_window(desk.window, |_, window, _| window.remove_window())
+            .expect("the window is open");
+        settle(cx);
+    }
+}
+
+#[gpui_kit::test]
+fn a_shortcut_typed_in_codes_own_box_does_its_action(cx: &mut TestAppContext) {
+    let desk = desk(cx, SIZES[1]);
+    desk.draw(cx, |window, cx| {
+        type_and_send(window, "/new-agent fix the login", cx);
+    });
+    let sent = desk.drain();
+    assert!(
+        !sent.iter().any(|command| matches!(
+            command,
+            Command::Code(
+                CodeCommand::Send { .. } | CodeCommand::Queue { .. } | CodeCommand::RunSlash { .. }
+            )
+        )),
+        "the shortcut is not a message for the agent: {sent:?}"
+    );
+    // New agent is open with the words in its box: Start sends them.
+    desk.draw(cx, |window, cx| {
+        assert!(
+            window.try_find("code-new-agent-title").is_some(),
+            "New agent opened"
+        );
+        reveal(window, "code-new-agent", "code-new-agent-start", cx);
+        window.click("code-new-agent-start", cx);
+    });
+    let started = desk.drain();
+    assert!(
+        started.iter().any(|command| matches!(
+            command,
+            Command::Code(CodeCommand::StartAgent(AgentStart { prompt, folder, .. }))
+                if prompt == "fix the login" && folder == PROJECT
+        )),
+        "{started:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn other_action_shortcuts_typed_in_code_run_instead_of_being_sent(cx: &mut TestAppContext) {
+    for name in ["coding-agents", "all-agents", "carry-on", "keep-working"] {
+        let desk = desk(cx, SIZES[1]);
+        desk.draw(cx, |window, cx| {
+            type_and_send(window, &format!("/{name}"), cx);
+        });
+        let sent = desk.drain();
+        assert!(
+            !sent.iter().any(|command| matches!(
+                command,
+                Command::Code(
+                    CodeCommand::Send { .. }
+                        | CodeCommand::Queue { .. }
+                        | CodeCommand::RunSlash { .. }
+                )
+            )),
+            "/{name} is not sent to the agent: {sent:?}"
+        );
+        desk.draw(cx, |window, _| match name {
+            "coding-agents" | "all-agents" => {
+                assert!(window.try_find("code-agents-title").is_some(), "/{name}");
+            }
+            // Nothing was interrupted: said on the page it was typed on.
+            "carry-on" => assert_eq!(
+                window.find("code-error").label(),
+                Some(
+                    "No coding agent was interrupted, so there is nothing to carry on. Every agent finished, or was stopped by you."
+                ),
+            ),
+            _ => assert!(window.try_find("code-draft").is_none(), "/{name} left Code"),
+        });
+        cx.update_window(desk.window, |_, window, _| window.remove_window())
+            .expect("the window is open");
+        settle(cx);
+    }
+}
+
+#[gpui_kit::test]
+fn a_slash_word_sovra_does_not_know_still_goes_to_the_agent(cx: &mut TestAppContext) {
+    let desk = desk(cx, SIZES[1]);
+    desk.draw(cx, |window, cx| {
+        type_and_send(window, "/foo bar", cx);
+    });
+    assert!(
+        desk.drain().contains(&Command::Code(CodeCommand::Send {
+            session_id: "one".into(),
+            prompt: "/foo bar".into(),
+        })),
+        "the agent's own commands still reach it"
+    );
+}

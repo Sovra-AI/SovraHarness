@@ -349,11 +349,17 @@ above the box (each with a **×** to take it off) and go with your next request:
 to a model that can see them, text files as OpenCode attaches them. This works with
 Sovra's own helper. Claude, Codex, Grok and OpenCode cannot be sent pictures or files
 from Sovra yet: a message with something attached is not sent to them and Sovra says
-why. What you attached stays above the box, so you can take it off and send again. The
-words are saved as that agent's draft, but the box still empties: it shows them again
-the next time Sovra starts, so for now you may have to type them again. A message that
-was already waiting for the helper when you attached something is sent as it was, and
-the attachment stays above the box for your next message.
+why. Your words stay in the box and what you attached stays above it, so you can take
+it off and send again. A message that was already waiting for the helper when you
+attached something is sent as it was, and the attachment stays above the box for your
+next message. **Carry on** sends the interrupted request again as it was: what is
+attached now stays above the box for your next message too.
+
+A Sovra shortcut that does something, such as `/new-agent fix the login`,
+`/coding-agents` or `/carry-on`, does it when typed in this box, the same as from chat
+or the Skills page; it is not sent to the helper. A project command file of the same
+name and Code's own commands (`/help` lists them) come first, and any other `/word`
+goes to the helper as before.
 
 Start a line with **!** to run a command yourself, such as `!cargo test`: it runs in the
 project folder without the helper, the output shows in the conversation, and the helper

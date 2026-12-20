@@ -12,7 +12,8 @@ what was decided and what is still open. The rest of the Code tab is in
 1. **New agent** (⌘⇧N, or Ctrl+Shift+N). Say what it should do, pick who does the
    work, and press **Start**. The project and how much the agent asks first are filled
    in from the last agent in that project. **Start and add another** keeps the page
-   open for the next one. `/new-agent fix the login page` does the same from chat.
+   open for the next one. `/new-agent fix the login page` does the same from chat or
+   from Code's own message box.
    With no project yet, the same page asks for its folder.
 2. **Its own copy.** When another agent is already busy in that project, the switch
    **Give it its own copy of the project** turns itself on. The agent then works in a
@@ -263,7 +264,10 @@ at once when a step that can change something begins. When you open Sovra again:
   it left a program going.
 - **`/carry-on`**, or **Carry on interrupted work** on the Skills page, does the same as
   Carry on all and opens the agent that needs a look. When nothing was interrupted it
-  says so.
+  says so. It works typed in chat or in Code's own message box.
+- **What is in the box stays there.** Carry on sends the interrupted request again as
+  it was. Words you have typed and pictures or files you have attached since are not
+  sent with it; they wait for your next message.
 - **Programs left going.** Everything Sovra starts for an agent carries a mark with the
   run and the agent. On Linux, Sovra uses it to find programs of a run that ended
   suddenly that are still going, names them on the note, and tells the agent not to
@@ -471,8 +475,7 @@ To finish the iPhone check, on a Mac with Xcode and a paired iPhone:
 - Copies use disk space until they are removed under **More → Git**.
 - A picture or file can be sent only to an agent on Sovra's own helper. A message
   with something attached for a Claude, Codex, Grok or OpenCode agent is not sent;
-  Sovra says why. The attachment stays above the box. The words are saved as that
-  agent's draft, but the box does not show them again until Sovra next starts.
+  Sovra says why. The words stay in the box and the attachment stays above it.
 - When a helper's program ends on its own, the agent's request ends with a message
   saying so. Send the agent another message and Sovra starts the program again with
   the conversation it saved. Sovra does not start it again by itself.

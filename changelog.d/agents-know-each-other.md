@@ -27,6 +27,5 @@
   without it, and nothing said so. Sovra cannot pass attachments to those helpers
   yet, so it now says so before sending (also for a typed `/command`, **Run** and
   **Deploy**) and keeps what you attached and the message as that agent's saved
-  draft. The Code page's box does not show this yet: it
-  still empties after such a refusal, and the saved words are back in it the next
-  time Sovra starts.
+  draft. The Code page's box keeps the words and the attachment after such a
+  refusal, so you can take the attachment off and send again.
