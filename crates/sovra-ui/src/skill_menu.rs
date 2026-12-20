@@ -345,8 +345,9 @@ impl Shell {
             SkillAction::CodeTerminal => {
                 self.clear_composer(window, cx);
                 self.select_tab(NavTab::Code, cx);
-                self.code_view
-                    .update(cx, crate::code_view::CodeView::show_terminal);
+                self.code_view.update(cx, |_, cx| {
+                    crate::code_view::CodeView::show_terminal(cx);
+                });
             }
             SkillAction::CodeNewAgent => {
                 let prompt = arguments.to_owned();

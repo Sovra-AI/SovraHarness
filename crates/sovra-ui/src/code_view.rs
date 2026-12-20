@@ -446,9 +446,6 @@ pub(crate) struct CodeView {
     review_base: Entity<InputState>,
     /// Files marked reviewed, by session and path, for this run of Sovra.
     reviewed: BTreeSet<(String, String)>,
-    /// The person asked for the terminal (`/code-terminal`) and it has not been
-    /// opened yet: Code may still be loading which agent was open.
-    terminal_wanted: bool,
     /// Where keys go while the terminal has focus.
     console_focus: gpui_kit::FocusHandle,
     /// Columns the terminal was last given.
@@ -811,7 +808,6 @@ impl CodeView {
             reply,
             review_base,
             reviewed: BTreeSet::new(),
-            terminal_wanted: false,
             console_focus: cx.focus_handle(),
             console_cols: 0,
             picks: BTreeMap::new(),

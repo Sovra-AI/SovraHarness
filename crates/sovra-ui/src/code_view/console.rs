@@ -22,6 +22,9 @@ struct ConsolePanes {
     fits: HashMap<String, u16>,
     /// Columns each open terminal was last given.
     given: HashMap<(String, u32), u16>,
+    /// The person asked for the terminal (`/code-terminal`) and it has not been
+    /// opened yet: Code may still be loading which agent was open.
+    wanted: bool,
 }
 
 impl gpui_kit::Global for ConsolePanes {}
@@ -64,25 +67,28 @@ impl CodeView {
     /// `/code-terminal` and its Skills card: the terminal of the agent that is open.
     /// It opens on the next draw, once Code knows which agent that is: straight
     /// after Sovra starts, the page is still loading its projects.
-    pub(crate) fn show_terminal(&mut self, cx: &mut Context<Self>) {
-        self.terminal_wanted = true;
+    pub(crate) fn show_terminal(cx: &mut Context<Self>) {
+        cx.default_global::<ConsolePanes>().wanted = true;
         cx.notify();
     }
 
     /// Opens the terminal that was asked for, or says why not, once the page has
     /// finished loading.
     pub(super) fn open_wanted_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.terminal_wanted {
+        if !cx
+            .try_global::<ConsolePanes>()
+            .is_some_and(|panes| panes.wanted)
+        {
             return;
         }
         if let Some(session) = self.active(cx) {
-            self.terminal_wanted = false;
+            cx.default_global::<ConsolePanes>().wanted = false;
             self.page = Page::Session;
             self.open_console(&session.id, window, cx);
         } else if self.pending.is_none() {
             // Nothing is open and nothing is on its way: there is no folder to
             // start a shell in, so say what to do.
-            self.terminal_wanted = false;
+            cx.default_global::<ConsolePanes>().wanted = false;
             self.notice =
                 Some("Open a project first. The terminal starts in that project's folder.".into());
             cx.notify();
