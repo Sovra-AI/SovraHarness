@@ -182,6 +182,16 @@ async fn status_and_stop_end_in_order_and_free_the_folder() {
     );
 }
 
+/// The copy that is asked to stop answers before it goes, however quickly it ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_stop_request_is_answered() {
+    for _ in 0..60 {
+        let copy = Copy::start();
+        copy.until_listening().await;
+        ask(&copy.directory, Word::Stop).await.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn a_stop_tells_the_window_before_everything_ends() {
     let first = Copy::start();

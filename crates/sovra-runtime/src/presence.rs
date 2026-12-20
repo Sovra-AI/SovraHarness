@@ -700,6 +700,13 @@ impl Worker {
                 _ = connections.join_next(), if !connections.is_empty() => {}
             }
         }
+        // A request already taken is answered before the copy goes: the one that asked
+        // to stop would otherwise be told nothing and report a copy still running.
+        // Dropping the unanswered ones ends their connections at once.
+        self.pending.clear();
+        drop(incoming);
+        let answered = async { while connections.join_next().await.is_some() {} };
+        let _ = tokio::time::timeout(CREDENTIAL_TIMEOUT, answered).await;
         connections.abort_all();
         while connections.join_next().await.is_some() {}
         if let Some(endpoint) = endpoint {
