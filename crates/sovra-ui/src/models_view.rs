@@ -104,6 +104,7 @@ pub struct ModelsView {
     pub(crate) download_open: bool,
     pub(crate) connections_open: bool,
     pub(crate) settings_open: bool,
+    pub(crate) bug_reports_open: bool,
     /// The Connections tab is showing this view.
     pub(crate) connections_page: bool,
     /// The Groups tab is showing this view (it owns the group state and form).
@@ -382,6 +383,7 @@ impl ModelsView {
             download_open: false,
             connections_open: false,
             settings_open: false,
+            bug_reports_open: false,
             connections_page: false,
             groups_page: false,
             open_kind: None,

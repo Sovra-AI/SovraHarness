@@ -403,3 +403,63 @@ fn plugins_shortcut_with_an_address_adds_it_and_other_words_search(cx: &mut Test
         ))
     );
 }
+
+#[gpui_kit::test]
+fn report_bug_shortcut_opens_a_panel_that_fits_the_window(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, _commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let mut shell = None;
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.unwrap();
+        let report = sovra_core::bug_reports::CrashReport::new(
+            "0.35.3",
+            "linux",
+            "x86_64",
+            "crates/sovra-ui/src/shell.rs",
+            12,
+        );
+        events
+            .send_blocking(sovra_core::Event::GitHub(
+                sovra_core::github::GitHubEvent::BugReports(
+                    sovra_core::bug_reports::BugReportState {
+                        available: true,
+                        banner: sovra_core::bug_reports::BugReportBanner::Review,
+                        pending: Some(report),
+                        ..Default::default()
+                    },
+                ),
+            ))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.fill_composer_draft("/report-bug", window, cx);
+                shell.submit_composer(window, cx);
+                if shell.workspace().active_tab == NavTab::Chat {
+                    shell.submit_composer(window, cx);
+                }
+            });
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Settings);
+            for id in [
+                "crash-report-review",
+                "crash-report-discard",
+                "settings-bug-reports",
+                "settings-report-bug",
+            ] {
+                let bounds = window.find(id).bounds();
+                assert!(bounds.left() >= px(0.) && bounds.right() <= px(width));
+            }
+            window.remove_window();
+        })
+        .unwrap();
+    }
+}

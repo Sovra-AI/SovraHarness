@@ -30,8 +30,10 @@ mod remote_reference;
 pub use development::{DevelopmentConfig, run_development_mcp};
 pub use remote_control::{RemoteConfig, RemoteEndpointFactory, RemoteEndpointFuture};
 pub use remote_reference::{RemoteReferenceClient, run_remote_reference};
+mod bug_reports;
 mod file_index;
 mod files;
+pub use bug_reports::BugReportStorage;
 mod github;
 mod google;
 mod google_browser;
@@ -388,6 +390,7 @@ pub fn start_with_auth(
             signin: google,
             google: None,
             github: None,
+            bug_reports: None,
             storage: None,
             microsoft: None,
             development: None,
@@ -436,6 +439,7 @@ pub struct RuntimeServices {
     pub google: Option<Arc<dyn sovra_core::google::GoogleConnector>>,
     /// The person's GitHub account (Connections page and agent tools).
     pub github: Option<Arc<dyn sovra_core::github::GitHubConnector>>,
+    pub bug_reports: Option<BugReportStorage>,
     pub microsoft: Option<Arc<dyn sovra_core::microsoft::MicrosoftConnector>>,
     /// Online storage places (Connections page and agent tools). `None` hides them.
     pub storage: Option<StorageConfig>,
@@ -567,6 +571,7 @@ async fn serve(
         signin,
         google,
         github,
+        bug_reports,
         microsoft,
         storage,
         development,
@@ -615,7 +620,7 @@ async fn serve(
     let google = google::GoogleRuntime::start(google, events.clone(), &handle);
     // The plugin reader uses the same connection for private plugin repositories.
     let plugin_github = github.clone();
-    let github = github::GitHubRuntime::start(github, events.clone(), &handle);
+    let github = github::GitHubRuntime::start(github, bug_reports, events.clone(), &handle);
     let microsoft =
         microsoft::MicrosoftRuntime::start(microsoft, files.clone(), events.clone(), &handle);
     let storage = storage::StorageRuntime::start(storage, files.clone(), events.clone(), &handle);

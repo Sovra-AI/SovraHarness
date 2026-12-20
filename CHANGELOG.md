@@ -13,6 +13,10 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.36.0] — 2026-12-20
+
+- **Report a Sovra crash in one click.** Open a prefilled GitHub draft from the crash notice, or choose automatic reporting through your connected GitHub account.
+
 ## [0.35.3] — 2026-12-19
 
 - **The bell stays in view with large text.** In a narrow window the "Phone control
@@ -5160,7 +5164,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.3...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.36.0...HEAD
+[0.36.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.3...v0.36.0
 [0.35.3]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.2...v0.35.3
 [0.35.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.1...v0.35.2
 [0.35.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.0...v0.35.1

@@ -20,6 +20,16 @@ Include the affected version or commit, OS, reproduction steps, expected impact,
 and a minimal example with secrets and personal data removed. Coordinate a fix
 and disclosure timeline with maintainers; no response-time guarantee is offered.
 
+## Public crash reports
+
+**Post public crash report** uses the connected GitHub account to post to
+SovraHarness only when clicked. Automatic reporting starts off and requires
+separate consent. Sovra keeps one recent crash record locally. Public reports
+contain the app version, platform and recognized Sovra source location.
+Logs, panic messages, conversations, files, absolute paths and secrets stay
+out of the report.
+See [Bug reports](docs/bug-reports.md).
+
 ## Supported versions
 
 Report issues against the latest release or current `main`, and identify the

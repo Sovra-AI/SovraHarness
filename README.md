@@ -16,7 +16,7 @@
   <tr>
     <td align="center" bgcolor="#1b1c22">
       <sub><strong>🟣 GITHUB MAIN · CURRENT VERSION</strong></sub><br>
-      <strong>0.35.3</strong> <!-- sovra-source-version --><br>
+      <strong>0.36.0</strong> <!-- sovra-source-version --><br>
       <sub>Build from source</sub>
     </td>
   </tr>
@@ -275,7 +275,7 @@ See [verification status](docs/advanced-sign-in.md).
 
 ## Help and contributing
 
-Found a bug? [Open an issue](https://github.com/Sovra-AI/SovraHarness/issues). Helping out? Read [Contributing](CONTRIBUTING.md), the [Code of Conduct](CODE_OF_CONDUCT.md), and [Security](SECURITY.md).
+Found a bug? [Report it](docs/bug-reports.md). Helping out? Read [Contributing](CONTRIBUTING.md), the [Code of Conduct](CODE_OF_CONDUCT.md), and [Security](SECURITY.md).
 
 ## License
 

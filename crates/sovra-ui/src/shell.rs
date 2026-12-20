@@ -1,7 +1,7 @@
 //! The main window's root view: title bar (when the app draws one), Login, the workspace, and status bar.
 
 use gpui_kit::component::{
-    ActiveTheme as _, Selectable as _, TitleBar, WindowExt as _, h_flex,
+    ActiveTheme as _, Disableable as _, Selectable as _, TitleBar, WindowExt as _, h_flex,
     input::{InputEvent, InputState, TextareaState},
     v_flex,
 };
@@ -10,6 +10,7 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _,
     Subscription, Task, TestSupportExt as _, Window, div, img,
 };
+use sovra_core::bug_reports::BugReportBanner;
 use sovra_core::models::ChromeKey;
 use sovra_core::{
     ChatHistoryFilter, Command, NavTab, RuntimeStatus, ScheduleCommand, ScheduleStatus,
@@ -1928,6 +1929,7 @@ impl Shell {
         }
         self.models.update(cx, |models, cx| {
             models.remote_only = false;
+            models.bug_reports_open = false;
             models.groups_page = tab == NavTab::Groups;
             if tab == NavTab::Connections {
                 // Opening the tab shows the catalogue. A setup already in
@@ -3344,6 +3346,81 @@ impl Render for Shell {
         self.sync_window_title(window);
         self.sync_chrome_placeholders(window, cx);
         let body_view = self.render_body(cx);
+        let crash = &self.state.github.bug_reports;
+        let actions = crash
+            .pending
+            .as_ref()
+            .filter(|_| {
+                matches!(
+                    crash.banner,
+                    BugReportBanner::Review | BugReportBanner::Sending
+                )
+            })
+            .map(|report| {
+                let primary = if crash.banner == BugReportBanner::Sending {
+                    design::button("crash-report-sending", "Checking GitHub…", cx).disabled(true)
+                } else if matches!(
+                    self.state.github.state,
+                    sovra_core::github::GitHubState::Connected(_)
+                ) && report.fingerprint().is_some()
+                    && crash.notice.is_none()
+                {
+                    let report = report.clone();
+                    design::button("crash-report-post", "Post public crash report", cx).on_click(
+                        move |_, _, cx| {
+                            if !crate::remote_control_view::is_remote_input(cx) {
+                                let _ = cx.global::<RuntimeClient>().0.send(Command::GitHub(
+                                    sovra_core::github::GitHubCommand::PostBugReport(
+                                        report.clone(),
+                                    ),
+                                ));
+                            }
+                        },
+                    )
+                } else {
+                    let draft = report.draft_url();
+                    design::button("crash-report-review", "Review saved crash on GitHub", cx)
+                        .on_click(move |_, _, cx| {
+                            if !crate::remote_control_view::is_remote_input(cx) {
+                                cx.open_url(&draft);
+                            }
+                        })
+                };
+                (primary, "Discard saved crash")
+            })
+            .or_else(|| {
+                let url = (crash.banner == BugReportBanner::Posted)
+                    .then(|| crash.issue_url())
+                    .flatten()?;
+                let button =
+                    design::button("crash-report-result", "View crash report on GitHub", cx)
+                        .on_click(move |_, _, cx| {
+                            if !crate::remote_control_view::is_remote_input(cx) {
+                                cx.open_url(&url);
+                            }
+                        });
+                Some((button, "Hide crash report"))
+            });
+        let crash_notice = actions.map(|(primary, dismiss)| {
+            h_flex()
+                .w_full()
+                .flex_shrink_0()
+                .flex_wrap()
+                .justify_end()
+                .gap(t.space.small)
+                .p(t.space.small)
+                .sovra_surface(Surface::Chrome, cx)
+                .child(primary)
+                .child(
+                    design::button("crash-report-discard", dismiss, cx).on_click(|_, _, cx| {
+                        if !crate::remote_control_view::is_remote_input(cx) {
+                            let _ = cx.global::<RuntimeClient>().0.send(Command::GitHub(
+                                sovra_core::github::GitHubCommand::DiscardBugReport,
+                            ));
+                        }
+                    }),
+                )
+        });
         let title_bar = (Self::app_owns_titlebar(window)
             || self.state.development.enabled
             || self.state.remote_control.generation.is_some())
@@ -3365,6 +3442,7 @@ impl Render for Shell {
             .sovra_surface(Surface::Canvas, cx)
             .sovra_text(TextRole::Body, cx)
             .children(title_bar)
+            .children(crash_notice)
             .child(body_view)
             .child(
                 h_flex()
