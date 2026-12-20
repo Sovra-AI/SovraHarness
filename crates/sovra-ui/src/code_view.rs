@@ -459,6 +459,11 @@ pub(crate) struct CodeView {
     scroll: gpui_kit::ScrollHandle,
     /// Transcript length and last entry size last rendered, to follow new output.
     follow: (usize, usize),
+    /// The agent whose conversation `scroll` and `follow` belong to.
+    reading: Option<String>,
+    /// Where every other agent's conversation was left, so coming back to one
+    /// shows the place it was read to.
+    places: HashMap<String, (gpui_kit::ScrollHandle, (usize, usize))>,
     /// Bumped by every Code event. What a frame derives from the Code state (the
     /// conversation, the files pane) is reused until this moves, so typing and
     /// the once-a-second timer do not copy the whole session again.
@@ -809,6 +814,8 @@ impl CodeView {
             reply,
             review_base,
             reviewed: BTreeSet::new(),
+            reading: None,
+            places: HashMap::new(),
             console_focus: cx.focus_handle(),
             console_cols: 0,
             picks: BTreeMap::new(),
@@ -2521,6 +2528,30 @@ impl CodeView {
         input
     }
 
+    /// Each agent's conversation keeps its own reading place. Before this the
+    /// place was shared: opening another agent showed it at the first one's
+    /// offset, and coming back lost where the person had read to. A conversation
+    /// opened for the first time starts at its newest line.
+    fn read_place(&mut self, session_id: &str, snapshot: &Snapshot) {
+        if self.reading.as_deref() == Some(session_id) {
+            return;
+        }
+        let (scroll, follow) = self
+            .places
+            .remove(session_id)
+            .unwrap_or_else(|| (gpui_kit::ScrollHandle::new(), (0, 0)));
+        let left = (
+            std::mem::replace(&mut self.scroll, scroll),
+            std::mem::replace(&mut self.follow, follow),
+        );
+        if let Some(before) = self.reading.replace(session_id.to_owned()) {
+            self.places.insert(before, left);
+        }
+        // Nothing is kept for an agent that is no longer listed.
+        self.places
+            .retain(|id, _| snapshot.rows.iter().any(|row| row.id == *id));
+    }
+
     /// The main pane. `beside`: the settings already stand in their own pane.
     fn project(
         &mut self,
@@ -2542,6 +2573,7 @@ impl CodeView {
         else {
             return self.welcome(snapshot, cx);
         };
+        self.read_place(&session.id, snapshot);
         let transcript = self.session_transcript(&session.id, cx);
         let transcript = transcript.as_deref();
         let entries = transcript.map_or(0, |t| t.entries.len());

@@ -2814,3 +2814,73 @@ fn a_slash_word_sovra_does_not_know_still_goes_to_the_agent(cx: &mut TestAppCont
         "the agent's own commands still reach it"
     );
 }
+||||||| parent of 05f45adb (🐛 fix(code): each agent's conversation keeps its own reading place)
+
+#[gpui_kit::test]
+fn each_agents_conversation_keeps_its_own_reading_place(cx: &mut TestAppContext) {
+    let desk = desk(cx, SIZES[1]);
+    for id in ["one", "two"] {
+        desk.deliver(
+            CodeEvent::ConversationRestored {
+                session_id: id.into(),
+                transcript: requests(60),
+            },
+            cx,
+        );
+    }
+    // Whether a request of the open conversation is inside its room.
+    let shows = |window: &gpui_kit::Window, index: usize| {
+        let room = window.find("code-workspace-scroll").bounds();
+        window
+            .try_find(("code-prompt", index))
+            .is_some_and(|prompt| {
+                let bounds = prompt.bounds();
+                bounds.bottom() > room.top() && bounds.top() < room.bottom()
+            })
+    };
+    let open = |desk: &Desk, id: &str, title: &str, number: u32, cx: &mut TestAppContext| {
+        desk.deliver(
+            CodeEvent::Opened(numbered(number, id, title, Some("claude"))),
+            cx,
+        );
+        desk.draw(cx, |_, _| ());
+    };
+    desk.draw(cx, |_, _| ());
+    desk.draw(cx, |window, cx| {
+        assert!(shows(window, 59), "a conversation opens at its newest line");
+        // The person reads back to the start of the first agent's conversation.
+        for _ in 0..200 {
+            if shows(window, 0) {
+                break;
+            }
+            window.scroll(
+                "code-workspace-scroll",
+                gpui_kit::ScrollDelta::Pixels(point(px(0.), px(400.))),
+                cx,
+            );
+            window.render_frame(cx);
+        }
+        assert!(shows(window, 0) && !shows(window, 59));
+    });
+    // The other agent opens at its own newest line, not at the first one's place.
+    open(&desk, "two", "Write the tests", 2, cx);
+    desk.draw(cx, |window, _| {
+        assert!(
+            shows(window, 59) && !shows(window, 0),
+            "another agent's conversation starts at its newest line"
+        );
+    });
+    // Back at the first agent, the place it was read to is still there.
+    open(&desk, "one", "Fix the login page", 1, cx);
+    desk.draw(cx, |window, _| {
+        assert!(
+            shows(window, 0) && !shows(window, 59),
+            "coming back shows the place the person had read to"
+        );
+    });
+    // And the second is still at its end.
+    open(&desk, "two", "Write the tests", 2, cx);
+    desk.draw(cx, |window, _| {
+        assert!(shows(window, 59) && !shows(window, 0));
+    });
+}

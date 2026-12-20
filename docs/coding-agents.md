@@ -111,7 +111,9 @@ The page fills the Code pane with one pane per agent.
   you to open the agent first and keep what you typed. `/coding-helper` with a
   name chooses who does the coding for that pane's agent.
 - **The rest.** **Stop** while it works or waits; **Archive** and **Bring into
-  project** when it does not. The title opens the agent's whole conversation.
+  project** when it does not. The title opens the agent's whole conversation. It
+  opens at its newest line the first time; after that each agent's conversation is
+  where you left it, so going to another agent and back keeps your place.
 - **More than nine agents.** The first nine by number always have a pane. A later
   one has a pane while it is working, waiting, finished or stuck, or while the
   keyboard is on it; **Show the other N in the list** opens the list at the left
