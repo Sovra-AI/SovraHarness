@@ -610,6 +610,17 @@ impl AgentBoard {
         projects
     }
 
+    /// Agents the person should look at: waiting for an answer, or interrupted when
+    /// Sovra stopped and not yet carried on or left. The mark beside Code shows it,
+    /// so someone who opens Sovra after a crash sees it from any page.
+    pub fn wants_a_look(&self) -> usize {
+        self.cards
+            .values()
+            .filter(|card| !card.archived)
+            .filter(|card| card.state == AgentState::NeedsYou || card.unfinished.is_some())
+            .count()
+    }
+
     pub fn count(&self, state: AgentState) -> usize {
         self.cards
             .values()

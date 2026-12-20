@@ -597,6 +597,8 @@ fn an_interrupted_agent_stays_in_sight_until_it_works_again_or_is_left() {
     };
     let mut desk = one();
     assert_eq!(desk.see(&unfinished(known())), AgentState::Stuck);
+    // The mark beside Code counts it, so it is seen from any page after a crash.
+    assert_eq!(desk.board.wants_a_look(), 1);
     assert!(desk.board.get("a").unwrap().doing.contains("Sovra stopped"));
     assert_eq!(
         desk.see(&seen),
@@ -610,6 +612,7 @@ fn an_interrupted_agent_stays_in_sight_until_it_works_again_or_is_left() {
 
     // Left: quiet, and the same again for one that works on.
     assert_eq!(desk.see(&unfinished(None)), AgentState::Quiet);
+    assert_eq!(desk.board.wants_a_look(), 0);
     desk.see(&unfinished(known()));
     desk.see(&unfinished(None));
     assert_eq!(desk.see(&started("a")), AgentState::Working);

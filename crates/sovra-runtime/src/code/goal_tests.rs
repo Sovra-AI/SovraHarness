@@ -452,15 +452,23 @@ async fn goal_missing_model_and_failed_save_preserve_user_control() {
     let paused = goal_event(&client).await.unwrap();
     assert_eq!(paused.status, GoalStatus::Paused);
     let path = root.path().join("code/sessions.json");
-    let saved = std::fs::read(&path).unwrap();
-    std::fs::rename(&path, root.path().join("saved.json")).unwrap();
-    std::fs::create_dir(&path).unwrap();
+    // The list is now saved away from the actor, so a save that was on its way may
+    // still write the file: put a folder in its place once it stays away.
+    let kept = root.path().join("saved.json");
+    loop {
+        let _ = std::fs::rename(&path, &kept);
+        if std::fs::create_dir(&path).is_ok() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    let saved = std::fs::read(&kept).unwrap();
     goal_command(&client, &session, "Replace the goal");
     assert!(
         matches!(next_matching(&client, |e| matches!(e, CodeEvent::Error(_))).await, CodeEvent::Error(message) if message.contains("save"))
     );
     std::fs::remove_dir(&path).unwrap();
-    std::fs::rename(root.path().join("saved.json"), &path).unwrap();
+    std::fs::rename(&kept, &path).unwrap();
     send(&client, CodeCommand::Load);
     assert_eq!(goal_event(&client).await.unwrap(), paused);
     stop(client).await;

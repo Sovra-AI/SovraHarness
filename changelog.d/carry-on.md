@@ -8,3 +8,5 @@
   interrupted work** on the Skills page) does the same from chat. On Linux, a program
   the earlier run left going is named, with **Stop it and carry on** and **Stop it**. See
   [Carry on after Sovra stopped](docs/coding-agents.md#carry-on-after-sovra-stopped).
+- **The mark beside Code also counts interrupted agents.** After Sovra stopped
+  unexpectedly, you see from any page that an agent is waiting for Carry on or Leave it.
