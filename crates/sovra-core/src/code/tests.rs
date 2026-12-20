@@ -521,6 +521,30 @@ fn background_continuation_keeps_the_original_request_and_undo_boundary() {
 }
 
 #[test]
+fn the_unused_settings_note_is_in_the_conversation_once() {
+    let mut transcript = super::CodeTranscript::default();
+    let note = format!("{}: share.", super::UNUSED_SETTINGS);
+    for text in [note.as_str(), "Trying again.", &note, "Trying again."] {
+        transcript.notice(text);
+    }
+    let changed = format!("{}: theme.", super::UNUSED_SETTINGS);
+    transcript.notice(&changed);
+    let said: Vec<&str> = transcript
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            super::CodeEntry::Notice { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    // Other notes may repeat, and different settings are a different note.
+    assert_eq!(
+        said,
+        [note.as_str(), "Trying again.", "Trying again.", &changed]
+    );
+}
+
+#[test]
 fn notices_join_the_conversation_and_print_as_retry_or_notice_lines() {
     use crate::code::headless::headless_line;
     use crate::code::turns::CodeEntry;

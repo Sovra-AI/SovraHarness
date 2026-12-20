@@ -24,3 +24,7 @@
 - **Agents no longer say "just now" after a restart.** The Agents page shows when an
   agent really last did something, kept across restarts, and says nothing when Sovra
   does not know.
+- **The note about unused project settings appears once.** It was added to the
+  conversation again with every message, on the computer and on phones.
+- **Phones are told each agent's number,** so a phone can show the same numbers as the
+  Agents page.

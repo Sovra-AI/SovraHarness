@@ -296,6 +296,10 @@ impl Activity {
 /// How much of a thought or an output line the status shows.
 const DETAIL_CHARS: usize = 160;
 
+/// How the note about project settings that Code does not use begins.
+pub const UNUSED_SETTINGS: &str =
+    "These project configuration settings are not supported and have no effect in Code";
+
 /// Shown when the model returns without a word or a step.
 const SILENT_TURN_NOTICE: &str = "The helper finished without answering or doing anything. Send the request again, or pick another model under More.";
 
@@ -740,6 +744,15 @@ impl CodeTranscript {
     /// A one-line note from the helper's machinery (a retry, a summary of older
     /// messages), shown in the conversation.
     pub(super) fn notice(&mut self, text: &str) {
+        // The settings are read before every request, and say the same each time.
+        if text.starts_with(UNUSED_SETTINGS)
+            && self
+                .entries
+                .iter()
+                .any(|entry| matches!(entry, CodeEntry::Notice { text: said, .. } if said == text))
+        {
+            return;
+        }
         self.push(CodeEntry::Notice {
             text: text.to_owned(),
             error: false,

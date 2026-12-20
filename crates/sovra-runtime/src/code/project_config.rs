@@ -43,10 +43,13 @@ impl Loaded {
     }
 
     pub(super) fn warning(&self) -> Option<String> {
-        (!self.config.unsupported.is_empty()).then(|| format!(
-            "These project configuration settings are not supported and have no effect in Code: {}.",
-            self.config.unsupported.join(", ")
-        ))
+        (!self.config.unsupported.is_empty()).then(|| {
+            format!(
+                "{}: {}.",
+                sovra_core::code::UNUSED_SETTINGS,
+                self.config.unsupported.join(", ")
+            )
+        })
     }
 }
 

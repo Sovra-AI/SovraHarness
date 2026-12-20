@@ -99,7 +99,7 @@ use std::collections::BTreeMap;
 pub use turns::{
     Activity, CallKind, CallState, CodeAnswer, CodeCall, CodeEntry, CodeTranscript, Live,
     MAX_ENTRIES, MAX_OUTPUT_CHARS, MAX_PROMPT_BYTES, MAX_REQUEST_BYTES, OutputTail, Request,
-    Transcripts, output_tail,
+    Transcripts, UNUSED_SETTINGS, output_tail,
 };
 
 /// Bound text retained for an unsent turn, independently of the storage format.

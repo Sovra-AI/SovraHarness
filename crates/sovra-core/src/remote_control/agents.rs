@@ -276,6 +276,7 @@ pub fn agents(board: &AgentBoard, limit: Option<usize>) -> Value {
 fn agent(board: &AgentBoard, card: &AgentCard, room: usize) -> Value {
     json!({
         "id": card.id,
+        "number": card.number,
         "title": card.title,
         "project": card.project_name(),
         "branch": card.branch,

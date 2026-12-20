@@ -8,8 +8,8 @@ use crate::code::{CallState, CodeEvent, CodeSessionSummary};
 /// finished: what the phone apps test their readers against.
 fn board() -> AgentBoard {
     let mut board = AgentBoard::default();
-    let copy = |id: &str, title: &str, engine: Option<&str>| CodeSessionSummary {
-        number: None,
+    let copy = |number: u32, id: &str, title: &str, engine: Option<&str>| CodeSessionSummary {
+        number: Some(number),
         title: title.into(),
         project: Some("/home/me/shop".into()),
         worktree_root: Some(format!("/trees/{id}")),
@@ -17,16 +17,16 @@ fn board() -> AgentBoard {
         ..session(id, &format!("/trees/{id}"))
     };
     let main = CodeSessionSummary {
-        number: None,
+        number: Some(4),
         title: "Write the tests".into(),
         ..session("tests", "/home/me/shop")
     };
     let events = [
         CodeEvent::Loaded {
             sessions: vec![
-                copy("login", "Fix the login page", Some("claude")),
-                copy("prices", "Add prices", Some("codex")),
-                copy("search", "Search box", None),
+                copy(1, "login", "Fix the login page", Some("claude")),
+                copy(2, "prices", "Add prices", Some("codex")),
+                copy(3, "search", "Search box", None),
                 main,
             ],
             sandboxed: false,
