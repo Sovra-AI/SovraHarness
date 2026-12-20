@@ -13,6 +13,17 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.44.0] — 2026-12-20
+
+- **Development mode can drag.** The built-in test server has a `sovra_drag` tool
+  that presses, moves and releases inside one control, so text selection and
+  draggable edges can be tested in the running app. It is not available from a
+  phone or inside a plugin page.
+
+- **Copy text out of the terminal.** Press and drag over text in Code's terminal
+  to select it, then press the **Copy** button that appears beside it, or
+  Ctrl+Shift+C (⌘C on a Mac). Plain Ctrl+C still stops the program.
+
 ## [0.43.0] — 2026-12-20
 
 - **Your own terminals stand beside the agents.** On the Agents page, **Terminal**
@@ -5313,7 +5324,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.43.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.44.0...HEAD
+[0.44.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.43.0...v0.44.0
 [0.43.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.42.0...v0.43.0
 [0.42.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.40.0...v0.41.0
