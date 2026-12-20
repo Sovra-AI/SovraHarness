@@ -662,7 +662,11 @@ project folder (`/code-terminal`, or **Type commands in your project yourself** 
 Skills, opens it too). Type as in any terminal; ⌘V pastes, and so does Ctrl+Shift+V
 on Linux and Windows. Function keys and the arrow keys work in editors and pagers.
 Text pasted into a program that supports it arrives as one paste, so pasted lines
-are not run one by one. The cross hides it and it keeps
+are not run one by one. To copy, press and drag over the text: it is shown reversed
+and a **Copy** button appears beside it. Press the button, or Ctrl+Shift+C (⌘C on a
+Mac); plain Ctrl+C still stops the program. The selection ends when the terminal
+shows something new, so copy from a screen that has stopped moving (Shift+Page Up
+looks back through earlier output). The cross hides it and it keeps
 running, also when you close Sovra's window; **End terminal** stops the shell and what
 you started in it, and so does quitting Sovra.
 

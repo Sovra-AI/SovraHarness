@@ -157,18 +157,113 @@ pub struct ConsoleSpan {
     pub style: ConsoleStyle,
     /// The cursor is on this (one-character) span.
     pub cursor: bool,
+    /// The person selected this stretch, to copy it.
+    pub selected: bool,
+}
+
+/// What the person selected on the screen by dragging: the `(row, column)` they
+/// pressed on and the one they let go on, both included, in either order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConsoleSelection {
+    pub from: (u16, u16),
+    pub to: (u16, u16),
+}
+
+impl ConsoleSelection {
+    fn ordered(self) -> ((u16, u16), (u16, u16)) {
+        if self.from <= self.to {
+            (self.from, self.to)
+        } else {
+            (self.to, self.from)
+        }
+    }
+
+    /// The columns of `row` that are selected, first included and last not, as
+    /// text is selected anywhere: the first row from where it starts, the last
+    /// to where it ends, and every row between whole. `None` for a row outside.
+    pub fn columns(self, row: u16) -> Option<(u16, u16)> {
+        let (start, end) = self.ordered();
+        if row < start.0 || row > end.0 {
+            return None;
+        }
+        let first = if row == start.0 { start.1 } else { 0 };
+        let last = if row == end.0 {
+            end.1.saturating_add(1)
+        } else {
+            u16::MAX
+        };
+        Some((first, last))
+    }
+
+    /// The selected text, a line for each row, without the spaces a row ends in.
+    pub fn text(self, rows: &[String]) -> String {
+        let (start, end) = self.ordered();
+        let mut lines = Vec::new();
+        for row in start.0..=end.0 {
+            let Some((first, last)) = self.columns(row) else {
+                continue;
+            };
+            let line: String = rows
+                .get(usize::from(row))
+                .map(|text| {
+                    text.chars()
+                        .skip(usize::from(first))
+                        .take(usize::from(last.saturating_sub(first)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            lines.push(line.trim_end().to_owned());
+        }
+        lines.join("\n")
+    }
+}
+
+/// The cell under a point `across` cells and `down` lines from the screen's top
+/// left corner, kept on a screen of `cols` by `rows`.
+pub fn cell_at(across: f32, down: f32, cols: u16, rows: u16) -> (u16, u16) {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped to the screen, which fits a u16, before the cast"
+    )]
+    let whole = |value: f32, count: u16| {
+        if value.is_finite() {
+            value.floor().clamp(0., f32::from(count.saturating_sub(1))) as u16
+        } else {
+            0
+        }
+    };
+    (whole(down, rows), whole(across, cols))
 }
 
 /// A row cut into stretches of one style, with the cursor (at column `cursor`, when
 /// it is on this row) as a stretch of its own. A cursor past the text is drawn on a space.
 pub fn row_spans(row: &str, runs: &[ConsoleRun], cursor: Option<u16>) -> Vec<ConsoleSpan> {
+    row_spans_selected(row, runs, cursor, None)
+}
+
+/// The same, with the columns `selected` (first included, last not) as stretches
+/// of their own. Only what is on the row is selected, and at least one cell of an
+/// empty row, so a selection over blank lines shows.
+pub fn row_spans_selected(
+    row: &str,
+    runs: &[ConsoleRun],
+    cursor: Option<u16>,
+    selected: Option<(u16, u16)>,
+) -> Vec<ConsoleSpan> {
     let chars: Vec<char> = row.chars().collect();
     let styled: usize = runs.iter().map(|run| usize::from(run.chars)).sum();
     let cursor = cursor.map(usize::from);
     let width = chars
         .len()
         .max(styled)
-        .max(cursor.map_or(0, |column| column + 1));
+        .max(cursor.map_or(0, |column| column + 1))
+        .max(
+            selected
+                .map_or(0, |(first, _)| usize::from(first) + 1)
+                .min(1),
+        );
+    let selected = selected.map(|(first, last)| usize::from(first)..usize::from(last));
     let mut styles = runs
         .iter()
         .flat_map(|run| std::iter::repeat_n(run.style, usize::from(run.chars)));
@@ -176,15 +271,21 @@ pub fn row_spans(row: &str, runs: &[ConsoleRun], cursor: Option<u16>) -> Vec<Con
     for column in 0..width {
         let style = styles.next().unwrap_or_default();
         let on_cursor = cursor == Some(column);
+        let picked = selected
+            .as_ref()
+            .is_some_and(|range| range.contains(&column));
         let character = chars.get(column).copied().unwrap_or(' ');
         match spans.last_mut() {
-            Some(last) if last.style == style && !last.cursor && !on_cursor => {
+            Some(last)
+                if last.style == style && !last.cursor && !on_cursor && last.selected == picked =>
+            {
                 last.text.push(character);
             }
             _ => spans.push(ConsoleSpan {
                 text: character.to_string(),
                 style,
                 cursor: on_cursor,
+                selected: picked,
             }),
         }
     }
@@ -548,6 +649,67 @@ mod tests {
             "ab   "
         );
         assert_eq!(row_spans("", &[], None), []);
+    }
+
+    #[test]
+    fn a_selection_takes_whole_rows_between_its_ends_in_either_direction() {
+        let rows: Vec<String> = ["$ cargo test   ", "ok    beds", "", "FAIL  paths"]
+            .map(String::from)
+            .to_vec();
+        let down = ConsoleSelection {
+            from: (0, 2),
+            to: (3, 3),
+        };
+        let up = ConsoleSelection {
+            from: (3, 3),
+            to: (0, 2),
+        };
+        assert_eq!(down.text(&rows), "cargo test\nok    beds\n\nFAIL");
+        assert_eq!(up.text(&rows), down.text(&rows));
+        assert_eq!(down.columns(0), Some((2, u16::MAX)));
+        assert_eq!(down.columns(1), Some((0, u16::MAX)));
+        assert_eq!(down.columns(3), Some((0, 4)));
+        assert_eq!(down.columns(4), None);
+        // One cell, and a stretch past the end of a short row.
+        let cell = ConsoleSelection {
+            from: (1, 0),
+            to: (1, 0),
+        };
+        assert_eq!(cell.text(&rows), "o");
+        let past = ConsoleSelection {
+            from: (1, 6),
+            to: (1, 60),
+        };
+        assert_eq!(past.text(&rows), "beds");
+    }
+
+    #[test]
+    fn selected_cells_are_stretches_of_their_own() {
+        let spans = row_spans_selected("ok then", &[], None, Some((3, 5)));
+        let parts: Vec<(&str, bool)> = spans
+            .iter()
+            .map(|span| (span.text.as_str(), span.selected))
+            .collect();
+        assert_eq!(parts, [("ok ", false), ("th", true), ("en", false)]);
+        // A blank row inside a selection still shows one selected cell.
+        let blank = row_spans_selected("", &[], None, Some((0, u16::MAX)));
+        assert_eq!(blank.len(), 1);
+        assert!(blank[0].selected);
+        // Nothing is added to a row the selection starts beyond.
+        assert!(
+            row_spans_selected("ok", &[], None, Some((5, 9)))
+                .iter()
+                .all(|span| !span.selected)
+        );
+    }
+
+    #[test]
+    fn a_point_is_the_cell_under_it_and_stays_on_the_screen() {
+        assert_eq!(cell_at(0.2, 0.9, 80, 20), (0, 0));
+        assert_eq!(cell_at(12.7, 3.1, 80, 20), (3, 12));
+        assert_eq!(cell_at(-4., -1., 80, 20), (0, 0));
+        assert_eq!(cell_at(500., 99., 80, 20), (19, 79));
+        assert_eq!(cell_at(f32::NAN, 2., 80, 20), (2, 0));
     }
 
     #[test]

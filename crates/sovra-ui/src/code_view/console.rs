@@ -3,10 +3,13 @@
 //! screen shows.
 
 use super::*;
-use gpui_kit::{FontWeight, KeyDownEvent, ScrollEvent};
+use gpui_kit::{
+    FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point,
+    ScrollEvent,
+};
 use sovra_core::code::console::{
-    ConsoleScreen, ConsoleSpan, FIRST, MAX_PER_AGENT, PANE_ROWS, PaneWidth, fit, key_bytes,
-    next_number, pane_cols, paste_bytes, row_spans,
+    ConsoleScreen, ConsoleSelection, ConsoleSpan, FIRST, MAX_PER_AGENT, PANE_ROWS, PaneWidth,
+    cell_at, fit, key_bytes, next_number, pane_cols, paste_bytes, row_spans_selected,
 };
 
 /// What the Terminal strip keeps between frames. It is here, not in the page's own
@@ -27,12 +30,40 @@ struct ConsolePanes {
     focus_next: Option<(String, u32)>,
     /// Columns each open terminal was last given.
     given: HashMap<(String, u32), u16>,
+    /// Where each terminal's first character was last drawn and how big one is
+    /// there, by [`Place::key`]: what turns the pointer's place into a cell.
+    metrics: HashMap<String, Metrics>,
+    /// The drag that is selecting text: the terminal and the cell pressed on.
+    drag: Option<(String, u32, (u16, u16))>,
+    selection: Option<Selected>,
     /// The person asked for the terminal (`/code-terminal`) and it has not been
     /// opened yet: Code may still be loading which agent was open.
     wanted: bool,
 }
 
 impl gpui_kit::Global for ConsolePanes {}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Metrics {
+    origin: Point<Pixels>,
+    cell: Pixels,
+    line: Pixels,
+    /// The room between the box's edge and its first character.
+    inset: Pixels,
+}
+
+/// The text the person selected in one terminal.
+struct Selected {
+    session: String,
+    console: u32,
+    cells: ConsoleSelection,
+    /// The words, as they were when selected.
+    text: String,
+    /// The screen they were selected on. Once the terminal shows something else
+    /// the same cells hold other words, so the selection ends.
+    rows: Vec<String>,
+    copied: bool,
+}
 
 /// Where a terminal is drawn: in the open agent's Terminal strip, or as a pane of
 /// its own on the Agents page.
@@ -230,10 +261,12 @@ impl CodeView {
         });
         let paper = t.terminal_colour(style.bg);
         // The cursor is the reverse of what it sits on, as is inverse text.
-        let (ink, paper) = if style.inverse == span.cursor {
-            (ink, paper)
-        } else {
+        // Selected text is reversed too, so it stands out in any colours.
+        let reversed = (style.inverse != span.cursor) != span.selected;
+        let (ink, paper) = if reversed {
             (paper.unwrap_or(t.code_background), Some(ink))
+        } else {
+            (ink, paper)
         };
         // Text on a painted background has to stand out from it. The named colours
         // are this theme's inks, so "white on red" or plain text on a program's own
@@ -298,6 +331,14 @@ impl CodeView {
         // Ctrl+Shift+V pastes, as in other terminals on Linux and Windows: plain
         // Ctrl+V belongs to the program in the terminal.
         let paste_chord = keys.modifiers.control && keys.modifiers.shift && keys.key == "v";
+        // Ctrl+Shift+C (⌘C on a Mac) copies what is selected: plain Ctrl+C stops
+        // the program in the terminal, as it always has.
+        let chord = keys.modifiers.platform || (keys.modifiers.control && keys.modifiers.shift);
+        if chord && keys.key == "c" {
+            cx.stop_propagation();
+            Self::copy_selection(session_id, shown, cx);
+            return;
+        }
         let data = if keys.modifiers.platform || paste_chord {
             // ⌘V pastes; other ⌘ shortcuts stay Sovra's.
             if keys.key != "v" {
@@ -320,6 +361,8 @@ impl CodeView {
             data
         };
         cx.stop_propagation();
+        // What is typed changes the screen; the selection was of the old one.
+        cx.default_global::<ConsolePanes>().selection = None;
         self.dispatch(
             CodeCommand::ConsoleInput {
                 session_id: session_id.to_owned(),
@@ -544,14 +587,29 @@ impl CodeView {
         let mono = cx.theme().mono_font_family.clone();
         let mono_size = cx.theme().mono_font_size;
         let mut lines = v_flex().w_full().min_w_0();
+        let panes = cx.default_global::<ConsolePanes>();
+        if panes.selection.as_ref().is_some_and(|picked| {
+            picked.session == session_id
+                && picked.console == console
+                && screen.is_none_or(|screen| screen.rows != picked.rows)
+        }) {
+            panes.selection = None;
+        }
+        let selection = panes
+            .selection
+            .as_ref()
+            .filter(|picked| picked.session == session_id && picked.console == console)
+            .map(|picked| picked.cells);
         if let Some(screen) = screen {
             for (index, row) in screen.rows.iter().enumerate() {
+                let picked = selection
+                    .and_then(|cells| cells.columns(u16::try_from(index).unwrap_or(u16::MAX)));
                 let cursor = screen
                     .cursor
                     .filter(|(cursor_row, _)| usize::from(*cursor_row) == index)
                     .map(|(_, column)| column);
                 let runs = screen.styles.get(index).map_or(&[][..], Vec::as_slice);
-                let spans = row_spans(row, runs, cursor);
+                let spans = row_spans_selected(row, runs, cursor, picked);
                 let line = if spans.is_empty() {
                     // An empty row still takes a line.
                     h_flex().child(" ")
@@ -574,7 +632,7 @@ impl CodeView {
         let measured_for = place.key(session_id, console);
         let page = cx.weak_entity();
         let watch = gpui_kit::canvas(
-            move |bounds: gpui_kit::Bounds<gpui_kit::Pixels>, window, cx| {
+            move |bounds: gpui_kit::Bounds<Pixels>, window, cx| {
                 let shown = window.content_mask().bounds;
                 seen.set(
                     bounds.top() >= shown.top() - slack
@@ -592,9 +650,19 @@ impl CodeView {
                 if cell <= gpui_kit::px(0.) {
                     return;
                 }
-                let room = bounds.size.width - padding.to_pixels(rem) * 2.;
+                let inset = padding.to_pixels(rem);
+                let room = bounds.size.width - inset * 2.;
                 let (cols, _) = fit(room / cell, f32::from(PANE_ROWS));
                 let panes = cx.default_global::<ConsolePanes>();
+                panes.metrics.insert(
+                    measured_for.clone(),
+                    Metrics {
+                        origin: bounds.origin + gpui_kit::point(inset, inset),
+                        cell,
+                        line: window.line_height(),
+                        inset,
+                    },
+                );
                 if panes.fits.get(&measured_for) != Some(&cols) {
                     panes.fits.insert(measured_for.clone(), cols);
                     // Drawn again so the terminal is told its new width.
@@ -609,11 +677,76 @@ impl CodeView {
         .top_0()
         .left_0()
         .size_full();
+        // Copy sits by the selection itself, over the terminal, so nothing moves
+        // under the pointer and it is in view wherever the terminal is scrolled to.
+        let picked = cx.try_global::<ConsolePanes>().and_then(|panes| {
+            let picked = panes.selection.as_ref()?;
+            let metrics = panes.metrics.get(&place.key(session_id, console))?;
+            (picked.session == session_id && picked.console == console).then_some((
+                picked.cells,
+                picked.copied,
+                metrics.line,
+                metrics.inset,
+            ))
+        });
+        let chip = picked.map(|(cells, copied, line, inset)| {
+            let words = if copied {
+                "Copied. Paste it anywhere."
+            } else if cfg!(target_os = "macos") {
+                "Text selected. Copy it with the button or ⌘C."
+            } else {
+                "Text selected. Copy it with the button or Ctrl+Shift+C."
+            };
+            let first = f32::from(cells.from.0.min(cells.to.0));
+            let last = f32::from(cells.from.0.max(cells.to.0));
+            let rows = screen.map_or(0, |screen| screen.rows.len());
+            let copy_id = session_id.to_owned();
+            let chip = h_flex()
+                .id(place.id("code-console-selected", "pane-console-selected", mark))
+                .test_support()
+                .role(Role::Status)
+                .aria_label(words)
+                .absolute()
+                .right(padding)
+                // A press here is for the button, not the start of a new selection.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    design::button(
+                        place.id("code-console-copy", "pane-console-copy", mark),
+                        if copied { "Copied" } else { "Copy" },
+                        cx,
+                    )
+                    .small()
+                    .icon(if copied {
+                        IconName::Check
+                    } else {
+                        IconName::Copy
+                    })
+                    .accessibility_label("Copy the selected text")
+                    .tooltip(words)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        Self::copy_selection(&copy_id, console, cx);
+                    })),
+                );
+            // Under the last selected row; above the first when that is the last
+            // row of the screen.
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "a terminal has at most a few hundred rows"
+            )]
+            if last + 1. < rows as f32 {
+                chip.top(inset + line * (last + 1.))
+            } else {
+                chip.bottom(inset + line * (rows as f32 - first))
+            }
+        });
         let history = screen.map_or(0, |screen| screen.history);
         let wheel_id = session_id.to_owned();
         let key_id = session_id.to_owned();
         let focus = self.terminal_focus(session_id, console, place, cx);
         let click_focus = focus.clone();
+        let down_focus = focus.clone();
+        let (down_id, move_id) = (session_id.to_owned(), session_id.to_owned());
         div()
             .id(place.id("code-console", "pane-console", mark))
             .test_support()
@@ -628,6 +761,34 @@ impl CodeView {
                 view.console_key(&key_id, console, event, cx);
             }))
             .on_click(cx.listener(move |_, _, window, cx| window.focus(&click_focus, cx)))
+            // Pressing and dragging over the text selects it, to copy.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                    window.focus(&down_focus, cx);
+                    if let Some(cell) =
+                        view.cell_under(&down_id, console, place, event.position, cx)
+                    {
+                        let panes = cx.default_global::<ConsolePanes>();
+                        panes.drag = Some((down_id.clone(), console, cell));
+                        panes.selection = None;
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
+                if event.pressed_button == Some(MouseButton::Left) {
+                    view.drag_selection(&move_id, console, place, event.position, cx);
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|_, _, _, cx| cx.default_global::<ConsolePanes>().drag = None),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|_, _, _, cx| cx.default_global::<ConsolePanes>().drag = None),
+            )
             .on_scroll(cx.listener(move |view, event: &ScrollEvent, window, cx| {
                 // The wheel looks through earlier output. With none that way, it is
                 // left to the page, which may need scrolling to reach the last row.
@@ -664,7 +825,100 @@ impl CodeView {
             .text_size(mono_size)
             .child(lines)
             .child(watch)
+            .children(chip)
             .into_any_element()
+    }
+
+    fn screen_of(&self, session_id: &str, console: u32, cx: &App) -> Option<ConsoleScreen> {
+        let shell = self.shell.upgrade()?;
+        let consoles = &shell.read(cx).state.code.consoles;
+        consoles.get(session_id)?.get(&console).cloned()
+    }
+
+    /// The cell of this terminal's screen under the pointer, once it has been drawn.
+    fn cell_under(
+        &self,
+        session_id: &str,
+        console: u32,
+        place: Place,
+        at: Point<Pixels>,
+        cx: &App,
+    ) -> Option<(u16, u16)> {
+        let screen = self.screen_of(session_id, console, cx)?;
+        let metrics = *cx
+            .try_global::<ConsolePanes>()?
+            .metrics
+            .get(&place.key(session_id, console))?;
+        Some(cell_at(
+            (at.x - metrics.origin.x) / metrics.cell,
+            (at.y - metrics.origin.y) / metrics.line,
+            screen.cols,
+            u16::try_from(screen.rows.len()).unwrap_or(u16::MAX),
+        ))
+    }
+
+    /// The pointer moved with the button held: everything from the cell pressed on
+    /// to the one under it now is selected. A press that never leaves its cell
+    /// selects nothing, so a plain click only gives the terminal the keyboard.
+    fn drag_selection(
+        &mut self,
+        session_id: &str,
+        console: u32,
+        place: Place,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(from) = cx
+            .try_global::<ConsolePanes>()
+            .and_then(|panes| panes.drag.as_ref())
+            .filter(|(id, number, _)| id == session_id && *number == console)
+            .map(|(_, _, from)| *from)
+        else {
+            return;
+        };
+        let Some(to) = self.cell_under(session_id, console, place, at, cx) else {
+            return;
+        };
+        let Some(screen) = self.screen_of(session_id, console, cx) else {
+            return;
+        };
+        let panes = cx.default_global::<ConsolePanes>();
+        if from == to && panes.selection.is_none() {
+            return;
+        }
+        let cells = ConsoleSelection { from, to };
+        if panes
+            .selection
+            .as_ref()
+            .is_some_and(|picked| picked.cells == cells)
+        {
+            return;
+        }
+        panes.selection = Some(Selected {
+            session: session_id.to_owned(),
+            console,
+            cells,
+            text: cells.text(&screen.rows),
+            rows: screen.rows,
+            copied: false,
+        });
+        cx.notify();
+    }
+
+    /// Puts what is selected in this terminal on the clipboard and says so.
+    fn copy_selection(session_id: &str, console: u32, cx: &mut Context<Self>) {
+        let Some(picked) = cx
+            .default_global::<ConsolePanes>()
+            .selection
+            .as_mut()
+            .filter(|picked| picked.session == session_id && picked.console == console)
+        else {
+            return;
+        };
+        picked.copied = true;
+        let text = picked.text.clone();
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        cx.notify();
     }
 
     /// What stands under a terminal: that earlier output is showing, and how its

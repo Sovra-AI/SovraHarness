@@ -596,3 +596,122 @@ fn function_keys_editor_arrows_and_a_marked_paste_reach_the_shell(cx: &mut TestA
         "\u{1b}[200~cargo test\rrm -rf target\r\u{1b}[201~"
     );
 }
+
+#[gpui_kit::test]
+fn text_dragged_over_in_the_terminal_is_selected_and_copied(cx: &mut TestAppContext) {
+    let (window, _shell, commands, events) = desk(cx, false);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("code-console-open", cx);
+    })
+    .unwrap();
+    settle(cx);
+    let mut shown = screen(0, 0);
+    shown.rows[9] = "alpha beta".into();
+    shown.rows[10] = "gamma".into();
+    deliver(
+        &events,
+        CodeEvent::Console {
+            session_id: "t".into(),
+            console: 1,
+            screen: Some(shown.clone()),
+        },
+        cx,
+    );
+    // The middle of a row, by its number, at the box's left edge or its right:
+    // a point in the box's own margin counts as the nearest character.
+    let spot = |window: &gpui_kit::Window, row: f32, right: bool| {
+        let bounds = window.find("code-console").bounds();
+        let line = bounds.size.height / f32::from(PANE_ROWS);
+        point(
+            if right {
+                bounds.right() - px(1.)
+            } else {
+                bounds.left() + px(1.)
+            },
+            bounds.top() + line * (row + 0.5),
+        )
+    };
+    cx.update_window(window, |_, window, cx| {
+        aim(window, cx);
+        assert!(
+            window.try_find("code-console-selected").is_none(),
+            "nothing is selected to begin with"
+        );
+        // A plain click gives the terminal the keyboard and selects nothing.
+        window.click("code-console", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("code-console-selected").is_none());
+        let (from, to) = (spot(window, 9., false), spot(window, 10., true));
+        window.drag(from, to, cx);
+        window.render_frame(cx);
+        assert!(
+            window
+                .find("code-console-selected")
+                .label()
+                .is_some_and(|label| label.starts_with("Text selected.")),
+            "the terminal says text is selected and how to copy it"
+        );
+    })
+    .unwrap();
+    settle(cx);
+    while commands.try_recv().is_ok() {}
+    // The copy shortcut copies; it does not send Ctrl+C to the program.
+    cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("old".into())));
+    cx.update_window(window, |_, window, cx| {
+        window.press("ctrl-shift-c", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("alpha beta\ngamma")
+        );
+        assert_eq!(
+            window.find("code-console-selected").label(),
+            Some("Copied. Paste it anywhere.")
+        );
+    })
+    .unwrap();
+    settle(cx);
+    assert!(
+        std::iter::from_fn(|| commands.try_recv().ok()).all(|command| !matches!(
+            command,
+            sovra_core::Command::Code(CodeCommand::ConsoleInput { .. })
+        )),
+        "copying sends nothing to the shell"
+    );
+    // The button copies too, for someone who does not know the shortcut.
+    cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("old".into())));
+    cx.update_window(window, |_, window, cx| {
+        let (from, to) = (spot(window, 10., false), spot(window, 10., true));
+        window.drag(from, to, cx);
+        window.render_frame(cx);
+        window.click("code-console-copy", cx);
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("gamma")
+        );
+    })
+    .unwrap();
+    settle(cx);
+    // New output moves the words: the selection of the old screen ends.
+    shown.rows[11] = "delta".into();
+    deliver(
+        &events,
+        CodeEvent::Console {
+            session_id: "t".into(),
+            console: 1,
+            screen: Some(shown),
+        },
+        cx,
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        assert!(window.try_find("code-console-selected").is_none());
+    })
+    .unwrap();
+}
