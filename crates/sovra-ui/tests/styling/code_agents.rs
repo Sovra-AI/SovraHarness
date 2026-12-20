@@ -1152,10 +1152,30 @@ fn a_button_goes_to_the_next_agent_that_needs_you_at_every_size(cx: &mut TestApp
         desk.draw(cx, |window, _| {
             assert!(focused(window, "two"), "the first that waits, at {at:?}");
         });
-        // It starts from the agent attended to, as the key does: from 2 it is 4.
+        // Going to a pane lower on the page scrolls the heading away over the next
+        // frames. Back at the top, the button goes on from the agent attended to:
+        // from 2 it is 4.
+        desk.draw(cx, |window, cx| {
+            for _ in 0..3 {
+                window.render_frame(cx);
+            }
+            for _ in 0..20 {
+                window.scroll(
+                    "code-agents",
+                    gpui_kit::ScrollDelta::Pixels(point(px(0.), px(400.))),
+                    cx,
+                );
+                window.render_frame(cx);
+            }
+            window.click("code-agents-needing", cx);
+        });
+        desk.draw(cx, |window, _| {
+            assert!(focused(window, "four"), "the next by the button, at {at:?}");
+        });
+        // And the key does the same: from 4 round to 2.
         desk.draw(cx, |window, cx| window.press(&shortcut("u"), cx));
         desk.draw(cx, |window, _| {
-            assert!(focused(window, "four"), "then the next, at {at:?}");
+            assert!(focused(window, "two"), "round by the key, at {at:?}");
         });
         // Answered, it no longer counts; with nobody waiting the button goes.
         for id in ["two", "four"] {
