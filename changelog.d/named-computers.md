@@ -1,1 +1,0 @@
-- **Switch computers on your phone.** Give each computer a name when pairing, then switch between Work and Personal in phone Settings without scanning again. On a Mac, a phone can reconnect over a private IPv6 connection when switching back. Sovra also tries the same phone connection ports after a restart, so a phone can reconnect without internet access.
