@@ -929,10 +929,13 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
     assert!(has(&approval, "Button", "Always allow: Edit src/app.js"));
     assert!(has(&approval, "Button", "Allow all edits"));
     assert!(has(&approval, "Button", "Decline"));
+    // The reader was at the end of the conversation, so the step that waits for
+    // them is kept in view with its answers. (Text laid out a frame after it
+    // arrived used to push it out of the window.)
     assert_eq!(
         anywhere(&approval, "Button", "Allow: Edit src/app.js").expect("Allow")["visible"],
-        false,
-        "the step has scrolled out of the window"
+        true,
+        "a step that arrives for a reader at the end stays in view"
     );
     keep("code-approval", &approval);
     // A press against an old look is refused once the answers have appeared.

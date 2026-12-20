@@ -239,10 +239,25 @@ enum Asked {
 struct ReadingPlace {
     scroll: gpui_kit::ScrollHandle,
     follow: (usize, usize),
-    /// The reader was at the newest line. They are put there again on coming
-    /// back: the conversation is laid out afresh and may be a little taller or
-    /// shorter than the offset that was kept.
-    at_end: bool,
+    pin: Pin,
+}
+
+/// Whether the newest line of a conversation is kept in view.
+#[derive(Clone, Copy)]
+struct Pin {
+    /// On for a reader at the end, off once they scroll up to read.
+    on: bool,
+    /// Where the conversation was scrolled to on the last frame.
+    last: gpui_kit::Pixels,
+}
+
+impl Default for Pin {
+    fn default() -> Self {
+        Self {
+            on: true,
+            last: gpui_kit::Pixels::default(),
+        }
+    }
 }
 
 struct Carried {
@@ -469,7 +484,8 @@ pub(crate) struct CodeView {
     scroll: gpui_kit::ScrollHandle,
     /// Transcript length and last entry size last rendered, to follow new output.
     follow: (usize, usize),
-    /// The agent whose conversation `scroll` and `follow` belong to.
+    pin: Pin,
+    /// The agent whose conversation `scroll`, `follow` and `pin` belong to.
     reading: Option<String>,
     /// Where every other agent's conversation was left, so coming back to one
     /// shows the place it was read to.
@@ -824,6 +840,7 @@ impl CodeView {
             reply,
             review_base,
             reviewed: BTreeSet::new(),
+            pin: Pin::default(),
             reading: None,
             places: HashMap::new(),
             console_focus: cx.focus_handle(),
@@ -2542,30 +2559,22 @@ impl CodeView {
     /// place was shared: opening another agent showed it at the first one's
     /// offset, and coming back lost where the person had read to. A conversation
     /// opened for the first time starts at its newest line.
-    fn read_place(&mut self, session_id: &str, snapshot: &Snapshot, slack: gpui_kit::Pixels) {
+    fn read_place(&mut self, session_id: &str, snapshot: &Snapshot) {
         if self.reading.as_deref() == Some(session_id) {
             return;
         }
         let arriving = self.places.remove(session_id).unwrap_or(ReadingPlace {
             scroll: gpui_kit::ScrollHandle::new(),
             follow: (0, 0),
-            at_end: true,
+            pin: Pin::default(),
         });
-        if arriving.at_end {
-            arriving.scroll.scroll_to_bottom();
-        }
-        let scroll = std::mem::replace(&mut self.scroll, arriving.scroll);
-        let follow = std::mem::replace(&mut self.follow, arriving.follow);
+        let left = ReadingPlace {
+            scroll: std::mem::replace(&mut self.scroll, arriving.scroll),
+            follow: std::mem::replace(&mut self.follow, arriving.follow),
+            pin: std::mem::replace(&mut self.pin, arriving.pin),
+        };
         if let Some(before) = self.reading.replace(session_id.to_owned()) {
-            let at_end = scroll.offset().y <= -(scroll.max_offset().y - slack);
-            self.places.insert(
-                before,
-                ReadingPlace {
-                    scroll,
-                    follow,
-                    at_end,
-                },
-            );
+            self.places.insert(before, left);
         }
         // Nothing is kept for an agent that is no longer listed.
         self.places
@@ -2593,11 +2602,7 @@ impl CodeView {
         else {
             return self.welcome(snapshot, cx);
         };
-        self.read_place(
-            &session.id,
-            snapshot,
-            t.layout.control_height.to_pixels(window.rem_size()),
-        );
+        self.read_place(&session.id, snapshot);
         let transcript = self.session_transcript(&session.id, cx);
         let transcript = transcript.as_deref();
         let entries = transcript.map_or(0, |t| t.entries.len());
@@ -2605,21 +2610,38 @@ impl CodeView {
             .and_then(|t| t.entries.last())
             .map(entry_size)
             .unwrap_or_default();
+        // The newest line stays in view, as in a terminal, for a reader who is at
+        // the end: someone who scrolled up to read a diff is left where they are.
+        // Checked on every frame, not only when the conversation changes: text is
+        // laid out a frame after it arrives, so the end moves on its own. A long
+        // saved conversation used to open part-way down for that reason.
+        let offset = self.scroll.offset().y;
+        let slack = t.layout.control_height.to_pixels(window.rem_size());
+        let end = -self.scroll.max_offset().y;
+        if offset <= end + t.layout.hairline {
+            self.pin.on = true;
+        } else if offset > self.pin.last {
+            // Scrolled up, however little: a reader a line above the end is
+            // reading, and is not pulled back down.
+            self.pin.on = false;
+        } else if offset < self.pin.last && offset <= end + slack {
+            // Scrolled back down to about the end.
+            self.pin.on = true;
+        }
+        self.pin.last = offset;
         if (entries, tail) != self.follow {
-            // New output keeps the newest line in view, as a terminal does, but
-            // only for a reader who is at the end: someone who scrolled up to read
-            // a diff is left where they are. Their own new message always shows.
-            let asked = entries != self.follow.0
+            // Their own new message always shows.
+            if entries != self.follow.0
                 && transcript
                     .and_then(|t| t.entries.last())
-                    .is_some_and(|entry| matches!(entry, sovra_core::code::CodeEntry::Prompt(_)));
-            let at_end = self.scroll.offset().y
-                <= -(self.scroll.max_offset().y
-                    - t.layout.control_height.to_pixels(window.rem_size()));
-            self.follow = (entries, tail);
-            if asked || at_end {
-                self.scroll.scroll_to_bottom();
+                    .is_some_and(|entry| matches!(entry, sovra_core::code::CodeEntry::Prompt(_)))
+            {
+                self.pin.on = true;
             }
+            self.follow = (entries, tail);
+        }
+        if self.pin.on {
+            self.scroll.scroll_to_bottom();
         }
         // More and the board panel sit above the conversation in their own bounded
         // scroll: inside the conversation's scroll they were pushed off the top as soon
