@@ -341,11 +341,21 @@ impl Shell {
             }
             SkillAction::CodeHelper => {
                 self.clear_composer(window, cx);
+                // "sign in Claude" opens that helper's own sign-in on Code.
+                // The list is passed in: the view cannot read this state from here.
+                let helpers = self.state.code.helpers(cfg!(windows));
+                let signing_in = self.code_view.update(cx, |view, cx| {
+                    view.sign_in_by_words(arguments, helpers, window, cx)
+                });
                 let session = self.state.code.active_session().cloned();
                 let found = self.state.code.engines_found.clone();
-                let missing = self.code_view.update(cx, |view, cx| {
-                    view.choose_helper(session, found.as_deref(), arguments, cx)
-                });
+                let missing = if signing_in {
+                    None
+                } else {
+                    self.code_view.update(cx, |view, cx| {
+                        view.choose_helper(session, found.as_deref(), arguments, cx)
+                    })
+                };
                 match missing {
                     // Naming the helper is the yes: Sovra installs it now, and Code
                     // opens with More showing how that is going.
@@ -1227,6 +1237,56 @@ mod tests {
                 Command::Code(CodeCommand::SetEngine { .. }) | Command::Plugins(_)
             )),
             "{sent:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_helper_skill_opens_a_helpers_own_sign_in(cx: &mut TestAppContext) {
+        use sovra_core::code::CodeCommand;
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            open_project(&shell, &["grok"], cx);
+            let _ = sent(&commands);
+            shell.update(cx, |shell, cx| {
+                shell.run_skill_action(SkillAction::CodeHelper, "sign in to Grok", window, cx);
+            });
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Code);
+            assert!(shell.read(cx).pending_helper_setup.is_none());
+        })
+        .unwrap();
+        let first = sent(&commands);
+        assert!(
+            first.iter().any(|command| matches!(
+                command,
+                Command::Code(CodeCommand::SignInEngine { engine, .. }) if engine == "grok"
+            )),
+            "{first:?}"
+        );
+        assert!(
+            !first.iter().any(|command| matches!(
+                command,
+                Command::Code(CodeCommand::SetEngine { .. }) | Command::Plugins(_)
+            )),
+            "signing in neither changes who does the open project's coding nor needs a plugin: {first:?}"
+        );
+        // A helper that is not on this computer has nothing to sign in to yet.
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.run_skill_action(SkillAction::CodeHelper, "sign in Claude", window, cx);
+            });
+            window.render_frame(cx);
+        })
+        .unwrap();
+        let second = sent(&commands);
+        assert!(
+            !second.iter().any(|command| matches!(
+                command,
+                Command::Code(CodeCommand::SignInEngine { .. } | CodeCommand::SetEngine { .. })
+            )),
+            "{second:?}"
         );
     }
 

@@ -179,6 +179,22 @@ fn reads_what_an_engine_says_about_itself_and_its_session() {
     assert_eq!(hello.protocol, 1);
     assert!(hello.loads_sessions && hello.http_tools);
     assert_eq!(hello.auth_methods, ["cached_token", "grok.com"]);
+    assert_eq!(hello.sign_in_methods, ["cached_token", "grok.com"]);
+    // A key in the environment or a terminal the client must run is not a
+    // sign-in the engine can do when asked.
+    let typed = Hello::read(&json!({
+        "authMethods": [
+            { "id": "api-key", "type": "env_var", "vars": [{ "name": "X_API_KEY" }] },
+            { "id": "tui", "type": "terminal", "args": ["login"] },
+            { "id": "browser", "type": "agent", "name": "Sign in with your account" },
+        ],
+    }));
+    assert_eq!(typed.auth_methods, ["api-key", "tui", "browser"]);
+    assert_eq!(typed.sign_in_methods, ["browser"]);
+    let none = Hello::read(&json!({
+        "authMethods": [{ "id": "tui", "type": "terminal", "args": ["login"] }],
+    }));
+    assert_eq!(none.sign_in_methods, Vec::<String>::new());
     assert_eq!(Hello::read(&json!({})), Hello::default());
 
     let opened = Opened::read(&json!({

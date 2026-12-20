@@ -249,6 +249,14 @@ By hand, the set-up steps are:
    never sees or stores it.
 4. In a Code project, open **More** and choose it under **Who does the coding**.
 
+A helper that is on this computer but has nobody signed in can be signed in without
+the plugin and without a chat model: **New agent** lists every helper under **Who
+does the work** with an **Install**, **Set up** or **Sign in** button, see
+[Signing in to a helper](coding-agents.md#signing-in-to-a-helper). When a request
+fails because nobody is signed in, Sovra says "Claude isn't signed in on this
+computer yet. Press Sign in to Claude." and that button stands above the
+conversation.
+
 A helper that is not on this computer yet is marked *not set up yet* in the list, and
 choosing it shows one **Set up** button that does all of the above for you in chat.
 Sovra also looks in the folders these helpers install themselves into, so one set up

@@ -350,5 +350,6 @@ fn error(code: ErrorCode, message: &str) -> RemoteResponse {
     RemoteResponse::Error {
         code,
         message: message.into(),
+        detail: None,
     }
 }

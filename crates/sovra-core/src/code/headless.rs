@@ -437,6 +437,10 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::BoardAccess { .. }
         | CodeEvent::EnginesFound { .. }
         | CodeEvent::EngineInstall { .. }
+        | CodeEvent::EngineSignIn { .. }
+        | CodeEvent::StartingPointNeeded { .. }
+        | CodeEvent::CopyNotPossible { .. }
+        | CodeEvent::StartingPointSaved { .. }
         | CodeEvent::AgentNotStarted { .. }
         | CodeEvent::Error(_) => None,
     }

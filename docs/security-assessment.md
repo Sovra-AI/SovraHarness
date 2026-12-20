@@ -585,6 +585,43 @@ barrier. The note never crosses projects and grants nothing: each agent's own
 permission mode still decides every step.
 An agent's own copy (a Git worktree) keeps edits apart. It is not a sandbox.
 
+To make copies of a folder that has no saved history, Sovra can save a starting
+point of it: it runs `git init` there when needed and saves the folder's files as one
+local state. It does this only after the person at the computer agreed to a question
+that names the number of files, never for a request from a phone, never for a folder
+that is part of another project with nothing saved or that holds other projects with
+their own history, never for the home folder, a folder above it, a general folder
+directly inside it (Desktop, Documents, Downloads and the like, matched by English
+name only) or a hidden folder directly inside it such as `~/.ssh`, and never above
+20,000 files or 1 GB. Files the folder's `.gitignore` leaves out are not saved.
+Files whose names usually hold a password or key (`.env`, `.env.*` except the
+`.example`, `.sample` and `.template` forms, `*.pem`, `*.p12`, `*.pfx`, `id_rsa*`,
+`id_ed25519*`, `.npmrc`, `.netrc`, `.pypirc`, `.aws/`, `.ssh/`) are left out too,
+counted in the question, and written to the project's `.git/info/exclude` so later
+saves of an agent's work skip them. This is a list of names, not a scan of
+contents: a secret in a file with any other name is saved into that local history
+like any other file, and it leaves with the project if the person or an agent later
+publishes it. Nothing is sent anywhere by the save itself. The save does not run the
+person's Git hooks or commit signing. A save that fails part way is undone: a `.git`
+folder Sovra created in that call is deleted (only when none existed before it), and
+an existing empty history gets its index put back. When Git has no name or email
+configured, Sovra sets "Sovra" and `sovra@localhost` in that project's own Git
+settings after a save that worked.
+
+Signing in to Claude, Codex, Grok or OpenCode from Code runs that tool's own sign-in:
+the sign-in the tool offers over the Agent Client Protocol (`authenticate`), or its
+own login command (`claude auth login`, `codex login`, `grok login`,
+`opencode auth login`) in a terminal inside Sovra. The program is found by name on the
+person's `PATH` and in the folders these tools install into; the command and its
+arguments are fixed in Sovra and cannot be changed by a plugin, a project or a phone.
+It runs unsandboxed as the person, like their own terminal. What is typed goes to that
+program; Sovra does not read, log or store the password, code or key, and the tool
+keeps its own credentials where it always does. To learn whether a helper needs
+sign-in, Sovra starts the helper's installed program in an empty temporary folder and
+asks it to open a conversation; no prompt is sent. A sign-in that waits on the helper
+can be stopped by the person, which ends the helper's program, and one press waits
+at most five minutes. A phone cannot start a sign-in.
+
 A paired phone can read the list of agents (titles, project folders, file names and the
 start of each reply) and allow or decline one waiting step, answer, message, stop or
 start an agent. It can read the names of this computer's folders, never of files, to

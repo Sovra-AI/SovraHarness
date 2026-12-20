@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use sovra_core::code::starting_point::{self, NoCopy};
 use sovra_core::code::{
     FileChange, FileState, GitStatus, GitWorktree, MAX_REVIEW_FILES, alternative_worktree_folder,
     configured_worktree_folder, parse_name_status, sovra_worktree, valid_branch_name,
@@ -515,6 +516,463 @@ pub(super) async fn new_worktree_at(
     })
 }
 
+/// Why an agent has no copy of the project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum CopyError {
+    /// A rule says no; it has its own words.
+    No(NoCopy),
+    /// Sovra's own plain sentence about what to do.
+    Said(String),
+    /// git failed. Its words are for the log: a person is told what to do instead.
+    Tool(String),
+    /// Saving a starting point failed part way and was undone. git's words, for
+    /// the log.
+    NotSaved(String),
+}
+
+impl CopyError {
+    /// What the person is told. git's own words are logged, never shown.
+    pub(super) fn words(&self) -> String {
+        match self {
+            Self::No(rule) => rule.words(),
+            Self::Said(words) => words.clone(),
+            Self::Tool(said) => {
+                tracing::warn!(git = %said, "an agent's own copy could not be made");
+                starting_point::COPY_FAILED.to_owned()
+            }
+            Self::NotSaved(said) => {
+                tracing::warn!(git = %said, "a starting point could not be saved; it was undone");
+                starting_point::SAVE_FAILED.to_owned()
+            }
+        }
+    }
+}
+
+/// Whether an agent can be given its own copy of `dir` as it stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CopyState {
+    Ready,
+    /// Nothing is saved to copy from. `files` would be saved as the starting point;
+    /// `history` is whether the folder already keeps a (still empty) history.
+    NeedsStartingPoint {
+        files: usize,
+        history: bool,
+        /// Files that look private and would be left out.
+        private: usize,
+    },
+}
+
+/// Looks at `dir` (a resolved path) without changing anything in it. A folder that
+/// is part of another project is copied with that project when it has something
+/// saved, and refused when it has not: a starting point made here would save all of
+/// that project, which nobody asked for.
+pub(super) async fn copy_state(dir: &Path, home: Option<&Path>) -> Result<CopyState, CopyError> {
+    let top = git(dir, &["rev-parse", "--show-toplevel"], QUICK)
+        .await
+        .map_err(CopyError::Tool)?;
+    let history = if top.success {
+        let saved = git(dir, &["rev-parse", "--verify", "--quiet", "HEAD"], QUICK)
+            .await
+            .map_err(CopyError::Tool)?
+            .success;
+        if saved {
+            return Ok(CopyState::Ready);
+        }
+        let root = PathBuf::from(top.stdout.trim());
+        let root = tokio::fs::canonicalize(&root).await.unwrap_or(root);
+        if root != dir {
+            let project = root
+                .file_name()
+                .map_or_else(|| root.to_string_lossy(), |name| name.to_string_lossy())
+                .into_owned();
+            return Err(CopyError::No(NoCopy::InsideAnotherProject { project }));
+        }
+        true
+    } else if not_a_repository(&top) {
+        false
+    } else {
+        return Err(CopyError::Tool(failure(&top)));
+    };
+    let home = match home {
+        Some(home) => tokio::fs::canonicalize(home).await.ok(),
+        None => None,
+    };
+    if starting_point::not_a_project(dir, home.as_deref()) {
+        return Err(CopyError::No(NoCopy::NotAProject));
+    }
+    let measured = measure(dir, history).await.map_err(CopyError::Tool)?;
+    starting_point::within_limits(measured.files, measured.bytes).map_err(CopyError::No)?;
+    if measured.nested {
+        // Checked before anything is written: git would save such a folder as a
+        // bare link, and every agent's copy would hold an empty folder there.
+        return Err(CopyError::No(NoCopy::HoldsOtherProjects));
+    }
+    let private = count_private(dir, history).await.map_err(CopyError::Tool)?;
+    Ok(CopyState::NeedsStartingPoint {
+        files: measured.files,
+        history,
+        private,
+    })
+}
+
+/// What [`measure`] found.
+struct Measured {
+    files: usize,
+    bytes: u64,
+    /// A folder in it keeps a history of its own.
+    nested: bool,
+}
+
+/// An empty history kept elsewhere, through which a folder that has none is
+/// listed: nothing is written into the folder before the person has said yes.
+async fn scratch_store() -> Result<tempfile::TempDir, String> {
+    let scratch = tokio::task::spawn_blocking(tempfile::tempdir)
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| format!("Could not make a temporary folder: {error}"))?;
+    let made = git(scratch.path(), &["init", "--quiet"], QUICK).await?;
+    if !made.success {
+        return Err(failure(&made));
+    }
+    Ok(scratch)
+}
+
+/// `--exclude=` arguments that leave out what looks private.
+fn private_excludes() -> Vec<String> {
+    starting_point::PRIVATE
+        .iter()
+        .map(|pattern| format!("--exclude={pattern}"))
+        .collect()
+}
+
+/// The most private files counted for the question; more reads as this many.
+const MAX_PRIVATE_COUNTED: usize = 10_000;
+
+/// How many files a starting point of `dir` would leave out because they look
+/// private ([`starting_point::PRIVATE`]).
+async fn count_private(dir: &Path, history: bool) -> Result<usize, String> {
+    let scratch = if history {
+        None
+    } else {
+        Some(scratch_store().await?)
+    };
+    let store = scratch
+        .as_ref()
+        .map(|scratch| scratch.path().join(".git").to_string_lossy().into_owned());
+    let tree = dir.to_string_lossy().into_owned();
+    let env: Vec<(&str, &str)> = match &store {
+        Some(store) => vec![("GIT_DIR", store), ("GIT_WORK_TREE", &tree)],
+        None => Vec::new(),
+    };
+    let excludes = private_excludes();
+    // Only what these names leave out, among files nobody has added yet.
+    let mut args = vec!["ls-files", "--others", "--ignored", "-z"];
+    args.extend(excludes.iter().map(String::as_str));
+    args.extend(["--", EVERYTHING, COMPILED]);
+    args.extend(THROWAWAY);
+    let (send, mut batches) = tokio::sync::mpsc::channel::<Vec<String>>(4);
+    let listing = git_env_records(dir, &env, &args, SLOW, 512, send);
+    let counting = async {
+        let mut count = 0usize;
+        while let Some(batch) = batches.recv().await {
+            count += batch.len();
+            if count >= MAX_PRIVATE_COUNTED {
+                batches.close();
+                return (MAX_PRIVATE_COUNTED, true);
+            }
+        }
+        (count, false)
+    };
+    let (listed, (count, over)) = tokio::join!(listing, counting);
+    if !over {
+        let (success, stderr) = listed?;
+        if !success {
+            return Err(stderr.chars().take(MAX_ERROR_CHARS).collect());
+        }
+    }
+    Ok(count)
+}
+
+/// What a starting point of `dir` would hold: how many files and how many bytes.
+/// It leaves out what the project's own ignore files leave out and what tools make
+/// again ([`THROWAWAY`]). Counting stops once a limit is passed, so a huge folder
+/// costs no more than one at the limit.
+async fn measure(dir: &Path, history: bool) -> Result<Measured, String> {
+    let scratch = if history {
+        None
+    } else {
+        Some(scratch_store().await?)
+    };
+    let store = scratch
+        .as_ref()
+        .map(|scratch| scratch.path().join(".git").to_string_lossy().into_owned());
+    let tree = dir.to_string_lossy().into_owned();
+    let env: Vec<(&str, &str)> = match &store {
+        Some(store) => vec![("GIT_DIR", store), ("GIT_WORK_TREE", &tree)],
+        None => Vec::new(),
+    };
+    let excludes = private_excludes();
+    let mut args = vec!["ls-files", "--others", "--exclude-standard", "-z"];
+    // What looks private is left out of the count as it is left out of the save.
+    args.extend(excludes.iter().map(String::as_str));
+    if history {
+        // Files the person already added themselves are part of it too.
+        args.push("--cached");
+    }
+    args.extend(["--", EVERYTHING, COMPILED]);
+    args.extend(THROWAWAY);
+    let (send, mut batches) = tokio::sync::mpsc::channel::<Vec<String>>(4);
+    let listing = git_env_records(dir, &env, &args, SLOW, 512, send);
+    let counting = async {
+        let (mut files, mut bytes, mut nested) = (0usize, 0u64, false);
+        while let Some(batch) = batches.recv().await {
+            // A folder with a history of its own is listed as one entry.
+            nested |= batch.iter().any(|path| path.ends_with('/'));
+            let folder = dir.to_path_buf();
+            let (count, size) = tokio::task::spawn_blocking(move || {
+                batch.iter().filter(|path| !path.ends_with('/')).fold(
+                    (0usize, 0u64),
+                    |(count, size), path| {
+                        let length = std::fs::symlink_metadata(folder.join(path))
+                            .map_or(0, |meta| meta.len());
+                        (count + 1, size.saturating_add(length))
+                    },
+                )
+            })
+            .await
+            .unwrap_or_default();
+            files += count;
+            bytes = bytes.saturating_add(size);
+            if starting_point::within_limits(files, bytes).is_err() {
+                // Enough is known: git is told nobody wants the rest.
+                batches.close();
+                return (files, bytes, nested, true);
+            }
+        }
+        (files, bytes, nested, false)
+    };
+    let (listed, (files, bytes, nested, over)) = tokio::join!(listing, counting);
+    if !over {
+        let (success, stderr) = listed?;
+        if !success {
+            return Err(stderr.chars().take(MAX_ERROR_CHARS).collect());
+        }
+    }
+    Ok(Measured {
+        files,
+        bytes,
+        nested,
+    })
+}
+
+/// Saves the starting point of `dir` the person agreed to: a history when the
+/// folder keeps none, then everything [`measure`] counted as its first saved state.
+/// Everything is checked again first, since the folder may have changed since it
+/// was asked about. Returns how many files were saved; `None` when the folder had
+/// a starting point already.
+///
+/// A save that fails part way is undone ([`CopyError::NotSaved`]): the folder is
+/// left as it was, with no history it did not have before.
+pub(super) async fn save_starting_point(
+    dir: &Path,
+    home: Option<&Path>,
+) -> Result<Option<usize>, CopyError> {
+    let CopyState::NeedsStartingPoint { files, history, .. } = copy_state(dir, home).await? else {
+        return Ok(None);
+    };
+    let undo = Undo::before(dir, history).await;
+    match write_starting_point(dir, history).await {
+        Ok(()) => Ok(Some(files)),
+        Err(said) => {
+            undo.run(dir).await;
+            Err(CopyError::NotSaved(said))
+        }
+    }
+}
+
+/// A hooks folder that does not exist: a starting point is not the person's own
+/// save, so their checks for those do not run on it.
+const NO_HOOKS: &str = "core.hooksPath=.git/sovra-no-hooks";
+/// Heads the names Sovra adds to a project's own list of what is never saved.
+const PRIVATE_HEADING: &str =
+    "# Sovra: files that look private are never saved in this project's history.";
+
+async fn write_starting_point(dir: &Path, history: bool) -> Result<(), String> {
+    let run = |args: Vec<&'static str>| async move {
+        let output = git(dir, &args, SLOW).await?;
+        if output.success {
+            Ok(())
+        } else {
+            Err(failure(&output))
+        }
+    };
+    if !history {
+        run(vec!["init", "--quiet"]).await?;
+    }
+    leave_out_private(dir).await?;
+    let mut add = vec!["add", "--all", "--", EVERYTHING, COMPILED];
+    add.extend(THROWAWAY);
+    run(add).await?;
+    // Someone who never used git has told it no name, and it saves nothing without
+    // one. Sovra's own is used for this save, and kept for this project only once
+    // the save has worked.
+    let mut unknown = Vec::new();
+    for (key, value) in [
+        ("user.name", starting_point::SAVED_BY.0),
+        ("user.email", starting_point::SAVED_BY.1),
+    ] {
+        let known = git(dir, &["config", key], QUICK).await?;
+        if !known.success || known.stdout.trim().is_empty() {
+            unknown.push((key, value));
+        }
+    }
+    let named: Vec<String> = unknown
+        .iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect();
+    // The person's settings for their own saves (a signing key, checks to run
+    // first) must not be able to stop this one.
+    let mut commit = vec!["-c", "commit.gpgsign=false", "-c", NO_HOOKS];
+    for name in &named {
+        commit.extend(["-c", name.as_str()]);
+    }
+    // An empty folder is a starting point too: a new project begins that way.
+    commit.extend([
+        "commit",
+        "--quiet",
+        "--no-verify",
+        "--allow-empty",
+        "-m",
+        starting_point::NOTE,
+    ]);
+    let committed = git(dir, &commit, SLOW).await?;
+    if !committed.success {
+        return Err(failure(&committed));
+    }
+    for (key, value) in unknown {
+        // Later saves of an agent's work need a name too.
+        let set = git(dir, &["config", "--local", key, value], QUICK).await?;
+        if !set.success {
+            tracing::warn!(key, "a name for later saves could not be kept");
+        }
+    }
+    Ok(())
+}
+
+/// Adds [`starting_point::PRIVATE`] to the project's own list of what is never
+/// saved (the one kept beside its history, not a file in the folder), so neither
+/// the starting point nor any later save of an agent's work holds them.
+async fn leave_out_private(dir: &Path) -> Result<(), String> {
+    let asked = git(
+        dir,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "info/exclude",
+        ],
+        QUICK,
+    )
+    .await?;
+    if !asked.success {
+        return Err(failure(&asked));
+    }
+    let path = PathBuf::from(asked.stdout.trim());
+    let mut list = tokio::fs::read_to_string(&path).await.unwrap_or_default();
+    if list.contains(PRIVATE_HEADING) {
+        return Ok(());
+    }
+    if !list.is_empty() && !list.ends_with('\n') {
+        list.push('\n');
+    }
+    list.push_str(PRIVATE_HEADING);
+    list.push('\n');
+    for pattern in starting_point::PRIVATE {
+        list.push_str(pattern);
+        list.push('\n');
+    }
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+    tokio::fs::write(&path, list)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// How to put a folder back when saving its starting point fails part way.
+enum Undo {
+    /// The folder had no history: the one just made is removed again. Only when
+    /// there was no `.git` in it at all before, so nothing of the person's goes.
+    RemoveHistory,
+    /// The folder had an empty history: what the person had added themselves is
+    /// put back as it was (`None` when they had added nothing).
+    RestoreAdded {
+        index: PathBuf,
+        before: Option<Vec<u8>>,
+    },
+    /// Nothing can safely be put back.
+    Nothing,
+}
+
+impl Undo {
+    async fn before(dir: &Path, history: bool) -> Self {
+        if !history {
+            return match tokio::fs::symlink_metadata(dir.join(".git")).await {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::RemoveHistory,
+                Ok(_) | Err(_) => Self::Nothing,
+            };
+        }
+        let asked = git(
+            dir,
+            &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+            QUICK,
+        )
+        .await;
+        match asked {
+            Ok(output) if output.success => {
+                let index = PathBuf::from(output.stdout.trim());
+                match tokio::fs::read(&index).await {
+                    Ok(before) => Self::RestoreAdded {
+                        index,
+                        before: Some(before),
+                    },
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        Self::RestoreAdded {
+                            index,
+                            before: None,
+                        }
+                    }
+                    Err(_) => Self::Nothing,
+                }
+            }
+            Ok(_) | Err(_) => Self::Nothing,
+        }
+    }
+
+    async fn run(self, dir: &Path) {
+        let undone = match self {
+            Self::RemoveHistory => tokio::fs::remove_dir_all(dir.join(".git")).await,
+            Self::RestoreAdded {
+                index,
+                before: Some(before),
+            } => tokio::fs::write(index, before).await,
+            Self::RestoreAdded {
+                index,
+                before: None,
+            } => match tokio::fs::remove_file(index).await {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+                Ok(()) | Err(_) => Ok(()),
+            },
+            Self::Nothing => Ok(()),
+        };
+        if let Err(error) = undone {
+            tracing::warn!(%error, "a starting point that failed could not be undone");
+        }
+    }
+}
+
 /// A new worktree for an agent, on `branch` or, when that name is taken, the first
 /// free `branch-2`, `branch-3`….
 pub(super) async fn new_agent_copy(
@@ -522,14 +980,13 @@ pub(super) async fn new_agent_copy(
     branch: &str,
     directory: Option<&str>,
     home: Option<&Path>,
-) -> Result<CreatedWorktree, String> {
-    root(dir).await?;
-    let head = git(dir, &["rev-parse", "--verify", "--quiet", "HEAD"], QUICK).await?;
+) -> Result<CreatedWorktree, CopyError> {
+    root(dir).await.map_err(CopyError::Tool)?;
+    let head = git(dir, &["rev-parse", "--verify", "--quiet", "HEAD"], QUICK)
+        .await
+        .map_err(CopyError::Tool)?;
     if !head.success {
-        return Err(
-            "nothing is committed there yet. Commit the project once, or start the agent in the project itself."
-                .to_owned(),
-        );
+        return Err(CopyError::No(NoCopy::NothingSaved));
     }
     for number in 1..=MAX_SAME_NAME {
         let name = if number == 1 {
@@ -547,14 +1004,23 @@ pub(super) async fn new_agent_copy(
             ],
             QUICK,
         )
-        .await?;
+        .await
+        .map_err(CopyError::Tool)?;
         if !taken.success {
-            return new_worktree_at(dir, &name, directory, home).await;
+            return new_worktree_at(dir, &name, directory, home)
+                .await
+                .map_err(|said| {
+                    if said == OLD_GIT {
+                        CopyError::Said(said)
+                    } else {
+                        CopyError::Tool(said)
+                    }
+                });
         }
     }
-    Err(format!(
-        "{MAX_SAME_NAME} branches are called {branch} already. Word the request differently."
-    ))
+    Err(CopyError::Said(format!(
+        "{MAX_SAME_NAME} agents were already started with these words. Word the request differently."
+    )))
 }
 
 /// Commits what is left in the copy at `folder`, then merges its branch into the one

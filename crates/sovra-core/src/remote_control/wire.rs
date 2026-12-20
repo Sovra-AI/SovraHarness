@@ -104,7 +104,28 @@ pub enum RemoteResponse {
     Error {
         code: ErrorCode,
         message: String,
+        /// More about the refusal, for phones that know to look. Left out when there
+        /// is nothing more, so a refusal reads exactly as it always did.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<ErrorDetail>,
     },
+}
+
+/// What a refusal adds to its code. Every field is optional and new ones may come:
+/// a phone reads the ones it knows and ignores the rest.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ErrorDetail {
+    /// The request needed Sovra's window and the window is closed. Access is still
+    /// on and the agents still run: only the screen cannot be shown or pressed.
+    /// [`ErrorCode::Disabled`] without this means access was revoked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub window_closed: bool,
+}
+
+impl ErrorDetail {
+    pub const WINDOW_CLOSED: Self = Self {
+        window_closed: true,
+    };
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

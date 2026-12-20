@@ -28,12 +28,21 @@ const SIZES: [(f32, f32, u16); 4] = [
 ];
 const PROJECT: &str = "/projects/garden";
 
+/// Starting an agent: the helpers and their buttons, and what Sovra asks first.
+#[path = "code_start.rs"]
+mod start;
+
 /// The next Code command, looking past what the page asks for on its own: the
-/// project's folder, and the saved conversation of an agent whose pane shows.
+/// project's folder, the saved conversation of an agent whose pane shows, and which
+/// helpers are here when New agent opens.
 fn take(commands: &async_channel::Receiver<Command>) -> CodeCommand {
     std::iter::from_fn(|| commands.try_recv().ok())
         .find_map(|command| match command {
-            Command::Code(CodeCommand::ListFolder { .. } | CodeCommand::Peek { .. }) => None,
+            Command::Code(
+                CodeCommand::ListFolder { .. }
+                | CodeCommand::Peek { .. }
+                | CodeCommand::CheckEngines,
+            ) => None,
             Command::Code(command) => Some(command),
             _ => None,
         })
@@ -340,6 +349,7 @@ fn a_new_agent_starts_from_one_box_and_gets_its_own_copy_when_one_is_busy(cx: &m
                 engine: Some("codex".into()),
                 mode: PermissionMode::Manual,
                 own_copy: true,
+                starting_point: sovra_core::code::starting_point::StartingPoint::Ask,
             })
         );
         // It could not start: the words come back and the reason is said.

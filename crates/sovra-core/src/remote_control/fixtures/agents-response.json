@@ -127,11 +127,26 @@
       "name": "Codex"
     }
   ],
+  "helpers_to_set_up": [
+    {
+      "id": "grok",
+      "label": "Not on this computer",
+      "name": "Grok",
+      "state": "not_installed"
+    },
+    {
+      "id": "opencode",
+      "label": "Not on this computer",
+      "name": "OpenCode",
+      "state": "not_installed"
+    }
+  ],
   "loading": false,
   "needs_you": 2,
   "projects": [
     {
       "busy": false,
+      "can_copy": true,
       "folder": "/home/me/shop",
       "name": "shop"
     }

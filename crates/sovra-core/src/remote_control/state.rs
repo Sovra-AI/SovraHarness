@@ -7,6 +7,8 @@ use crate::{development::UiRequest, group::DeviceId};
 pub struct RemoteFailure {
     pub code: ErrorCode,
     pub message: String,
+    /// Sent with the refusal when there is more to say than its code.
+    pub detail: Option<super::ErrorDetail>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

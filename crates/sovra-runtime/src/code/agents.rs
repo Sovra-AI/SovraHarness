@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use sovra_core::code::agent_talk;
 use sovra_core::code::board::{self, AgentState};
+use sovra_core::code::starting_point::{NoCopy, StartingPoint};
 use sovra_core::code::{AgentStart, CodeSessionSummary, inbox::Delivery};
 
 use super::{
@@ -59,7 +60,10 @@ impl Actor {
             return Err("Choose the project it should work on.".into());
         }
         if self.book.sessions.len() >= store::MAX_SESSIONS {
-            return Err("The saved session limit has been reached. Nothing was started.".into());
+            return Err(
+                "Sovra keeps as many agents as it can hold already. Archive one you have finished with, then start this one."
+                    .into(),
+            );
         }
         if let Some(id) = &start.engine {
             sovra_core::code::engine::engine(id).ok_or("Choose a helper from the list.")?;
@@ -72,6 +76,11 @@ impl Actor {
             let folder = start.folder.clone();
             return self.open_agent(start, folder, None, None).await;
         }
+        // A project that is new today has no folder yet; it gets one, and a starting
+        // point when the person agrees.
+        tokio::fs::create_dir_all(&start.folder)
+            .await
+            .map_err(|error| format!("Couldn't create the folder {}: {error}", start.folder))?;
         // Sessions hold resolved paths; the project is recognised by the same one.
         let source = tokio::fs::canonicalize(&start.folder)
             .await
@@ -80,30 +89,64 @@ impl Actor {
         let (_, loaded) = self.configured_instructions(&source).await?;
         let home = self.config.as_ref().and_then(|config| config.home.clone());
         let reports = self.reports.clone();
+        let events = self.events.clone();
         self.spawner.spawn(async move {
-            let result = git::new_agent_copy(
-                &source,
-                &board::branch_for(&start.prompt),
-                loaded.config.worktree_directory.as_deref(),
-                home.as_deref(),
-            )
-            .await;
-            let _ = reports
-                .send(Report::AgentCopyMade {
+            let report = match copy_for(&source, &start, home.as_deref(), &events).await {
+                Ok(()) => Report::AgentCopyMade {
+                    result: git::new_agent_copy(
+                        &source,
+                        &board::branch_for(&start.prompt),
+                        loaded.config.worktree_directory.as_deref(),
+                        home.as_deref(),
+                    )
+                    .await,
                     start: Box::new(start),
-                    result,
-                })
-                .await;
+                },
+                Err(answer) => Report::AgentCopyRefused {
+                    start: Box::new(start),
+                    answer,
+                },
+            };
+            let _ = reports.send(report).await;
         });
         Ok(())
+    }
+
+    /// A new agent could not have its own copy, or the person has to be asked first.
+    /// Nothing was started.
+    pub(super) async fn agent_copy_refused(&mut self, start: AgentStart, answer: NoCopyYet) {
+        let event = match (answer, start.starting_point) {
+            (NoCopyYet::Ask { files, private }, StartingPoint::Ask) => {
+                CodeEvent::StartingPointNeeded {
+                    start,
+                    files,
+                    private,
+                }
+            }
+            // Nobody can be asked from a phone: it is told like any start that failed.
+            (NoCopyYet::Ask { .. }, StartingPoint::Never | StartingPoint::Save) => {
+                CodeEvent::AgentNotStarted {
+                    title: board::title_for(&start.prompt),
+                    message: NoCopy::NothingSaved.words(),
+                }
+            }
+            (NoCopyYet::No(reason), StartingPoint::Never) => CodeEvent::AgentNotStarted {
+                title: board::title_for(&start.prompt),
+                message: reason,
+            },
+            (NoCopyYet::No(reason), StartingPoint::Ask | StartingPoint::Save) => {
+                CodeEvent::CopyNotPossible { start, reason }
+            }
+        };
+        self.emit(event).await;
     }
 
     pub(super) async fn agent_copy_made(
         &mut self,
         start: AgentStart,
-        result: Result<git::CreatedWorktree, String>,
+        result: Result<git::CreatedWorktree, git::CopyError>,
     ) -> Result<(), String> {
-        let created = result.map_err(|message| copy_not_made(&message))?;
+        let created = result.map_err(|error| error.words())?;
         // A copy of a copy still belongs to the first project.
         let project = self
             .book
@@ -327,33 +370,43 @@ impl Actor {
     }
 }
 
-/// Why an agent's own copy could not be made, without git's progress lines: only its
-/// last line says what went wrong. The way on is named, because the agent can still
-/// work in the project folder itself.
-fn copy_not_made(git_said: &str) -> String {
-    let reason = git_said
-        .lines()
-        .rev()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or("it gave no reason")
-        .trim_start_matches("fatal: ")
-        .trim_end_matches('.');
-    format!(
-        "Couldn't make a copy of the project for this agent. Git said: {reason}. You can switch off \"Give it its own copy of the project\" and start again."
-    )
+/// Why a copy is not made now: the person must be asked, or it cannot be.
+#[derive(Debug)]
+pub(super) enum NoCopyYet {
+    Ask {
+        files: usize,
+        /// Files that look private and would be left out.
+        private: usize,
+    },
+    /// The reason, in words for the person.
+    No(String),
 }
 
-#[cfg(test)]
-mod copy_tests {
-    use super::copy_not_made;
-
-    #[test]
-    fn only_the_reason_git_gave_is_shown() {
-        let said = "Preparing worktree (new branch 'sovra/x')\nfatal: could not create leading directories of '/p/.git': Permission denied\n";
-        assert_eq!(
-            copy_not_made(said),
-            "Couldn't make a copy of the project for this agent. Git said: could not create leading directories of '/p/.git': Permission denied. You can switch off \"Give it its own copy of the project\" and start again."
-        );
+/// Makes sure `source` has something to copy from: it has, or the person agreed to
+/// save a starting point and it is saved here. Otherwise says what is in the way.
+async fn copy_for(
+    source: &Path,
+    start: &AgentStart,
+    home: Option<&Path>,
+    events: &Events,
+) -> Result<(), NoCopyYet> {
+    let no = |error: git::CopyError| NoCopyYet::No(error.words());
+    match git::copy_state(source, home).await.map_err(no)? {
+        git::CopyState::Ready => Ok(()),
+        git::CopyState::NeedsStartingPoint { files, private, .. } => {
+            if start.starting_point != StartingPoint::Save {
+                return Err(NoCopyYet::Ask { files, private });
+            }
+            let saved = git::save_starting_point(source, home).await.map_err(no)?;
+            if let Some(files) = saved {
+                let _ = events
+                    .send(Event::Code(CodeEvent::StartingPointSaved {
+                        folder: start.folder.clone(),
+                        files,
+                    }))
+                    .await;
+            }
+            Ok(())
+        }
     }
 }

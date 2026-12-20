@@ -266,3 +266,46 @@ fn pairing_keeps_access_on_across_restarts_until_an_explicit_stop() {
     assert!(!forgotten.starts_at_launch());
     assert!(!forgotten.keep_on());
 }
+
+#[test]
+fn a_closed_window_is_flagged_and_other_refusals_read_as_before() {
+    let plain = RemoteResponse::Error {
+        code: ErrorCode::Disabled,
+        message: "Phone access was revoked or the request expired.".into(),
+        detail: None,
+    };
+    assert_eq!(
+        serde_json::to_value(&plain).unwrap(),
+        serde_json::json!({
+            "status": "error",
+            "code": "disabled",
+            "message": "Phone access was revoked or the request expired.",
+        }),
+        "a refusal with nothing to add has no new field"
+    );
+    let closed = RemoteResponse::Error {
+        code: ErrorCode::Disabled,
+        message: WINDOW_CLOSED_WORDS.into(),
+        detail: Some(ErrorDetail::WINDOW_CLOSED),
+    };
+    let sent = serde_json::to_value(&closed).unwrap();
+    assert_eq!(sent["code"], "disabled", "older phones still know the code");
+    assert_eq!(sent["detail"], serde_json::json!({ "window_closed": true }));
+    assert_eq!(
+        serde_json::from_value::<RemoteResponse>(sent).unwrap(),
+        closed
+    );
+    let published: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/error-window-closed-response.json")).unwrap();
+    assert_eq!(
+        serde_json::to_value(&closed).unwrap(),
+        published,
+        "the phone apps test their readers against this file"
+    );
+    // What a computer without the flag sends still reads.
+    let old = serde_json::json!({ "status": "error", "code": "disabled", "message": "x" });
+    assert!(matches!(
+        serde_json::from_value::<RemoteResponse>(old).unwrap(),
+        RemoteResponse::Error { detail: None, .. }
+    ));
+}

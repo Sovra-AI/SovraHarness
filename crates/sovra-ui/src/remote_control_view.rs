@@ -245,6 +245,18 @@ pub(crate) fn failure(code: ErrorCode, message: &str) -> RemoteFailure {
     RemoteFailure {
         code,
         message: message.into(),
+        detail: None,
+    }
+}
+
+/// The refusal for a request that needs the window while the window is closed. It
+/// keeps the `Disabled` code every phone knows and adds the flag newer ones read, so
+/// they can tell "the window is closed" from "access was revoked".
+pub(crate) fn window_closed() -> RemoteFailure {
+    RemoteFailure {
+        code: ErrorCode::Disabled,
+        message: sovra_core::remote_control::WINDOW_CLOSED_WORDS.into(),
+        detail: Some(sovra_core::remote_control::ErrorDetail::WINDOW_CLOSED),
     }
 }
 

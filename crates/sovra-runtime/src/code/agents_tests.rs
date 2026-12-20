@@ -3,6 +3,7 @@
 //! brought into the project.
 
 use super::*;
+use sovra_core::code::starting_point::{self, NoCopy, StartingPoint};
 use sovra_core::code::{AgentStart, PermissionMode};
 
 /// "Write the API" answers at once; "Tell them" looks up the other agent and writes
@@ -74,6 +75,7 @@ fn start(project: &Path, prompt: &str, mode: PermissionMode) -> CodeCommand {
         engine: None,
         mode,
         own_copy: true,
+        starting_point: StartingPoint::Ask,
     })
 }
 
@@ -224,5 +226,163 @@ async fn a_request_that_cannot_start_stays_in_the_box() {
     .await
     .expect("an answer");
     assert_eq!(draft.as_deref(), Some("Write the API"), "{errors:?}");
+    stop(client).await;
+}
+
+/// A folder of the person's own with two files and no history.
+fn plain_project(root: &Path) -> std::path::PathBuf {
+    let folder = root.canonicalize().unwrap().join("garden");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("index.html"), "<h1>Garden</h1>\n").unwrap();
+    std::fs::write(folder.join("plants.txt"), "roses\n").unwrap();
+    // A password file: never part of what is saved.
+    std::fs::write(folder.join(".env"), "KEY=secret\n").unwrap();
+    folder
+}
+
+fn start_with(project: &Path, starting_point: StartingPoint) -> CodeCommand {
+    CodeCommand::StartAgent(AgentStart {
+        folder: project.to_string_lossy().into_owned(),
+        prompt: "Plant the beds".into(),
+        engine: None,
+        mode: PermissionMode::Manual,
+        own_copy: true,
+        starting_point,
+    })
+}
+
+#[tokio::test]
+async fn a_folder_with_no_history_is_asked_about_once_then_each_agent_gets_a_copy() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = plain_project(root.path());
+    let client = client_without_files(&root.path().join("code"));
+
+    send(&client, start_with(&folder, StartingPoint::Ask));
+    let asked = event(&client, |event| {
+        matches!(
+            event,
+            CodeEvent::StartingPointNeeded { .. }
+                | CodeEvent::Opened(_)
+                | CodeEvent::AgentNotStarted { .. }
+        )
+    })
+    .await;
+    let CodeEvent::StartingPointNeeded {
+        start,
+        files,
+        private,
+    } = asked
+    else {
+        panic!("the person is asked first: {asked:?}");
+    };
+    assert_eq!((files, private), (2, 1), "the .env is left out and counted");
+    assert_eq!(
+        starting_point::question(files),
+        "To give each agent its own copy, Sovra needs to save a starting point of this folder (2 files). Save it?"
+    );
+    assert!(
+        !folder.join(".git").exists(),
+        "nothing is saved before a yes"
+    );
+
+    // Yes: the same start again, now allowed to save.
+    send(
+        &client,
+        CodeCommand::StartAgent(AgentStart {
+            starting_point: StartingPoint::Save,
+            ..start
+        }),
+    );
+    let saved = event(&client, |event| {
+        matches!(event, CodeEvent::StartingPointSaved { .. })
+    })
+    .await;
+    assert_eq!(
+        saved,
+        CodeEvent::StartingPointSaved {
+            folder: folder.to_string_lossy().into_owned(),
+            files: 2
+        }
+    );
+    let first = started(&client).await;
+    assert!(first.worktree_root.is_some(), "it works in its own copy");
+    assert_eq!(first.project.as_deref(), folder.to_str());
+
+    // The second agent is not asked again.
+    send(&client, start_with(&folder, StartingPoint::Ask));
+    let second = event(&client, |event| {
+        matches!(
+            event,
+            CodeEvent::StartingPointNeeded { .. } | CodeEvent::Opened(_)
+        )
+    })
+    .await;
+    let CodeEvent::Opened(second) = second else {
+        panic!("asked twice: {second:?}");
+    };
+    assert_ne!(second.folder, first.folder);
+    assert!(second.worktree_root.is_some());
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn a_start_nobody_can_be_asked_about_says_why_and_saves_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = plain_project(root.path());
+    let client = client_without_files(&root.path().join("code"));
+    // From a phone: nobody is there to answer the question.
+    send(&client, start_with(&folder, StartingPoint::Never));
+    let refused = event(&client, |event| {
+        matches!(
+            event,
+            CodeEvent::AgentNotStarted { .. }
+                | CodeEvent::StartingPointNeeded { .. }
+                | CodeEvent::Opened(_)
+        )
+    })
+    .await;
+    assert_eq!(
+        refused,
+        CodeEvent::AgentNotStarted {
+            title: "Plant the beds".into(),
+            message: NoCopy::NothingSaved.words(),
+        }
+    );
+    assert!(!folder.join(".git").exists());
+
+    // A folder that cannot be copied at all says so with the start that was asked,
+    // so the page can offer to start it without a copy.
+    let inner = folder.join("beds");
+    std::fs::create_dir_all(&inner).unwrap();
+    let init = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&folder)
+        .args(["init", "--quiet"])
+        .status()
+        .unwrap();
+    assert!(init.success());
+    send(&client, start_with(&inner, StartingPoint::Ask));
+    let refused = event(&client, |event| {
+        matches!(
+            event,
+            CodeEvent::CopyNotPossible { .. }
+                | CodeEvent::StartingPointNeeded { .. }
+                | CodeEvent::Opened(_)
+        )
+    })
+    .await;
+    let CodeEvent::CopyNotPossible { start, reason } = refused else {
+        panic!("{refused:?}");
+    };
+    assert!(start.own_copy);
+    assert_eq!(start.folder, inner.to_string_lossy());
+    assert_eq!(
+        reason,
+        NoCopy::InsideAnotherProject {
+            project: "garden".into()
+        }
+        .words()
+    );
+    assert!(!inner.join(".git").exists());
     stop(client).await;
 }

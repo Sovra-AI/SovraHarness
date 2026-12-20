@@ -25,10 +25,16 @@ pub use transport::{
     IncomingRequest, RemoteConnection, RemoteEndpoint, RemoteHandshake, RemoteReply,
 };
 pub use wire::{
-    ErrorCode, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, PairingTicket, RemoteOperation,
+    ErrorCode, ErrorDetail, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, PairingTicket, RemoteOperation,
     RemoteRequest, RemoteResponse, WireError,
 };
 pub use workspace::WorkspaceOperation;
+
+/// Said to a phone whose request needs the window while it is closed. The words
+/// older phones show; newer ones read [`ErrorDetail::window_closed`] and say it in
+/// their own language.
+pub const WINDOW_CLOSED_WORDS: &str =
+    "Sovra's window is closed on the computer. Open Sovra there to see and use its screen.";
 
 pub const REMOTE_ALPN: &[u8] = b"sovra/remote-control/1";
 pub const PROTOCOL_VERSION: u16 = 1;

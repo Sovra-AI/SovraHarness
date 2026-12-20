@@ -480,6 +480,7 @@ impl RemoteConnection for Connection {
                 .send(RemoteResponse::Error {
                     code: ErrorCode::InvalidRequest,
                     message: "Malformed remote request.".into(),
+                    detail: None,
                 })
                 .await?;
             Err(TransportError::Protocol("Malformed remote request".into()))

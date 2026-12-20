@@ -32,6 +32,10 @@ pub const MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
 /// (`mcp__sovra__search_knowledge`, `sovra__search_knowledge`).
 const KNOWLEDGE_TOOL: &str = "search_knowledge";
 
+/// Sign-in methods tried for one press of **Sign in**; an engine that lists more is
+/// not asked about the rest.
+pub const MAX_SIGN_IN_METHODS: usize = 4;
+
 /// The JSON-RPC error an engine answers with when nobody is signed in.
 const AUTH_REQUIRED: i64 = -32000;
 /// JSON-RPC's code for "something went wrong in here".
@@ -277,6 +281,12 @@ pub struct Hello {
     pub http_tools: bool,
     /// Sign-in methods it offers, by id.
     pub auth_methods: Vec<String>,
+    /// Those of them the engine carries out itself when asked ([`authenticate`]),
+    /// in the order it listed them: it opens its own sign-in page and waits. The
+    /// other kinds need something Sovra does not have (a key in the environment) or
+    /// a terminal the client runs, which Sovra does with the tool's own login
+    /// command instead.
+    pub sign_in_methods: Vec<String>,
 }
 
 impl Hello {
@@ -300,6 +310,13 @@ impl Hello {
                 .iter()
                 .filter_map(|method| text(method, "id"))
                 .map(str::to_owned)
+                .collect(),
+            sign_in_methods: list(result, "authMethods")
+                .iter()
+                .filter(|method| matches!(text(method, "type"), None | Some("agent")))
+                .filter_map(|method| text(method, "id"))
+                .map(str::to_owned)
+                .take(MAX_SIGN_IN_METHODS)
                 .collect(),
         }
     }

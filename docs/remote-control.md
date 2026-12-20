@@ -59,6 +59,13 @@ of agents, allowing a step, answers and messages keep working. Anything that nee
 computer's screen is answered "Sovra's window is closed on the computer", and the phone
 cannot open the window. A phone cannot quit Sovra either.
 
+That refusal keeps the `disabled` code and adds `"detail": {"window_closed": true}`
+([fixture](../crates/sovra-core/src/remote_control/fixtures/error-window-closed-response.json)).
+A phone app that reads `detail.window_closed` can say "Sovra's window is closed on your
+computer. Your agents are still running." and keep the Agents list and the bell usable,
+because `agents` reads and `agent` requests do not need the window. `disabled` without
+that flag still means access was revoked or the request expired.
+
 Sleep does not unpair a phone. While the computer is asleep a phone cannot reach
 it. When it wakes, a gap of more than 30 seconds between the one-second checks
 (the monotonic clock stops during sleep on macOS and Linux; both clocks jump on
@@ -201,7 +208,11 @@ The outer request has `version` and `operation`; `operation.op` is `pair`, `hell
 are represented by 64 hexadecimal characters. Requests cannot supply a claimed
 phone identity. Replies use the `status` tag: `paired`, `ready`, `result` or
 `error`. Error codes are stable machine-readable values; clients display the
-accompanying message but must not parse it to decide behavior.
+accompanying message but must not parse it to decide behavior. An error may carry an
+optional `detail` object. Its only field so far is the boolean `window_closed`, sent
+(as `true`) only with `disabled` when the request needed Sovra's window and the window
+is closed. `detail` is left out when there is nothing to add, more fields may be added
+to it, and a client ignores the ones it does not know.
 
 QR links use `sovra://remote-control?ticket=<percent-encoded JSON>`. The ticket
 contains `version`, `address` (desktop public key plus hints) and `secret`. An optional
@@ -327,7 +338,7 @@ new phone is being paired. `query.kind` is one of:
 | `schedules` | none | `schedules`: `[{id, name, cadence, next, status: "active"\|"paused", last}]` in the Schedules page's own words; `time_zone` |
 | `skills` | none | `skills`: `[{name, title, description, argument_hint, workspace}]`, enabled ones only. `workspace` is the plugin id when the skill opens a plugin workspace, otherwise `null` |
 | `notifications` | `limit` (1–200, default 50) | `notifications`: `[{key, kind: "update"\|"schedule"\|"general"\|"agent", priority: "low"\|"normal"\|"high", title, body, at_ms, read, count, action: {label, detail}\|null}]` newest first; `unread` (the bell's count: unread normal and high items); `total`; `update`: `{current, status, summary}` or null |
-| `agents` | `limit` (1–200, default 50) | `agents`: one card per coding agent, the ones that need the person first: `id`, `number` (the agent's own number on the Agents page, or null), `title`, `project`, `branch`, `helper`, `own_copy`, `state` (`needs_you`, `stuck`, `finished`, `working` or `quiet`), `label` (the word to show), `since_ms` (when it entered that state), `last_active_ms` (when the agent itself last did something, or null when the computer does not know), `doing`, `steps`, `plan` (`{done, total}` or null), `files_changed`, `shared_files`, `last_words` and `asks`. Also `total`, `needs_you`, `working`, `projects` (`{folder, name, busy}`), `helpers` (`{id, name}`, where a null id is Sovra's own) and `loading`, true while the computer still reads its sessions |
+| `agents` | `limit` (1–200, default 50) | `agents`: one card per coding agent, the ones that need the person first: `id`, `number` (the agent's own number on the Agents page, or null), `title`, `project`, `branch`, `helper`, `own_copy`, `state` (`needs_you`, `stuck`, `finished`, `working` or `quiet`), `label` (the word to show), `since_ms` (when it entered that state), `last_active_ms` (when the agent itself last did something, or null when the computer does not know), `doing`, `steps`, `plan` (`{done, total}` or null), `files_changed`, `shared_files`, `last_words` and `asks`. Also `total`, `needs_you`, `working`, `projects` (`{folder, name, busy, can_copy}`; `can_copy` is optional: true when an agent can be given its own copy of that project now, false when the folder has no starting point saved yet, and left out while the computer does not know), `helpers` (`{id, name}`, where a null id is Sovra's own; only helpers an agent can be started with now), `helpers_to_set_up` (optional; `{id, name, state, label}` for each helper that is not ready, with `state` `needs_sign_in` or `not_installed` and `label` the words to show; never offer these as a choice) and `loading`, true while the computer still reads its sessions |
 | `folders` | `path` (optional; the person's own folder when left out) | The folders inside `path`, to choose where a project is or goes: `path`, `name`, `parent` (null at the top), `repository`, `folders` (`{path, name, repository}`, at most 500, by name, hidden ones left out), `more` when the list was cut, and `places` (`{path, name}`): the person's folder, where their projects are, other disks. Never files. A folder that cannot be opened is `invalid_request` with words for the person, or `storage_unavailable` when `path` was left out |
 | `outputs` | `chat` (chat or Code session id) | `outputs`, up to 200 saved results, newest first. Each has an id, title, kind, suggested file name and version timestamp. |
 | `output` | `chat`, `id`, `updated_at_ms`, `offset` | Up to 64 KiB of exported UTF-8 text. The reply echoes id, version and byte offset. Use `next` as the following offset until it is null. A missing item, wrong session, changed version or invalid offset is refused. A `static_website` result carries a JSON object with text files keyed by relative path and an `index.html` entry point. |
@@ -367,7 +378,7 @@ and the reply [`notifications-response.json`](../crates/sovra-core/src/remote_co
 | `reply` | `agent`, `call`, `answers` (a list of answers per question) | Answers its question |
 | `send` | `agent`, `text` | Sends it a message, as the person |
 | `stop` | `agent` | Stops it |
-| `start` | `project`, `new_folder` (optional), `text`, `helper` (optional), `own_copy` | Starts a new one in `project`, any folder of the computer, or in a new folder of that name made inside it (then `own_copy` is false) |
+| `start` | `project`, `new_folder` (optional), `text`, `helper` (optional), `own_copy` | Starts a new one in `project`, any folder of the computer, or in a new folder of that name made inside it (then `own_copy` is false). With `own_copy` in a project whose `can_copy` is false the request is refused in plain words: only the person at the computer can agree to save a starting point. A `helper` listed in `helpers_to_set_up` is refused too |
 | `open_project` | `folder`, `new_folder` (optional) | Opens a folder, or a new one made inside it, as a project without a task |
 
 What a phone cannot do this way is part of the contract, in

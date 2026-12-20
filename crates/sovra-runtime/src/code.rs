@@ -21,6 +21,7 @@ mod preview;
 mod project_config;
 mod saving;
 mod shadow;
+mod sign_ins;
 mod skill_files;
 mod slash;
 mod store;
@@ -241,7 +242,34 @@ enum Report {
     /// The copy of the project for a new agent is ready, or couldn't be made.
     AgentCopyMade {
         start: Box<sovra_core::code::AgentStart>,
-        result: Result<git::CreatedWorktree, String>,
+        result: Result<git::CreatedWorktree, git::CopyError>,
+    },
+    /// A helper offers no sign-in of its own: its login command runs in a terminal.
+    SignInTerminal {
+        engine: &'static sovra_core::code::engine::CodeEngine,
+        press: sign_ins::Press,
+        program: std::ffi::OsString,
+        args: &'static [&'static str],
+        variables: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+        cols: u16,
+        rows: u16,
+    },
+    /// A sign-in came to an end, one way or the other: `sign_in` is where it stands.
+    SignInEnded {
+        engine: &'static str,
+        press: sign_ins::Press,
+        sign_in: Option<sovra_core::code::engine::EngineSignIn>,
+    },
+    /// Something was learnt about a helper's account away from any sign-in. The
+    /// actor decides whether it is shown ([`sign_ins::SignIns`]).
+    AccountHeard {
+        engine: &'static str,
+        heard: AccountHeard,
+    },
+    /// A new agent cannot have its own copy as things stand; nothing was started.
+    AgentCopyRefused {
+        start: Box<sovra_core::code::AgentStart>,
+        answer: agents::NoCopyYet,
     },
     /// One agent writes to another; the answer goes back to the writer.
     AgentMessage {
@@ -263,6 +291,90 @@ enum Report {
             sovra_core::code::SlashCommand,
         )>,
     },
+}
+
+/// What was learnt about a helper's account.
+enum AccountHeard {
+    /// A routine look asked it: `None` when it opened an empty conversation.
+    Looked(Option<sovra_core::code::engine::EngineSignIn>),
+    /// A real request ended; `refused` when it was turned away for sign-in.
+    Request { refused: bool },
+}
+
+/// Keeps the list of helpers true to what a helper just said: a request it refused
+/// because nobody is signed in marks it so, and one it took clears the mark.
+fn note_sign_in(
+    reports: &Sender<Report>,
+    engine: &'static sovra_core::code::engine::CodeEngine,
+    error: Option<&str>,
+) {
+    let refused = match error {
+        None => false,
+        Some(message) if message == engine.sign_in_hint => true,
+        // Any other failure says nothing about the account.
+        Some(_) => return,
+    };
+    let _ = reports.try_send(Report::AccountHeard {
+        engine: engine.id,
+        heard: AccountHeard::Request { refused },
+    });
+}
+
+/// How a helper's own login command came to an end.
+#[derive(Clone, Copy)]
+struct LoginEnd {
+    /// The command said it succeeded.
+    worked: bool,
+    /// The person closed its terminal before it ended.
+    closed: bool,
+    /// Whether the helper's own word on being signed in is taken. Not when it
+    /// refused real work while agreeing to open an empty conversation.
+    ask_helper: bool,
+}
+
+/// Where a helper's sign-in stands once its login command has ended. The helper
+/// itself is asked; when it gives no clear answer, or its answer is doubted, the
+/// command's own word is taken. A command that ended badly by itself is said to
+/// have failed, so the person is not left with nothing but the same button.
+async fn sign_in_after(
+    engine: &'static sovra_core::code::engine::CodeEngine,
+    reach: &engine::Reach,
+    end: LoginEnd,
+) -> Option<sovra_core::code::engine::EngineSignIn> {
+    use sovra_core::code::engine::EngineSignIn;
+    let account = if end.ask_helper {
+        engine::account(engine, reach, true).await
+    } else {
+        engine::Account::Unknown
+    };
+    match account {
+        engine::Account::SignedIn => None,
+        engine::Account::Unknown if end.worked => None,
+        engine::Account::SignedOut | engine::Account::Unknown if end.closed => {
+            Some(EngineSignIn::Needed)
+        }
+        engine::Account::SignedOut | engine::Account::Unknown => Some(EngineSignIn::Failed(
+            sovra_core::code::engine::SIGN_IN_ENDED_EARLY.to_owned(),
+        )),
+    }
+}
+
+/// Asks one helper whether somebody is signed in and tells the actor. Nothing is
+/// said when nothing was learnt: what is shown stays as it is.
+async fn look_at_account(
+    engine: &'static sovra_core::code::engine::CodeEngine,
+    reach: engine::Reach,
+    reports: Sender<Report>,
+) {
+    let sign_in = match engine::account(engine, &reach, false).await {
+        engine::Account::SignedIn => None,
+        engine::Account::SignedOut => Some(sovra_core::code::engine::EngineSignIn::Needed),
+        engine::Account::Unknown => return,
+    };
+    let _ = reports.try_send(Report::AccountHeard {
+        engine: engine.id,
+        heard: AccountHeard::Looked(sign_in),
+    });
 }
 
 /// The session whose turn a command needs settled first. While that turn is being
@@ -308,6 +420,9 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::SetEngine { .. }
         | CodeCommand::SetEngineOption { .. }
         | CodeCommand::FindEngines
+        | CodeCommand::CheckEngines
+        | CodeCommand::SignInEngine { .. }
+        | CodeCommand::CancelSignIn { .. }
         | CodeCommand::InstallEngine { .. }
         | CodeCommand::SaveDraft { .. }
         | CodeCommand::Stop { .. }
@@ -503,6 +618,7 @@ impl CodeRuntime {
                 services,
                 knowledge_server,
                 installing: HashSet::new(),
+                sign_ins: sign_ins::SignIns::default(),
                 installed,
                 store: None,
                 approvals: None,
@@ -707,6 +823,8 @@ struct Actor {
     /// Engines whose installer is running, so a second press does not start a
     /// second one; each task says here when it has ended.
     installing: HashSet<&'static str>,
+    /// Sign-ins under way and helpers that refused real work for want of one.
+    sign_ins: sign_ins::SignIns,
     installed: Sender<&'static str>,
     store: Option<Store>,
     approvals: Option<approvals::Approvals>,
@@ -933,6 +1051,50 @@ impl Actor {
                     self.emit(CodeEvent::AgentNotStarted { title, message })
                         .await;
                 }
+            }
+            Report::SignInTerminal {
+                engine,
+                press,
+                program,
+                args,
+                variables,
+                cols,
+                rows,
+            } => {
+                // One the person stopped in the meantime opens nothing.
+                if self.sign_ins.current(engine.id, press) {
+                    self.sign_in_terminal(engine, press, program, args, variables, cols, rows)
+                        .await;
+                }
+            }
+            Report::SignInEnded {
+                engine,
+                press,
+                sign_in,
+            } => {
+                if self.sign_ins.ended(engine, press, sign_in.is_none()) {
+                    self.emit(CodeEvent::EngineSignIn {
+                        engine: engine.to_owned(),
+                        sign_in,
+                    })
+                    .await;
+                }
+            }
+            Report::AccountHeard { engine, heard } => {
+                let show = match heard {
+                    AccountHeard::Looked(sign_in) => self.sign_ins.checked(engine, sign_in),
+                    AccountHeard::Request { refused } => self.sign_ins.request(engine, refused),
+                };
+                if let sign_ins::Show::Stands(sign_in) = show {
+                    self.emit(CodeEvent::EngineSignIn {
+                        engine: engine.to_owned(),
+                        sign_in,
+                    })
+                    .await;
+                }
+            }
+            Report::AgentCopyRefused { start, answer } => {
+                self.agent_copy_refused(*start, answer).await;
             }
             Report::AgentMessage {
                 from,
@@ -1766,6 +1928,11 @@ impl Actor {
                 value,
             } => self.set_engine_option(&session_id, option, value)?,
             CodeCommand::FindEngines => self.find_engines(),
+            CodeCommand::CheckEngines => self.check_engines(),
+            CodeCommand::SignInEngine { engine, cols, rows } => {
+                self.sign_in_engine(&engine, cols, rows)?;
+            }
+            CodeCommand::CancelSignIn { engine } => self.cancel_sign_in(&engine).await?,
             CodeCommand::InstallEngine { engine } => self.install_engine(&engine)?,
             CodeCommand::SaveDraft { session_id, draft } => {
                 // The box empties itself on Send; a refused message stays the draft.
@@ -2199,7 +2366,19 @@ impl Actor {
             } => {
                 // Dropping it ends the shell. A terminal that was never open (or
                 // is already closed) is told closed again, so the page can rely on it.
-                self.consoles.remove(&(session_id.clone(), console));
+                let was_open = self
+                    .consoles
+                    .remove(&(session_id.clone(), console))
+                    .is_some();
+                // A sign-in closed half way: the helper is asked how it stands now.
+                // One that ended by itself has said so already.
+                if was_open
+                    && let Some(engine) =
+                        sovra_core::code::engine::sign_in_terminal_engine(&session_id)
+                    && let Some(press) = self.sign_ins.under_way(engine.id)
+                {
+                    self.sign_in_checked(engine, press);
+                }
                 self.emit(CodeEvent::Console {
                     session_id,
                     console,
@@ -5016,6 +5195,238 @@ impl Actor {
         });
     }
 
+    /// What starting a helper outside any project needs.
+    fn reach(&self) -> engine::Reach {
+        engine::Reach {
+            environment: self
+                .services
+                .commands
+                .as_ref()
+                .map(crate::terminal::CommandHost::environment),
+            home: self.config.as_ref().and_then(|config| config.home.clone()),
+            spawner: self.spawner.clone(),
+            version: env!("CARGO_PKG_VERSION"),
+        }
+    }
+
+    /// Looks for each engine's program, then asks every one that is here (and need
+    /// not be fetched first) whether somebody is signed in. Off the actor; what is
+    /// found comes back to it ([`Report::AccountHeard`]), so an answer that took a
+    /// while cannot undo a sign-in the person started in the meantime.
+    fn check_engines(&self) {
+        let reach = self.reach();
+        let events = self.events.clone();
+        let reports = self.reports.clone();
+        let busy = self.sign_ins.busy();
+        self.spawner.spawn(async move {
+            let found = engine::found(reach.environment.as_ref(), reach.home.as_deref()).await;
+            let _ = events.try_send(Event::Code(CodeEvent::EnginesFound {
+                engines: found.clone(),
+            }));
+            let asked = sovra_core::code::engine::ENGINES
+                .iter()
+                // A sign-in that is under way says how it ended by itself.
+                .filter(|engine| {
+                    found.iter().any(|id| id == engine.id) && !busy.contains(&engine.id)
+                })
+                .map(|engine| look_at_account(engine, reach.clone(), reports.clone()));
+            futures::future::join_all(asked).await;
+        });
+    }
+
+    /// Signs the person in to a helper off the actor, because they pressed **Sign
+    /// in**: through the helper itself when it offers that, otherwise by its own
+    /// login command in a terminal ([`Self::sign_in_terminal`]).
+    fn sign_in_engine(&mut self, engine: &str, cols: u16, rows: u16) -> Result<(), String> {
+        use sovra_core::code::engine::EngineSignIn;
+        let engine =
+            sovra_core::code::engine::engine(engine).ok_or("Choose a helper from the list.")?;
+        let Some(press) = self.sign_ins.begin(engine.id) else {
+            return Ok(());
+        };
+        // A helper that refused real work is not asked whether it is signed in:
+        // it would open an empty conversation and the press would do nothing.
+        let probe_first = !self.sign_ins.was_refused(engine.id);
+        let reach = self.reach();
+        let reports = self.reports.clone();
+        let _ = self.events.try_send(Event::Code(CodeEvent::EngineSignIn {
+            engine: engine.id.to_owned(),
+            sign_in: Some(EngineSignIn::Working),
+        }));
+        let task = self.spawner.spawn(async move {
+            let report = match engine::sign_in(engine, &reach, probe_first).await {
+                engine::SignIn::Done => Report::SignInEnded {
+                    engine: engine.id,
+                    press,
+                    sign_in: None,
+                },
+                engine::SignIn::Walkthrough => Report::SignInEnded {
+                    engine: engine.id,
+                    press,
+                    sign_in: Some(EngineSignIn::Walkthrough),
+                },
+                engine::SignIn::Terminal {
+                    program,
+                    args,
+                    variables,
+                } => Report::SignInTerminal {
+                    engine,
+                    press,
+                    program,
+                    args,
+                    variables,
+                    cols,
+                    rows,
+                },
+            };
+            let _ = reports.send(report).await;
+        });
+        self.sign_ins.asking(engine.id, press, task.abort_handle());
+        Ok(())
+    }
+
+    /// Stops a sign-in, because the person pressed **Stop signing in**: the helper
+    /// is no longer waited for and its terminal, if one is open, goes. The helper
+    /// reads "needs sign-in" again; the next look at the helpers corrects that if
+    /// somebody was signed in after all.
+    async fn cancel_sign_in(&mut self, engine: &str) -> Result<(), String> {
+        let engine =
+            sovra_core::code::engine::engine(engine).ok_or("Choose a helper from the list.")?;
+        if !self.sign_ins.cancel(engine.id) {
+            return Ok(());
+        }
+        let session_id = sovra_core::code::engine::sign_in_terminal(engine.id);
+        let key = (session_id.clone(), sovra_core::code::console::FIRST);
+        if self.consoles.remove(&key).is_some() {
+            self.emit(CodeEvent::Console {
+                session_id,
+                console: sovra_core::code::console::FIRST,
+                screen: None,
+            })
+            .await;
+        }
+        self.emit(CodeEvent::EngineSignIn {
+            engine: engine.id.to_owned(),
+            sign_in: Some(sovra_core::code::engine::EngineSignIn::Needed),
+        })
+        .await;
+        Ok(())
+    }
+
+    /// Runs a helper's own login command in a terminal the page shows. What is typed
+    /// there goes to that program only; Sovra keeps none of it.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is a distinct part of one login command and its terminal"
+    )]
+    async fn sign_in_terminal(
+        &mut self,
+        engine: &'static sovra_core::code::engine::CodeEngine,
+        press: sign_ins::Press,
+        program: std::ffi::OsString,
+        args: &'static [&'static str],
+        variables: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+        cols: u16,
+        rows: u16,
+    ) {
+        use sovra_core::code::engine::EngineSignIn;
+        let session_id = sovra_core::code::engine::sign_in_terminal(engine.id);
+        let key = (session_id.clone(), sovra_core::code::console::FIRST);
+        let folder = self
+            .config
+            .as_ref()
+            .and_then(|config| config.home.clone())
+            .unwrap_or_else(std::env::temp_dir);
+        let (reach, reports) = (self.reach(), self.reports.clone());
+        let spawner = self.spawner.clone();
+        let ask_helper = !self.sign_ins.was_refused(engine.id);
+        let after = Box::new(move |worked: bool| {
+            // Called from the terminal's own task once the program has ended.
+            spawner.spawn(async move {
+                let end = LoginEnd {
+                    worked,
+                    closed: false,
+                    ask_helper,
+                };
+                let sign_in = sign_in_after(engine, &reach, end).await;
+                let _ = reports
+                    .send(Report::SignInEnded {
+                        engine: engine.id,
+                        press,
+                        sign_in,
+                    })
+                    .await;
+            });
+        });
+        let opened = match sovra_core::code::console::may_open(0, self.consoles.len()) {
+            Ok(()) => console::Console::run(
+                console::Program {
+                    command: program,
+                    args,
+                    variables,
+                    after,
+                },
+                &folder,
+                cols,
+                rows,
+                session_id.clone(),
+                self.events.clone(),
+                &self.spawner,
+            ),
+            Err(full) => Err(full.to_owned()),
+        };
+        let sign_in = match opened {
+            Ok(open) => {
+                let screen = open.screen();
+                // A terminal left from an earlier try is replaced, never kept beside.
+                self.consoles.insert(key, open);
+                self.emit(CodeEvent::Console {
+                    session_id,
+                    console: sovra_core::code::console::FIRST,
+                    screen: Some(screen),
+                })
+                .await;
+                EngineSignIn::Terminal {
+                    command: engine.login_words().unwrap_or_default(),
+                }
+            }
+            Err(why) => {
+                self.sign_ins.ended(engine.id, press, false);
+                EngineSignIn::Failed(why)
+            }
+        };
+        self.emit(CodeEvent::EngineSignIn {
+            engine: engine.id.to_owned(),
+            sign_in: Some(sign_in),
+        })
+        .await;
+    }
+
+    /// Asks a helper how its sign-in stands after the person closed its terminal,
+    /// and says so.
+    fn sign_in_checked(
+        &self,
+        engine: &'static sovra_core::code::engine::CodeEngine,
+        press: sign_ins::Press,
+    ) {
+        let (reach, reports) = (self.reach(), self.reports.clone());
+        let end = LoginEnd {
+            worked: false,
+            closed: true,
+            ask_helper: !self.sign_ins.was_refused(engine.id),
+        };
+        self.spawner.spawn(async move {
+            let sign_in = sign_in_after(engine, &reach, end).await;
+            let _ = reports
+                .send(Report::SignInEnded {
+                    engine: engine.id,
+                    press,
+                    sign_in,
+                })
+                .await;
+        });
+    }
+
     /// Runs an engine's own installer off the actor, because the person pressed
     /// **Install**. Says it started, then how it ended, then looks for every engine
     /// again so the picker shows it without a restart.
@@ -5039,6 +5450,7 @@ impl Actor {
         let home = self.config.as_ref().and_then(|config| config.home.clone());
         let events = self.events.clone();
         let installed = self.installed.clone();
+        let (reach, reports) = (self.reach(), self.reports.clone());
         let _ = events.try_send(Event::Code(CodeEvent::EngineInstall {
             engine: engine.id.to_owned(),
             install: Some(sovra_core::code::engine::EngineInstall::Installing),
@@ -5048,12 +5460,18 @@ impl Actor {
                 .await
                 .err()
                 .map(sovra_core::code::engine::EngineInstall::Failed);
+            let worked = install.is_none();
+            if worked {
+                // A helper that is new here has nobody signed in, as a rule: it is
+                // asked before its row is shown, so the row never reads Ready first.
+                look_at_account(engine, reach, reports).await;
+            }
+            let engines = engine::found(environment.as_ref(), home.as_deref()).await;
+            let _ = events.try_send(Event::Code(CodeEvent::EnginesFound { engines }));
             let _ = events.try_send(Event::Code(CodeEvent::EngineInstall {
                 engine: engine.id.to_owned(),
                 install,
             }));
-            let engines = engine::found(environment.as_ref(), home.as_deref()).await;
-            let _ = events.try_send(Event::Code(CodeEvent::EnginesFound { engines }));
             let _ = installed.send(engine.id).await;
         });
         Ok(())
@@ -5289,6 +5707,7 @@ impl Actor {
             self.titled.clone(),
             self.spawner.clone(),
         );
+        let reports = self.reports.clone();
         let after = self.after_interruption(&session_id).await;
         let mark = leftovers::mark(self.events.records.run().as_ref(), &session_id);
         let mut preview = self.turn_preview().await;
@@ -5398,6 +5817,7 @@ impl Actor {
                             (started, joined, joined && resume.is_some())
                         }
                         Err(message) => {
+                            note_sign_in(&reports, chosen, Some(&message));
                             let _ = finished
                                 .send(Finished {
                                     session_id: session.id.clone(),
@@ -5507,6 +5927,7 @@ impl Actor {
                     preview.after_commands(&shared, &events, data).await;
                 }
             }
+            note_sign_in(&reports, chosen, result.as_ref().err().map(String::as_str));
             let _ = finished
                 .send(Finished {
                     session_id: session.id.clone(),

@@ -944,6 +944,7 @@ async fn a_neighbour_that_says_push_freely_does_not_let_the_cut_short_push_run_u
             engine: None,
             mode: PermissionMode::Manual,
             own_copy: false,
+            starting_point: sovra_core::code::starting_point::StartingPoint::Ask,
         }),
     );
     let CodeEvent::Opened(second) =

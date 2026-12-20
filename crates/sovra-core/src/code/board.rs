@@ -213,6 +213,9 @@ pub struct AgentCard {
     pub plan: Option<(usize, usize)>,
     /// Project-relative files it changed in this run of Sovra.
     pub files: BTreeSet<String>,
+    /// Whether its folder has a starting point agents can be copied from: `None`
+    /// until Sovra has looked.
+    pub saved_point: Option<bool>,
     /// Its own copy may hold work the project does not have. Not read from `files`: a
     /// command can change files without Sovra seeing which.
     pub to_bring_in: bool,
@@ -469,6 +472,8 @@ pub struct AgentBoard {
     pub loaded: bool,
     /// The other helpers installed on this computer, by id.
     pub helpers: Vec<String>,
+    /// Those of them nobody is signed in to, as far as Sovra has heard.
+    pub signed_out: BTreeSet<String>,
 }
 
 impl AgentBoard {
@@ -610,6 +615,49 @@ impl AgentBoard {
         projects
     }
 
+    /// Whether an agent can be given its own copy of the project at `folder` right
+    /// now, without anything being asked first. `None` when Sovra has not looked,
+    /// or has no agent working in that folder itself to look through.
+    pub fn can_copy(&self, folder: &str) -> Option<bool> {
+        let mut known = None;
+        for card in self.cards.values().filter(|card| !card.archived) {
+            if !same_folder(&card.project, folder) {
+                continue;
+            }
+            // A copy exists only of a project that has something to copy.
+            if card.own_copy {
+                return Some(true);
+            }
+            if same_folder(&card.folder, folder) && card.saved_point.is_some() {
+                known = card.saved_point;
+            }
+        }
+        known
+    }
+
+    /// The other helpers that can be given work now: here and signed in.
+    pub fn ready_helpers(&self) -> impl Iterator<Item = &'static engine::CodeEngine> {
+        engine::ENGINES.iter().filter(|known| {
+            self.helpers.iter().any(|id| id == known.id) && !self.signed_out.contains(known.id)
+        })
+    }
+
+    /// The helpers that need something first, with what: `needs_sign_in` or
+    /// `not_installed`.
+    pub fn helpers_to_set_up(
+        &self,
+    ) -> impl Iterator<Item = (&'static engine::CodeEngine, engine::HelperState)> {
+        engine::ENGINES.iter().filter_map(|known| {
+            if !self.helpers.iter().any(|id| id == known.id) {
+                Some((known, engine::HelperState::NotInstalled))
+            } else if self.signed_out.contains(known.id) {
+                Some((known, engine::HelperState::NeedsSignIn))
+            } else {
+                None
+            }
+        })
+    }
+
     /// Agents the person should look at: waiting for an answer, or interrupted when
     /// Sovra stopped and not yet carried on or left. The mark beside Code shows it,
     /// so someone who opens Sovra after a crash sees it from any page.
@@ -711,9 +759,30 @@ impl AgentBoard {
                 Some(session_id)
             }
             CodeEvent::Git { session_id, status } => {
-                self.card(session_id)?.branch =
-                    status.as_ref().and_then(|status| status.branch.clone());
+                let card = self.card(session_id)?;
+                card.branch = status.as_ref().and_then(|status| status.branch.clone());
+                card.saved_point = Some(
+                    status
+                        .as_ref()
+                        .is_some_and(|status| status.commit.is_some()),
+                );
                 Some(session_id)
+            }
+            CodeEvent::StartingPointSaved { folder, .. } => {
+                for card in self.cards.values_mut() {
+                    if same_folder(&card.folder, folder) || same_folder(&card.project, folder) {
+                        card.saved_point = Some(true);
+                    }
+                }
+                None
+            }
+            CodeEvent::EngineSignIn { engine, sign_in } => {
+                if sign_in.is_some() {
+                    self.signed_out.insert(engine.clone());
+                } else {
+                    self.signed_out.remove(engine);
+                }
+                None
             }
             CodeEvent::ConversationRestored {
                 session_id,
@@ -886,6 +955,8 @@ impl AgentBoard {
             CodeEvent::GoalAccepted { .. }
             | CodeEvent::Peeked { .. }
             | CodeEvent::AgentNotStarted { .. }
+            | CodeEvent::StartingPointNeeded { .. }
+            | CodeEvent::CopyNotPossible { .. }
             | CodeEvent::FolderSuggested { .. }
             | CodeEvent::InstructionsLoaded { .. }
             | CodeEvent::ModeChanged { .. }

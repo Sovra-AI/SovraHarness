@@ -853,7 +853,19 @@ fn a_phone_and_development_mode_are_told_the_window_is_closed(cx: &mut TestAppCo
                 request_id: 1,
                 result: Err(failure),
                 ..
-            }) => Some(failure.message),
+            }) => {
+                // The code every phone knows, plus the flag that tells a closed
+                // window from revoked access.
+                assert_eq!(
+                    failure.code,
+                    sovra_core::remote_control::ErrorCode::Disabled
+                );
+                assert_eq!(
+                    failure.detail,
+                    Some(sovra_core::remote_control::ErrorDetail::WINDOW_CLOSED)
+                );
+                Some(failure.message)
+            }
             Command::Development(DevelopmentCommand::UiReply {
                 request_id: 2,
                 result: Err(message),

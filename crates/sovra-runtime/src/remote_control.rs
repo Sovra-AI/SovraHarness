@@ -861,7 +861,11 @@ impl Actor {
                     {
                         let response = match result {
                             Ok(value) => RemoteResponse::Result { value },
-                            Err(error) => failure(error.code, &error.message),
+                            Err(error) => RemoteResponse::Error {
+                                code: error.code,
+                                message: error.message,
+                                detail: error.detail,
+                            },
                         };
                         let _ = pending.reply.send(response);
                     } else {
@@ -1568,6 +1572,7 @@ pub(super) fn failure(code: ErrorCode, message: &str) -> RemoteResponse {
     RemoteResponse::Error {
         code,
         message: message.into(),
+        detail: None,
     }
 }
 

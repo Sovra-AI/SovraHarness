@@ -103,6 +103,225 @@ fn launch(
     })
 }
 
+/// How long a helper may take to say whether somebody is signed in.
+const ACCOUNT_TIMEOUT: Duration = Duration::from_secs(30);
+/// Signing in on the maker's page is done by a person, who may take a while. This
+/// is for one press of **Sign in**, however many ways the helper offers; the
+/// person can stop it sooner.
+const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// A launch that fetches the helper from the network when it is not there yet.
+/// Nothing is fetched just to look: that waits until the person asks for something.
+fn fetches(launch: &sovra_core::code::engine::EngineLaunch) -> bool {
+    launch.program == "npx"
+}
+
+/// What starting a helper outside any project needs.
+#[derive(Clone)]
+pub(super) struct Reach {
+    pub(super) environment: Option<LoginEnvironment>,
+    pub(super) home: Option<std::path::PathBuf>,
+    pub(super) spawner: tokio::runtime::Handle,
+    pub(super) version: &'static str,
+}
+
+/// Whether somebody is signed in to a helper, as far as it says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Account {
+    SignedIn,
+    SignedOut,
+    /// It was not asked (asking would fetch it from the network), or it gave no
+    /// clear answer. Nothing is claimed either way.
+    Unknown,
+}
+
+/// A helper's program, started and greeted, with no conversation yet. The empty
+/// folder it runs in goes when this does.
+struct Greeted {
+    connection: Connection,
+    hello: Hello,
+    folder: tempfile::TempDir,
+}
+
+impl Greeted {
+    fn folder(&self) -> String {
+        self.folder.path().to_string_lossy().into_owned()
+    }
+}
+
+/// Starts `engine` in an empty folder of its own and greets it. `None` when its
+/// program is not here, could not start, or (without `fetch`) would be fetched.
+async fn greet(engine: &'static CodeEngine, reach: &Reach, fetch: bool) -> Option<Greeted> {
+    let path = search_path(reach.environment.as_ref(), reach.home.as_deref()).await;
+    let found = tokio::task::spawn_blocking(move || {
+        engine
+            .launches
+            .iter()
+            .filter(|launch| fetch || !fetches(launch))
+            .find_map(|launch| {
+                let program = crate::mcp::resolve_program(launch.program, path.as_ref());
+                std::path::Path::new(&program)
+                    .is_file()
+                    .then_some((program, launch.args))
+            })
+    })
+    .await
+    .ok()
+    .flatten();
+    let (program, args) = found?;
+    let folder = tokio::task::spawn_blocking(tempfile::tempdir)
+        .await
+        .ok()?
+        .ok()?;
+    let variables = match &reach.environment {
+        Some(environment) => environment.variables().await,
+        None => Vec::new(),
+    };
+    let connection = Connection::spawn(
+        &program,
+        args,
+        &folder.path().to_string_lossy(),
+        &variables,
+        engine,
+        false,
+        &reach.spawner,
+    )
+    .ok()?;
+    let hello = Hello::read(
+        &connection
+            .request(|id| acp::initialize(id, reach.version), START_TIMEOUT)
+            .await
+            .ok()?,
+    );
+    (hello.protocol == acp::PROTOCOL_VERSION).then_some(Greeted {
+        connection,
+        hello,
+        folder,
+    })
+}
+
+/// Asks a greeted helper whether somebody is signed in, by opening a conversation
+/// in `folder` (an empty one): a helper nobody is signed in to refuses that. No
+/// request is sent, so nothing is spent.
+async fn signed_in(connection: &Connection, folder: &str, within: Duration) -> Account {
+    match connection
+        .request(|id| acp::new_session(id, folder, &[]), within)
+        .await
+    {
+        Ok(_) => Account::SignedIn,
+        Err(Failure::Refused(error)) if error.needs_sign_in() => Account::SignedOut,
+        Err(Failure::Refused(_) | Failure::Ended(_) | Failure::Slow) => Account::Unknown,
+    }
+}
+
+/// Whether somebody is signed in to `engine`. With `fetch` unset a helper that
+/// starts through `npx` is not asked.
+pub(super) async fn account(engine: &'static CodeEngine, reach: &Reach, fetch: bool) -> Account {
+    let Some(greeted) = greet(engine, reach, fetch).await else {
+        return Account::Unknown;
+    };
+    signed_in(&greeted.connection, &greeted.folder(), ACCOUNT_TIMEOUT).await
+}
+
+/// Signs in through the helper itself: each sign-in it offers to carry out is asked
+/// for in turn (its own page opens in the browser and it waits), until it opens a
+/// conversation. `false` when it offers none, or none of them worked.
+///
+/// `wait` is for all of them together, and the first one the helper does not
+/// answer in time ends the trying: the caller goes on to the tool's own login
+/// command. With `probe_first` unset the helper is not asked whether somebody is
+/// signed in already, because it refused real work and its word on that is doubted.
+async fn sign_in_over(
+    connection: &Connection,
+    hello: &Hello,
+    folder: &str,
+    wait: Duration,
+    probe_first: bool,
+) -> bool {
+    if probe_first && signed_in(connection, folder, ACCOUNT_TIMEOUT).await == Account::SignedIn {
+        return true;
+    }
+    let until = tokio::time::Instant::now() + wait;
+    for method in &hello.sign_in_methods {
+        let left = until.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        match connection
+            .request(|id| acp::authenticate(id, method), left)
+            .await
+        {
+            Ok(_) => {
+                if signed_in(connection, folder, ACCOUNT_TIMEOUT).await == Account::SignedIn {
+                    return true;
+                }
+            }
+            Err(Failure::Slow) => return false,
+            Err(Failure::Refused(_) | Failure::Ended(_)) => {}
+        }
+    }
+    false
+}
+
+/// How a press of **Sign in** went on.
+pub(super) enum SignIn {
+    /// Somebody is signed in.
+    Done,
+    /// The tool's own login command is to run in a terminal.
+    Terminal {
+        program: OsString,
+        args: &'static [&'static str],
+        variables: Vec<(OsString, OsString)>,
+    },
+    /// Sovra knows no command for it here.
+    Walkthrough,
+}
+
+/// Signs in to `engine`: through the helper when it offers that, otherwise by its
+/// own login command, which the caller runs in a terminal.
+pub(super) async fn sign_in(
+    engine: &'static CodeEngine,
+    reach: &Reach,
+    probe_first: bool,
+) -> SignIn {
+    // The person asked, so a helper that has to be fetched is fetched.
+    if let Some(greeted) = greet(engine, reach, true).await
+        && sign_in_over(
+            &greeted.connection,
+            &greeted.hello,
+            &greeted.folder(),
+            SIGN_IN_TIMEOUT,
+            probe_first,
+        )
+        .await
+    {
+        return SignIn::Done;
+    }
+    let Some(login) = engine.login else {
+        return SignIn::Walkthrough;
+    };
+    let path = search_path(reach.environment.as_ref(), reach.home.as_deref()).await;
+    let program = tokio::task::spawn_blocking(move || {
+        let program = crate::mcp::resolve_program(login.program, path.as_ref());
+        std::path::Path::new(&program).is_file().then_some(program)
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(program) = program else {
+        return SignIn::Walkthrough;
+    };
+    let variables = match &reach.environment {
+        Some(environment) => environment.variables().await,
+        None => Vec::new(),
+    };
+    SignIn::Terminal {
+        program,
+        args: login.args,
+        variables,
+    }
+}
+
 /// What Sovra tells an engine before a request that the person did not type:
 /// choices they made in Sovra, how to reach what Sovra remembers, and, for an
 /// engine that has just joined the project, what was said so far.

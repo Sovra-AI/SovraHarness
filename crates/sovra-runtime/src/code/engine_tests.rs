@@ -1286,3 +1286,212 @@ async fn a_program_that_ended_is_started_again_and_its_conversation_reopened() {
     assert_eq!(result, Ok(()));
     assert!(super::running(&slot, &ENGINES[0]).is_some_and(|kept| Arc::ptr_eq(&kept, &session)));
 }
+
+/// Plays an engine that nobody is signed in to until `authenticate` is asked for
+/// with `accepts`; returns the sign-in methods it was asked for.
+async fn signed_out_engine(engine: &mut Engine, accepts: &str, ends_after: usize) -> Vec<String> {
+    let mut asked = Vec::new();
+    let mut signed_in = false;
+    let mut opened = 0;
+    while opened < ends_after {
+        let request = engine.read().await;
+        match request["method"].as_str() {
+            Some("session/new") => {
+                opened += 1;
+                if signed_in {
+                    engine.result(&request, json!({ "sessionId": "s1" })).await;
+                } else {
+                    engine
+                        .write(json!({
+                            "jsonrpc": "2.0", "id": request["id"],
+                            "error": { "code": -32000, "message": "Authentication required" },
+                        }))
+                        .await;
+                }
+            }
+            Some("authenticate") => {
+                let method = request["params"]["methodId"].as_str().unwrap_or_default();
+                asked.push(method.to_owned());
+                if method == accepts {
+                    signed_in = true;
+                    engine.result(&request, json!({})).await;
+                } else {
+                    engine
+                        .write(json!({
+                            "jsonrpc": "2.0", "id": request["id"],
+                            "error": { "code": -32603, "message": "Method not implemented" },
+                        }))
+                        .await;
+                }
+            }
+            other => panic!("unexpected request {other:?}"),
+        }
+    }
+    asked
+}
+
+#[tokio::test]
+async fn an_engine_that_announces_a_sign_in_is_signed_in_through_it() {
+    use sovra_core::code::acp::Hello;
+    let wait = Duration::from_secs(5);
+    // It lists a key Sovra does not have, a stale token, then its own page.
+    let hello = Hello::read(&json!({
+        "protocolVersion": 1,
+        "authMethods": [
+            { "id": "api-key", "type": "env_var", "vars": [{ "name": "X_API_KEY" }] },
+            { "id": "cached_token", "name": "Saved sign-in" },
+            { "id": "browser", "type": "agent", "name": "Sign in with your account" },
+        ],
+    }));
+    let (connection, mut engine) = pipes();
+    // Asked whether signed in, once after each method that answered, and no more.
+    let (done, asked) = tokio::join!(
+        super::sign_in_over(&connection, &hello, ROOT, wait, true),
+        signed_out_engine(&mut engine, "browser", 2),
+    );
+    assert!(done, "it opens a conversation afterwards");
+    assert_eq!(
+        asked,
+        ["cached_token", "browser"],
+        "only what the engine can do itself, in its order"
+    );
+    assert_eq!(super::signed_in(&connection, ROOT, wait).await, {
+        // The engine is gone with the test's side of the pipes: no claim is made.
+        drop(engine);
+        super::Account::Unknown
+    });
+}
+
+#[tokio::test]
+async fn an_engine_with_no_sign_in_of_its_own_is_left_to_its_login_command() {
+    use sovra_core::code::acp::Hello;
+    let wait = Duration::from_secs(5);
+    let hello = Hello::read(&json!({
+        "protocolVersion": 1,
+        "authMethods": [{ "id": "tui", "type": "terminal", "args": ["login"] }],
+    }));
+    let (connection, mut engine) = pipes();
+    let (done, asked) = tokio::join!(
+        super::sign_in_over(&connection, &hello, ROOT, wait, true),
+        signed_out_engine(&mut engine, "tui", 1),
+    );
+    assert!(!done, "the caller runs the tool's own login command");
+    assert!(asked.is_empty(), "nothing it cannot do is asked of it");
+
+    // The account check tells the three answers apart.
+    let (connection, mut engine) = pipes();
+    let (account, _) = tokio::join!(
+        super::signed_in(&connection, ROOT, wait),
+        signed_out_engine(&mut engine, "none", 1),
+    );
+    assert_eq!(account, super::Account::SignedOut);
+    let (connection, mut engine) = pipes();
+    let play = async {
+        let open = engine.read().await;
+        assert_eq!(open["params"]["mcpServers"], json!([]));
+        engine.result(&open, json!({ "sessionId": "s1" })).await;
+    };
+    let (account, ()) = tokio::join!(super::signed_in(&connection, ROOT, wait), play);
+    assert_eq!(account, super::Account::SignedIn);
+    let (connection, mut engine) = pipes();
+    let play = async {
+        let open = engine.read().await;
+        engine
+            .write(json!({
+                "jsonrpc": "2.0", "id": open["id"],
+                "error": { "code": -32603, "message": "Out of memory" },
+            }))
+            .await;
+    };
+    let (account, ()) = tokio::join!(super::signed_in(&connection, ROOT, wait), play);
+    assert_eq!(account, super::Account::Unknown, "no claim either way");
+}
+
+#[tokio::test]
+async fn an_engine_that_refused_real_work_is_not_asked_whether_it_is_signed_in_first() {
+    use sovra_core::code::acp::Hello;
+    let hello = Hello::read(&json!({
+        "protocolVersion": 1,
+        "authMethods": [{ "id": "browser", "type": "agent" }],
+    }));
+    // This engine opens an empty conversation whoever asks, signed in or not.
+    let (connection, mut engine) = pipes();
+    let play = async {
+        let first = engine.read().await;
+        assert_eq!(
+            first["method"], "authenticate",
+            "its sign-in is asked for straight away"
+        );
+        engine.result(&first, json!({})).await;
+        let open = engine.read().await;
+        assert_eq!(open["method"], "session/new");
+        engine.result(&open, json!({ "sessionId": "s1" })).await;
+    };
+    let (done, ()) = tokio::join!(
+        super::sign_in_over(&connection, &hello, ROOT, Duration::from_secs(5), false),
+        play
+    );
+    assert!(done);
+
+    // With nothing it can carry out itself, its login command is next, unasked.
+    let none = Hello::read(&json!({ "protocolVersion": 1 }));
+    let (connection, _engine) = pipes();
+    assert!(
+        !super::sign_in_over(&connection, &none, ROOT, Duration::from_secs(5), false).await,
+        "nothing is sent, and the caller runs the login command"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sign_in_the_engine_never_answers_gives_way_to_the_login_command() {
+    use sovra_core::code::acp::Hello;
+    // Four ways offered, none ever answered: the first one uses up the wait and
+    // the others are not tried.
+    let hello = Hello::read(&json!({
+        "protocolVersion": 1,
+        "authMethods": [
+            { "id": "one" }, { "id": "two" }, { "id": "three" }, { "id": "four" },
+        ],
+    }));
+    let (connection, mut engine) = pipes();
+    let wait = Duration::from_secs(300);
+    let began = tokio::time::Instant::now();
+    // It says nobody is signed in, hears the first way asked for, and goes quiet.
+    let play = async {
+        let open = engine.read().await;
+        assert_eq!(open["method"], "session/new");
+        engine
+            .write(json!({
+                "jsonrpc": "2.0", "id": open["id"],
+                "error": { "code": -32000, "message": "Authentication required" },
+            }))
+            .await;
+        let first = engine.read().await;
+        assert_eq!(first["params"]["methodId"], "one");
+        // Whatever else is written is read here, with no limit on the waiting.
+        let mut more = Vec::new();
+        while let Ok(Some(line)) = engine.lines.next_line().await {
+            more.push(line);
+        }
+        more
+    };
+    tokio::pin!(play);
+    tokio::select! {
+        done = super::sign_in_over(&connection, &hello, ROOT, wait, true) => {
+            assert!(!done, "the caller goes on to the login command");
+        }
+        more = &mut play => panic!("the engine's side ended: {more:?}"),
+    }
+    // Nothing more was asked of it: closing the client's side ends the reading.
+    drop(connection);
+    let more = play.await;
+    assert!(
+        !more.iter().any(|line| line.contains("authenticate")),
+        "no second way is asked for after one went unanswered: {more:?}"
+    );
+    let took = began.elapsed();
+    assert!(
+        took <= wait + super::ACCOUNT_TIMEOUT,
+        "one press waits once, not once per way: {took:?}"
+    );
+}

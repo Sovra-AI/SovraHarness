@@ -14,12 +14,33 @@ what was decided and what is still open. The rest of the Code tab is in
    in from the last agent in that project. **Start and add another** keeps the page
    open for the next one. `/new-agent fix the login page` does the same from chat or
    from Code's own message box.
-   With no project yet, the same page asks for its folder.
-2. **Its own copy.** When another agent is already busy in that project, the switch
+   With no project yet, the same page asks for its folder. **Another folder…** opens
+   the computer's folder chooser at the first press; the folder box stays on the
+   page, so a path can be typed instead.
+   **Who does the work** lists Sovra and every other helper with how it stands
+   (*Ready*, *Needs sign-in* or *Not on this computer*) and one button for a helper
+   that is not ready: **Install**, **Set up** or **Sign in**. See
+   [Signing in to a helper](#signing-in-to-a-helper).
+   When **Start** is not available, one line under it says what is missing, once you
+   have typed something or pressed Enter: the request, the project folder, or the
+   chosen helper's sign-in or install. Enter in the box says the same line and starts
+   nothing.
+2. **Its own copy.** When another agent is already busy in that folder, the switch
    **Give it its own copy of the project** turns itself on. The agent then works in a
    separate folder on its own branch (a Git worktree), so two agents never write
-   over each other. A project that is not in Git has no copies; the page says so if
-   you try.
+   over each other. A folder that has no saved history yet can have copies too. The
+   first time, Sovra asks on the same page: "To give each agent its own copy, Sovra
+   needs to save a starting point of this folder (12 files). Save it?" The answers are
+   **Save a starting point**, **Start without its own copy** and **Cancel**. Nothing
+   is saved before you choose the first, and you are asked once per folder. See
+   [A starting point for a new project](#a-starting-point-for-a-new-project).
+   With the switch off in a folder where another agent is working, or when that
+   folder cannot be copied, Sovra asks before anything starts: "Another agent is
+   working here. Start anyway, or wait?" **Wait** starts nothing and keeps your
+   words in the box.
+   Each question takes the keyboard when it opens: Tab reaches its answers, Enter
+   presses the one in focus, and Esc starts nothing. Enter alone does not answer,
+   so a second press of Enter after **Start** saves nothing.
 3. **Agents** (⌘⇧A, or Ctrl+Shift+A, or `/coding-agents`) shows every agent side
    by side, each in its own live pane: what it is writing and doing, what it waits
    for, and a box to write to it. You need not open an agent to follow it, answer
@@ -40,7 +61,138 @@ what was decided and what is still open. The rest of the Code tab is in
 The two shortcuts work anywhere in Code, including straight after Code opens and
 after a panel such as **Terminal** is closed.
 
-### The Agents page
+### A starting point for a new project
+
+An agent's own copy is made from the project's saved history. A folder you made
+today has none, so Sovra offers to save one: the folder as it is now becomes the
+starting point every copy is made from.
+
+- **You are asked first, with the number of files.** **Cancel** saves nothing and
+  puts your request back in the box. **Start without its own copy** saves nothing
+  and starts the agent in the folder itself.
+- **What is saved.** Every file in the folder except what the folder's own
+  `.gitignore` leaves out, what tools make again (`node_modules`, `__pycache__`,
+  `.pyc` files, test and lint caches, `.DS_Store`) and files that look private.
+  An empty folder can be saved too. It stays on this computer: Sovra sends it
+  nowhere.
+- **Files that look private are left out.** These names usually hold a password
+  or a key: `.env` and `.env.*` (but not `.env.example`, `.env.sample` or
+  `.env.template`), `*.pem`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `.npmrc`,
+  `.netrc`, `.pypirc`, and the folders `.aws` and `.ssh`. The question says how
+  many were left out. The files stay in your folder untouched, but an agent's own
+  copy does not have them, and they are left out of everything saved in that
+  project afterwards (Sovra writes the names to `.git/info/exclude`). A file you
+  had already added to the history yourself stays in it. The list is by name
+  only: a password in a file with another name is saved like any other file, so
+  add such a file to `.gitignore` before you say yes.
+- **How.** Sovra starts a Git history in the folder when it has none (`git init`) and
+  saves one state called "Starting point saved by Sovra". Your own settings for
+  signing what you save, and checks you run before a save (hooks), are not applied
+  to this one save. If Git on this computer has been told no name or email, Sovra
+  sets "Sovra" and `sovra@localhost` for that one project, once the save has
+  worked, so later **Bring into project** works.
+- **If saving fails**, for example because another program is writing in the
+  folder, Sovra puts the folder back as it was: a history it had just started is
+  removed again, and in a history of your own only what you had added yourself
+  stays added. It says so and offers to start the agent without its own copy.
+- **Undoing it.** The starting point is the hidden `.git` folder inside your
+  folder. Deleting that folder removes the saved history without touching your
+  files. Bring in or remove agents' own copies first: they are made from that
+  history and cannot be brought into the project once it is gone.
+- **When Sovra refuses.** It does not save a starting point, and says what to do
+  instead, when the folder is part of another project that has nothing saved yet
+  (start an agent in that project first), when it holds other projects that keep
+  their own history (choose the folder of one project), when it would hold more
+  than 20,000 files or more than 1 GB (choose the folder of one project, or move
+  large files out), or when the folder is a place where many things are kept
+  rather than one project: your home folder or a folder above it, a general
+  folder directly inside it (Desktop, Documents, Downloads, Pictures, Music,
+  Videos, Movies, Public, Library, Applications, by their English names), or a
+  hidden settings folder directly inside it such as `.ssh` or `.config`. A
+  project folder inside Documents or on the Desktop is fine. The page then asks whether to
+  start the agent without its own copy; when another agent is working in the
+  folder it asks "Another agent is working here. Start anyway, or wait?" with the
+  reason under it. A folder inside a project that
+  already has saved history needs no starting point: the copy is made of that project.
+- **From a phone** nobody can be asked, so a start with its own copy in such a
+  folder is refused with the reason. Start it once at the computer.
+
+## Signing in to a helper
+
+Sovra, Claude, Codex, Grok and OpenCode each stand in one of three states: ready,
+needs sign-in, or not on this computer. Sovra learns that a helper needs sign-in
+from the helper itself: when the list of helpers is checked it starts each helper's
+program that is already on this computer and asks it to open an empty conversation
+in an empty temporary folder, which a helper nobody is signed in to refuses; and
+whenever a real request is refused for that reason. No request is sent to any AI
+service for this check. Claude and Codex, when they start through `npx`, are not
+started just to look, because that could download them; for those Sovra learns it at
+the first request.
+
+The list is on **New agent**, under **Who does the work**, and Sovra checks it each
+time that page opens. Each helper that is not ready has one button:
+
+| The helper is | Button | What it does |
+| ------------- | ------ | ------------ |
+| Not on this computer, and its maker has an installer (Grok, OpenCode; not on Windows) | **Install** | Runs the maker's own installer. No open agent and no AI model is needed. |
+| Not on this computer otherwise (Claude and Codex without Node.js; every helper on Windows) | **Set up** | Adds the helper's plugin and walks you through it in chat. This needs a capable chat model. |
+| Needs sign-in | **Sign in** | Opens the helper's own sign-in, described below. |
+
+A helper that is not ready can still be chosen; **Start** then stays unavailable
+and the line under it names the button to press. Pressing a helper's button also
+chooses that helper.
+
+The same **Sign in** button stands above the conversation of an agent whose helper
+is signed out, for example after a request failed with "Claude isn't signed in on
+this computer yet. Press Sign in to Claude." On the Agents page the message is
+shown in the agent's pane; open the agent to reach the button.
+
+**Sign in** needs no open agent and no AI model. Sovra asks the helper for its own
+sign-in when it offers one (the maker's page opens in your browser). While it
+waits, **Stop signing in** ends the waiting at once, and **Sign in** can be pressed
+again. One press waits at most five minutes in all; when the helper does not
+answer a sign-in it offered, Sovra goes on to the tool's own login command.
+Otherwise Sovra runs the tool's own login command in a terminal shown on the same
+page, in your home folder, and you answer the tool's questions there. **Close**
+stops it, and Sovra then asks the helper whether you are signed in. The terminal
+goes away when the sign-in ends. When the login command ends without signing
+anybody in, the helper's row says so ("Signing in to Grok didn't work: its sign-in
+ended before it was finished. Press Sign in to try again.") instead of only
+showing the button again. A sign-in is started from the computer itself, never
+from a connected phone:
+
+| Helper | Command Sovra runs |
+| ------ | ------------------ |
+| Claude | `claude auth login` |
+| Codex | `codex login` |
+| Grok | `grok login` |
+| OpenCode | `opencode auth login` |
+
+What you type goes to that program only. Sovra never sees or stores a password or
+key. When the command is not on this computer (Claude or Codex started through
+`npx` without their own program installed), Sovra cannot open the sign-in itself
+and says so; the button becomes **Set up**, and the helper's plugin walks you
+through it in chat, as before.
+`/coding-helper sign in Claude`, from chat, the Skills page or Code's own message
+box, opens **New agent** and presses that helper's **Sign in**. For a helper that
+is not on this computer it says which button to press first.
+
+After **Install** has worked, Sovra asks the new helper whether anybody is signed
+in before its row is shown, so a helper that is new here reads *Needs sign-in*
+rather than *Ready*.
+
+A helper that turned a real request away for sign-in keeps reading *Needs sign-in*
+until a sign-in has worked or a request has gone through: the routine check cannot
+clear that, and **Sign in** then goes straight to the helper's sign-in or its
+login command without asking the helper first whether you are signed in. A routine
+check that answers while a sign-in is under way changes nothing on screen.
+
+Not yet checked against the real tools: whether each one refuses an empty
+conversation when nobody is signed in, and which sign-in each offers by itself. A
+helper that accepts the empty conversation while signed out reads *Ready* until its
+first request fails, and then shows **Sign in**.
+
+## The Agents page
 
 The page fills the Code pane with one pane per agent.
 

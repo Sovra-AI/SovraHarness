@@ -532,6 +532,7 @@ mod tests {
             services: CodeServices::default(),
             knowledge_server: None,
             installing: std::collections::HashSet::new(),
+            sign_ins: crate::code::sign_ins::SignIns::default(),
             installed: async_channel::unbounded().0,
             store: None,
             approvals: None,

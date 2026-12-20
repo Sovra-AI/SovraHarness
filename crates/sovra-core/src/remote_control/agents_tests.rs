@@ -176,6 +176,130 @@ fn agents_started_from_a_phone_ask_first() {
     assert!(start("", None).validate().is_err());
 }
 
+#[test]
+fn helpers_that_are_not_ready_are_listed_apart_and_cannot_be_started() {
+    let mut board = board();
+    let shown = agents(&board, None);
+    assert_eq!(
+        shown["helpers"],
+        json!([
+            { "id": null, "name": "Sovra" },
+            { "id": "claude", "name": "Claude" },
+            { "id": "codex", "name": "Codex" },
+        ])
+    );
+    assert_eq!(
+        shown["helpers_to_set_up"],
+        json!([
+            { "id": "grok", "name": "Grok", "state": "not_installed", "label": "Not on this computer" },
+            { "id": "opencode", "name": "OpenCode", "state": "not_installed", "label": "Not on this computer" },
+        ])
+    );
+    // Codex says nobody is signed in: an app that shipped before the new field
+    // must not offer it, so it leaves `helpers`.
+    board.apply(
+        &CodeEvent::EngineSignIn {
+            engine: "codex".into(),
+            sign_in: Some(engine::EngineSignIn::Needed),
+        },
+        Timestamp(1),
+    );
+    let shown = agents(&board, None);
+    assert_eq!(
+        shown["helpers"],
+        json!([{ "id": null, "name": "Sovra" }, { "id": "claude", "name": "Claude" }])
+    );
+    assert_eq!(
+        shown["helpers_to_set_up"][0],
+        json!({ "id": "codex", "name": "Codex", "state": "needs_sign_in", "label": "Needs sign-in" })
+    );
+    let start = AgentOperation::Start {
+        project: "/home/me/shop".into(),
+        new_folder: None,
+        text: "Tidy up".into(),
+        helper: Some("codex".into()),
+        own_copy: false,
+    };
+    assert_eq!(
+        start.command(&board),
+        Err("That helper is not signed in on the computer yet. Sign in to it there first.")
+    );
+    board.apply(
+        &CodeEvent::EngineSignIn {
+            engine: "codex".into(),
+            sign_in: None,
+        },
+        Timestamp(2),
+    );
+    assert!(start.command(&board).is_ok(), "signed in: it starts");
+}
+
+#[test]
+fn a_project_says_whether_an_agent_can_have_its_own_copy_once_that_is_known() {
+    let mut board = AgentBoard::default();
+    board.apply(
+        &CodeEvent::Loaded {
+            sessions: vec![session("new", "/home/me/garden")],
+            sandboxed: false,
+        },
+        Timestamp(1),
+    );
+    let project = |board: &AgentBoard| agents(board, None)["projects"][0].clone();
+    assert_eq!(
+        project(&board),
+        json!({ "folder": "/home/me/garden", "name": "garden", "busy": false }),
+        "not looked yet: the field is left out, as older computers leave it out"
+    );
+    let own_copy = |board: &AgentBoard| {
+        AgentOperation::Start {
+            project: "/home/me/garden".into(),
+            new_folder: None,
+            text: "Plant".into(),
+            helper: None,
+            own_copy: true,
+        }
+        .command(board)
+    };
+    let Ok(CodeCommand::StartAgent(asked)) = own_copy(&board) else {
+        panic!("not known yet: the computer decides");
+    };
+    assert_eq!(
+        asked.starting_point,
+        StartingPoint::Never,
+        "nobody at a phone can be asked"
+    );
+    // Not a folder with any history.
+    board.apply(
+        &CodeEvent::Git {
+            session_id: "new".into(),
+            status: None,
+        },
+        Timestamp(2),
+    );
+    assert_eq!(project(&board)["can_copy"], false);
+    let refused = own_copy(&board).expect_err("nothing to copy from");
+    assert!(refused.contains("no starting point saved yet"), "{refused}");
+    assert!(!refused.to_lowercase().contains("commit"));
+    // History with nothing saved in it yet is the same.
+    board.apply(
+        &CodeEvent::Git {
+            session_id: "new".into(),
+            status: Some(crate::code::GitStatus::default()),
+        },
+        Timestamp(3),
+    );
+    assert_eq!(project(&board)["can_copy"], false);
+    board.apply(
+        &CodeEvent::StartingPointSaved {
+            folder: "/home/me/garden".into(),
+            files: 3,
+        },
+        Timestamp(4),
+    );
+    assert_eq!(project(&board)["can_copy"], true);
+    assert!(own_copy(&board).is_ok());
+}
+
 #[cfg(unix)]
 #[test]
 fn a_phone_chooses_any_folder_or_names_a_new_one() {

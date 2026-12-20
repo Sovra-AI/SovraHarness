@@ -162,7 +162,7 @@ async fn a_paired_phone_lists_agents_and_reaches_one_by_name() {
     ));
     opened(&client).await;
     assert!(work.path().join("My shop").is_dir());
-    let RemoteResponse::Error { code, message } = phone
+    let RemoteResponse::Error { code, message, .. } = phone
         .call(ask(6, generation, session, new_project("garden")))
         .await
     else {

@@ -9,6 +9,7 @@ mod console;
 mod files;
 mod git;
 mod goal;
+mod helpers;
 mod inbox;
 mod new_agent;
 mod panes;
@@ -1343,6 +1344,12 @@ impl CodeView {
             | CodeEvent::EngineOptions { .. }
             | CodeEvent::EngineInstall { .. }
             | CodeEvent::DeviceChanged { .. } => self.refresh.selection = true,
+            CodeEvent::EngineSignIn { engine, sign_in } => {
+                self.sign_in_changed(engine, sign_in.as_ref(), state, cx);
+            }
+            CodeEvent::StartingPointNeeded { .. }
+            | CodeEvent::CopyNotPossible { .. }
+            | CodeEvent::StartingPointSaved { .. } => self.start_asks(event, state, cx),
             CodeEvent::GoalChanged { .. }
             | CodeEvent::InstructionsLoaded { .. }
             | CodeEvent::Folder { .. }
@@ -1509,6 +1516,11 @@ impl CodeView {
             // The choice is shown under More for the open agent. From a pane the
             // Agents page stays in front, and the pane's own badge shows it.
             let from_pane = self.page == Page::Agents;
+            let helpers = self.helper_rows(cx);
+            if self.sign_in_by_words(arguments, helpers, window, cx) {
+                self.clear_draft(session_id, window, cx);
+                return;
+            }
             let chosen = self.choose_helper(session, found.as_deref(), arguments, cx);
             if from_pane {
                 self.page = Page::Agents;
@@ -4628,6 +4640,7 @@ impl Render for CodeView {
                     })),
             );
         }
+        root = root.children(self.sign_in_strips(snapshot.active.as_ref(), window, cx));
         let side = self.files_dock();
         let session = snapshot
             .active

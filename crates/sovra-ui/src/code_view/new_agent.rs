@@ -4,6 +4,10 @@
 use super::*;
 use sovra_core::code::AgentStart;
 use sovra_core::code::board;
+use sovra_core::code::start_check::{
+    NotReady, StartAnswer, StartForm, StartQuestion, copy_by_default, not_ready,
+};
+use sovra_core::code::starting_point::StartingPoint;
 
 impl CodeView {
     /// Opens New agent.
@@ -11,6 +15,8 @@ impl CodeView {
         self.new_agent.own_copy = None;
         self.new_agent.problem = None;
         self.new_agent.elsewhere = false;
+        self.new_agent.nudged = false;
+        self.new_agent.saved = None;
         self.page = Page::New;
         self.panels.strip = Strip::None;
         if !self.rail_fits() {
@@ -22,7 +28,14 @@ impl CodeView {
             .read(cx)
             .focus_handle(cx)
             .focus(window, cx);
+        // Who is here and signed in may have changed since the page was last open.
+        self.look_for_helpers(cx);
         cx.notify();
+    }
+
+    /// Who does the new agent's work: Sovra's own helper, or an engine by its id.
+    pub(super) fn choose_new_agent_helper(&mut self, helper: &str) {
+        self.new_agent.engine = Some(helper.to_owned());
     }
 
     /// Puts words in New agent's box: `/new-agent fix the login page`.
@@ -73,11 +86,15 @@ impl CodeView {
     }
 
     /// Whether the new agent gets its own copy: the person's choice, or yes when
-    /// another agent is busy in that project and it is kept in git.
+    /// another agent is busy in that folder. A folder with nothing saved yet is
+    /// asked about when it starts.
     fn wants_copy(&self, cx: &App) -> bool {
-        self.new_agent
-            .own_copy
-            .unwrap_or_else(|| self.folder_busy(cx) && self.in_git(cx))
+        self.new_agent.own_copy.unwrap_or_else(|| {
+            let refused = self
+                .target(cx)
+                .is_some_and(|folder| self.new_agent.refused.contains(&folder));
+            copy_by_default(self.folder_busy(cx), refused)
+        })
     }
 
     fn folder_busy(&self, cx: &App) -> bool {
@@ -89,20 +106,22 @@ impl CodeView {
             .is_some_and(|shell| shell.read(cx).state.code.board.folder_in_use(&project))
     }
 
-    /// Whether an agent already told Sovra this project has branches.
-    fn in_git(&self, cx: &App) -> bool {
-        let Some(project) = self.target(cx) else {
-            return false;
-        };
-        self.shell.upgrade().is_some_and(|shell| {
-            shell
-                .read(cx)
-                .state
-                .code
-                .board
-                .cards()
-                .iter()
-                .any(|card| card.project == project && card.branch.is_some())
+    /// What Start still needs, if anything.
+    fn missing(&self, cx: &App) -> Option<NotReady> {
+        let chosen = self.new_agent.engine.as_deref();
+        let rows = self.helper_rows(cx);
+        let helper = rows.as_ref().and_then(|rows| {
+            rows.iter().find(|row| match chosen {
+                Some(id) if id != BUILT_IN_HELPER => row.id == Some(id),
+                Some(_) | None => row.id.is_none(),
+            })
+        });
+        let folder = self.target(cx);
+        not_ready(&StartForm {
+            prompt: self.new_agent.prompt.read(cx).value().as_ref(),
+            folder: folder.as_deref(),
+            helper,
+            question_open: self.new_agent.question.is_some(),
         })
     }
 
@@ -197,9 +216,39 @@ impl CodeView {
     }
 
     /// Starts it. `another` keeps the page open with an empty box for the next one.
+    /// When something is missing the reason is said under Start instead.
     pub(super) fn start_agent(
         &mut self,
         another: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.missing(cx).is_some() {
+            self.new_agent.nudged = true;
+            cx.notify();
+            return;
+        }
+        let own_copy = self.wants_copy(cx);
+        if !own_copy && self.folder_busy(cx) {
+            // Two agents in one folder: asked, never only remarked on.
+            self.ask(
+                Asked {
+                    question: StartQuestion::Busy { reason: None },
+                    start: None,
+                    another,
+                    unfocused: true,
+                },
+                cx,
+            );
+            return;
+        }
+        self.launch(another, own_copy, window, cx);
+    }
+
+    fn launch(
+        &mut self,
+        another: bool,
+        own_copy: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -213,12 +262,13 @@ impl CodeView {
             .clone()
             .filter(|engine| engine != BUILT_IN_HELPER);
         self.new_agent.problem = None;
+        self.new_agent.nudged = false;
+        self.new_agent.saved = None;
         self.new_agent.started = Some(StartedAgent {
             title: board::title_for(&prompt),
             prompt: prompt.clone(),
             follow: !another,
         });
-        let own_copy = self.wants_copy(cx);
         self.dispatch(
             CodeCommand::StartAgent(AgentStart {
                 folder,
@@ -226,6 +276,8 @@ impl CodeView {
                 engine,
                 mode: self.new_agent.mode,
                 own_copy,
+                // The person is asked before a starting point is saved.
+                starting_point: StartingPoint::Ask,
             }),
             cx,
         );
@@ -238,8 +290,178 @@ impl CodeView {
         }
     }
 
+    /// Opens a question and gives it the keyboard. The keyboard goes to the
+    /// question, not to one of its answers, so a second Enter answers nothing.
+    /// While another question is open this one waits its turn: neither start's
+    /// words may be dropped.
+    fn ask(&mut self, asked: Asked, cx: &mut Context<Self>) {
+        if self.new_agent.question.is_some() {
+            self.new_agent.waiting.push_back(asked);
+        } else {
+            self.new_agent.question = Some(asked);
+        }
+        cx.notify();
+    }
+
+    /// A start that was sent came back with a question. It is asked on New agent,
+    /// which comes forward when the person has gone elsewhere in Code: otherwise
+    /// nothing would say that the agent they asked for has not started.
+    fn ask_about_start(&mut self, asked: Asked, cx: &mut Context<Self>) {
+        if self.page != Page::New {
+            self.page = Page::New;
+            self.panels.strip = Strip::None;
+        }
+        self.ask(asked, cx);
+    }
+
+    /// The next question that was waiting, if any, now that one is settled.
+    fn next_question(&mut self) {
+        self.new_agent.question = self.new_agent.waiting.pop_front().map(|mut asked| {
+            asked.unfocused = true;
+            asked
+        });
+    }
+
+    /// Questions about the agent called `title` are settled: it started, or it
+    /// said itself why it could not.
+    fn settle_questions_about(&mut self, title: &str) {
+        let about = |asked: &Asked| {
+            asked
+                .start
+                .as_ref()
+                .map(|start| board::title_for(&start.prompt))
+        };
+        self.new_agent
+            .waiting
+            .retain(|asked| about(asked).as_deref() != Some(title));
+        if self
+            .new_agent
+            .question
+            .as_ref()
+            .is_some_and(|asked| about(asked).as_deref() == Some(title))
+        {
+            self.next_question();
+        }
+    }
+
+    /// Sovra has to ask before this agent can start, or cannot give it a copy.
+    pub(super) fn start_asks(
+        &mut self,
+        event: &CodeEvent,
+        state: &CodeState,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            CodeEvent::StartingPointNeeded {
+                start,
+                files,
+                private,
+            } => {
+                let busy = state.board.folder_in_use(&start.folder);
+                self.ask_about_start(
+                    Asked {
+                        question: StartQuestion::SaveStartingPoint {
+                            files: *files,
+                            busy,
+                            private: *private,
+                        },
+                        start: Some(start.clone()),
+                        another: false,
+                        unfocused: true,
+                    },
+                    cx,
+                );
+            }
+            CodeEvent::CopyNotPossible { start, reason } => {
+                self.new_agent.refused.insert(start.folder.clone());
+                // Said in the question; the page's own banner need not repeat it.
+                self.new_agent.problem = Some(reason.clone());
+                let question = if state.board.folder_in_use(&start.folder) {
+                    StartQuestion::Busy {
+                        reason: Some(reason.clone()),
+                    }
+                } else {
+                    StartQuestion::NoCopy {
+                        reason: reason.clone(),
+                    }
+                };
+                self.ask_about_start(
+                    Asked {
+                        question,
+                        start: Some(start.clone()),
+                        another: false,
+                        unfocused: true,
+                    },
+                    cx,
+                );
+            }
+            CodeEvent::StartingPointSaved { folder, files } => {
+                self.new_agent.refused.remove(folder);
+                let holds = match files {
+                    1 => "1 file".to_owned(),
+                    files => format!("{files} files"),
+                };
+                self.new_agent.saved = Some(format!(
+                    "Saved a starting point of {} ({holds}). Each agent can have its own copy now.",
+                    board::folder_name(folder)
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    /// The person answered the open question.
+    fn answer_start(&mut self, answer: StartAnswer, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(asked) = self.new_agent.question.take() else {
+            return;
+        };
+        match (answer, asked.start) {
+            // Nothing was sent yet: the words are still in the box.
+            (StartAnswer::Wait | StartAnswer::Save, None) => {}
+            (StartAnswer::Wait, Some(start)) => {
+                // Another start may be on its way: only this one is given up.
+                let title = board::title_for(&start.prompt);
+                self.new_agent
+                    .started
+                    .take_if(|started| started.title == title);
+                self.new_agent.give_back = Some(start.prompt);
+            }
+            (StartAnswer::WithoutCopy, None) => {
+                self.launch(asked.another, false, window, cx);
+            }
+            (StartAnswer::WithoutCopy, Some(start)) => {
+                self.dispatch(
+                    CodeCommand::StartAgent(AgentStart {
+                        own_copy: false,
+                        ..start
+                    }),
+                    cx,
+                );
+            }
+            (StartAnswer::Save, Some(start)) => {
+                self.dispatch(
+                    CodeCommand::StartAgent(AgentStart {
+                        starting_point: StartingPoint::Save,
+                        ..start
+                    }),
+                    cx,
+                );
+            }
+        }
+        self.next_question();
+        if self.new_agent.question.is_none() {
+            self.new_agent
+                .prompt
+                .read(cx)
+                .focus_handle(cx)
+                .focus(window, cx);
+        }
+        cx.notify();
+    }
+
     /// The agent opened: go to it, unless the person is already writing the next.
     pub(super) fn agent_started(&mut self, session: &CodeSessionSummary) {
+        self.settle_questions_about(&session.title);
         if let Some(started) = self
             .new_agent
             .started
@@ -247,9 +469,11 @@ impl CodeView {
         {
             // Its folder is one of the projects now.
             self.new_agent.elsewhere = false;
+            self.new_agent.problem = None;
             self.new_agent.project = Some(board::project_of(session));
             self.new_agent.refresh = true;
-            if started.follow && self.page == Page::New {
+            // A question still open is about another start: the page stays for it.
+            if started.follow && self.page == Page::New && self.new_agent.question.is_none() {
                 self.page = Page::Session;
             }
         }
@@ -261,6 +485,7 @@ impl CodeView {
     /// earlier one, or one from a phone) must not hand back this one's words while
     /// its agent is in fact running. The bell says which agent could not start.
     pub(super) fn agent_not_started(&mut self, title: &str, message: &str) {
+        self.settle_questions_about(title);
         if let Some(started) = self
             .new_agent
             .started
@@ -273,7 +498,7 @@ impl CodeView {
 
     pub(super) fn new_agent_page(
         &mut self,
-        snapshot: &Snapshot,
+        _: &Snapshot,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -285,10 +510,27 @@ impl CodeView {
                 .prompt
                 .update(cx, |input, cx| input.set_value(prompt, window, cx));
         }
-        let ready =
-            self.target(cx).is_some() && !self.new_agent.prompt.read(cx).value().trim().is_empty();
+        let missing = self.missing(cx);
+        let ready = missing.is_none();
+        // Said once the person has typed something, or pressed Enter to start.
+        let typed = self.new_agent.nudged
+            || !self.new_agent.prompt.read(cx).value().trim().is_empty()
+            || (self.new_agent.elsewhere
+                && !self.new_agent.folder.read(cx).value().trim().is_empty());
+        let reason = missing.filter(|_| typed).map(NotReady::words);
         let busy = self.folder_busy(cx);
         let own_copy = self.wants_copy(cx);
+        let chosen = self
+            .new_agent
+            .engine
+            .clone()
+            .unwrap_or_else(|| BUILT_IN_HELPER.to_owned());
+        let question = self
+            .new_agent
+            .question
+            .clone()
+            .map(|asked| self.start_question(&asked, window, cx));
+        let asking = question.is_some();
         let body = v_flex()
             .w_full()
             .max_w(t.layout.reading_width)
@@ -306,20 +548,27 @@ impl CodeView {
                     .child("What should it do?"),
             )
             .child(self.new_agent_box(cx))
-            .children(self.new_agent.problem.clone().map(|problem| {
-                div()
-                    .id("code-new-agent-problem")
-                    .test_support()
-                    .role(Role::Alert)
-                    .aria_label(problem.clone())
-                    .w_full()
-                    .min_w_0()
-                    .whitespace_normal()
-                    .sovra_text(TextRole::Body, cx)
-                    .text_color(cx.theme().danger)
-                    .child(problem)
-            }))
-            .child(self.new_agent_who(snapshot, cx))
+            // While a question is open it says the reason itself.
+            .children(
+                self.new_agent
+                    .problem
+                    .clone()
+                    .filter(|_| !asking)
+                    .map(|problem| {
+                        div()
+                            .id("code-new-agent-problem")
+                            .test_support()
+                            .role(Role::Alert)
+                            .aria_label(problem.clone())
+                            .w_full()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .sovra_text(TextRole::Body, cx)
+                            .text_color(cx.theme().danger)
+                            .child(problem)
+                    }),
+            )
+            .child(self.helper_list(&chosen, window, cx))
             .child(
                 h_flex()
                     .w_full()
@@ -384,9 +633,9 @@ impl CodeView {
                         .icon(IconName::FolderOpen)
                         .tooltip("Any folder on this computer; a new one is made if it isn't there")
                         .on_click(cx.listener(|view, _, window, cx| {
-                            if view.new_agent.elsewhere {
-                                view.choose_folder(window, cx);
-                            } else {
+                            if !view.new_agent.elsewhere {
+                                // The folder box stays behind the chooser, so a path
+                                // can be typed if nothing is picked there.
                                 view.new_agent.elsewhere = true;
                                 view.new_agent.own_copy = None;
                                 view.new_agent
@@ -396,6 +645,7 @@ impl CodeView {
                                     .focus(window, cx);
                                 cx.notify();
                             }
+                            view.choose_folder(window, cx);
                         })),
                     )
                     .children(
@@ -412,6 +662,7 @@ impl CodeView {
                     ),
             )
             .child(copy_choice(own_copy, busy, cx))
+            .children(question)
             .child(
                 h_flex()
                     .w_full()
@@ -436,17 +687,49 @@ impl CodeView {
                             })),
                     ),
             )
-            .children(self.new_agent.started.as_ref().map(|started| {
-                let words = format!("Starting “{}”…", started.title);
+            .children(reason.map(|reason| {
                 div()
-                    .id("code-new-agent-status")
+                    .id("code-new-agent-reason")
                     .test_support()
                     .role(Role::Status)
-                    .aria_label(words.clone())
+                    .aria_label(reason.clone())
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(t.text_secondary)
-                    .child(words)
-            }));
+                    .child(reason)
+            }))
+            .children(self.new_agent.saved.clone().map(|saved| {
+                div()
+                    .id("code-new-agent-saved")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(saved.clone())
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child(saved)
+            }))
+            .children(
+                self.new_agent
+                    .started
+                    .as_ref()
+                    .filter(|_| !asking)
+                    .map(|started| {
+                        let words = format!("Starting “{}”…", started.title);
+                        div()
+                            .id("code-new-agent-status")
+                            .test_support()
+                            .role(Role::Status)
+                            .aria_label(words.clone())
+                            .sovra_text(TextRole::Caption, cx)
+                            .text_color(t.text_secondary)
+                            .child(words)
+                    }),
+            );
         div()
             .id("code-new-agent")
             .test_support()
@@ -483,53 +766,91 @@ impl CodeView {
             .into_any_element()
     }
 
-    /// Who does the work: Sovra, and every helper this computer has.
-    fn new_agent_who(&self, snapshot: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
+    /// The open question: what is asked, what to know first, and its answers.
+    /// Tab reaches the answers and Enter presses one; Escape starts nothing.
+    fn start_question(
+        &mut self,
+        asked: &Asked,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = design::tokens(cx);
-        let found = snapshot.engines_found.clone().unwrap_or_default();
-        let chosen = self
-            .new_agent
-            .engine
-            .clone()
-            .unwrap_or_else(|| BUILT_IN_HELPER.to_owned());
-        let mut who = h_flex()
-            .id("code-new-agent-who")
-            .test_support()
-            .role(Role::RadioGroup)
-            .aria_label("Who does the work")
-            .w_full()
-            .min_w_0()
-            .flex_wrap()
-            .gap(t.space.compact);
-        let helpers = std::iter::once((BUILT_IN_HELPER, BUILT_IN_NAME)).chain(
-            ENGINES
-                .iter()
-                .filter(|engine| found.iter().any(|id| id == engine.id))
-                .map(|engine| (engine.id, engine.name)),
-        );
-        for (id, name) in helpers {
-            let current = chosen == id;
-            who = who.child(
-                design::button(format!("code-new-agent-who-{id}"), name, cx)
-                    .selected(current)
-                    .toggled(current)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.new_agent.engine = Some(id.to_owned());
-                        cx.notify();
-                    })),
-            );
+        let focus = self.new_agent.question_focus.clone();
+        if let Some(open) = self.new_agent.question.as_mut()
+            && std::mem::take(&mut open.unfocused)
+        {
+            let focus = focus.clone();
+            cx.defer_in(window, move |_, window, cx| window.focus(&focus, cx));
+        }
+        let words = asked.question.words();
+        let about = asked
+            .start
+            .as_ref()
+            .map(|start| format!("For “{}”.", board::title_for(&start.prompt)));
+        let mut answers = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
+        for (index, (answer, label)) in asked.question.answers().into_iter().enumerate() {
+            let id = format!("code-new-agent-answer-{}", answer.slug());
+            let button = if index == 0 {
+                design::primary_button(id, label, cx)
+            } else if answer == StartAnswer::Wait {
+                design::button(id, label, cx).ghost()
+            } else {
+                design::button(id, label, cx)
+            };
+            answers = answers.child(button.on_click(cx.listener(move |view, _, window, cx| {
+                view.answer_start(answer, window, cx);
+            })));
         }
         v_flex()
+            .id("code-new-agent-question")
+            .test_support()
+            .role(Role::Group)
+            .aria_label(words.clone())
+            .track_focus(&focus)
+            // Esc is Code's own key for stepping back: here it answers "start nothing".
+            .on_action(cx.listener(|view, _: &ClosePanel, window, cx| {
+                view.answer_start(StartAnswer::Wait, window, cx);
+            }))
             .w_full()
             .min_w_0()
-            .gap(t.space.compact)
+            .gap(t.space.small)
+            .p(t.space.medium)
+            .rounded(t.radius.card)
+            .border_1()
+            .border_color(if focus.is_focused(window) {
+                cx.theme().ring
+            } else {
+                t.material_border
+            })
+            .sovra_surface(Surface::Subtle, cx)
+            .children(about.map(|about| agents::caption(about, cx)))
             .child(
                 div()
-                    .sovra_text(TextRole::Caption, cx)
-                    .text_color(t.text_secondary)
-                    .child("Who does the work"),
+                    .id("code-new-agent-question-words")
+                    .test_support()
+                    .role(Role::Heading)
+                    .aria_label(words.clone())
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Body, cx)
+                    .child(words),
             )
-            .child(who)
+            .children(asked.question.note().map(|note| {
+                agents::caption(note.clone(), cx)
+                    .id("code-new-agent-question-note")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(note)
+            }))
+            .children(asked.question.left_out().map(|left_out| {
+                agents::caption(left_out.clone(), cx)
+                    .id("code-new-agent-question-left-out")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(left_out)
+            }))
+            .child(answers)
             .into_any_element()
     }
 }
@@ -542,7 +863,7 @@ fn copy_choice(own_copy: bool, busy: bool, cx: &mut Context<CodeView>) -> AnyEle
             "It works in a separate copy, so it can't disturb other agents. Bring its changes into the project when you're happy with them."
         }
         (false, true) => {
-            "Another agent is working in this folder. They could change the same files at the same time."
+            "Another agent is working in this folder. Sovra asks before this one starts there too."
         }
         (false, false) => "It works directly in the project folder.",
     };
@@ -586,6 +907,18 @@ pub(super) struct StartedAgent {
     follow: bool,
 }
 
+/// A question open on the page, and the start it is about.
+#[derive(Clone)]
+struct Asked {
+    question: StartQuestion,
+    /// What was sent and came back with the question. `None` while nothing has
+    /// been sent: the answer then starts what the page holds.
+    start: Option<AgentStart>,
+    another: bool,
+    /// The keyboard has not been given to it yet.
+    unfocused: bool,
+}
+
 /// The New agent page's own state: nothing here is saved.
 pub(super) struct NewAgent {
     pub(super) prompt: Entity<TextareaState>,
@@ -603,6 +936,17 @@ pub(super) struct NewAgent {
     started: Option<StartedAgent>,
     pub(super) problem: Option<String>,
     give_back: Option<String>,
+    question: Option<Asked>,
+    /// Questions that arrived while another was open, in the order they came.
+    waiting: std::collections::VecDeque<Asked>,
+    /// Where the keyboard goes when a question opens.
+    question_focus: gpui_kit::FocusHandle,
+    /// Enter was pressed while Start was not available: say why.
+    nudged: bool,
+    /// Folders Sovra found it cannot copy; a new agent there is not given one.
+    refused: BTreeSet<String>,
+    /// A starting point was just saved, in plain words.
+    saved: Option<String>,
 }
 
 impl NewAgent {
@@ -626,6 +970,12 @@ impl NewAgent {
             started: None,
             problem: None,
             give_back: None,
+            question: None,
+            waiting: std::collections::VecDeque::new(),
+            question_focus: cx.focus_handle().tab_index(0).tab_stop(true),
+            nudged: false,
+            refused: BTreeSet::new(),
+            saved: None,
         }
     }
 

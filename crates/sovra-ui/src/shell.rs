@@ -1321,10 +1321,7 @@ impl Shell {
                                 )
                             }),
                         Ok(Err(error)) => Err(error),
-                        Err(_) => Err(crate::remote_control_view::failure(
-                            sovra_core::remote_control::ErrorCode::Disabled,
-                            "Sovra's window is closed on the computer. Open Sovra there to see and use its screen.",
-                        )),
+                        Err(_) => Err(crate::remote_control_view::window_closed()),
                     };
                     let _ = this.update(cx, |_, cx| {
                         let _ = cx.global::<RuntimeClient>().0.send(Command::RemoteControl(

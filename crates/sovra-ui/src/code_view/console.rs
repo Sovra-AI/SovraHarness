@@ -1148,4 +1148,52 @@ impl CodeView {
             ))
             .into_any_element()
     }
+    /// The columns and rows a helper's sign-in terminal starts with.
+    pub(super) fn sign_in_size(&self) -> (u16, u16) {
+        (self.console_width(), PANE_ROWS)
+    }
+
+    /// Gives the keyboard to a helper's sign-in terminal once it is drawn.
+    pub(super) fn sign_in_wanted(terminal: String, cx: &mut Context<Self>) {
+        cx.default_global::<ConsolePanes>().focus_next = Some((terminal, FIRST));
+    }
+
+    /// Closes a helper's sign-in terminal and stops what runs in it.
+    pub(super) fn close_sign_in(&mut self, terminal: &str, cx: &mut Context<Self>) {
+        self.close_console(terminal, FIRST, cx);
+    }
+
+    /// A helper's own sign-in, running in a terminal of its own. It belongs to no
+    /// agent: `terminal` is [`sovra_core::code::engine::sign_in_terminal`]'s name
+    /// for it, and `mark` keeps its control names apart from the agents' panes.
+    pub(super) fn sign_in_console(
+        &mut self,
+        terminal: &str,
+        mark: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let screen = self.terminal_screen(terminal, FIRST, Place::Pane, cx);
+        let focus = self.terminal_focus(terminal, FIRST, Place::Pane, cx);
+        let key = (terminal.to_owned(), FIRST);
+        if screen.is_some()
+            && cx
+                .try_global::<ConsolePanes>()
+                .is_some_and(|panes| panes.focus_next.as_ref() == Some(&key))
+        {
+            cx.default_global::<ConsolePanes>().focus_next = None;
+            cx.defer_in(window, move |_, window, cx| window.focus(&focus, cx));
+        }
+        let mut parts =
+            vec![self.terminal_box(terminal, FIRST, screen.as_ref(), Place::Pane, mark, cx)];
+        parts.extend(Self::terminal_notes(
+            terminal,
+            FIRST,
+            screen.as_ref(),
+            Place::Pane,
+            mark,
+            cx,
+        ));
+        parts
+    }
 }

@@ -62,6 +62,7 @@ async fn start(client: &crate::Client, project: &Path, prompt: &str) -> CodeSess
             engine: None,
             mode: PermissionMode::Manual,
             own_copy: true,
+            starting_point: sovra_core::code::starting_point::StartingPoint::Ask,
         }),
     );
     let session = tokio::time::timeout(Duration::from_secs(20), async {

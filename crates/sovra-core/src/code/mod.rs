@@ -39,6 +39,8 @@ pub mod readout;
 pub mod retry;
 pub mod run;
 pub mod skills;
+pub mod start_check;
+pub mod starting_point;
 pub mod subagent;
 pub mod tail;
 pub mod text_calls;
@@ -305,6 +307,9 @@ pub struct AgentStart {
     /// Work in a copy of the project, so agents side by side never touch each
     /// other's files.
     pub own_copy: bool,
+    /// With `own_copy`, what to do when the folder has no starting point to copy
+    /// from yet. Ignored without it.
+    pub starting_point: starting_point::StartingPoint,
 }
 
 /// Requests from the Code tab to the runtime.
@@ -323,6 +328,11 @@ pub enum CodeCommand {
     /// Starts a new agent on a task in one go: opens `folder` (or, with `own_copy`, a
     /// fresh worktree of its project), chooses who does the work and sends the
     /// request. Answers with [`CodeEvent::Opened`], or [`CodeEvent::AgentNotStarted`].
+    ///
+    /// With `own_copy` in a folder that has no starting point yet, nothing starts:
+    /// the answer is [`CodeEvent::StartingPointNeeded`] (ask the person, then send
+    /// this again with [`starting_point::StartingPoint::Save`]) or
+    /// [`CodeEvent::CopyNotPossible`].
     StartAgent(AgentStart),
     /// The person looked at this session: its news is not news any more. Answers
     /// with [`CodeEvent::Seen`].
@@ -394,6 +404,27 @@ pub enum CodeCommand {
     /// Looks for each engine's program on this computer. Answers with
     /// [`CodeEvent::EnginesFound`].
     FindEngines,
+    /// Looks for each engine's program, then asks every one that is here whether
+    /// somebody is signed in to it. Answers with [`CodeEvent::EnginesFound`] and one
+    /// [`CodeEvent::EngineSignIn`] per engine asked. Sent when the list of helpers
+    /// comes into view, not at every start: asking starts each helper's program.
+    CheckEngines,
+    /// Signs the person in to an engine, because they pressed **Sign in**. The
+    /// engine's own sign-in is used when it offers one; otherwise the tool's own
+    /// login command runs in a terminal of `cols` by `rows`
+    /// ([`engine::EngineSignIn::Terminal`]). Sovra never sees the password. Answers
+    /// with [`CodeEvent::EngineSignIn`]. Needs no open agent and no AI model.
+    SignInEngine {
+        engine: String,
+        cols: u16,
+        rows: u16,
+    },
+    /// Stops a sign-in that is under way, because the person pressed **Stop
+    /// signing in**: the engine is no longer waited for and its sign-in terminal
+    /// closes. Answers with [`CodeEvent::EngineSignIn`] (needs sign-in again).
+    CancelSignIn {
+        engine: String,
+    },
     /// Installs an engine with its maker's own installer, because the person
     /// pressed **Install**. Answers with [`CodeEvent::EngineInstall`], then looks
     /// for every engine again.
@@ -725,6 +756,31 @@ pub enum CodeEvent {
         title: String,
         message: String,
     },
+    /// A [`CodeCommand::StartAgent`] wants its own copy of a folder that has no
+    /// starting point yet. Nothing was saved and nothing started. Ask
+    /// [`starting_point::question`] with `files`; on yes send `start` again with
+    /// [`starting_point::StartingPoint::Save`].
+    StartingPointNeeded {
+        start: AgentStart,
+        /// How many files the starting point would hold.
+        files: usize,
+        /// How many files that look private ([`starting_point::PRIVATE`]) would
+        /// be left out of it.
+        private: usize,
+    },
+    /// A [`CodeCommand::StartAgent`] wanted its own copy and cannot have one.
+    /// Nothing started. `reason` says why in plain words and what to do; `start`
+    /// is what was asked, so it can be sent again without the copy.
+    CopyNotPossible {
+        start: AgentStart,
+        reason: String,
+    },
+    /// A starting point was saved for `folder`: agents can have their own copy of
+    /// it from now on, and nobody is asked again.
+    StartingPointSaved {
+        folder: String,
+        files: usize,
+    },
     /// Sovra stopped while this agent was working, and this is what it knows of it.
     /// `None` once the agent works again or the person chose [`CodeCommand::LeaveIt`].
     Unfinished {
@@ -851,6 +907,11 @@ pub enum CodeEvent {
     /// The engines whose program is on this computer, by id.
     EnginesFound {
         engines: Vec<String>,
+    },
+    /// Where signing in to an engine stands; `None` once somebody is signed in.
+    EngineSignIn {
+        engine: String,
+        sign_in: Option<engine::EngineSignIn>,
     },
     /// Where installing an engine stands; `None` once it is installed.
     EngineInstall {
@@ -1062,6 +1123,8 @@ pub struct CodeState {
     pub engines_found: Option<Vec<String>>,
     /// Engines being installed, or whose install failed, by id.
     pub engine_installs: BTreeMap<String, engine::EngineInstall>,
+    /// Engines nobody is signed in to, and how signing in stands, by id.
+    pub engine_sign_ins: BTreeMap<String, engine::EngineSignIn>,
     /// The choices each session's engine offers for itself.
     pub engine_options: BTreeMap<String, Vec<engine::EngineOption>>,
     /// Messages typed while the helper works, by session.
@@ -1158,6 +1221,18 @@ impl SessionFiles {
 }
 
 impl CodeState {
+    /// "Who does the work": Sovra and every helper, each ready, needing sign-in or
+    /// not on this computer. `None` until Sovra has looked for them. `windows` is
+    /// whether this computer runs Windows, where no installer runs.
+    pub fn helpers(&self, windows: bool) -> Option<Vec<engine::HelperRow>> {
+        let found = self.engines_found.as_deref()?;
+        Some(engine::helper_rows(
+            found,
+            |id| self.engine_sign_ins.contains_key(id),
+            windows,
+        ))
+    }
+
     pub fn apply(&mut self, event: &CodeEvent) {
         self.board.apply(event, self.clock);
         match event {
@@ -1360,6 +1435,14 @@ impl CodeState {
             CodeEvent::EnginesFound { engines } => {
                 self.engines_found = Some(engines.clone());
             }
+            CodeEvent::EngineSignIn { engine, sign_in } => match sign_in {
+                Some(sign_in) => {
+                    self.engine_sign_ins.insert(engine.clone(), sign_in.clone());
+                }
+                None => {
+                    self.engine_sign_ins.remove(engine);
+                }
+            },
             CodeEvent::EngineInstall { engine, install } => match install {
                 Some(install) => {
                     self.engine_installs.insert(engine.clone(), install.clone());
@@ -1474,6 +1557,9 @@ impl CodeState {
             // changes until the person accepts a folder.
             CodeEvent::SessionIdle { .. }
             | CodeEvent::FolderSuggested { .. }
+            // The page that started the agent asks; nothing is kept here.
+            | CodeEvent::StartingPointNeeded { .. }
+            | CodeEvent::StartingPointSaved { .. }
             // The board has already taken these in.
             | CodeEvent::Seen { .. }
             | CodeEvent::Unfinished { .. }
@@ -1654,7 +1740,11 @@ impl CodeState {
                 self.board_access
                     .insert(address.trim().to_owned(), access.clone());
             }
-            CodeEvent::AgentNotStarted { message, .. } | CodeEvent::Error(message) => {
+            CodeEvent::AgentNotStarted { message, .. }
+            | CodeEvent::CopyNotPossible {
+                reason: message, ..
+            }
+            | CodeEvent::Error(message) => {
                 self.error = Some(message.clone());
             }
         }

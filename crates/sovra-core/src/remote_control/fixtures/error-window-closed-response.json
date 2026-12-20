@@ -1,0 +1,8 @@
+{
+  "status": "error",
+  "code": "disabled",
+  "message": "Sovra's window is closed on the computer. Open Sovra there to see and use its screen.",
+  "detail": {
+    "window_closed": true
+  }
+}

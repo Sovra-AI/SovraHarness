@@ -580,7 +580,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "coding-helper",
             "Choose who does the coding",
-            "Say who should do the coding in the project you have open: Sovra's own helper, or Claude, Codex, Grok or OpenCode. Type the name after the shortcut, or leave it empty to see the choice. If that helper is not on your computer yet, Sovra adds its plugin and sets it up in chat, asking before each step. Everything else on the Code page stays the same: every change is shown, asks first the way you chose, and can be undone.",
+            "Say who should do the coding in the project you have open: Sovra's own helper, or Claude, Codex, Grok or OpenCode. Type the name after the shortcut, or leave it empty to see the choice. If that helper is not on your computer yet, Sovra adds its plugin and sets it up in chat, asking before each step. To sign in to one, type sign in and its name, like sign in Claude: its maker's own sign-in opens, and Sovra never sees your password. Everything else on the Code page stays the same: every change is shown, asks first the way you chose, and can be undone.",
             SkillAction::CodeHelper,
             &["helper"],
         ),

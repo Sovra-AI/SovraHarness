@@ -1,0 +1,770 @@
+//! New agent: every helper is listed with how it stands and its one button, Start
+//! says why it is not available, and Sovra asks before it saves a starting point or
+//! puts a second agent in a busy folder. Each is done at the smallest window, a
+//! wide one and at 200% text, and the questions with the keyboard alone.
+
+use super::*;
+use sovra_core::code::{
+    console::{ConsoleScreen, FIRST},
+    engine::{ENGINES, EngineSignIn, SIGN_IN_ENDED_EARLY, sign_in_terminal},
+    starting_point::{BUSY_QUESTION, StartingPoint, question},
+};
+
+/// New agent, with the keyboard in its box.
+fn open_new_agent(desk: &Desk, cx: &mut TestAppContext) {
+    desk.draw(cx, |window, cx| {
+        show_all(window, cx);
+        reveal(window, "code-agents", "code-agents-new", cx);
+        window.click("code-agents-new", cx);
+        window.render_frame(cx);
+    });
+}
+
+fn label(window: &gpui_kit::Window, id: &str) -> String {
+    window
+        .find(gpui_kit::SharedString::from(id.to_owned()))
+        .label()
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn shown(window: &mut gpui_kit::Window, id: &str, cx: &mut gpui_kit::App) {
+    reveal(
+        window,
+        "code-new-agent",
+        gpui_kit::SharedString::from(id.to_owned()),
+        cx,
+    );
+}
+
+fn start(own_copy: bool, starting_point: StartingPoint) -> AgentStart {
+    AgentStart {
+        folder: PROJECT.into(),
+        prompt: "Add a photo page".into(),
+        engine: None,
+        mode: PermissionMode::Manual,
+        own_copy,
+        starting_point,
+    }
+}
+
+/// Types the request and presses Start while agent one works in the project.
+fn start_beside_a_working_agent(desk: &Desk, cx: &mut TestAppContext) {
+    desk.starts("one", cx);
+    open_new_agent(desk, cx);
+    desk.drain();
+    desk.draw(cx, |window, cx| {
+        window.input("Add a photo page", cx);
+        shown(window, "code-new-agent-who-sovra", cx);
+        window.click("code-new-agent-who-sovra", cx);
+        shown(window, "code-new-agent-start", cx);
+        window.click("code-new-agent-start", cx);
+    });
+}
+
+#[gpui_kit::test]
+fn every_helper_is_listed_with_how_it_stands_and_its_one_button(cx: &mut TestAppContext) {
+    for (at, mode) in SIZES.into_iter().zip([
+        ThemeMode::Light,
+        ThemeMode::Dark,
+        ThemeMode::Light,
+        ThemeMode::Dark,
+    ]) {
+        let desk = desk(cx, at);
+        cx.update(|cx| Theme::change(mode, None, cx));
+        desk.deliver(
+            CodeEvent::EngineSignIn {
+                engine: "codex".into(),
+                sign_in: Some(EngineSignIn::Needed),
+            },
+            cx,
+        );
+        desk.drain();
+        open_new_agent(&desk, cx);
+        assert!(
+            desk.drain()
+                .contains(&Command::Code(CodeCommand::CheckEngines)),
+            "Sovra looks at the helpers when the list opens at {at:?}"
+        );
+        desk.draw(cx, |window, cx| {
+            for (id, stands) in [
+                ("sovra", "Sovra: Ready"),
+                ("claude", "Claude: Ready"),
+                ("codex", "Codex: Needs sign-in"),
+                ("grok", "Grok: Not on this computer"),
+                ("opencode", "OpenCode: Not on this computer"),
+            ] {
+                shown(window, &format!("code-new-agent-who-{id}"), cx);
+                assert_eq!(
+                    label(window, &format!("code-new-agent-helper-{id}")),
+                    stands,
+                    "at {at:?}"
+                );
+            }
+            assert_eq!(ENGINES.len(), 4, "a new helper needs its row checked here");
+            for ready in ["sovra", "claude"] {
+                assert!(
+                    window
+                        .try_find(gpui_kit::SharedString::from(format!(
+                            "code-new-agent-helper-action-{ready}"
+                        )))
+                        .is_none(),
+                    "a ready helper needs no button at {at:?}"
+                );
+            }
+            shown(window, "code-new-agent-helper-action-opencode", cx);
+            assert_eq!(
+                label(window, "code-new-agent-helper-action-opencode"),
+                "Install OpenCode"
+            );
+            window.click("code-new-agent-helper-action-opencode", cx);
+        });
+        assert_eq!(
+            take(&desk.commands),
+            CodeCommand::InstallEngine {
+                engine: "opencode".into()
+            },
+            "Install needs no open agent at {at:?}"
+        );
+        desk.draw(cx, |window, cx| {
+            shown(window, "code-new-agent-helper-action-codex", cx);
+            assert_eq!(
+                label(window, "code-new-agent-helper-action-codex"),
+                "Sign in to Codex"
+            );
+            window.click("code-new-agent-helper-action-codex", cx);
+        });
+        assert!(
+            matches!(
+                take(&desk.commands),
+                CodeCommand::SignInEngine { engine, cols, rows } if engine == "codex" && cols > 0 && rows > 0
+            ),
+            "at {at:?}"
+        );
+        // Codex signs in with its own steps, shown in a terminal on the same page.
+        let terminal = sign_in_terminal("codex");
+        desk.deliver(
+            CodeEvent::EngineSignIn {
+                engine: "codex".into(),
+                sign_in: Some(EngineSignIn::Terminal {
+                    command: "codex login".into(),
+                }),
+            },
+            cx,
+        );
+        desk.deliver(
+            CodeEvent::Console {
+                session_id: terminal.clone(),
+                console: FIRST,
+                screen: Some(ConsoleScreen {
+                    rows: vec!["Open this page to sign in:".into()],
+                    cols: 80,
+                    ..ConsoleScreen::default()
+                }),
+            },
+            cx,
+        );
+        desk.drain();
+        desk.draw(cx, |window, cx| {
+            shown(window, "code-sign-in-words-codex", cx);
+            assert!(
+                label(window, "code-sign-in-words-codex").contains("never with Sovra"),
+                "at {at:?}"
+            );
+            // Its terminal has the keyboard: what is typed goes to Codex's sign-in.
+            window.render_frame(cx);
+            window.press("y", cx);
+        });
+        let typed = desk.drain();
+        assert!(
+            typed.iter().any(|command| matches!(
+                command,
+                Command::Code(CodeCommand::ConsoleInput { session_id, console, data })
+                    if *session_id == terminal && *console == FIRST && data == "y"
+            )),
+            "keys go to the sign-in at {at:?}: {typed:?}"
+        );
+        desk.draw(cx, |window, cx| {
+            shown(window, "code-sign-in-close-codex", cx);
+            window.click("code-sign-in-close-codex", cx);
+        });
+        assert_eq!(
+            take(&desk.commands),
+            CodeCommand::ConsoleClose {
+                session_id: terminal.clone(),
+                console: FIRST
+            }
+        );
+        // Signed in: the row is ready and its terminal is put away.
+        desk.deliver(
+            CodeEvent::EngineSignIn {
+                engine: "codex".into(),
+                sign_in: None,
+            },
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            shown(window, "code-new-agent-who-codex", cx);
+            assert_eq!(label(window, "code-new-agent-helper-codex"), "Codex: Ready");
+            assert!(
+                window.try_find("code-sign-in-words-codex").is_none()
+                    && window
+                        .try_find("code-new-agent-helper-action-codex")
+                        .is_none(),
+                "at {at:?}"
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn start_says_why_it_is_not_available_and_enter_says_the_same(cx: &mut TestAppContext) {
+    for at in SIZES {
+        let desk = desk(cx, at);
+        desk.deliver(
+            CodeEvent::EngineSignIn {
+                engine: "codex".into(),
+                sign_in: Some(EngineSignIn::Needed),
+            },
+            cx,
+        );
+        open_new_agent(&desk, cx);
+        desk.drain();
+        desk.draw(cx, |window, cx| {
+            assert!(
+                window.try_find("code-new-agent-reason").is_none(),
+                "nothing is said before the person has done anything at {at:?}"
+            );
+            shown(window, "code-new-agent-prompt", cx);
+            window.click("code-new-agent-prompt", cx);
+            window.press("enter", cx);
+        });
+        desk.draw(cx, |window, cx| {
+            shown(window, "code-new-agent-reason", cx);
+            assert_eq!(
+                label(window, "code-new-agent-reason"),
+                "Say what the agent should do in the box above."
+            );
+            shown(window, "code-new-agent-prompt", cx);
+            window.click("code-new-agent-prompt", cx);
+            window.input("Add a photo page", cx);
+            window.render_frame(cx);
+            assert!(
+                window.try_find("code-new-agent-reason").is_none(),
+                "nothing is missing now at {at:?}"
+            );
+            shown(window, "code-new-agent-who-codex", cx);
+            window.click("code-new-agent-who-codex", cx);
+            shown(window, "code-new-agent-reason", cx);
+            assert_eq!(
+                label(window, "code-new-agent-reason"),
+                "Codex needs sign-in first. Press Sign in to Codex, or choose another helper."
+            );
+            // Enter says the same and starts nothing.
+            shown(window, "code-new-agent-prompt", cx);
+            window.click("code-new-agent-prompt", cx);
+            window.press("enter", cx);
+            window.render_frame(cx);
+        });
+        assert!(
+            !desk
+                .drain()
+                .iter()
+                .any(|command| matches!(command, Command::Code(CodeCommand::StartAgent(_)))),
+            "nothing starts with a helper that is signed out at {at:?}"
+        );
+        desk.draw(cx, |window, cx| {
+            shown(window, "code-new-agent-reason", cx);
+            shown(window, "code-new-agent-who-claude", cx);
+            window.click("code-new-agent-who-claude", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("code-new-agent-reason").is_none());
+            shown(window, "code-new-agent-prompt", cx);
+            window.click("code-new-agent-prompt", cx);
+            window.press("enter", cx);
+        });
+        assert!(matches!(
+            take(&desk.commands),
+            CodeCommand::StartAgent(start)
+                if start.prompt == "Add a photo page" && start.engine.as_deref() == Some("claude")
+        ));
+    }
+}
+
+#[gpui_kit::test]
+fn a_starting_point_is_asked_for_once_and_answered_with_the_keyboard(cx: &mut TestAppContext) {
+    for (at, mode) in SIZES.into_iter().zip([
+        ThemeMode::Light,
+        ThemeMode::Dark,
+        ThemeMode::Light,
+        ThemeMode::Dark,
+    ]) {
+        let desk = desk(cx, at);
+        cx.update(|cx| Theme::change(mode, None, cx));
+        start_beside_a_working_agent(&desk, cx);
+        // Another agent is at work there, so this one is given its own copy.
+        assert_eq!(
+            take(&desk.commands),
+            CodeCommand::StartAgent(start(true, StartingPoint::Ask))
+        );
+        desk.deliver(
+            CodeEvent::StartingPointNeeded {
+                start: start(true, StartingPoint::Ask),
+                files: 12,
+                private: 2,
+            },
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            shown(window, "code-new-agent-question-words", cx);
+            assert_eq!(label(window, "code-new-agent-question-words"), question(12));
+            shown(window, "code-new-agent-question-left-out", cx);
+            assert!(
+                label(window, "code-new-agent-question-left-out")
+                    .starts_with("2 files that look private"),
+                "what is left out is said before the yes at {at:?}"
+            );
+            assert_eq!(
+                window.find("code-new-agent-question").focused(),
+                Some(true),
+                "the question has the keyboard at {at:?}"
+            );
+            for answer in ["save", "without-copy", "wait"] {
+                shown(window, &format!("code-new-agent-answer-{answer}"), cx);
+            }
+            assert!(
+                window.try_find("code-new-agent-status").is_none(),
+                "nothing is starting while Sovra asks at {at:?}"
+            );
+            // Enter on the question itself answers nothing: saving needs a choice.
+            window.press("enter", cx);
+        });
+        assert!(
+            !desk
+                .drain()
+                .iter()
+                .any(|command| matches!(command, Command::Code(CodeCommand::StartAgent(_)))),
+            "nothing is saved without an answer at {at:?}"
+        );
+        desk.draw(cx, |window, cx| {
+            window.press("tab", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("code-new-agent-answer-save").focused(),
+                Some(true),
+                "Tab reaches the first answer at {at:?}"
+            );
+            window.press("enter", cx);
+        });
+        assert_eq!(
+            take(&desk.commands),
+            CodeCommand::StartAgent(start(true, StartingPoint::Save)),
+            "yes saves it and starts the agent at {at:?}"
+        );
+        desk.deliver(
+            CodeEvent::StartingPointSaved {
+                folder: PROJECT.into(),
+                files: 12,
+            },
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-new-agent-question").is_none());
+            shown(window, "code-new-agent-saved", cx);
+            assert!(label(window, "code-new-agent-saved").contains("garden (12 files)"));
+        });
+        desk.deliver(
+            CodeEvent::Opened(agent("three", "Add a photo page", None)),
+            cx,
+        );
+        desk.draw(cx, |window, _| {
+            assert!(
+                window.try_find("code-new-agent").is_none(),
+                "the started agent is shown at {at:?}"
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn escape_on_the_question_starts_nothing_and_keeps_the_words(cx: &mut TestAppContext) {
+    for at in SIZES {
+        let desk = desk(cx, at);
+        start_beside_a_working_agent(&desk, cx);
+        desk.drain();
+        desk.deliver(
+            CodeEvent::StartingPointNeeded {
+                start: start(true, StartingPoint::Ask),
+                files: 1,
+                private: 0,
+            },
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            shown(window, "code-new-agent-question-words", cx);
+            assert!(label(window, "code-new-agent-question-words").contains("(1 file)"));
+            window.press("escape", cx);
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(
+                window.try_find("code-new-agent-question").is_none()
+                    && window.try_find("code-new-agent").is_some(),
+                "the question closes and the page stays at {at:?}"
+            );
+            // The words are back in the box, and the keyboard with them.
+            window.press("enter", cx);
+        });
+        assert!(
+            desk.drain().iter().any(|command| matches!(
+                command,
+                Command::Code(CodeCommand::StartAgent(start)) if start.prompt == "Add a photo page"
+            )),
+            "nothing was lost at {at:?}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_busy_folder_that_cannot_be_copied_is_asked_about_not_remarked_on(cx: &mut TestAppContext) {
+    let reason = "This folder holds more than 1 GB, which is too much to save as a starting point.";
+    for at in SIZES {
+        let desk = desk(cx, at);
+        start_beside_a_working_agent(&desk, cx);
+        desk.drain();
+        desk.deliver(
+            CodeEvent::CopyNotPossible {
+                start: start(true, StartingPoint::Ask),
+                reason: reason.into(),
+            },
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            shown(window, "code-new-agent-question-words", cx);
+            assert_eq!(
+                label(window, "code-new-agent-question-words"),
+                BUSY_QUESTION
+            );
+            shown(window, "code-new-agent-question-note", cx);
+            assert_eq!(label(window, "code-new-agent-question-note"), reason);
+            assert!(
+                window.try_find("code-error").is_none()
+                    && window.try_find("code-new-agent-problem").is_none(),
+                "the reason is said once, in the question, at {at:?}"
+            );
+            // Tab, Tab, Enter: wait.
+            window.press("tab", cx);
+            window.press("tab", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("code-new-agent-answer-wait").focused(),
+                Some(true)
+            );
+            window.press("enter", cx);
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("code-new-agent-question").is_none());
+        });
+        assert!(
+            !desk
+                .drain()
+                .iter()
+                .any(|command| matches!(command, Command::Code(CodeCommand::StartAgent(_)))),
+            "waiting starts nothing at {at:?}"
+        );
+        // Sovra knows now that this folder cannot be copied: Start asks at once,
+        // before anything is sent, and Start anyway starts it there.
+        desk.draw(cx, |window, cx| {
+            shown(window, "code-new-agent-copy-hint", cx);
+            assert!(label(window, "code-new-agent-copy-hint").contains("Sovra asks before"));
+            shown(window, "code-new-agent-start", cx);
+            window.click("code-new-agent-start", cx);
+            window.render_frame(cx);
+            shown(window, "code-new-agent-question-words", cx);
+            assert_eq!(
+                label(window, "code-new-agent-question-words"),
+                BUSY_QUESTION
+            );
+        });
+        assert!(
+            !desk
+                .drain()
+                .iter()
+                .any(|command| matches!(command, Command::Code(CodeCommand::StartAgent(_)))),
+            "asked before anything starts at {at:?}"
+        );
+        desk.draw(cx, |window, cx| {
+            window.press("tab", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("code-new-agent-answer-without-copy").focused(),
+                Some(true)
+            );
+            window.press("enter", cx);
+        });
+        assert_eq!(
+            take(&desk.commands),
+            CodeCommand::StartAgent(start(false, StartingPoint::Ask)),
+            "Start anyway starts it in the same folder at {at:?}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn another_folder_opens_the_chooser_on_the_first_press(cx: &mut TestAppContext) {
+    for at in SIZES {
+        let desk = desk(cx, at);
+        open_new_agent(&desk, cx);
+        desk.draw(cx, |window, cx| {
+            shown(window, "code-new-agent-folder", cx);
+            window.click("code-new-agent-folder", cx);
+            window.render_frame(cx);
+        });
+        assert!(
+            cx.did_prompt_for_paths(),
+            "one press opens the folder chooser at {at:?}"
+        );
+        // Nothing chosen there: the path can still be typed.
+        cx.simulate_path_prompt_response(|_| None);
+        settle(cx);
+        desk.draw(cx, |window, cx| {
+            shown(window, "code-new-agent-path", cx);
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn sign_in_stands_over_an_agent_whose_helper_is_signed_out(cx: &mut TestAppContext) {
+    for at in SIZES {
+        let desk = desk(cx, at);
+        let hint = ENGINES[0].sign_in_hint;
+        assert_eq!(ENGINES[0].id, "claude");
+        assert!(!hint.contains("Plugins"), "{hint}");
+        // Agent one is done by Claude, and its request was turned away.
+        desk.deliver(
+            CodeEvent::TurnEnded {
+                session_id: "one".into(),
+                error: Some(hint.into()),
+                undoable: false,
+            },
+            cx,
+        );
+        desk.deliver(
+            CodeEvent::EngineSignIn {
+                engine: "claude".into(),
+                sign_in: Some(EngineSignIn::Needed),
+            },
+            cx,
+        );
+        // Codex is signed out too, but the open agent does not use it.
+        desk.deliver(
+            CodeEvent::EngineSignIn {
+                engine: "codex".into(),
+                sign_in: Some(EngineSignIn::Needed),
+            },
+            cx,
+        );
+        desk.drain();
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            let button = window.find("code-sign-in-claude");
+            let page = window.find("code-workspace").bounds();
+            assert!(
+                button.visible()
+                    && button.bounds().left() >= page.left()
+                    && button.bounds().right() <= page.right() + px(1.),
+                "the button is on the page at {at:?}: {:?} in {page:?}",
+                button.bounds()
+            );
+            assert_eq!(label(window, "code-sign-in-claude"), "Sign in to Claude");
+            assert_eq!(label(window, "code-sign-in-words-claude"), hint);
+            assert!(window.try_find("code-sign-in-codex").is_none());
+            window.click("code-sign-in-claude", cx);
+        });
+        assert!(
+            matches!(
+                take(&desk.commands),
+                CodeCommand::SignInEngine { engine, .. } if engine == "claude"
+            ),
+            "at {at:?}"
+        );
+        // Signed in through Claude itself: nothing is left over the agent.
+        desk.deliver(
+            CodeEvent::EngineSignIn {
+                engine: "claude".into(),
+                sign_in: Some(EngineSignIn::Working),
+            },
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            assert!(label(window, "code-sign-in-words-claude").contains("Signing in to Claude"));
+            assert!(window.try_find("code-sign-in-claude").is_none());
+            // The page in the browser may be gone: the waiting can be stopped.
+            let stop = window.find("code-sign-in-stop-claude");
+            let page = window.find("code-workspace").bounds();
+            assert!(
+                stop.visible() && stop.bounds().right() <= page.right() + px(1.),
+                "Stop is on the page at {at:?}"
+            );
+            assert_eq!(
+                label(window, "code-sign-in-stop-claude"),
+                "Stop signing in to Claude"
+            );
+            window.click("code-sign-in-stop-claude", cx);
+        });
+        assert_eq!(
+            take(&desk.commands),
+            CodeCommand::CancelSignIn {
+                engine: "claude".into()
+            },
+            "at {at:?}"
+        );
+        // The login command ended without signing anybody in: it says so, and
+        // the button is there to try again.
+        desk.deliver(
+            CodeEvent::EngineSignIn {
+                engine: "claude".into(),
+                sign_in: Some(EngineSignIn::Failed(SIGN_IN_ENDED_EARLY.into())),
+            },
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                label(window, "code-sign-in-words-claude"),
+                "Signing in to Claude didn't work: its sign-in ended before it was finished. Press Sign in to try again."
+            );
+            assert_eq!(label(window, "code-sign-in-claude"), "Sign in to Claude");
+        });
+        desk.deliver(
+            CodeEvent::EngineSignIn {
+                engine: "claude".into(),
+                sign_in: None,
+            },
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-sign-in-words-claude").is_none());
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn the_helper_skill_typed_in_code_opens_a_helpers_sign_in(cx: &mut TestAppContext) {
+    let desk = desk(cx, SIZES[1]);
+    desk.deliver(
+        CodeEvent::EngineSignIn {
+            engine: "codex".into(),
+            sign_in: Some(EngineSignIn::Needed),
+        },
+        cx,
+    );
+    desk.drain();
+    desk.draw(cx, |window, cx| {
+        window.click("code-draft", cx);
+        window.input("/coding-helper sign in Codex", cx);
+        window.click("code-send", cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("code-new-agent-helper-codex").is_some(),
+            "the sign-in is shown where an agent is started"
+        );
+    });
+    let sent = desk.drain();
+    assert!(
+        sent.iter().any(|command| matches!(
+            command,
+            Command::Code(CodeCommand::SignInEngine { engine, .. }) if engine == "codex"
+        )),
+        "{sent:?}"
+    );
+    assert!(
+        !sent
+            .iter()
+            .any(|command| matches!(command, Command::Code(CodeCommand::Send { .. }))),
+        "the words are a choice, never a request for the agent: {sent:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_question_about_a_start_is_never_missed_or_dropped(cx: &mut TestAppContext) {
+    let second = || AgentStart {
+        prompt: "Add a contact page".into(),
+        ..start(true, StartingPoint::Ask)
+    };
+    for at in SIZES {
+        let desk = desk(cx, at);
+        start_beside_a_working_agent(&desk, cx);
+        desk.drain();
+        // The person goes to watch the agents while the files are counted.
+        desk.draw(cx, |window, cx| {
+            show_all(window, cx);
+            assert!(
+                window.try_find("code-new-agent").is_none(),
+                "they left New agent at {at:?}"
+            );
+        });
+        // Two starts come back with a question, one after the other.
+        desk.deliver(
+            CodeEvent::StartingPointNeeded {
+                start: start(true, StartingPoint::Ask),
+                files: 12,
+                private: 0,
+            },
+            cx,
+        );
+        desk.deliver(
+            CodeEvent::StartingPointNeeded {
+                start: second(),
+                files: 12,
+                private: 0,
+            },
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window.try_find("code-new-agent").is_some(),
+                "the question comes to the person at {at:?}"
+            );
+            shown(window, "code-new-agent-question-words", cx);
+            assert_eq!(label(window, "code-new-agent-question-words"), question(12));
+            // The first is answered: start it without a copy.
+            shown(window, "code-new-agent-answer-without-copy", cx);
+            window.click("code-new-agent-answer-without-copy", cx);
+            window.render_frame(cx);
+        });
+        assert_eq!(
+            take(&desk.commands),
+            CodeCommand::StartAgent(start(false, StartingPoint::Ask)),
+            "at {at:?}"
+        );
+        // The second was kept and is asked next; the first agent opening does not
+        // sweep it away.
+        desk.deliver(
+            CodeEvent::Opened(agent("three", "Add a photo page", None)),
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            shown(window, "code-new-agent-question-words", cx);
+            shown(window, "code-new-agent-answer-save", cx);
+            window.click("code-new-agent-answer-save", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("code-new-agent-question").is_none());
+        });
+        assert_eq!(
+            take(&desk.commands),
+            CodeCommand::StartAgent(AgentStart {
+                starting_point: StartingPoint::Save,
+                ..second()
+            }),
+            "the second start's words were not lost at {at:?}"
+        );
+    }
+}

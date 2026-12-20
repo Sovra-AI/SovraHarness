@@ -359,14 +359,429 @@ async fn a_copy_with_files_still_in_conflict_is_not_brought_in() {
 }
 
 #[tokio::test]
-async fn a_project_with_nothing_committed_says_what_to_do() {
+async fn a_project_with_nothing_saved_says_what_to_do_in_plain_words() {
     let temp = tempfile::tempdir().unwrap();
     shell(temp.path(), &["init", "--quiet"]);
     let error = new_agent_copy(temp.path(), "sovra/x", None, None)
         .await
         .err()
         .expect("no copy");
-    assert!(error.contains("nothing is committed"), "{error}");
+    assert_eq!(error, CopyError::No(NoCopy::NothingSaved));
+    let words = error.words();
+    assert!(words.contains("no starting point saved yet"), "{words}");
+    plain(&words);
+    // What git itself said is for the log; the person is told what to do.
+    let tool = CopyError::Tool("fatal: could not create leading directories of '/p/.git'".into());
+    assert_eq!(tool.words(), starting_point::COPY_FAILED);
+    plain(&tool.words());
+}
+
+/// No sentence a person reads may need a programmer to explain it.
+fn plain(words: &str) {
+    let lower = words.to_lowercase();
+    for jargon in ["commit", "git", "fatal", "repositor", "worktree", "branch"] {
+        assert!(!lower.contains(jargon), "{jargon} in: {words}");
+    }
+}
+
+/// A folder of the person's own that has never had any history.
+fn plain_folder() -> (tempfile::TempDir, PathBuf) {
+    let temp = tempfile::tempdir().expect("temporary folder");
+    let folder = temp.path().canonicalize().expect("resolved").join("garden");
+    std::fs::create_dir_all(folder.join("src")).expect("folders");
+    std::fs::write(folder.join("index.html"), "<h1>Garden</h1>\n").expect("write");
+    std::fs::write(folder.join("src/app.js"), "let plants = 3;\n").expect("write");
+    (temp, folder)
+}
+
+#[tokio::test]
+async fn a_folder_with_no_history_gets_a_starting_point_only_after_a_yes() {
+    let (_temp, folder) = plain_folder();
+    // What tools make again, and what the project itself says to leave out, are
+    // not part of it.
+    std::fs::create_dir_all(folder.join("node_modules/left-pad")).unwrap();
+    std::fs::write(folder.join("node_modules/left-pad/index.js"), "x").unwrap();
+    std::fs::write(folder.join("app.pyc"), "x").unwrap();
+    std::fs::write(folder.join(".gitignore"), "secret.env\n").unwrap();
+    std::fs::write(folder.join("secret.env"), "KEY=1\n").unwrap();
+
+    let state = copy_state(&folder, None).await.expect("looked");
+    assert_eq!(
+        state,
+        CopyState::NeedsStartingPoint {
+            files: 3,
+            history: false,
+            private: 0
+        },
+        "index.html, src/app.js and .gitignore"
+    );
+    assert!(
+        !folder.join(".git").exists(),
+        "looking writes nothing into the folder"
+    );
+
+    assert_eq!(save_starting_point(&folder, None).await, Ok(Some(3)));
+    assert_eq!(copy_state(&folder, None).await, Ok(CopyState::Ready));
+    assert_eq!(
+        shell(&folder, &["log", "--format=%s"]),
+        starting_point::NOTE
+    );
+    let saved = shell(&folder, &["ls-files"]);
+    assert_eq!(saved, ".gitignore\nindex.html\nsrc/app.js");
+    assert_eq!(
+        save_starting_point(&folder, None).await,
+        Ok(None),
+        "asked once: a second yes saves nothing more"
+    );
+    assert_eq!(shell(&folder, &["rev-list", "--count", "HEAD"]), "1");
+
+    // Now each agent can have its own copy, and the copies do not share files.
+    let first = new_agent_copy(&folder, "sovra/beds", None, None)
+        .await
+        .expect("a copy");
+    let second = new_agent_copy(&folder, "sovra/paths", None, None)
+        .await
+        .expect("another");
+    assert_ne!(first.folder, second.folder);
+    for copy in [&first, &second] {
+        assert_eq!(
+            std::fs::read_to_string(copy.folder.join("src/app.js")).unwrap(),
+            "let plants = 3;\n"
+        );
+    }
+    std::fs::write(first.folder.join("src/app.js"), "let plants = 9;\n").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(second.folder.join("src/app.js")).unwrap(),
+        "let plants = 3;\n"
+    );
+}
+
+#[tokio::test]
+async fn an_empty_new_project_can_have_a_starting_point() {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().canonicalize().unwrap().join("new-idea");
+    std::fs::create_dir_all(&folder).unwrap();
+    assert_eq!(
+        copy_state(&folder, None).await,
+        Ok(CopyState::NeedsStartingPoint {
+            files: 0,
+            history: false,
+            private: 0
+        })
+    );
+    assert_eq!(save_starting_point(&folder, None).await, Ok(Some(0)));
+    new_agent_copy(&folder, "sovra/first", None, None)
+        .await
+        .expect("a copy of an empty project");
+}
+
+#[tokio::test]
+async fn a_history_with_nothing_saved_yet_gets_its_first_saved_state() {
+    let (_temp, folder) = plain_folder();
+    shell(&folder, &["init", "--quiet", "--initial-branch=main"]);
+    shell(&folder, &["config", "commit.gpgsign", "false"]);
+    // Someone who has told this computer no name can still save one.
+    shell(&folder, &["config", "user.email", ""]);
+    shell(&folder, &["config", "user.name", ""]);
+    // One file the person already added themselves, one they did not.
+    shell(&folder, &["add", "index.html"]);
+    assert_eq!(
+        copy_state(&folder, None).await,
+        Ok(CopyState::NeedsStartingPoint {
+            files: 2,
+            history: true,
+            private: 0
+        })
+    );
+    assert_eq!(save_starting_point(&folder, None).await, Ok(Some(2)));
+    assert_eq!(shell(&folder, &["ls-files"]), "index.html\nsrc/app.js");
+    assert_eq!(
+        shell(&folder, &["log", "--format=%an <%ae>"]),
+        format!(
+            "{} <{}>",
+            starting_point::SAVED_BY.0,
+            starting_point::SAVED_BY.1
+        )
+    );
+    assert_eq!(copy_state(&folder, None).await, Ok(CopyState::Ready));
+}
+
+#[tokio::test]
+async fn a_folder_inside_another_project_never_gets_a_history_of_its_own() {
+    let (_temp, outer) = plain_folder();
+    shell(&outer, &["init", "--quiet", "--initial-branch=main"]);
+    let inner = outer.join("src");
+    // The project around it has nothing saved: a starting point here would save
+    // all of that project.
+    let refused = copy_state(&inner, None).await.expect_err("refused");
+    assert_eq!(
+        refused,
+        CopyError::No(NoCopy::InsideAnotherProject {
+            project: "garden".into()
+        })
+    );
+    plain(&refused.words());
+    assert_eq!(
+        save_starting_point(&inner, None).await,
+        Err(refused),
+        "a yes changes nothing"
+    );
+    assert!(!inner.join(".git").exists());
+    assert!(
+        shell(&outer, &["status", "--porcelain"]).contains("src/"),
+        "nothing was saved in the project around it either"
+    );
+    assert!(
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(&outer)
+            .args(["rev-parse", "--verify", "--quiet", "HEAD"])
+            .output()
+            .is_ok_and(|output| !output.status.success())
+    );
+
+    // Once that project has something saved, the folder is copied with it.
+    shell(&outer, &["config", "user.name", "Sovra Test"]);
+    shell(&outer, &["config", "user.email", "test@sovra.invalid"]);
+    shell(&outer, &["config", "commit.gpgsign", "false"]);
+    shell(&outer, &["add", "--all"]);
+    shell(&outer, &["commit", "--quiet", "-m", "First"]);
+    assert_eq!(copy_state(&inner, None).await, Ok(CopyState::Ready));
+    assert_eq!(save_starting_point(&inner, None).await, Ok(None));
+    assert!(!inner.join(".git").exists());
+}
+
+#[tokio::test]
+async fn a_folder_with_too_much_in_it_is_refused_and_left_alone() {
+    let (_temp, folder) = plain_folder();
+    for number in 0..=starting_point::MAX_FILES {
+        std::fs::write(folder.join(format!("note-{number}.txt")), "").unwrap();
+    }
+    let many = copy_state(&folder, None).await.expect_err("too many files");
+    assert_eq!(many, CopyError::No(NoCopy::TooManyFiles));
+    assert!(many.words().contains("more than 20,000 files"));
+    plain(&many.words());
+    assert_eq!(save_starting_point(&folder, None).await, Err(many));
+    assert!(!folder.join(".git").exists(), "nothing was started");
+
+    // Few files, but more bytes than every copy should carry. The file is sparse:
+    // it claims its size without filling the disk.
+    let (_temp, folder) = plain_folder();
+    let video = std::fs::File::create(folder.join("holiday.mov")).unwrap();
+    video.set_len(starting_point::MAX_BYTES + 1).unwrap();
+    let big = copy_state(&folder, None).await.expect_err("too big");
+    assert_eq!(big, CopyError::No(NoCopy::TooBig));
+    plain(&big.words());
+    assert!(!folder.join(".git").exists());
+    // Left out by the project's own list, it no longer counts.
+    std::fs::write(folder.join(".gitignore"), "*.mov\n").unwrap();
+    assert_eq!(
+        copy_state(&folder, None).await,
+        Ok(CopyState::NeedsStartingPoint {
+            files: 3,
+            history: false,
+            private: 0
+        })
+    );
+}
+
+#[tokio::test]
+async fn the_home_folder_is_not_a_project() {
+    let (_temp, folder) = plain_folder();
+    let refused = copy_state(&folder, Some(&folder)).await.expect_err("home");
+    assert_eq!(refused, CopyError::No(NoCopy::NotAProject));
+    plain(&refused.words());
+    assert!(!folder.join(".git").exists());
+}
+
+#[tokio::test]
+async fn the_persons_general_folders_are_not_projects() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap().join("ada");
+    for place in ["Desktop", "Documents", ".ssh"] {
+        let folder = home.join(place);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("note.txt"), "x").unwrap();
+        let refused = copy_state(&folder, Some(&home)).await.expect_err(place);
+        assert_eq!(refused, CopyError::No(NoCopy::NotAProject), "{place}");
+        assert_eq!(
+            save_starting_point(&folder, Some(&home)).await,
+            Err(refused)
+        );
+        assert!(!folder.join(".git").exists(), "{place}");
+    }
+    // The folder that holds the home folder is no project either.
+    let above = home.parent().unwrap();
+    assert_eq!(
+        copy_state(above, Some(&home)).await,
+        Err(CopyError::No(NoCopy::NotAProject))
+    );
+    // One project kept inside Documents is.
+    let project = home.join("Documents/garden");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("index.html"), "x").unwrap();
+    assert_eq!(
+        copy_state(&project, Some(&home)).await,
+        Ok(CopyState::NeedsStartingPoint {
+            files: 1,
+            history: false,
+            private: 0
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_folder_that_holds_other_projects_is_refused_before_anything_is_written() {
+    let (_temp, folder) = plain_folder();
+    // One project inside it has something saved, one has a history and nothing
+    // saved: git would record the first as a bare link and fail on the second.
+    let saved = folder.join("shop");
+    std::fs::create_dir_all(&saved).unwrap();
+    std::fs::write(saved.join("shop.js"), "x").unwrap();
+    shell(&saved, &["init", "--quiet", "--initial-branch=main"]);
+    shell(&saved, &["config", "user.name", "Sovra Test"]);
+    shell(&saved, &["config", "user.email", "test@sovra.invalid"]);
+    shell(&saved, &["config", "commit.gpgsign", "false"]);
+    shell(&saved, &["add", "--all"]);
+    shell(&saved, &["commit", "--quiet", "-m", "First"]);
+    for with_unsaved in [false, true] {
+        if with_unsaved {
+            let unsaved = folder.join("blog");
+            std::fs::create_dir_all(&unsaved).unwrap();
+            std::fs::write(unsaved.join("post.md"), "x").unwrap();
+            shell(&unsaved, &["init", "--quiet"]);
+        }
+        let refused = copy_state(&folder, None).await.expect_err("refused");
+        assert_eq!(refused, CopyError::No(NoCopy::HoldsOtherProjects));
+        assert!(refused.words().contains("holds other projects"));
+        plain(&refused.words());
+        assert_eq!(
+            save_starting_point(&folder, None).await,
+            Err(refused),
+            "a yes changes nothing"
+        );
+        assert!(!folder.join(".git").exists(), "nothing was started");
+    }
+    // The project inside it can be copied by itself.
+    assert_eq!(copy_state(&saved, None).await, Ok(CopyState::Ready));
+}
+
+#[tokio::test]
+async fn files_that_look_private_are_counted_and_never_saved() {
+    let (_temp, folder) = plain_folder();
+    std::fs::write(folder.join(".env"), "KEY=secret\n").unwrap();
+    std::fs::write(folder.join(".env.example"), "KEY=\n").unwrap();
+    std::fs::create_dir_all(folder.join("deploy/.aws")).unwrap();
+    std::fs::write(folder.join("deploy/server.pem"), "-----BEGIN\n").unwrap();
+    std::fs::write(folder.join("deploy/.aws/credentials"), "x\n").unwrap();
+    assert_eq!(
+        copy_state(&folder, None).await,
+        Ok(CopyState::NeedsStartingPoint {
+            files: 3,
+            history: false,
+            private: 3
+        }),
+        "index.html, src/app.js and the example; .env, the key and the credentials are left out"
+    );
+    assert!(!folder.join(".git").exists());
+    assert_eq!(save_starting_point(&folder, None).await, Ok(Some(3)));
+    assert_eq!(
+        shell(&folder, &["ls-files"]),
+        ".env.example\nindex.html\nsrc/app.js"
+    );
+    assert!(folder.join(".env").exists(), "the file itself is untouched");
+    // A later save of an agent's work leaves them out too, in its own copy as well.
+    let copy = new_agent_copy(&folder, "sovra/keys", None, None)
+        .await
+        .expect("a copy");
+    std::fs::write(copy.folder.join(".env"), "KEY=other\n").unwrap();
+    std::fs::write(copy.folder.join("new.js"), "x\n").unwrap();
+    commit_work(&copy.folder, "Work").await.expect("saved");
+    assert_eq!(
+        shell(&copy.folder, &["ls-files"]),
+        ".env.example\nindex.html\nnew.js\nsrc/app.js"
+    );
+}
+
+#[tokio::test]
+async fn the_persons_own_settings_for_saving_cannot_stop_a_starting_point() {
+    let (_temp, folder) = plain_folder();
+    shell(&folder, &["init", "--quiet", "--initial-branch=main"]);
+    // They sign what they save with a key that is not here, and a check of theirs
+    // refuses every save.
+    shell(&folder, &["config", "commit.gpgsign", "true"]);
+    shell(&folder, &["config", "gpg.program", "false"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let hook = folder.join(".git/hooks/pre-commit");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    assert_eq!(save_starting_point(&folder, None).await, Ok(Some(2)));
+    assert_eq!(copy_state(&folder, None).await, Ok(CopyState::Ready));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_starting_point_that_fails_half_way_leaves_the_folder_as_it_was() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let unreadable = |folder: &Path| {
+        let path = folder.join("locked.txt");
+        std::fs::write(&path, "x").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Someone who may read everything (root) cannot be shown this failure.
+        std::fs::read(&path).is_err()
+    };
+    // No history before: none is left behind.
+    let (_temp, folder) = plain_folder();
+    if !unreadable(&folder) {
+        return;
+    }
+    let failed = save_starting_point(&folder, None).await.expect_err("fails");
+    assert!(matches!(failed, CopyError::NotSaved(_)), "{failed:?}");
+    assert_eq!(failed.words(), starting_point::SAVE_FAILED);
+    plain(&failed.words());
+    assert!(
+        !folder.join(".git").exists(),
+        "the history that was begun is removed again"
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join("index.html")).unwrap(),
+        "<h1>Garden</h1>\n",
+        "the person's files are untouched"
+    );
+    // Once the file can be read, the same yes works.
+    std::fs::set_permissions(
+        folder.join("locked.txt"),
+        std::fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    assert_eq!(save_starting_point(&folder, None).await, Ok(Some(3)));
+
+    // An empty history of the person's own stays, with what they had added.
+    let (_temp, folder) = plain_folder();
+    shell(&folder, &["init", "--quiet", "--initial-branch=main"]);
+    shell(&folder, &["add", "index.html"]);
+    assert!(unreadable(&folder));
+    let failed = save_starting_point(&folder, None).await.expect_err("fails");
+    assert!(matches!(failed, CopyError::NotSaved(_)), "{failed:?}");
+    assert!(folder.join(".git").exists(), "their history is theirs");
+    assert_eq!(
+        shell(&folder, &["diff", "--cached", "--name-only"]),
+        "index.html",
+        "only what they had added themselves is still added"
+    );
+    assert!(
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(&folder)
+            .args(["config", "--local", "user.name"])
+            .output()
+            .is_ok_and(|output| !output.status.success()),
+        "no name was written for a save that did not happen"
+    );
 }
 
 #[test]

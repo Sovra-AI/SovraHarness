@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use super::{WireError, folders};
 use crate::code::board::{AgentAsk, AgentBoard, AgentCard, AgentState, ChangedFile};
 use crate::code::question::QuestionReply;
+use crate::code::starting_point::StartingPoint;
 use crate::code::{AgentStart, CodeAnswer, CodeCommand, MAX_REQUEST_BYTES, PermissionMode, engine};
 
 const MAX_ID_BYTES: usize = 256;
@@ -225,12 +226,29 @@ impl AgentOperation {
                 {
                     return Err("That helper is not set up on the computer yet.");
                 }
+                if helper
+                    .as_ref()
+                    .is_some_and(|helper| board.signed_out.contains(helper))
+                {
+                    return Err(
+                        "That helper is not signed in on the computer yet. Sign in to it there first.",
+                    );
+                }
+                let folder = folders::target(project, new_folder.as_deref());
+                // Nobody at a phone can be asked to save a starting point, so a copy
+                // that is known to need one is refused before anything is tried.
+                if *own_copy && board.can_copy(&folder) == Some(false) {
+                    return Err(
+                        "This project has no starting point saved yet, so an agent can't have its own copy of it. Start the agent in the project itself.",
+                    );
+                }
                 CodeCommand::StartAgent(AgentStart {
-                    folder: folders::target(project, new_folder.as_deref()),
+                    folder,
                     prompt: text.clone(),
                     engine: helper.clone(),
                     mode: PermissionMode::Manual,
                     own_copy: *own_copy,
+                    starting_point: StartingPoint::Never,
                 })
             }
         })
@@ -238,18 +256,24 @@ impl AgentOperation {
 }
 
 /// `{"agents": [...], "needs_you": n, "working": n, "projects": [...], "helpers": [...],
-/// "loading": bool}`, in the board's own order. `loading` means the computer is still
-/// reading its saved agents; ask again shortly.
+/// "helpers_to_set_up": [...], "loading": bool}`, in the board's own order. `loading`
+/// means the computer is still reading its saved agents; ask again shortly.
+///
+/// `helpers` holds only helpers an agent can be started with now: apps that shipped
+/// before `helpers_to_set_up` offer every entry of it as a choice. A project's
+/// `can_copy` is left out while the computer does not know.
 pub fn agents(board: &AgentBoard, limit: Option<usize>) -> Value {
     let cards = board.cards();
     let asks = cards.iter().map(|card| card.asks.len()).sum::<usize>();
     let room = (MAX_REQUESTS_BYTES / asks.max(1)).min(MAX_REQUEST_BYTES);
     let helpers = std::iter::once(json!({ "id": null, "name": engine::BUILT_IN_NAME })).chain(
-        engine::ENGINES
-            .iter()
-            .filter(|known| board.helpers.iter().any(|id| id == known.id))
+        board
+            .ready_helpers()
             .map(|known| json!({ "id": known.id, "name": known.name })),
     );
+    let to_set_up = board.helpers_to_set_up().map(|(known, state)| {
+        json!({ "id": known.id, "name": known.name, "state": state, "label": state.label() })
+    });
     json!({
         "agents": cards
             .iter()
@@ -262,13 +286,20 @@ pub fn agents(board: &AgentBoard, limit: Option<usize>) -> Value {
         "projects": board
             .projects()
             .iter()
-            .map(|folder| json!({
-                "folder": folder,
-                "name": crate::code::board::folder_name(folder),
-                "busy": board.folder_in_use(folder),
-            }))
+            .map(|folder| {
+                let mut row = json!({
+                    "folder": folder,
+                    "name": crate::code::board::folder_name(folder),
+                    "busy": board.folder_in_use(folder),
+                });
+                if let Some(can_copy) = board.can_copy(folder) {
+                    row["can_copy"] = json!(can_copy);
+                }
+                row
+            })
             .collect::<Vec<_>>(),
         "helpers": helpers.collect::<Vec<_>>(),
+        "helpers_to_set_up": to_set_up.collect::<Vec<_>>(),
         "loading": !board.loaded,
     })
 }

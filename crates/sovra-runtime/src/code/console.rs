@@ -166,6 +166,19 @@ fn scroll(parser: &Mutex<Parser>, lines: i32) {
     screen.set_scrollback(usize::try_from(to).unwrap_or(usize::MAX));
 }
 
+/// One program to run in a terminal instead of the person's shell: a helper's own
+/// sign-in, which asks its questions and ends.
+pub(super) struct Program {
+    pub(super) command: std::ffi::OsString,
+    pub(super) args: &'static [&'static str],
+    /// The person's login-shell settings, so the program finds what it would find
+    /// in their own terminal.
+    pub(super) variables: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+    /// Called once when the program ends by itself, with whether it said it worked.
+    /// Not called when the terminal is closed first.
+    pub(super) after: Box<dyn FnOnce(bool) + Send>,
+}
+
 impl Console {
     /// Starts the person's shell in `folder` and begins sending its screen.
     pub(super) fn open(
@@ -176,6 +189,47 @@ impl Console {
         console: u32,
         events: Events,
         spawner: &tokio::runtime::Handle,
+    ) -> Result<Self, String> {
+        Self::start(
+            folder, cols, rows, session_id, console, events, spawner, None,
+        )
+    }
+
+    /// Runs `program` in `folder` instead of a shell; otherwise as [`Self::open`].
+    pub(super) fn run(
+        program: Program,
+        folder: &Path,
+        cols: u16,
+        rows: u16,
+        session_id: String,
+        events: Events,
+        spawner: &tokio::runtime::Handle,
+    ) -> Result<Self, String> {
+        Self::start(
+            folder,
+            cols,
+            rows,
+            session_id,
+            sovra_core::code::console::FIRST,
+            events,
+            spawner,
+            Some(program),
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one place starts both kinds of terminal; each argument is a distinct thing it needs"
+    )]
+    fn start(
+        folder: &Path,
+        cols: u16,
+        rows: u16,
+        session_id: String,
+        console: u32,
+        events: Events,
+        spawner: &tokio::runtime::Handle,
+        program: Option<Program>,
     ) -> Result<Self, String> {
         let (cols, rows) = clamp_size(cols, rows);
         let failed =
@@ -188,7 +242,17 @@ impl Console {
                 pixel_height: 0,
             })
             .map_err(|error| failed(&error))?;
-        let mut command = CommandBuilder::new_default_prog();
+        let (mut command, after) = match program {
+            Some(program) => {
+                let mut command = CommandBuilder::new(&program.command);
+                command.args(program.args);
+                for (key, value) in &program.variables {
+                    command.env(key, value);
+                }
+                (command, Some(program.after))
+            }
+            None => (CommandBuilder::new_default_prog(), None),
+        };
         command.cwd(folder);
         command.env("TERM", "xterm-256color");
         // The person's own terminal is not an agent's: what it runs is never taken
@@ -260,13 +324,23 @@ impl Console {
                 let status = lock(&child).try_wait().ok().flatten();
                 let mut screen = picture(&parser);
                 screen.cursor = None;
-                screen.ended = Some(match status {
-                    Some(status) if !status.success() => {
+                let worked = status
+                    .as_ref()
+                    .is_none_or(portable_pty::ExitStatus::success);
+                screen.ended = Some(match (&status, &after) {
+                    (Some(status), None) if !worked => {
                         format!("The shell ended with code {}.", status.exit_code())
                     }
-                    _ => "The shell ended.".to_owned(),
+                    (_, None) => "The shell ended.".to_owned(),
+                    (Some(status), Some(_)) if !worked => {
+                        format!("It ended with code {}.", status.exit_code())
+                    }
+                    (_, Some(_)) => "It has finished.".to_owned(),
                 });
                 let _ = send(screen).await;
+                if let Some(after) = after {
+                    after(worked);
+                }
             }
         });
         Ok(Self {
@@ -334,6 +408,78 @@ impl Drop for Console {
 #[cfg(test)]
 mod tests {
     use sovra_core::code::console::ConsoleRun;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn one_program_runs_in_the_terminal_and_says_when_it_has_ended() {
+        let folder = tempfile::tempdir().unwrap();
+        let (sender, shown) = async_channel::unbounded();
+        let (ended, end) = async_channel::bounded(1);
+        let run = |script: &'static str, ended: async_channel::Sender<bool>| {
+            // `sh` stands in for a tool's own login command: it prints, reads a
+            // line from the keyboard and ends.
+            Console::run(
+                Program {
+                    command: "sh".into(),
+                    args: match script {
+                        "ok" => &["-c", "printf 'Code: '; read code; echo signed-$code"],
+                        _ => &["-c", "exit 3"],
+                    },
+                    variables: vec![("SOVRA_TEST_LOGIN".into(), "1".into())],
+                    after: Box::new(move |worked| {
+                        let _ = ended.try_send(worked);
+                    }),
+                },
+                folder.path(),
+                80,
+                10,
+                "sign-in:grok".into(),
+                Events::from(sender.clone()),
+                &tokio::runtime::Handle::current(),
+            )
+            .expect("the program starts")
+        };
+        let console = run("ok", ended.clone());
+        console.input("1234\r").unwrap();
+        let worked = tokio::time::timeout(Duration::from_secs(10), end.recv())
+            .await
+            .expect("it ends")
+            .unwrap();
+        assert!(worked);
+        let mut last = None;
+        while let Ok(Event::Code(CodeEvent::Console {
+            session_id,
+            console,
+            screen: Some(screen),
+        })) = shown.try_recv()
+        {
+            assert_eq!((session_id.as_str(), console), ("sign-in:grok", 1));
+            last = Some(screen);
+        }
+        let last = last.expect("its screens were sent");
+        assert!(
+            last.rows.iter().any(|row| row.contains("signed-1234")),
+            "what was typed reached the program: {:?}",
+            last.rows
+        );
+        assert_eq!(last.ended.as_deref(), Some("It has finished."));
+        drop(console);
+
+        let failed = run("fail", ended.clone());
+        let worked = tokio::time::timeout(Duration::from_secs(10), end.recv())
+            .await
+            .expect("it ends")
+            .unwrap();
+        assert!(!worked, "a failed login is not taken for a sign-in");
+        drop(failed);
+
+        // Closed before it ends: nothing is reported as its own ending.
+        let (quiet, heard) = async_channel::bounded(1);
+        let closed = run("ok", quiet);
+        drop(closed);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(heard.try_recv().is_err());
+    }
 
     use super::*;
 

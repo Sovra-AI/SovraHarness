@@ -42,6 +42,11 @@ pub struct CodeEngine {
     pub setup_prompt: &'static str,
     /// Said when the helper answers that nobody is signed in.
     pub sign_in_hint: &'static str,
+    /// The tool's own command that signs the person in, as its `--help` prints it.
+    /// Sovra runs it in Code's terminal when the helper offers no sign-in of its own
+    /// over the protocol; the person types into the tool, never into Sovra. `None`
+    /// for a tool whose command Sovra has not checked.
+    pub login: Option<EngineLaunch>,
     /// A command sent once when a conversation opens, for an engine that would
     /// otherwise act without asking: it makes the engine ask, so Sovra's permission
     /// setting decides.
@@ -84,6 +89,197 @@ impl CodeEngine {
     }
 }
 
+/// Where a helper stands on this computer: the three things a person can be told
+/// before they start an agent with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HelperState {
+    Ready,
+    /// Its program is here and nobody is signed in to it.
+    NeedsSignIn,
+    /// Its program is not on this computer.
+    NotInstalled,
+}
+
+impl HelperState {
+    /// The words shown beside the helper's name.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ready => "Ready",
+            Self::NeedsSignIn => "Needs sign-in",
+            Self::NotInstalled => "Not on this computer",
+        }
+    }
+}
+
+/// The one button a helper that is not ready gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelperAction {
+    /// Sovra runs the maker's installer: [`super::CodeCommand::InstallEngine`].
+    Install,
+    /// Sovra cannot install it alone (it needs Node.js first): the helper's plugin
+    /// walks the person through it ([`CodeEngine::setup_prompt`]).
+    SetUp,
+    /// [`super::CodeCommand::SignInEngine`].
+    SignIn,
+}
+
+impl HelperAction {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Install => "Install",
+            Self::SetUp => "Set up",
+            Self::SignIn => "Sign in",
+        }
+    }
+
+    /// What a screen reader says, since every row has a button with the same word.
+    pub fn accessible_label(self, helper: &str) -> String {
+        match self {
+            Self::Install => format!("Install {helper}"),
+            Self::SetUp => format!("Set up {helper}"),
+            Self::SignIn => format!("Sign in to {helper}"),
+        }
+    }
+}
+
+/// One row of "Who does the work".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HelperRow {
+    /// `None` is Sovra's own helper.
+    pub id: Option<&'static str>,
+    pub name: &'static str,
+    pub summary: &'static str,
+    pub state: HelperState,
+    /// `None` when it is ready.
+    pub action: Option<HelperAction>,
+}
+
+/// Sovra's own helper and every helper Sovra knows, each in one of three states.
+/// `found` are the helpers whose program is on this computer and `signed_out`
+/// answers whether one of them said nobody is signed in.
+pub fn helper_rows(
+    found: &[String],
+    signed_out: impl Fn(&str) -> bool,
+    windows: bool,
+) -> Vec<HelperRow> {
+    let own = HelperRow {
+        id: None,
+        name: BUILT_IN_NAME,
+        summary: BUILT_IN_SUMMARY,
+        state: HelperState::Ready,
+        action: None,
+    };
+    std::iter::once(own)
+        .chain(ENGINES.iter().map(|engine| {
+            let (state, action) = if !found.iter().any(|id| id == engine.id) {
+                let action = if engine.installer_for(windows).is_some() {
+                    HelperAction::Install
+                } else {
+                    HelperAction::SetUp
+                };
+                (HelperState::NotInstalled, Some(action))
+            } else if signed_out(engine.id) {
+                (HelperState::NeedsSignIn, Some(HelperAction::SignIn))
+            } else {
+                (HelperState::Ready, None)
+            };
+            HelperRow {
+                id: Some(engine.id),
+                name: engine.name,
+                summary: engine.summary,
+                state,
+                action,
+            }
+        }))
+        .collect()
+}
+
+/// Where signing in to a helper stands. Absent means it is signed in, as far as
+/// Sovra knows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EngineSignIn {
+    /// The helper said nobody is signed in.
+    Needed,
+    /// Sovra is asking the helper to sign in. Its own page may have opened in the
+    /// browser; Sovra waits for it.
+    Working,
+    /// The tool's own sign-in is running in Code's terminal: the screens arrive as
+    /// [`super::CodeEvent::Console`] for the session [`sign_in_terminal`] names,
+    /// terminal [`super::console::FIRST`]. `command` is what runs, for the heading.
+    Terminal { command: String },
+    /// Sovra cannot start this tool's sign-in here (its own program is not on this
+    /// computer): the helper's plugin walks the person through it
+    /// ([`CodeEngine::setup_prompt`]).
+    Walkthrough,
+    /// It did not work; why, in words safe to show.
+    Failed(String),
+}
+
+impl EngineSignIn {
+    /// One plain line for under the helper's name.
+    pub fn words(&self, engine: &CodeEngine) -> String {
+        let name = engine.name;
+        match self {
+            Self::Needed => engine.sign_in_hint.to_owned(),
+            Self::Working => {
+                format!("Signing in to {name}… If a page opened in your browser, finish there.")
+            }
+            Self::Terminal { .. } => format!(
+                "Follow {name}'s own steps below. You sign in with {}, never with Sovra.",
+                engine.maker
+            ),
+            Self::Walkthrough => format!(
+                "Sovra can't open {name}'s sign-in by itself on this computer. Press Set up and Sovra walks you through it."
+            ),
+            Self::Failed(why) => format!("Signing in to {name} didn't work: {why}"),
+        }
+    }
+
+    /// Whether a sign-in is under way, so its button waits.
+    pub fn busy(&self) -> bool {
+        matches!(self, Self::Working | Self::Terminal { .. })
+    }
+}
+
+/// Why a sign-in failed when the tool's own login command ended without signing
+/// anybody in. Reads on from "Signing in to <helper> didn't work: ".
+pub const SIGN_IN_ENDED_EARLY: &str =
+    "its sign-in ended before it was finished. Press Sign in to try again.";
+
+/// The stand-in session id under which a helper's sign-in terminal sends its screens
+/// and takes its keys. It is no agent: nothing is saved under it.
+pub fn sign_in_terminal(engine: &str) -> String {
+    format!("{SIGN_IN_TERMINAL}{engine}")
+}
+
+const SIGN_IN_TERMINAL: &str = "sign-in:";
+
+/// The helper whose sign-in terminal `session_id` names, if it names one.
+pub fn sign_in_terminal_engine(session_id: &str) -> Option<&'static CodeEngine> {
+    session_id.strip_prefix(SIGN_IN_TERMINAL).and_then(engine)
+}
+
+/// The helper a failure message says is not signed in, so the failed turn can offer
+/// the same **Sign in** button as the list of helpers.
+pub fn sign_in_failure(message: &str) -> Option<&'static CodeEngine> {
+    ENGINES
+        .iter()
+        .find(|engine| message.trim() == engine.sign_in_hint)
+}
+
+impl CodeEngine {
+    /// The sign-in command as a person would type it: `claude auth login`.
+    pub fn login_words(&self) -> Option<String> {
+        self.login.map(|login| {
+            std::iter::once(login.program)
+                .chain(login.args.iter().copied())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+    }
+}
+
 /// Where installing an engine stands. Absent means nothing is being installed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EngineInstall {
@@ -119,7 +315,11 @@ pub const ENGINES: &[CodeEngine] = &[
         ],
         setup_skill: "set-up-claude",
         setup_prompt: "Set up Claude as my coding helper on this computer.",
-        sign_in_hint: "Claude isn't signed in on this computer yet. Open Plugins, choose Claude, and press Sign in.",
+        sign_in_hint: "Claude isn't signed in on this computer yet. Press Sign in to Claude.",
+        login: Some(EngineLaunch {
+            program: "claude",
+            args: &["auth", "login"],
+        }),
         ask_first_command: None,
         environment: &[],
         key_variable: Some("ANTHROPIC_API_KEY"),
@@ -143,7 +343,11 @@ pub const ENGINES: &[CodeEngine] = &[
         ],
         setup_skill: "set-up-codex",
         setup_prompt: "Set up Codex as my coding helper on this computer.",
-        sign_in_hint: "Codex isn't signed in on this computer yet. Open Plugins, choose Codex, and press Sign in.",
+        sign_in_hint: "Codex isn't signed in on this computer yet. Press Sign in to Codex.",
+        login: Some(EngineLaunch {
+            program: "codex",
+            args: &["login"],
+        }),
         ask_first_command: None,
         environment: &[],
         key_variable: Some("OPENAI_API_KEY"),
@@ -161,7 +365,11 @@ pub const ENGINES: &[CodeEngine] = &[
         }],
         setup_skill: "set-up-grok",
         setup_prompt: "Set up Grok as my coding helper on this computer.",
-        sign_in_hint: "Grok isn't signed in on this computer yet. Open Plugins, choose Grok, and press Sign in.",
+        sign_in_hint: "Grok isn't signed in on this computer yet. Press Sign in to Grok.",
+        login: Some(EngineLaunch {
+            program: "grok",
+            args: &["login"],
+        }),
         // Grok can be set to approve everything by itself; this turns that off for
         // the conversation Sovra opens, and leaves the person's own setting alone.
         ask_first_command: Some("/always-approve off"),
@@ -181,7 +389,11 @@ pub const ENGINES: &[CodeEngine] = &[
         }],
         setup_skill: "set-up-opencode",
         setup_prompt: "Set up OpenCode as my coding helper on this computer.",
-        sign_in_hint: "OpenCode has no AI service connected yet. Open Plugins, choose OpenCode, and press Sign in.",
+        sign_in_hint: "OpenCode has no AI service connected yet. Press Sign in to OpenCode.",
+        login: Some(EngineLaunch {
+            program: "opencode",
+            args: &["auth", "login"],
+        }),
         ask_first_command: None,
         // OpenCode edits and runs commands unasked unless its settings say to ask.
         environment: &[(
@@ -305,6 +517,27 @@ pub fn helper_choice(arguments: &str) -> HelperChoice {
         }
     }
     HelperChoice::Unknown(arguments.trim().chars().take(40).collect())
+}
+
+/// The helper `/coding-helper sign in <name>` names. Checked before
+/// [`helper_choice`], which would read the same words as an unknown helper.
+pub fn helper_sign_in(arguments: &str) -> Option<&'static CodeEngine> {
+    let words = arguments.trim().to_lowercase();
+    let rest = [
+        "sign in to ",
+        "sign in ",
+        "sign-in ",
+        "signin ",
+        "log in to ",
+        "log in ",
+        "login ",
+    ]
+    .iter()
+    .find_map(|start| words.strip_prefix(start))?;
+    match helper_choice(rest) {
+        HelperChoice::Choose(Some(id)) => engine(id),
+        HelperChoice::Choose(None) | HelperChoice::Show | HelperChoice::Unknown(_) => None,
+    }
 }
 
 /// The words after `/coding-helper` when a message is that skill, as typed into
@@ -723,6 +956,123 @@ mod tests {
                 engine.name
             );
         }
+    }
+
+    #[test]
+    fn every_helper_is_listed_in_one_of_three_states_with_one_button() {
+        let found = vec!["claude".to_owned(), "grok".to_owned()];
+        let rows = helper_rows(&found, |id| id == "grok", false);
+        assert_eq!(rows.len(), ENGINES.len() + 1, "Sovra and every helper");
+        assert_eq!(
+            (rows[0].id, rows[0].state, rows[0].action),
+            (None, HelperState::Ready, None)
+        );
+        let of = |id: &str| {
+            rows.iter()
+                .find(|row| row.id == Some(id))
+                .map(|row| (row.state, row.action))
+        };
+        assert_eq!(of("claude"), Some((HelperState::Ready, None)));
+        assert_eq!(
+            of("grok"),
+            Some((HelperState::NeedsSignIn, Some(HelperAction::SignIn)))
+        );
+        // Codex starts through Node.js, which Sovra cannot install by one line.
+        assert_eq!(
+            of("codex"),
+            Some((HelperState::NotInstalled, Some(HelperAction::SetUp)))
+        );
+        assert_eq!(
+            of("opencode"),
+            Some((HelperState::NotInstalled, Some(HelperAction::Install)))
+        );
+        // A helper that is not here is never "needs sign-in", whatever was heard.
+        let none = helper_rows(&[], |_| true, false);
+        assert!(
+            none.iter()
+                .skip(1)
+                .all(|row| row.state == HelperState::NotInstalled)
+        );
+        // No installer runs on Windows.
+        let windows = helper_rows(&[], |_| false, true);
+        assert!(
+            windows
+                .iter()
+                .skip(1)
+                .all(|row| row.action == Some(HelperAction::SetUp))
+        );
+        assert_eq!(
+            HelperAction::SignIn.accessible_label("Grok"),
+            "Sign in to Grok"
+        );
+        assert_eq!(HelperState::NeedsSignIn.label(), "Needs sign-in");
+    }
+
+    #[test]
+    fn signing_in_is_named_by_the_tools_own_command_and_never_sends_to_plugins() {
+        let commands: Vec<_> = ENGINES
+            .iter()
+            .map(|engine| (engine.id, engine.login_words()))
+            .collect();
+        assert_eq!(
+            commands,
+            [
+                ("claude", Some("claude auth login".to_owned())),
+                ("codex", Some("codex login".to_owned())),
+                ("grok", Some("grok login".to_owned())),
+                ("opencode", Some("opencode auth login".to_owned())),
+            ]
+        );
+        for engine in ENGINES {
+            assert!(
+                !engine.sign_in_hint.contains("Plugins"),
+                "{}: the button is where the person is",
+                engine.id
+            );
+            assert!(
+                engine
+                    .sign_in_hint
+                    .ends_with(&format!("Press Sign in to {}.", engine.name))
+            );
+            assert_eq!(sign_in_failure(engine.sign_in_hint), Some(engine));
+            assert_eq!(
+                sign_in_terminal_engine(&sign_in_terminal(engine.id)),
+                Some(engine)
+            );
+            for state in [
+                EngineSignIn::Needed,
+                EngineSignIn::Working,
+                EngineSignIn::Terminal {
+                    command: "x".into(),
+                },
+                EngineSignIn::Walkthrough,
+                EngineSignIn::Failed("no network".into()),
+            ] {
+                let words = state.words(engine);
+                assert!(words.contains(engine.name), "{words}");
+                assert!(!words.contains("Plugins"), "{words}");
+            }
+        }
+        assert_eq!(sign_in_failure("Claude took too long to start."), None);
+        assert_eq!(sign_in_terminal_engine("sign-in:nobody"), None);
+        assert_eq!(sign_in_terminal_engine("3f2a"), None);
+        assert!(EngineSignIn::Working.busy() && !EngineSignIn::Needed.busy());
+    }
+
+    #[test]
+    fn the_skill_signs_in_to_a_named_helper() {
+        assert_eq!(helper_sign_in("sign in claude"), engine("claude"));
+        assert_eq!(helper_sign_in("Sign in to Codex."), engine("codex"));
+        assert_eq!(helper_sign_in("log in to open code"), engine("opencode"));
+        assert_eq!(helper_sign_in("login xai"), engine("grok"));
+        assert_eq!(helper_sign_in("claude"), None, "that chooses it");
+        assert_eq!(
+            helper_sign_in("sign in sovra"),
+            None,
+            "nothing to sign in to"
+        );
+        assert_eq!(helper_sign_in("sign in gemini"), None);
+        assert_eq!(helper_sign_in("sign in"), None);
     }
 
     #[test]
