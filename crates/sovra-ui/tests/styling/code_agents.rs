@@ -2387,3 +2387,228 @@ fn the_open_conversation_shows_a_waiting_change_to_its_end(cx: &mut TestAppConte
         read_in_conversation(&desk, "c1", at, cx);
     }
 }
+
+/// A terminal's screen as the runtime sends it: a prompt on its first row.
+fn shell_screen() -> sovra_core::code::console::ConsoleScreen {
+    let rows_shown = usize::from(sovra_core::code::console::PANE_ROWS);
+    let mut rows = vec![String::new(); rows_shown];
+    rows[0] = "garden $ ".into();
+    sovra_core::code::console::ConsoleScreen {
+        rows,
+        styles: vec![Vec::new(); rows_shown],
+        history: 0,
+        scrolled: 0,
+        cursor: Some((0, 9)),
+        cols: 80,
+        title: String::new(),
+        application_cursor: false,
+        bracketed_paste: false,
+        ended: None,
+    }
+}
+
+/// The terminal command the page sent, looking past the width it reports once a
+/// terminal has been measured.
+fn terminal_command(desk: &Desk, at: &str) -> CodeCommand {
+    let seen = desk.drain();
+    seen.iter()
+        .find_map(|command| match command {
+            Command::Code(
+                command @ (CodeCommand::ConsoleOpen { .. }
+                | CodeCommand::ConsoleInput { .. }
+                | CodeCommand::ConsoleClose { .. }),
+            ) => Some(command.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{at}: no terminal command among {seen:?}"))
+}
+
+/// Scrolls the Agents page until the middle of this terminal, where a click lands,
+/// is in view: a terminal can be taller than a small window.
+fn aim_at_terminal(window: &mut gpui_kit::Window, mark: usize, cx: &mut gpui_kit::App) {
+    for _ in 0..200 {
+        window.render_frame(cx);
+        let page = window.find("code-agents").bounds();
+        let middle = window.find(("pane-console", mark)).bounds().center().y;
+        let delta = if middle < page.top() {
+            page.top() - middle + px(4.)
+        } else if middle > page.bottom() {
+            -(middle - page.bottom() + px(4.))
+        } else {
+            return;
+        };
+        window.scroll(
+            "code-agents",
+            gpui_kit::ScrollDelta::Pixels(point(px(0.), delta)),
+            cx,
+        );
+    }
+    panic!("terminal {mark} never came into view");
+}
+
+#[gpui_kit::test]
+fn terminals_are_panes_beside_the_agents_at_every_size(cx: &mut TestAppContext) {
+    for at in SIZES {
+        let desk = desk(cx, at);
+        let open = |session: &str, console: u32| CodeEvent::Console {
+            session_id: session.into(),
+            console,
+            screen: Some(shell_screen()),
+        };
+        desk.draw(cx, |window, cx| {
+            show_all(window, cx);
+            reveal(window, "code-agents", "code-agent-terminal-one", cx);
+            window.click("code-agent-terminal-one", cx);
+        });
+        assert!(
+            matches!(
+                terminal_command(&desk, "open"),
+                CodeCommand::ConsoleOpen { session_id, console: 1, .. } if session_id == "one"
+            ),
+            "the pane's button starts a terminal in that agent's folder at {at:?}"
+        );
+        desk.deliver(open("one", 1), cx);
+        // Drawn once so the new pane takes the keyboard, as it does in the app.
+        desk.draw(cx, |_, _| {});
+        desk.draw(cx, |window, cx| {
+            let pane = window.find(("code-terminal-pane", 11_usize));
+            assert_eq!(pane.label(), Some("Terminal · Fix the login page"));
+            let page = window.find("code-agents").bounds();
+            let bounds = pane.bounds();
+            assert!(
+                bounds.left() >= page.left() - px(1.) && bounds.right() <= page.right() + px(1.),
+                "the terminal pane stays inside the page at {at:?}: {bounds:?} in {page:?}"
+            );
+            assert!(
+                window
+                    .find(("pane-console", 11_usize))
+                    .label()
+                    .is_some_and(|label| label.contains("garden $")),
+                "the pane shows the shell at {at:?}"
+            );
+            // No click: a terminal just opened is ready to type in.
+            window.press("l", cx);
+        });
+        assert!(
+            matches!(
+                terminal_command(&desk, "typed"),
+                CodeCommand::ConsoleInput { session_id, console: 1, data } if session_id == "one" && data == "l"
+            ),
+            "a new terminal has the keyboard at {at:?}"
+        );
+        // Enter belongs to the shell here, not to "open this agent".
+        desk.draw(cx, |window, cx| {
+            aim_at_terminal(window, 11, cx);
+            window.click(("pane-console", 11_usize), cx);
+            window.press("enter", cx);
+        });
+        assert!(
+            matches!(
+                terminal_command(&desk, "enter"),
+                CodeCommand::ConsoleInput { session_id, console: 1, data } if session_id == "one" && data == "\r"
+            ),
+            "Enter reaches the shell at {at:?}"
+        );
+        desk.draw(cx, |window, _| {
+            assert!(
+                window.try_find("code-agents-title").is_some(),
+                "typing in a terminal stays on the Agents page at {at:?}"
+            );
+        });
+
+        // A second terminal for the same agent gets its own pane and its number.
+        desk.draw(cx, |window, cx| {
+            reveal(window, "code-agents", "code-agent-terminal-one", cx);
+            window.click("code-agent-terminal-one", cx);
+        });
+        assert!(
+            matches!(
+                terminal_command(&desk, "second"),
+                CodeCommand::ConsoleOpen { session_id, console: 2, .. } if session_id == "one"
+            ),
+            "another terminal is the next number at {at:?}"
+        );
+        desk.deliver(open("one", 2), cx);
+        desk.draw(cx, |_, _| {});
+        desk.draw(cx, |window, cx| {
+            assert_eq!(
+                window.find(("code-terminal-pane", 12_usize)).label(),
+                Some("Terminal 2 · Fix the login page")
+            );
+            assert_eq!(
+                window.find(("code-terminal-pane", 11_usize)).label(),
+                Some("Terminal 1 · Fix the login page")
+            );
+            aim_at_terminal(window, 12, cx);
+            window.click(("pane-console", 12_usize), cx);
+            window.press("p", cx);
+        });
+        assert!(
+            matches!(
+                terminal_command(&desk, "second typed"),
+                CodeCommand::ConsoleInput { session_id, console: 2, data } if session_id == "one" && data == "p"
+            ),
+            "each terminal takes its own keys at {at:?}"
+        );
+
+        // Where panes stand side by side, another agent's terminal joins them.
+        let side_by_side = desk.draw(cx, |window, _| {
+            window.try_find("code-agent-terminal-two").is_some()
+        });
+        if side_by_side {
+            desk.draw(cx, |window, cx| {
+                reveal(window, "code-agents", "code-agent-terminal-two", cx);
+                window.click("code-agent-terminal-two", cx);
+            });
+            assert!(matches!(
+                terminal_command(&desk, "other agent"),
+                CodeCommand::ConsoleOpen { session_id, console: 1, .. } if session_id == "two"
+            ));
+            desk.deliver(open("two", 1), cx);
+            desk.draw(cx, |_, _| {});
+            desk.draw(cx, |window, cx| {
+                assert_eq!(
+                    window.find(("code-terminal-pane", 21_usize)).label(),
+                    Some("Terminal · Write the tests")
+                );
+                window.press("w", cx);
+            });
+            assert!(
+                matches!(
+                    terminal_command(&desk, "other typed"),
+                    CodeCommand::ConsoleInput { session_id, console: 1, data } if session_id == "two" && data == "w"
+                ),
+                "the other agent's terminal types into its own shell at {at:?}"
+            );
+        }
+
+        desk.draw(cx, |window, cx| {
+            reveal(window, "code-agents", ("pane-console-end", 11_usize), cx);
+            window.click(("pane-console-end", 11_usize), cx);
+        });
+        assert!(
+            matches!(
+                terminal_command(&desk, "end"),
+                CodeCommand::ConsoleClose { session_id, console: 1 } if session_id == "one"
+            ),
+            "End closes that terminal only at {at:?}"
+        );
+        desk.deliver(
+            CodeEvent::Console {
+                session_id: "one".into(),
+                console: 1,
+                screen: None,
+            },
+            cx,
+        );
+        desk.draw(cx, |window, _| {
+            assert!(window.try_find(("code-terminal-pane", 11_usize)).is_none());
+            assert!(window.try_find(("code-terminal-pane", 12_usize)).is_some());
+        });
+        // The next size starts with this window gone: an open terminal keeps
+        // telling its shell how wide it is.
+        cx.update_window(desk.window, |_, window, _| window.remove_window())
+            .expect("the window is open");
+        settle(cx);
+    }
+}

@@ -18,8 +18,13 @@ struct ConsolePanes {
     wheel: f32,
     /// Which of each agent's terminals is showing.
     shown: HashMap<String, u32>,
-    /// Columns that fit each agent's terminal box, as last measured on screen.
+    /// Columns that fit each terminal box, as last measured on screen, by
+    /// [`Place::key`].
     fits: HashMap<String, u16>,
+    /// Where keys go for each terminal that is a pane of its own.
+    focus: HashMap<(String, u32), gpui_kit::FocusHandle>,
+    /// The terminal pane to give the keyboard to once it is drawn.
+    focus_next: Option<(String, u32)>,
     /// Columns each open terminal was last given.
     given: HashMap<(String, u32), u16>,
     /// The person asked for the terminal (`/code-terminal`) and it has not been
@@ -28,6 +33,39 @@ struct ConsolePanes {
 }
 
 impl gpui_kit::Global for ConsolePanes {}
+
+/// Where a terminal is drawn: in the open agent's Terminal strip, or as a pane of
+/// its own on the Agents page.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Strip,
+    Pane,
+}
+
+impl Place {
+    /// What the measured width of a terminal's box is kept under. The strip shows
+    /// one terminal at a time in the same box; each pane has its own.
+    fn key(self, session_id: &str, console: u32) -> String {
+        match self {
+            Self::Strip => session_id.to_owned(),
+            Self::Pane => format!("{session_id}\u{0}{console}"),
+        }
+    }
+
+    /// The strip's controls keep their names; a pane's carry its mark, since
+    /// several panes are on the page at once.
+    fn id(self, strip: &'static str, pane: &'static str, mark: usize) -> gpui_kit::ElementId {
+        match self {
+            Self::Strip => strip.into(),
+            Self::Pane => (pane, mark).into(),
+        }
+    }
+}
+
+/// The number in a terminal pane's control names: its agent's number, then its own.
+pub(super) fn pane_mark(agent: Option<u32>, console: u32) -> usize {
+    usize::try_from(agent.unwrap_or(0) * 10 + console).unwrap_or(0)
+}
 
 impl CodeView {
     fn console_width(&self) -> u16 {
@@ -125,7 +163,11 @@ impl CodeView {
         let panes = cx.default_global::<ConsolePanes>();
         // As wide as the box was last seen to be; a first terminal goes by the
         // pane's width class until its box has been drawn once.
-        let cols = panes.fits.get(session_id).copied().unwrap_or(fallback);
+        let cols = panes
+            .fits
+            .get(&Place::Strip.key(session_id, console))
+            .copied()
+            .unwrap_or(fallback);
         panes.shown.insert(session_id.to_owned(), console);
         panes.given.insert((session_id.to_owned(), console), cols);
         self.dispatch(
@@ -144,9 +186,11 @@ impl CodeView {
 
     /// Ends one of the agent's terminals and forgets what was kept for it.
     fn close_console(&mut self, session_id: &str, console: u32, cx: &mut Context<Self>) {
-        cx.default_global::<ConsolePanes>()
-            .given
-            .remove(&(session_id.to_owned(), console));
+        let panes = cx.default_global::<ConsolePanes>();
+        let key = (session_id.to_owned(), console);
+        panes.given.remove(&key);
+        panes.focus.remove(&key);
+        panes.fits.remove(&Place::Pane.key(session_id, console));
         self.dispatch(
             CodeCommand::ConsoleClose {
                 session_id: session_id.to_owned(),
@@ -156,9 +200,14 @@ impl CodeView {
         );
     }
 
-    fn console_scroll(&mut self, session_id: &str, lines: i32, cx: &mut Context<Self>) {
+    fn console_scroll(
+        &mut self,
+        session_id: &str,
+        console: u32,
+        lines: i32,
+        cx: &mut Context<Self>,
+    ) {
         if lines != 0 {
-            let console = self.console_shown(session_id, cx);
             self.dispatch(
                 CodeCommand::ConsoleScroll {
                     session_id: session_id.to_owned(),
@@ -218,7 +267,13 @@ impl CodeView {
         part
     }
 
-    fn console_key(&mut self, session_id: &str, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn console_key(
+        &mut self,
+        session_id: &str,
+        shown: u32,
+        event: &KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) {
         let keys = &event.keystroke;
         // Shift+Page Up and Down look through earlier output, as in other terminals.
         if keys.modifiers.shift && matches!(keys.key.as_str(), "pageup" | "pagedown") {
@@ -226,12 +281,12 @@ impl CodeView {
             cx.stop_propagation();
             self.console_scroll(
                 session_id,
+                shown,
                 if keys.key == "pageup" { page } else { -page },
                 cx,
             );
             return;
         }
-        let shown = self.console_shown(session_id, cx);
         let modes = self
             .shell
             .upgrade()
@@ -265,11 +320,10 @@ impl CodeView {
             data
         };
         cx.stop_propagation();
-        let console = self.console_shown(session_id, cx);
         self.dispatch(
             CodeCommand::ConsoleInput {
                 session_id: session_id.to_owned(),
-                console,
+                console: shown,
                 data,
             },
             cx,
@@ -284,32 +338,7 @@ impl CodeView {
         let t = design::tokens(cx);
         let open = self.consoles_open(&session.id, cx);
         let console = self.console_shown(&session.id, cx);
-        let screen: Option<ConsoleScreen> = self.shell.upgrade().and_then(|shell| {
-            let consoles = &shell.read(cx).state.code.consoles;
-            consoles.get(&session.id)?.get(&console).cloned()
-        });
-        // A box that changed width gets a terminal as wide as it: as many
-        // characters as were measured to fit, or the pane's width class until the
-        // box has been drawn once.
-        self.console_cols = self.console_width();
-        let fallback = self.console_cols;
-        let panes = cx.default_global::<ConsolePanes>();
-        let wanted = panes.fits.get(&session.id).copied().unwrap_or(fallback);
-        let key = (session.id.clone(), console);
-        if screen.as_ref().is_some_and(|screen| screen.ended.is_none())
-            && panes.given.get(&key) != Some(&wanted)
-        {
-            panes.given.insert(key, wanted);
-            self.dispatch(
-                CodeCommand::ConsoleResize {
-                    session_id: session.id.clone(),
-                    console,
-                    cols: wanted,
-                    rows: PANE_ROWS,
-                },
-                cx,
-            );
-        }
+        let screen = self.terminal_screen(&session.id, console, Place::Strip, cx);
         let id = session.id.clone();
         let ended = screen.as_ref().and_then(|screen| screen.ended.clone());
         let title = screen
@@ -386,7 +415,6 @@ impl CodeView {
                 ))
             }))
             .child({
-                let id = id.clone();
                 design::button("code-console-end", "End terminal", cx)
                     .ghost()
                     .accessibility_label("End the terminal and its shell")
@@ -410,10 +438,113 @@ impl CodeView {
                         cx.notify();
                     })),
             );
+        let terminal =
+            self.terminal_box(&session.id, console, screen.as_ref(), Place::Strip, 0, cx);
+        v_flex()
+            .id("code-console-panel")
+            .test_support()
+            .role(Role::Group)
+            .aria_label("Terminal")
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .p(t.space.medium)
+            .sovra_surface(Surface::Subtle, cx)
+            .child(header)
+            .child(terminal)
+            .children(Self::terminal_notes(
+                &session.id,
+                console,
+                screen.as_ref(),
+                Place::Strip,
+                0,
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    /// The screen of one terminal, after telling its shell the width its box was
+    /// last seen to have: as many characters as were measured to fit, or the
+    /// pane's width class until the box has been drawn once.
+    fn terminal_screen(
+        &mut self,
+        session_id: &str,
+        console: u32,
+        place: Place,
+        cx: &mut Context<Self>,
+    ) -> Option<ConsoleScreen> {
+        let screen: Option<ConsoleScreen> = self.shell.upgrade().and_then(|shell| {
+            let consoles = &shell.read(cx).state.code.consoles;
+            consoles.get(session_id)?.get(&console).cloned()
+        });
+        self.console_cols = self.console_width();
+        let fallback = self.console_cols;
+        let panes = cx.default_global::<ConsolePanes>();
+        let wanted = panes
+            .fits
+            .get(&place.key(session_id, console))
+            .copied()
+            .unwrap_or(fallback);
+        let key = (session_id.to_owned(), console);
+        if screen.as_ref().is_some_and(|screen| screen.ended.is_none())
+            && panes.given.get(&key) != Some(&wanted)
+        {
+            panes.given.insert(key, wanted);
+            self.dispatch(
+                CodeCommand::ConsoleResize {
+                    session_id: session_id.to_owned(),
+                    console,
+                    cols: wanted,
+                    rows: PANE_ROWS,
+                },
+                cx,
+            );
+        }
+        screen
+    }
+
+    /// Where keys go for this terminal. The strip has one place for whichever
+    /// terminal it shows; every pane has its own, so each can be typed in.
+    fn terminal_focus(
+        &self,
+        session_id: &str,
+        console: u32,
+        place: Place,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::FocusHandle {
+        if place == Place::Strip {
+            return self.console_focus.clone();
+        }
+        let key = (session_id.to_owned(), console);
+        if let Some(handle) = cx
+            .try_global::<ConsolePanes>()
+            .and_then(|panes| panes.focus.get(&key))
+        {
+            return handle.clone();
+        }
+        let handle = cx.focus_handle();
+        cx.default_global::<ConsolePanes>()
+            .focus
+            .insert(key, handle.clone());
+        handle
+    }
+
+    /// The terminal itself: its rows in the program's colours, taking keys, the
+    /// wheel and a click, and measuring how many characters fit across it.
+    fn terminal_box(
+        &mut self,
+        session_id: &str,
+        console: u32,
+        screen: Option<&ConsoleScreen>,
+        place: Place,
+        mark: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
         let mono = cx.theme().mono_font_family.clone();
         let mono_size = cx.theme().mono_font_size;
         let mut lines = v_flex().w_full().min_w_0();
-        if let Some(screen) = &screen {
+        if let Some(screen) = screen {
             for (index, row) in screen.rows.iter().enumerate() {
                 let cursor = screen
                     .cursor
@@ -432,7 +563,7 @@ impl CodeView {
         } else {
             lines = lines.child(div().child("Starting the terminal…"));
         }
-        let scrolled = screen.as_ref().map_or(0, |screen| screen.scrolled);
+        let scrolled = screen.map_or(0, |screen| screen.scrolled);
         // Whether the whole terminal is in view. In a short window it is taller than
         // the space it has, and the wheel must stay with the page there, or the rows
         // out of view could never be reached.
@@ -440,7 +571,7 @@ impl CodeView {
         let seen = in_view.clone();
         let slack = t.layout.hairline;
         let padding = t.space.compact;
-        let measured_for = session.id.clone();
+        let measured_for = place.key(session_id, console);
         let page = cx.weak_entity();
         let watch = gpui_kit::canvas(
             move |bounds: gpui_kit::Bounds<gpui_kit::Pixels>, window, cx| {
@@ -478,25 +609,25 @@ impl CodeView {
         .top_0()
         .left_0()
         .size_full();
-        let history = screen.as_ref().map_or(0, |screen| screen.history);
-        let wheel_id = id.clone();
-        let newest_id = id.clone();
-        let key_id = id;
-        let terminal = div()
-            .id("code-console")
+        let history = screen.map_or(0, |screen| screen.history);
+        let wheel_id = session_id.to_owned();
+        let key_id = session_id.to_owned();
+        let focus = self.terminal_focus(session_id, console, place, cx);
+        let click_focus = focus.clone();
+        div()
+            .id(place.id("code-console", "pane-console", mark))
             .test_support()
             .role(Role::Terminal)
             .aria_label(
                 screen
-                    .as_ref()
                     .map(|screen| screen.rows.join("\n").trim_end().to_owned())
                     .unwrap_or_default(),
             )
-            .track_focus(&self.console_focus)
+            .track_focus(&focus)
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
-                view.console_key(&key_id, event, cx);
+                view.console_key(&key_id, console, event, cx);
             }))
-            .on_click(cx.listener(|view, _, window, cx| window.focus(&view.console_focus, cx)))
+            .on_click(cx.listener(move |_, _, window, cx| window.focus(&click_focus, cx)))
             .on_scroll(cx.listener(move |view, event: &ScrollEvent, window, cx| {
                 // The wheel looks through earlier output. With none that way, it is
                 // left to the page, which may need scrolling to reach the last row.
@@ -520,7 +651,7 @@ impl CodeView {
                     reason = "a wheel move is a few lines; the value is clamped first"
                 )]
                 let lines = whole.clamp(-1_000., 1_000.) as i32;
-                view.console_scroll(&wheel_id, lines, cx);
+                view.console_scroll(&wheel_id, console, lines, cx);
             }))
             .w_full()
             .min_w_0()
@@ -532,27 +663,33 @@ impl CodeView {
             .font_family(mono)
             .text_size(mono_size)
             .child(lines)
-            .child(watch);
-        v_flex()
-            .id("code-console-panel")
-            .test_support()
-            .role(Role::Group)
-            .aria_label("Terminal")
-            .w_full()
-            .min_w_0()
-            .gap(t.space.small)
-            .p(t.space.medium)
-            .sovra_surface(Surface::Subtle, cx)
-            .child(header)
-            .child(terminal)
-            .children((scrolled > 0).then(|| {
+            .child(watch)
+            .into_any_element()
+    }
+
+    /// What stands under a terminal: that earlier output is showing, and how its
+    /// shell ended.
+    fn terminal_notes(
+        session_id: &str,
+        console: u32,
+        screen: Option<&ConsoleScreen>,
+        place: Place,
+        mark: usize,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let t = design::tokens(cx);
+        let mut notes = Vec::new();
+        if screen.is_some_and(|screen| screen.scrolled > 0) {
+            let newest_id = session_id.to_owned();
+            notes.push(
                 h_flex()
-                    .id("code-console-earlier")
+                    .id(place.id("code-console-earlier", "pane-console-earlier", mark))
                     .test_support()
                     .role(Role::Status)
                     .aria_label("Showing earlier output. Typing returns to the newest.")
                     .w_full()
                     .min_w_0()
+                    .flex_shrink_0()
                     .flex_wrap()
                     .items_center()
                     .gap(t.space.small)
@@ -565,21 +702,185 @@ impl CodeView {
                             .child("Showing earlier output. Typing returns to the newest."),
                     )
                     .child(
-                        design::button("code-console-newest", "Back to newest", cx)
-                            .ghost()
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                view.console_scroll(&newest_id, -i32::MAX, cx);
-                            })),
+                        design::button(
+                            place.id("code-console-newest", "pane-console-newest", mark),
+                            "Back to newest",
+                            cx,
+                        )
+                        .ghost()
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.console_scroll(&newest_id, console, -i32::MAX, cx);
+                        })),
                     )
-            }))
-            .children(ended.map(|ended| {
+                    .into_any_element(),
+            );
+        }
+        if let Some(ended) = screen.and_then(|screen| screen.ended.clone()) {
+            notes.push(
                 div()
-                    .id("code-console-ended")
+                    .id(place.id("code-console-ended", "pane-console-ended", mark))
                     .role(Role::Status)
+                    .flex_shrink_0()
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(t.text_secondary)
                     .child(ended)
+                    .into_any_element(),
+            );
+        }
+        notes
+    }
+
+    /// Opens another terminal for this agent as a pane of its own on the Agents
+    /// page, and gives it the keyboard once it is there.
+    pub(super) fn open_terminal_pane(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        if crate::remote_control_view::is_remote_input(cx) {
+            self.notice = Some("The terminal is used from the computer itself.".into());
+            cx.notify();
+            return;
+        }
+        let open = self.consoles_open(session_id, cx);
+        if open.len() >= MAX_PER_AGENT {
+            return;
+        }
+        let console = next_number(open);
+        let cols = self.console_width();
+        let panes = cx.default_global::<ConsolePanes>();
+        panes.given.insert((session_id.to_owned(), console), cols);
+        panes.focus_next = Some((session_id.to_owned(), console));
+        self.dispatch(
+            CodeCommand::ConsoleOpen {
+                session_id: session_id.to_owned(),
+                console,
+                cols,
+                rows: PANE_ROWS,
+            },
+            cx,
+        );
+    }
+
+    /// Whether this agent may have one more terminal.
+    pub(super) fn may_add_terminal(&self, session_id: &str, cx: &App) -> bool {
+        self.consoles_open(session_id, cx).len() < MAX_PER_AGENT
+    }
+
+    /// The numbers of this agent's terminals, for the Agents page to give each a pane.
+    pub(super) fn terminal_panes(&self, session_id: &str, cx: &App) -> Vec<u32> {
+        self.consoles_open(session_id, cx)
+    }
+
+    /// One of an agent's terminals as a pane of its own on the Agents page: the
+    /// person's own shell in that agent's folder, beside the agents at work.
+    pub(super) fn terminal_pane(
+        &mut self,
+        row: &SessionRow,
+        console: u32,
+        several: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let mark = pane_mark(row.number, console);
+        let screen = self.terminal_screen(&row.id, console, Place::Pane, cx);
+        let focus = self.terminal_focus(&row.id, console, Place::Pane, cx);
+        let key = (row.id.clone(), console);
+        if screen.is_some()
+            && cx
+                .try_global::<ConsolePanes>()
+                .is_some_and(|panes| panes.focus_next.as_ref() == Some(&key))
+        {
+            cx.default_global::<ConsolePanes>().focus_next = None;
+            // After this frame, when the pane is on the page to take the keyboard.
+            let focus = focus.clone();
+            cx.defer_in(window, move |_, window, cx| window.focus(&focus, cx));
+        }
+        let name = if several {
+            format!("Terminal {console} · {}", row.title)
+        } else {
+            format!("Terminal · {}", row.title)
+        };
+        let ended = screen.as_ref().is_some_and(|screen| screen.ended.is_some());
+        let program = screen
+            .as_ref()
+            .map(|screen| screen.title.clone())
+            .filter(|title| !title.is_empty());
+        let again_id = row.id.clone();
+        let end_id = row.id.clone();
+        let header = h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .flex_wrap()
+            .items_center()
+            .gap(t.space.small)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .sovra_text(TextRole::SectionTitle, cx)
+                    .child(name.clone()),
+            )
+            .children(ended.then(|| {
+                design::button(("pane-console-again", mark), "Start again", cx)
+                    .small()
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.close_console(&again_id, console, cx);
+                        let cols = view.console_width();
+                        let panes = cx.default_global::<ConsolePanes>();
+                        panes.given.insert((again_id.clone(), console), cols);
+                        panes.focus_next = Some((again_id.clone(), console));
+                        view.dispatch(
+                            CodeCommand::ConsoleOpen {
+                                session_id: again_id.clone(),
+                                console,
+                                cols,
+                                rows: PANE_ROWS,
+                            },
+                            cx,
+                        );
+                    }))
             }))
+            .child(
+                design::button(("pane-console-end", mark), "End", cx)
+                    .small()
+                    .ghost()
+                    .accessibility_label(format!("End {name} and its shell"))
+                    .tooltip("Closes this terminal and stops what runs in it.")
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.close_console(&end_id, console, cx);
+                    })),
+            );
+        let within = focus.contains_focused(window, cx);
+        v_flex()
+            .id(("code-terminal-pane", mark))
+            .test_support()
+            .role(Role::Group)
+            .aria_label(name)
+            .flex_1()
+            .min_w_0()
+            .gap(t.space.compact)
+            .p(t.space.small)
+            .rounded(t.radius.card)
+            .border_1()
+            .border_color(if within {
+                cx.theme().ring
+            } else {
+                t.material_border
+            })
+            .sovra_surface(Surface::Subtle, cx)
+            .child(header)
+            .children(
+                program.map(|program| agents::caption(program, cx).flex_shrink_0().truncate()),
+            )
+            .child(self.terminal_box(&row.id, console, screen.as_ref(), Place::Pane, mark, cx))
+            .children(Self::terminal_notes(
+                &row.id,
+                console,
+                screen.as_ref(),
+                Place::Pane,
+                mark,
+                cx,
+            ))
             .into_any_element()
     }
 }

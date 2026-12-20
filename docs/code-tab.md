@@ -671,7 +671,9 @@ for a development server and one for commands. Each agent can have four, and Sov
 keeps sixteen open in all; past that it asks you to end one. Numbered buttons switch
 between an agent's terminals, and each keeps running while another shows. A terminal
 is as wide as its box: it is told the new width when the window or the text size
-changes, so programs redraw to fit.
+changes, so programs redraw to fit. On the **Agents** page each of these terminals
+is a pane of its own beside its agent
+([Run coding agents in parallel](coding-agents.md#the-agents-page)).
 
 Programs show in their own colours. The sixteen named colours (red, green and so on)
 come from Sovra's theme so they stay readable in light and dark; a program that asks

@@ -600,13 +600,37 @@ impl CodeView {
                     Self::folded_row(row, cx)
                 });
                 children += 1;
+                // The open agent's own terminals come straight under it.
+                if open {
+                    let terminals = self.terminal_panes(&row.id, cx);
+                    for &console in &terminals {
+                        page = page.child(h_flex().w_full().min_w_0().flex_shrink_0().child(
+                            self.terminal_pane(row, console, terminals.len() > 1, window, cx),
+                        ));
+                        children += 1;
+                    }
+                }
             }
         } else {
-            for group in shown.chunks(columns) {
-                if reveal
-                    .as_ref()
-                    .is_some_and(|id| group.iter().any(|row| row.id == *id))
-                {
+            // Each agent's pane, then a pane for each terminal the person opened
+            // in its folder: their own shells sit beside the agents at work.
+            let mut cells: Vec<(&SessionRow, Option<(u32, bool)>)> = Vec::new();
+            for row in &shown {
+                cells.push((row, None));
+                let terminals = self.terminal_panes(&row.id, cx);
+                let several = terminals.len() > 1;
+                cells.extend(
+                    terminals
+                        .into_iter()
+                        .map(|console| (*row, Some((console, several)))),
+                );
+            }
+            for group in cells.chunks(columns) {
+                if reveal.as_ref().is_some_and(|id| {
+                    group
+                        .iter()
+                        .any(|(row, terminal)| terminal.is_none() && row.id == *id)
+                }) {
                     self.panes.scroll.scroll_to_item(children);
                 }
                 let mut line = h_flex()
@@ -617,9 +641,13 @@ impl CodeView {
                     .flex_1()
                     .items_stretch()
                     .gap(t.space.medium);
-                for row in group {
-                    self.sync_pane(&row.id, window, cx);
-                    line = line.child(self.agent_pane(row, &sessions, Shape::Column, window, cx));
+                for (row, terminal) in group {
+                    line = line.child(if let Some((console, several)) = terminal {
+                        self.terminal_pane(row, *console, *several, window, cx)
+                    } else {
+                        self.sync_pane(&row.id, window, cx);
+                        self.agent_pane(row, &sessions, Shape::Column, window, cx)
+                    });
                 }
                 // A last row that is not full keeps its panes as wide as the others.
                 for _ in group.len()..columns {
@@ -1444,6 +1472,20 @@ impl CodeView {
                             .aria_label(facts)
                     })),
             );
+        if self.may_add_terminal(&row.id, cx) {
+            let id = row.id.clone();
+            foot = foot.child(
+                design::button(format!("code-agent-terminal-{}", row.id), "Terminal", cx)
+                    .small()
+                    .ghost()
+                    .icon(IconName::SquareTerminal)
+                    .accessibility_label(format!("Open a terminal beside {}", row.title))
+                    .tooltip("Your own command line in this agent's folder, beside it.")
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.open_terminal_pane(&id, cx);
+                    })),
+            );
+        }
         match row.state {
             // An agent that waits is still at work: it can be stopped too.
             AgentState::Working | AgentState::NeedsYou => {

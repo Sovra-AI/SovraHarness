@@ -58,6 +58,14 @@ The page fills the Code pane with one pane per agent.
   so two panes fit; Ctrl+Shift+J (⌘⇧J) shows it again. In a small window, or at a
   large text size, the panes fold into a list with one of them open; press a row to
   open that one in its place.
+- **Your own terminals stand beside the agents.** **Terminal** at the foot of an
+  agent's pane opens your own command line in that agent's folder, as a pane of its
+  own straight after it: a development server, a log or a test watcher runs there
+  while you watch the agents. It has the keyboard as soon as it opens; click a
+  terminal to type in that one. Press **Terminal** again for another (four for each
+  agent, sixteen in all). **End** closes one and stops what runs in it. Where the
+  panes are folded into a list, the open agent's terminals come under it. A terminal
+  opened from an agent's own conversation is the same terminal and shows here too.
 - **What a pane shows.** Its number, title, who does the work (Claude, Codex, Grok,
   OpenCode, or for Sovra's own helper the model it uses once one is set), the
   project and branch, and its state in words: **Needs you**, **Couldn't finish**,
@@ -143,10 +151,9 @@ keys keep working without a click.
 The page replaces a terminal window full of agents. It does not replace all of a
 terminal:
 
-- **Development servers, logs and test watchers.** A pane shows an agent, not a
-  program you left running. Code's own **Terminal** belongs to the agent you have
-  opened (up to four terminals each) and is not on the Agents page. Keep a long-running
-  server or a log in a terminal outside Sovra.
+- **Terminals that outlive Sovra.** A terminal pane keeps running when Sovra's
+  window closes, and ends when Sovra itself quits or restarts. Keep a server that
+  must survive that in a terminal outside Sovra.
 - **Agents stop when Sovra itself ends.** Closing the window does not stop them while
   they work ([what carries on](#close-the-window-and-agents-carry-on)). Quitting, a
   crash, an update, signing out of the computer, restarting it or turning it off stops
