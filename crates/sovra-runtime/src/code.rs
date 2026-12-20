@@ -15,6 +15,7 @@ mod instructions;
 mod knowledge;
 mod leftovers;
 mod mention;
+mod neighbours;
 mod patch;
 mod preview;
 mod project_config;
@@ -26,6 +27,7 @@ mod store;
 mod tool_output;
 mod turn;
 mod unfinished;
+mod unsent;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -509,6 +511,8 @@ impl CodeRuntime {
                 records: spawner_records,
                 events,
                 talk_budget: sovra_core::code::agent_talk::Budget::default(),
+                briefed: neighbours::Briefed::default(),
+                unsent: unsent::Unsent::default(),
                 live: HashMap::new(),
                 slash: HashMap::new(),
                 git: HashMap::new(),
@@ -714,6 +718,10 @@ struct Actor {
     events: Events,
     /// How much agents wrote to each other since the person last spoke to them.
     talk_budget: sovra_core::code::agent_talk::Budget,
+    /// What each agent was last told about the others on its project.
+    briefed: neighbours::Briefed,
+    /// A typed message refused before sending, kept as its agent's draft.
+    unsent: unsent::Unsent,
     live: HashMap<String, Live>,
     /// Slash commands found for each open session's folder.
     slash: HashMap<String, Vec<sovra_core::code::SlashCommand>>,
@@ -1399,6 +1407,8 @@ impl Actor {
         name: &str,
         arguments: &str,
     ) -> Result<(), String> {
+        // A typed `/name words` is a message: refused before anything in it runs.
+        self.can_carry_attachments(&session_id, format!("/{name} {arguments}").trim_end())?;
         if name == "goal" {
             return self.goal_command(session_id, arguments.to_owned()).await;
         }
@@ -1758,6 +1768,8 @@ impl Actor {
             CodeCommand::FindEngines => self.find_engines(),
             CodeCommand::InstallEngine { engine } => self.install_engine(&engine)?,
             CodeCommand::SaveDraft { session_id, draft } => {
+                // The box empties itself on Send; a refused message stays the draft.
+                let draft = self.unsent.draft(&session_id, draft);
                 if draft.len() > sovra_core::code::MAX_DRAFT_BYTES {
                     return Err("This draft is over 64 KiB. Shorten it to save; your text is still in the editor.".into());
                 }
@@ -1768,6 +1780,7 @@ impl Actor {
                 self.emit(CodeEvent::DraftSaved { session_id, draft }).await;
             }
             CodeCommand::Send { session_id, prompt } => {
+                self.can_carry_attachments(&session_id, &prompt)?;
                 self.talk_budget.person_spoke(&session_id);
                 if let Some(input) = sovra_core::code::goal::slash_input(&prompt) {
                     self.goal_command(session_id, input.to_owned()).await?;
@@ -1778,6 +1791,7 @@ impl Actor {
                 }
             }
             CodeCommand::Queue { session_id, prompt } => {
+                self.can_carry_attachments(&session_id, &prompt)?;
                 self.talk_budget.person_spoke(&session_id);
                 if self.busy(&session_id) {
                     self.enqueue(&session_id, &prompt, Delivery::Queue).await?;
@@ -1882,6 +1896,7 @@ impl Actor {
                     .await;
             }
             CodeCommand::Deploy { session_id } => {
+                self.attachments_fit(&session_id)?;
                 let session = self.book.sessions[self.index(&session_id)?].clone();
                 let device = session
                     .device
@@ -2249,6 +2264,7 @@ impl Actor {
                 self.emit(CodeEvent::FileClosed { session_id, path }).await;
             }
             CodeCommand::Run { session_id } => {
+                self.attachments_fit(&session_id)?;
                 let root = self.book.sessions[self.index(&session_id)?].folder.clone();
                 let files = self
                     .config
@@ -2447,6 +2463,8 @@ impl Actor {
         // Its number is free for the next agent.
         sovra_core::code::board::number_sessions(&mut next.sessions);
         self.save(next).await?;
+        self.briefed.forget(&session_id);
+        self.unsent.forget(&session_id);
         self.emit(CodeEvent::Archived { session_id }).await;
         Ok(())
     }
@@ -3444,6 +3462,7 @@ impl Actor {
             self.attached.remove(&session_id).unwrap_or_default()
         };
         let after = self.after_interruption(&session_id).await;
+        let others = neighbours::for_helper(self.briefed.next(&self.events, &session_id).as_ref());
         let mut preview = self.turn_preview().await;
         if let Some(preview) = &preview {
             instructions.push(sovra_core::code::ProjectInstruction {
@@ -3514,7 +3533,11 @@ impl Actor {
         let turn = sovra_adk::CodeTurn {
             goal: active_goal,
             prompt: turn::with_notices(
-                &notices,
+                // The note about the other agents is made anew for every request,
+                // so the record of this one keeps the results alone. It is only
+                // text before the request: what the first request after an
+                // interruption is told, and that its changes ask, is settled above.
+                &neighbours::after(notices.clone(), others),
                 skill_files::with_mentioned(
                     &skill_files::with_mentioned(&told, &found.mentioned),
                     &attached,
@@ -4094,6 +4117,10 @@ impl Actor {
         if ending.error.is_some() || ending.halted {
             self.hold_inbox(&done.session_id).await;
         }
+        if ending.error.is_some() {
+            // The note that went with this request may not have arrived.
+            self.briefed.again(&done.session_id);
+        }
         if !ending.stopped {
             self.after_turn(&done.session_id, &ending).await;
         }
@@ -4531,6 +4558,38 @@ impl Actor {
             .push(Attached { item, payload });
         self.emit_attached(&session_id).await;
         Ok(())
+    }
+
+    /// Refuses a typed message whose pictures or files cannot be passed on to the
+    /// agent's helper, before anything is sent or queued. The attachments stay
+    /// attached and the words are kept as the draft: nothing is dropped unseen.
+    fn can_carry_attachments(&mut self, session_id: &str, prompt: &str) -> Result<(), String> {
+        if let Err(refusal) = self.attachments_fit(session_id) {
+            self.unsent.refused(session_id, prompt);
+            return Err(refusal);
+        }
+        self.unsent.forget(session_id);
+        Ok(())
+    }
+
+    /// Whether what is attached in the box can go to the agent's helper with the
+    /// next request. Asked alone for a request of Sovra's own (Run, Deploy), which
+    /// has no typed words to keep.
+    fn attachments_fit(&self, session_id: &str) -> Result<(), String> {
+        let engine = self
+            .book
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .and_then(|session| session.engine.as_deref());
+        let items: Vec<_> = self
+            .attached
+            .get(session_id)
+            .into_iter()
+            .flatten()
+            .map(|attached| attached.item.clone())
+            .collect();
+        sovra_core::code::attach::engine_refusal(engine, &items).map_or(Ok(()), Err)
     }
 
     async fn emit_attached(&self, session_id: &str) {
@@ -5209,11 +5268,7 @@ impl Actor {
             .filter_map(|server| server.tool_for(&session_id))
             .collect();
         let remembers = !servers.is_empty() && self.services.knowledge.is_some();
-        let has_neighbours = self.events.with_board(|board| {
-            sovra_core::code::agent_talk::neighbours(board, &session_id)
-                .next()
-                .is_some()
-        });
+        let others = self.briefed.next(&self.events, &session_id);
         let home = self.config.as_ref().and_then(|config| config.home.clone());
         let earlier = self.events.transcript(&session_id, None);
         if !automatic {
@@ -5297,9 +5352,8 @@ impl Actor {
                 .load(std::sync::atomic::Ordering::Relaxed);
             let (named, names) = async_channel::unbounded();
             let result = loop {
-                let running = lock_slot()
-                    .clone()
-                    .filter(|running| running.engine.id == chosen.id);
+                // A program that has ended is started again, not written to.
+                let running = engine::running(&slot, chosen);
                 let (engine, joined, lost) = if let Some(engine) = running {
                     (engine, false, false)
                 } else {
@@ -5385,8 +5439,10 @@ impl Actor {
                         .device
                         .as_ref()
                         .map(sovra_core::code::DeviceTarget::prompt_context),
-                    remembers,
-                    !servers.is_empty() && has_neighbours,
+                    // Only what the engine took: one that refused Sovra's tool
+                    // server is not told to call its tools.
+                    remembers && engine.tools,
+                    neighbours::for_engine(others.as_ref(), engine.tools),
                     joined
                         .then(|| sovra_core::code::acp::recap(&earlier))
                         .flatten(),

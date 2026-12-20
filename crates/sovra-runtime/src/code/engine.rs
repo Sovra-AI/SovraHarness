@@ -10,7 +10,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -110,7 +110,7 @@ pub(super) fn context(
     language: Option<&str>,
     device: Option<String>,
     knowledge: bool,
-    neighbours: bool,
+    neighbours: Option<String>,
     recap: Option<String>,
 ) -> Option<String> {
     let mut parts = Vec::new();
@@ -126,9 +126,7 @@ pub(super) fn context(
                 .to_owned(),
         );
     }
-    if neighbours {
-        parts.push(sovra_core::code::agent_talk::INSTRUCTION.to_owned());
-    }
+    parts.extend(neighbours);
     parts.extend(recap);
     (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
@@ -233,6 +231,9 @@ struct Connection {
     /// Told whenever a reply arrives, so a caller can wait for a stopped request
     /// to be answered.
     answered: Arc<tokio::sync::Notify>,
+    /// Set once the program's output has ended: nothing sent from then on is
+    /// read, so nothing more is asked of it.
+    ended: Arc<AtomicBool>,
     /// Where the engine's requests and updates go while a request runs. With no
     /// listener they are dropped: a reopened conversation replays its history,
     /// which the Code page already shows.
@@ -323,11 +324,13 @@ impl Connection {
         let pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Reply>>>> = Arc::default();
         let answered = Arc::new(tokio::sync::Notify::new());
         let listener: Arc<Mutex<Option<async_channel::Sender<Incoming>>>> = Arc::default();
+        let ended = Arc::new(AtomicBool::new(false));
         let reader = spawner.spawn({
-            let (pending, answered, listener) = (
+            let (pending, answered, listener, ended) = (
                 Arc::clone(&pending),
                 Arc::clone(&answered),
                 Arc::clone(&listener),
+                Arc::clone(&ended),
             );
             let outgoing = outgoing.clone();
             async move {
@@ -353,8 +356,14 @@ impl Connection {
                         None => {}
                     }
                 }
-                // The program ended: nothing waiting will be answered.
-                lock(&pending).clear();
+                // The program ended: nothing waiting will be answered. Marked
+                // while the list is held, so a request is either cleared here or
+                // sees the mark and is never added.
+                {
+                    let mut waiting = lock(&pending);
+                    ended.store(true, Ordering::Release);
+                    waiting.clear();
+                }
                 answered.notify_waiters();
                 lock(&listener).take();
             }
@@ -364,6 +373,7 @@ impl Connection {
             outgoing,
             pending,
             answered,
+            ended,
             listener,
             last_words: Arc::default(),
             next_id: AtomicU64::new(1),
@@ -376,11 +386,25 @@ impl Connection {
         let _ = self.outgoing.try_send(line);
     }
 
-    /// Sends a request and returns its number and where its answer arrives.
+    /// Whether the program is still there to answer.
+    fn alive(&self) -> bool {
+        !self.ended.load(Ordering::Acquire)
+    }
+
+    /// Sends a request and returns its number and where its answer arrives. Once
+    /// the program has ended the answer fails at once: a request left waiting on a
+    /// pipe nobody reads would keep its agent "working" for ever.
     fn ask(&self, build: impl FnOnce(u64) -> String) -> (u64, oneshot::Receiver<Reply>) {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (reply, answer) = oneshot::channel();
-        lock(&self.pending).insert(id, reply);
+        {
+            let mut waiting = lock(&self.pending);
+            if !self.alive() {
+                // Dropping `reply` is what tells the caller the program ended.
+                return (id, answer);
+            }
+            waiting.insert(id, reply);
+        }
         self.send(build(id));
         (id, answer)
     }
@@ -490,6 +514,9 @@ pub(super) struct EngineSession {
     /// Where the engine's own settings are looked for (see [`Self::own_rules_allow`]).
     folder: std::path::PathBuf,
     home: Option<std::path::PathBuf>,
+    /// Whether the engine took Sovra's tool server, so it can search what Sovra
+    /// remembers and reach the other agents.
+    pub(super) tools: bool,
 }
 
 impl std::fmt::Debug for EngineSession {
@@ -519,7 +546,27 @@ pub(super) struct Start<'a> {
     pub(super) mark: Option<(OsString, OsString)>,
 }
 
+/// A project's running program, kept between requests.
+pub(super) type Slot = Mutex<Option<Arc<EngineSession>>>;
+
+/// The program the next request goes to: the kept one, when it belongs to the
+/// chosen helper and is still running. With none, the caller starts the program
+/// (again) and reopens the conversation saved with the project. An ended one is
+/// left in place until then: Undo still needs to know this project's requests
+/// were another helper's.
+pub(super) fn running(slot: &Slot, chosen: &CodeEngine) -> Option<Arc<EngineSession>> {
+    lock(slot)
+        .clone()
+        .filter(|running| running.engine.id == chosen.id && running.alive())
+}
+
 impl EngineSession {
+    /// Whether the helper's program is still running. One that has ended (it
+    /// crashed, or was closed from outside Sovra) answers nothing more.
+    pub(super) fn alive(&self) -> bool {
+        self.connection.alive()
+    }
+
     /// Starts the engine's program and opens (or reopens) a conversation in the
     /// project folder. Also returns the choices the engine offers for itself.
     pub(super) async fn start(
@@ -636,6 +683,7 @@ impl EngineSession {
                 asks_first,
                 folder: std::path::PathBuf::from(start.folder),
                 home: start.home.map(std::path::Path::to_path_buf),
+                tools: !servers.is_empty(),
             },
             opened.options,
         ))

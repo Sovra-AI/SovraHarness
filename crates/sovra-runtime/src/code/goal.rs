@@ -540,6 +540,8 @@ mod tests {
             records: tokio::runtime::Handle::current().spawn(async {}),
             events: async_channel::unbounded().0.into(),
             talk_budget: sovra_core::code::agent_talk::Budget::default(),
+            briefed: super::super::neighbours::Briefed::default(),
+            unsent: super::super::unsent::Unsent::default(),
             live: HashMap::new(),
             slash: HashMap::new(),
             git: HashMap::new(),

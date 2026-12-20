@@ -103,9 +103,65 @@ pub fn unseen_pictures(names: &[String]) -> String {
     )
 }
 
+/// Why a typed message cannot go to the session's helper with what is attached,
+/// if it cannot. Sovra passes pictures and files only to its own helper so far;
+/// another program (`engine` is its id) would get the words alone, so the message
+/// is refused before it is sent and the person keeps it, with its attachments.
+/// The box asks this before sending and the runtime asks it again on arrival.
+pub fn engine_refusal(engine: Option<&str>, items: &[AttachedItem]) -> Option<String> {
+    let helper = super::engine::engine(engine?)?.name;
+    let pictures = items.iter().filter(|item| item.picture).count();
+    let files = items.len() - pictures;
+    let (what, take_off) = match (pictures, files) {
+        (0, 0) => return None,
+        (1, 0) => ("a picture", "the picture"),
+        (_, 0) => ("pictures", "the pictures"),
+        (0, 1) => ("a file", "the file"),
+        (0, _) => ("files", "the files"),
+        (_, _) => ("pictures or files", "them"),
+    };
+    Some(format!(
+        "{helper} can't be sent {what} from Sovra yet, so your message was not sent. Take {take_off} off and send again, or use an agent whose helper is Sovra."
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn item(id: u64, name: &str, picture: bool) -> AttachedItem {
+        AttachedItem {
+            id,
+            name: name.into(),
+            picture,
+            bytes: 4,
+        }
+    }
+
+    #[test]
+    fn another_helper_is_not_sent_a_message_whose_attachments_it_would_lose() {
+        let picture = [item(1, "shot.png", true)];
+        // Sovra's own helper takes them; so does any helper with nothing attached.
+        assert_eq!(engine_refusal(None, &picture), None);
+        assert_eq!(engine_refusal(Some("claude"), &[]), None);
+        // An id Sovra does not know runs on Sovra's own helper.
+        assert_eq!(engine_refusal(Some("nobody"), &picture), None);
+        assert_eq!(
+            engine_refusal(Some("claude"), &picture).as_deref(),
+            Some(
+                "Claude can't be sent a picture from Sovra yet, so your message was not sent. Take the picture off and send again, or use an agent whose helper is Sovra."
+            )
+        );
+        let both = [item(1, "shot.png", true), item(2, "notes.txt", false)];
+        assert!(engine_refusal(Some("codex"), &both).is_some_and(|said| {
+            said.starts_with("Codex can't be sent pictures or files")
+                && said.contains("Take them off")
+        }));
+        assert!(
+            engine_refusal(Some("grok"), &both[1..])
+                .is_some_and(|said| said.contains("a file") && said.contains("Take the file off"))
+        );
+    }
 
     #[test]
     fn pictures_are_known_by_extension() {

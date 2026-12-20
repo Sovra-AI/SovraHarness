@@ -22,6 +22,8 @@ mod agents;
 mod inbox;
 #[path = "live_agents_tests.rs"]
 mod live_agents;
+#[path = "neighbours_tests.rs"]
+mod neighbours;
 #[path = "unfinished_tests.rs"]
 mod unfinished;
 #[path = "written_call_tests.rs"]

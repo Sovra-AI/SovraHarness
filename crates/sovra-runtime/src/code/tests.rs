@@ -1890,6 +1890,137 @@ async fn pictures_and_files_are_attached_listed_and_taken_off() {
     stop(client).await;
 }
 
+/// Another helper is not sent pictures or files yet. The message is refused
+/// before anything is sent or queued (no program is started here), and nothing
+/// the person gave is dropped: the picture stays attached and the words stay the
+/// draft, even though the box empties itself after Send.
+#[tokio::test]
+async fn a_picture_for_another_helper_is_refused_and_kept_with_the_message() {
+    let temp = tempfile::tempdir().unwrap();
+    let client = client(&temp.path().join("code"));
+    let session = open(&client, temp.path()).await;
+    send(
+        &client,
+        CodeCommand::SetEngine {
+            session_id: session.id.clone(),
+            engine: Some("claude".into()),
+        },
+    );
+    assert!(matches!(
+        next_for(&client, |e| matches!(e, CodeEvent::EngineChanged { .. })).await,
+        CodeEvent::EngineChanged { engine: Some(engine), .. } if engine == "claude"
+    ));
+    send(
+        &client,
+        CodeCommand::Attach {
+            session_id: session.id.clone(),
+            attachment: sovra_core::code::attach::CodeAttachment::Image {
+                name: "Pasted picture 1.png".into(),
+                mime_type: "image/png".into(),
+                data: vec![0x89, b'P', b'N', b'G'],
+            },
+        },
+    );
+    assert!(matches!(
+        next_for(&client, |e| matches!(e, CodeEvent::Attached { .. })).await,
+        CodeEvent::Attached { items, .. } if items.len() == 1
+    ));
+
+    let refused = |event: CodeEvent| match event {
+        CodeEvent::Error(message) => message,
+        other => panic!("the message should have been refused, got {other:?}"),
+    };
+    let started = |e: &CodeEvent| {
+        matches!(
+            e,
+            CodeEvent::TurnStarted { .. } | CodeEvent::Inbox { .. } | CodeEvent::TurnEnded { .. }
+        )
+    };
+    send(
+        &client,
+        CodeCommand::Send {
+            session_id: session.id.clone(),
+            prompt: "Fix what this shows".into(),
+        },
+    );
+    assert_eq!(
+        refused(next_for(&client, started).await),
+        "Claude can't be sent a picture from Sovra yet, so your message was not sent. Take the picture off and send again, or use an agent whose helper is Sovra."
+    );
+    // The box saves its now empty draft right after Send: the words are kept.
+    send(
+        &client,
+        CodeCommand::SaveDraft {
+            session_id: session.id.clone(),
+            draft: String::new(),
+        },
+    );
+    assert!(matches!(
+        next_for(&client, |e| matches!(e, CodeEvent::DraftSaved { .. })).await,
+        CodeEvent::DraftSaved { draft, .. } if draft == "Fix what this shows"
+    ));
+    // "Send after this step" is refused the same way.
+    send(
+        &client,
+        CodeCommand::Queue {
+            session_id: session.id.clone(),
+            prompt: "Fix what this shows".into(),
+        },
+    );
+    assert!(refused(next_for(&client, started).await).contains("was not sent"));
+    // A typed `/name words` reaches the helper as a message too, so it is refused
+    // before the command is looked up or anything in it runs, and its words kept.
+    send(
+        &client,
+        CodeCommand::RunSlash {
+            session_id: session.id.clone(),
+            name: "review".into(),
+            arguments: "what this shows".into(),
+        },
+    );
+    assert!(refused(next_for(&client, started).await).contains("Claude can't be sent a picture"));
+    send(
+        &client,
+        CodeCommand::SaveDraft {
+            session_id: session.id.clone(),
+            draft: String::new(),
+        },
+    );
+    assert!(matches!(
+        next_for(&client, |e| matches!(e, CodeEvent::DraftSaved { .. })).await,
+        CodeEvent::DraftSaved { draft, .. } if draft == "/review what this shows"
+    ));
+    // So are the buttons that send a request of Sovra's own.
+    for button in [
+        CodeCommand::Run {
+            session_id: session.id.clone(),
+        },
+        CodeCommand::Deploy {
+            session_id: session.id.clone(),
+        },
+    ] {
+        send(&client, button);
+        assert!(
+            refused(next_for(&client, started).await).contains("Claude can't be sent a picture")
+        );
+    }
+
+    // The picture is still attached (taking off one that is not there lists them).
+    send(
+        &client,
+        CodeCommand::Unattach {
+            session_id: session.id.clone(),
+            id: u64::MAX,
+        },
+    );
+    assert!(matches!(
+        next_for(&client, |e| matches!(e, CodeEvent::Attached { .. })).await,
+        CodeEvent::Attached { items, .. }
+            if items.len() == 1 && items[0].name == "Pasted picture 1.png"
+    ));
+    stop(client).await;
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn the_terminal_runs_a_shell_in_the_project_folder_and_ends_with_it() {
