@@ -1463,11 +1463,7 @@ impl CodeView {
                         .update(cx, |shell, cx| shell.set_up_helper(engine, cx));
                 }
             }
-            if let Some(draft) = self.drafts.get(session_id) {
-                draft
-                    .input
-                    .update(cx, |input, cx| input.set_value("", window, cx));
-            }
+            self.clear_draft(session_id, window, cx);
             return;
         }
         if let Some(input) = sovra_core::code::goal::slash_input(&prompt) {
@@ -1579,11 +1575,7 @@ impl CodeView {
         self.panels.modes = ModeList::Closed;
         self.panels.models = ModeList::Closed;
         self.recalled.remove(session_id);
-        if let Some(draft) = self.drafts.get(session_id) {
-            draft
-                .input
-                .update(cx, |input, cx| input.set_value("", window, cx));
-        }
+        self.clear_draft(session_id, window, cx);
     }
 
     /// Files matching the `@word` being typed; one click puts `@path ` in the box.
@@ -1740,11 +1732,23 @@ impl CodeView {
         })
     }
 
-    fn clear_draft(&self, session_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// Empties the box and the saved copy of it. Emptying the box alone leaves
+    /// the sent words on disk, and the next start would offer them again.
+    fn clear_draft(&mut self, session_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(draft) = self.drafts.get(session_id) {
             draft
                 .input
                 .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        if let Err(error) =
+            cx.global::<RuntimeClient>()
+                .0
+                .send(Command::Code(CodeCommand::SaveDraft {
+                    session_id: session_id.to_owned(),
+                    draft: String::new(),
+                }))
+        {
+            self.notice = Some(error.to_string());
         }
     }
 
@@ -4376,7 +4380,8 @@ impl Render for CodeView {
                             .sovra_text(TextRole::Caption, cx)
                             .child(error.clone()),
                     )
-                    .child(
+                    // Nothing to try again after a hint Sovra wrote itself.
+                    .children((self.retry.is_some() || self.notice.is_none()).then(|| {
                         design::button("code-retry", "Retry", cx).on_click(cx.listener(
                             |view, _, _, cx| {
                                 if let Some(command) = view.retry.clone() {
@@ -4385,8 +4390,8 @@ impl Render for CodeView {
                                     view.load(cx);
                                 }
                             },
-                        )),
-                    ),
+                        ))
+                    })),
             );
         }
         let side = self.files_dock();

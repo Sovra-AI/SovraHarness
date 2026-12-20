@@ -279,6 +279,16 @@ impl LiveTail {
 
     /// A line from Sovra itself.
     pub(super) fn note(&mut self, text: &str, error: bool) {
+        // Sovra repeats some notices on every turn; a pane has room to say each once.
+        let text = text.trim();
+        if !error
+            && self
+                .entries
+                .iter()
+                .any(|entry| entry.kind == TailKind::Note { error: false } && entry.text == text)
+        {
+            return;
+        }
         self.push(TailEntry::new(
             TailKind::Note { error },
             text.trim(),

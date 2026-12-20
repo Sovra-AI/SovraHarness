@@ -17,3 +17,6 @@
   **Don't allow** instead of Decline. Dev servers and logs still need a terminal
   outside Sovra, and agents still stop when Sovra closes;
   [the guide lists what the page does not replace](docs/coding-agents.md#what-still-needs-a-terminal).
+- **Fixed:** a message you sent from Code no longer comes back in the message box
+  after Sovra restarts. A hint such as "Open this agent to use that command" no
+  longer shows a **Retry** button, and a pane shows a repeated Sovra notice once.

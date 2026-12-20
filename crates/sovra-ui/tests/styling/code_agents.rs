@@ -943,6 +943,20 @@ fn a_message_is_sent_from_a_pane_without_opening_its_agent(cx: &mut TestAppConte
             })),
             "the message goes to agent two at {at:?}: {sent:?}"
         );
+        // The saved copy of the box is emptied too, or the next start offers
+        // the sent words again.
+        assert_eq!(
+            sent.iter()
+                .filter_map(|command| match command {
+                    Command::Code(CodeCommand::SaveDraft { session_id, draft })
+                        if session_id == "two" =>
+                        Some(draft.as_str()),
+                    _ => None,
+                })
+                .next_back(),
+            Some(""),
+            "the saved draft is cleared at {at:?}: {sent:?}"
+        );
         assert!(
             !sent.iter().any(|command| match command {
                 Command::Code(CodeCommand::Resume { .. }) => true,
@@ -1489,6 +1503,8 @@ fn a_command_for_the_open_conversation_asks_for_the_agent_to_be_opened(cx: &mut 
             Some("Open this agent to use that command.")
         );
         assert!(window.try_find("code-agents-title").is_some());
+        // A hint has nothing to try again.
+        assert!(window.try_find("code-retry").is_none());
     });
     let sent = desk.drain();
     assert!(

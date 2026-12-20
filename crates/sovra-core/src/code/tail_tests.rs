@@ -203,6 +203,28 @@ fn questions_messages_and_notes_each_get_an_entry() {
 }
 
 #[test]
+fn a_notice_sovra_repeats_is_shown_once() {
+    let mut state = desk();
+    state.apply(&started("a"));
+    for _ in 0..3 {
+        state.apply(&CodeEvent::Notice {
+            session_id: "a".into(),
+            text: "These settings have no effect in Code: share.".into(),
+        });
+    }
+    assert_eq!(
+        kinds(&state.tails["a"]),
+        [
+            (TailKind::Message, "Go"),
+            (
+                TailKind::Note { error: false },
+                "These settings have no effect in Code: share."
+            ),
+        ]
+    );
+}
+
+#[test]
 fn a_tail_keeps_the_last_entries_only() {
     let mut state = desk();
     for n in 0..MAX_TAIL_ENTRIES + 25 {
