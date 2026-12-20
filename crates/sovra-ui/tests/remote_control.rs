@@ -273,10 +273,18 @@ fn remote_control_skill_starts_without_a_model(cx: &mut TestAppContext) {
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("remote-control-section").visible());
+        window.click("remote-computer-name", cx);
+        window.input("Work", cx);
+        window.click("remote-control-toggle", cx);
     })
     .unwrap();
     let commands: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
     assert!(commands.contains(&Command::RemoteControl(RemoteCommand::Start)));
+    assert!(
+        commands.contains(&Command::RemoteControl(RemoteCommand::NamedPairing(
+            "Work".into()
+        )))
+    );
     assert!(!commands.iter().any(|command| matches!(
         command,
         Command::RunPrompt { .. } | Command::RunWithFiles { .. }

@@ -67,7 +67,7 @@
 
 Add keys under **Models → API keys**. They stay in your keychain. [Attach files in chat](docs/files.md).
 
-On phones, dictate, switch models, tap **+** for camera and photos, or **Allow** a waiting command. **Disconnect** from either device.
+On phones, dictate, switch models, tap **+** for camera and photos, or **Allow** a waiting command. Name each computer when pairing. Use **Settings → Add a computer** on your phone and switch by name. **Disconnect** removes just that pairing.
 
 [Run coding agents in parallel](docs/coding-agents.md) · [Set up SQLite or MySQL](docs/local-storage.md)
 

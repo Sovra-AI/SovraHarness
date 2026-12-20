@@ -611,10 +611,11 @@ async fn a_computer_with_many_network_addresses_still_gets_a_pairing_code() {
     let fixture = Fixture::with_addresses(addrs);
     let (client, _endpoints) = fixture.start();
     assert_eq!(state(&client).await.generation, None);
-    send(&client, RemoteCommand::Start);
+    send(&client, RemoteCommand::NamedPairing("Work".into()));
     let started = state(&client).await;
     assert_eq!(started.error, None);
     let invitation = started.invitation.expect("a pairing code is shown");
+    assert_eq!(invitation.computer_name, "Work");
     assert_eq!(invitation.address.addrs.len(), PairingTicket::MAX_ADDRS);
     assert_eq!(
         invitation.address.addrs[0], "192.168.1.20:1234",

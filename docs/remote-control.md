@@ -17,6 +17,17 @@ works without a model and opens the pairing card. The computer must be running
 Sovra. Pairing is explicit; remembered clients can reconnect while access
 is enabled.
 
+Give each computer a short **Name on your phone**, like **Work** or **Personal**.
+If a code is already showing, choose **Update pairing code** and scan the new one.
+Leave the name blank for an older phone app.
+
+On your phone, open **Settings → Add a computer** to scan another code.
+Choose **Switch to Work** or **Switch to Personal** in Settings whenever you like.
+Only the selected computer opens. If it is offline, you can still switch back.
+Each computer keeps its own chats and work. Unsent text stays separate while
+the app is running. Computers with the same name get a number, like **Work (2)**.
+To change the name on a paired phone, scan a fresh code with the new name.
+
 Choose **Disconnect** beside a phone on the computer or in **Settings** on
 the phone. One tap removes that pairing. Disconnecting the last phone also
 closes the pairing code and turns phone control off. Other phones stay paired.
@@ -98,7 +109,7 @@ Implementation: [core rules and wire types](../crates/sovra-core/src/remote_cont
 
 Use a fresh 256-bit invitation secret from OS randomness, expiring after five
 minutes on the desktop's monotonic clock. The QR carries protocol version,
-desktop public key, relay/address hints and the invitation secret. Never publish
+desktop public key, relay/address hints, optional computer name and the invitation secret. Never publish
 it through discovery, logs, metrics or push payloads. Discovery hints are routing
 information, not authorization. Pin the desktop key from the QR when connecting.
 
@@ -174,7 +185,9 @@ phone identity. Replies use the `status` tag: `paired`, `ready`, `result` or
 accompanying message but must not parse it to decide behavior.
 
 QR links use `sovra://remote-control?ticket=<percent-encoded JSON>`. The ticket
-contains `version`, `address` (desktop public key plus hints) and `secret`. Parsing
+contains `version`, `address` (desktop public key plus hints) and `secret`. An optional
+`computer_name` contains a nonblank label of at most 80 UTF-8 bytes without
+control characters. Omit it for older clients. Parsing
 rejects extra URL parameters, fragments, credentials, unsupported versions,
 non-HTTPS relay hints and invalid socket addresses. Encoded links are capped at
 2048 bytes to fit the QR encoder's medium error-correction capacity. The URI is

@@ -38,6 +38,12 @@ impl ModelsView {
         if is_remote_input(cx) {
             return;
         }
+        let command = match command {
+            RemoteCommand::Start | RemoteCommand::PairAnother => {
+                RemoteCommand::NamedPairing(self.remote_name.read(cx).value().trim().to_owned())
+            }
+            other => other,
+        };
         match &command {
             RemoteCommand::Stop => {
                 if let Some(generation) = self.remote_control.generation {
@@ -53,6 +59,7 @@ impl ModelsView {
             }
             RemoteCommand::Start
             | RemoteCommand::CancelPairing
+            | RemoteCommand::NamedPairing(_)
             | RemoteCommand::PairAnother
             | RemoteCommand::UiReply { .. } => {}
         }
@@ -135,7 +142,24 @@ impl ModelsView {
         let mut card = settings_section("remote-control-section", "Use Sovra from your phone",
             "Continue chats while this computer is awake and Sovra is open. Disconnect removes the pairing. To reconnect, scan a new code.", cx)
             .child(caption(if enabled { "Phone control is on" } else { "Phone control is off" }, cx))
-            .child(actions);
+            .child(crate::model_connection_editor::field(
+                "remote-computer-name", "Name on your phone (optional)", &self.remote_name,
+                "If a code is showing, choose Update pairing code after typing a name. Leave blank for older phone apps.", cx,
+            ));
+        if let Some(ticket) = &self.remote_control.invitation {
+            actions = actions.child(
+                design::button("remote-update-name", "Update pairing code", cx).on_click(
+                    cx.listener(|view, _, _, cx| view.send_remote(RemoteCommand::PairAnother, cx)),
+                ),
+            );
+            let label = if ticket.computer_name.is_empty() {
+                "This code lets your phone choose the name.".to_owned()
+            } else {
+                format!("Name in this code · {}", ticket.computer_name)
+            };
+            card = card.child(caption(label, cx));
+        }
+        card = card.child(actions);
         for phone in &self.remote_control.phones {
             let id = phone.device;
             let connected = self.remote_control.connected_phone == Some(id);

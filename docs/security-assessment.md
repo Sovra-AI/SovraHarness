@@ -169,6 +169,10 @@ for pending UI replies. These controls address several common remote-control
 failure modes. Their presence does not establish that every rendered secret is
 redacted or that every UI target is safe; see the UI observation limits below.
 
+The optional computer name is visible in the pairing code and is only a
+display label. Selecting a saved computer selects its pinned public key.
+Anyone with the unlocked phone may switch to any computer still paired to it.
+
 Pairing is a continuing trust grant. The runtime can restore listening for a
 remembered phone after launch. During a new pairing invitation, UI controls pause,
 but authorized record reads continue. Disconnect revokes only the selected device.

@@ -54,6 +54,7 @@ impl RemoteReferenceClient {
                 })?;
                 // Apply exactly the same bounded address policy as QR enrollment.
                 PairingTicket {
+                    computer_name: String::new(),
                     version: PROTOCOL_VERSION,
                     address: address.clone(),
                     secret: InvitationSecret([0; 32]),
@@ -289,6 +290,7 @@ impl RemoteReferenceClient {
         }
         // The same bounded address policy as QR enrollment.
         let checked = PairingTicket {
+            computer_name: String::new(),
             version: PROTOCOL_VERSION,
             address: address.clone(),
             secret: InvitationSecret([0; 32]),

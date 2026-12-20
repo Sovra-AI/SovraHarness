@@ -472,6 +472,7 @@ struct Actor {
     events: Sender<Event>,
     policy: RemoteAccess,
     state: RemoteState,
+    computer_name: String,
     origin: Instant,
     endpoint: Option<Arc<dyn RemoteEndpoint>>,
     tasks: JoinSet<u64>,
@@ -523,6 +524,7 @@ impl Actor {
             events,
             policy,
             state,
+            computer_name: String::new(),
             origin: Instant::now(),
             endpoint: None,
             tasks: JoinSet::new(),
@@ -773,8 +775,22 @@ impl Actor {
     }
 
     async fn command(&mut self, command: RemoteCommand) {
+        if let RemoteCommand::NamedPairing(name) = &command {
+            if name.len() > sovra_core::remote_control::MAX_PHONE_NAME_BYTES
+                || name.chars().any(char::is_control)
+            {
+                self.state.error = Some("Use a shorter computer name on one line.".into());
+                self.publish().await;
+                return;
+            }
+            self.computer_name = name.trim().to_owned();
+        }
+        let command = match command {
+            RemoteCommand::NamedPairing(_) if self.endpoint.is_some() => RemoteCommand::PairAnother,
+            other => other,
+        };
         match command {
-            RemoteCommand::Start => {
+            RemoteCommand::Start | RemoteCommand::NamedPairing(_) => {
                 self.retry_at = None;
                 self.retry_delay = FIRST_RETRY;
                 self.policy.set_keep_on(true);
@@ -924,6 +940,7 @@ impl Actor {
         // addresses than a pairing code holds; keep the ones a phone can reach.
         PairingTicket::fit_addresses(&mut address.addrs);
         let ticket = PairingTicket {
+            computer_name: self.computer_name.clone(),
             version: PROTOCOL_VERSION,
             address,
             secret,

@@ -167,6 +167,10 @@ Static previews use visible project files recorded by Code’s successful writes
 The phone can display these offline from the development server. Each update
 requires the result ID, session and current version to fetch its contents.
 
+A pairing code can include a computer name. Anyone who sees the code can read
+that name. The phone identifies each computer by its public key, even when
+labels match. Each computer grants access independently.
+
 **Disconnect** revokes the selected phone. A phone can remove only its own
 authenticated identity. Disconnecting the last phone stops listening and
 invalidates any pairing code. If the computer is offline, check its paired

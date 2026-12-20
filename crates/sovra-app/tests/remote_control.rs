@@ -122,6 +122,7 @@ async fn reference_pairing_does_not_accept_a_different_protocol_version() {
         .await
         .unwrap();
     let ticket = PairingTicket {
+        computer_name: String::new(),
         version: 1,
         address: server.address(),
         secret: InvitationSecret([75; 32]),

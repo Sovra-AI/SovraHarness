@@ -14,6 +14,7 @@ pub enum RemoteCommand {
     Start,
     Stop,
     PairAnother,
+    NamedPairing(String),
     CancelPairing,
     Forget {
         device: DeviceId,
@@ -108,6 +109,7 @@ mod tests {
         assert!(!state.accepts(id, other, id));
         assert!(!state.accepts(id, id, other));
         state.invitation = Some(PairingTicket {
+            computer_name: String::new(),
             version: 1,
             address: crate::group::PeerAddress {
                 device: other,

@@ -116,6 +116,8 @@ pub struct WireError;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PairingTicket {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub computer_name: String,
     pub version: u16,
     pub address: PeerAddress,
     pub secret: InvitationSecret,
@@ -197,6 +199,9 @@ impl PairingTicket {
     }
 
     fn validate(&self) -> Result<(), WireError> {
+        if !self.computer_name.is_empty() {
+            super::validate_name(&self.computer_name).map_err(|_| WireError)?;
+        }
         if self.version != PROTOCOL_VERSION || self.address.addrs.len() > Self::MAX_ADDRS {
             return Err(WireError);
         }
@@ -268,6 +273,7 @@ mod tests {
     #[test]
     fn ticket_roundtrip_is_strict_and_debug_hides_secret() {
         let ticket = PairingTicket {
+            computer_name: String::new(),
             version: 1,
             address: PeerAddress {
                 device: DeviceId([1; 32]),
@@ -278,6 +284,18 @@ mod tests {
         };
         let link = ticket.encode().unwrap();
         assert_eq!(PairingTicket::decode(&link).unwrap(), ticket);
+        let mut named = ticket.clone();
+        named.computer_name = "Work & travel".into();
+        assert_eq!(
+            PairingTicket::decode(&named.encode().unwrap()).unwrap(),
+            named
+        );
+        assert_eq!(
+            named.encode().unwrap(),
+            include_str!("fixtures/named-pairing-link.txt").trim()
+        );
+        named.computer_name = "x".repeat(81);
+        assert!(named.encode().is_err());
         assert!(!format!("{ticket:?}").contains(&DeviceId([2; 32]).to_hex()));
         for bad in [
             format!("{link}&extra=x"),
@@ -315,6 +333,7 @@ mod tests {
         addrs.push("10.0.0.7:54321".into());
         assert!(addrs.len() >= 40);
         let ticket = |addrs: Vec<String>| PairingTicket {
+            computer_name: String::new(),
             version: PROTOCOL_VERSION,
             address: PeerAddress {
                 device: DeviceId([7; 32]),

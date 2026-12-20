@@ -1,0 +1,1 @@
+- **Switch computers on your phone.** Give each computer a name when pairing, then switch between Work and Personal in phone Settings without scanning again.

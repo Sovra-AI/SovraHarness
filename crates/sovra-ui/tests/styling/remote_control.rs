@@ -41,6 +41,7 @@ fn phone_badge_and_disconnect_fit_all_supported_sizes(cx: &mut TestAppContext) {
                             name: "My phone".into(),
                         }],
                         invitation: Some(PairingTicket {
+                            computer_name: String::new(),
                             version: 1,
                             address: PeerAddress {
                                 device: DeviceId([2; 32]),

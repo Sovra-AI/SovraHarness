@@ -742,7 +742,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "remote-control",
             "Use Sovra from your phone",
-            "Pair your phone once; from then on this computer stays reachable from it, at home or away, even after a restart, until you choose Disconnect on either device.",
+            "Name this computer and pair your phone. Pair more computers and switch between them in Settings on your phone. Each stays paired until you choose Disconnect.",
             SkillAction::RemoteControl,
             &[],
         ),
