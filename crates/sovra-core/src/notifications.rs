@@ -391,6 +391,11 @@ impl Deriver {
                 },
                 ask.map(AgentAsk::line).unwrap_or_default(),
             ),
+            AgentState::Stuck if card.unfinished.is_some() => (
+                Priority::High,
+                format!("{name} was interrupted"),
+                card.doing.clone(),
+            ),
             AgentState::Stuck => (
                 Priority::High,
                 format!("{name} couldn’t finish"),

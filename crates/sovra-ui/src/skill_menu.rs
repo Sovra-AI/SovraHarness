@@ -253,6 +253,7 @@ impl Shell {
                 | SkillAction::CodeTerminal
                 | SkillAction::CodeNewAgent
                 | SkillAction::CodeFork
+                | SkillAction::CodeCarryOn
                 | SkillAction::CodeSave
                 | SkillAction::BrowseWeb
                 | SkillAction::InstallChromePlugin
@@ -359,6 +360,23 @@ impl Shell {
             }
             SkillAction::CodeAgent => self.continue_in_code("/agents".to_owned(), cx),
             SkillAction::CodeFork => self.continue_in_code("/fork".to_owned(), cx),
+            SkillAction::CodeCarryOn => {
+                self.clear_composer(window, cx);
+                match crate::code_view::unfinished::CarryOnPlan::from_board(&self.state.code.board)
+                {
+                    // Said where the shortcut was typed; nothing else changes.
+                    None => {
+                        self.skill_menu.notice =
+                            Some(crate::code_view::unfinished::NOTHING_INTERRUPTED.to_owned());
+                        cx.notify();
+                    }
+                    Some(plan) => {
+                        self.select_tab(NavTab::Code, cx);
+                        self.code_view
+                            .update(cx, |view, cx| view.carry_on_from_skill(&plan, cx));
+                    }
+                }
+            }
             SkillAction::CodeSave => {
                 // A file name after the shortcut opens that conversation instead.
                 let file = arguments.trim();

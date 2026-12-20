@@ -100,6 +100,41 @@ Evidence: [credential selection](../crates/sovra-app/src/main.rs),
 Keychain storage protects persisted credentials; it does not imply encryption
 of conversations, attachments or every application setting.
 
+While a coding agent works, a second file per agent under `code/unfinished/` holds its
+request, the steps that can change something, waiting messages and background results
+not yet saved elsewhere. It has the same owner-only permissions as the saved
+conversation, its size is limited, its text is never logged, and it is removed once the
+turn is over and saved. An orderly quit keeps it, so the agent is offered **Carry on**
+then too. One that cannot be read is kept and reported.
+Evidence: [record files](../crates/sovra-runtime/src/code/store/unfinished.rs),
+[what they hold](../crates/sovra-core/src/code/unfinished.rs).
+
+After such an interruption, nothing that may already have happened repeats unasked.
+The agent's first request afterwards ignores saved **Always allow** approvals and
+allow rules for anything that changes something, asks the person each time, and still
+applies deny rules and Plan mode; it ends only when a request ends well. Another
+company's engine must be put in its mode that asks first, or the request is not sent.
+An engine's own saved allow rules would still let a step run unasked in that mode, so
+Claude is not sent the request while `.claude/settings.json` or
+`.claude/settings.local.json` in the project or a folder above it, `~/.claude/settings.json`
+or the computer-wide managed settings hold an allow rule, and OpenCode is not sent it
+while one of its settings files says "allow" in a `permission` setting; a file that
+can't be read counts as allowing. Codex's and Grok's own allow lists are not checked.
+Commands, `` !`…` `` blocks and engines started for an agent carry
+`SOVRA_RUN=<run id>:<agent id>`. On Linux the programs of a run that ended suddenly
+are found by that mark in `/proc` (the person's own programs only), excluding this
+Sovra and any other running Sovra (recognised by its program name as well as its path),
+what started each and what each started. One is stopped only at the person's request,
+after its mark and start time are read again, so a reused process number is not
+signalled: the agent's note lists each by name, and **Stop it and carry on** or **Stop
+it** sends exactly the programs shown. With each, only marked programs below it in its
+own session are stopped, so a server it started that detached into a session of its
+own (tmux's, gpg-agent) is left alone. Code's own terminal removes the mark. The mark is a search
+key, not a secret: a program could set it, so only a dead run's programs are matched.
+Evidence: [permissions](../crates/sovra-core/src/code/permissions.rs),
+[leftovers](../crates/sovra-runtime/src/code/leftovers.rs),
+[the offer in the window](../crates/sovra-ui/src/code_view/unfinished.rs).
+
 **Native OAuth: good protocol building blocks.**
 The shared callback listener binds IPv4 loopback on an ephemeral port. State
 and PKCE verifier each use 32 bytes from the operating-system random source;

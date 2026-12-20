@@ -7,6 +7,8 @@
 //! here plus a plugin of plain-English skills. The commands live in Sovra, not in
 //! the plugin, so a changed repository can never make Sovra start another program.
 
+use std::path::{Path, PathBuf};
+
 use serde::{Deserialize, Serialize};
 
 use super::mode::PermissionMode;
@@ -415,9 +417,256 @@ pub fn engine_mode(offered: &[String], mode: PermissionMode) -> Option<&str> {
     })
 }
 
+/// How an engine is made to ask before every change in the first request after Sovra
+/// stopped in the middle of one, so that a step which may already have happened is
+/// not done again without the person's OK.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AskFirst {
+    /// Put it in this working mode of its own.
+    Mode(String),
+    /// It already asks: by the settings it was started with, or by its ask-first
+    /// command, which it took.
+    Settled,
+    /// It offers no way that Sovra knows of: the request must not be sent.
+    Unavailable,
+}
+
+impl CodeEngine {
+    /// See [`AskFirst`]. `offered` are the working modes the engine offers and
+    /// `command_taken` whether it took its [`Self::ask_first_command`].
+    pub fn ask_first(
+        &self,
+        offered: &[String],
+        mode: PermissionMode,
+        command_taken: bool,
+    ) -> AskFirst {
+        if self.ask_first_command.is_some() && !command_taken {
+            return AskFirst::Unavailable;
+        }
+        let careful = match mode {
+            PermissionMode::Plan => PermissionMode::Plan,
+            PermissionMode::Manual
+            | PermissionMode::AcceptEdits
+            | PermissionMode::Auto
+            | PermissionMode::Bypass => PermissionMode::Manual,
+        };
+        if let Some(id) =
+            engine_mode(offered, careful).or_else(|| engine_mode(offered, PermissionMode::Manual))
+        {
+            return AskFirst::Mode(id.to_owned());
+        }
+        if !self.environment.is_empty() || self.ask_first_command.is_some() {
+            AskFirst::Settled
+        } else {
+            AskFirst::Unavailable
+        }
+    }
+
+    /// The engine's own settings files that can let a step run without asking, even
+    /// in its asking mode: in the project `folder`, the folders above it, the
+    /// person's `home` and the computer-wide place. An engine that keeps no such rules
+    /// Sovra knows of has none.
+    pub fn own_rule_files(&self, folder: &Path, home: Option<&Path>) -> Vec<PathBuf> {
+        let names: &[&str] = match self.id {
+            "claude" => &[".claude/settings.json", ".claude/settings.local.json"],
+            "opencode" => &[
+                "opencode.json",
+                "opencode.jsonc",
+                ".opencode/opencode.json",
+                ".opencode/opencode.jsonc",
+            ],
+            _ => return Vec::new(),
+        };
+        let mut files: Vec<PathBuf> = folder
+            .ancestors()
+            .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
+            .collect();
+        match self.id {
+            "claude" => {
+                if let Some(home) = home {
+                    files.push(home.join(".claude/settings.json"));
+                }
+                files.push(PathBuf::from("/etc/claude-code/managed-settings.json"));
+                files.push(PathBuf::from(
+                    "/Library/Application Support/ClaudeCode/managed-settings.json",
+                ));
+            }
+            _ => {
+                if let Some(home) = home {
+                    for name in ["opencode.json", "opencode.jsonc", "config.json"] {
+                        files.push(home.join(".config/opencode").join(name));
+                    }
+                }
+            }
+        }
+        files.sort();
+        files.dedup();
+        files
+    }
+
+    /// Whether one of [`Self::own_rule_files`], with this `text`, lets a step run
+    /// without asking. Text Sovra cannot read as settings counts as letting it:
+    /// Sovra can't tell.
+    pub fn lets_run_unasked(&self, text: &str) -> bool {
+        if text.trim().is_empty() {
+            return false;
+        }
+        // Whole comment lines, as a settings file with comments may have.
+        let plain: String = text
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let Ok(settings) = serde_json::from_str::<serde_json::Value>(&plain) else {
+            return true;
+        };
+        match self.id {
+            // Claude runs whatever an allow rule matches without asking, in every mode.
+            "claude" => settings
+                .pointer("/permissions/allow")
+                .is_some_and(|allow| allow.as_array().is_none_or(|rules| !rules.is_empty())),
+            // OpenCode's own permission settings, also those of one of its agents,
+            // can say "allow" for a step Sovra's setting does not cover.
+            "opencode" => allows_somewhere(&settings),
+            _ => false,
+        }
+    }
+
+    /// Why a request after an interruption was not sent, when the engine's own
+    /// settings let some steps run without asking.
+    pub fn own_rules_words(&self) -> String {
+        format!(
+            "{0}'s own settings let some steps run without asking, so Sovra didn't send this. Sovra stopped in the middle of {0}'s last request, and a step from it could repeat without asking. Turn off {0}'s \"always allow\" settings for this project, or choose another helper for this agent, then try again.",
+            self.name
+        )
+    }
+
+    /// Why a request after an interruption was not sent, when the engine could not be
+    /// made to ask first.
+    pub fn not_careful_words(&self) -> String {
+        format!(
+            "{0} couldn't be set to ask before each change, so Sovra didn't send this. Sovra stopped in the middle of {0}'s last request, and a step from it could repeat without asking. Try again, or choose another helper for this agent.",
+            self.name
+        )
+    }
+}
+
+/// Whether a `permission` setting anywhere in `OpenCode`'s settings says "allow".
+fn allows_somewhere(settings: &serde_json::Value) -> bool {
+    fn says_allow(value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::String(text) => text.eq_ignore_ascii_case("allow"),
+            serde_json::Value::Array(items) => items.iter().any(says_allow),
+            serde_json::Value::Object(map) => map.values().any(says_allow),
+            serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
+                false
+            }
+        }
+    }
+    match settings {
+        serde_json::Value::Object(map) => map.iter().any(|(key, value)| {
+            (key == "permission" && says_allow(value)) || allows_somewhere(value)
+        }),
+        serde_json::Value::Array(items) => items.iter().any(allows_somewhere),
+        serde_json::Value::Null
+        | serde_json::Value::Bool(_)
+        | serde_json::Value::Number(_)
+        | serde_json::Value::String(_) => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// After an interruption, an engine's own "always allow" settings would let a step
+    /// repeat unasked even in its asking mode: they are found, and they count.
+    #[test]
+    fn an_engines_own_allow_rules_are_found() {
+        let [claude, codex, grok, opencode] = [ENGINES[0], ENGINES[1], ENGINES[2], ENGINES[3]];
+        let folder = Path::new("/home/ada/shop");
+        let home = Some(Path::new("/home/ada"));
+        let files = claude.own_rule_files(folder, home);
+        for wanted in [
+            "/home/ada/shop/.claude/settings.json",
+            "/home/ada/shop/.claude/settings.local.json",
+            "/home/ada/.claude/settings.json",
+            "/.claude/settings.json",
+            "/etc/claude-code/managed-settings.json",
+        ] {
+            assert!(
+                files.contains(&PathBuf::from(wanted)),
+                "{wanted}: {files:?}"
+            );
+        }
+        let files = opencode.own_rule_files(folder, home);
+        assert!(files.contains(&PathBuf::from("/home/ada/shop/opencode.json")));
+        assert!(files.contains(&PathBuf::from("/home/ada/.config/opencode/opencode.json")));
+        assert_eq!(codex.own_rule_files(folder, home), Vec::<PathBuf>::new());
+        assert_eq!(grok.own_rule_files(folder, home), Vec::<PathBuf>::new());
+
+        assert!(claude.lets_run_unasked(r#"{"permissions":{"allow":["Bash(git push:*)"]}}"#));
+        assert!(!claude.lets_run_unasked(r#"{"permissions":{"allow":[],"deny":["Bash"]}}"#));
+        assert!(!claude.lets_run_unasked(r#"{"model":"opus"}"#));
+        assert!(!claude.lets_run_unasked("  "));
+        assert!(claude.lets_run_unasked("{ not settings"), "unsure counts");
+        assert!(opencode.lets_run_unasked(
+            "// mine\n{\"agent\":{\"build\":{\"permission\":{\"bash\":{\"git push\":\"allow\"}}}}}"
+        ));
+        assert!(opencode.lets_run_unasked(r#"{"permission":{"webfetch":"allow"}}"#));
+        assert!(!opencode.lets_run_unasked(r#"{"permission":{"edit":"ask"},"theme":"allow"}"#));
+        assert!(!codex.lets_run_unasked(r#"{"permissions":{"allow":["x"]}}"#));
+        assert!(
+            claude
+                .own_rules_words()
+                .starts_with("Claude's own settings let some steps run without asking")
+        );
+    }
+
+    #[test]
+    fn each_engine_is_made_to_ask_first_or_the_request_is_not_sent() {
+        let modes = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+        let [claude, codex, grok, opencode] = [ENGINES[0], ENGINES[1], ENGINES[2], ENGINES[3]];
+        let claude_modes = modes(&["default", "acceptEdits", "plan", "bypassPermissions"]);
+        assert_eq!(
+            claude.ask_first(&claude_modes, PermissionMode::Bypass, false),
+            AskFirst::Mode("default".into())
+        );
+        assert_eq!(
+            claude.ask_first(&claude_modes, PermissionMode::Plan, false),
+            AskFirst::Mode("plan".into())
+        );
+        // No mode to put it in, and no other way.
+        assert_eq!(
+            claude.ask_first(&[], PermissionMode::Manual, false),
+            AskFirst::Unavailable
+        );
+        assert_eq!(
+            codex.ask_first(
+                &modes(&["read-only", "auto", "full-access"]),
+                PermissionMode::Auto,
+                false
+            ),
+            AskFirst::Mode("read-only".into())
+        );
+        assert_eq!(
+            grok.ask_first(&[], PermissionMode::Auto, false),
+            AskFirst::Unavailable
+        );
+        assert_eq!(
+            grok.ask_first(&[], PermissionMode::Auto, true),
+            AskFirst::Settled
+        );
+        assert_eq!(
+            opencode.ask_first(&modes(&["build", "plan"]), PermissionMode::Auto, false),
+            AskFirst::Settled
+        );
+        assert!(
+            claude
+                .not_careful_words()
+                .starts_with("Claude couldn't be set to ask")
+        );
+    }
 
     #[test]
     fn every_engine_is_set_up_by_an_official_plugin() {

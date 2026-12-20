@@ -574,3 +574,127 @@ fn stopping_or_answering_an_agent_is_not_its_own_work() {
     desk.see(&ended("a", Some("The model service is down.")));
     assert!(at(&desk) > began, "failing is its own");
 }
+
+#[test]
+fn an_interrupted_agent_stays_in_sight_until_it_works_again_or_is_left() {
+    use crate::code::unfinished::{History, Interrupted, RunId, Unfinished};
+    let unfinished = |interrupted| CodeEvent::Unfinished {
+        session_id: "a".into(),
+        interrupted,
+    };
+    let known = || {
+        Some(Interrupted::Known(Box::new(Unfinished::new(
+            "a".into(),
+            1,
+            "Ship it",
+            None,
+            History::BeforeTurn,
+            RunId::new(&"b".repeat(64)).unwrap(),
+        ))))
+    };
+    let seen = CodeEvent::Seen {
+        session_id: "a".into(),
+    };
+    let mut desk = one();
+    assert_eq!(desk.see(&unfinished(known())), AgentState::Stuck);
+    assert!(desk.board.get("a").unwrap().doing.contains("Sovra stopped"));
+    assert_eq!(
+        desk.see(&seen),
+        AgentState::Stuck,
+        "looking settles nothing"
+    );
+
+    // A command the person runs themselves is not the agent carrying on.
+    desk.see(&started("a"));
+    assert_eq!(desk.see(&ended("a", None)), AgentState::Stuck);
+
+    // Left: quiet, and the same again for one that works on.
+    assert_eq!(desk.see(&unfinished(None)), AgentState::Quiet);
+    desk.see(&unfinished(known()));
+    desk.see(&unfinished(None));
+    assert_eq!(desk.see(&started("a")), AgentState::Working);
+    assert_eq!(desk.see(&ended("a", None)), AgentState::Finished);
+    assert!(desk.board.get("a").unwrap().unfinished.is_none());
+}
+
+#[test]
+fn carry_on_all_takes_only_agents_with_nothing_unfinished_or_left_going() {
+    use crate::code::unfinished::{
+        EarlierProgram, History, Interrupted, Leftovers, RunId, Step, Unfinished,
+    };
+    let record = |id: &str| {
+        Unfinished::new(
+            id.into(),
+            1,
+            "Ship it",
+            None,
+            History::WithEngine,
+            RunId::new(&"b".repeat(64)).unwrap(),
+        )
+    };
+    let offer = |id: &str, unfinished: Unfinished| CodeEvent::Unfinished {
+        session_id: id.into(),
+        interrupted: Some(Interrupted::Known(Box::new(unfinished))),
+    };
+    let mut desk = Desk::with(&[
+        session("a", "/p"),
+        session("b", "/p"),
+        session("c", "/p"),
+        session("d", "/p"),
+        session("e", "/p"),
+    ]);
+    desk.see(&offer("a", record("a")));
+    let mut pushing = record("b");
+    pushing.steps = serde_json::from_value::<Vec<Step>>(serde_json::json!([{
+        "call_id": "1", "kind": "Command", "summary": "Run git push", "state": "Running"
+    }]))
+    .unwrap();
+    desk.see(&offer("b", pushing));
+    desk.see(&offer("c", record("c")));
+    desk.see(&CodeEvent::Leftovers {
+        session_id: "c".into(),
+        leftovers: Leftovers::Found(vec![EarlierProgram {
+            pid: 7,
+            started: 9,
+            name: "npm run dev".into(),
+        }]),
+    });
+    desk.see(&offer("d", record("d")));
+    desk.see(&CodeEvent::Leftovers {
+        session_id: "d".into(),
+        leftovers: Leftovers::CannotTell,
+    });
+    desk.see(&CodeEvent::Unfinished {
+        session_id: "e".into(),
+        interrupted: Some(Interrupted::Unreadable("Damaged.".into())),
+    });
+
+    let mut interrupted: Vec<&str> = desk
+        .board
+        .interrupted()
+        .iter()
+        .map(|card| card.id.as_str())
+        .collect();
+    interrupted.sort_unstable();
+    assert_eq!(interrupted, ["a", "b", "c", "d", "e"]);
+    let mut together: Vec<&str> = desk
+        .board
+        .carry_on_together()
+        .iter()
+        .map(|card| card.id.as_str())
+        .collect();
+    together.sort_unstable();
+    assert_eq!(
+        together,
+        ["a", "d"],
+        "a step under way, a program still going and an unreadable note are each looked at alone"
+    );
+
+    // Left, or working again: no longer offered.
+    desk.see(&CodeEvent::Unfinished {
+        session_id: "a".into(),
+        interrupted: None,
+    });
+    desk.see(&started("d"));
+    assert_eq!(desk.board.carry_on_together().len(), 0);
+}

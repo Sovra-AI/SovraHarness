@@ -20,9 +20,23 @@ use super::{Access, Shared};
 pub(in crate::code) struct Memory {
     files: Mutex<BTreeMap<String, String>>,
     snapshots: Mutex<Vec<String>>,
+    /// Called with the path in the middle of a write, before it is done.
+    writing: Mutex<Option<Hook>>,
+}
+
+struct Hook(Box<dyn Fn(&str) + Send>);
+
+impl std::fmt::Debug for Hook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Hook")
+    }
 }
 
 impl Memory {
+    pub(in crate::code) fn while_writing(&self, hook: impl Fn(&str) + Send + 'static) {
+        *self.writing.lock().unwrap_or_else(PoisonError::into_inner) = Some(Hook(Box::new(hook)));
+    }
+
     pub(in crate::code) fn seed(&self, path: &str, text: &str) {
         self.files
             .lock()
@@ -167,6 +181,9 @@ impl ProjectFiles for Memory {
         text: &str,
         checkpoint: bool,
     ) -> Result<Option<Before>, ProjectFileError> {
+        if let Some(Hook(hook)) = &*self.writing.lock().unwrap_or_else(PoisonError::into_inner) {
+            hook(relative);
+        }
         let mut files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
         if files.get(relative).map(String::as_str) != expected {
             return Err(ProjectFileError::Io {

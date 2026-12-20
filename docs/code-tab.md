@@ -588,9 +588,26 @@ and `` !`command` `` blocks.
 ### What is kept, and project settings
 
 Conversations, todos and undo checkpoints survive restarting Sovra in private local
-storage; invalid saved history is kept and reported. A conversation is saved when a
-turn ends or is stopped, so a crash loses the turn that was running, but not the files
-it changed. Changing models keeps the conversation.
+storage; invalid saved history is kept and reported. A conversation is saved while the
+helper works, about every 15 seconds (less often for a very long one on a slow disk),
+and when a turn ends or is stopped. A crash can lose the last words of the reply and
+what a step printed since the last save, but not the request, the steps that can change
+something, or the messages that waited.
+Changing models keeps the conversation.
+
+When Sovra quits, crashes or is ended in the middle of a turn, the agent is shown as
+interrupted the next time Sovra opens, and its steps say what is known: a step that had
+begun may or may not have finished, and one that still waited for your OK did not run.
+Messages that waited are kept and are not sent by themselves. Nothing starts by itself.
+A note under the conversation lists those steps with **Carry on** and **Leave it**, and,
+on Linux, programs the earlier run left going, each named, with **Stop it and carry on**
+and **Stop it**. The next
+request, whether it comes from Carry on or from a message you write, is told what was
+going on and to check each such step before repeating it. When a step may already have
+happened, every change in it asks first, even one saved with **Always allow** (Claude
+or OpenCode whose own settings allow steps unasked is not sent the request). `/carry-on`
+carries on every interrupted agent that stopped between steps
+([details](coding-agents.md#carry-on-after-sovra-stopped)).
 
 Closing the window while the helper works leaves its turn, goal, background commands
 and terminal running; quitting Sovra ends them. See

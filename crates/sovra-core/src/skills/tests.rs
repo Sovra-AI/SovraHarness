@@ -748,3 +748,29 @@ fn say_shortcuts_follow_verified_install_sources_and_enabled_state() {
         assert!(impostor.find("say").is_none());
     }
 }
+
+#[test]
+fn carry_on_is_one_action_by_its_shortcut_its_aliases_and_its_card() {
+    let catalog = SkillCatalog::default();
+    for shortcut in [
+        "/carry-on",
+        "/pick-up-where-i-left-off",
+        "/interrupted-work",
+    ] {
+        let found = catalog.resolve(shortcut).unwrap().unwrap();
+        assert_eq!(found.skill.name, "carry-on", "{shortcut}");
+        assert_eq!(
+            found.skill.kind,
+            SkillKind::Action(SkillAction::CodeCarryOn),
+            "{shortcut}"
+        );
+    }
+    let copy = catalog.find("carry-on").unwrap().friendly_card_copy();
+    assert_eq!(copy.friendly_title, "Carry on interrupted work");
+    assert_eq!(copy.sample_draft, "/carry-on");
+    assert!(copy.example_display.contains("closed"));
+    // What it does and what it never does, in plain words.
+    for words in ["asks before", "nothing is repeated", "Leave it"] {
+        assert!(copy.summary.contains(words), "{words}: {}", copy.summary);
+    }
+}

@@ -116,7 +116,12 @@ fn read_folder(base: &Path, source: SlashCommandSource) -> Vec<SlashCommand> {
 
 /// Runs one `` !`…` `` block in the project folder through the host shell and returns
 /// its output, bounded and trimmed.
-pub(super) async fn run_block(folder: &Path, command: &str) -> Result<String, String> {
+/// `mark` is the run's mark ([`super::leftovers`]).
+pub(super) async fn run_block(
+    folder: &Path,
+    command: &str,
+    mark: Option<(std::ffi::OsString, std::ffi::OsString)>,
+) -> Result<String, String> {
     let mut process = if cfg!(windows) {
         let mut process = tokio::process::Command::new("cmd");
         process.arg("/C").arg(command);
@@ -126,6 +131,7 @@ pub(super) async fn run_block(folder: &Path, command: &str) -> Result<String, St
         process.arg("-c").arg(command);
         process
     };
+    process.envs(mark);
     process
         .current_dir(folder)
         .stdin(std::process::Stdio::null())
@@ -217,9 +223,9 @@ mod tests {
     async fn blocks_run_in_the_folder_with_bounded_output() {
         let temp = tempfile::tempdir().unwrap();
         std::fs::write(temp.path().join("marker.txt"), "x").unwrap();
-        let listing = run_block(temp.path(), "ls").await.unwrap();
+        let listing = run_block(temp.path(), "ls", None).await.unwrap();
         assert!(listing.contains("marker.txt"));
-        let failed = run_block(temp.path(), "echo oops >&2; exit 3")
+        let failed = run_block(temp.path(), "echo oops >&2; exit 3", None)
             .await
             .unwrap();
         assert_eq!(failed, "oops");

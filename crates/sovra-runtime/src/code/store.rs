@@ -1,7 +1,11 @@
 //! A single-writer, versioned metadata book; failed reads never become empty saves.
 
 mod conversation;
+mod unfinished;
+#[cfg(test)]
+pub(super) use conversation::held;
 pub(super) use conversation::{Conversation, RewindPoint};
+pub(super) use unfinished::any_unfinished;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -42,6 +46,8 @@ impl Default for Book {
     }
 }
 
+/// Copies share the one writer lock.
+#[derive(Clone)]
 pub(super) struct Store {
     directory: PathBuf,
     lock: Arc<File>,

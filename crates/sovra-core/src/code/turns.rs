@@ -14,6 +14,18 @@ pub const MAX_OUTPUT_CHARS: usize = 12_000;
 /// A prompt is one message, bounded like a draft.
 pub const MAX_PROMPT_BYTES: usize = super::MAX_DRAFT_BYTES;
 
+/// How a step stood when Sovra stopped, told once the conversation is opened again.
+/// Only what is known is said: a step that had begun may have done all of its work.
+pub(super) const RUNNING_NOTE: &str =
+    "Sovra stopped during this step. It may or may not have finished.";
+pub(super) const NOT_ALLOWED_NOTE: &str = "This step was not allowed yet, so it did not run.";
+pub(super) const NOT_ANSWERED_NOTE: &str = "Sovra stopped before you answered this.";
+pub(super) const ENDED_NOTE: &str =
+    "This ended just before Sovra stopped. What it printed was not saved.";
+/// Last saved while it waited, with no record of what came after.
+const ASKED_NOTE: &str =
+    "Sovra stopped around the time this step asked for your OK. It may or may not have run.";
+
 /// The developer's answer on an approval card.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeAnswer {
@@ -577,16 +589,25 @@ impl CodeTranscript {
     }
 
     /// Processes and approval waiters are not durable. Preserve their visible
-    /// output while making interruption explicit when loading saved history.
+    /// output while making interruption explicit when loading saved history. That a
+    /// waiting step did not run is only known from the record beside the conversation
+    /// (`unfinished::Unfinished::rejoin`), so it is not claimed here.
     pub fn recover(&mut self) {
         self.running = false;
         for entry in &mut self.entries {
             if let CodeEntry::Call(call) = entry
                 && !call.state.settled()
             {
+                call.note = Some(
+                    if call.state == CallState::Asking {
+                        ASKED_NOTE
+                    } else {
+                        RUNNING_NOTE
+                    }
+                    .to_owned(),
+                );
                 call.state = CallState::Failed;
                 call.request = None;
-                call.note = Some("Stopped when this session closed.".into());
             }
         }
     }
@@ -770,7 +791,7 @@ impl CodeTranscript {
         });
     }
 
-    fn push(&mut self, entry: CodeEntry) {
+    pub(super) fn push(&mut self, entry: CodeEntry) {
         if self.entries.len() == MAX_ENTRIES {
             self.entries.remove(0);
             self.removed_entries = self.removed_entries.saturating_add(1);

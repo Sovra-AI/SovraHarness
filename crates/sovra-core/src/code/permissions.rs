@@ -145,6 +145,9 @@ pub enum AskReason {
     Unsandboxed,
     /// Auto mode found a serious risk (deleting files, admin rights, …).
     Risky,
+    /// Sovra stopped in the middle of the agent's last request, so in this one every
+    /// change asks ([`decide_carefully`]).
+    Interrupted,
 }
 
 /// Why the action is refused outright.
@@ -233,6 +236,49 @@ pub fn decide(set: &PermissionSet, action: &ToolAction, context: CheckContext) -
         _ if outside_ask => Decision::Ask(AskReason::OutsideProject),
         (_, Some(reason)) => Decision::Ask(reason),
         (decision, None) => decision,
+    }
+}
+
+/// [`decide`] for the first request after Sovra stopped in the middle of one, when a
+/// step may already have happened. Nothing that changes something may run unasked,
+/// so the agent cannot repeat such a step by itself: approvals saved with "Always
+/// allow this" are ignored, the mode counts as asking before every change, and a
+/// change that an allow rule from the project's files would let through asks too.
+/// Deny rules still deny, Plan mode still refuses edits, and looking stays free.
+pub fn decide_carefully(
+    set: &PermissionSet,
+    action: &ToolAction,
+    context: CheckContext,
+) -> Decision {
+    let careful = CheckContext {
+        mode: match context.mode {
+            PermissionMode::Plan => PermissionMode::Plan,
+            PermissionMode::Manual
+            | PermissionMode::AcceptEdits
+            | PermissionMode::Auto
+            | PermissionMode::Bypass => PermissionMode::Manual,
+        },
+        ..context
+    };
+    let rules = PermissionSet {
+        rules: set.rules.clone(),
+        approvals: Vec::new(),
+    };
+    match decide(&rules, action, careful) {
+        Decision::Allow | Decision::Ask(AskReason::Mode) if changes(action, context.os) => {
+            Decision::Ask(AskReason::Interrupted)
+        }
+        other => other,
+    }
+}
+
+/// Whether `action` can change something, here or elsewhere.
+fn changes(action: &ToolAction, os: HostOs) -> bool {
+    match action {
+        ToolAction::Read(_) => false,
+        ToolAction::Edit(_) | ToolAction::Network { .. } => true,
+        ToolAction::Command { command, .. } => !only_reads(command, os),
+        ToolAction::Connected { read_only, .. } | ToolAction::Tool { read_only, .. } => !read_only,
     }
 }
 
@@ -755,7 +801,7 @@ fn command_baseline(command: &str, context: CheckContext) -> Decision {
 mod tests {
     use super::{
         AskReason, CheckContext, Decision, DenyReason, PermissionRule, PermissionSet, RuleEffect,
-        RuleTarget, ToolAction, decide, proposal, wildcard,
+        RuleTarget, ToolAction, decide, decide_carefully, proposal, wildcard,
     };
     use crate::code::{PathPattern, PermissionMode, ProjectPath};
     use crate::terminal::{AllowRule, HostOs, MAX_ANALYSED_COMMAND_BYTES};
@@ -830,6 +876,72 @@ mod tests {
             action: action.to_owned(),
             resource: resource.to_owned(),
             read_only,
+        }
+    }
+
+    /// After Sovra stopped in the middle of a request, the next one may not repeat a
+    /// step by itself, whatever was saved or configured to run without asking.
+    #[test]
+    fn after_an_interruption_every_change_asks_and_deny_still_denies() {
+        let push = command("git push");
+        let mut saved = PermissionSet::default();
+        saved.approve(command_rule(RuleEffect::Allow, &["git", "push"]).target);
+        let configured = rules(&[command_rule(RuleEffect::Allow, &["git", "push"])]);
+        for set in [&saved, &configured] {
+            for mode in [PermissionMode::Auto, PermissionMode::Manual] {
+                assert_eq!(decide(set, &push, context(mode)), Decision::Allow);
+                assert_eq!(
+                    decide_carefully(set, &push, context(mode)),
+                    Decision::Ask(AskReason::Interrupted),
+                    "{mode:?}"
+                );
+            }
+        }
+        let denied = rules(&[command_rule(RuleEffect::Deny, &["git", "push"])]);
+        assert_eq!(
+            decide_carefully(&denied, &push, context(PermissionMode::Bypass)),
+            Decision::Deny(DenyReason::Rule)
+        );
+        assert_eq!(
+            decide_carefully(
+                &rules(&[edit_rule(RuleEffect::Allow, "**")]),
+                &ToolAction::Edit(inside("a.rs")),
+                context(PermissionMode::AcceptEdits)
+            ),
+            Decision::Ask(AskReason::Interrupted)
+        );
+        assert_eq!(
+            decide_carefully(
+                &PermissionSet::default(),
+                &ToolAction::Edit(inside("a.rs")),
+                context(PermissionMode::Plan)
+            ),
+            Decision::Deny(DenyReason::PlanMode)
+        );
+        assert_eq!(
+            decide_carefully(
+                &PermissionSet::default(),
+                &connected("set_light", false),
+                context(PermissionMode::Bypass)
+            ),
+            Decision::Ask(AskReason::Interrupted)
+        );
+        // Looking changes nothing, so it does not ask.
+        for look in [
+            ToolAction::Read(inside("a.rs")),
+            command("ls"),
+            connected("read_light", true),
+            tool("webfetch", "https://docs.rs/", true),
+        ] {
+            assert_eq!(
+                decide_carefully(
+                    &PermissionSet::default(),
+                    &look,
+                    context(PermissionMode::Auto)
+                ),
+                Decision::Allow,
+                "{look:?}"
+            );
         }
     }
 

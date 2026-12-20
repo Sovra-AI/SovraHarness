@@ -61,6 +61,36 @@ impl Inbox {
         Some(self.next_id)
     }
 
+    /// Puts back messages that waited when Sovra stopped. They are held: nothing is
+    /// sent by itself. All of them are taken, even above [`MAX_WAITING`].
+    pub fn put_back(&mut self, messages: Vec<QueuedMessage>) {
+        for message in messages {
+            self.next_id += 1;
+            self.messages.push(QueuedMessage {
+                id: self.next_id,
+                text: message.text,
+                delivery: Delivery::Held,
+            });
+        }
+    }
+
+    /// The person carries on after Sovra stopped: messages put back held go again as
+    /// they were meant to (`meant`, from before), each after the request in hand.
+    /// Whether any changed.
+    pub fn release(&mut self, meant: &[QueuedMessage]) -> bool {
+        let mut changed = false;
+        for message in &mut self.messages {
+            let wanted = meant
+                .iter()
+                .any(|before| before.text == message.text && before.delivery != Delivery::Held);
+            if wanted && message.delivery == Delivery::Held {
+                message.delivery = Delivery::Queue;
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Removes a message; whether it was there.
     pub fn remove(&mut self, id: u64) -> bool {
         let before = self.messages.len();
@@ -143,6 +173,33 @@ pub fn with_steering(mut report: Value, messages: &[String]) -> Value {
         report
     } else {
         serde_json::json!({ "result": report, "developer_message": note })
+    }
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::*;
+
+    #[test]
+    fn carrying_on_sends_what_was_queued_and_keeps_what_was_held() {
+        let message = |text: &str, delivery| QueuedMessage {
+            id: 0,
+            text: text.into(),
+            delivery,
+        };
+        let before = [
+            message("then run the tests", Delivery::Queue),
+            message("and say hi", Delivery::Steer),
+            message("held already", Delivery::Held),
+        ];
+        let mut inbox = Inbox::default();
+        inbox.put_back(before.to_vec());
+        assert_eq!(inbox.take_next(), None);
+        assert!(inbox.release(&before));
+        assert_eq!(inbox.take_next().as_deref(), Some("then run the tests"));
+        assert_eq!(inbox.take_next().as_deref(), Some("and say hi"));
+        assert_eq!(inbox.take_next(), None);
+        assert!(!inbox.release(&before));
     }
 }
 

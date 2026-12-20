@@ -191,6 +191,9 @@ impl Console {
         let mut command = CommandBuilder::new_default_prog();
         command.cwd(folder);
         command.env("TERM", "xterm-256color");
+        // The person's own terminal is not an agent's: what it runs is never taken
+        // for a leftover of one, even when Sovra was started from an agent's command.
+        command.env_remove(sovra_core::code::unfinished::RUN_MARK);
         let child = pair
             .slave
             .spawn_command(command)

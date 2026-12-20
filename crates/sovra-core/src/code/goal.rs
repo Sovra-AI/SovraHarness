@@ -8,6 +8,9 @@ pub const MAX_OBJECTIVE_CHARS: usize = 4_000;
 pub const MAX_REASON_CHARS: usize = 4_000;
 pub const MAX_ROUNDS: u32 = 50;
 pub const MAX_STALLS: u32 = 3;
+/// Why an active goal is paused when Sovra starts: Carry on makes it active again.
+pub const PAUSED_BY_RESTART: &str =
+    "Sovra restarted while the goal was active. Resume to continue.";
 pub const USAGE: &str =
     "Use /goal <objective>, /goal pause, /goal resume (or /goal continue), or /goal clear.";
 

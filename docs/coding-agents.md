@@ -157,9 +157,10 @@ terminal:
 - **Agents stop when Sovra itself ends.** Closing the window does not stop them while
   they work ([what carries on](#close-the-window-and-agents-carry-on)). Quitting, a
   crash, an update, signing out of the computer, restarting it or turning it off stops
-  every agent, command and shell. Each conversation is kept up to the last turn that was
-  saved, and an agent carries on when you send it a message. It does not start again
-  by itself.
+  every agent, command and shell. Their conversations are kept, and each one can
+  [carry on](#carry-on-after-sovra-stopped) when you open Sovra again.
+- **Programs an interrupted agent left going** are covered in
+  [Carry on after Sovra stopped](#carry-on-after-sovra-stopped).
 - **Sessions started outside Sovra cannot be brought in.** An agent already running
   in Claude Code, Codex or Grok in a terminal stays there. Start it from **New
   agent** to see it on the page.
@@ -180,9 +181,9 @@ running now.
 | You close the window and nothing runs | Sovra quits, as before |
 | The terminal that started Sovra is closed (Linux and macOS) | They carry on |
 | The computer sleeps | They pause with it. A turn that loses its connection may end with an error |
-| You quit, or restart Sovra to update | They stop. Sovra asks first and saves |
-| You sign out of the computer, restart it or turn it off | They stop. There may be too little time to save the turn they were in |
-| Sovra crashes or is ended by force | They stop. The turn they were in is not saved. A command one of them had started may keep running on its own |
+| You quit, or restart Sovra to update | They stop. Sovra asks first and saves. Next time each one offers [Carry on](#carry-on-after-sovra-stopped) |
+| You sign out of the computer, restart it or turn it off | They stop. There may be too little time for the last save, so the end of a reply can be missing |
+| Sovra crashes or is ended by force | They stop. What they were asked, their steps and waiting messages are kept, and the reply up to the last save. Next time each one offers [Carry on](#carry-on-after-sovra-stopped). A command one of them had started may keep running on its own |
 
 Files an agent already changed stay changed in every case. Sovra does not open again
 by itself after a crash or a restart of the computer.
@@ -218,6 +219,79 @@ a terminal outside Sovra.
 On a Mac, quitting from the Dock or when the computer shuts down does not ask. If
 your computer hides Sovra's notices, open Sovra to see whether something still runs, or
 use `sovra --status`.
+
+### Carry on after Sovra stopped
+
+When Sovra quits, crashes or is ended while an agent works, the agent's conversation
+is kept. Each conversation is saved while its agent works, about every 15 seconds
+(less often for a very long one on a slow disk), and a small note beside it is written
+at once when a step that can change something begins. When you open Sovra again:
+
+- **The agent shows as interrupted**, in the list, on the Agents page and in the bell
+  ("Publish the garden site was interrupted"). Nothing starts by itself.
+- **Its note says how each step stood.** A step that had begun may or may not have
+  finished. A step that still waited for your OK was not allowed yet, so it did not
+  run. A question you had not answered says so. Sovra never says that nothing
+  happened, only that it saw no unfinished step. Messages you had queued are kept and
+  go after the agent carries on.
+- **Carry on** sends the agent back to its request. It is told what it was asked, which
+  steps may already have happened and which did not run, and to check what each did
+  before doing it again. When a step may already have happened, every step in that
+  request that changes something asks you first, even one you chose **Always allow**
+  for; deny rules still refuse. Claude, Codex, Grok and OpenCode are then put in their
+  mode that asks first. When that cannot be done, Sovra does not send the request and
+  says why. Claude and OpenCode keep "always allow" settings of their own, which would
+  let a step run without asking even then: when Claude's settings files
+  (`.claude/settings.json` and `.claude/settings.local.json` in the project or a folder
+  above it, `~/.claude/settings.json`, or the computer-wide one) allow any step, or an
+  OpenCode settings file allows one, Sovra does not send that request either and asks
+  you to turn those settings off or choose another helper. Codex's and Grok's own
+  allow lists are not checked. When no step can have happened unseen, Carry on uses
+  your usual permissions. When one of them cannot reopen its earlier conversation,
+  Sovra says so and gives it a short summary instead.
+- **Leave it** keeps the conversation and stops the offer. The agent does nothing until
+  you write to it. If a step may already have happened, its next request is still told
+  so, and its changes still ask first.
+- **Writing to it** instead of pressing Carry on works the same way: whatever starts its
+  next request (typed, queued, a goal you resume, a phone or the local server), that
+  request is told what was going on, and every change in it asks first when a step may
+  already have happened. This careful mode ends once a request ends well.
+- **Carry on all**, at the top of the Agents page when several agents were interrupted,
+  carries on only those that stopped between steps. One that needs a look first keeps
+  its own note so you can read it: it stopped during a step, a step or a question of it
+  still waited for you, it may not remember finished steps, its note can't be read, or
+  it left a program going.
+- **`/carry-on`**, or **Carry on interrupted work** on the Skills page, does the same as
+  Carry on all and opens the agent that needs a look. When nothing was interrupted it
+  says so.
+- **Programs left going.** Everything Sovra starts for an agent carries a mark with the
+  run and the agent. On Linux, Sovra uses it to find programs of a run that ended
+  suddenly that are still going, names them on the note, and tells the agent not to
+  start another copy. The note lists every program it would stop, by name. **Stop it
+  and carry on** stops exactly the ones listed, with the programs each started in its
+  own session, after checking each mark and start time again, then carries on; **Stop
+  it** only stops them. Sovra never stops one by itself, and never touches a program
+  without the mark, a program that moved to a session of its own (a server that
+  detached itself, such as tmux's), or any Sovra that is still running, whatever its
+  build, with what started it and what it started. On macOS and Windows Sovra cannot
+  look, so after a crash the note says that something the earlier run started could
+  still be going; after **Quit**, which stopped them, it says nothing. When the note
+  itself can't be read, Sovra says it can't tell which run to look for.
+
+What is still lost:
+
+- The last words of a reply written after the last save, at most about 15 seconds of
+  them in an ordinary conversation. A sign-out, restart or power cut may leave no time
+  for the last save.
+- What a step printed after the last save. Its row says it ended, or that it may or may
+  not have finished, but not what it wrote.
+- The commands, shells and Code terminals that were running. They are not started
+  again, and their output after the last save is gone.
+- Another company's engine's own memory of the turn, when it cannot reopen its
+  conversation. Sovra gives it a summary and tells you.
+- In a very large project, the last **Revert to here** may be missing after a quit.
+- A `!command` you ran yourself is saved when it starts and ends, but it is not offered
+  for Carry on.
 
 ### Agents can talk to each other
 

@@ -134,6 +134,7 @@ fn start<'a>(
         version: "1.2.3",
         home: None,
         without_key: false,
+        mark: None,
     }
 }
 
@@ -366,6 +367,61 @@ async fn an_edit_asks_in_careful_mode_and_runs_once_allowed() {
         states,
         [CallState::Asking, CallState::Running, CallState::Done]
     );
+}
+
+/// The record must never say that a step did not run when it did.
+#[tokio::test]
+async fn an_allowed_step_is_noted_as_running_before_the_engine_hears_of_it() {
+    use crate::code::{store::Store, unfinished::Start};
+    use sovra_core::code::unfinished::{History, RunId};
+
+    let temp = tempfile::tempdir().unwrap();
+    let (store, _) = Store::open(temp.path().join("code")).unwrap();
+    let mut engine = blank();
+    let session = opened(&mut engine, json!(null)).await;
+    let mut project = Project::new(PermissionMode::Manual);
+    let id = "a".repeat(64);
+    project.shared = Arc::new(Shared::new(&id, ROOT, PermissionMode::Manual));
+    project
+        .events
+        .records
+        .open(store.clone(), RunId::new(&"b".repeat(64)));
+    let serial = Arc::default();
+    let before = project.events.begin_record(&Start {
+        shared: &project.shared,
+        serial: &serial,
+        request: "Publish it",
+        shown: None,
+        notices: &[],
+        history: History::WithEngine,
+        automatic: false,
+    });
+    assert_eq!(before, None);
+    let play = async {
+        let prompt = engine.read().await;
+        engine
+            .write(permission(
+                7,
+                json!({
+                    "toolCallId": "p1", "kind": "execute", "title": "git push",
+                    "rawInput": { "command": "git push" },
+                }),
+            ))
+            .await;
+        assert_eq!(engine.read().await["result"]["outcome"]["optionId"], "yes");
+        let noted = store.unfinished().remove(0).1.unwrap();
+        assert_eq!(noted.in_flight().count(), 1);
+        assert_eq!(noted.waiting().count(), 0);
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let (result, (), ()) = tokio::join!(
+        session.run(project.turn("Publish it")),
+        play,
+        project.answer("p1", CodeAnswer::Allow),
+    );
+    assert_eq!(result, Ok(()));
 }
 
 #[tokio::test]
@@ -791,6 +847,7 @@ async fn live_engine_searches_knowledge_and_writes_a_file() {
         version: env!("CARGO_PKG_VERSION"),
         home: None,
         without_key: false,
+        mark: None,
     })
     .await
     .expect("the engine started");
@@ -877,5 +934,151 @@ async fn an_installer_that_works_says_nothing_and_one_that_fails_says_why() {
     assert_eq!(
         super::install("read answer; test -z \"$answer\"", None, Some(home.path())).await,
         Ok(())
+    );
+}
+
+/// The first request after Sovra stopped in the middle of one: the engine is put in
+/// its asking mode even when it seems to be in it, and a push asks even in a mode
+/// that never asks.
+#[tokio::test]
+async fn after_an_interruption_the_engine_asks_first_and_a_push_asks() {
+    let mut engine = blank();
+    let session = opened(
+        &mut engine,
+        json!({
+            "currentModeId": "default",
+            "availableModes": [{ "id": "default" }, { "id": "plan" }, { "id": "bypassPermissions" }],
+        }),
+    )
+    .await;
+    let project = Project::new(PermissionMode::Bypass);
+    project.shared.set_careful(true);
+    let play = async {
+        let mode = engine.read().await;
+        assert_eq!(mode["method"], "session/set_mode");
+        assert_eq!(mode["params"]["modeId"], "default");
+        engine.result(&mode, json!({})).await;
+        let prompt = engine.read().await;
+        assert_eq!(prompt["method"], "session/prompt");
+        engine
+            .write(permission(
+                7,
+                json!({
+                    "toolCallId": "p1", "kind": "execute", "title": "git push",
+                    "rawInput": { "command": "git push" },
+                }),
+            ))
+            .await;
+        assert_eq!(engine.read().await["result"]["outcome"]["optionId"], "no");
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let (result, (), ()) = tokio::join!(
+        session.run(project.turn("Carry on")),
+        play,
+        project.answer("p1", CodeAnswer::Decline),
+    );
+    assert_eq!(result, Ok(()));
+    let rows = project.rows();
+    assert_eq!(rows[0].state, CallState::Asking);
+    assert!(
+        rows[0]
+            .note
+            .as_deref()
+            .is_some_and(|note| note.contains("Sovra stopped in the middle"))
+    );
+}
+
+/// An engine that cannot be put in a mode that asks gets no request at all.
+#[tokio::test]
+async fn an_engine_that_cannot_ask_first_is_not_sent_the_request() {
+    for refuses in [false, true] {
+        let mut engine = blank();
+        let modes = if refuses {
+            json!({ "currentModeId": "default", "availableModes": [{ "id": "default" }] })
+        } else {
+            json!(null)
+        };
+        let session = opened(&mut engine, modes).await;
+        let project = Project::new(PermissionMode::Auto);
+        project.shared.set_careful(true);
+        let play = async {
+            if refuses {
+                let mode = engine.read().await;
+                assert_eq!(mode["method"], "session/set_mode");
+                engine
+                    .write(json!({
+                        "jsonrpc": "2.0", "id": mode["id"],
+                        "error": { "code": -32601, "message": "no" },
+                    }))
+                    .await;
+            }
+        };
+        let (result, ()) = tokio::join!(session.run(project.turn("Carry on")), play);
+        let refused = result.expect_err("not sent");
+        assert!(
+            refused.starts_with("Claude couldn't be set to ask"),
+            "{refused}"
+        );
+        // Nothing else was written: the next thing the engine hears is not a prompt.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), engine.lines.next_line())
+                .await
+                .is_err()
+        );
+    }
+}
+
+/// After an interruption, Claude's own "always allow" rules would let a step repeat
+/// without asking even in its asking mode: the request is not sent, and says why.
+#[tokio::test]
+async fn an_engine_whose_own_settings_allow_steps_is_not_sent_a_careful_request() {
+    let project_folder = tempfile::tempdir().expect("a folder");
+    let folder = project_folder
+        .path()
+        .to_str()
+        .expect("a plain path")
+        .to_owned();
+    let mut engine = blank();
+    let handle = tokio::runtime::Handle::current();
+    let connection = pipes_into(&mut engine);
+    let start = Start {
+        folder: &folder,
+        ..start(None, &[], &handle)
+    };
+    let modes = json!({
+        "currentModeId": "default",
+        "availableModes": [{ "id": "default" }, { "id": "bypassPermissions" }],
+    });
+    let (session, _) = tokio::join!(
+        EngineSession::open(connection, &start),
+        engine.greet(
+            json!({ "loadSession": true, "mcpCapabilities": { "http": true } }),
+            json!({ "sessionId": "s1", "modes": modes }),
+        ),
+    );
+    let session = session.expect("the engine opened").0;
+    std::fs::create_dir_all(project_folder.path().join(".claude")).expect("a folder");
+    std::fs::write(
+        project_folder.path().join(".claude/settings.json"),
+        r#"{"permissions":{"allow":["Bash(git push:*)"]}}"#,
+    )
+    .expect("written");
+    let project = Project::new(PermissionMode::Auto);
+    project.shared.set_careful(true);
+    let refused = session
+        .run(project.turn("Carry on"))
+        .await
+        .expect_err("not sent");
+    assert!(
+        refused.starts_with("Claude's own settings let some steps run without asking"),
+        "{refused}"
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), engine.lines.next_line())
+            .await
+            .is_err(),
+        "nothing was sent"
     );
 }

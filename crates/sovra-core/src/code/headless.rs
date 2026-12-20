@@ -377,10 +377,11 @@ pub fn headless_line(event: &CodeEvent, timestamp: u64) -> Option<String> {
 pub fn event_session(event: &CodeEvent) -> Option<&str> {
     match event {
         CodeEvent::Opened(session) => Some(&session.id),
-        CodeEvent::Seen { session_id } | CodeEvent::BroughtIn { session_id, .. } => {
-            Some(session_id)
-        }
-        CodeEvent::ConversationRestored { session_id, .. }
+        CodeEvent::Seen { session_id }
+        | CodeEvent::Unfinished { session_id, .. }
+        | CodeEvent::Leftovers { session_id, .. }
+        | CodeEvent::BroughtIn { session_id, .. }
+        | CodeEvent::ConversationRestored { session_id, .. }
         | CodeEvent::Peeked { session_id, .. }
         | CodeEvent::Renamed { session_id, .. }
         | CodeEvent::GoalChanged { session_id, .. }

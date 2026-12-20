@@ -1,7 +1,7 @@
 //! Atomic, bounded conversation snapshots under the metadata book's writer lock.
 
 use super::Store;
-use crate::private_storage::{private_file, write_private_bytes_owned};
+use crate::private_storage::{private_file, write_private_now};
 use serde::{Deserialize, Serialize};
 use sovra_core::code::{CheckpointLog, CodeSessionSummary, CodeTranscript};
 use std::{collections::BTreeSet, fs::File, io::Read as _};
@@ -44,6 +44,61 @@ pub(in crate::code) struct RewindPoint {
 }
 
 impl Conversation {
+    /// One in which nothing has been said yet.
+    pub(in crate::code) fn empty(session: &CodeSessionSummary) -> Self {
+        Self {
+            version: 1,
+            session_id: session.id.clone(),
+            folder: session.folder.clone(),
+            transcript: CodeTranscript::default(),
+            history: None,
+            checkpoints: CheckpointLog::default(),
+            turn: 0,
+            next_call: 1,
+            trees: Vec::new(),
+            after_trees: Vec::new(),
+            rewind_points: Vec::new(),
+            shown_instructions: BTreeSet::new(),
+            notices: Vec::new(),
+            engine_session: None,
+        }
+    }
+
+    /// Adds what `record` knows and this was saved too early for. Returns whether that
+    /// changed anything.
+    pub(in crate::code) fn rejoin(
+        &mut self,
+        record: &sovra_core::code::unfinished::Unfinished,
+    ) -> bool {
+        let before = (
+            self.transcript.clone(),
+            self.turn,
+            self.next_call,
+            self.notices.len(),
+            self.engine_session.clone(),
+        );
+        record.rejoin(self.turn, &mut self.transcript);
+        self.turn = self.turn.max(record.turn);
+        self.next_call = self.next_call.max(record.next_call);
+        // Taken for a request the agent has no memory of.
+        for notice in &record.notices {
+            if !self.notices.contains(notice) {
+                self.notices.push(notice.clone());
+            }
+        }
+        if record.engine_session.is_some() {
+            self.engine_session.clone_from(&record.engine_session);
+        }
+        before
+            != (
+                self.transcript.clone(),
+                self.turn,
+                self.next_call,
+                self.notices.len(),
+                self.engine_session.clone(),
+            )
+    }
+
     fn validate(&self, session: &CodeSessionSummary) -> Result<(), String> {
         if self.version != 1
             || self.session_id != session.id
@@ -113,24 +168,66 @@ impl Store {
         session: CodeSessionSummary,
         saved: Conversation,
     ) -> Result<(), String> {
-        let name = name(&session.id)?;
-        let bytes = tokio::task::spawn_blocking(move || {
-            saved.validate(&session)?;
-            let bytes = serde_json::to_vec(&saved)
-                .map_err(|_| "Could not encode the Code conversation.")?;
-            if bytes.len() as u64 > MAX_BYTES {
-                return Err(
-                    "The Code conversation exceeds its size limit. The previous save is unchanged."
-                        .to_owned(),
-                );
-            }
-            Ok(bytes)
-        })
-        .await
-        .map_err(|_| "Encoding the Code conversation stopped unexpectedly.")??;
-        write_private_bytes_owned(&self.directory, &name, bytes, self.lock.clone())
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || store.write_conversation(&session, &saved))
             .await
+            .map_err(|_| "Saving the Code conversation stopped unexpectedly.")?
+    }
+
+    /// Replaces the saved conversation, whole or not at all. Blocking.
+    pub(in crate::code) fn write_conversation(
+        &self,
+        session: &CodeSessionSummary,
+        saved: &Conversation,
+    ) -> Result<(), String> {
+        let name = name(&session.id)?;
+        saved.validate(session)?;
+        let bytes =
+            serde_json::to_vec(saved).map_err(|_| "Could not encode the Code conversation.")?;
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err(
+                "The Code conversation exceeds its size limit. The previous save is unchanged."
+                    .to_owned(),
+            );
+        }
+        #[cfg(test)]
+        held::wait(&self.directory);
+        write_private_now(&self.directory, &name, &bytes)
             .map_err(|error| format!("Could not save the Code conversation. {error}"))
+    }
+}
+
+/// Plays a disk that has stopped answering, for one folder.
+#[cfg(test)]
+pub(in crate::code) mod held {
+    use std::path::{Path, PathBuf};
+    use std::sync::{Condvar, Mutex, PoisonError};
+
+    static FOLDERS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    static RELEASED: Condvar = Condvar::new();
+
+    /// Conversations in the folder are written again once this is dropped.
+    pub(in crate::code) struct Held(PathBuf);
+
+    pub(in crate::code) fn hold(folder: &Path) -> Held {
+        let mut folders = FOLDERS.lock().unwrap_or_else(PoisonError::into_inner);
+        folders.push(folder.to_owned());
+        Held(folder.to_owned())
+    }
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            FOLDERS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|folder| *folder != self.0);
+            RELEASED.notify_all();
+        }
+    }
+
+    pub(super) fn wait(folder: &Path) {
+        let folders = FOLDERS.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(RELEASED.wait_while(folders, |held| held.iter().any(|held| held == folder)));
     }
 }
 

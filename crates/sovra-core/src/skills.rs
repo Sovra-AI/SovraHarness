@@ -56,6 +56,9 @@ pub enum SkillAction {
     CodeNewAgent,
     /// Opens Code with `/fork` ready: the conversation is copied into a new session.
     CodeFork,
+    /// Carries on the coding agents Sovra stopped in the middle of their work, those
+    /// with no unfinished step; opens the others so the person can look first.
+    CodeCarryOn,
     /// Opens Code with `/export json` ready: the conversation saved as a file
     /// `/import` opens again.
     CodeSave,

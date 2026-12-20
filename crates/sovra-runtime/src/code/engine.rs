@@ -21,7 +21,7 @@ use sovra_core::Event;
 use sovra_core::code::acp::{
     self, Fold, Hello, Incoming, PermissionAsk, RpcError, Step, ToolServer,
 };
-use sovra_core::code::engine::{CodeEngine, ENGINES, engine_mode};
+use sovra_core::code::engine::{AskFirst, CodeEngine, ENGINES, engine_mode};
 use sovra_core::code::{
     CallState, CheckContext, CodeAnswer, CodeEvent, Decision, PermissionMode, proposal,
 };
@@ -485,6 +485,11 @@ pub(super) struct EngineSession {
     asking: Mutex<Vec<Value>>,
     /// Whether this conversation was reopened, so it already knows the project.
     pub(super) resumed: bool,
+    /// Whether the engine took its ask-first command, when it has one.
+    asks_first: bool,
+    /// Where the engine's own settings are looked for (see [`Self::own_rules_allow`]).
+    folder: std::path::PathBuf,
+    home: Option<std::path::PathBuf>,
 }
 
 impl std::fmt::Debug for EngineSession {
@@ -510,6 +515,8 @@ pub(super) struct Start<'a> {
     pub(super) home: Option<&'a std::path::Path>,
     /// Start without the engine's pay-as-you-go key, so its plan sign-in is used.
     pub(super) without_key: bool,
+    /// The run's mark ([`super::leftovers`]): what the engine starts carries it too.
+    pub(super) mark: Option<(OsString, OsString)>,
 }
 
 impl EngineSession {
@@ -527,10 +534,11 @@ impl EngineSession {
         let Some((program, args)) = found else {
             return Err(engine.missing_words(cfg!(windows)));
         };
-        let variables = match start.environment {
+        let mut variables = match start.environment {
             Some(environment) => environment.variables().await,
             None => Vec::new(),
         };
+        variables.extend(start.mark.clone());
         let connection = Connection::spawn(
             &program,
             args,
@@ -598,19 +606,21 @@ impl EngineSession {
         }
         // An engine set to act without asking is told to ask in this conversation.
         // Nobody listens yet, so whatever it says in reply is not shown.
-        if let Some(command) = engine.ask_first_command
-            && connection
+        let mut asks_first = false;
+        if let Some(command) = engine.ask_first_command {
+            asks_first = connection
                 .request(
                     |id| acp::prompt(id, &session, None, command),
                     SESSION_TIMEOUT,
                 )
                 .await
-                .is_err()
-        {
-            tracing::warn!(
-                engine = engine.id,
-                "engine did not take the ask-first command"
-            );
+                .is_ok();
+            if !asks_first {
+                tracing::warn!(
+                    engine = engine.id,
+                    "engine did not take the ask-first command"
+                );
+            }
         }
         Ok((
             Self {
@@ -623,6 +633,9 @@ impl EngineSession {
                 open_prompt: Mutex::new(None),
                 asking: Mutex::new(Vec::new()),
                 resumed,
+                asks_first,
+                folder: std::path::PathBuf::from(start.folder),
+                home: start.home.map(std::path::Path::to_path_buf),
             },
             opened.options,
         ))
@@ -647,13 +660,30 @@ impl EngineSession {
     }
 
     /// Puts the engine in the working mode that matches Sovra's permission setting.
-    async fn match_mode(&self, mode: PermissionMode) {
-        let Some(wanted) = engine_mode(&self.modes, mode).map(str::to_owned) else {
-            return;
+    /// After an interruption (`careful`) the engine must ask before every change: it
+    /// is put in its asking mode, and when that cannot be done the request is refused.
+    async fn match_mode(&self, mode: PermissionMode, careful: bool) -> Result<(), String> {
+        let wanted = if careful {
+            let asked = self.engine.ask_first(&self.modes, mode, self.asks_first);
+            if asked != AskFirst::Unavailable && self.own_rules_allow().await {
+                return Err(self.engine.own_rules_words());
+            }
+            match asked {
+                AskFirst::Mode(id) => id,
+                AskFirst::Settled => return Ok(()),
+                AskFirst::Unavailable => return Err(self.engine.not_careful_words()),
+            }
+        } else {
+            let Some(wanted) = engine_mode(&self.modes, mode).map(str::to_owned) else {
+                return Ok(());
+            };
+            if lock(&self.mode).as_deref() == Some(wanted.as_str()) {
+                return Ok(());
+            }
+            wanted
         };
-        if lock(&self.mode).as_deref() == Some(wanted.as_str()) {
-            return;
-        }
+        // Set again even when it seems to be on already: the engine could have moved
+        // itself since it last said.
         let changed = self
             .connection
             .request(
@@ -664,9 +694,40 @@ impl EngineSession {
             .is_ok();
         if changed {
             *lock(&self.mode) = Some(wanted);
+        } else if careful {
+            tracing::warn!(engine = self.engine.id, "engine would not ask first");
+            return Err(self.engine.not_careful_words());
         } else {
             tracing::warn!(engine = self.engine.id, "engine kept its own working mode");
         }
+        Ok(())
+    }
+
+    /// Whether the engine's own settings let a step run without asking, even in its
+    /// asking mode. A file that can't be read counts: Sovra can't tell.
+    async fn own_rules_allow(&self) -> bool {
+        const MOST: u64 = 1024 * 1024;
+        let files = self
+            .engine
+            .own_rule_files(&self.folder, self.home.as_deref());
+        let engine = self.engine;
+        tokio::task::spawn_blocking(move || {
+            files.iter().any(|file| {
+                use std::io::Read as _;
+                let mut text = String::new();
+                match std::fs::File::open(file)
+                    .and_then(|opened| opened.take(MOST).read_to_string(&mut text))
+                {
+                    Ok(_) => engine.lets_run_unasked(&text),
+                    Err(error) => !matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ),
+                }
+            })
+        })
+        .await
+        .unwrap_or(true)
     }
 
     /// Runs one request to its end, sending what the engine does as Code events.
@@ -682,7 +743,7 @@ impl EngineSession {
                 self.engine.name
             ));
         }
-        self.match_mode(turn.mode).await;
+        self.match_mode(turn.mode, turn.shared.careful()).await?;
 
         let (updates, incoming) = async_channel::unbounded();
         *lock(&self.connection.listener) = Some(updates);
@@ -706,7 +767,7 @@ impl EngineSession {
                     }
                 }
                 Some((request, ask, answer)) = cards.next(), if !cards.is_empty() => {
-                    self.answered(&turn, &request, &ask, &answer);
+                    self.answered(&turn, &request, &ask, &answer).await;
                 }
                 result = &mut answer => break result,
             }
@@ -859,12 +920,17 @@ impl EngineSession {
         }
         let call_id = ask.call.call_id.clone();
         match verdict {
-            Decision::Allow => {
+            // Looking changes nothing, so nothing has to be noted first.
+            Decision::Allow if !sovra_core::code::unfinished::can_change(ask.call.kind) => {
                 self.reply(&request, &ask, &CodeAnswer::Allow);
                 if let Some(call) = lock(&self.fold).asking(&call_id, None) {
                     Self::show(turn, call);
                 }
                 None
+            }
+            Decision::Allow => {
+                lock(&self.asking).push(request.clone());
+                Some(Self::waited(request, ask, None))
             }
             Decision::Deny(reason) => {
                 self.reply(&request, &ask, &CodeAnswer::Decline);
@@ -880,18 +946,34 @@ impl EngineSession {
                     Self::show(turn, call);
                 }
                 lock(&self.asking).push(request.clone());
-                Some(async move {
-                    let answer = answer.await.unwrap_or(CodeAnswer::Decline);
-                    (request, ask, answer)
-                })
+                Some(Self::waited(request, ask, Some(answer)))
             }
         }
     }
 
-    /// The person answered a card.
-    fn answered(&self, turn: &Turn, request: &Value, ask: &PermissionAsk, answer: &CodeAnswer) {
-        lock(&self.asking).retain(|waiting| waiting != request);
-        self.reply(request, ask, answer);
+    /// The person's answer, or Allow where none is needed.
+    async fn waited(
+        request: Value,
+        ask: PermissionAsk,
+        answer: Option<oneshot::Receiver<CodeAnswer>>,
+    ) -> (Value, PermissionAsk, CodeAnswer) {
+        let answer = match answer {
+            Some(answer) => answer.await.unwrap_or(CodeAnswer::Decline),
+            None => CodeAnswer::Allow,
+        };
+        (request, ask, answer)
+    }
+
+    /// The person, or a rule, answered a card. An allowed step is noted as running
+    /// before the engine hears of it, so the record never says it did not run when it
+    /// did.
+    async fn answered(
+        &self,
+        turn: &Turn,
+        request: &Value,
+        ask: &PermissionAsk,
+        answer: &CodeAnswer,
+    ) {
         let call_id = &ask.call.call_id;
         let call = match answer {
             CodeAnswer::Allow | CodeAnswer::AllowEdits | CodeAnswer::AllowAlways => {
@@ -902,9 +984,17 @@ impl EngineSession {
                 lock(&self.fold).refuse(call_id, CallState::Declined, Some(message.clone()))
             }
         };
+        let runs = call.as_ref().is_some_and(|call| !call.state.settled());
         if let Some(call) = call {
             Self::show(turn, call);
         }
+        if runs {
+            turn.events
+                .write_record_or_warn(&turn.shared.session_id)
+                .await;
+        }
+        lock(&self.asking).retain(|waiting| waiting != request);
+        self.reply(request, ask, answer);
     }
 
     fn reply(&self, request: &Value, ask: &PermissionAsk, answer: &CodeAnswer) {

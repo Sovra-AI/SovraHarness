@@ -201,7 +201,13 @@ impl Actor {
             self.index(id)
                 .map(|index| self.book.sessions[index].mode.freedom())
         };
-        let hold = mode(from)? < mode(&target.id)?;
+        // An agent asking before every change after an interruption may not get one
+        // made without asking either.
+        let hold = mode(from)? < mode(&target.id)?
+            || self
+                .live
+                .get(from)
+                .is_some_and(|live| live.shared.careful());
         if self.paused_background.contains(&target.id) {
             return Err(
                 "The person stopped that agent. Only they can start it again; tell them instead."

@@ -22,6 +22,8 @@ mod agents;
 mod inbox;
 #[path = "live_agents_tests.rs"]
 mod live_agents;
+#[path = "unfinished_tests.rs"]
+mod unfinished;
 #[path = "written_call_tests.rs"]
 mod written_call;
 
@@ -117,6 +119,16 @@ fn server(gate: Option<Arc<Mutex<std::sync::mpsc::Receiver<()>>>>) -> http::Serv
 }
 
 async fn model_client(root: &Path, server: &http::Server) -> crate::Client {
+    let files = Arc::new(super::super::turn::tests::Memory::default());
+    files.seed("evidence.txt", "verified fixture");
+    model_client_on(root, server, files).await
+}
+
+async fn model_client_on(
+    root: &Path,
+    server: &http::Server,
+    files: Arc<super::super::turn::tests::Memory>,
+) -> crate::Client {
     let mut connection = ModelConnection::new("goal", ProviderKind::OpenAiCompatible);
     connection.base_url = format!("{}/v1", server.url());
     connection.authentication = Authentication::None;
@@ -129,8 +141,6 @@ async fn model_client(root: &Path, server: &http::Server) -> crate::Client {
             preferences: sovra_core::models::ModelPreferences::default(),
         })
         .unwrap();
-    let files = Arc::new(super::super::turn::tests::Memory::default());
-    files.seed("evidence.txt", "verified fixture");
     let client = crate::start_with_services(
         "goal-test",
         AgentConfig::default(),

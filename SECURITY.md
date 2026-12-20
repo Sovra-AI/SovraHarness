@@ -109,6 +109,22 @@ Phone access that is on keeps Sovra running and reachable by paired phones with 
 open, until it is turned off or Sovra quits. **Settings → When you close Sovra** shows what is running and
 stops it. See [Close the window and agents carry on](docs/coding-agents.md#close-the-window-and-agents-carry-on).
 
+When Sovra stops while a coding agent works (a quit, a crash or being ended), a small
+record per agent under `code/unfinished/` keeps its request, its steps and its waiting
+messages, with the same owner-only permissions as the saved conversation; its size is
+limited and its text is never logged. Nothing starts again by itself. **Carry on**, a
+message, a queued message, a goal, a phone or the local server can start the agent's
+next request; when a step may already have happened, every change in that request asks
+first, saved **Always allow** approvals are ignored and deny rules still refuse.
+Another company's engine must be put in its mode that asks first, or the request is not
+sent; Claude and OpenCode are not sent it either while their own settings files allow
+a step without asking (Codex's and Grok's own allow lists are not checked). On Linux,
+programs a dead run left going are found by a `SOVRA_RUN` mark, listed by name, and
+stopped only when the person presses **Stop it and carry on** or **Stop it**, after
+their mark and start time are checked again; programs that moved to a session of their
+own and any running Sovra, whatever its path, are never stopped. See
+[Carry on after Sovra stopped](docs/coding-agents.md#carry-on-after-sovra-stopped).
+
 [Say](docs/voice.md#read-pasted-text-with-say) registers two user-invoked
 shortcuts for the desktop Voice controls when installed from the designated
 public repository, its catalog package, or a matching local plugin folder.

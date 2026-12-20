@@ -853,6 +853,7 @@ async fn serve(
                     memory_semantic.service.clone(),
                 )
             }),
+            show_unfinished: presence.is_some(),
         },
         events.clone(),
         &handle,

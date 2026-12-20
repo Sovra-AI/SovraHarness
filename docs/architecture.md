@@ -93,6 +93,12 @@ the rule for staying without a window is `residency` in core. In sovra-ui,
 view and its state stay, quitting once the runtime has stopped), `leaving` asks the
 questions, and `system_notices` is the only sender of computer notices.
 
+An agent that was working when Sovra stopped is known from a small record per agent
+beside its conversation: what it holds and how a step is told are `code::unfinished`
+in core, the runtime writes and reads it (`code/store/unfinished.rs`,
+`code/unfinished.rs`) and finds programs a dead run left going (`code/leftovers.rs`,
+Linux only), and `code_view/unfinished.rs` in sovra-ui draws the offer to carry on.
+
 For a new capability, define its protocol and rules in core, perform IO through
 the runtime/adapters, and render the state in UI. Register user-facing capabilities
 in the Skills catalog; see [contribution rules](../CONTRIBUTING.md).

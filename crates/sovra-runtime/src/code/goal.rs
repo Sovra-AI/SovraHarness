@@ -114,7 +114,11 @@ impl Actor {
         .await;
     }
 
-    async fn persist_goal(&mut self, session: &str, goal: GoalState) -> Result<(), String> {
+    pub(super) async fn persist_goal(
+        &mut self,
+        session: &str,
+        goal: GoalState,
+    ) -> Result<(), String> {
         let mut next = self.book.clone();
         next.goals.insert(session.to_owned(), goal);
         self.save_goal_book(session, next).await
@@ -532,6 +536,8 @@ mod tests {
             store: None,
             approvals: None,
             book: Book::default(),
+            worked_save: None,
+            records: tokio::runtime::Handle::current().spawn(async {}),
             events: async_channel::unbounded().0.into(),
             talk_budget: sovra_core::code::agent_talk::Budget::default(),
             live: HashMap::new(),
@@ -540,6 +546,7 @@ mod tests {
             browse: HashMap::new(),
             slash_runs: HashMap::new(),
             next_request: HashMap::new(),
+            carrying: std::collections::HashSet::new(),
             redo: HashMap::new(),
             attached: HashMap::new(),
             consoles: HashMap::new(),

@@ -13,18 +13,21 @@ mod goal;
 mod headless;
 mod instructions;
 mod knowledge;
+mod leftovers;
 mod mention;
 mod patch;
 mod preview;
 mod project_config;
+mod saving;
 mod shadow;
 mod skill_files;
 mod slash;
 mod store;
 mod tool_output;
 mod turn;
+mod unfinished;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -87,6 +90,9 @@ pub(crate) struct CodeServices {
     /// helper calls it as `search_knowledge`; another engine reaches the same
     /// search through a tool server the actor opens for it.
     pub(crate) knowledge: Option<Knowledge>,
+    /// Sovra has a window, so agents that were interrupted are told about at once
+    /// rather than when the Code page is first opened. Never in a headless run.
+    pub(crate) show_unfinished: bool,
 }
 
 pub(crate) struct CodeRuntime {
@@ -271,6 +277,9 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::Run { session_id }
         | CodeCommand::RunSlash { session_id, .. }
         | CodeCommand::Compact { session_id }
+        | CodeCommand::CarryOn { session_id }
+        | CodeCommand::LeaveIt { session_id }
+        | CodeCommand::StopLeftovers { session_id, .. }
         | CodeCommand::Undo { session_id }
         | CodeCommand::Redo { session_id }
         | CodeCommand::Fork { session_id, .. }
@@ -362,6 +371,101 @@ async fn capture_after(shared: &turn::Shared, data: &Path) {
 const LAST_SNAPSHOTS: std::time::Duration =
     std::time::Duration::from_secs(if cfg!(test) { 5 } else { 15 });
 
+/// How many conversations are saved side by side when Sovra closes.
+const SAVED_AT_ONCE: usize = 4;
+
+/// Starts the record of a turn (`unfinished`). The turn after an interruption carries
+/// over what may have happened.
+fn begin_record(events: &Events, start: &unfinished::Start<'_>) {
+    if let Some(interrupted) = events.begin_record(start) {
+        tracing::info!(
+            session = %start.shared.session_id,
+            unsure = interrupted.risk() != sovra_core::code::unfinished::Risk::NothingSeen,
+            "a turn follows an interrupted one"
+        );
+    }
+}
+
+/// The first request after an interruption: what the agent is told before it, and
+/// what it is told of programs the dead run left.
+#[derive(Debug, Clone)]
+struct AfterInterruption {
+    doubt: sovra_core::code::unfinished::Interrupted,
+    leftovers: sovra_core::code::unfinished::Leftovers,
+    /// The person pressed Carry on rather than writing something.
+    carry_on: bool,
+}
+
+impl AfterInterruption {
+    /// What the agent is sent. `remembers` is whether it still has its own memory of
+    /// the interrupted request.
+    fn prompt(&self, remembers: bool, request: &str) -> String {
+        if self.carry_on {
+            self.doubt.carry_on_prompt(remembers, &self.leftovers)
+        } else {
+            self.doubt.with_request(remembers, &self.leftovers, request)
+        }
+    }
+
+    /// Whether every change must ask in this request.
+    fn careful(&self, remembers: bool) -> bool {
+        self.doubt.risk_for(remembers) != sovra_core::code::unfinished::Risk::NothingSeen
+    }
+
+    /// Whether Sovra's own helper still has the interrupted request: its conversation
+    /// was saved with all of it.
+    fn own_helper_remembers(&self) -> bool {
+        matches!(&self.doubt, sovra_core::code::unfinished::Interrupted::Known(record)
+            if record.history == sovra_core::code::unfinished::History::Complete)
+    }
+
+    /// Whether an engine that did (`reopened`) or did not reopen its conversation
+    /// still has the interrupted request.
+    fn engine_remembers(&self, reopened: bool) -> bool {
+        reopened
+            && matches!(&self.doubt, sovra_core::code::unfinished::Interrupted::Known(record)
+                if record.history == sovra_core::code::unfinished::History::WithEngine)
+    }
+}
+
+/// Saves the conversation of a turn that is over, and drops the record of it only once
+/// that is done. Returns how the turn ended, with what went wrong saving it.
+async fn finish_save(
+    events: &Events,
+    session_id: &str,
+    error: Option<String>,
+    stopped: bool,
+    save: Result<saving::Save, String>,
+) -> Option<String> {
+    events.finishing(session_id).await;
+    let saved = match save {
+        Ok(save) => save.write().await.map(drop),
+        Err(message) => Err(message),
+    };
+    match saved {
+        Ok(()) => {
+            let outcome = match (&error, stopped) {
+                (_, true) => unfinished::Outcome::Stopped,
+                (Some(_), false) => unfinished::Outcome::Failed,
+                (None, false) => unfinished::Outcome::Done,
+            };
+            events.turn_over(session_id, outcome).await;
+            error
+        }
+        Err(message) => {
+            tracing::warn!(%message, "a finished turn was not saved");
+            // The turn is over all the same: it is not offered as cut short.
+            events
+                .turn_over(session_id, unfinished::Outcome::Unsaved)
+                .await;
+            Some(match error {
+                Some(error) => format!("{error}\n{message}"),
+                None => message,
+            })
+        }
+    }
+}
+
 impl CodeRuntime {
     pub(crate) fn start(
         config: Option<CodeConfig>,
@@ -390,16 +494,19 @@ impl CodeRuntime {
             .await
             .map_err(|error| tracing::warn!(%error, "engine tool server unavailable"))
             .ok();
+            let spawner_records = spawner.spawn(events.clone().keep_records());
             let mut actor = Actor {
                 spawner,
                 config,
                 services,
                 knowledge_server,
-                installing: std::collections::HashSet::new(),
+                installing: HashSet::new(),
                 installed,
                 store: None,
                 approvals: None,
                 book: Book::default(),
+                worked_save: None,
+                records: spawner_records,
                 events,
                 talk_budget: sovra_core::code::agent_talk::Budget::default(),
                 live: HashMap::new(),
@@ -408,27 +515,32 @@ impl CodeRuntime {
                 browse: HashMap::new(),
                 slash_runs: HashMap::new(),
                 next_request: HashMap::new(),
+                carrying: HashSet::new(),
                 redo: HashMap::new(),
                 attached: HashMap::new(),
                 consoles: HashMap::new(),
                 service_prompts: HashMap::new(),
-                shell_runs: std::collections::HashSet::new(),
+                shell_runs: HashSet::new(),
                 reports,
                 finished,
                 background,
-                pending_background: std::collections::HashSet::new(),
-                paused_background: std::collections::HashSet::new(),
+                pending_background: HashSet::new(),
+                paused_background: HashSet::new(),
                 titled,
-                named: std::collections::HashSet::new(),
+                named: HashSet::new(),
                 generation: 0,
                 serial: Arc::new(AtomicU64::new(1)),
                 goals: goal::Work::new(reviewed),
             };
             let mut goal_tick = tokio::time::interval(std::time::Duration::from_secs(1));
             goal_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut save_tick = tokio::time::interval(saving::LOOK);
+            save_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let events = actor.events.clone();
+            actor.show_unfinished().await;
             loop {
                 actor.save_worked().await;
+                actor.save_due().await;
                 let command = tokio::select! {
                     command = incoming.recv() => match command {
                         Ok(command) => command,
@@ -438,6 +550,7 @@ impl CodeRuntime {
                         actor.finished(done).await;
                         continue;
                     }
+                    _ = save_tick.tick(), if actor.turns_to_save() => continue,
                     // Saved at the top of the loop, also while an agent waits.
                     () = events.news() => continue,
                     Ok(session_id) = wakes.recv() => {
@@ -475,6 +588,7 @@ impl CodeRuntime {
             }
             actor.stop_all().await;
             actor.save_worked().await;
+            actor.worked_saved().await;
         });
         Self { commands, task }
     }
@@ -517,6 +631,7 @@ struct Live {
     /// has started it. The request's own task fills this in; choosing another
     /// helper empties it, which stops the program.
     engine: Arc<std::sync::Mutex<Option<Arc<engine::EngineSession>>>>,
+    saves: Saves,
     run: Option<Running>,
     idle_reported: bool,
 }
@@ -530,6 +645,29 @@ impl Live {
     }
 }
 
+/// How a conversation is being saved while its agent works.
+#[derive(Default)]
+struct Saves {
+    order: saving::Order,
+    /// At most one at a time.
+    task:
+        Option<tokio::task::JoinHandle<(Result<std::time::Duration, String>, std::time::Duration)>>,
+    /// When the last one began in this turn, and how long the last one took.
+    last: Option<std::time::Instant>,
+    took: std::time::Duration,
+}
+
+/// A turn that is over and whose conversation is being saved by the run's task.
+struct Ending {
+    /// Why it ended, without what saving it has to say.
+    error: Option<String>,
+    undoable: bool,
+    /// It ended because it was stopped.
+    stopped: bool,
+    /// Stop was pressed meanwhile, so nothing may follow by itself.
+    halted: bool,
+}
+
 struct Running {
     generation: u64,
     task: tokio::task::JoinHandle<()>,
@@ -538,8 +676,21 @@ struct Running {
     /// Stop was asked for: `task` now waits for the turn to wind down and takes
     /// its last snapshot, then reports [`Finished`].
     stopping: bool,
-    /// Commands for this session that arrived while it was stopping, in order.
+    /// What its helper remembered before the turn, for saving during it.
+    before: Option<Arc<sovra_adk::CodeHistory>>,
+    /// Set once the turn is over: `task` now saves the conversation, then reports
+    /// [`Finished`] a second time.
+    ending: Option<Ending>,
+    /// Commands for this session that arrived while it was stopping or being saved,
+    /// in order.
     deferred: Vec<CodeCommand>,
+}
+
+impl Running {
+    /// On its way out, so commands for the session wait for the end.
+    fn settling(&self) -> bool {
+        self.stopping || self.ending.is_some()
+    }
 }
 
 struct Actor {
@@ -551,11 +702,15 @@ struct Actor {
     knowledge_server: Option<knowledge::Server>,
     /// Engines whose installer is running, so a second press does not start a
     /// second one; each task says here when it has ended.
-    installing: std::collections::HashSet<&'static str>,
+    installing: HashSet<&'static str>,
     installed: Sender<&'static str>,
     store: Option<Store>,
     approvals: Option<approvals::Approvals>,
     book: Book,
+    /// Writes when agents last worked, away from the actor.
+    worked_save: Option<tokio::task::JoinHandle<Result<(), String>>>,
+    /// Writes what each agent is in the middle of.
+    records: tokio::task::JoinHandle<()>,
     events: Events,
     /// How much agents wrote to each other since the person last spoke to them.
     talk_budget: sovra_core::code::agent_talk::Budget,
@@ -573,10 +728,12 @@ struct Actor {
     /// stopped one's late answer is ignored.
     slash_runs: HashMap<String, (u64, tokio::task::JoinHandle<()>)>,
     /// Sessions whose `slash_runs` entry is a `!command` showing as a running turn.
-    shell_runs: std::collections::HashSet<String>,
+    shell_runs: HashSet<String>,
     /// What a command file chose for the request it sends next (its `agent`,
     /// `model`, `subagent`), per session; taken by that request.
     next_request: HashMap<String, RequestChoice>,
+    /// Sessions whose next request is the person's Carry on.
+    carrying: HashSet<String>,
     /// What the last "Go back" replaced, per session, until a new request is sent.
     redo: HashMap<String, Redo>,
     /// Pictures and files waiting for each session's next request.
@@ -589,12 +746,12 @@ struct Actor {
     reports: Sender<Report>,
     finished: Sender<Finished>,
     background: Sender<String>,
-    pending_background: std::collections::HashSet<String>,
-    paused_background: std::collections::HashSet<String>,
+    pending_background: HashSet<String>,
+    paused_background: HashSet<String>,
     titled: Sender<Titled>,
     /// Sessions already named from a request this run, so a failed attempt isn't
     /// repeated every turn.
-    named: std::collections::HashSet<String>,
+    named: HashSet<String>,
     generation: u64,
     serial: Arc<AtomicU64>,
     goals: goal::Work,
@@ -604,6 +761,9 @@ impl Drop for Actor {
     /// The task was dropped without its orderly shutdown (which saves each
     /// session): nothing can be awaited here, so only release what it owns.
     fn drop(&mut self) {
+        // Each record stays as last written: that is what they are for.
+        self.records.abort();
+        self.events.records.close();
         self.goals.stop_all();
         for (_, git) in self.git.drain() {
             git.task.abort();
@@ -621,6 +781,9 @@ impl Drop for Actor {
             live.shared.decline_all();
             if let Some(run) = live.run {
                 run.task.abort();
+            }
+            if let Some(save) = live.saves.task {
+                save.abort();
             }
         }
     }
@@ -658,7 +821,7 @@ impl Actor {
         if let Some(run) = waits_for_stop(&command)
             .and_then(|session_id| self.live.get_mut(session_id))
             .and_then(|live| live.run.as_mut())
-            .filter(|run| run.stopping)
+            .filter(|run| run.settling())
         {
             run.deferred.push(command);
             return;
@@ -819,8 +982,7 @@ impl Actor {
         let mut recovered = false;
         for goal in book.goals.values_mut() {
             if goal.status == sovra_core::code::goal::GoalStatus::Active {
-                *goal =
-                    goal.pause("Sovra restarted while the goal was active. Resume to continue.");
+                *goal = goal.pause(sovra_core::code::goal::PAUSED_BY_RESTART);
                 recovered = true;
             }
         }
@@ -840,7 +1002,274 @@ impl Actor {
             Ok(approvals) => self.approvals = Some(approvals),
             Err(message) => tracing::warn!(%message, "saved approvals unavailable"),
         }
+        self.load_unfinished().await;
         Ok(())
+    }
+
+    /// Reads what agents were in the middle of when Sovra last stopped, and brings
+    /// their saved conversations up to it. Nothing here stops the sessions from opening.
+    async fn load_unfinished(&mut self) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let run = crate::private_storage::random_secret()
+            .ok()
+            .and_then(|secret| sovra_core::code::unfinished::RunId::new(&secret));
+        self.events.records.open(store.clone(), run);
+        let reader = store.clone();
+        let found = tokio::task::spawn_blocking(move || reader.unfinished())
+            .await
+            .unwrap_or_default();
+        for (id, record) in found {
+            // One of an agent this book doesn't know is left where it is.
+            let Ok(index) = self.index(&id) else {
+                continue;
+            };
+            match record {
+                Ok(record) => {
+                    let session = self.book.sessions[index].clone();
+                    self.settle_unfinished(&store, session, record).await;
+                }
+                Err(message) => {
+                    tracing::warn!(%message, "a note about unfinished work can't be read");
+                    self.events.records.keep_interrupted(&id, Err(message));
+                }
+            }
+        }
+    }
+
+    async fn settle_unfinished(
+        &self,
+        store: &Store,
+        session: CodeSessionSummary,
+        record: sovra_core::code::unfinished::Unfinished,
+    ) {
+        let id = session.id.clone();
+        let saved = match store.conversation(&session).await {
+            Ok(saved) => saved.unwrap_or_else(|| store::Conversation::empty(&session)),
+            Err(message) => {
+                // Opening the agent says this in full. What is known stays known.
+                tracing::warn!(%message, "an interrupted conversation can't be read");
+                self.events.records.keep_interrupted(&id, Ok(record));
+                return;
+            }
+        };
+        if let Some(mut record) = record.still_holds(saved.turn, saved.transcript.running) {
+            let mut conversation = saved;
+            let saved = if conversation.rejoin(&record) {
+                store.save_conversation(session, conversation).await
+            } else {
+                Ok(())
+            };
+            match saved {
+                // They are in the conversation now.
+                Ok(()) => record.notices.clear(),
+                Err(message) => {
+                    tracing::warn!(%message, "an interrupted conversation was not brought up to date");
+                }
+            }
+            self.events.records.keep_interrupted(&id, Ok(record));
+        }
+        self.events.write_record_or_warn(&id).await;
+    }
+
+    /// With a window, tells at start which agents were interrupted. Nothing is started,
+    /// and without such an agent not even the storage is opened.
+    async fn show_unfinished(&mut self) {
+        let Some(directory) = self
+            .config
+            .as_ref()
+            .filter(|_| self.services.show_unfinished)
+            .map(|config| config.directory.clone())
+        else {
+            return;
+        };
+        let any = tokio::task::spawn_blocking(move || store::any_unfinished(&directory)).await;
+        if !any.unwrap_or(false) {
+            return;
+        }
+        match self.initialize().await {
+            Ok(()) => self.tell_sessions().await,
+            Err(message) => {
+                tracing::warn!(%message, "interrupted agents are shown once Code is opened");
+            }
+        }
+    }
+
+    async fn tell_sessions(&self) {
+        self.emit(CodeEvent::Loaded {
+            sessions: self.book.sessions.clone(),
+            sandboxed: false,
+        })
+        .await;
+        for session in self.book.goals.keys() {
+            self.emit_goal(session).await;
+        }
+        for session in self.book.sessions.iter().filter(|known| !known.archived) {
+            self.tell_unfinished(&session.id).await;
+        }
+    }
+
+    async fn tell_unfinished(&self, session_id: &str) {
+        if let Some(interrupted) = self.events.records.interrupted(session_id) {
+            self.emit(CodeEvent::Unfinished {
+                session_id: session_id.to_owned(),
+                interrupted: Some(interrupted.clone()),
+            })
+            .await;
+            self.look_for_leftovers(session_id, &interrupted).await;
+        }
+    }
+
+    /// Looks for programs the interrupted run left going (Linux), and tells.
+    async fn look_for_leftovers(
+        &self,
+        session_id: &str,
+        interrupted: &sovra_core::code::unfinished::Interrupted,
+    ) -> sovra_core::code::unfinished::Leftovers {
+        let (doubt, id, run) = (
+            interrupted.clone(),
+            session_id.to_owned(),
+            self.events.records.run(),
+        );
+        let found = tokio::task::spawn_blocking(move || leftovers::look(&doubt, &id, run.as_ref()))
+            .await
+            .unwrap_or(sovra_core::code::unfinished::Leftovers::CannotTell);
+        self.emit(CodeEvent::Leftovers {
+            session_id: session_id.to_owned(),
+            leftovers: found.clone(),
+        })
+        .await;
+        found
+    }
+
+    /// What the agent's next request is told when it is the first after an
+    /// interruption, left or not.
+    async fn after_interruption(&mut self, session_id: &str) -> Option<AfterInterruption> {
+        let carry_on = self.carrying.remove(session_id);
+        let doubt = self.events.records.doubt(session_id)?;
+        let leftovers = self.look_for_leftovers(session_id, &doubt).await;
+        Some(AfterInterruption {
+            doubt,
+            leftovers,
+            carry_on,
+        })
+    }
+
+    /// The person carries on with an interrupted agent: the request goes again with
+    /// what may already have happened, and every change asks.
+    async fn carry_on(&mut self, session_id: &str) -> Result<(), String> {
+        let index = self.index(session_id)?;
+        if self.book.sessions[index].archived {
+            return Err("Resume this session before carrying on.".into());
+        }
+        if self
+            .live
+            .get(session_id)
+            .is_some_and(|live| live.run.is_some())
+        {
+            return Err("The helper is already working.".into());
+        }
+        let Some(interrupted) = self.events.records.interrupted(session_id) else {
+            return Err(
+                "There is nothing to carry on here. Write a message to tell the helper what to do next."
+                    .into(),
+            );
+        };
+        // A goal paused only because Sovra stopped goes on with the request.
+        if let Some(goal) = self.book.goals.get(session_id)
+            && goal.status == sovra_core::code::goal::GoalStatus::Paused
+            && goal.reason.as_deref() == Some(sovra_core::code::goal::PAUSED_BY_RESTART)
+        {
+            let resumed = goal.resume()?;
+            self.persist_goal(session_id, resumed).await?;
+        }
+        let request = match &interrupted {
+            sovra_core::code::unfinished::Interrupted::Known(record) => record.request.clone(),
+            sovra_core::code::unfinished::Interrupted::Unreadable(_) => {
+                sovra_core::code::unfinished::CARRY_ON.to_owned()
+            }
+        };
+        let meant = match &interrupted {
+            sovra_core::code::unfinished::Interrupted::Known(record) => record.queued.clone(),
+            sovra_core::code::unfinished::Interrupted::Unreadable(_) => Vec::new(),
+        };
+        self.carrying.insert(session_id.to_owned());
+        let sent = self
+            .send_request(
+                session_id.to_owned(),
+                request,
+                Some(sovra_core::code::unfinished::CARRY_ON_SHOWN.to_owned()),
+                false,
+            )
+            .await;
+        self.carrying.remove(session_id);
+        sent?;
+        // Messages that waited go as they were meant to, after this request.
+        if let Some(live) = self.live.get(session_id)
+            && live.shared.with_inbox(|inbox| inbox.release(&meant))
+        {
+            self.emit(live.shared.inbox_event()).await;
+        }
+        Ok(())
+    }
+
+    /// Stops programs the interrupted run left going, as the person was shown them,
+    /// then says what is left and carries on when asked to.
+    async fn stop_leftovers(
+        &mut self,
+        session_id: &str,
+        programs: Vec<sovra_core::code::unfinished::EarlierProgram>,
+        carry_on: bool,
+    ) -> Result<(), String> {
+        self.index(session_id)?;
+        if programs.len() > sovra_core::code::unfinished::MAX_EARLIER_PROGRAMS {
+            return Err("Choose fewer programs to stop.".into());
+        }
+        let Some(doubt) = self.events.records.doubt(session_id) else {
+            return Err("There is nothing left from an earlier run here.".into());
+        };
+        let run = self.events.records.run();
+        let stopped = leftovers::stop(&doubt, session_id, run.as_ref(), programs).await;
+        self.look_for_leftovers(session_id, &doubt).await;
+        stopped?;
+        if carry_on {
+            self.carry_on(session_id).await?;
+        }
+        Ok(())
+    }
+
+    /// The person leaves an interrupted agent as it is.
+    async fn leave_it(&self, session_id: &str) -> Result<(), String> {
+        self.index(session_id)?;
+        self.events.records.dismiss(session_id);
+        self.events.write_record(session_id).await?;
+        self.emit(CodeEvent::Unfinished {
+            session_id: session_id.to_owned(),
+            interrupted: None,
+        })
+        .await;
+        Ok(())
+    }
+
+    /// The person archived the agent or went back to an earlier request, so an
+    /// interrupted turn is no longer offered.
+    async fn put_behind(&self, session_id: &str) {
+        let offered = self.events.records.interrupted(session_id).is_some();
+        if let Some(live) = self.live.get(session_id) {
+            let turn = *turn::lock(&live.shared.turn);
+            self.events.records.put_behind(session_id, turn);
+        } else {
+            self.events.records.dismiss(session_id);
+        }
+        self.events.write_record_or_warn(session_id).await;
+        if offered {
+            self.emit(CodeEvent::Unfinished {
+                session_id: session_id.to_owned(),
+                interrupted: None,
+            })
+            .await;
+        }
     }
 
     /// The `commands` of the project's opencode.json files; none when they can't
@@ -1042,11 +1471,12 @@ impl Actor {
         let reports = self.reports.clone();
         let (template, arguments, id) =
             (command.template, arguments.to_owned(), session_id.clone());
+        let mark = leftovers::mark(self.events.records.run().as_ref(), &session_id);
         let task = self.spawner.spawn(async move {
             let mut outputs = Vec::with_capacity(blocks.len());
             for block in blocks {
                 outputs.push(match block {
-                    Ok(block) => match slash::run_block(&folder, &block).await {
+                    Ok(block) => match slash::run_block(&folder, &block, mark.clone()).await {
                         Ok(output) => output,
                         Err(message) => format!("({message})"),
                     },
@@ -1148,7 +1578,9 @@ impl Actor {
         let store = self
             .store
             .as_ref()
-            .ok_or("Code session storage is unavailable.")?;
+            .ok_or("Code session storage is unavailable.")?
+            .clone();
+        self.worked_saved().await;
         store.save(&next).await?;
         self.book = next;
         Ok(())
@@ -1157,16 +1589,38 @@ impl Actor {
     /// Keeps when each agent last worked, so the Agents page still knows after a
     /// restart. Failing to is no reason to disturb anyone's work: the agent then says
     /// nothing about the time.
+    ///
+    /// Written away from the actor, so a slow disk does not hold up an answer.
     async fn save_worked(&mut self) {
-        let mut next = None;
+        if self
+            .worked_save
+            .as_ref()
+            .is_some_and(|save| !save.is_finished())
+        {
+            return; // It rings when it is done, and this runs again.
+        }
+        self.worked_saved().await;
+        let mut changed = false;
         for (id, at) in self.events.take_worked() {
             if let Ok(index) = self.index(&id) {
-                next.get_or_insert_with(|| self.book.clone()).sessions[index].last_active =
-                    Some(at);
+                self.book.sessions[index].last_active = Some(at);
+                changed = true;
             }
         }
-        if let Some(next) = next
-            && let Err(message) = self.save(next).await
+        if changed && let Some(store) = self.store.clone() {
+            let (book, events) = (self.book.clone(), self.events.clone());
+            self.worked_save = Some(self.spawner.spawn(async move {
+                let saved = store.save(&book).await;
+                events.ring();
+                saved
+            }));
+        }
+    }
+
+    /// Waits for what [`Self::save_worked`] is writing, so two never overlap.
+    async fn worked_saved(&mut self) {
+        if let Some(save) = self.worked_save.take()
+            && let Ok(Err(message)) = save.await
         {
             tracing::warn!(%message, "could not save when an agent last worked");
         }
@@ -1186,16 +1640,16 @@ impl Actor {
         self.initialize().await?;
         match command {
             CodeCommand::Load => {
-                self.emit(CodeEvent::Loaded {
-                    sessions: self.book.sessions.clone(),
-                    sandboxed: false,
-                })
-                .await;
-                for session in self.book.goals.keys() {
-                    self.emit_goal(session).await;
-                }
+                self.tell_sessions().await;
                 self.find_engines();
             }
+            CodeCommand::CarryOn { session_id } => self.carry_on(&session_id).await?,
+            CodeCommand::StopLeftovers {
+                session_id,
+                programs,
+                carry_on,
+            } => self.stop_leftovers(&session_id, programs, carry_on).await?,
+            CodeCommand::LeaveIt { session_id } => self.leave_it(&session_id).await?,
             CodeCommand::Open { folder } => {
                 let folder = self.expand_home(folder);
                 // A new project is a folder that doesn't exist yet: make it, don't refuse.
@@ -1614,6 +2068,8 @@ impl Actor {
                     task,
                     capture_files: false,
                     stopping: false,
+                    before: None,
+                    ending: None,
                     deferred: Vec::new(),
                 });
             }
@@ -1977,6 +2433,7 @@ impl Actor {
         }
         // Keep the live history available for retry if storage is unavailable.
         self.persist(&session_id, None).await?;
+        self.put_behind(&session_id).await;
         self.live.remove(&session_id);
         self.browse.retain(|(session, _), browse| {
             if *session == session_id {
@@ -2372,7 +2829,7 @@ impl Actor {
                     reports: self.reports.clone(),
                 }),
                 spawner: self.spawner.clone(),
-                in_background: std::sync::Mutex::new(std::collections::HashSet::new()),
+                in_background: std::sync::Mutex::new(HashSet::new()),
                 agent: None,
                 models: self.services.harnesses.clone(),
                 harness: std::sync::Mutex::new(None),
@@ -2391,6 +2848,19 @@ impl Actor {
             } else {
                 None
             };
+            // Until a request ends well after an interruption, every change asks;
+            // what the agent remembers is known only when its request starts.
+            if let Some(doubt) = self.events.records.doubt(&session.id) {
+                shared.set_careful(
+                    doubt.risk_for(false) != sovra_core::code::unfinished::Risk::NothingSeen,
+                );
+            }
+            // What waited when Sovra stopped waits again, until the person says so.
+            let queued = self.events.records.queued(&session.id);
+            if !queued.is_empty() {
+                shared.with_inbox(|inbox| inbox.put_back(queued));
+                self.emit(shared.inbox_event()).await;
+            }
             self.live.insert(
                 session.id.clone(),
                 Live {
@@ -2399,6 +2869,7 @@ impl Actor {
                     helper: None,
                     pending_history,
                     engine: Arc::default(),
+                    saves: Saves::default(),
                     run: None,
                     idle_reported: true,
                 },
@@ -2485,8 +2956,9 @@ impl Actor {
         .await;
         let reports = self.reports.clone();
         let id = session_id.clone();
+        let mark = leftovers::mark(self.events.records.run().as_ref(), &session_id);
         let task = self.spawner.spawn(async move {
-            let output = slash::run_block(&folder, &command).await;
+            let output = slash::run_block(&folder, &command, mark).await;
             let _ = reports
                 .send(Report::Shell {
                     session_id: id,
@@ -2499,7 +2971,8 @@ impl Actor {
         });
         self.slash_runs
             .insert(session_id.clone(), (generation, task));
-        self.shell_runs.insert(session_id);
+        self.shell_runs.insert(session_id.clone());
+        self.save_aside(&session_id).await;
         Ok(())
     }
 
@@ -2533,6 +3006,7 @@ impl Actor {
             undoable: false,
         })
         .await;
+        self.save_aside(session_id).await;
     }
 
     /// Whether the session's helper is working (or about to), so a message waits.
@@ -2598,6 +3072,7 @@ impl Actor {
         else {
             return false;
         };
+        self.events.records.sending(session_id, &prompt);
         let event = live.shared.inbox_event();
         self.emit(event).await;
         match self.send_out(session_id.to_owned(), prompt).await {
@@ -2959,20 +3434,16 @@ impl Actor {
             .get(&session_id)
             .filter(|goal| goal.status == sovra_core::code::goal::GoalStatus::Active)
             .map(|goal| goal.objective.clone());
-        let rewind = if automatic {
-            None
-        } else {
-            Some((
-                helper.history().await?.mark(),
-                self.events.transcript(&session_id, None),
-            ))
-        };
+        let before = Arc::new(helper.history().await?);
+        let rewind =
+            (!automatic).then(|| (before.mark(), self.events.transcript(&session_id, None)));
         // Pictures and files attached in the box go with a typed request only.
         let carried = if automatic {
             Vec::new()
         } else {
             self.attached.remove(&session_id).unwrap_or_default()
         };
+        let after = self.after_interruption(&session_id).await;
         let mut preview = self.turn_preview().await;
         if let Some(preview) = &preview {
             instructions.push(sovra_core::code::ProjectInstruction {
@@ -3031,12 +3502,21 @@ impl Actor {
         }
         // Results of background commands that finished since the last turn come first,
         // as OpenCode's `<background-result>` notices do.
+        let notices = live.shared.take_notices();
+        let told = match &after {
+            Some(after) => {
+                let remembers = after.own_helper_remembers();
+                live.shared.set_careful(after.careful(remembers));
+                after.prompt(remembers, &prompt)
+            }
+            None => prompt.clone(),
+        };
         let turn = sovra_adk::CodeTurn {
             goal: active_goal,
             prompt: turn::with_notices(
-                &live.shared.take_notices(),
+                &notices,
                 skill_files::with_mentioned(
-                    &skill_files::with_mentioned(&prompt, &found.mentioned),
+                    &skill_files::with_mentioned(&told, &found.mentioned),
                     &attached,
                 ),
             ),
@@ -3070,12 +3550,27 @@ impl Actor {
         } else {
             CodeEvent::TurnStarted {
                 session_id: session_id.clone(),
-                prompt: shown.clone().unwrap_or(prompt),
+                prompt: shown.clone().unwrap_or_else(|| prompt.clone()),
             }
         };
+        let asked = prompt;
+        begin_record(
+            &events,
+            &unfinished::Start {
+                shared: &shared,
+                serial: &live.access.serial,
+                request: &asked,
+                shown: shown.as_deref(),
+                notices: &notices,
+                history: sovra_core::code::unfinished::History::BeforeTurn,
+                automatic,
+            },
+        );
         let _ = events.send(Event::Code(started)).await;
         let task_session = session_id.clone();
         let task = spawner.spawn(async move {
+            // On disk before the helper can do anything.
+            events.write_record_or_warn(&task_session).await;
             // A whole-folder snapshot before the turn, so "Revert to here" can undo
             // whatever the turn changes, including through commands.
             if let (Some(turn), Some(data)) = (before_turn, &snapshots) {
@@ -3188,9 +3683,13 @@ impl Actor {
             task,
             capture_files: true,
             stopping: false,
+            before: Some(before),
+            ending: None,
             deferred: Vec::new(),
         });
         live.idle_reported = false;
+        live.saves.last = None;
+        self.events.save_later(&session_id, true);
         // A session still called after its folder is named from this request, as
         // OpenCode names sessions, while the helper works.
         if !automatic
@@ -3276,46 +3775,182 @@ impl Actor {
         .await;
     }
 
+    /// Saves the conversation now. `ending` is told only after, but saved already.
     async fn persist(&self, session_id: &str, ending: Option<&CodeEvent>) -> Result<(), String> {
-        let Some(live) = self.live.get(session_id) else {
+        if !self.live.contains_key(session_id) {
             return Ok(());
-        };
-        let history = match &live.helper {
-            Some((_, _, helper)) => Some(helper.history().await?),
-            None => live.pending_history.clone(),
-        };
-        let transcript = self.events.transcript(session_id, ending);
-        let mut saved = live.shared.saved(history, transcript);
-        saved.next_call = self.serial.load(std::sync::atomic::Ordering::Relaxed);
-        let session = self.book.sessions[self.index(session_id)?].clone();
-        self.store
-            .as_ref()
-            .ok_or("Code session storage is unavailable.")?
-            .save_conversation(session, saved)
-            .await
+        }
+        let mut save = self.save_of(session_id, self.idle_history(session_id))?;
+        save.ending = ending.cloned();
+        save.write().await.map(drop)
     }
 
-    /// Saves the conversation and says the turn ended. The turn's own task (or its
-    /// stop) has taken its last snapshot; at shutdown [`Self::stop_all`] does, after.
-    async fn end_turn(&self, session_id: &str, error: Option<String>) {
-        let undoable = self.live.get(session_id).is_some_and(|live| {
+    /// Where the model's own history is while no turn runs.
+    fn idle_history(&self, session_id: &str) -> saving::History {
+        match self.live.get(session_id) {
+            Some(Live {
+                helper: Some((_, _, helper)),
+                ..
+            }) => saving::History::Helper(Box::new(helper.clone())),
+            live => saving::History::Kept(
+                live.and_then(|live| live.pending_history.clone())
+                    .map(Arc::new),
+            ),
+        }
+    }
+
+    /// The next save of a conversation, newer than every one before it.
+    fn save_of(&self, session_id: &str, history: saving::History) -> Result<saving::Save, String> {
+        let live = self
+            .live
+            .get(session_id)
+            .ok_or("This Code session is unavailable.")?;
+        let session = self.book.sessions[self.index(session_id)?].clone();
+        let store = self
+            .store
+            .clone()
+            .ok_or("Code session storage is unavailable.")?;
+        self.events.saving(session_id);
+        Ok(saving::Save::new(
+            &live.saves.order,
+            store,
+            session,
+            self.events.clone(),
+            Arc::clone(&live.shared),
+            Arc::clone(&self.serial),
+            history,
+        ))
+    }
+
+    /// Saves the conversation of an agent that is not in a turn, without waiting.
+    async fn save_aside(&mut self, session_id: &str) {
+        // Read now: a turn may begin before the save is written.
+        let history = match self.idle_history(session_id) {
+            saving::History::Helper(helper) => match helper.history().await {
+                Ok(history) => Some(Arc::new(history)),
+                Err(message) => {
+                    tracing::warn!(%message, "a conversation was not saved");
+                    return;
+                }
+            },
+            saving::History::Kept(history) => history,
+        };
+        let Ok(save) = self.save_of(session_id, saving::History::Kept(history)) else {
+            return;
+        };
+        let events = self.events.clone();
+        self.spawner.spawn(async move {
+            if let Err(message) = save.write().await {
+                let _ = events.try_send(Event::Code(CodeEvent::Error(message)));
+            }
+        });
+    }
+
+    /// Whether an agent works whose conversation is saved meanwhile.
+    fn turns_to_save(&self) -> bool {
+        self.live.values().any(|live| {
+            live.run
+                .as_ref()
+                .is_some_and(|run| run.capture_files && !run.settling())
+        })
+    }
+
+    /// Saves the conversations of working agents that are due, away from the actor.
+    async fn save_due(&mut self) {
+        let mut due = Vec::new();
+        for (id, live) in &mut self.live {
+            if let Some(task) = live.saves.task.take_if(|task| task.is_finished()) {
+                match task.await {
+                    Ok((Ok(took), _)) => live.saves.took = took,
+                    Ok((Err(message), elapsed)) => {
+                        // Tried again when it is next due, each time after a longer
+                        // wait; the save at the end of the turn says so if that fails
+                        // too.
+                        tracing::warn!(%message, "a working agent's conversation was not saved");
+                        live.saves.took = saving::failed(live.saves.took, elapsed);
+                        self.events.save_later(id, false);
+                    }
+                    Err(error) => tracing::warn!(%error, "a save stopped unexpectedly"),
+                }
+            }
+            let Some(run) = live
+                .run
+                .as_ref()
+                .filter(|run| run.capture_files && !run.settling())
+            else {
+                continue;
+            };
+            let Some(soon) = self.events.unsaved(id) else {
+                continue;
+            };
+            if live.saves.task.is_none()
+                && live
+                    .saves
+                    .last
+                    .is_none_or(|last| last.elapsed() >= saving::gap(soon, live.saves.took))
+            {
+                due.push((id.clone(), run.before.clone()));
+            }
+        }
+        for (id, before) in due {
+            let Ok(save) = self.save_of(&id, saving::History::Kept(before)) else {
+                continue;
+            };
+            if let Some(live) = self.live.get_mut(&id) {
+                live.saves.last = Some(std::time::Instant::now());
+                live.saves.task = Some(self.spawner.spawn(save.write_timed()));
+            }
+        }
+    }
+
+    fn can_undo(&self, session_id: &str) -> bool {
+        self.live.get(session_id).is_some_and(|live| {
             live.shared.undoable()
                 || (live.engine_session().is_some() && live.shared.snapshot_changed())
-        });
-        let mut ending = CodeEvent::TurnEnded {
-            session_id: session_id.to_owned(),
-            error,
-            undoable,
-        };
-        if let Err(message) = self.persist(session_id, Some(&ending)).await
-            && let CodeEvent::TurnEnded { error, .. } = &mut ending
-        {
-            *error = Some(match error.take() {
-                Some(previous) => format!("{previous}\n{message}"),
-                None => message,
+        })
+    }
+
+    /// The turn's own task (or its stop) is done and has taken its last snapshot: the
+    /// run now saves the conversation away from the actor and reports [`Finished`]
+    /// again. Until then the session is still at work.
+    fn begin_ending(&mut self, done: Finished) {
+        let undoable = self.can_undo(&done.session_id);
+        let save = self
+            .save_of(&done.session_id, self.idle_history(&done.session_id))
+            .map(|mut save| {
+                save.ending = Some(CodeEvent::TurnEnded {
+                    session_id: done.session_id.clone(),
+                    error: done.error.clone(),
+                    undoable,
+                });
+                save
             });
-        }
-        self.emit(ending).await;
+        let Some(run) = self
+            .live
+            .get_mut(&done.session_id)
+            .and_then(|live| live.run.as_mut())
+        else {
+            return;
+        };
+        run.ending = Some(Ending {
+            error: done.error.clone(),
+            undoable,
+            stopped: run.stopping,
+            halted: false,
+        });
+        let (events, finished) = (self.events.clone(), self.finished.clone());
+        let stopped = run.stopping;
+        run.task = self.spawner.spawn(async move {
+            let (session_id, generation) = (done.session_id, done.generation);
+            let error = finish_save(&events, &session_id, done.error, stopped, save).await;
+            let _ = finished
+                .send(Finished {
+                    session_id,
+                    generation,
+                    error,
+                })
+                .await;
+        });
     }
 
     async fn save_turn_results(&self, session_id: &str) {
@@ -3435,47 +4070,59 @@ impl Actor {
     }
 
     async fn finished(&mut self, done: Finished) {
-        if let Some(live) = self.live.get_mut(&done.session_id)
-            && live
-                .run
-                .as_ref()
-                .is_some_and(|run| run.generation == done.generation)
-        {
-            let run = live.run.take();
-            let error = done.error.clone();
-            if error.is_none()
-                && run
-                    .as_ref()
-                    .is_some_and(|run| run.capture_files && !run.stopping)
-            {
+        let Some(live) = self.live.get_mut(&done.session_id) else {
+            return;
+        };
+        let Some(run) = live.run.take_if(|run| run.generation == done.generation) else {
+            return;
+        };
+        let Some(ending) = run.ending else {
+            let results = done.error.is_none() && run.capture_files && !run.stopping;
+            live.run = Some(run);
+            if results {
                 self.save_turn_results(&done.session_id).await;
             }
-            self.end_turn(&done.session_id, done.error).await;
-            if error.is_some() {
-                self.hold_inbox(&done.session_id).await;
-            }
-            if let Some(run) = run.filter(|run| run.stopping) {
-                // What was asked of this session while it stopped, in order.
-                for command in run.deferred {
-                    self.dispatch(command).await;
-                }
-                return;
-            }
-            self.start_git(&done.session_id, GitAction::Refresh);
-            // What was queued meanwhile goes first; the goal and background results
-            // carry on after it.
-            if error.is_none() && self.send_waiting(&done.session_id).await {
-                return;
-            }
-            if let Err(message) = self
-                .goal_after_turn(&done.session_id, error.as_deref())
-                .await
-            {
-                self.emit(CodeEvent::Error(message)).await;
-            }
-            self.continue_background(&done.session_id).await;
-            self.report_idle(&done.session_id).await;
+            self.begin_ending(done);
+            return;
+        };
+        self.emit(CodeEvent::TurnEnded {
+            session_id: done.session_id.clone(),
+            error: done.error,
+            undoable: ending.undoable,
+        })
+        .await;
+        if ending.error.is_some() || ending.halted {
+            self.hold_inbox(&done.session_id).await;
         }
+        if !ending.stopped {
+            self.after_turn(&done.session_id, &ending).await;
+        }
+        // What was asked of this session while it stopped or was saved, in order.
+        for command in run.deferred {
+            self.dispatch(command).await;
+        }
+    }
+
+    /// What follows a turn that ended by itself.
+    async fn after_turn(&mut self, session_id: &str, ending: &Ending) {
+        self.start_git(session_id, GitAction::Refresh);
+        if ending.halted {
+            self.report_idle(session_id).await;
+            return;
+        }
+        // What was queued meanwhile goes first; the goal and background results
+        // carry on after it.
+        if ending.error.is_none() && self.send_waiting(session_id).await {
+            return;
+        }
+        if let Err(message) = self
+            .goal_after_turn(session_id, ending.error.as_deref())
+            .await
+        {
+            self.emit(CodeEvent::Error(message)).await;
+        }
+        self.continue_background(session_id).await;
+        self.report_idle(session_id).await;
     }
 
     async fn report_idle(&mut self, session_id: &str) {
@@ -3510,11 +4157,8 @@ impl Actor {
             self.pending_background.remove(session_id);
             return;
         }
-        if let Err(message) = self.persist(session_id, None).await {
-            self.pending_background.remove(session_id);
-            self.emit(CodeEvent::Error(message)).await;
-            return;
-        }
+        // The results are kept whether or not a turn can start with them.
+        self.save_aside(session_id).await;
         if self.paused_background.contains(session_id) {
             return;
         }
@@ -3549,10 +4193,18 @@ impl Actor {
         let Some(run) = live.run.take() else {
             return false;
         };
-        if run.stopping {
-            live.run = Some(run);
+        if run.settling() {
+            // It is over already; what is being saved is let finish.
+            live.run = Some(Running {
+                ending: run.ending.map(|ending| Ending {
+                    halted: true,
+                    ..ending
+                }),
+                ..run
+            });
             return true;
         }
+        self.events.records.stopped(session_id);
         run.task.abort();
         self.generation += 1;
         let generation = self.generation;
@@ -3584,6 +4236,8 @@ impl Actor {
             task,
             capture_files: run.capture_files,
             stopping: true,
+            before: None,
+            ending: None,
             deferred: Vec::new(),
         });
         true
@@ -3610,22 +4264,54 @@ impl Actor {
         false
     }
 
-    /// Shutdown only: waits for the turn that [`Self::stop_all`] has cancelled and
-    /// saves the conversation. Returns whether the turn's last snapshot is missing.
-    async fn stop_turn(&mut self, session_id: &str, notice: &str) -> bool {
-        let run = self
-            .live
-            .get_mut(session_id)
-            .and_then(|live| live.run.take());
-        if let Some(run) = run {
-            let _ = run.task.await;
-            self.end_turn(session_id, Some(notice.to_owned())).await;
-            return run.capture_files;
+    /// Shutdown only: waits for the turn that [`Self::stop_all`] has cancelled, saves
+    /// the conversation and says the turn ended.
+    async fn stop_turn(&self, session_id: String, run: Option<Running>) {
+        // First, so that closing takes nothing from it even if it runs out of time.
+        self.events.write_record_or_warn(&session_id).await;
+        let Some(run) = run else {
+            match self.persist(&session_id, None).await {
+                // Its helper remembers whatever the last turn did.
+                Ok(()) => self.events.remembered(&session_id).await,
+                Err(message) => self.emit(CodeEvent::Error(message)).await,
+            }
+            return;
+        };
+        let _ = run.task.await;
+        if let Some(ending) = run.ending {
+            // Its task has saved it, or said in the log why not.
+            self.emit(CodeEvent::TurnEnded {
+                session_id,
+                error: ending.error,
+                undoable: ending.undoable,
+            })
+            .await;
+            return;
         }
-        if let Err(message) = self.persist(session_id, None).await {
-            self.emit(CodeEvent::Error(message)).await;
-        }
-        false
+        let undoable = self.can_undo(&session_id);
+        let ended = |error| CodeEvent::TurnEnded {
+            session_id: session_id.clone(),
+            error: Some(error),
+            undoable,
+        };
+        let notice = sovra_core::code::board::STOPPED_BY_CLOSING.to_owned();
+        let event = match self
+            .persist(&session_id, Some(&ended(notice.clone())))
+            .await
+        {
+            Ok(()) if run.stopping => {
+                self.events
+                    .turn_over(&session_id, unfinished::Outcome::Stopped)
+                    .await;
+                ended(notice)
+            }
+            Ok(()) => {
+                self.events.remembered(&session_id).await;
+                ended(notice)
+            }
+            Err(message) => ended(format!("{notice}\n{message}")),
+        };
+        self.emit(event).await;
     }
 
     async fn stop_all(&mut self) {
@@ -3642,23 +4328,32 @@ impl Actor {
         }
         // Stopping has a limit, so in this order: every agent stops, every conversation
         // is saved, and the time left goes to the snapshots "Revert to here" uses.
-        for live in self.live.values() {
+        // What each was doing is noted before it is stopped, so it can be carried on.
+        let mut ending = Vec::new();
+        let mut without_snapshot = Vec::new();
+        for (id, live) in &mut self.live {
+            let run = live.run.take();
+            if run.as_ref().is_none_or(|run| !run.settling()) {
+                self.events.close_record(id);
+            }
             live.shared.stop_jobs();
             live.shared.decline_all();
-            if let Some(run) = &live.run {
+            if let Some(run) = run.as_ref().filter(|run| run.ending.is_none()) {
                 run.task.abort();
+                if run.capture_files {
+                    without_snapshot.push(id.clone());
+                }
             }
+            ending.push((id.clone(), run));
         }
-        let sessions: Vec<_> = self.live.keys().cloned().collect();
-        let mut without_snapshot = Vec::new();
-        for session in sessions {
-            if self
-                .stop_turn(&session, sovra_core::code::board::STOPPED_BY_CLOSING)
-                .await
-            {
-                without_snapshot.push(session);
-            }
-        }
+        // Agents that were working first, a few at a time.
+        ending.sort_by_key(|(_, run)| run.is_none());
+        futures::StreamExt::for_each_concurrent(
+            futures::stream::iter(ending),
+            SAVED_AT_ONCE,
+            |(id, run)| self.stop_turn(id, run),
+        )
+        .await;
         let snapshots = async {
             for session in without_snapshot {
                 if let (Some(live), Some(config)) = (self.live.get(&session), &self.config) {
@@ -3769,6 +4464,7 @@ impl Actor {
                 ),
             });
         }
+        self.put_behind(session_id).await;
         self.pending_background.remove(session_id);
         self.redo
             .insert(session_id.to_owned(), Redo { original, spans });
@@ -3915,6 +4611,7 @@ impl Actor {
             transcript: point.original.transcript.clone(),
         };
         self.persist(session_id, Some(&conversation)).await?;
+        self.put_behind(session_id).await;
         self.emit(conversation).await;
         self.emit(CodeEvent::Redone {
             session_id: session_id.to_owned(),
@@ -4166,20 +4863,9 @@ impl Actor {
         .await?;
         let fresh = self.book.sessions[0].clone();
         let copy = store::Conversation {
-            version: 1,
-            session_id: fresh.id.clone(),
-            folder: fresh.folder.clone(),
             transcript,
             history: file.history,
-            checkpoints: sovra_core::code::CheckpointLog::default(),
-            turn: 0,
-            next_call: 1,
-            trees: Vec::new(),
-            after_trees: Vec::new(),
-            rewind_points: Vec::new(),
-            shown_instructions: std::collections::BTreeSet::new(),
-            notices: Vec::new(),
-            engine_session: None,
+            ..store::Conversation::empty(&fresh)
         };
         self.save_copy(&fresh, copy).await
     }
@@ -4545,6 +5231,8 @@ impl Actor {
             self.titled.clone(),
             self.spawner.clone(),
         );
+        let after = self.after_interruption(&session_id).await;
+        let mark = leftovers::mark(self.events.records.run().as_ref(), &session_id);
         let mut preview = self.turn_preview().await;
         let live = self.live(&session, config).await?;
         live.shared.set_mode(session.mode);
@@ -4556,7 +5244,26 @@ impl Actor {
         };
         let shared = Arc::clone(&live.shared);
         let slot = Arc::clone(&live.engine);
-        let request = turn::with_notices(&live.shared.take_notices(), prompt.clone());
+        // What Sovra's own helper knew, when it worked here before.
+        let before = match &live.helper {
+            Some((_, _, helper)) => Some(Arc::new(helper.history().await?)),
+            None => live.pending_history.clone().map(Arc::new),
+        };
+        let notices = live.shared.take_notices();
+        let request = prompt.clone();
+        let task_notices = notices.clone();
+        begin_record(
+            &events,
+            &unfinished::Start {
+                shared: &shared,
+                serial: &live.access.serial,
+                request: &prompt,
+                shown: shown.as_deref(),
+                notices: &notices,
+                history: sovra_core::code::unfinished::History::WithEngine,
+                automatic,
+            },
+        );
         let started = if automatic {
             CodeEvent::ContinuationStarted {
                 session_id: session_id.clone(),
@@ -4570,6 +5277,8 @@ impl Actor {
         let _ = events.try_send(Event::Code(started));
         let task_spawner = spawner.clone();
         let task = spawner.spawn(async move {
+            // On disk before the engine can do anything.
+            events.write_record_or_warn(&session.id).await;
             let lock_slot = || {
                 slot.lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -4591,8 +5300,8 @@ impl Actor {
                 let running = lock_slot()
                     .clone()
                     .filter(|running| running.engine.id == chosen.id);
-                let (engine, joined) = if let Some(engine) = running {
-                    (engine, false)
+                let (engine, joined, lost) = if let Some(engine) = running {
+                    (engine, false, false)
                 } else {
                     let resume = shared
                         .engine_session
@@ -4611,6 +5320,7 @@ impl Actor {
                         version: env!("CARGO_PKG_VERSION"),
                         home: home.as_deref(),
                         without_key,
+                        mark: mark.clone(),
                     })
                     .await;
                     match start {
@@ -4622,12 +5332,13 @@ impl Actor {
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner) =
                                 Some((chosen.id.to_owned(), started.session.clone()));
+                            events.engine_opened(&session.id);
                             let _ = events.try_send(Event::Code(CodeEvent::EngineOptions {
                                 session_id: session.id.clone(),
                                 options,
                             }));
                             let joined = !started.resumed;
-                            (started, joined)
+                            (started, joined, joined && resume.is_some())
                         }
                         Err(message) => {
                             let _ = finished
@@ -4640,6 +5351,33 @@ impl Actor {
                             return;
                         }
                     }
+                };
+                if lost {
+                    let _ = events.try_send(Event::Code(CodeEvent::Notice {
+                        session_id: session.id.clone(),
+                        text: format!(
+                            "{} couldn't reopen its earlier conversation, so it was given a short summary of it instead.",
+                            chosen.name
+                        ),
+                    }));
+                }
+                // What the engine still has of an interrupted request is known only
+                // now: a reopened conversation remembers it, a new one does not.
+                let told = match &after {
+                    Some(after) => {
+                        let remembers = after.engine_remembers(!joined);
+                        shared.set_careful(after.careful(remembers));
+                        if !remembers
+                            && let sovra_core::code::unfinished::Interrupted::Known(record) =
+                                &after.doubt
+                        {
+                            events
+                                .records
+                                .doubt_more(&session.id, record.may_have_happened(false));
+                        }
+                        after.prompt(remembers, &request)
+                    }
+                    None => request.clone(),
                 };
                 let context = engine::context(
                     session.language.as_deref(),
@@ -4663,7 +5401,7 @@ impl Actor {
                         mode: session.mode,
                         os,
                         context: (!context.is_empty()).then_some(context),
-                        prompt: request.clone(),
+                        prompt: turn::with_notices(&task_notices, told),
                         named: named.clone(),
                     });
                 let result = preview::during(&mut preview, &shared, &events, run).await;
@@ -4727,9 +5465,13 @@ impl Actor {
             task,
             capture_files: true,
             stopping: false,
+            before,
+            ending: None,
             deferred: Vec::new(),
         });
         live.idle_reported = false;
+        live.saves.last = None;
+        self.events.save_later(&session_id, true);
         Ok(())
     }
 
@@ -5047,6 +5789,7 @@ impl Actor {
         if self.book.goals.contains_key(id) {
             self.emit_goal(id).await;
         }
+        self.tell_unfinished(id).await;
         Ok(())
     }
 }

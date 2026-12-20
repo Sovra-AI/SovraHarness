@@ -16,6 +16,7 @@ use sovra_core::code::agent_registry::{AgentRegistry, ResolvedAgent};
 use sovra_core::code::question::{self, QuestionPrompt, QuestionReply};
 use sovra_core::code::skills::{self, CodeSkill, SkillFiles};
 use sovra_core::code::subagent::{self, SubagentRequest};
+use sovra_core::code::unfinished::can_change;
 use sovra_core::code::webfetch::WebFetchRequest;
 use sovra_core::code::{
     AskReason, CallKind, CallState, CheckContext, CheckpointLog, CodeAgent, CodeAnswer, CodeCall,
@@ -107,6 +108,10 @@ pub(super) struct Shared {
     /// Messages typed while the helper works. The actor adds and removes them;
     /// the running turn takes the steered ones between steps.
     pub(super) inbox: Mutex<sovra_core::code::inbox::Inbox>,
+    /// Sovra stopped in the middle of a request, and a step of it may already have
+    /// happened: until a request ends well, every change asks
+    /// (`sovra_core::code::decide_carefully`).
+    careful: AtomicBool,
 }
 
 impl Shared {
@@ -176,6 +181,7 @@ impl Shared {
             engine_session: Mutex::new(None),
             engine_without_key: AtomicBool::new(false),
             inbox: Mutex::new(sovra_core::code::inbox::Inbox::default()),
+            careful: AtomicBool::new(false),
         }
     }
 
@@ -407,7 +413,30 @@ impl Shared {
 
     /// What this session's rules say about `action`.
     pub(super) fn decision(&self, action: &ToolAction, context: CheckContext) -> Decision {
-        sovra_core::code::decide(&lock(&self.rules), action, context)
+        self.judge(&lock(&self.rules), action, context)
+    }
+
+    /// What `rules` say about `action`, the more carefully after an interruption.
+    pub(super) fn judge(
+        &self,
+        rules: &PermissionSet,
+        action: &ToolAction,
+        context: CheckContext,
+    ) -> Decision {
+        if self.careful() {
+            sovra_core::code::decide_carefully(rules, action, context)
+        } else {
+            sovra_core::code::decide(rules, action, context)
+        }
+    }
+
+    /// Whether every change asks, because of an interruption ([`Self::careful`]).
+    pub(super) fn careful(&self) -> bool {
+        self.careful.load(Ordering::Acquire)
+    }
+
+    pub(super) fn set_careful(&self, careful: bool) {
+        self.careful.store(careful, Ordering::Release);
     }
 
     /// Delivers a reply to a question card after checking it fits the card.
@@ -733,6 +762,9 @@ pub(super) fn ask_note(reason: AskReason) -> &'static str {
         AskReason::OutsideProject => "This reaches outside the project folder.",
         AskReason::Unsandboxed => "Commands run on this computer without a sandbox.",
         AskReason::Risky => "This looks risky (it may delete files or need admin rights).",
+        AskReason::Interrupted => {
+            "Sovra stopped in the middle of this agent's last request, so for now every change asks."
+        }
     }
 }
 
@@ -1719,10 +1751,16 @@ impl Job {
                         call_id: &self.row.call_id,
                         // Scripts can tell which Code session runs them, as OpenCode's
                         // OPENCODE_SESSION_ID lets them.
-                        extra_env: &[(
+                        // The run's mark finds what is left if Sovra dies meanwhile.
+                        extra_env: &std::iter::once((
                             std::ffi::OsString::from("SOVRA_CODE_SESSION_ID"),
                             std::ffi::OsString::from(session_id.as_str()),
-                        )],
+                        ))
+                        .chain(super::leftovers::mark(
+                            self.events.records.run().as_ref(),
+                            &session_id,
+                        ))
+                        .collect::<Vec<_>>(),
                     },
                     &output_tx,
                     stop,
@@ -1829,7 +1867,7 @@ impl ProjectAccess for Access {
             let context = self.context();
             let mut result = (None, Decision::Allow);
             for action in &actions {
-                let decision = sovra_core::code::decide(&rules, action, context);
+                let decision = self.shared.judge(&rules, action, context);
                 if matches!(decision, Decision::Deny(_)) {
                     return (Some(action), decision);
                 }
@@ -1959,6 +1997,12 @@ impl ProjectAccess for Access {
         }
         call.state = CallState::Running;
         self.show(&call);
+        // Noted before it runs, so whatever happens next Sovra never says it did not.
+        if can_change(call.kind) || matches!(decision, Decision::Ask(_)) {
+            self.events
+                .write_record_or_warn(&self.shared.session_id)
+                .await;
+        }
         // A picture or a PDF goes to the helper as media, as `OpenCode` reads them.
         if let CodeToolRequest::Read { path, .. } = &request
             && sovra_core::code::is_media_path(path)

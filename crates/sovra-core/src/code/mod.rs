@@ -46,6 +46,7 @@ pub mod title;
 mod tools;
 pub mod truncate;
 mod turns;
+pub mod unfinished;
 pub mod usage;
 pub mod visible;
 pub mod webfetch;
@@ -92,7 +93,7 @@ pub use output::{
 pub use path::{ProjectPath, resolve};
 pub use permissions::{
     AskReason, CheckContext, Decision, DenyReason, PermissionRule, PermissionSet, RuleEffect,
-    RuleTarget, ToolAction, decide, proposal,
+    RuleTarget, ToolAction, decide, decide_carefully, proposal,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -502,6 +503,25 @@ pub enum CodeCommand {
         session_id: String,
         input: String,
     },
+    /// Lets an interrupted agent go on with what it was doing, after checking what may
+    /// already have happened ([`CodeEvent::Unfinished`]).
+    CarryOn {
+        session_id: String,
+    },
+    /// The person leaves an interrupted agent as it is: the offer goes, the
+    /// conversation and any waiting messages stay. Answers with
+    /// [`CodeEvent::Unfinished`].
+    LeaveIt {
+        session_id: String,
+    },
+    /// Stops programs an earlier run started for this agent that are still going,
+    /// as told in [`CodeEvent::Leftovers`], then carries on when `carry_on`. Each is
+    /// checked again first, so nothing else is ever stopped.
+    StopLeftovers {
+        session_id: String,
+        programs: Vec<unfinished::EarlierProgram>,
+        carry_on: bool,
+    },
     /// Stops the running turn: waiting cards are declined and commands stopped.
     Stop {
         session_id: String,
@@ -704,6 +724,19 @@ pub enum CodeEvent {
     AgentNotStarted {
         title: String,
         message: String,
+    },
+    /// Sovra stopped while this agent was working, and this is what it knows of it.
+    /// `None` once the agent works again or the person chose [`CodeCommand::LeaveIt`].
+    Unfinished {
+        session_id: String,
+        interrupted: Option<unfinished::Interrupted>,
+    },
+    /// What is known of programs an earlier run started for this interrupted agent.
+    /// Told with each offer, again just before it carries on, and after
+    /// [`CodeCommand::StopLeftovers`].
+    Leftovers {
+        session_id: String,
+        leftovers: unfinished::Leftovers,
     },
     /// The person has looked at this session since it last had news.
     Seen {
@@ -1441,8 +1474,10 @@ impl CodeState {
             // changes until the person accepts a folder.
             CodeEvent::SessionIdle { .. }
             | CodeEvent::FolderSuggested { .. }
-            // The board has already taken this in.
-            | CodeEvent::Seen { .. } => {}
+            // The board has already taken these in.
+            | CodeEvent::Seen { .. }
+            | CodeEvent::Unfinished { .. }
+            | CodeEvent::Leftovers { .. } => {}
             CodeEvent::Inbox {
                 session_id,
                 messages,

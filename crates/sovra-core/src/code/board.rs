@@ -16,6 +16,7 @@ use serde::Serialize;
 use super::goal::GoalStatus;
 use super::inbox::Delivery;
 use super::question::QuestionPrompt;
+use super::unfinished::{Interrupted, Leftovers};
 use super::visible::visible;
 use super::{
     CallState, CodeCall, CodeEvent, CodeSessionSummary, CodeTranscript, MAX_REQUEST_BYTES, Request,
@@ -219,6 +220,12 @@ pub struct AgentCard {
     pub last_words: String,
     /// It has worked since Sovra started, so other agents may be told about it.
     pub active: bool,
+    /// Sovra stopped while it was working. It stands under [`AgentState::Stuck`] until
+    /// it is carried on or left.
+    pub unfinished: Option<Interrupted>,
+    /// What is known of programs its interrupted run left going; `None` until Sovra
+    /// has looked.
+    pub leftovers: Option<Leftovers>,
     /// Its place among the saved sessions, newest first: what orders cards that
     /// nothing has happened to yet.
     place: i64,
@@ -418,6 +425,18 @@ impl AgentCard {
             }
             None => self.finish(now),
         }
+        // A command the person ran themselves does not carry the agent on.
+        self.interrupted(now);
+    }
+
+    /// Stands as interrupted, if it is and nothing runs.
+    fn interrupted(&mut self, now: Timestamp) {
+        if let Some(interrupted) = &self.unfinished
+            && !self.turn
+        {
+            self.doing = interrupted.line();
+            self.enter(AgentState::Stuck, now);
+        }
     }
 
     fn finish(&mut self, now: Timestamp) {
@@ -486,6 +505,39 @@ impl AgentBoard {
             ))
         });
         cards
+    }
+
+    /// Agents Sovra stopped in the middle of their work that are offered Carry on,
+    /// by number.
+    pub fn interrupted(&self) -> Vec<&AgentCard> {
+        self.by_number()
+            .into_iter()
+            .filter(|card| {
+                !card.turn
+                    && card
+                        .unfinished
+                        .as_ref()
+                        .is_some_and(|interrupted| !interrupted.dismissed())
+            })
+            .collect()
+    }
+
+    /// The interrupted agents that **Carry on all** carries on: none was in the middle
+    /// of a step, and none is known to have left a program going. The others are for
+    /// the person to look at one by one.
+    pub fn carry_on_together(&self) -> Vec<&AgentCard> {
+        self.interrupted()
+            .into_iter()
+            .filter(|card| {
+                card.unfinished
+                    .as_ref()
+                    .is_some_and(Interrupted::nothing_unfinished)
+                    && card
+                        .leftovers
+                        .as_ref()
+                        .is_none_or(|leftovers| leftovers.programs().is_empty())
+            })
+            .collect()
     }
 
     /// The agents that get a pane on the Agents page, in number order: the first
@@ -748,9 +800,35 @@ impl AgentBoard {
                 self.card(session_id)?.ended(error.as_deref(), now);
                 Some(session_id)
             }
+            CodeEvent::Unfinished {
+                session_id,
+                interrupted,
+            } => {
+                let card = self.card(session_id)?;
+                let was = card.unfinished.is_some();
+                card.unfinished.clone_from(interrupted);
+                if interrupted.is_none() {
+                    card.leftovers = None;
+                }
+                card.interrupted(now);
+                if was && interrupted.is_none() && !card.turn && card.state == AgentState::Stuck {
+                    "Stopped".clone_into(&mut card.doing);
+                    card.enter(AgentState::Quiet, now);
+                }
+                Some(session_id)
+            }
+            CodeEvent::Leftovers {
+                session_id,
+                leftovers,
+            } => {
+                self.card(session_id)?.leftovers = Some(leftovers.clone());
+                Some(session_id)
+            }
             CodeEvent::Seen { session_id } => {
                 let card = self.card(session_id)?;
-                if matches!(card.state, AgentState::Finished | AgentState::Stuck) {
+                if matches!(card.state, AgentState::Finished | AgentState::Stuck)
+                    && card.unfinished.is_none()
+                {
                     card.enter(AgentState::Quiet, now);
                 }
                 Some(session_id)

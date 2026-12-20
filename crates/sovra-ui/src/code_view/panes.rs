@@ -543,6 +543,7 @@ impl CodeView {
                             .child(heading),
                     ),
             )
+            .children(self.carry_on_all(cx))
             .child(
                 design::primary_button("code-agents-new", "New agent", cx)
                     .icon(IconName::Plus)
@@ -899,6 +900,7 @@ impl CodeView {
             .child(header)
             .child(caption(row.place.clone(), cx).flex_shrink_0().truncate())
             .child(status)
+            .children(self.unfinished_note("card", &row.id, cx))
             .child(self.pane_tail(row, cx))
             .children(shared.map(|shared| {
                 div()

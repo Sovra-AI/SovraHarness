@@ -1641,6 +1641,7 @@ fn code_action(name: &str) -> Option<sovra_core::skills::SkillAction> {
         "new-agent" => Some(SkillAction::CodeNewAgent),
         "code-fork" => Some(SkillAction::CodeFork),
         "code-save" => Some(SkillAction::CodeSave),
+        "carry-on" => Some(SkillAction::CodeCarryOn),
         _ => None,
     }
 }

@@ -14,6 +14,7 @@ mod new_agent;
 mod panes;
 mod review;
 mod transcript;
+pub(crate) mod unfinished;
 mod waiting;
 
 use sovra_core::code::engine::EngineInstall;
@@ -1327,6 +1328,8 @@ impl CodeView {
             | CodeEvent::ConversationRestored { .. }
             | CodeEvent::Peeked { .. }
             | CodeEvent::Seen { .. }
+            | CodeEvent::Unfinished { .. }
+            | CodeEvent::Leftovers { .. }
             | CodeEvent::BroughtIn { .. }
             | CodeEvent::Undone { .. } => {}
             // Summarising and carrying on after a background command are work too.
@@ -2539,6 +2542,7 @@ impl CodeView {
                         }),
                 )
             }))
+            .children(self.unfinished_note("open", &session.id, cx))
             .children(self.copy_note(&session.id, cx));
         // While More or the board panel is open the conversation is what gives way:
         // each may take half the pane, and a floor under the conversation as well
