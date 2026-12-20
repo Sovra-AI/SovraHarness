@@ -2368,10 +2368,18 @@ impl CodeView {
             Strip::More => Some(self.more_strip(&session, snapshot, cx)),
             Strip::None => None,
         };
+        // The terminal can be taller than the strip: the strip then stays on the
+        // terminal's last rows, where the prompt and the newest output are.
+        let console = self.panels.strip == Strip::Console;
+        let strip_end = self.logs.of("console-strip");
         let strip = strip.map(|panel| {
-            div()
-                .id("code-strip-scroll")
-                .test_support()
+            let strip = div().id("code-strip-scroll").test_support();
+            let strip = if console {
+                strip_end.attach(strip, cx)
+            } else {
+                strip
+            };
+            strip
                 .w_full()
                 .min_w_0()
                 .flex_shrink_0()
