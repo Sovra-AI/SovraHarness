@@ -13,6 +13,17 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.42.0] — 2026-12-20
+
+- **Open Code's Terminal from Skills or with `/code-terminal`.** The new card
+  **Type commands in your project yourself** opens the terminal of the agent you
+  have open; with no project open it says to open one first.
+- **The terminal's keyboard is complete.** Function keys (F1 to F12) and Insert
+  reach the program, arrow keys work in editors and pagers such as vim and less,
+  and Ctrl+Shift+V pastes on Linux and Windows.
+- **Pasting is safer.** A program that supports it receives pasted text as one
+  paste, so a pasted block of lines is not run line by line.
+
 ## [0.41.0] — 2026-12-20
 
 - **Close Sovra and your agents carry on.** Closing the window while something is running
@@ -5295,7 +5306,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.41.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.42.0...HEAD
+[0.42.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.39.1...v0.40.0
 [0.39.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.39.0...v0.39.1
