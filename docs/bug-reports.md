@@ -2,8 +2,10 @@
 
 Open **Settings → Bug reports**, choose **Report a problem with Sovra** in
 Skills, or type `/report-bug` in chat. Use **Describe a problem on GitHub** for
-a freeze, an incorrect result, or another problem you can describe. GitHub opens
-in your browser for you to review and post the issue.
+a freeze, an incorrect result, or another problem you can describe. Switch to
+your browser to review and post the GitHub issue. If you can't find the tab,
+choose **Copy report link** and paste it into your browser. Sign in to GitHub
+there if asked.
 
 When Sovra detects a Rust panic, it saves one recent record on this computer.
 If automatic delivery is off or needs your help, the app shows a report button
