@@ -20,6 +20,8 @@ struct Store {
     vector_commits: AtomicU64,
     configuration_gate: Mutex<Option<async_channel::Receiver<()>>>,
     configuration_calls: AtomicU64,
+    /// How often the worker asked whether remembering is on.
+    policy_reads: AtomicU64,
     sources: Mutex<Vec<Episode>>,
     recalls: Mutex<Vec<RecallQuery>>,
     recall_gate: Mutex<Option<async_channel::Receiver<()>>>,
@@ -205,6 +207,7 @@ impl MemoryStore for Store {
         Ok(())
     }
     async fn memory_policy(&self) -> Result<MemoryPolicy, MemoryError> {
+        self.policy_reads.fetch_add(1, Ordering::SeqCst);
         Ok(MemoryPolicy {
             enabled: self.enabled.load(Ordering::SeqCst),
             generation: self.generation.load(Ordering::SeqCst),

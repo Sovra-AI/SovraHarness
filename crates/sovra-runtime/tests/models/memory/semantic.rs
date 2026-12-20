@@ -124,6 +124,17 @@ async fn a_page_that_meets_a_setting_still_being_applied_is_looked_at_again() {
     // Storage says remembering is off while the worker still believes it is on,
     // and there is a new saved detail to prepare.
     store.enabled.store(false, Ordering::SeqCst);
+    // A page the worker began while remembering was still on may be part way
+    // through: on a busy computer it would prepare the new detail and count as a
+    // commit made while off. Wait until the worker has asked again, or has
+    // plainly finished, before adding the detail.
+    let asked = store.policy_reads.load(Ordering::SeqCst);
+    let _ = tokio::time::timeout(Duration::from_secs(2), async {
+        while store.policy_reads.load(Ordering::SeqCst) == asked {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
     let mut coffee = store.facts.lock().unwrap()[0].clone();
     coffee.id = FactId("fact:coffee".into());
     coffee.content = "User drinks coffee in the morning".into();
