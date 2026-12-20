@@ -74,10 +74,18 @@ impl CodeView {
             cx.theme().foreground
         });
         let paper = t.terminal_colour(style.bg);
-        // A program that paints its own background and leaves the text colour alone
-        // expects it to show: take whichever of the pane's two colours stands out.
+        // The cursor is the reverse of what it sits on, as is inverse text.
+        let (ink, paper) = if style.inverse == span.cursor {
+            (ink, paper)
+        } else {
+            (paper.unwrap_or(t.code_background), Some(ink))
+        };
+        // Text on a painted background has to stand out from it. The named colours
+        // are this theme's inks, so "white on red" or plain text on a program's own
+        // dark bar can come out dark on dark: take whichever of the pane's two
+        // colours shows instead.
         let ink = match paper {
-            Some(paper) if style.fg == sovra_core::code::console::ConsoleColor::Default => {
+            Some(paper) if (ink.l - paper.l).abs() < t.terminal_min_lightness_gap => {
                 let (text, page) = (cx.theme().foreground, t.code_background);
                 let (light, dark) = if text.l > page.l {
                     (text, page)
@@ -87,12 +95,6 @@ impl CodeView {
                 if paper.l < 0.5 { light } else { dark }
             }
             _ => ink,
-        };
-        // The cursor is the reverse of what it sits on, as is inverse text.
-        let (ink, paper) = if style.inverse == span.cursor {
-            (ink, paper)
-        } else {
-            (paper.unwrap_or(t.code_background), Some(ink))
         };
         let mut part = div().flex_shrink_0().text_color(ink).child(span.text);
         if let Some(paper) = paper {

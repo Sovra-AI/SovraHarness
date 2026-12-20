@@ -350,6 +350,9 @@ pub struct SovraTokens {
     /// as text on `code_background` in its theme, so "black" and "white" are inks,
     /// not the literal colours.
     pub terminal: [Hsla; 16],
+    /// Text closer than this in lightness to the background a terminal program
+    /// painted behind it is redrawn in the pane's light or dark colour.
+    pub terminal_min_lightness_gap: f32,
     /// QR codes stay black on white in both themes: phone cameras read that reliably.
     pub scan_code_dark: Hsla,
     pub scan_code_light: Hsla,
@@ -725,6 +728,7 @@ fn build_tokens(cx: &App) -> SovraTokens {
             ]
         }
         .map(colour),
+        terminal_min_lightness_gap: 0.4,
         scan_code_dark: colour(0x00_00_00),
         scan_code_light: colour(WHITE),
     }
