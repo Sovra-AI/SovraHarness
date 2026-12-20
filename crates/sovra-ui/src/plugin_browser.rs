@@ -982,10 +982,14 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                             shell.leave_workspace(WorkspaceExit::Back, cx);
                         })),
                     )
-                    .child(if narrow {
-                        title.text_ellipsis()
-                    } else {
-                        title.whitespace_normal()
+                    // The smallest pane has room for a few letters of the name at most;
+                    // "Tr…" said nothing, so the page's own heading names it there.
+                    .child(match shell.plugins.width_class {
+                        design::WidthClass::Compact => div().flex_1(),
+                        design::WidthClass::Medium => title.text_ellipsis(),
+                        design::WidthClass::Expanded
+                        | design::WidthClass::Large
+                        | design::WidthClass::ExtraLarge => title.whitespace_normal(),
                     })
                     .children(crate::plugin_workspace::WorkspaceView::copy_button(
                         view, cx,

@@ -6,5 +6,5 @@
   [What a workspace can reach](docs/plugin-workspaces.md#what-a-workspace-can-reach).
 - **A plugin's page keeps its room in a small window.** At large text sizes the
   workspace toolbar took three rows and pushed the page out of view. In a narrow
-  window it now keeps to one row: **Back**, the page's name, **Reopen** and the
-  shield.
+  window it now keeps to one row: **Back**, the page's name when there is room,
+  **Reopen** and the shield.
