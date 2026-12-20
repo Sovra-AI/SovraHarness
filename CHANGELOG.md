@@ -13,6 +13,41 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.37.0] — 2026-12-20
+
+- **Watch every coding agent work, side by side.** Code's **Agents** page now shows
+  a live pane for each agent instead of a status card: what it is writing and doing
+  as it happens, the whole step or question it waits for with **Allow** and
+  **Don't allow**, and its own message box, so you can answer or redirect any agent
+  without opening it. Four panes fit across a wide monitor and two in a 1280-pixel
+  window; a small window folds them into a list with one open. After a restart the
+  panes fill from the saved conversations. See
+  [Many coding agents at once](docs/coding-agents.md#the-agents-page).
+- **Each agent keeps its own number.** Panes stay in number order, and the first
+  nine never change places when an agent starts working or needs you; a later
+  agent joins while something is happening to it. Ctrl+1 to 9 (⌘ on a Mac) goes to that agent,
+  Ctrl+Shift+] and [ to the next and previous, Ctrl+Shift+U to the next one that
+  needs you, Enter opens it and Esc comes back. Up, Down, Page Up and Page Down
+  scroll a long waiting step in the pane that has the keyboard. The list at the left shows the
+  numbers too, and names who is doing the work.
+- **Changed:** on the list and the Agents page the button to refuse a step now reads
+  **Don't allow** instead of Decline. Dev servers and logs still need a terminal
+  outside Sovra, and agents still stop when Sovra closes;
+  [the guide lists what the page does not replace](docs/coding-agents.md#what-still-needs-a-terminal).
+- **Fixed:** a message you sent from Code no longer comes back in the message box
+  after Sovra restarts. A hint such as "Open this agent to use that command" no
+  longer shows a **Retry** button, and a pane shows a repeated Sovra notice once.
+
+- **Every page that runs someone else's code says it is sealed in.** A plugin's
+  workspace and a screen made from a description now show **Sealed box** in their
+  toolbar, with the same shield as the Plugins page. Point at it to read what the
+  page cannot reach; press it for the plain-words guide. A screen's **Allow** card
+  starts with the same words. See
+  [What a workspace can reach](docs/plugin-workspaces.md#what-a-workspace-can-reach).
+- **A plugin's toolbar keeps to one row in a narrow window too.** As well as in a
+  short window, a narrow pane now shows **Back**, **Reopen** and the shield on one
+  row, and leaves out the page's name where only a few letters of it would fit.
+
 ## [0.36.0] — 2026-12-20
 
 - **Report a Sovra crash in one click.** Open a prefilled GitHub draft from the crash notice, or choose automatic reporting through your connected GitHub account.
@@ -5164,7 +5199,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.36.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.37.0...HEAD
+[0.37.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.3...v0.36.0
 [0.35.3]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.2...v0.35.3
 [0.35.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.1...v0.35.2
