@@ -389,6 +389,17 @@ impl RemoteEndpoint for RemoteMesh {
 
     fn address(&self) -> PeerAddress {
         let mut address = peer_address(self.primary());
+        // macOS can reach a connected phone on a point-to-point IPv6 interface
+        // even when iroh reports only IPv4. Include the same route in the
+        // invitation and each authenticated Hello, or switching back loses it.
+        #[cfg(target_os = "macos")]
+        if let Ok(interfaces) = if_addrs::get_if_addrs() {
+            let direct = interfaces
+                .into_iter()
+                .filter(|interface| interface.is_p2p() && interface.is_oper_up())
+                .map(|interface| interface.ip());
+            add_private_routes(&mut address.addrs, &self.primary().bound_sockets(), direct);
+        }
         // Name a relay this computer is on; before any connects, the first configured one.
         // Phones dial every public relay anyway, so the name only needs to be a real one.
         address.relay = self
@@ -500,6 +511,27 @@ impl RemoteReply for Reply {
             return Err(TransportError::Closed);
         }
         Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn add_private_routes(
+    hints: &mut Vec<String>,
+    sockets: &[SocketAddr],
+    ips: impl IntoIterator<Item = IpAddr>,
+) {
+    for ip in ips {
+        let IpAddr::V6(v6) = ip else { continue };
+        if !v6.is_unique_local() {
+            continue;
+        }
+        if let Some(socket) = sockets.iter().find(|socket| {
+            socket.is_ipv6()
+                && socket.port() != 0
+                && (socket.ip().is_unspecified() || socket.ip() == ip)
+        }) {
+            hints.push(SocketAddr::new(ip, socket.port()).to_string());
+        }
     }
 }
 

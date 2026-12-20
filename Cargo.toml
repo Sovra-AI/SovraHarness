@@ -82,6 +82,7 @@ getrandom = "0.4.3"
 # Peer-to-peer QUIC dialled by public key, with hole punching and encrypted relay
 # fallback (MIT OR Apache-2.0, rustls over ring, no OpenSSL). Stable wire protocol and
 # API since 1.0; see docs/groups.md. Metrics off: nothing reports out.
+if-addrs = "0.15.0"
 iroh = { version = "1.4.1", default-features = false, features = ["tls-ring", "portmapper"] }
 # Fleet-wide broadcast of signed audit checkpoints over the same iroh endpoint
 # (MIT OR Apache-2.0). Metrics off, like iroh: nothing reports out.

@@ -24,6 +24,9 @@ sovra-core = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+if-addrs = { workspace = true }
+
 [dev-dependencies]
 # Tests need a reactor for iroh; library code never names tokio — the runtime owns it.
 tokio = { workspace = true }

@@ -631,3 +631,31 @@ fn the_packaged_relay_sets_only_limits_the_relay_enforces() {
     // iroh-relay 1.4.1 reads these two and ignores them; setting them only misleads.
     assert!(!settings.iter().any(|line| line.starts_with("accept_conn_")));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn phone_hints_keep_the_private_ipv6_route_only_on_a_listening_socket() {
+    let direct: IpAddr = "fd09::1".parse().unwrap();
+    let mut hints = vec!["192.168.1.1:5000".to_owned()];
+    let sockets = [
+        "0.0.0.0:5000".parse().unwrap(),
+        "[::]:6000".parse().unwrap(),
+    ];
+    add_private_routes(
+        &mut hints,
+        &sockets,
+        [
+            direct,
+            direct,
+            "fe80::1".parse().unwrap(),
+            "2001:db8::1".parse().unwrap(),
+            "127.0.0.1".parse().unwrap(),
+        ],
+    );
+    PairingTicket::fit_addresses(&mut hints);
+    assert_eq!(hints, ["192.168.1.1:5000", "[fd09::1]:6000"]);
+    let mut absent = Vec::new();
+    add_private_routes(&mut absent, &sockets[..1], [direct]);
+    add_private_routes(&mut absent, &["[::1]:6000".parse().unwrap()], [direct]);
+    assert_eq!(absent, Vec::<String>::new());
+}

@@ -167,6 +167,12 @@ rather than retaining an unbounded replay ledger. UI mutations require an
 observation revision; data queries share the sequence counter. Invalid requests
 consume their admitted sequence, avoiding ambiguous reuse after rejection.
 
+The macOS phone adapter adds unique-local IPv6 addresses of active point-to-point
+interfaces to pairing and Hello address hints only for a matching listening socket.
+This can expose a private interface address to someone who sees a pairing link or
+to a paired phone. These extra hints are not added to the public lookup record.
+The connection still verifies the paired identity.
+
 Connection handling caps live connections at 16, applies handshake/read/reply
 deadlines, and closes a connection after three pairing/authorization refusals.
 The actor separates paired and unpaired request budgets and rechecks authorization

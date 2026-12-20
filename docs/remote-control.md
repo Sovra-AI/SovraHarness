@@ -82,6 +82,12 @@ code and, away from that network, through n0's public Iroh relays over TCP 443; 
 punches a direct UDP path when the networks allow one. Relays forward packets that are
 end-to-end encrypted between the two keys and see only which keys talk and how much.
 
+On macOS the pairing code and subsequent Hello replies also include private IPv6
+addresses on active point-to-point connections when the phone endpoint listens
+there. This lets a phone use a direct connection such as a paired development
+device's USB network, even when it cannot reach a public relay. A cable alone
+does not create this route. The operating system must provide the connection.
+
 Iroh keeps an endpoint on one home relay, and a phone makes first contact through *that*
 relay. Some mobile networks filter some relays: on a UAE 4G network every TLS handshake to
 the Singapore and Frankfurt relays was cut while the US relays worked, and the desktop had

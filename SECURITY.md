@@ -180,6 +180,9 @@ requires the result ID, session and current version to fetch its contents.
 A pairing code can include a computer name. Anyone who sees the code can read
 that name. The phone identifies each computer by its public key, even when
 labels match. Each computer grants access independently.
+On macOS, the code and replies to paired phones may include private IPv6 addresses
+of active point-to-point interfaces, including a VPN or connected development device.
+Keep the code private.
 
 **Disconnect** revokes the selected phone. A phone can remove only its own
 authenticated identity. Disconnecting the last phone stops listening and
