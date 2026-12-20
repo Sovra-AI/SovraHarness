@@ -763,6 +763,17 @@ impl CodeView {
         self.consoles_open(session_id, cx).len() < MAX_PER_AGENT
     }
 
+    /// Whether this terminal pane was just asked for and has not been shown yet:
+    /// the page brings it into view.
+    pub(super) fn terminal_arriving(session_id: &str, console: u32, cx: &App) -> bool {
+        cx.try_global::<ConsolePanes>().is_some_and(|panes| {
+            panes
+                .focus_next
+                .as_ref()
+                .is_some_and(|(id, number)| id == session_id && *number == console)
+        })
+    }
+
     /// The numbers of this agent's terminals, for the Agents page to give each a pane.
     pub(super) fn terminal_panes(&self, session_id: &str, cx: &App) -> Vec<u32> {
         self.consoles_open(session_id, cx)

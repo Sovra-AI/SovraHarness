@@ -604,6 +604,9 @@ impl CodeView {
                 if open {
                     let terminals = self.terminal_panes(&row.id, cx);
                     for &console in &terminals {
+                        if Self::terminal_arriving(&row.id, console, cx) {
+                            self.panes.scroll.scroll_to_item(children);
+                        }
                         page = page.child(h_flex().w_full().min_w_0().flex_shrink_0().child(
                             self.terminal_pane(row, console, terminals.len() > 1, window, cx),
                         ));
@@ -626,10 +629,10 @@ impl CodeView {
                 );
             }
             for group in cells.chunks(columns) {
-                if reveal.as_ref().is_some_and(|id| {
-                    group
-                        .iter()
-                        .any(|(row, terminal)| terminal.is_none() && row.id == *id)
+                // The row of the pane asked for, or of a terminal just opened.
+                if group.iter().any(|(row, terminal)| match terminal {
+                    None => reveal.as_ref() == Some(&row.id),
+                    Some((console, _)) => Self::terminal_arriving(&row.id, *console, cx),
                 }) {
                     self.panes.scroll.scroll_to_item(children);
                 }
