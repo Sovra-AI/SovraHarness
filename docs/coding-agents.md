@@ -19,24 +19,127 @@ what was decided and what is still open. The rest of the Code tab is in
    separate folder on its own branch (a Git worktree), so two agents never write
    over each other. A project that is not in Git has no copies; the page says so if
    you try.
-3. **Agents** (⌘⇧A, or Ctrl+Shift+A, or `/coding-agents`) shows a card for each one
-   under **Needs you**, **Couldn't finish**, **Finished**, **Working** and
-   **Earlier**. The list at the left has the same groups. **Allow**, **Decline** and
-   the answers to a question are on the card, so you need not open the agent.
+3. **Agents** (⌘⇧A, or Ctrl+Shift+A, or `/coding-agents`) shows every agent side
+   by side, each in its own live pane: what it is writing and doing, what it waits
+   for, and a box to write to it. You need not open an agent to follow it, answer
+   it or steer it. See [The Agents page](#the-agents-page).
 4. **Notifications.** The bell, the computer's own notification and a connected
    phone say when an agent needs your OK, has a question, finished or got stuck.
    Clicking one opens that agent. Looking at an agent clears its news.
 5. **Bring into project.** Offered each time an agent in its own copy finishes, on
-   its card and under its conversation, this adds its changes to the project. If it
+   its pane and under its conversation, this adds its changes to the project. If it
    changed nothing, Sovra says there is nothing new to bring in and stops offering it. Uncommitted work is committed first. If the changes do not fit
    together, the project is left exactly as it was and Sovra says why. Sovra also
    refuses, and changes nothing, when the project has a merge of your own that isn't
    finished, or when the copy still has files in conflict. The reason is shown beside
-   the button, on the card and under the conversation. Own copies need Git 2.38 or newer. A card warns
+   the button, on the pane and under the conversation. Own copies need Git 2.38 or newer. A pane warns
    early when two agents changed the same file.
 
 The two shortcuts work anywhere in Code, including straight after Code opens and
 after a panel such as **Terminal** is closed.
+
+### The Agents page
+
+The page fills the Code pane with one pane per agent.
+
+- **Every agent has a number.** It gets the lowest free number when it starts and
+  keeps it, also after Sovra restarts, until you archive it. Panes stand in number
+  order. The first nine agents by number always have a pane, and no pane changes
+  its place in that order because an agent starts working or needs you; a row only
+  grows taller to show what its agent waits for. An agent numbered ten or above
+  joins, at its place in the order, while something is happening to it. The list at the
+  left shows the same number on each row and stays grouped under **Needs you**,
+  **Couldn't finish**, **Finished**, **Working** and **Earlier**.
+- **How many show.** As many panes stand side by side as fit, each at least 25rem
+  wide and never more than four across: four on a wide monitor, two in a
+  1280-pixel window. More agents make more rows and the page scrolls. In that
+  medium-sized window the list at the left steps aside while the page is in front,
+  so two panes fit; Ctrl+Shift+J (⌘⇧J) shows it again. In a small window, or at a
+  large text size, the panes fold into a list with one of them open; press a row to
+  open that one in its place.
+- **What a pane shows.** Its number, title, who does the work (Claude, Codex, Grok,
+  OpenCode, or for Sovra's own helper the model it uses once one is set), the
+  project and branch, and its state in words: **Needs you**, **Couldn't finish**,
+  **Finished**, **Working** or **Earlier**. Below that is what the agent wrote and
+  did, newest last. It is plain text: you can scroll it, select it and copy it. It
+  scrolls inside the pane, so a long conversation never makes a pane taller. It
+  follows the newest line unless you scrolled up to read. A pane holds the newest
+  40 entries and says how many earlier ones there are; long ones are shortened.
+  Open the agent for the whole conversation with its formatting and changes.
+- **Answering.** When an agent waits for you its pane gets a heavier border, a
+  bell and the words **Needs you**, and shows the whole step or question, however
+  long, with **Allow**, **Don't allow** or the offered answers. A long one scrolls
+  in its own room, and the pane says when there is more of it than shows: scroll
+  it, or with the keyboard on that pane press the Down arrow or Page Down, before
+  you allow it. A question with
+  more than four answers, several questions at once, or an answer in your own
+  words is answered in the opened agent; the pane has a button that opens it.
+- **Writing to any agent.** Each pane has its own message box. Type and press
+  Enter or **Send**; the agent need not be the one that is open. A working agent
+  reads the message when its current step ends, and the pane says how many
+  messages are waiting (at most 20). What you typed is the same draft the agent's
+  own conversation shows, so opening it loses nothing. The box in a pane grows to
+  four lines and then scrolls, whatever height you gave the conversation's box.
+  Commands that act on the open conversation, such as `/undo` or `/compact`, ask
+  you to open the agent first and keep what you typed. `/coding-helper` with a
+  name chooses who does the coding for that pane's agent.
+- **The rest.** **Stop** while it works or waits; **Archive** and **Bring into
+  project** when it does not. The title opens the agent's whole conversation.
+- **More than nine agents.** The first nine by number always have a pane. A later
+  one has a pane while it is working, waiting, finished or stuck, or while the
+  keyboard is on it; **Show the other N in the list** opens the list at the left
+  for the rest.
+- **After a restart.** A pane says **Loading the conversation…** and then fills
+  from the end of what was saved; the whole conversation loads when you open the
+  agent or send it a message. If it cannot be read, that pane says why; the others
+  are not held up.
+
+### Keys
+
+On a Mac, use ⌘ where this says Ctrl. Every one of these also has a button or a
+row to press.
+
+| Key | What it does |
+| --- | --- |
+| Ctrl+1 to Ctrl+9 | Goes to the agent with that number, from anywhere in Code. Sovra says so when no agent has it. |
+| Ctrl+Shift+] and Ctrl+Shift+[ | Next and previous agent in number order, round at the ends |
+| Ctrl+Shift+U | The next agent that needs you, or "Nobody needs you." |
+| Enter, on a pane | Opens that agent's whole conversation |
+| Up, Down, Page Up and Page Down, on a pane | Scroll the step or question it waits for when that is longer than its room; otherwise what the agent wrote |
+| Esc, in an agent opened from its pane | Back to the same pane. Esc first closes whatever panel or menu is open. Inside a pane it gives the keyboard back to the pane. It never clears a draft. |
+| Ctrl+Shift+M | Puts the cursor in the message box of the pane you are on |
+| Ctrl+Shift+A | The Agents page |
+| Ctrl+Shift+N | New agent |
+| Ctrl+Shift+J | Shows or hides the list at the left |
+
+The pane you are on has a ring around it. The page names the main keys in a line
+under its heading once two panes show. Agents numbered 10 and above are reached
+with next and previous, or by pressing them.
+
+When the control that had the keyboard goes away (the **Allow** you pressed with
+Enter, a pane you archived), the keyboard goes to the pane you are on, so these
+keys keep working without a click.
+
+### What still needs a terminal
+
+The page replaces a terminal window full of agents. It does not replace all of a
+terminal:
+
+- **Development servers, logs and test watchers.** A pane shows an agent, not a
+  program you left running. Code's own **Terminal** is one small shell that belongs
+  to the agent you have opened and is not on the Agents page. Keep a long-running
+  server or a log in a terminal outside Sovra.
+- **Nothing keeps running when Sovra closes.** Quitting, a crash or a restart of
+  the computer stops every agent and every shell. Conversations are kept, and an
+  agent carries on when you send it a message, but it does not work while Sovra is
+  closed.
+- **Sessions started outside Sovra cannot be brought in.** An agent already running
+  in Claude Code, Codex or Grok in a terminal stays there. Start it from **New
+  agent** to see it on the page.
+- **Careful reading.** A pane is plain text without formatting or the changes to
+  each file. Open the agent to review its work.
+- **You cannot yet pick the model when starting** Claude, Codex or Grok; they start
+  on their usual one.
 
 ### Agents can talk to each other
 
@@ -92,15 +195,22 @@ closed depends on the phone; see [Notifications](notifications.md#phones).
 | ACP v1 has no second prompt during a turn; v2 (preview) does. Zed queues by default. | [v2 prompt lifecycle](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle), [Zed](https://zed.dev/docs/ai/agent-panel) | A message from another agent waits until the busy agent's turn ends, for every program. It is never slipped into the turn, where the model would read it as coming from you. |
 | A2A is made for agents on different servers. | [A2A](https://a2a-protocol.org/) | Not used inside one computer. |
 | A message between agents must not count as the person's word, and its sender must be proven. | [OWASP agentic threats](https://genai.owasp.org/) | Sender from the connection's secret, plain labelling, message limits, holding. |
-| Tools for many agents sort by what the person must do, not by age. | Survey of Claude Code, Codex, Cursor, Conductor and similar tools | The five groups above, with "couldn't finish" apart from "finished". |
+| Tools for many agents sort by what the person must do, not by age. | Survey of Claude Code, Codex, Cursor, Conductor and similar tools | The five groups of the list at the left, with "couldn't finish" apart from "finished". |
 
 ### What was decided
 
 - **One card, read by everyone.** `sovra-core/src/code/board.rs` folds the events Code
   already sends into one card per agent. The page, the bell, phones and
   `list_agents` read it, so they cannot disagree.
-- **Sorted by what you have to do.** Waiting agents come first, the longest wait on
-  top. "Finished" stays until you have looked.
+- **The list is sorted by what you have to do; the page never re-sorts.** In the
+  list at the left, waiting agents come first, the longest wait on top, and
+  "Finished" stays until you have looked. On the Agents page each agent keeps its
+  number and its place, so a pane you are reading or typing in never moves. A
+  waiting agent is found by its border, the count in the heading and Ctrl+Shift+U.
+- **A pane is plain text.** Each agent keeps a short record of its latest lines
+  (`sovra-core/src/code/tail.rs`: 200 entries, 4 KiB each) for every agent, not
+  only the open one, so many panes stay cheap to draw. The full conversation view
+  is used when an agent is opened.
 - **The conversation is the main pane.** A file opens beside it when you open one.
   The list of agents yields first when room is short. **More** stands beside the
   conversation on a wide window.
@@ -116,7 +226,7 @@ closed depends on the phone; see [Notifications](notifications.md#phones).
 
 | Part | Checked (2026-12-17) | Still to check |
 | --- | --- | --- |
-| Computer | All automated tests. By hand with Claude, Codex and Grok running together: allowing from the list, an agent in its own copy, one agent messaging another, bringing a copy in, opening an agent from the bell. | OpenCode in this layout by hand |
+| Computer | All automated tests. By hand with Claude, Codex and Grok running together: allowing from the list, an agent in its own copy, one agent messaging another, bringing a copy in, opening an agent from the bell. | OpenCode in this layout by hand. The live Agents page is covered by automated tests only (four sizes, both themes); by hand it still needs: several real agents writing at once, selecting and scrolling text in a pane, the keys on a real keyboard, and panes filling after a restart. |
 | Android | Unit tests. By hand on an Android 15 emulator paired with a computer: turning notifications on, a notification with the app closed and with it open on another page, opening the agent from it, the "needs you" card, **Allow**, opening a project and making a new one in a chosen folder, starting an agent there, reconnecting after Sovra restarted. | A physical phone |
 | iPhone | Shared code and its tests with a Swift compiler on Linux. Screens only against stand-ins for Apple's frameworks. | Everything below |
 
@@ -132,13 +242,15 @@ To finish the iPhone check, on a Mac with Xcode and a paired iPhone:
 
 | Part | File |
 | --- | --- |
-| The board | `crates/sovra-core/src/code/board.rs` |
+| The board and agent numbers | `crates/sovra-core/src/code/board.rs` |
+| What a pane shows of each agent | `crates/sovra-core/src/code/tail.rs` |
 | Rules for agents talking | `crates/sovra-core/src/code/agent_talk.rs` |
 | Starting, delivering, bringing in | `crates/sovra-runtime/src/code/agents.rs`, `code/git.rs` |
 | The local MCP server | `crates/sovra-runtime/src/code/knowledge.rs` |
 | Notifications | `crates/sovra-core/src/notifications.rs` |
 | What a phone may read and do | `crates/sovra-core/src/remote_control/agents.rs` |
-| The page, the list, New agent, the box edge | `crates/sovra-ui/src/code_view/{agents,new_agent,box_size}.rs` |
+| The Agents page and its keys | `crates/sovra-ui/src/code_view/panes.rs`, `crates/sovra-ui/src/code_view.rs` |
+| The list, New agent, the box edge | `crates/sovra-ui/src/code_view/{agents,new_agent,box_size}.rs` |
 
 ### Limits and open work
 

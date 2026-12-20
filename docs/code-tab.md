@@ -8,7 +8,8 @@ Code works as it is. Opening a project, permission modes, approval cards, undo,
 settings files and running without a window are described in
 [Working in the Code workspace](#working-in-the-code-workspace); the rest of this
 guide covers what the helper can draw on and how to steer it.
-Running several at once, each with its own copy of the project, is in
+Running several at once, each with its own copy of the project, and watching them
+all side by side on the **Agents** page, is in
 [Many coding agents at once](coding-agents.md).
 
 Developer words (diff, commit, subagent) are used on the Code tab only.

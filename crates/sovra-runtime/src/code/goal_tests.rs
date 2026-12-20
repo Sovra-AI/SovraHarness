@@ -20,6 +20,8 @@ mod http;
 mod agents;
 #[path = "inbox_tests.rs"]
 mod inbox;
+#[path = "live_agents_tests.rs"]
+mod live_agents;
 
 #[derive(Default)]
 struct Credentials;

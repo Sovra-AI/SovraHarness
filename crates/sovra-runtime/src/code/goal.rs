@@ -558,6 +558,7 @@ mod tests {
         };
         actor.initialize().await.unwrap();
         let session = CodeSessionSummary {
+            number: None,
             thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
             engine: None,
             agent: None,

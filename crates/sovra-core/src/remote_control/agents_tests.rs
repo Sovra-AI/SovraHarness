@@ -9,6 +9,7 @@ use crate::code::{CallState, CodeEvent, CodeSessionSummary};
 fn board() -> AgentBoard {
     let mut board = AgentBoard::default();
     let copy = |id: &str, title: &str, engine: Option<&str>| CodeSessionSummary {
+        number: None,
         title: title.into(),
         project: Some("/home/me/shop".into()),
         worktree_root: Some(format!("/trees/{id}")),
@@ -16,6 +17,7 @@ fn board() -> AgentBoard {
         ..session(id, &format!("/trees/{id}"))
     };
     let main = CodeSessionSummary {
+        number: None,
         title: "Write the tests".into(),
         ..session("tests", "/home/me/shop")
     };

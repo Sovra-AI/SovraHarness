@@ -65,6 +65,8 @@ pub const PLUGIN_TEMPLATE: &str = "https://github.com/Sovra-AI/sovra-plugin-temp
 /// website both link here, so the safety promise reads the same everywhere.
 pub const PLUGIN_SAFETY_GUIDE: &str =
     "https://github.com/Sovra-AI/SovraHarness/blob/main/docs/plugins.md#plugins-with-code";
+/// The same promise for a plugin's own page: what an open workspace can and cannot reach.
+pub const WORKSPACE_SAFETY_GUIDE: &str = "https://github.com/Sovra-AI/SovraHarness/blob/main/docs/plugin-workspaces.md#what-a-workspace-can-reach";
 
 /// Lowercase hex of the SHA-256 digest. `GenericArray` no longer implements `LowerHex`.
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {

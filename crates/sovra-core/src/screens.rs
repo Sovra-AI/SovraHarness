@@ -37,6 +37,10 @@ pub use packages::{PackageKind, ScreenPackage};
 pub use request::{ScreenAction, ScreenRequest};
 pub use review::design_notes;
 
+/// The plain-words guide to what a screen can reach, linked from its **Sealed box** button.
+pub const SCREEN_SAFETY_GUIDE: &str =
+    "https://github.com/Sovra-AI/SovraHarness/blob/main/docs/screens.md#what-a-screen-can-reach";
+
 /// Document start script: the screen's own calls on top of the shared bridge.
 pub const SCREEN_BRIDGE: &str = concat!(
     include_str!("screens/bridge.js"),

@@ -125,6 +125,7 @@ fn a_saved_screen_opens_from_its_card_and_asks_first_in_any_window(cx: &mut Test
                     "screen-remove",
                     "screen-close",
                     "screen-allow",
+                    "screen-sealed-box",
                 ] {
                     for _ in 0..40 {
                         let bounds = window.find(control).bounds();
@@ -149,6 +150,9 @@ fn a_saved_screen_opens_from_its_card_and_asks_first_in_any_window(cx: &mut Test
                         "{control} is cut off at {where_}: {bounds:?} in {pane:?}"
                     );
                 }
+                // The last control checked is in view: the sealed box explains itself in
+                // the guide, the same promise the Plugins page makes.
+                window.click("screen-sealed-box", cx);
                 // Back to the top, where Close is.
                 for _ in 0..40 {
                     window.scroll(
@@ -164,6 +168,11 @@ fn a_saved_screen_opens_from_its_card_and_asks_first_in_any_window(cx: &mut Test
                 window.remove_window();
             })
             .unwrap();
+            assert_eq!(
+                cx.opened_url().as_deref(),
+                Some(sovra_core::screens::SCREEN_SAFETY_GUIDE),
+                "Sealed box opens the screens guide"
+            );
         }
     }
 }

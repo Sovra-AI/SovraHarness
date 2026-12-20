@@ -107,6 +107,26 @@ impl AgentAsk {
         }
     }
 
+    /// Everything that is asked, never shortened: the whole step with why it asks, or
+    /// every question. For a place that can wrap and scroll; [`Self::line`] is the
+    /// one-line form.
+    pub fn whole(&self) -> String {
+        match self {
+            Self::Step { summary, why, .. } => match why.as_deref().map(str::trim) {
+                Some(why) if !why.is_empty() => format!("{}\n\n{why}", summary.trim()),
+                _ => summary.trim().to_owned(),
+            },
+            Self::Question { questions, .. } if questions.is_empty() => {
+                "It has a question for you".to_owned()
+            }
+            Self::Question { questions, .. } => questions
+                .iter()
+                .map(|question| question.question.trim())
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+        }
+    }
+
     /// One line on what is asked.
     pub fn line(&self) -> String {
         match self {
@@ -127,6 +147,10 @@ impl AgentAsk {
 )]
 pub struct AgentCard {
     pub id: String,
+    /// Its own number: given when it first appears, kept while cards re-sort and
+    /// across restarts, free again once it is archived. `None` only for an archived
+    /// card.
+    pub number: Option<u32>,
     pub title: String,
     /// The folder it works in.
     pub folder: String,
@@ -208,6 +232,7 @@ impl AgentCard {
             || sovra_worktree(std::path::Path::new(&session.folder)).is_some();
         self.engine.clone_from(&session.engine);
         self.archived = session.archived;
+        self.number = session.number.filter(|_| !session.archived);
     }
 
     /// The project's folder name, as people call it.
@@ -374,6 +399,76 @@ impl AgentBoard {
         cards
     }
 
+    /// The same cards in an order that never changes while they work: by their own
+    /// number. What the Agents page lays its panes out in, so nothing moves when an
+    /// agent starts needing the person.
+    pub fn by_number(&self) -> Vec<&AgentCard> {
+        let mut cards: Vec<&AgentCard> =
+            self.cards.values().filter(|card| !card.archived).collect();
+        cards.sort_by(|a, b| {
+            // A card without a number (a session list from before numbers) goes last.
+            (a.number.is_none(), a.number, a.place, &a.id).cmp(&(
+                b.number.is_none(),
+                b.number,
+                b.place,
+                &b.id,
+            ))
+        });
+        cards
+    }
+
+    /// The agents that get a pane on the Agents page, in number order: the first
+    /// `always` of them whatever they are doing, and of the rest those something
+    /// is happening to, and the one being attended to. An agent's place among the
+    /// first `always` depends on the numbers alone, so their panes never move
+    /// because another agent starts or stops working.
+    pub fn paned(&self, attended: Option<&str>, always: usize) -> Vec<&AgentCard> {
+        self.by_number()
+            .into_iter()
+            .enumerate()
+            .filter(|(place, card)| {
+                *place < always
+                    || card.state != AgentState::Quiet
+                    || attended == Some(card.id.as_str())
+            })
+            .map(|(_, card)| card)
+            .collect()
+    }
+
+    /// The agent with this number, for "go to agent 3".
+    pub fn numbered(&self, number: u32) -> Option<&AgentCard> {
+        self.cards
+            .values()
+            .find(|card| !card.archived && card.number == Some(number))
+    }
+
+    /// The agent after `id` in number order (before it when `forward` is false),
+    /// going round at the ends. With no `id`, or one that is not on the board, the
+    /// first (or last) agent.
+    pub fn neighbour(&self, id: Option<&str>, forward: bool) -> Option<&AgentCard> {
+        let cards = self.by_number();
+        let at = id.and_then(|id| cards.iter().position(|card| card.id == id));
+        let next = match (at, forward) {
+            (Some(at), true) => (at + 1) % cards.len(),
+            (Some(at), false) => (at + cards.len() - 1) % cards.len(),
+            (None, true) => 0,
+            (None, false) => cards.len().checked_sub(1)?,
+        };
+        cards.get(next).copied()
+    }
+
+    /// The next agent waiting for the person after `id` in number order, going
+    /// round; `id` itself only when it is the only one waiting.
+    pub fn next_needing_you(&self, id: Option<&str>) -> Option<&AgentCard> {
+        let cards = self.by_number();
+        let start = id
+            .and_then(|id| cards.iter().position(|card| card.id == id))
+            .map_or(0, |at| at + 1);
+        (0..cards.len())
+            .map(|step| cards[(start + step) % cards.len()])
+            .find(|card| card.state == AgentState::NeedsYou)
+    }
+
     /// Every project with an agent on the board, by name.
     pub fn projects(&self) -> Vec<String> {
         let mut projects: Vec<String> = self
@@ -465,6 +560,7 @@ impl AgentBoard {
             CodeEvent::Archived { session_id } => {
                 let card = self.card(session_id)?;
                 card.archived = true;
+                card.number = None;
                 card.turn = false;
                 card.asks.clear();
                 card.enter(AgentState::Quiet, now);
@@ -478,6 +574,11 @@ impl AgentBoard {
             CodeEvent::ConversationRestored {
                 session_id,
                 transcript,
+            }
+            | CodeEvent::Peeked {
+                session_id,
+                transcript: Some(transcript),
+                ..
             } => {
                 let card = self.card(session_id)?;
                 if card.last_words.is_empty() {
@@ -593,6 +694,7 @@ impl AgentBoard {
                 None
             }
             CodeEvent::GoalAccepted { .. }
+            | CodeEvent::Peeked { .. }
             | CodeEvent::AgentNotStarted { .. }
             | CodeEvent::FolderSuggested { .. }
             | CodeEvent::InstructionsLoaded { .. }
@@ -641,6 +743,38 @@ impl AgentBoard {
             .and_modify(|card| card.describe(session))
             .or_insert_with(|| AgentCard::new(session, now));
     }
+}
+
+/// Gives every open session its own number and takes it back from archived ones.
+/// A number a session already has is never changed; a session without one gets the
+/// lowest number nobody holds, so 1 to 9 stay in use. Returns whether anything
+/// changed, so the caller knows to save.
+///
+/// `sessions` is newest first, as the session book keeps it. Sessions that have no
+/// number yet are numbered oldest first, so a list saved before numbers existed
+/// reads 1, 2, 3 in the order the agents were started. Should two sessions hold the
+/// same number (a damaged file), the newer one is given another.
+pub fn number_sessions(sessions: &mut [CodeSessionSummary]) -> bool {
+    let mut changed = false;
+    let mut taken = BTreeSet::new();
+    for session in sessions.iter_mut().rev() {
+        let keeps = !session.archived
+            && session
+                .number
+                .is_some_and(|number| number > 0 && taken.insert(number));
+        if !keeps && session.number.take().is_some() {
+            changed = true;
+        }
+    }
+    let mut free = 1u32..;
+    for session in sessions.iter_mut().rev() {
+        if session.archived || session.number.is_some() {
+            continue;
+        }
+        session.number = free.by_ref().find(|number| !taken.contains(number));
+        changed = true;
+    }
+    changed
 }
 
 /// The folder every copy of one project shares.

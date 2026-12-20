@@ -284,6 +284,7 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         CodeCommand::Load
         | CodeCommand::StartAgent(_)
         | CodeCommand::Seen { .. }
+        | CodeCommand::Peek { .. }
         | CodeCommand::Open { .. }
         | CodeCommand::SuggestFolder { .. }
         | CodeCommand::Rename { .. }
@@ -790,7 +791,9 @@ impl Actor {
                 recovered = true;
             }
         }
-        if recovered {
+        // Sessions saved before agents had numbers get theirs now, oldest first.
+        let numbered = sovra_core::code::board::number_sessions(&mut book.sessions);
+        if recovered || numbered {
             store.save(&book).await?;
         }
         self.book = book;
@@ -1168,6 +1171,7 @@ impl Actor {
                 self.new_board_project(&model, address, exact).await?;
             }
             CodeCommand::Resume { session_id } => self.resume(&session_id).await?,
+            CodeCommand::Peek { session_id } => self.peek(session_id).await?,
             CodeCommand::Rename { session_id, title } => {
                 let title = normalize_session_title(&title)
                     .ok_or("Use a session name of 1–200 characters on one line.")?;
@@ -1907,6 +1911,8 @@ impl Actor {
         let index = self.index(&session_id)?;
         let mut next = self.book.clone();
         next.sessions[index].archived = true;
+        // Its number is free for the next agent.
+        sovra_core::code::board::number_sessions(&mut next.sessions);
         self.save(next).await?;
         self.emit(CodeEvent::Archived { session_id }).await;
         Ok(())
@@ -4764,6 +4770,7 @@ impl Actor {
                 .unwrap_or("Project"),
         );
         let mut session = CodeSessionSummary {
+            number: None,
             thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
             engine: None,
             agent: None,
@@ -4794,7 +4801,9 @@ impl Actor {
             session.engine = like.engine;
         }
         let mut next = self.book.clone();
-        next.sessions.insert(0, session.clone());
+        next.sessions.insert(0, session);
+        sovra_core::code::board::number_sessions(&mut next.sessions);
+        let session = next.sessions[0].clone();
         self.save(next).await?;
         self.emit(CodeEvent::Opened(session.clone())).await;
         self.emit(CodeEvent::InstructionsLoaded {
@@ -4852,6 +4861,50 @@ impl Actor {
         Ok((files, loaded))
     }
 
+    /// Answers with what was saved for a session, without starting it, moving it in
+    /// the list or writing anything: a pane can show an agent the person has not
+    /// opened in this run.
+    async fn peek(&mut self, session_id: String) -> Result<(), String> {
+        let session = self.book.sessions[self.index(&session_id)?].clone();
+        // A session that has been started already sent its saved conversation,
+        // and everything since; an archived one shows nothing until it is resumed.
+        let (transcript, error) = if session.archived || self.live.contains_key(&session_id) {
+            (None, None)
+        } else {
+            let saved = self
+                .store
+                .as_ref()
+                .ok_or("Code session storage is unavailable.")?
+                .conversation(&session)
+                .await;
+            match saved {
+                Ok(saved) => (
+                    saved.map(|mut saved| {
+                        // Shown as opening it would show it: what was running
+                        // when Sovra closed is marked as stopped.
+                        saved.transcript.recover();
+                        // A pane draws only the end. The whole conversation
+                        // arrives when the agent is opened or sent a message.
+                        saved
+                            .transcript
+                            .keep_last(sovra_core::code::tail::MAX_TAIL_ENTRIES);
+                        saved.transcript
+                    }),
+                    None,
+                ),
+                // Said in that agent's pane alone; opening it reports it in full.
+                Err(message) => (None, Some(message)),
+            }
+        };
+        self.emit(CodeEvent::Peeked {
+            session_id,
+            transcript,
+            error,
+        })
+        .await;
+        Ok(())
+    }
+
     async fn resume(&mut self, id: &str) -> Result<(), String> {
         let index = self.index(id)?;
         let mut session = self.book.sessions[index].clone();
@@ -4870,7 +4923,10 @@ impl Actor {
         session.mode = session.mode.effective(false);
         let mut next = self.book.clone();
         next.sessions.remove(index);
-        next.sessions.insert(0, session.clone());
+        next.sessions.insert(0, session);
+        // One that was archived gave its number up and takes the lowest free one.
+        sovra_core::code::board::number_sessions(&mut next.sessions);
+        let session = next.sessions[0].clone();
         self.save(next).await?;
         self.emit(CodeEvent::Opened(session.clone())).await;
         self.emit(CodeEvent::InstructionsLoaded {

@@ -381,6 +381,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
             Some(session_id)
         }
         CodeEvent::ConversationRestored { session_id, .. }
+        | CodeEvent::Peeked { session_id, .. }
         | CodeEvent::Renamed { session_id, .. }
         | CodeEvent::GoalChanged { session_id, .. }
         | CodeEvent::GoalAccepted { session_id, .. }
@@ -568,6 +569,7 @@ mod tests {
     #[test]
     fn continue_picks_the_folders_latest_session() {
         let session = |id: &str, folder: &str, archived: bool| CodeSessionSummary {
+            number: None,
             thinking: crate::ai_tiers::ThinkingLevel::default(),
             engine: None,
             agent: None,

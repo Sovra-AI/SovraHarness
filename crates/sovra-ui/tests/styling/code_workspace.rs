@@ -21,6 +21,9 @@ pub(super) fn take(commands: &async_channel::Receiver<Command>) -> CodeCommand {
             // The Files pane asks for the project folder on its own when a session
             // opens; tests about other controls look past that.
             Command::Code(CodeCommand::ListFolder { .. }) => None,
+            // Sending empties the saved copy of the box as well; the pane tests
+            // in `code_agents` check that.
+            Command::Code(CodeCommand::SaveDraft { draft, .. }) if draft.is_empty() => None,
             Command::Code(command) => Some(command),
             _ => None,
         })
@@ -72,6 +75,7 @@ pub(super) fn deliver(
 
 fn session(id: &str) -> CodeSessionSummary {
     CodeSessionSummary {
+        number: None,
         thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
         engine: None,
         agent: None,

@@ -1,0 +1,1324 @@
+//! The **Agents** page: a live pane for every agent, side by side in the order of
+//! their own numbers, so nothing moves when one of them starts needing the person.
+//!
+//! A pane shows what its agent writes and does as it happens, the whole of what it
+//! waits for with the buttons that answer it, and its own message box. As many
+//! columns show as fit the page; a narrow page folds the panes into a list with one
+//! of them open.
+//!
+//! The words come from `sovra_core::code::tail`, the cards from
+//! `sovra_core::code::board`. This file only draws them and keeps what belongs to
+//! the screen: where each pane is scrolled to and which one has the keyboard.
+
+use std::rc::Rc;
+
+use super::agents::{OwnCopy, SessionRow, caption, state_icon, summary};
+use super::*;
+use gpui_kit::{FocusHandle, ScrollHandle, SharedString};
+use sovra_core::code::board::{AgentAsk, AgentState};
+use sovra_core::code::tail::{StepState, TailKind, plain_markdown};
+
+/// Panes side by side at most, however wide the page: more would be too narrow to
+/// read on any screen people have.
+const MAX_COLUMNS: usize = 4;
+/// The agents that always have a pane: the first nine by number, the ones the
+/// number keys reach. A later one joins while something is happening to it or it
+/// has the keyboard; the list at the left has them all.
+const ALWAYS_PANED: usize = 9;
+/// Entries of an agent's tail a pane draws; the rest are in its conversation.
+const MAX_LINES: usize = 40;
+
+/// What the Agents page keeps between frames.
+pub(super) struct Panes {
+    /// Columns that fit the page, as last measured.
+    pub(super) columns: usize,
+    /// The agent whose pane the person attends to: the one with the keyboard, and
+    /// the one that is open where the panes fold into a list.
+    pub(super) focus: Option<String>,
+    /// The agent opened from its pane; Esc there comes back to that pane.
+    pub(super) back: Option<String>,
+    /// The page was asked for and has not been drawn since: its next frame picks
+    /// the pane to attend to. Holds whether the person came from an open agent.
+    /// Picked while drawing, not when asked: chat asks while it holds the app's
+    /// state, which the choice reads.
+    pub(super) arriving: Option<bool>,
+    /// The pane to bring into view on the next frame.
+    reveal: Option<String>,
+    /// Where the page itself is scrolled to.
+    scroll: ScrollHandle,
+    views: BTreeMap<String, PaneView>,
+    /// Agents whose saved conversation was asked for in this run of Sovra.
+    peeked: BTreeSet<String>,
+}
+
+impl Default for Panes {
+    fn default() -> Self {
+        Self {
+            columns: 1,
+            focus: None,
+            back: None,
+            arriving: None,
+            reveal: None,
+            scroll: ScrollHandle::new(),
+            views: BTreeMap::new(),
+            peeked: BTreeSet::new(),
+        }
+    }
+}
+
+/// One pane's own screen state.
+struct PaneView {
+    handle: FocusHandle,
+    scroll: ScrollHandle,
+    /// Where what the agent waits for is scrolled to, when it is long.
+    request: ScrollHandle,
+    /// The request last drawn. A new one is measured on the frame after, so the
+    /// pane can say there is more of it than shows.
+    asked: Option<String>,
+    /// The tail these lines were made from; they are made again only when it moves.
+    revision: Option<u64>,
+    lines: Rc<[TailLine]>,
+    /// The newest line as plain words, for a screen reader and for tests.
+    latest: SharedString,
+    /// Entries of the tail that are not drawn.
+    older: usize,
+    /// The newest line is kept in view. Off while the reader has scrolled up.
+    follow: bool,
+    /// Where the tail was scrolled to on the last frame.
+    last_offset: gpui_kit::Pixels,
+    /// The saved conversation has been asked for and has not arrived.
+    loading: bool,
+    problem: Option<String>,
+}
+
+/// One entry of a tail, ready to draw.
+#[derive(Clone)]
+struct TailLine {
+    /// Its place among everything the tail has seen, so its element keeps its
+    /// identity (and a selection in it) while older entries leave.
+    key: usize,
+    kind: TailKind,
+    /// Written so the text view shows it exactly as it is.
+    text: SharedString,
+}
+
+/// How a pane is drawn.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    /// One of several side by side: it shares its row's height.
+    Column,
+    /// The open one where the panes fold into a list.
+    Open,
+}
+
+impl CodeView {
+    /// The keyboard focus of the pane being attended to, if it has been drawn.
+    pub(super) fn attended_pane(&self) -> Option<FocusHandle> {
+        let id = self.panes.focus.as_ref()?;
+        self.panes.views.get(id).map(|view| view.handle.clone())
+    }
+
+    fn pane_view(&mut self, id: &str, cx: &mut Context<Self>) -> &mut PaneView {
+        self.panes
+            .views
+            .entry(id.to_owned())
+            .or_insert_with(|| PaneView {
+                handle: cx.focus_handle(),
+                scroll: ScrollHandle::new(),
+                request: ScrollHandle::new(),
+                asked: None,
+                revision: None,
+                lines: Rc::from(Vec::new()),
+                latest: SharedString::default(),
+                older: 0,
+                follow: true,
+                last_offset: gpui_kit::Pixels::ZERO,
+                loading: false,
+                problem: None,
+            })
+    }
+
+    /// Picks the pane the page attends to as it opens: one that needs the person
+    /// first, then the agent they came from, then the one attended to before.
+    fn choose_pane(&mut self, from_agent: bool, cx: &App) {
+        let Some(shell) = self.shell.upgrade() else {
+            return;
+        };
+        let state = &shell.read(cx).state.code;
+        let board = &state.board;
+        let shown = |id: &String| board.get(id).is_some_and(|card| !card.archived);
+        let needs = |id: &String| {
+            board
+                .get(id)
+                .is_some_and(|card| card.state == AgentState::NeedsYou)
+        };
+        let current = self.panes.focus.clone().filter(shown);
+        let came_from = state.active.clone().filter(|_| from_agent).filter(shown);
+        self.panes.focus = current
+            .clone()
+            .filter(needs)
+            .or_else(|| board.next_needing_you(None).map(|card| card.id.clone()))
+            .or(came_from)
+            .or(current)
+            .or_else(|| board.by_number().first().map(|card| card.id.clone()));
+    }
+
+    /// Gives one agent's pane the keyboard and brings it into view, opening the
+    /// Agents page when another page is in front.
+    pub(super) fn focus_pane(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page != Page::Agents {
+            self.enter_agents(cx);
+        }
+        self.panes.focus = Some(id.to_owned());
+        self.panes.reveal = Some(id.to_owned());
+        self.info = None;
+        let handle = self.pane_view(id, cx).handle.clone();
+        handle.focus(window, cx);
+        cx.notify();
+    }
+
+    /// The agent the keys start from: the pane attended to, or the open agent.
+    fn current_agent(&self, cx: &App) -> Option<String> {
+        match self.page {
+            Page::Agents => self.panes.focus.clone(),
+            Page::Session => self.active(cx).map(|session| session.id),
+            Page::Start | Page::New => None,
+        }
+    }
+
+    /// Looks something up on the board.
+    fn on_board<T>(
+        &self,
+        cx: &App,
+        find: impl FnOnce(&sovra_core::code::board::AgentBoard) -> Option<T>,
+    ) -> Option<T> {
+        find(&self.shell.upgrade()?.read(cx).state.code.board)
+    }
+
+    /// Says something plain above the page, such as "Nobody needs you."
+    fn say(&mut self, words: String, cx: &mut Context<Self>) {
+        self.notice = None;
+        self.info = Some(words);
+        cx.notify();
+    }
+
+    /// Ctrl/Cmd+1..9: the agent with that number, wherever its pane is.
+    pub(super) fn go_to_agent(&mut self, number: u32, window: &mut Window, cx: &mut Context<Self>) {
+        match self.on_board(cx, |board| {
+            board.numbered(number).map(|card| card.id.clone())
+        }) {
+            Some(id) => self.focus_pane(&id, window, cx),
+            None => self.say(format!("There is no agent {number}."), cx),
+        }
+    }
+
+    /// The next agent in number order, or the one before; round at the ends.
+    pub(super) fn step_agent(
+        &mut self,
+        forward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let from = self.current_agent(cx);
+        let next = self.on_board(cx, |board| {
+            board
+                .neighbour(from.as_deref(), forward)
+                .map(|card| card.id.clone())
+        });
+        match next {
+            Some(id) => self.focus_pane(&id, window, cx),
+            None => self.say("There are no agents yet.".to_owned(), cx),
+        }
+    }
+
+    /// The next agent that waits for the person, after the one attended to.
+    pub(super) fn go_to_needing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let from = self.current_agent(cx);
+        let next = self.on_board(cx, |board| {
+            board
+                .next_needing_you(from.as_deref())
+                .map(|card| card.id.clone())
+        });
+        match next {
+            Some(id) => self.focus_pane(&id, window, cx),
+            None => self.say("Nobody needs you.".to_owned(), cx),
+        }
+    }
+
+    /// Puts the cursor in the message box of the pane attended to (or of the open
+    /// agent), so a message can be typed without the mouse.
+    pub(super) fn write_to_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.current_agent(cx) else {
+            return;
+        };
+        if let Some(draft) = self.drafts.get(&id) {
+            draft.input.read(cx).focus_handle(cx).focus(window, cx);
+        }
+    }
+
+    /// Esc with nothing left to close. From an agent opened out of its pane it goes
+    /// back to that pane; from inside a pane (its message box, a button) it gives
+    /// the keyboard back to the pane. A draft is never cleared.
+    pub(super) fn step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.page {
+            Page::Session => {
+                let open = self.active(cx).map(|session| session.id);
+                if let Some(id) = self
+                    .panes
+                    .back
+                    .clone()
+                    .filter(|id| Some(id) == open.as_ref())
+                {
+                    self.focus_pane(&id, window, cx);
+                }
+            }
+            Page::Agents => {
+                if let Some(pane) = self.attended_pane()
+                    && !pane.is_focused(window)
+                {
+                    pane.focus(window, cx);
+                }
+            }
+            Page::Start | Page::New => {}
+        }
+    }
+
+    /// The control that had the keyboard has left the page: the button of a request
+    /// that was answered, Stop when the turn ended, a pane that was archived. The
+    /// keyboard goes to the pane being attended to, so the keys that move between
+    /// agents keep working without a click.
+    pub(super) fn keyboard_lost(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let on_code = self
+            .shell
+            .upgrade()
+            .is_some_and(|shell| shell.read(cx).state.active_tab == NavTab::Code);
+        if !on_code || self.page != Page::Agents {
+            return;
+        }
+        match self.attended_pane() {
+            Some(pane) => pane.focus(window, cx),
+            None => self.focus.focus(window, cx),
+        }
+    }
+
+    /// Up, Down, Page Up and Page Down in a pane: they move what the agent waits
+    /// for when that is longer than its room, so the whole of a step can be read
+    /// before it is allowed without a mouse; otherwise what the agent wrote.
+    fn scroll_pane(
+        &mut self,
+        id: &str,
+        down: bool,
+        page: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let line = design::tokens(cx)
+            .layout
+            .control_height
+            .to_pixels(window.rem_size());
+        let Some(view) = self.panes.views.get(id) else {
+            return;
+        };
+        let nothing = gpui_kit::Pixels::ZERO;
+        let scroll = if view.asked.is_some() && view.request.max_offset().y > nothing {
+            &view.request
+        } else {
+            &view.scroll
+        };
+        let step = if page {
+            (scroll.bounds().size.height - line).max(line)
+        } else {
+            line
+        };
+        let mut offset = scroll.offset();
+        offset.y = if down {
+            offset.y - step
+        } else {
+            offset.y + step
+        }
+        .max(-scroll.max_offset().y)
+        .min(nothing);
+        scroll.set_offset(offset);
+        cx.notify();
+    }
+
+    /// Brings one pane's lines up to date with its agent's tail, keeps the newest
+    /// line in view for a reader who is at the end, and asks once for a
+    /// conversation saved before Sovra last closed.
+    fn sync_pane(&mut self, id: &str, window: &Window, cx: &mut Context<Self>) {
+        let slack = design::tokens(cx)
+            .layout
+            .control_height
+            .to_pixels(window.rem_size());
+        // Made first: the state below is borrowed from the same context.
+        self.pane_view(id, cx);
+        let Some(shell) = self.shell.upgrade() else {
+            return;
+        };
+        let state = &shell.read(cx).state.code;
+        let wanted = state.wants_peek(id);
+        let Some(view) = self.panes.views.get_mut(id) else {
+            return;
+        };
+        let tail = state.tails.get(id);
+        view.loading = wanted;
+        view.problem = tail.and_then(|tail| tail.problem.clone());
+        let revision = tail.map(sovra_core::code::tail::LiveTail::revision);
+        // Someone who scrolled up to read is left where they are; back at the end,
+        // the newest line is followed again. Checked on every frame, not only when
+        // the tail changes: text is laid out a frame after it arrives, so the end
+        // moves without the tail moving.
+        let offset = view.scroll.offset().y;
+        if offset <= -(view.scroll.max_offset().y - slack) {
+            view.follow = true;
+        } else if offset > view.last_offset {
+            view.follow = false;
+        }
+        view.last_offset = offset;
+        if view.follow {
+            view.scroll.scroll_to_bottom();
+        }
+        if view.revision != revision {
+            view.revision = revision;
+            let (lines, older) = tail.map_or_else(
+                || (Vec::new(), 0),
+                |tail| {
+                    let older = tail.len().saturating_sub(MAX_LINES);
+                    let lines = tail
+                        .entries()
+                        .enumerate()
+                        .skip(older)
+                        .map(|(index, entry)| TailLine {
+                            key: tail.dropped() + index,
+                            kind: entry.kind,
+                            text: plain_markdown(&entry.words()).into(),
+                        })
+                        .collect();
+                    (lines, older + tail.dropped())
+                },
+            );
+            view.latest = tail
+                .and_then(|tail| tail.entries().next_back())
+                .map(|entry| entry.words().into())
+                .unwrap_or_default();
+            view.lines = Rc::from(lines);
+            view.older = older;
+        }
+        if wanted && self.panes.peeked.insert(id.to_owned()) {
+            // Not through `dispatch`: a frame is being drawn, and nothing it shows
+            // changes until the answer arrives.
+            if let Err(error) =
+                cx.global::<RuntimeClient>()
+                    .0
+                    .send(Command::Code(CodeCommand::Peek {
+                        session_id: id.to_owned(),
+                    }))
+            {
+                tracing::warn!(%error, "could not ask for a saved conversation");
+            }
+        }
+    }
+
+    /// The **Agents** page.
+    pub(super) fn agents_page(
+        &mut self,
+        snapshot: &Snapshot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        // Number order, which never changes while agents work.
+        let (order, sessions): (Vec<String>, Vec<CodeSessionSummary>) = self
+            .shell
+            .upgrade()
+            .map(|shell| {
+                let state = &shell.read(cx).state.code;
+                (
+                    state
+                        .board
+                        .by_number()
+                        .into_iter()
+                        .map(|card| card.id.clone())
+                        .collect(),
+                    state.sessions.clone(),
+                )
+            })
+            .unwrap_or_default();
+        let arriving = self.panes.arriving.take();
+        if arriving.is_some()
+            || !self
+                .panes
+                .focus
+                .as_ref()
+                .is_some_and(|id| order.contains(id))
+        {
+            self.choose_pane(arriving.unwrap_or(false), cx);
+        }
+        // A pane clicked or tabbed into is the one attended to from then on.
+        let held = self
+            .panes
+            .views
+            .iter()
+            .find(|(_, view)| view.handle.contains_focused(window, cx))
+            .map(|(id, _)| id.clone());
+        if let Some(id) = held.filter(|id| order.contains(id)) {
+            self.panes.focus = Some(id);
+        }
+        self.panes.views.retain(|id, _| order.contains(id));
+        let focus = self.panes.focus.clone();
+        let all: Vec<&SessionRow> = order
+            .iter()
+            .filter_map(|id| snapshot.rows.iter().find(|row| row.id == *id))
+            .collect();
+        // Which agents have a pane depends on their numbers, not on what the others
+        // are doing: the board decides.
+        let paned: Vec<String> = self
+            .on_board(cx, |board| {
+                Some(
+                    board
+                        .paned(focus.as_deref(), ALWAYS_PANED)
+                        .into_iter()
+                        .map(|card| card.id.clone())
+                        .collect(),
+                )
+            })
+            .unwrap_or_default();
+        let shown: Vec<&SessionRow> = paned
+            .iter()
+            .filter_map(|id| all.iter().copied().find(|row| row.id == *id))
+            .collect();
+        let more = all.len() - shown.len();
+        let folded = self.width_class == design::WidthClass::Compact;
+        let columns = self.panes.columns.clamp(1, MAX_COLUMNS);
+        let heading = summary(&snapshot.rows).unwrap_or_else(|| {
+            if all.is_empty() {
+                "Start one and watch it work. Start as many as you like.".to_owned()
+            } else {
+                "Nothing is running.".to_owned()
+            }
+        });
+        let header = h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .flex_wrap()
+            .items_center()
+            .gap(t.space.small)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .flex_basis(t.layout.card_min_width)
+                    .min_w_0()
+                    .child(
+                        div()
+                            .id("code-agents-title")
+                            .test_support()
+                            .role(Role::Heading)
+                            .aria_label("Agents")
+                            .sovra_text(TextRole::PageTitle, cx)
+                            .child("Agents"),
+                    )
+                    .child(
+                        div()
+                            .id("code-agents-summary")
+                            .test_support()
+                            .role(Role::Status)
+                            .aria_label(heading.clone())
+                            .whitespace_normal()
+                            .sovra_text(TextRole::Body, cx)
+                            .text_color(t.text_secondary)
+                            .child(heading),
+                    ),
+            )
+            .child(
+                design::primary_button("code-agents-new", "New agent", cx)
+                    .icon(IconName::Plus)
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.show_new_agent(window, cx);
+                    })),
+            );
+        let mut page = v_flex()
+            .id("code-agents")
+            .test_support()
+            .role(Role::Group)
+            .aria_label("All agents")
+            .relative()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .gap(t.space.medium)
+            .p(t.space.medium)
+            .overflow_y_scroll()
+            .track_scroll(&self.panes.scroll)
+            .child(header);
+        // Children of the page so far, so a pane's row can be scrolled to.
+        let mut children = 1;
+        if shown.len() > 1 {
+            let jump = if cfg!(target_os = "macos") {
+                "Cmd"
+            } else {
+                "Ctrl"
+            };
+            let keys = format!(
+                "{jump}+1 to 9 goes to an agent by its number. {jump}+Shift+U goes to the next one that needs you. Enter opens it, Esc comes back."
+            );
+            page = page.child(
+                caption(keys.clone(), cx)
+                    .id("code-agents-keys")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(keys)
+                    .flex_shrink_0(),
+            );
+            children += 1;
+        }
+        let reveal = self.panes.reveal.take();
+        if folded {
+            // One pane open, the others a line each: nothing is left out, only folded.
+            for row in &shown {
+                let open = focus.as_ref() == Some(&row.id);
+                if reveal.as_ref() == Some(&row.id) {
+                    self.panes.scroll.scroll_to_item(children);
+                }
+                page = page.child(if open {
+                    self.sync_pane(&row.id, window, cx);
+                    self.agent_pane(row, &sessions, Shape::Open, window, cx)
+                } else {
+                    Self::folded_row(row, cx)
+                });
+                children += 1;
+            }
+        } else {
+            for group in shown.chunks(columns) {
+                if reveal
+                    .as_ref()
+                    .is_some_and(|id| group.iter().any(|row| row.id == *id))
+                {
+                    self.panes.scroll.scroll_to_item(children);
+                }
+                let mut line = h_flex()
+                    .w_full()
+                    .min_w_0()
+                    // A row takes the height there is; the page scrolls once the
+                    // rows no longer fit at their least height.
+                    .flex_1()
+                    .items_stretch()
+                    .gap(t.space.medium);
+                for row in group {
+                    self.sync_pane(&row.id, window, cx);
+                    line = line.child(self.agent_pane(row, &sessions, Shape::Column, window, cx));
+                }
+                // A last row that is not full keeps its panes as wide as the others.
+                for _ in group.len()..columns {
+                    line = line.child(div().flex_1().min_w_0());
+                }
+                page = page.child(line);
+                children += 1;
+            }
+        }
+        if more > 0 {
+            page = page.child(
+                design::button(
+                    "code-agents-earlier",
+                    format!("Show the other {more} in the list"),
+                    cx,
+                )
+                .ghost()
+                .flex_shrink_0()
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.rail_open = Some(true);
+                    cx.notify();
+                })),
+            );
+        }
+        page.child(design::columns_probe(
+            cx,
+            design::ColumnFit {
+                min: t.layout.content_min_width,
+                gap: t.space.medium,
+                inset: t.space.medium + t.space.medium,
+                most: MAX_COLUMNS,
+            },
+            |view: &mut Self| &mut view.panes.columns,
+        ))
+        .into_any_element()
+    }
+
+    /// `Agent 3, Claude, Fix the login page: Needs you`: what a screen reader says
+    /// for a pane. It changes with the agent's state, not with every word it writes.
+    fn pane_name(row: &SessionRow) -> String {
+        let number = row
+            .number
+            .map_or_else(|| "Agent".to_owned(), |number| format!("Agent {number}"));
+        format!(
+            "{number}, {}, {}: {}",
+            row.helper,
+            row.title,
+            row.state.label()
+        )
+    }
+
+    /// An agent's number, as its pane and its row show it.
+    fn number_mark(row: &SessionRow, cx: &App) -> Option<gpui_kit::Div> {
+        let t = design::tokens(cx);
+        row.number.map(|number| {
+            div()
+                .flex_shrink_0()
+                .sovra_text(TextRole::SectionTitle, cx)
+                .text_color(t.text_secondary)
+                .child(number.to_string())
+        })
+    }
+
+    /// Who does the work: a mark and a word, never a colour alone.
+    fn helper_badge(row: &SessionRow, cx: &App) -> AnyElement {
+        let t = design::tokens(cx);
+        h_flex()
+            .id(SharedString::from(format!("code-agent-helper-{}", row.id)))
+            .test_support()
+            .role(Role::Note)
+            .aria_label(format!("Done by {}", row.helper))
+            .flex_shrink_0()
+            .max_w(t.layout.card_min_width)
+            .min_w_0()
+            .items_center()
+            .gap(t.space.compact)
+            .px(t.space.small)
+            .rounded(t.radius.pill)
+            .border_1()
+            .border_color(t.material_border)
+            .child(
+                Icon::new(IconName::Bot)
+                    .small()
+                    .flex_shrink_0()
+                    .text_color(t.text_secondary),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .sovra_text(TextRole::Caption, cx)
+                    .child(row.helper.clone()),
+            )
+            .into_any_element()
+    }
+
+    /// One agent as a single line, where the panes fold into a list. Pressing it
+    /// opens its pane in place.
+    fn folded_row(row: &SessionRow, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let id = row.id.clone();
+        let words = match row.state {
+            AgentState::Quiet => row.state.label().to_owned(),
+            AgentState::NeedsYou
+            | AgentState::Stuck
+            | AgentState::Finished
+            | AgentState::Working => format!("{} · {}", row.state.label(), row.doing),
+        };
+        design::button(format!("code-agent-row-{}", row.id), "", cx)
+            .ghost()
+            .w_full()
+            .flex_shrink_0()
+            .h_auto()
+            .min_h(t.layout.control_height)
+            .px(t.space.small)
+            .py(t.space.compact)
+            .justify_start()
+            .accessibility_label(format!("{}. Show it here", Self::pane_name(row)))
+            .tooltip("Show this agent here")
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_center()
+                    .gap(t.space.small)
+                    .children(Self::number_mark(row, cx))
+                    .child(state_icon(row.state, cx))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_start()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .truncate()
+                                    .sovra_text(TextRole::Body, cx)
+                                    .child(format!("{} · {}", row.helper, row.title)),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .truncate()
+                                    .sovra_text(TextRole::Caption, cx)
+                                    .text_color(t.text_secondary)
+                                    .child(words),
+                            ),
+                    ),
+            )
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.focus_pane(&id, window, cx);
+            }))
+            .into_any_element()
+    }
+
+    /// One agent's live pane.
+    fn agent_pane(
+        &mut self,
+        row: &SessionRow,
+        sessions: &[CodeSessionSummary],
+        shape: Shape,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let needs_you = row.state == AgentState::NeedsYou;
+        let draft = sessions
+            .iter()
+            .find(|session| session.id == row.id)
+            .map(|session| self.draft(session, window, cx));
+        let handle = self.pane_view(&row.id, cx).handle.clone();
+        let open_id = row.id.clone();
+        let enter_id = row.id.clone();
+        let enter_handle = handle.clone();
+        let ring = cx.theme().ring;
+        let within = handle.contains_focused(window, cx);
+        let header = h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .items_center()
+            .gap(t.space.small)
+            .children(Self::number_mark(row, cx))
+            .child(
+                design::button(format!("code-agent-open-{}", row.id), "", cx)
+                    .ghost()
+                    .flex_1()
+                    .min_w_0()
+                    .justify_start()
+                    .px(t.space.small)
+                    .accessibility_label(format!("Open {}", row.title))
+                    .tooltip("Open this agent's whole conversation")
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .truncate()
+                            .sovra_text(TextRole::SectionTitle, cx)
+                            .child(row.title.clone()),
+                    )
+                    .on_click(cx.listener(move |view, _, _, cx| view.open_agent(&open_id, cx))),
+            )
+            .child(Self::helper_badge(row, cx));
+        // The state in words beside its mark: colour is never the only sign.
+        let state_words = match row.state {
+            // What it waits for is below, whole; the line only says that it waits.
+            AgentState::Quiet | AgentState::NeedsYou => row.state.label().to_owned(),
+            AgentState::Stuck | AgentState::Finished | AgentState::Working => {
+                format!("{} · {}", row.state.label(), row.doing)
+            }
+        };
+        let status = h_flex()
+            .id(SharedString::from(format!("code-agent-state-{}", row.id)))
+            .test_support()
+            .role(Role::Status)
+            .aria_label(state_words.clone())
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .items_center()
+            .gap(t.space.small)
+            .child(state_icon(row.state, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .sovra_text(TextRole::Body, cx)
+                    .child(state_words),
+            );
+        let shared = self.shared_files(&row.id, cx);
+        let mut card = v_flex()
+            .size_full()
+            .min_w_0()
+            .gap(t.space.compact)
+            .p(t.space.small)
+            .rounded(t.radius.card)
+            .border_color(if needs_you {
+                cx.theme().warning
+            } else {
+                t.material_border
+            })
+            .sovra_surface(Surface::Subtle, cx)
+            .child(header)
+            .child(caption(row.place.clone(), cx).flex_shrink_0().truncate())
+            .child(status)
+            .child(self.pane_tail(row, cx))
+            .children(shared.map(|shared| {
+                div()
+                    .id(SharedString::from(format!("code-agent-shared-{}", row.id)))
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(shared.clone())
+                    .w_full()
+                    .min_w_0()
+                    .flex_shrink_0()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(cx.theme().warning)
+                    .child(shared)
+            }));
+        // A second, heavier ring says it waits, with the words and the bell.
+        card = if needs_you {
+            card.border_2()
+        } else {
+            card.border_1()
+        };
+        if let Some(ask) = row.asks.first() {
+            let view = self.pane_view(&row.id, cx);
+            if view.asked.as_deref() != Some(ask.call_id()) {
+                // Measured when this frame is laid out; the next one can say so if
+                // there is more of it than shows.
+                view.asked = Some(ask.call_id().to_owned());
+                view.request = ScrollHandle::new();
+                let page = cx.entity().downgrade();
+                window.on_next_frame(move |_, cx| {
+                    page.update(cx, |_, cx| cx.notify()).ok();
+                });
+            }
+            card = card.child(self.pane_request(row, ask, window, cx));
+        } else {
+            self.pane_view(&row.id, cx).asked = None;
+        }
+        if let Some(draft) = draft {
+            card = card.child(self.pane_box(row, &draft, cx));
+        }
+        // Why its work could not be brought in, beside the button that was pressed.
+        let problem = (row.copy == OwnCopy::ToBringIn)
+            .then(|| self.copy_problem("card", &row.id, cx))
+            .flatten();
+        card = card
+            .children(
+                problem.map(|problem| div().w_full().min_w_0().flex_shrink_0().child(problem)),
+            )
+            .child(self.pane_foot(row, cx));
+        let mut pane = div()
+            .id(SharedString::from(format!("code-agent-card-{}", row.id)))
+            .test_support()
+            .track_focus(&handle)
+            .key_context("CodeAgentPane")
+            .role(Role::Group)
+            .aria_label(Self::pane_name(row))
+            .min_w_0()
+            .p(t.space.hair)
+            .rounded(t.radius.card)
+            // The keyboard's ring: around the pane when it has the keys, and when
+            // something in it has them (its message box, one of its buttons).
+            .border_2()
+            .focus(|style| style.border_color(ring))
+            .on_action(cx.listener(move |view, _: &OpenPane, window, cx| {
+                // Enter in its message box or on one of its buttons is theirs.
+                if enter_handle.is_focused(window) {
+                    view.open_agent(&enter_id, cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener({
+                let id = row.id.clone();
+                move |view, _: &PaneLineUp, window, cx| {
+                    view.scroll_pane(&id, false, false, window, cx);
+                }
+            }))
+            .on_action(cx.listener({
+                let id = row.id.clone();
+                move |view, _: &PaneLineDown, window, cx| {
+                    view.scroll_pane(&id, true, false, window, cx);
+                }
+            }))
+            .on_action(cx.listener({
+                let id = row.id.clone();
+                move |view, _: &PanePageUp, window, cx| {
+                    view.scroll_pane(&id, false, true, window, cx);
+                }
+            }))
+            .on_action(cx.listener({
+                let id = row.id.clone();
+                move |view, _: &PanePageDown, window, cx| {
+                    view.scroll_pane(&id, true, true, window, cx);
+                }
+            }))
+            .child(card);
+        if within {
+            pane = pane.border_color(ring);
+        }
+        pane = match shape {
+            Shape::Column => pane.flex_1().min_h(t.layout.pane_min_height),
+            // Never shorter than its parts need, and as tall as the page has room
+            // for: in a narrow, tall pane its agent can be watched at work.
+            Shape::Open => pane.w_full().flex_grow(1.).flex_shrink_0(),
+        };
+        pane.into_any_element()
+    }
+
+    /// What the agent wrote and did, newest last, as plain text that can be
+    /// scrolled and selected.
+    fn pane_tail(&mut self, row: &SessionRow, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let view = self.pane_view(&row.id, cx);
+        let (lines, scroll) = (view.lines.clone(), view.scroll.clone());
+        let (older, loading) = (view.older, view.loading);
+        let (latest, problem) = (view.latest.clone(), view.problem.clone());
+        let label = if latest.is_empty() {
+            format!("Nothing from {} yet", row.title)
+        } else {
+            format!("Latest from {}: {latest}", row.title)
+        };
+        let mut body = v_flex().w_full().min_w_0().gap(t.space.compact);
+        if older > 0 {
+            let words = if older == 1 {
+                "1 earlier line is in its conversation. Open it to read it.".to_owned()
+            } else {
+                format!("{older} earlier lines are in its conversation. Open it to read them.")
+            };
+            body = body.child(
+                caption(words.clone(), cx)
+                    .id(SharedString::from(format!(
+                        "code-agent-tail-earlier-{}",
+                        row.id
+                    )))
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(words),
+            );
+        }
+        if let Some(problem) = problem {
+            body = body.child(
+                caption(problem.clone(), cx)
+                    .id(SharedString::from(format!(
+                        "code-agent-tail-problem-{}",
+                        row.id
+                    )))
+                    .test_support()
+                    .role(Role::Alert)
+                    .aria_label(problem)
+                    .text_color(cx.theme().danger),
+            );
+        } else if lines.is_empty() {
+            let words = if loading {
+                "Loading the conversation…"
+            } else if row.state == AgentState::Working {
+                "Nothing written yet."
+            } else {
+                "Nothing here yet. Send it a message below to start it."
+            };
+            body = body.child(
+                caption(words, cx)
+                    .id(SharedString::from(format!(
+                        "code-agent-tail-empty-{}",
+                        row.id
+                    )))
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(words),
+            );
+        }
+        for line in lines.iter() {
+            body = body.child(Self::tail_line(line, cx));
+        }
+        // The lines stand in a layer over the tail's room, so however many there
+        // are they scroll inside it and never make the pane, or its row, taller.
+        let lines = div()
+            .id(SharedString::from(format!("code-agent-tail-{}", row.id)))
+            .test_support()
+            .role(Role::Log)
+            .aria_label(label)
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .child(body);
+        // The room takes what its pane has left, in a row of panes and in the open
+        // one of a folded page alike.
+        div()
+            .relative()
+            .w_full()
+            .min_w_0()
+            .flex_1()
+            .min_h(t.layout.pane_tail_min_height)
+            .child(lines)
+            .into_any_element()
+    }
+
+    fn tail_line(line: &TailLine, cx: &App) -> AnyElement {
+        let t = design::tokens(cx);
+        let (role, colour) = match line.kind {
+            TailKind::Message | TailKind::Reply | TailKind::Question { .. } => {
+                (TextRole::Body, cx.theme().foreground)
+            }
+            TailKind::Step(StepState::Failed) | TailKind::Note { error: true } => {
+                (TextRole::Caption, cx.theme().danger)
+            }
+            TailKind::Step(StepState::Waiting) => (TextRole::Caption, cx.theme().warning),
+            TailKind::Step(StepState::Running | StepState::Done | StepState::NotRun)
+            | TailKind::Note { error: false } => (TextRole::Caption, t.text_secondary),
+        };
+        let text = div()
+            .w_full()
+            .min_w_0()
+            .sovra_text(role, cx)
+            .text_color(colour)
+            .child(
+                gpui_kit::component::text::TextView::markdown(
+                    ("code-agent-line", line.key),
+                    line.text.clone(),
+                )
+                .selectable(true)
+                .scrollable(false),
+            );
+        match line.kind {
+            // What the agent was told stands apart from what it wrote by a bar at
+            // its side, not by colour.
+            TailKind::Message => text
+                .pl(t.space.small)
+                .border_l_2()
+                .border_color(t.material_border),
+            TailKind::Reply
+            | TailKind::Step(_)
+            | TailKind::Question { .. }
+            | TailKind::Note { .. } => text,
+        }
+        .into_any_element()
+    }
+
+    /// Everything the agent waits for, whole: it wraps, and scrolls in its own
+    /// room when it is long, so a step is never allowed on its first words alone.
+    fn pane_request(
+        &mut self,
+        row: &SessionRow,
+        ask: &AgentAsk,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let whole = ask.whole();
+        let scroll = self.pane_view(&row.id, cx).request.clone();
+        // Some of it is below what shows: said in words, with how to read it.
+        let slack = t.layout.control_height.to_pixels(window.rem_size()) * 0.25;
+        let more =
+            scroll.max_offset().y > slack && scroll.offset().y > -(scroll.max_offset().y - slack);
+        let mut request = v_flex()
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .gap(t.space.compact)
+            .pt(t.space.compact)
+            .border_t_1()
+            .border_color(t.material_border)
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_center()
+                    .gap(t.space.small)
+                    .child(
+                        Icon::new(IconName::BellRing)
+                            .small()
+                            .flex_shrink_0()
+                            .text_color(cx.theme().warning),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .sovra_text(TextRole::SectionTitle, cx)
+                            .child(match ask {
+                                AgentAsk::Step { .. } => "Needs you: may it do this?",
+                                AgentAsk::Question { .. } => "Needs you: it has a question",
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("code-agent-request-{}", row.id)))
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(whole.clone())
+                    .w_full()
+                    .min_w_0()
+                    .max_h(t.layout.pane_request_max_height)
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll)
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Body, cx)
+                    .child(whole),
+            )
+            .children(more.then(|| {
+                let words =
+                    "There is more of this. Scroll, or press the Down arrow, to read it all.";
+                caption(words, cx)
+                    .id(SharedString::from(format!(
+                        "code-agent-request-more-{}",
+                        row.id
+                    )))
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(words)
+            }))
+            .child(Self::ask_actions("card", &row.id, &row.title, ask, cx));
+        if row.asks.len() > 1 {
+            request = request.child(caption(
+                format!("{} more after this", row.asks.len() - 1),
+                cx,
+            ));
+        }
+        request.into_any_element()
+    }
+
+    /// The pane's own message box. It holds the same draft as the agent's
+    /// conversation does, so nothing typed here is lost by opening it.
+    fn pane_box(
+        &self,
+        row: &SessionRow,
+        draft: &Entity<TextareaState>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let id = row.id.clone();
+        let input = draft.clone();
+        let waiting = self
+            .shell
+            .upgrade()
+            .and_then(|shell| shell.read(cx).state.code.inbox.get(&row.id).map(Vec::len))
+            .unwrap_or_default();
+        let note = match (waiting, row.running) {
+            (0, false) => None,
+            (0, true) => Some("It reads a message when its current step ends.".to_owned()),
+            (1, _) => Some("1 message is waiting for it.".to_owned()),
+            (waiting, _) => Some(format!("{waiting} messages are waiting for it.")),
+        };
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .gap(t.space.hair)
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_end()
+                    .gap(t.space.compact)
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("code-agent-draft-{}", row.id)))
+                            .test_support()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                Textarea::new(draft)
+                                    .aria_label(format!("Message for {}", row.title))
+                                    .w_full(),
+                            ),
+                    )
+                    .child(
+                        design::primary_button(format!("code-agent-send-{}", row.id), "Send", cx)
+                            .small()
+                            .flex_shrink_0()
+                            .accessibility_label(format!("Send to {}", row.title))
+                            .tooltip("Send this message to the agent (Enter)")
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                let prompt = input.read(cx).value().to_string();
+                                view.submit(&id, prompt, window, cx);
+                            })),
+                    ),
+            )
+            .children(note.map(|note| {
+                caption(note.clone(), cx)
+                    .id(SharedString::from(format!("code-agent-waiting-{}", row.id)))
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(note)
+            }))
+            .into_any_element()
+    }
+
+    /// The facts in a line, and what can be done with the agent besides opening it.
+    fn pane_foot(&self, row: &SessionRow, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let mut facts = Vec::new();
+        if let Some((done, total)) = row.plan {
+            facts.push(format!("{done} of {total} steps done"));
+        }
+        match row.files {
+            0 => {}
+            1 => facts.push("1 file changed".to_owned()),
+            files => facts.push(format!("{files} files changed")),
+        }
+        if row.copy != OwnCopy::No {
+            facts.push("In its own copy".to_owned());
+        }
+        facts.push(sovra_core::notifications::when(
+            crate::notifications_view::now(),
+            row.since,
+        ));
+        let mut foot = h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .flex_wrap()
+            .items_center()
+            .gap(t.space.compact)
+            .child(
+                caption(facts.join(" · "), cx)
+                    .flex_1()
+                    .flex_basis(t.layout.card_min_width),
+            );
+        match row.state {
+            // An agent that waits is still at work: it can be stopped too.
+            AgentState::Working | AgentState::NeedsYou => {
+                let id = row.id.clone();
+                foot = foot.child(
+                    design::button(format!("code-agent-stop-{}", row.id), "Stop", cx)
+                        .small()
+                        .ghost()
+                        .icon(IconName::Square)
+                        .accessibility_label(format!("Stop {}", row.title))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.dispatch(
+                                CodeCommand::Stop {
+                                    session_id: id.clone(),
+                                },
+                                cx,
+                            );
+                        })),
+                );
+            }
+            AgentState::Finished | AgentState::Stuck | AgentState::Quiet => {
+                let id = row.id.clone();
+                let bring = (row.copy == OwnCopy::ToBringIn)
+                    .then(|| Self::bring_in_button("card", &row.id, &row.title, cx));
+                foot = foot.children(bring).child(
+                    design::button(format!("code-agent-archive-{}", row.id), "Archive", cx)
+                        .small()
+                        .ghost()
+                        .accessibility_label(format!("Archive {}", row.title))
+                        .tooltip("Put it away. Its work and conversation stay.")
+                        .disabled(self.pending.is_some())
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.send(
+                                CodeCommand::Archive {
+                                    session_id: id.clone(),
+                                },
+                                cx,
+                            );
+                        })),
+                );
+            }
+        }
+        foot.into_any_element()
+    }
+}

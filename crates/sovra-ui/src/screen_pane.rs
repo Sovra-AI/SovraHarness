@@ -21,10 +21,25 @@ use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::plugin_workspace::WorkspaceView;
 use crate::shell::Shell;
 
-#[derive(Default)]
+/// What a screen can reach, in the words the Plugins page and website use for the sealed box.
+const SCREEN_SEALED_BOX: &str = "This screen runs in a sealed box. It has no internet access, can only ask for what you allowed, and shows you anything that makes a change first.";
+
 pub(crate) struct ScreenPane {
     open: Option<OpenScreen>,
     next_request: u64,
+    /// The pane's own width, so a narrow pane keeps its toolbar to as few rows as it can.
+    width_class: design::WidthClass,
+}
+
+impl Default for ScreenPane {
+    fn default() -> Self {
+        Self {
+            open: None,
+            next_request: 0,
+            // Smallest first: the probe widens it on the first frame.
+            width_class: design::WidthClass::Compact,
+        }
+    }
 }
 
 struct OpenScreen {
@@ -378,6 +393,7 @@ impl Shell {
             v_flex()
                 .id("screen-pane")
                 .test_support()
+                .relative()
                 .size_full()
                 .min_w_0()
                 .min_h_0()
@@ -386,6 +402,9 @@ impl Shell {
                     gpui_kit::StatefulInteractiveElement::overflow_y_scroll,
                 )
                 .sovra_surface(Surface::Canvas, cx)
+                .child(design::width_probe(cx, |shell: &mut Self| {
+                    &mut shell.screen.width_class
+                }))
                 .child(self.screen_toolbar(open, cx))
                 .children(Self::screen_question(open, cx))
                 .children(self.screen_problem(open, cx))
@@ -549,7 +568,14 @@ impl Shell {
                         cx,
                     )
                     .on_click(cx.listener(|shell, _, _, cx| shell.remove_screen(cx))),
-                );
+                )
+                .child(crate::plugin_browser::sealed_box_button(
+                    "screen-sealed-box",
+                    SCREEN_SEALED_BOX,
+                    sovra_core::screens::SCREEN_SAFETY_GUIDE,
+                    self.screen.width_class < design::WidthClass::Expanded,
+                    cx,
+                ));
         v_flex()
             .id("screen-toolbar")
             .test_support()
@@ -697,7 +723,7 @@ impl Shell {
                     .min_w_0()
                     .whitespace_normal()
                     .sovra_text(TextRole::Caption, cx)
-                    .child("It can only ask for these. It has no internet access, and anything that makes a change is shown to you first."),
+                    .child("It runs in a sealed box: it can only ask for these, it has no internet access, and anything that makes a change is shown to you first."),
             )
             .child(
                 h_flex().child(

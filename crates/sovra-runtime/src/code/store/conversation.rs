@@ -141,6 +141,7 @@ mod tests {
 
     fn session(folder: &std::path::Path) -> CodeSessionSummary {
         CodeSessionSummary {
+            number: None,
             id: "a".repeat(64),
             title: "Saved conversation".into(),
             folder: folder.to_string_lossy().into_owned(),

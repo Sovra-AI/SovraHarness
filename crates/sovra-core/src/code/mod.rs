@@ -40,6 +40,7 @@ pub mod retry;
 pub mod run;
 pub mod skills;
 pub mod subagent;
+pub mod tail;
 pub mod title;
 mod tools;
 pub mod truncate;
@@ -158,6 +159,12 @@ pub struct CodeSessionSummary {
     /// `None` follows `default_agent`, then `build`. Plan mode always runs as `plan`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+    /// The agent's own number, for the person to tell agents apart and jump to one.
+    /// Given once by [`board::number_sessions`] when the agent first appears, kept
+    /// across restarts and re-sorting, and given up when it is archived. `None` for
+    /// an archived session, and in a file saved before agents had numbers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
 }
 
 /// The thinking levels a Code project offers, deepest last. The model's own default
@@ -321,6 +328,13 @@ pub enum CodeCommand {
         session_id: String,
     },
     Resume {
+        session_id: String,
+    },
+    /// Reads what was saved for a session before Sovra last closed, without opening
+    /// it: nothing changes on disk, the session is not started and the session the
+    /// person is looking at stays the same. For a pane that shows an agent the
+    /// person has not opened in this run. Answers with [`CodeEvent::Peeked`].
+    Peek {
         session_id: String,
     },
     Rename {
@@ -689,6 +703,16 @@ pub enum CodeEvent {
         session_id: String,
         transcript: CodeTranscript,
     },
+    /// The answer to [`CodeCommand::Peek`]. `transcript` is the saved conversation
+    /// of a session that has not been started in this run; `None` when there is
+    /// nothing more to load (nothing was saved, or the session is already running
+    /// and its conversation has been arriving as events). `error` says why a saved
+    /// conversation could not be read. Never changes which session is open.
+    Peeked {
+        session_id: String,
+        transcript: Option<CodeTranscript>,
+        error: Option<String>,
+    },
     Renamed {
         session_id: String,
         title: String,
@@ -999,6 +1023,9 @@ pub struct CodeState {
     pub reviews: BTreeMap<String, (Option<String>, Vec<FileChange>, usize)>,
     /// Every agent at a glance, and which ones are waiting for the person.
     pub board: board::AgentBoard,
+    /// The last things each agent wrote and did, as plain text, for every session
+    /// and not only the open one.
+    pub tails: BTreeMap<String, tail::LiveTail>,
     /// The time the next event is folded at; whoever owns the state sets it, so the
     /// reducer reads no clock.
     pub clock: crate::Timestamp,
@@ -1113,6 +1140,11 @@ impl CodeState {
                     })
                     .collect();
                 self.loaded = true;
+                self.tails.retain(|id, _| {
+                    self.sessions
+                        .iter()
+                        .any(|session| session.id == *id && !session.archived)
+                });
                 self.goals.clear();
                 self.error = None;
                 self.instructions.retain(|id, _| {
@@ -1286,8 +1318,11 @@ impl CodeState {
                     .find(|session| session.id == *session_id)
                 {
                     session.archived = true;
+                    // Its number is free for the next agent.
+                    session.number = None;
                     self.error = None;
                 }
+                self.tails.remove(session_id);
                 self.instructions.remove(session_id);
                 self.git.remove(session_id);
                 self.slash_commands.remove(session_id);
@@ -1301,23 +1336,69 @@ impl CodeState {
                 session_id,
                 transcript,
             } => {
+                let mut tail = tail::LiveTail::from_transcript(transcript);
+                tail.restored = true;
+                self.tails.insert(session_id.clone(), tail);
                 self.transcripts
                     .insert(session_id.clone(), transcript.clone());
                 self.questions.remove(session_id);
             }
+            CodeEvent::Peeked {
+                session_id,
+                transcript,
+                error,
+            } => {
+                // Only an open session has a pane to fill.
+                if self.open_session(session_id).is_none() {
+                    return;
+                }
+                let known = self
+                    .tails
+                    .get(session_id)
+                    .is_some_and(|tail| tail.restored);
+                if let Some(saved) = transcript
+                    && !known
+                {
+                    // Anything already here was said about the session before it
+                    // was started (a note that its changes were brought in): it
+                    // belongs after what was saved, not instead of it.
+                    let merged = match self.transcripts.remove(session_id) {
+                        Some(later) => saved.clone().followed_by(later),
+                        None => saved.clone(),
+                    };
+                    self.tails
+                        .insert(session_id.clone(), tail::LiveTail::from_transcript(&merged));
+                    self.transcripts.insert(session_id.clone(), merged);
+                }
+                let tail = self.tail(session_id);
+                tail.restored = true;
+                tail.problem.clone_from(error);
+            }
             CodeEvent::TurnStarted { session_id, prompt } => {
                 self.transcript(session_id).start(prompt);
+                let tail = self.tail(session_id);
+                // A session that runs has already been given what was saved for it.
+                tail.restored = true;
+                tail.message(prompt);
                 self.error = None;
             }
             CodeEvent::CompactionStarted { session_id } => {
+                const NOTE: &str = "Summarising older messages…";
                 let transcript = self.transcript(session_id);
                 transcript.running = true;
-                transcript.notice("Summarising older messages…");
+                transcript.notice(NOTE);
+                let tail = self.tail(session_id);
+                tail.restored = true;
+                tail.note(NOTE, false);
             }
             CodeEvent::ContinuationStarted { session_id } => {
+                const NOTE: &str = "Continuing after a background command finished…";
                 let transcript = self.transcript(session_id);
                 transcript.running = true;
-                transcript.notice("Continuing after a background command finished…");
+                transcript.notice(NOTE);
+                let tail = self.tail(session_id);
+                tail.restored = true;
+                tail.note(NOTE, false);
             }
             // A suggested folder fills the Start page's folder box; no project
             // changes until the person accepts a folder.
@@ -1340,14 +1421,24 @@ impl CodeState {
             }
             CodeEvent::Steered { session_id, prompt } => {
                 self.transcript(session_id).steered(prompt);
+                self.tail(session_id).message(prompt);
             }
             CodeEvent::Delta {
                 session_id,
                 thinking,
                 text,
-            } => self.transcript(session_id).delta(*thinking, text),
+            } => {
+                self.transcript(session_id).delta(*thinking, text);
+                // Thinking is shown only on request, in the conversation itself.
+                if !thinking {
+                    self.tail(session_id).said(text);
+                }
+            }
             CodeEvent::Preparing { session_id } => self.transcript(session_id).preparing(),
-            CodeEvent::Call { session_id, call } => self.transcript(session_id).call(call),
+            CodeEvent::Call { session_id, call } => {
+                self.transcript(session_id).call(call);
+                self.tail(session_id).call(call);
+            }
             CodeEvent::Todos { session_id, items } => {
                 self.transcript(session_id).todos.clone_from(items);
             }
@@ -1359,9 +1450,13 @@ impl CodeState {
                 // A card can't outlive its turn.
                 self.questions.remove(session_id);
                 self.transcript(session_id).end(error.as_deref(), *undoable);
+                self.tail(session_id).ended(error.as_deref());
             }
             CodeEvent::Undone { session_id, files } => self.transcript(session_id).undone(*files),
-            CodeEvent::Notice { session_id, text } => self.transcript(session_id).notice(text),
+            CodeEvent::Notice { session_id, text } => {
+                self.transcript(session_id).notice(text);
+                self.tail(session_id).note(text, false);
+            }
             CodeEvent::DeviceChanged { session_id, device } => {
                 if let Some(session) = self.sessions.iter_mut().find(|s| s.id == *session_id) {
                     session.device.clone_from(device);
@@ -1458,7 +1553,9 @@ impl CodeState {
                 session_id,
                 call_id,
                 questions,
-            } => match questions {
+            } => {
+                self.tail(session_id).question(call_id, questions.as_deref());
+                match questions {
                 Some(questions) => {
                     self.questions
                         .insert(session_id.clone(), (call_id.clone(), questions.clone()));
@@ -1472,7 +1569,8 @@ impl CodeState {
                         self.questions.remove(session_id);
                     }
                 }
-            },
+                }
+            }
             CodeEvent::SlashCommandsLoaded {
                 session_id,
                 commands,
@@ -1492,6 +1590,19 @@ impl CodeState {
 
     fn transcript(&mut self, session_id: &str) -> &mut CodeTranscript {
         self.transcripts.entry_mut(session_id)
+    }
+
+    fn tail(&mut self, session_id: &str) -> &mut tail::LiveTail {
+        self.tails.entry(session_id.to_owned()).or_default()
+    }
+
+    /// Whether a pane for this session should ask for its saved conversation
+    /// ([`CodeCommand::Peek`]): it is open, and nothing has yet said what was saved
+    /// for it. False again as soon as the answer, or the session's own start,
+    /// arrives. The asker remembers that it asked, so it asks once.
+    pub fn wants_peek(&self, session_id: &str) -> bool {
+        self.open_session(session_id).is_some()
+            && !self.tails.get(session_id).is_some_and(|tail| tail.restored)
     }
 
     /// The session the tab shows, when one is open.

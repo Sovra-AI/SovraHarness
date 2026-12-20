@@ -936,12 +936,21 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 ))
                 .into_any_element();
         }
-        // Large text in a short window: one row of short controls leaves the page room.
+        // Large text in a short window, or a narrow pane: one row of short controls
+        // leaves the page room. Full labels and a wrapped title took three rows and
+        // pushed the page out of the window.
         let short = shell.short_window;
+        let tight = short || shell.plugins.width_class < design::WidthClass::Expanded;
         return v_flex()
+            .relative()
             .size_full()
             .min_w_0()
             .min_h_0()
+            // The library is not drawn while a workspace is open, so the workspace
+            // measures the same pane itself and a resize still reaches the toolbar.
+            .child(design::width_probe(cx, |shell: &mut Shell| {
+                &mut shell.plugins.width_class
+            }))
             .child(
                 h_flex()
                     .w_full()
@@ -949,7 +958,7 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                     .when(!short, gpui_kit::Styled::flex_wrap)
                     .flex_shrink_0()
                     .items_center()
-                    .px(t.space.medium)
+                    .px(if tight { t.space.small } else { t.space.medium })
                     .py(t.space.small)
                     .gap(t.space.small)
                     .border_b_1()
@@ -957,7 +966,7 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                     .child(
                         design::button(
                             "plugin-workspace-back",
-                            if short { "Back" } else { "Back to Plugins" },
+                            if tight { "Back" } else { "Back to Plugins" },
                             cx,
                         )
                         .flex_shrink_0()
@@ -966,12 +975,18 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                             shell.leave_workspace(WorkspaceExit::Back, cx);
                         })),
                     )
-                    .child(
-                        div()
+                    // The smallest pane has room for a few letters of the name at most;
+                    // "Tr…" said nothing, so the page's own heading names it there.
+                    .child(match shell.plugins.width_class {
+                        design::WidthClass::Compact => div().flex_1(),
+                        design::WidthClass::Medium
+                        | design::WidthClass::Expanded
+                        | design::WidthClass::Large
+                        | design::WidthClass::ExtraLarge => div()
                             .min_w_0()
                             .flex_1()
                             .map(|title| {
-                                if short {
+                                if tight {
                                     title.truncate()
                                 } else {
                                     title.whitespace_normal()
@@ -979,7 +994,7 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                             })
                             .sovra_text(TextRole::SectionTitle, cx)
                             .child(view.read(cx).title().to_owned()),
-                    )
+                    })
                     .children(crate::plugin_workspace::WorkspaceView::copy_button(
                         view, short, cx,
                     ))
@@ -994,7 +1009,16 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         .on_click(cx.listener(move |shell, _, _, cx| {
                             shell.leave_workspace(WorkspaceExit::Reopen, cx);
                         })),
-                    ),
+                    )
+                    // Last, so if the row still wraps it goes beside Reopen; beside the
+                    // title it squeezed the title into a tall sliver.
+                    .child(sealed_box_button(
+                        "plugin-workspace-sealed-box",
+                        WORKSPACE_SEALED_BOX,
+                        sovra_core::plugins::WORKSPACE_SAFETY_GUIDE,
+                        tight,
+                        cx,
+                    )),
             )
             // The page gets what the toolbar leaves, never the full height again. A
             // column, so the view below fills exactly that height and what it shows
@@ -1169,6 +1193,33 @@ fn safety_note(width: design::WidthClass, cx: &mut Context<Shell>) -> impl IntoE
             .icon(IconName::ExternalLink)
             .on_click(|_, _, cx| cx.open_url(PLUGIN_SAFETY_GUIDE)),
     )
+}
+
+/// What a plugin's own page can reach, in the words the Plugins page and website use.
+pub(crate) const WORKSPACE_SEALED_BOX: &str = "This page runs in a sealed box. It cannot reach the internet or see your files, and it can only ask Sovra for what you allowed.";
+
+/// The **Sealed box** button on every page that shows code someone else wrote (a plugin's
+/// workspace, a screen an AI made): the same shield and words as the Plugins safety note,
+/// with the promise in its tooltip and spoken label, and the matching guide one click away.
+pub(crate) fn sealed_box_button(
+    id: &'static str,
+    promise: &'static str,
+    guide: &'static str,
+    // A narrow pane shows only the shield: a label there wrapped the toolbar onto a new
+    // row and, at large text, left the page itself no room at all.
+    compact: bool,
+    cx: &gpui_kit::App,
+) -> gpui_kit::component::button::Button {
+    design::button(id, if compact { "" } else { "Sealed box" }, cx)
+        .flex_shrink_0()
+        .small()
+        .ghost()
+        .icon(IconName::ShieldCheck)
+        .tooltip(promise)
+        .accessibility_label(format!(
+            "{promise} Opens the guide to how the sealed box works."
+        ))
+        .on_click(move |_, _, cx| cx.open_url(guide))
 }
 
 /// The two tabs: what the Sovra team makes, and what the person added themselves.
@@ -2851,7 +2902,7 @@ fn plugin_card(
             design::primary_button(("plugin-workspace-open", index), "Open workspace", cx)
                 .small()
                 .disabled(busy || !enabled)
-                .accessibility_label(format!("Open {title} workspace"))
+                .accessibility_label(format!("Open {title}"))
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     shell.open_plugin_workspace(open_id.clone(), cx);
                 })),
