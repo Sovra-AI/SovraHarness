@@ -3,7 +3,7 @@
 //! helper reads back is formatted in `output.rs`). The runtime implements [`ProjectAccess`] (check, approval wait, IO) over a
 //! [`ProjectFiles`] adapter; the agent harness only translates model calls.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -370,6 +370,104 @@ impl CodeToolRequest {
             Self::Subagent(task) => format!("{}: {}", agent_label(&task.agent), task.description),
         }
     }
+
+    /// Everything the person is asked to allow. [`Self::summary`] names the step; some
+    /// steps do more than their name says, and that has to be readable before it is
+    /// allowed: what a message says, what a service is sent, where a command runs.
+    /// A file change is shown as the change itself. What Sovra itself says about the step
+    /// comes before anything the model wrote, which could imitate it.
+    pub fn request(&self) -> String {
+        let mut text = self.summary();
+        match self {
+            Self::Command {
+                description,
+                background,
+                workdir,
+                ..
+            } => {
+                let mut facts = Vec::new();
+                if !matches!(workdir.as_str(), "" | ".") {
+                    facts.push(in_folder(workdir));
+                }
+                if *background && !description.is_empty() {
+                    facts.push("It keeps running in the background.".to_owned());
+                }
+                text = with_facts(&facts, &text);
+            }
+            Self::MessageAgent { message, .. } => text = format!("Tell another agent: {message}"),
+            Self::Connected { arguments, .. } => text = with_input(&text, arguments),
+            Self::Subagent(task) => {
+                let _ = write!(text, "\n\n{}", task.prompt);
+            }
+            Self::Read { .. }
+            | Self::List { .. }
+            | Self::Glob { .. }
+            | Self::Grep { .. }
+            | Self::Edit { .. }
+            | Self::Write { .. }
+            | Self::Patch { .. }
+            | Self::Todo { .. }
+            | Self::WebFetch(_)
+            | Self::WebSearch { .. }
+            | Self::Skill { .. }
+            | Self::Knowledge { .. }
+            | Self::ListAgents
+            | Self::Question { .. }
+            | Self::ServiceResource { .. } => {}
+        }
+        text
+    }
+}
+
+/// What Sovra says about a step, then the step itself.
+pub(super) fn with_facts(facts: &[String], step: &str) -> String {
+    if facts.is_empty() {
+        step.to_owned()
+    } else {
+        format!("{}\n\n{step}", facts.join("\n"))
+    }
+}
+
+pub(super) fn in_folder(folder: &str) -> String {
+    format!("In the folder {}", on_one_line(folder))
+}
+
+/// `text` with its line breaks written out, where a second line could pass for
+/// something else.
+fn on_one_line(text: &str) -> String {
+    text.replace('\r', "\\r").replace('\n', "\\n")
+}
+
+/// One thing a step is given, as `name: value` on one line.
+pub(super) fn field(name: &str, value: &Value) -> String {
+    match value {
+        Value::String(words) => format!("{}: {}", on_one_line(name), on_one_line(words)),
+        other => format!("{}: {other}", on_one_line(name)),
+    }
+}
+
+/// A step's name, then what it is given, one `name: value` to a line. Text keeps its
+/// own line breaks, set in from the edge so that no line of it passes for a field.
+pub(super) fn with_input(title: &str, input: &Value) -> String {
+    const SET_IN: &str = "\n    ";
+    let mut text = title.replace('\n', SET_IN);
+    let Some(fields) = input.as_object().filter(|fields| !fields.is_empty()) else {
+        return text;
+    };
+    text.push('\n');
+    for (name, value) in fields {
+        match value {
+            Value::String(words) if words.contains('\n') => {
+                let words = words.replace('\n', SET_IN);
+                let _ = write!(text, "\n{}:{SET_IN}{words}", on_one_line(name));
+            }
+            value => {
+                text.push('\n');
+                text.push_str(&field(name, value));
+            }
+        }
+    }
+    text
 }
 
 /// A built-in helper by its name, a project's own by its id.

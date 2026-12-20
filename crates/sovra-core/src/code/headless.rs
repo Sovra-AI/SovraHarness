@@ -569,6 +569,7 @@ mod tests {
     #[test]
     fn continue_picks_the_folders_latest_session() {
         let session = |id: &str, folder: &str, archived: bool| CodeSessionSummary {
+            last_active: None,
             number: None,
             thinking: crate::ai_tiers::ThinkingLevel::default(),
             engine: None,
@@ -601,6 +602,7 @@ mod tests {
         CodeEvent::Call {
             session_id: "s".into(),
             call: CodeCall {
+                request: None,
                 more_changes: Vec::new(),
                 call_id: "c1".into(),
                 kind: CallKind::Change,

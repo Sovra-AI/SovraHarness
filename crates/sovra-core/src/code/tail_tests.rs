@@ -259,6 +259,7 @@ fn a_long_reply_keeps_its_end_and_anything_else_its_start() {
     state.apply(&CodeEvent::Call {
         session_id: "a".into(),
         call: crate::code::CodeCall {
+            request: None,
             call_id: "1".into(),
             kind: crate::code::CallKind::Command,
             summary: long,
@@ -424,6 +425,7 @@ fn step(id: &str, state: CallState, summary: &str) -> CodeEvent {
     CodeEvent::Call {
         session_id: id.into(),
         call: crate::code::CodeCall {
+            request: None,
             call_id: "c1".into(),
             kind: crate::code::CallKind::Command,
             summary: summary.into(),

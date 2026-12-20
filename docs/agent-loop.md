@@ -124,7 +124,12 @@ limits. The ADK work-log adapter applies the guards and translates events; team
 execution lives in [team.rs](../crates/sovra-adk/src/team.rs). A reply that is
 only a tool call is recovered in
 [text_tool_calls.rs](../crates/sovra-adk/src/text_tool_calls.rs). The Code tab's
-loop is [code_session.rs](../crates/sovra-adk/src/code_session.rs).
+loop is [code_session.rs](../crates/sovra-adk/src/code_session.rs). It and the helpers
+it starts use the same recovery with stricter rules of their own
+([text_calls.rs](../crates/sovra-core/src/code/text_calls.rs)), because a coding call
+can carry a whole file. ADK's own reader of written calls is kept away from this text, as
+it would run a quoted one. The recovery runs after retries, and a recovered call goes through the
+same permission rules and approval card as any other.
 Scripted-model tests cover repeated calls, iteration limits, helper concurrency,
 ordered tools, and team streaming. Headless UI tests check the docked work board
 at minimum/wide sizes and enlarged text. These tests do not establish a model's

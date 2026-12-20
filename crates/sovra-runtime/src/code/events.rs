@@ -1,18 +1,23 @@
 //! Runtime-owned transcript projection for persistence. The UI receives the same
 //! ordered events and folds its own state; no mutable state crosses that boundary.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_channel::{SendError, Sender};
 use sovra_core::{
-    Event,
-    code::{CodeEvent, CodeState, CodeTranscript},
+    Event, Timestamp,
+    code::{CallState, CodeEvent, CodeState, CodeTranscript},
 };
 
 #[derive(Clone)]
 pub(super) struct Events {
     outgoing: Sender<Event>,
     state: Arc<Mutex<CodeState>>,
+    /// Sessions whose agent started, asked or stopped since this was last read.
+    worked: Arc<Mutex<BTreeSet<String>>>,
+    /// Rung when there is something new in `worked`.
+    news: Arc<tokio::sync::Notify>,
 }
 
 impl From<Sender<Event>> for Events {
@@ -24,6 +29,8 @@ impl From<Sender<Event>> for Events {
         Self {
             outgoing,
             state: Arc::default(),
+            worked: Arc::default(),
+            news: Arc::default(),
         }
     }
 }
@@ -48,6 +55,26 @@ impl Events {
             } else {
                 state.apply(event);
             }
+            // Asking too: an agent can wait for hours, and Sovra may not get to say
+            // goodbye.
+            let worked = match event {
+                CodeEvent::TurnStarted { session_id, .. }
+                | CodeEvent::ContinuationStarted { session_id }
+                | CodeEvent::CompactionStarted { session_id }
+                | CodeEvent::TurnEnded { session_id, .. }
+                | CodeEvent::Question { session_id, .. } => Some(session_id),
+                CodeEvent::Call { session_id, call } => {
+                    (call.state == CallState::Asking).then_some(session_id)
+                }
+                _ => None,
+            };
+            if let Some(id) = worked {
+                self.worked
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(id.clone());
+                self.news.notify_one();
+            }
             // This copy exists for the transcripts alone. Opened files and
             // folder listings belong to the screen; kept here they would pile
             // up for every session opened in this run.
@@ -66,6 +93,31 @@ impl Events {
 
     pub(super) fn send(&self, event: Event) -> std::future::Ready<Result<(), SendError<()>>> {
         std::future::ready(self.try_send(event))
+    }
+
+    /// Waits until [`Self::take_worked`] has something new.
+    pub(super) async fn news(&self) {
+        self.news.notified().await;
+    }
+
+    /// When each agent that started, asked or stopped working since the last call last did
+    /// something, for saving. Not every piece of a reply: these are
+    /// enough to say when it was.
+    pub(super) fn take_worked(&self) -> Vec<(String, Timestamp)> {
+        let worked =
+            std::mem::take(&mut *self.worked.lock().unwrap_or_else(PoisonError::into_inner));
+        if worked.is_empty() {
+            return Vec::new();
+        }
+        self.with_board(|board| {
+            worked
+                .into_iter()
+                .filter_map(|id| {
+                    let at = board.get(&id)?.last_active?;
+                    Some((id, at))
+                })
+                .collect()
+        })
     }
 
     /// Reads the agent board as of the last event sent.
@@ -107,6 +159,7 @@ mod tests {
 
     fn session(id: &str) -> CodeSessionSummary {
         CodeSessionSummary {
+            last_active: None,
             number: Some(1),
             thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
             engine: None,

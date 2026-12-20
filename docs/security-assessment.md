@@ -124,6 +124,10 @@ ask but cannot override a configured deny. Plan mode refuses edit actions
 before rule evaluation. Parsed command reads and directory changes are checked
 separately, so a command approval cannot automatically erase those requirements.
 These are valuable controls against accidental or model-selected actions.
+A call an open model writes as text becomes an ordinary call before these checks,
+so it passes through all of them; one that is incomplete, introduced as an example, or
+repeated from what the person wrote or a tool returned is left as text. Telling a quoted
+call from a meant one is a judgement about text, so the permission check remains the control.
 
 The inspected runtime passes `sandboxed: false` and refuses selection of Bypass
 mode without an active OS sandbox. Do not interpret the existence of sandbox

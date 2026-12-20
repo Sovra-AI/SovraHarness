@@ -369,3 +369,116 @@ async fn a_saved_conversation_is_read_without_opening_it_and_any_agent_can_be_me
     .await;
     stop(second).await;
 }
+
+/// Seen live: after a restart every agent said it had worked "just now".
+#[tokio::test]
+async fn when_an_agent_last_worked_is_kept_across_a_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let (_release, gate) = std::sync::mpsc::channel();
+    let server = patient_server(Arc::new(Mutex::new(gate)));
+    let first = model_client(root.path(), &server).await;
+    let worked = open(&first, &root.path().join("worked")).await;
+    let idle = open(&first, &root.path().join("idle")).await;
+    let before = crate::now().0;
+    send(
+        &first,
+        CodeCommand::Send {
+            session_id: worked.id.clone(),
+            prompt: "Say hi".into(),
+        },
+    );
+    until(&first, no_error, ended(&worked.id)).await;
+    stop(first).await;
+    let after = crate::now().0;
+
+    let saved = || {
+        let path = root.path().join("code").join("sessions.json");
+        let book: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let sessions = book["sessions"].as_array().unwrap().clone();
+        move |id: &str| {
+            sessions
+                .iter()
+                .find(|session| session["id"] == id)
+                .unwrap()
+                .get("last_active")
+                .and_then(serde_json::Value::as_i64)
+        }
+    };
+    let at = saved()(&worked.id).expect("when it last worked is saved");
+    assert!((before..=after).contains(&at), "{before} {at} {after}");
+    assert_eq!(saved()(&idle.id), None, "it never did anything");
+
+    // Starting again, reading it and opening it are not the agent's doing.
+    let second = model_client(root.path(), &server).await;
+    load(&second).await;
+    peek(&second, &worked.id).await;
+    send(
+        &second,
+        CodeCommand::Resume {
+            session_id: worked.id.clone(),
+        },
+    );
+    until(&second, no_error, |event| {
+        matches!(event, CodeEvent::Opened(_))
+    })
+    .await;
+    stop(second).await;
+    assert_eq!(saved()(&worked.id), Some(at));
+    assert_eq!(saved()(&idle.id), None);
+}
+
+/// Closing Sovra over an agent that waits, hours later, is not the agent's doing.
+#[tokio::test]
+async fn closing_over_a_waiting_agent_keeps_when_it_asked() {
+    let root = tempfile::tempdir().unwrap();
+    let (_held, gate) = std::sync::mpsc::channel::<()>();
+    let gate = Mutex::new(gate);
+    let server = http::Server::concurrent(move |request: &http::Request| {
+        if request.path == "/v1/models" {
+            return http::Reply::json(
+                &json!({"data":[{"id":"goal-model","supported_parameters":["tools"]}]}),
+            );
+        }
+        // Long enough after the turn began to tell the two apart.
+        let _ = gate
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_millis(600));
+        reply(
+            &json!({"role":"assistant","tool_calls":[{"index":0,"id":"run","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"make deploy\"}"}}]}),
+            "tool_calls",
+            request.body["stream"] == true,
+        )
+    });
+    let client = model_client(root.path(), &server).await;
+    let session = open(&client, &root.path().join("shop")).await;
+    send(
+        &client,
+        CodeCommand::Send {
+            session_id: session.id.clone(),
+            prompt: "Deploy it".into(),
+        },
+    );
+    until(&client, no_error, |event| {
+        matches!(event, CodeEvent::Call { call, .. } if call.state == sovra_core::code::CallState::Asking)
+    })
+    .await;
+    let asked = crate::now().0;
+    let saved = || {
+        let book: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(root.path().join("code").join("sessions.json")).unwrap(),
+        )
+        .unwrap();
+        book["sessions"][0]["last_active"].as_i64().expect("a time")
+    };
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    // Already kept while it waits: Sovra may be stopped without closing.
+    assert!(
+        asked - saved() < 400,
+        "{} ms before it asked",
+        asked - saved()
+    );
+    stop(client).await;
+    assert!(saved() <= asked, "{} ms after it asked", saved() - asked);
+}

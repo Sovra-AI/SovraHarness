@@ -1,7 +1,7 @@
 //! Every coding agent in one place: the list at the left, grouped by what the person
 //! has to do. The **Agents** page beside it (a live pane for each agent) is in
 //! `panes.rs`. A step can be allowed or a question answered in either, without
-//! opening the agent first.
+//! opening the agent first; the list does so only for what it can show whole.
 //!
 //! What an agent is doing comes from `sovra_core::code::board`; the bell and paired
 //! phones read the same cards, so they always agree.
@@ -47,8 +47,13 @@ pub(super) struct SessionRow {
     /// helper uses.
     pub(super) helper: String,
     pub(super) since: sovra_core::Timestamp,
+    /// When the agent itself last did something; nothing is said when nobody knows.
+    pub(super) last_active: Option<sovra_core::Timestamp>,
     pub(super) doing: String,
     pub(super) asks: Vec<AgentAsk>,
+    /// The first of `asks` in full, when the list can show all of it. `None` for a long
+    /// one and for a file change: those are read in the agent's pane before an answer.
+    pub(super) brief: Option<String>,
     /// `my-app · feat/login · Claude`.
     pub(super) place: String,
     pub(super) copy: OwnCopy,
@@ -57,19 +62,26 @@ pub(super) struct SessionRow {
 }
 
 impl SessionRow {
-    fn new(card: &AgentCard, session: Option<&CodeSessionSummary>, running: bool) -> Self {
+    fn new(
+        card: &AgentCard,
+        session: Option<&CodeSessionSummary>,
+        transcript: Option<&CodeTranscript>,
+    ) -> Self {
+        let brief = card.asks.first().and_then(AgentAsk::brief);
         Self {
             id: card.id.clone(),
             title: card.title.clone(),
             folder: card.folder.clone(),
             archived: card.archived,
-            running,
+            running: transcript.is_some_and(|transcript| transcript.running),
             state: card.state,
             number: card.number,
             helper: helper_word(card, session),
             since: card.since,
+            last_active: card.last_active,
             doing: card.doing.clone(),
             asks: card.asks.clone(),
+            brief,
             place: card.place(),
             copy: match (card.own_copy, card.to_bring_in) {
                 (false, _) => OwnCopy::No,
@@ -89,6 +101,10 @@ impl SessionRow {
         match self.state {
             // The place already ends with who does the work.
             AgentState::Quiet => self.place.clone(),
+            // What it asks is written out under the row.
+            AgentState::NeedsYou if self.brief.is_some() => {
+                format!("{} · {}", self.helper, self.state.label())
+            }
             AgentState::NeedsYou
             | AgentState::Stuck
             | AgentState::Finished
@@ -99,13 +115,18 @@ impl SessionRow {
     /// What changes this row's height or place in the list.
     fn key(&self) -> String {
         let asks: Vec<&str> = self.asks.iter().map(AgentAsk::call_id).collect();
-        format!("{}|{:?}|{}", self.id, self.state, asks.join(","))
+        format!(
+            "{}|{:?}|{}|{}",
+            self.id,
+            self.state,
+            asks.join(","),
+            self.brief.as_deref().unwrap_or_default()
+        )
     }
 }
 
 /// Every session: the ones on the board in its order, then the archived ones.
 pub(super) fn rows(state: &CodeState) -> Vec<SessionRow> {
-    let running = |id: &str| state.transcripts.get(id).is_some_and(|t| t.running);
     let shown = state.board.cards();
     let archived = state
         .sessions
@@ -117,7 +138,7 @@ pub(super) fn rows(state: &CodeState) -> Vec<SessionRow> {
         .chain(archived)
         .map(|card| {
             let session = state.sessions.iter().find(|session| session.id == card.id);
-            SessionRow::new(card, session, running(&card.id))
+            SessionRow::new(card, session, state.transcripts.get(&card.id))
         })
         .collect()
 }
@@ -600,10 +621,65 @@ impl CodeView {
                     .child(open)
                     .children(remove),
             )
-            .children(
-                row.asks
-                    .first()
-                    .map(|ask| Self::ask_actions("rail", &row.id, &row.title, ask, cx)),
+            .children(row.asks.first().map(|ask| Self::rail_ask(row, ask, cx)))
+            .into_any_element()
+    }
+
+    /// What an agent asks, under its row. The list answers only what it can show whole;
+    /// anything else is read in the agent's pane first.
+    fn rail_ask(row: &SessionRow, ask: &AgentAsk, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        if let Some(brief) = &row.brief {
+            return v_flex()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.compact)
+                .child(
+                    // Not labelled: the buttons say it, and paired phones read the
+                    // list's labels.
+                    div()
+                        .id(gpui_kit::SharedString::from(format!(
+                            "code-agent-ask-rail-{}",
+                            row.id
+                        )))
+                        .test_support()
+                        .w_full()
+                        .min_w_0()
+                        .px(t.space.small)
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Caption, cx)
+                        .child(brief.clone()),
+                )
+                // Why Sovra asks, apart from the step's own words.
+                .children(
+                    ask.why()
+                        .map(|why| caption(why.to_owned(), cx).px(t.space.small)),
+                )
+                .child(Self::ask_actions("rail", &row.id, &row.title, ask, cx))
+                .into_any_element();
+        }
+        let id = row.id.clone();
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .px(t.space.small)
+            .pb(t.space.compact)
+            .child(
+                design::primary_button(
+                    format!("code-agent-read-rail-{}", row.id),
+                    "See what it asks",
+                    cx,
+                )
+                .small()
+                .accessibility_label(format!("See all of what {} asks", row.title))
+                .tooltip("There is more than fits here. Read it all, then answer.")
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    // In a narrow pane the list covers the page it leads to.
+                    if !view.rail_fits() {
+                        view.rail_open = None;
+                    }
+                    view.focus_pane(&id, window, cx);
+                })),
             )
             .into_any_element()
     }
@@ -739,8 +815,11 @@ impl CodeView {
         // This one agent's row only: the whole list is not rebuilt to find it.
         let row = {
             let code = &shell.read(cx).state.code;
-            let running = code.transcripts.get(session_id).is_some_and(|t| t.running);
-            SessionRow::new(code.board.get(session_id)?, None, running)
+            SessionRow::new(
+                code.board.get(session_id)?,
+                None,
+                code.transcripts.get(session_id),
+            )
         };
         let shared = self.shared_files(session_id, cx);
         let ready = row.copy == OwnCopy::ToBringIn && !row.running;
@@ -883,8 +962,10 @@ mod tests {
             number: Some(3),
             helper: "Grok".into(),
             since: sovra_core::Timestamp::default(),
+            last_active: None,
             doing: "Editing 2 files".into(),
             asks: Vec::new(),
+            brief: None,
             place: "garden · main · Grok".into(),
             copy: OwnCopy::No,
             plan: None,

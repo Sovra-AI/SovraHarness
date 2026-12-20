@@ -421,7 +421,9 @@ impl CodeRuntime {
             };
             let mut goal_tick = tokio::time::interval(std::time::Duration::from_secs(1));
             goal_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let events = actor.events.clone();
             loop {
+                actor.save_worked().await;
                 let command = tokio::select! {
                     command = incoming.recv() => match command {
                         Ok(command) => command,
@@ -431,6 +433,8 @@ impl CodeRuntime {
                         actor.finished(done).await;
                         continue;
                     }
+                    // Saved at the top of the loop, also while an agent waits.
+                    () = events.news() => continue,
                     Ok(session_id) = wakes.recv() => {
                         actor.pending_background.insert(session_id.clone());
                         actor.continue_background(&session_id).await;
@@ -465,6 +469,7 @@ impl CodeRuntime {
                 actor.dispatch(command).await;
             }
             actor.stop_all().await;
+            actor.save_worked().await;
         });
         Self { commands, task }
     }
@@ -1120,6 +1125,24 @@ impl Actor {
         store.save(&next).await?;
         self.book = next;
         Ok(())
+    }
+
+    /// Keeps when each agent last worked, so the Agents page still knows after a
+    /// restart. Failing to is no reason to disturb anyone's work: the agent then says
+    /// nothing about the time.
+    async fn save_worked(&mut self) {
+        let mut next = None;
+        for (id, at) in self.events.take_worked() {
+            if let Ok(index) = self.index(&id) {
+                next.get_or_insert_with(|| self.book.clone()).sessions[index].last_active =
+                    Some(at);
+            }
+        }
+        if let Some(next) = next
+            && let Err(message) = self.save(next).await
+        {
+            tracing::warn!(%message, "could not save when an agent last worked");
+        }
     }
 
     fn index(&self, id: &str) -> Result<usize, String> {
@@ -2403,6 +2426,7 @@ impl Actor {
         })
         .await;
         let call = sovra_core::code::CodeCall {
+            request: None,
             call_id: format!("shell-{generation}"),
             kind: sovra_core::code::CallKind::Command,
             summary: format!("Run {command}"),
@@ -4781,6 +4805,7 @@ impl Actor {
                 .unwrap_or("Project"),
         );
         let mut session = CodeSessionSummary {
+            last_active: None,
             number: None,
             thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
             engine: None,

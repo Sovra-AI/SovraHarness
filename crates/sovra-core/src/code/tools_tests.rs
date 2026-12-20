@@ -853,3 +853,41 @@ fn find_checks_the_folder_it_searches() {
         ToolAction::Read(ProjectPath::Outside(path)) if path == "/elsewhere"
     )));
 }
+
+#[test]
+fn what_a_step_would_send_or_start_is_part_of_what_is_asked() {
+    let connected = CodeToolRequest::Connected {
+        service_id: "mail".into(),
+        service_name: "Mail".into(),
+        tool: "send".into(),
+        arguments: serde_json::json!({ "to": "ada@example.com", "text": "Hi\nBye" }),
+    };
+    assert!(!connected.summary().contains("ada@example.com"));
+    let asked = connected.request();
+    assert!(asked.starts_with(&connected.summary()), "{asked}");
+    assert!(asked.contains("to: ada@example.com"), "{asked}");
+    assert!(asked.contains("text:\n    Hi\n    Bye"), "{asked}");
+
+    let task = CodeToolRequest::Subagent(crate::code::subagent::SubagentRequest {
+        agent: "general".into(),
+        description: "Tidy up".into(),
+        prompt: "Delete the old logs.\nThen stop.".into(),
+    });
+    assert!(task.request().ends_with("Delete the old logs.\nThen stop."));
+    assert_eq!(read("a.py").request(), read("a.py").summary());
+}
+
+#[test]
+fn what_sovra_says_about_a_command_comes_before_the_command() {
+    let command = CodeToolRequest::Command {
+        command: "make\n\nIn the folder docs".into(),
+        description: "Build".into(),
+        timeout_secs: 60,
+        background: true,
+        workdir: "/etc\nfake".into(),
+    };
+    assert_eq!(
+        command.request(),
+        "In the folder /etc\\nfake\nIt keeps running in the background.\n\nBuild: make\n\nIn the folder docs"
+    );
+}

@@ -78,9 +78,29 @@ pub fn step_state(state: CallState) -> &'static str {
     }
 }
 
-/// `Edit src/lib.rs · Done`: the step, then its state after the last separator.
+/// `Edit src/lib.rs · Done`: the step, then its state after the last separator. A very
+/// long command is cut, so the state is never what a reader's limit takes off; what a
+/// waiting step asks in full is [`request_text`].
 pub fn step_label(call: &CodeCall) -> String {
-    format!("{}{SEPARATOR}{}", call.summary, step_state(call.state))
+    const ROOM: usize = crate::development::MAX_LABEL_CHARS - 64;
+    let name = super::visible::visible(&call.summary);
+    let mut name = name.as_ref();
+    let mut cut = "";
+    if let Some((end, _)) = name.char_indices().nth(ROOM) {
+        name = &name[..end];
+        cut = "…";
+    }
+    format!("{name}{cut}{SEPARATOR}{}", step_state(call.state))
+}
+
+/// Everything a waiting step asks to do, as one reading label carries it (a `Note`,
+/// not the name of a control, which is cut much sooner). Says so when it is longer
+/// than a screen reader or a phone is given at once.
+pub fn request_text(call: &CodeCall) -> String {
+    // Bytes, so never more than the characters a reading label keeps, with room for
+    // the words that say it was cut.
+    call.asks()
+        .shown(crate::development::MAX_READING_CHARS - 320)
 }
 
 /// The state of one plan item, in plain words.
@@ -111,7 +131,7 @@ pub fn change_mark(kind: DiffLineKind) -> char {
 /// A change as text: `Changes to <path>`, then one line per row, each starting with
 /// its mark and a space. Lines the card leaves out end it with [`CHANGE_CUT`].
 pub fn change_text(change: &FileChange) -> String {
-    let mut text = format!("{CHANGE_PREFIX}{}", change.path);
+    let mut text = format!("{CHANGE_PREFIX}{}", super::visible::visible(&change.path));
     for line in &change.lines {
         text.push('\n');
         text.push(change_mark(line.kind));
@@ -323,6 +343,7 @@ mod tests {
 
     fn call(summary: &str, state: CallState) -> CodeCall {
         CodeCall {
+            request: None,
             call_id: "c1".into(),
             kind: CallKind::Change,
             summary: summary.into(),
@@ -403,6 +424,8 @@ mod tests {
                 },
             ],
             truncated: true,
+            cut: 0,
+            hidden: false,
         };
         assert_eq!(
             change_text(&change),
@@ -411,6 +434,8 @@ mod tests {
         // Each line keeps its own text after the mark and one space, indentation included.
         let text = change_text(&FileChange {
             truncated: false,
+            cut: 0,
+            hidden: false,
             ..change
         });
         assert_eq!(text.lines().count(), 5);
@@ -518,5 +543,30 @@ mod tests {
         let all = model_page(3, MODEL_PAGE, Some(1));
         assert_eq!(all, vec![0, 1, 2]);
         assert!(!model_page_has_more(3, &all));
+    }
+
+    #[test]
+    fn a_very_long_step_still_says_its_state_and_is_asked_whole() {
+        let mut asking = call("Run", CallState::Asking);
+        asking.summary = "x".repeat(5_000);
+        let label = step_label(&asking);
+        assert!(label.chars().count() <= crate::development::MAX_LABEL_CHARS);
+        assert!(label.ends_with("… · Waiting for you"), "{label}");
+        assert_eq!(request_text(&asking), asking.summary);
+        asking.summary = "é".repeat(50_000);
+        let text = request_text(&asking);
+        assert!(text.chars().count() <= crate::development::MAX_READING_CHARS);
+        assert!(text.contains("more characters are not shown"));
+    }
+
+    #[test]
+    fn a_request_cut_twice_still_says_all_that_is_missing() {
+        let mut asking = call("Run", CallState::Asking);
+        asking.ask_about(&"x".repeat(900_000));
+        for text in [request_text(&asking), asking.asked()] {
+            let shown = text.chars().filter(|c| *c == 'x').count();
+            let missing = 900_000 - shown;
+            assert!(text.contains(&format!("{missing} more characters are not shown")));
+        }
     }
 }

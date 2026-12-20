@@ -17,6 +17,7 @@ use crate::Client;
 
 fn session() -> CodeSessionSummary {
     CodeSessionSummary {
+        last_active: None,
         number: None,
         thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
         engine: None,
@@ -144,6 +145,7 @@ fn a_request_runs_to_the_end_declining_approvals() {
         text: "Running".into(),
     });
     let asking = CodeCall {
+        request: None,
         more_changes: Vec::new(),
         call_id: "c1".into(),
         kind: CallKind::Command,
@@ -264,6 +266,7 @@ fn continue_resumes_the_folders_session_and_auto_allows_cards() {
     send(CodeEvent::Call {
         session_id: "h1".into(),
         call: CodeCall {
+            request: None,
             more_changes: Vec::new(),
             call_id: "c1".into(),
             kind: CallKind::Command,
@@ -329,6 +332,7 @@ fn background_completion_waits_for_delivery_and_failure_changes_the_exit_status(
         let call = |id: &str, state| CodeEvent::Call {
             session_id: "h1".into(),
             call: CodeCall {
+                request: None,
                 more_changes: Vec::new(),
                 call_id: id.into(),
                 kind: CallKind::Command,

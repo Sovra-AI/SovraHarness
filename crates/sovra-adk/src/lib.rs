@@ -545,12 +545,12 @@ impl AdkHarness {
                         );
                     }
                 }
-                Arc::new(
+                text_tool_calls::leave_text_alone(Arc::new(
                     adk_model::OpenAICompatible::new(compatible)
                         .map_err(Error::ModelInit)?
                         .with_default_headers(headers)
                         .map_err(Error::ModelInit)?,
-                )
+                ))
             }
             ProviderKind::Anthropic => {
                 let mut anthropic =

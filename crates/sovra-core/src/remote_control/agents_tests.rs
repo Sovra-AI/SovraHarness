@@ -233,3 +233,79 @@ fn operations_are_bounded_and_strict() {
     );
     assert!(serde_json::from_str::<AgentOperation>(r#"{"act":"set_mode","agent":"a"}"#).is_err());
 }
+
+#[test]
+fn a_phone_is_sent_the_whole_step_it_can_allow() {
+    let mut board = board();
+    let mut asking = match call("login", "npm install", CallState::Asking, None) {
+        CodeEvent::Call { call, .. } => call,
+        other => panic!("{other:?}"),
+    };
+    let summary = |board: &AgentBoard| {
+        agents(board, None)["agents"][0]["asks"][0]["summary"]
+            .as_str()
+            .expect("words")
+            .to_owned()
+    };
+    let command = format!("Run one\n\n{}last", "    two\n".repeat(500));
+    asking.ask_about(&command);
+    let see = |board: &mut AgentBoard, call: &crate::code::CodeCall| {
+        board.apply(
+            &CodeEvent::Call {
+                session_id: "login".into(),
+                call: call.clone(),
+            },
+            Timestamp(1),
+        );
+    };
+    see(&mut board, &asking);
+    assert_eq!(summary(&board), command);
+
+    asking.ask_about(&"x".repeat(MAX_REQUEST_BYTES * 2));
+    see(&mut board, &asking);
+    assert!(summary(&board).contains("more characters are not shown"));
+}
+
+#[test]
+fn a_phone_is_told_exactly_how_much_is_missing_and_that_a_change_is_not_shown() {
+    let mut board = board();
+    let mut asking = match call("login", "npm install", CallState::Asking, None) {
+        CodeEvent::Call { call, .. } => call,
+        other => panic!("{other:?}"),
+    };
+    let summary = |board: &mut AgentBoard, call: &crate::code::CodeCall| {
+        board.apply(
+            &CodeEvent::Call {
+                session_id: "login".into(),
+                call: call.clone(),
+            },
+            Timestamp(1),
+        );
+        agents(board, None)["agents"][0]["asks"][0]["summary"]
+            .as_str()
+            .expect("words")
+            .to_owned()
+    };
+    asking.ask_about(&"x".repeat(900_000));
+    let words = summary(&mut board, &asking);
+    let shown = words.chars().filter(|c| *c == 'x').count();
+    assert!(
+        words.contains(&format!(
+            "{} more characters are not shown",
+            900_000 - shown
+        )),
+        "{}",
+        &words[words.len() - 200..]
+    );
+
+    asking.change = Some(crate::code::FileChange::between(
+        "deploy.sh",
+        None,
+        &"line\n".repeat(80),
+    ));
+    asking.ask_about("Write deploy.sh");
+    let words = summary(&mut board, &asking);
+    assert!(words.starts_with("Write deploy.sh\n\n"), "{words}");
+    assert!(words.contains("deploy.sh (+80 −0)"), "{words}");
+    assert!(words.contains("not shown here"), "{words}");
+}

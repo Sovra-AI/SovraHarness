@@ -565,6 +565,21 @@ in **Ask first** (later file edits in this session no longer ask; commands still
 **Decline**, and **Tell it what to do instead**. Rules follow
 OpenCode: the last matching rule wins, and a saved approval never overrides a block.
 
+While a step waits, its card shows all of it. A short step wraps in its row; a long
+command, with its line breaks, and any file change scroll together in a box above the
+buttons. Sovra says when there is more below. With the keyboard, press Tab to reach the
+box, then use the arrow keys, Page Up and Page Down. Past 64 KiB the request
+begins by saying how many characters are missing. Beside the buttons Sovra says when a change
+has more lines, or a longer line, than it shows. Characters that cannot be seen, or that
+reorder text, are written out as codes such as `\u{202E}`, and Sovra says so.
+
+Some open models write a step out as text instead of making it. When the finished reply
+ends with one complete call to a tool Sovra offered, Sovra's own helper takes it as that
+step, under the same rules and the same card. One that was cut off, quoted in an answer,
+or could be read in two ways stays text and does nothing
+(`crates/sovra-core/src/code/text_calls.rs`). So does one you wrote yourself or that the
+helper read in a file and only repeats.
+
 Put standing instructions in `~/.config/opencode/AGENTS.md` (or
 `~/.claude/CLAUDE.md`) and per-project `AGENTS.md` files. Reusable requests go in
 `.opencode/commands/<name>.md` and show up as `/name`, with `$ARGUMENTS`, `$1`…`$N`

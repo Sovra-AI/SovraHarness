@@ -14,6 +14,7 @@ use sovra_ui::{Shell, design};
 
 fn session() -> CodeSessionSummary {
     CodeSessionSummary {
+        last_active: None,
         number: None,
         thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
         engine: None,

@@ -165,6 +165,8 @@ pub struct LayoutTokens {
     pub pane_tail_min_height: Rems,
     /// Tallest a waiting request gets inside a pane before it scrolls there.
     pub pane_request_max_height: Rems,
+    /// The same where panes stand side by side, which have more height to give.
+    pub pane_request_column_max_height: Rems,
     pub dialog_width: Rems,
     pub side_panel_width: Rems,
     pub list_row_min_height: Rems,
@@ -512,6 +514,7 @@ fn build_tokens(cx: &App) -> SovraTokens {
             pane_min_height: rem(320.),
             pane_tail_min_height: rem(112.),
             pane_request_max_height: rem(144.),
+            pane_request_column_max_height: rem(240.),
             dialog_width: rem(432.),
             side_panel_width: rem(260.),
             list_row_min_height: rem(72.),

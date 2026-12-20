@@ -290,6 +290,7 @@ mod tests {
                     thinking: "secret plan".into(),
                 },
                 CodeEntry::Call(CodeCall {
+                    request: None,
                     more_changes: Vec::new(),
                     call_id: "c".into(),
                     kind: CallKind::Command,

@@ -22,6 +22,8 @@ mod agents;
 mod inbox;
 #[path = "live_agents_tests.rs"]
 mod live_agents;
+#[path = "written_call_tests.rs"]
+mod written_call;
 
 #[derive(Default)]
 struct Credentials;

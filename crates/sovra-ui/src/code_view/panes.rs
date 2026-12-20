@@ -13,10 +13,13 @@
 use std::rc::Rc;
 
 use super::agents::{OwnCopy, SessionRow, caption, state_icon, summary};
+use super::waiting::{MORE, more_below, note, scroll_by};
 use super::*;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{FocusHandle, ScrollHandle, SharedString};
 use sovra_core::code::board::{AgentAsk, AgentState};
 use sovra_core::code::tail::{StepState, TailKind, plain_markdown};
+use sovra_core::code::visible::visible;
 
 /// Panes side by side at most, however wide the page: more would be too narrow to
 /// read on any screen people have.
@@ -25,6 +28,9 @@ const MAX_COLUMNS: usize = 4;
 /// number keys reach. A later one joins while something is happening to it or it
 /// has the keyboard; the list at the left has them all.
 const ALWAYS_PANED: usize = 9;
+/// Lines of a waiting change a pane draws, over all its files. The first file is always
+/// drawn; files past this are counted, with a button to the conversation that has them.
+const MAX_CHANGE_LINES: usize = 400;
 /// Entries of an agent's tail a pane draws; the rest are in its conversation.
 const MAX_LINES: usize = 40;
 
@@ -77,6 +83,8 @@ struct PaneView {
     asked: Option<String>,
     /// The tail these lines were made from; they are made again only when it moves.
     revision: Option<u64>,
+    /// What the request area shows, so these lines leave it out.
+    below: Option<String>,
     lines: Rc<[TailLine]>,
     /// The newest line as plain words, for a screen reader and for tests.
     latest: SharedString,
@@ -128,6 +136,7 @@ impl CodeView {
                 request: ScrollHandle::new(),
                 asked: None,
                 revision: None,
+                below: None,
                 lines: Rc::from(Vec::new()),
                 latest: SharedString::default(),
                 older: 0,
@@ -286,16 +295,22 @@ impl CodeView {
     /// The control that had the keyboard has left the page: the button of a request
     /// that was answered, Stop when the turn ended, a pane that was archived. The
     /// keyboard goes to the pane being attended to, so the keys that move between
-    /// agents keep working without a click.
+    /// agents keep working without a click; in an open conversation to the page, so Tab
+    /// still reaches what is asked next.
     pub(super) fn keyboard_lost(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let on_code = self
             .shell
             .upgrade()
             .is_some_and(|shell| shell.read(cx).state.active_tab == NavTab::Code);
-        if !on_code || self.page != Page::Agents {
+        if !on_code {
             return;
         }
-        match self.attended_pane() {
+        let pane = match self.page {
+            Page::Agents => self.attended_pane(),
+            Page::Session => None,
+            Page::Start | Page::New => return,
+        };
+        match pane {
             Some(pane) => pane.focus(window, cx),
             None => self.focus.focus(window, cx),
         }
@@ -325,20 +340,7 @@ impl CodeView {
         } else {
             &view.scroll
         };
-        let step = if page {
-            (scroll.bounds().size.height - line).max(line)
-        } else {
-            line
-        };
-        let mut offset = scroll.offset();
-        offset.y = if down {
-            offset.y - step
-        } else {
-            offset.y + step
-        }
-        .max(-scroll.max_offset().y)
-        .min(nothing);
-        scroll.set_offset(offset);
+        scroll_by(scroll, down, page, line);
         cx.notify();
     }
 
@@ -357,6 +359,11 @@ impl CodeView {
         };
         let state = &shell.read(cx).state.code;
         let wanted = state.wants_peek(id);
+        let below = state
+            .board
+            .get(id)
+            .and_then(|card| card.asks.first())
+            .map(|ask| ask.call_id().to_owned());
         let Some(view) = self.panes.views.get_mut(id) else {
             return;
         };
@@ -378,8 +385,12 @@ impl CodeView {
         if view.follow {
             view.scroll.scroll_to_bottom();
         }
-        if view.revision != revision {
+        if view.revision != revision || view.below != below {
             view.revision = revision;
+            // The request area is the one place that says what the agent waits for.
+            let shown = |entry: &sovra_core::code::tail::TailEntry| {
+                below.is_none() || entry.call_id() != below.as_deref()
+            };
             let (lines, older) = tail.map_or_else(
                 || (Vec::new(), 0),
                 |tail| {
@@ -388,6 +399,7 @@ impl CodeView {
                         .entries()
                         .enumerate()
                         .skip(older)
+                        .filter(|(_, entry)| shown(entry))
                         .map(|(index, entry)| TailLine {
                             key: tail.dropped() + index,
                             kind: entry.kind,
@@ -398,11 +410,12 @@ impl CodeView {
                 },
             );
             view.latest = tail
-                .and_then(|tail| tail.entries().next_back())
+                .and_then(|tail| tail.entries().rev().find(|entry| shown(entry)))
                 .map(|entry| entry.words().into())
                 .unwrap_or_default();
             view.lines = Rc::from(lines);
             view.older = older;
+            view.below = below;
         }
         if wanted && self.panes.peeked.insert(id.to_owned()) {
             // Not through `dispatch`: a frame is being drawn, and nothing it shows
@@ -888,7 +901,7 @@ impl CodeView {
                     page.update(cx, |_, cx| cx.notify()).ok();
                 });
             }
-            card = card.child(self.pane_request(row, ask, window, cx));
+            card = card.child(self.pane_request(row, ask, shape, window, cx));
         } else {
             self.pane_view(&row.id, cx).asked = None;
         }
@@ -1009,6 +1022,8 @@ impl CodeView {
         } else if lines.is_empty() {
             let words = if loading {
                 "Loading the conversation…"
+            } else if !row.asks.is_empty() {
+                "What it waits for is below."
             } else if row.state == AgentState::Working {
                 "Nothing written yet."
             } else {
@@ -1101,16 +1116,22 @@ impl CodeView {
         &mut self,
         row: &SessionRow,
         ask: &AgentAsk,
+        shape: Shape,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
         let whole = ask.whole();
+        let (changes, rest) = self.waiting_change(row, ask, cx).unzip();
         let scroll = self.pane_view(&row.id, cx).request.clone();
         // Some of it is below what shows: said in words, with how to read it.
-        let slack = t.layout.control_height.to_pixels(window.rem_size()) * 0.25;
-        let more =
-            scroll.max_offset().y > slack && scroll.offset().y > -(scroll.max_offset().y - slack);
+        let more = more_below(
+            &scroll,
+            t.layout.control_height.to_pixels(window.rem_size()),
+        );
+        // A step's own words look like what they are, and Sovra's note on why it asks
+        // is apart from them: neither passes for the other.
+        let step = matches!(ask, AgentAsk::Step { .. });
         let mut request = v_flex()
             .w_full()
             .min_w_0()
@@ -1150,25 +1171,39 @@ impl CodeView {
                     .aria_label(whole.clone())
                     .w_full()
                     .min_w_0()
-                    .max_h(t.layout.pane_request_max_height)
+                    .max_h(match shape {
+                        Shape::Column => t.layout.pane_request_column_max_height,
+                        Shape::Open => t.layout.pane_request_max_height,
+                    })
                     .overflow_y_scroll()
                     .track_scroll(&scroll)
                     .whitespace_normal()
-                    .sovra_text(TextRole::Body, cx)
-                    .child(whole),
+                    .map(|room| {
+                        if step {
+                            room.rounded(t.radius.small)
+                                .bg(t.code_background)
+                                .p(t.space.compact)
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .sovra_text(TextRole::Caption, cx)
+                        } else {
+                            room.sovra_text(TextRole::Body, cx)
+                        }
+                    })
+                    .child(whole)
+                    .children(changes),
             )
             .children(more.then(|| {
-                let words =
-                    "There is more of this. Scroll, or press the Down arrow, to read it all.";
-                caption(words, cx)
-                    .id(SharedString::from(format!(
-                        "code-agent-request-more-{}",
-                        row.id
-                    )))
-                    .test_support()
-                    .role(Role::Note)
-                    .aria_label(words)
+                note(
+                    format!("code-agent-request-more-{}", row.id),
+                    MORE.to_owned(),
+                    cx,
+                )
             }))
+            .children(
+                ask.why()
+                    .map(|why| note(format!("code-agent-why-{}", row.id), why.to_owned(), cx)),
+            )
+            .children(rest.flatten())
             .child(Self::ask_actions("card", &row.id, &row.title, ask, cx));
         if row.asks.len() > 1 {
             request = request.child(caption(
@@ -1177,6 +1212,129 @@ impl CodeView {
             ));
         }
         request.into_any_element()
+    }
+
+    /// What a waiting step would change, file by file, as the conversation shows it. It
+    /// scrolls with the words above it, so one set of keys reads all of it. The second
+    /// part says which files were left out and stays in view beside the answers.
+    fn waiting_change(
+        &self,
+        row: &SessionRow,
+        ask: &AgentAsk,
+        cx: &mut Context<Self>,
+    ) -> Option<(AnyElement, Option<AnyElement>)> {
+        let t = design::tokens(cx);
+        let transcript = self
+            .shell
+            .upgrade()?
+            .read(cx)
+            .state
+            .code
+            .transcripts
+            .shared(&row.id)?;
+        let call = transcript
+            .asking()
+            .find(|call| call.call_id == ask.call_id())?;
+        call.change.as_ref()?;
+        let mut files = v_flex()
+            .w_full()
+            .min_w_0()
+            .pt(t.space.small)
+            .gap(t.space.small);
+        let (mut lines, mut left_out) = (0, 0);
+        for (index, change) in call.changes().enumerate() {
+            lines += change.lines.len();
+            if index > 0 && lines > MAX_CHANGE_LINES {
+                left_out += 1;
+                continue;
+            }
+            files = files.child(
+                v_flex()
+                    .id(SharedString::from(format!(
+                        "code-agent-change-{}-{index}",
+                        row.id
+                    )))
+                    .test_support()
+                    .role(Role::Figure)
+                    .aria_label(readout::change_text(change))
+                    .w_full()
+                    .min_w_0()
+                    .gap(t.space.compact)
+                    .child(caption(
+                        format!(
+                            "{} · +{} −{}",
+                            visible(&change.path),
+                            change.added,
+                            change.removed
+                        ),
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .rounded(t.radius.small)
+                            .bg(t.code_background)
+                            .py(t.space.compact)
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_size(cx.theme().mono_font_size)
+                            .child(transcript::diff_rows(change, cx)),
+                    ),
+            );
+        }
+        let notes = call.change_notes();
+        let notes = (!notes.is_empty()).then(|| {
+            note(
+                format!("code-agent-change-notes-{}", row.id),
+                notes.join(" "),
+                cx,
+            )
+        });
+        let more_files = (left_out > 0).then(|| {
+            let words = if left_out == 1 {
+                "1 more file changes. Open it to see them all.".to_owned()
+            } else {
+                format!("{left_out} more files change. Open it to see them all.")
+            };
+            let id = row.id.clone();
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .items_center()
+                .gap(t.space.small)
+                .child(
+                    caption(words.clone(), cx)
+                        .id(SharedString::from(format!(
+                            "code-agent-change-rest-{}",
+                            row.id
+                        )))
+                        .test_support()
+                        .role(Role::Note)
+                        .aria_label(words),
+                )
+                .child(
+                    design::button(
+                        format!("code-agent-change-open-{}", row.id),
+                        "See every file",
+                        cx,
+                    )
+                    .small()
+                    .accessibility_label(format!("Open {} to see every file", row.title))
+                    .on_click(cx.listener(move |view, _, _, cx| view.open_agent(&id, cx))),
+                )
+                .into_any_element()
+        });
+        let rest = (notes.is_some() || more_files.is_some()).then(|| {
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.compact)
+                .children(notes)
+                .children(more_files)
+                .into_any_element()
+        });
+        Some((files.into_any_element(), rest))
     }
 
     /// The pane's own message box. It holds the same draft as the agent's
@@ -1261,10 +1419,10 @@ impl CodeView {
         if row.copy != OwnCopy::No {
             facts.push("In its own copy".to_owned());
         }
-        facts.push(sovra_core::notifications::when(
-            crate::notifications_view::now(),
-            row.since,
-        ));
+        facts.extend(
+            row.last_active
+                .map(|at| sovra_core::notifications::when(crate::notifications_view::now(), at)),
+        );
         let mut foot = h_flex()
             .w_full()
             .min_w_0()
@@ -1273,9 +1431,18 @@ impl CodeView {
             .items_center()
             .gap(t.space.compact)
             .child(
-                caption(facts.join(" · "), cx)
+                div()
                     .flex_1()
-                    .flex_basis(t.layout.card_min_width),
+                    .flex_basis(t.layout.card_min_width)
+                    .min_w_0()
+                    .children((!facts.is_empty()).then(|| {
+                        let facts = facts.join(" · ");
+                        caption(facts.clone(), cx)
+                            .id(SharedString::from(format!("code-agent-facts-{}", row.id)))
+                            .test_support()
+                            .role(Role::Note)
+                            .aria_label(facts)
+                    })),
             );
         match row.state {
             // An agent that waits is still at work: it can be stopped too.

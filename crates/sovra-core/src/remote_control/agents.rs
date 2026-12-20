@@ -7,13 +7,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{WireError, folders};
-use crate::code::board::{AgentAsk, AgentBoard, AgentCard, AgentState};
+use crate::code::board::{AgentAsk, AgentBoard, AgentCard, AgentState, ChangedFile};
 use crate::code::question::QuestionReply;
-use crate::code::{AgentStart, CodeAnswer, CodeCommand, PermissionMode, engine};
+use crate::code::{AgentStart, CodeAnswer, CodeCommand, MAX_REQUEST_BYTES, PermissionMode, engine};
 
 const MAX_ID_BYTES: usize = 256;
 const MAX_TEXT_BYTES: usize = 64 * 1024;
 const MAX_ANSWERS: usize = 16;
+/// What all the waiting steps in one reply may say together. Each gets an even share,
+/// so many long ones cannot outgrow a reply; a step that is cut says so.
+const MAX_REQUESTS_BYTES: usize = 1024 * 1024;
 
 /// What a phone may ask of one agent. There is no "always allow" and no way to give an
 /// agent more freedom than it has: those stay with the person at the computer.
@@ -239,6 +242,8 @@ impl AgentOperation {
 /// reading its saved agents; ask again shortly.
 pub fn agents(board: &AgentBoard, limit: Option<usize>) -> Value {
     let cards = board.cards();
+    let asks = cards.iter().map(|card| card.asks.len()).sum::<usize>();
+    let room = (MAX_REQUESTS_BYTES / asks.max(1)).min(MAX_REQUEST_BYTES);
     let helpers = std::iter::once(json!({ "id": null, "name": engine::BUILT_IN_NAME })).chain(
         engine::ENGINES
             .iter()
@@ -249,7 +254,7 @@ pub fn agents(board: &AgentBoard, limit: Option<usize>) -> Value {
         "agents": cards
             .iter()
             .take(limit.unwrap_or(super::DEFAULT_PAGE).clamp(1, super::MAX_PAGE))
-            .map(|card| agent(board, card))
+            .map(|card| agent(board, card, room))
             .collect::<Vec<_>>(),
         "total": cards.len(),
         "needs_you": board.count(AgentState::NeedsYou),
@@ -268,7 +273,7 @@ pub fn agents(board: &AgentBoard, limit: Option<usize>) -> Value {
     })
 }
 
-fn agent(board: &AgentBoard, card: &AgentCard) -> Value {
+fn agent(board: &AgentBoard, card: &AgentCard, room: usize) -> Value {
     json!({
         "id": card.id,
         "title": card.title,
@@ -279,23 +284,56 @@ fn agent(board: &AgentBoard, card: &AgentCard) -> Value {
         "state": card.state,
         "label": card.state.label(),
         "since_ms": card.since.0,
+        "last_active_ms": card.last_active.map(|at| at.0),
         "doing": card.doing,
         "steps": card.steps,
         "plan": card.plan.map(|(done, total)| json!({ "done": done, "total": total })),
         "files_changed": card.files.len(),
         "shared_files": board.overlaps(&card.id).len(),
         "last_words": card.said_last(),
-        "asks": card.asks.iter().map(ask).collect::<Vec<_>>(),
+        "asks": card.asks.iter().map(|waiting| ask(waiting, room)).collect::<Vec<_>>(),
     })
 }
 
-fn ask(ask: &AgentAsk) -> Value {
+/// Says that a step changes files when the reply does not carry the change, so nobody
+/// allows "Write deploy.sh" on a phone thinking that was all there is to read.
+fn not_shown(changes: &[ChangedFile]) -> String {
+    const NAMED: usize = 5;
+    if changes.is_empty() {
+        return String::new();
+    }
+    let mut files: Vec<String> = changes
+        .iter()
+        .take(NAMED)
+        .map(|file| format!("{} (+{} −{})", file.path, file.added, file.removed))
+        .collect();
+    match changes.len().saturating_sub(NAMED) {
+        0 => {}
+        1 => files.push("1 more file".to_owned()),
+        more => files.push(format!("{more} more files")),
+    }
+    format!(
+        "\n\nIt changes {}. The change itself is not shown here. Open the agent to read it.",
+        files.join(", ")
+    )
+}
+
+fn ask(ask: &AgentAsk, room: usize) -> Value {
     match ask {
         AgentAsk::Step {
             call_id,
-            summary,
+            request,
+            changes,
             why,
-        } => json!({ "kind": "step", "call": call_id, "summary": summary, "why": why }),
+            ..
+        } => json!({
+            "kind": "step",
+            "call": call_id,
+            // The whole of it, line breaks and all, under the name every phone app
+            // already reads: what it shows above Allow is what would run.
+            "summary": request.shown(room) + &not_shown(changes),
+            "why": why,
+        }),
         AgentAsk::Question { call_id, questions } => json!({
             "kind": "question",
             "call": call_id,

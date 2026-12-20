@@ -349,6 +349,10 @@ impl CodeHelper {
 
     /// The model, wrapped to retry when retries are on. A retry pause is reported
     /// to `waits`, so the stall bound does not count it as a silent model.
+    ///
+    /// Reading a call the model wrote as text goes around the retries, not inside
+    /// them: a retry is decided by the service's own first answer, and the text of an
+    /// attempt that failed is never read as a call.
     fn model(&self, waits: Option<&OtherWaits>) -> Arc<dyn adk_core::Llm> {
         let llm = crate::thinking::code_default(
             Arc::clone(&self.harness.llm),
@@ -356,7 +360,7 @@ impl CodeHelper {
             &self.harness.model_info,
             self.harness.thinking,
         );
-        match &self.retries {
+        let llm = match &self.retries {
             Some(hooks) => {
                 let retrying = crate::code_retry::RetryingLlm::new(llm, hooks.clone());
                 Arc::new(match waits {
@@ -365,7 +369,8 @@ impl CodeHelper {
                 })
             }
             None => llm,
-        }
+        };
+        crate::text_tool_calls::TextToolCalls::wrap_code(llm)
     }
 
     fn instruction_with_summary(&self, turn: &CodeTurn) -> String {

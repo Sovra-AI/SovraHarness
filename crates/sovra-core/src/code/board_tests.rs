@@ -5,6 +5,7 @@ use crate::code::{CallKind, FileChange, PermissionMode};
 
 pub(crate) fn session(id: &str, folder: &str) -> CodeSessionSummary {
     CodeSessionSummary {
+        last_active: None,
         number: None,
         id: id.into(),
         title: format!("Agent {id}"),
@@ -71,6 +72,7 @@ pub(crate) fn call(id: &str, call_id: &str, state: CallState, file: Option<&str>
     CodeEvent::Call {
         session_id: id.into(),
         call: CodeCall {
+            request: None,
             call_id: call_id.into(),
             kind: CallKind::Command,
             summary: format!("Run {call_id}"),
@@ -452,6 +454,7 @@ fn the_whole_waiting_request_is_kept_however_long_it_is() {
     desk.see(&CodeEvent::Call {
         session_id: "a".into(),
         call: CodeCall {
+            request: None,
             call_id: "1".into(),
             kind: CallKind::Command,
             summary: command.clone(),
@@ -464,10 +467,8 @@ fn the_whole_waiting_request_is_kept_however_long_it_is() {
     });
     let ask = &desk.board.get("a").unwrap().asks[0];
     assert!(ask.line().chars().count() <= MAX_LINE + 1);
-    assert_eq!(
-        ask.whole(),
-        format!("{command}\n\nIt sends your work to the internet.")
-    );
+    assert_eq!(ask.whole(), command);
+    assert_eq!(ask.why(), Some("It sends your work to the internet."));
 
     let long = "Why? ".repeat(300);
     let question = |text: &str| QuestionPrompt {
@@ -483,4 +484,93 @@ fn the_whole_waiting_request_is_kept_however_long_it_is() {
     });
     let ask = &desk.board.get("a").unwrap().asks[1];
     assert_eq!(ask.whole(), format!("{}\n\nAnd this?", long.trim()));
+}
+
+/// Seen live: agents last active hours before a restart said "just now".
+#[test]
+fn an_agent_from_before_a_restart_is_never_said_to_have_just_worked() {
+    let desk = one();
+    let shown = crate::remote_control::data::agents(&desk.board, None);
+    assert_eq!(
+        shown["agents"][0].get("last_active_ms"),
+        Some(&serde_json::Value::Null),
+        "nothing says when it last worked, so nothing is claimed"
+    );
+}
+
+#[test]
+fn only_the_agents_own_work_moves_when_it_was_last_active() {
+    let mut old = session("old", "/work/shop");
+    old.last_active = Some(Timestamp(-50));
+    let mut older = session("older", "/work/shop");
+    older.last_active = Some(Timestamp(-90));
+    let mut desk = Desk::with(&[session("unknown", "/work/shop"), older, old]);
+    let at = |desk: &Desk, id: &str| desk.board.get(id).expect("card").last_active;
+    let order = |desk: &Desk| -> Vec<String> {
+        desk.board
+            .cards()
+            .iter()
+            .map(|card| card.id.clone())
+            .collect()
+    };
+    // Latest work first; the one nothing is known about comes last.
+    assert_eq!(order(&desk), ["old", "older", "unknown"]);
+    assert_eq!(desk.board.get("old").expect("card").since, Timestamp(-50));
+
+    desk.see(&CodeEvent::Renamed {
+        session_id: "old".into(),
+        title: "Shop".into(),
+    });
+    desk.see(&CodeEvent::Opened(session("old", "/work/shop")));
+    assert_eq!(at(&desk, "old"), Some(Timestamp(-50)));
+    assert_eq!(at(&desk, "unknown"), None);
+
+    desk.see(&started("unknown"));
+    let began = at(&desk, "unknown").expect("it works now");
+    desk.see(&ended("unknown", None));
+    assert!(at(&desk, "unknown").expect("it worked") > began);
+}
+
+#[test]
+fn a_list_only_gets_a_request_it_can_show_whole() {
+    let ask = |request: &str, why: Option<&str>| AgentAsk::Step {
+        call_id: "1".into(),
+        summary: "Run".into(),
+        request: Request::new(request),
+        changes: Vec::new(),
+        why: why.map(Into::into),
+    };
+    assert_eq!(
+        ask("Run cargo test", Some("It runs a program.")).brief(),
+        Some("Run cargo test".to_owned())
+    );
+    assert_eq!(ask(&"x".repeat(201), None).brief(), None);
+    assert_eq!(ask("a\nb\nc\nd\ne", None).brief(), None);
+}
+
+/// Closing Sovra over an agent that waits is not the agent doing something.
+#[test]
+fn stopping_or_answering_an_agent_is_not_its_own_work() {
+    let at = |desk: &Desk| desk.board.get("a").expect("card").last_active;
+    for error in [
+        STOPPED.to_owned(),
+        STOPPED_BY_CLOSING.to_owned(),
+        format!("{STOPPED_BY_CLOSING}\nCould not save the conversation."),
+    ] {
+        let mut desk = one();
+        desk.see(&started("a"));
+        desk.see(&call("a", "1", CallState::Asking, None));
+        let asked = at(&desk);
+        // The same question, told again, is not a new one.
+        desk.see(&call("a", "1", CallState::Asking, None));
+        desk.see(&call("a", "1", CallState::Declined, None));
+        desk.see(&call("a", "2", CallState::Failed, None));
+        desk.see(&ended("a", Some(&error)));
+        assert_eq!(at(&desk), asked, "{error}");
+    }
+    let mut desk = one();
+    desk.see(&started("a"));
+    let began = at(&desk);
+    desk.see(&ended("a", Some("The model service is down.")));
+    assert!(at(&desk) > began, "failing is its own");
 }

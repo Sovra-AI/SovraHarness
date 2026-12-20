@@ -41,11 +41,13 @@ pub mod run;
 pub mod skills;
 pub mod subagent;
 pub mod tail;
+pub mod text_calls;
 pub mod title;
 mod tools;
 pub mod truncate;
 mod turns;
 pub mod usage;
+pub mod visible;
 pub mod webfetch;
 
 pub use agents::{CodeAgent, default_rules, session_rules};
@@ -96,7 +98,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub use turns::{
     Activity, CallKind, CallState, CodeAnswer, CodeCall, CodeEntry, CodeTranscript, Live,
-    MAX_ENTRIES, MAX_OUTPUT_CHARS, MAX_PROMPT_BYTES, OutputTail, Transcripts, output_tail,
+    MAX_ENTRIES, MAX_OUTPUT_CHARS, MAX_PROMPT_BYTES, MAX_REQUEST_BYTES, OutputTail, Request,
+    Transcripts, output_tail,
 };
 
 /// Bound text retained for an unsent turn, independently of the storage format.
@@ -165,6 +168,11 @@ pub struct CodeSessionSummary {
     /// an archived session, and in a file saved before agents had numbers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number: Option<u32>,
+    /// When the agent last did something ([`board::AgentCard::last_active`]), kept
+    /// across restarts. `None` when it never has, and in a file saved before Sovra
+    /// kept this: nothing there says when it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_active: Option<crate::Timestamp>,
 }
 
 /// The thinking levels a Code project offers, deepest last. The model's own default

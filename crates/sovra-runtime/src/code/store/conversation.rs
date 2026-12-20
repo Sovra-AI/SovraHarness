@@ -141,6 +141,7 @@ mod tests {
 
     fn session(folder: &std::path::Path) -> CodeSessionSummary {
         CodeSessionSummary {
+            last_active: None,
             number: None,
             id: "a".repeat(64),
             title: "Saved conversation".into(),

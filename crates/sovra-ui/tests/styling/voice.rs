@@ -320,6 +320,7 @@ fn code_reply_play_survives_shell_refresh_and_reads_the_reply(cx: &mut TestAppCo
             });
             let session_id = "voice-code";
             let session = CodeSessionSummary {
+                last_active: None,
                 number: None,
                 id: session_id.into(),
                 title: "Voice example".into(),
@@ -494,6 +495,7 @@ fn earlier_code_replies_keep_their_play_button_while_a_new_reply_streams(cx: &mu
     });
     let session_id = "voice-code-stream";
     let session = CodeSessionSummary {
+        last_active: None,
         number: None,
         id: session_id.into(),
         title: "Voice example".into(),

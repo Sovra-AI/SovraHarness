@@ -1807,6 +1807,7 @@ impl ProjectAccess for Access {
         // Model call ids repeat across turns ("call_0"), so make them unique.
         let serial = self.serial.fetch_add(1, Ordering::Relaxed);
         let mut call = CodeCall {
+            request: None,
             more_changes: Vec::new(),
             call_id: format!(
                 "{}-{serial}",
@@ -1891,10 +1892,15 @@ impl ProjectAccess for Access {
             call.change = Some(prepared.change.clone());
         }
         if let Decision::Ask(reason) = decision {
-            call.state = CallState::Asking;
+            call.ask_about(&match &self.agent {
+                Some(agent) => format!("{} · {}", agent.name, request.request()),
+                None => request.request(),
+            });
             call.note = Some(ask_note(reason).to_owned());
             let proposal = action.and_then(sovra_core::code::proposal);
-            match self.wait_for_answer(&mut call, proposal).await {
+            let answer = self.wait_for_answer(&mut call, proposal).await;
+            call.request = None;
+            match answer {
                 CodeAnswer::Decline => {
                     call.state = CallState::Declined;
                     call.note = None;

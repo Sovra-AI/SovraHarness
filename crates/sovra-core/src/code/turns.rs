@@ -78,9 +78,116 @@ pub struct CodeCall {
     /// The other files a multi-file change (`patch`) touches, after `change`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub more_changes: Vec<FileChange>,
+    /// The whole of what the person is asked to allow, with its line breaks, while the
+    /// step waits and `summary` does not already say it all. Read it through
+    /// [`Self::asked`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<Request>,
+}
+
+/// The most of one request the person is shown, far more than anyone writes by hand.
+/// Past it the request says that it was cut and by how much ([`Request::shown`]).
+pub const MAX_REQUEST_BYTES: usize = 64 * 1024;
+
+/// What a person is asked to allow. Kept as it was written, with how much of it there
+/// was no room for, so however often it is cut again the number stays true.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Request {
+    text: String,
+    /// Characters of the request after `text` that are not kept.
+    #[serde(default)]
+    missing: usize,
+}
+
+impl Request {
+    /// Every line of `text`, up to [`MAX_REQUEST_BYTES`].
+    pub fn new(text: &str) -> Self {
+        // A line break from Windows is a line break; a lone one is something hidden.
+        let mut text = text.trim().replace("\r\n", "\n");
+        let end = text.floor_char_boundary(MAX_REQUEST_BYTES);
+        let missing = text[end..].chars().count();
+        text.truncate(end);
+        Self { text, missing }
+    }
+
+    /// The request as a person reads it, with at most `max` bytes of it. Sovra's own
+    /// words about it (that some is missing, that it hides something) come first, where
+    /// nothing written by a model can stand in for them.
+    pub fn shown(&self, max: usize) -> String {
+        let (shown, cut) = super::visible::visible_start(&self.text, max);
+        let missing = self.missing + cut;
+        let mut notes = Vec::new();
+        if missing > 0 {
+            notes.push(format!(
+                "Too long to show whole: {missing} more characters are not shown. You have not seen all of it."
+            ));
+        }
+        if super::visible::hides_something(&self.text) {
+            notes.push(super::visible::HIDDEN.to_owned());
+        }
+        if notes.is_empty() {
+            return shown;
+        }
+        format!("{}\n\n{shown}", notes.join("\n"))
+    }
 }
 
 impl CodeCall {
+    /// What the person is asked to allow.
+    pub fn asks(&self) -> Request {
+        self.request
+            .clone()
+            .unwrap_or_else(|| Request::new(&self.summary))
+    }
+
+    /// Everything the person is asked to allow, never shortened to a line. For a place
+    /// that can wrap and scroll; `summary` is the one-line form.
+    pub fn asked(&self) -> String {
+        self.asks().shown(MAX_REQUEST_BYTES)
+    }
+
+    /// The whole request does not fit a row: it has several lines or is long, so it
+    /// needs room of its own where it can wrap and scroll.
+    pub fn asks_at_length(&self) -> bool {
+        const ROW: usize = 160;
+        let asked = self.summary.trim();
+        self.request.is_some() || asked.contains('\n') || asked.chars().count() > ROW
+    }
+
+    /// Asks the person about the whole of `text`.
+    pub fn ask_about(&mut self, text: &str) {
+        self.state = CallState::Asking;
+        let request = Request::new(text);
+        self.request = (request.shown(MAX_REQUEST_BYTES) != self.summary).then_some(request);
+    }
+
+    /// What the change on the screen leaves out or writes out, for beside the answers.
+    pub fn change_notes(&self) -> Vec<String> {
+        let (mut lines, mut chars, mut hidden) = (0, 0, false);
+        for change in self.changes() {
+            lines += change.lines_left_out();
+            chars += change.cut;
+            hidden |= change.hidden || super::visible::hides_something(&change.path);
+        }
+        let mut notes = Vec::new();
+        match lines {
+            0 => {}
+            1 => notes.push("1 more changed line is not shown.".to_owned()),
+            _ => notes.push(format!("{lines} more changed lines are not shown.")),
+        }
+        match chars {
+            0 => {}
+            1 => notes.push("A long line is cut: 1 more character is not shown.".to_owned()),
+            _ => notes.push(format!(
+                "Long lines are cut: {chars} more characters are not shown."
+            )),
+        }
+        if hidden {
+            notes.push(super::visible::HIDDEN.to_owned());
+        }
+        notes
+    }
+
     /// Every file this call changes (or would change), in order.
     pub fn changes(&self) -> impl Iterator<Item = &FileChange> {
         self.change.iter().chain(&self.more_changes)
@@ -474,6 +581,7 @@ impl CodeTranscript {
                 && !call.state.settled()
             {
                 call.state = CallState::Failed;
+                call.request = None;
                 call.note = Some("Stopped when this session closed.".into());
             }
         }
@@ -616,6 +724,7 @@ impl CodeTranscript {
                 && matches!(call.state, CallState::Asking | CallState::Running)
             {
                 call.state = CallState::Failed;
+                call.request = None;
                 call.note
                     .get_or_insert_with(|| "Stopped before it finished.".to_owned());
             }
@@ -818,6 +927,7 @@ mod tests {
 
     fn call(id: &str, state: CallState) -> CodeCall {
         CodeCall {
+            request: None,
             more_changes: Vec::new(),
             call_id: id.into(),
             kind: CallKind::Change,
@@ -1127,6 +1237,42 @@ mod tests {
         assert!(
             super::output_tail(&format!("é{exact}"))
                 .starts_with("… 1 earlier characters not shown\ny")
+        );
+    }
+
+    #[test]
+    fn a_request_too_long_to_show_says_how_much_is_missing() {
+        let shown = |text: &str, max| super::Request::new(text).shown(max);
+        assert_eq!(shown("ls\r\n\npwd\n", 100), "ls\n\npwd");
+        // Never cut inside a character, nor inside one that is written out.
+        for (text, max, kept) in [("éééééééééé", 5, "éé"), ("ab\u{200B}ééééééé", 9, "ab")]
+        {
+            let cut = shown(text, max);
+            assert!(cut.starts_with("Too long to show whole: 8 more"), "{cut}");
+            assert!(cut.ends_with(&format!("\n\n{kept}")), "{cut}");
+        }
+
+        let mut asking = call("1", CallState::Running);
+        asking.ask_about(&asking.summary.clone());
+        assert_eq!((asking.state, &asking.request), (CallState::Asking, &None));
+        asking.ask_about(&"x".repeat(super::MAX_REQUEST_BYTES + 7));
+        assert!(asking.asked().contains("7 more characters"));
+        asking.request = None;
+        assert_eq!(asking.asked(), asking.summary);
+    }
+
+    #[test]
+    fn a_step_nobody_answered_keeps_only_its_line() {
+        let mut transcript = CodeTranscript::default();
+        let mut asking = call("1", CallState::Running);
+        asking.ask_about("Run a\nb");
+        transcript.call(&asking);
+        transcript.end(None, false);
+        assert!(
+            transcript
+                .entries
+                .iter()
+                .all(|entry| !matches!(entry, CodeEntry::Call(call) if call.request.is_some()))
         );
     }
 }

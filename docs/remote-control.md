@@ -319,7 +319,7 @@ new phone is being paired. `query.kind` is one of:
 | `schedules` | none | `schedules`: `[{id, name, cadence, next, status: "active"\|"paused", last}]` in the Schedules page's own words; `time_zone` |
 | `skills` | none | `skills`: `[{name, title, description, argument_hint, workspace}]`, enabled ones only. `workspace` is the plugin id when the skill opens a plugin workspace, otherwise `null` |
 | `notifications` | `limit` (1–200, default 50) | `notifications`: `[{key, kind: "update"\|"schedule"\|"general"\|"agent", priority: "low"\|"normal"\|"high", title, body, at_ms, read, count, action: {label, detail}\|null}]` newest first; `unread` (the bell's count: unread normal and high items); `total`; `update`: `{current, status, summary}` or null |
-| `agents` | `limit` (1–200, default 50) | `agents`: one card per coding agent, the ones that need the person first: `id`, `title`, `project`, `branch`, `helper`, `own_copy`, `state` (`needs_you`, `stuck`, `finished`, `working` or `quiet`), `label` (the word to show), `since_ms`, `doing`, `steps`, `plan` (`{done, total}` or null), `files_changed`, `shared_files`, `last_words` and `asks`. Also `total`, `needs_you`, `working`, `projects` (`{folder, name, busy}`), `helpers` (`{id, name}`, where a null id is Sovra's own) and `loading`, true while the computer still reads its sessions |
+| `agents` | `limit` (1–200, default 50) | `agents`: one card per coding agent, the ones that need the person first: `id`, `title`, `project`, `branch`, `helper`, `own_copy`, `state` (`needs_you`, `stuck`, `finished`, `working` or `quiet`), `label` (the word to show), `since_ms` (when it entered that state), `last_active_ms` (when the agent itself last did something, or null when the computer does not know), `doing`, `steps`, `plan` (`{done, total}` or null), `files_changed`, `shared_files`, `last_words` and `asks`. Also `total`, `needs_you`, `working`, `projects` (`{folder, name, busy}`), `helpers` (`{id, name}`, where a null id is Sovra's own) and `loading`, true while the computer still reads its sessions |
 | `folders` | `path` (optional; the person's own folder when left out) | The folders inside `path`, to choose where a project is or goes: `path`, `name`, `parent` (null at the top), `repository`, `folders` (`{path, name, repository}`, at most 500, by name, hidden ones left out), `more` when the list was cut, and `places` (`{path, name}`): the person's folder, where their projects are, other disks. Never files. A folder that cannot be opened is `invalid_request` with words for the person, or `storage_unavailable` when `path` was left out |
 | `outputs` | `chat` (chat or Code session id) | `outputs`, up to 200 saved results, newest first. Each has an id, title, kind, suggested file name and version timestamp. |
 | `output` | `chat`, `id`, `updated_at_ms`, `offset` | Up to 64 KiB of exported UTF-8 text. The reply echoes id, version and byte offset. Use `next` as the following offset until it is null. A missing item, wrong session, changed version or invalid offset is refused. A `static_website` result carries a JSON object with text files keyed by relative path and an `index.html` entry point. |
@@ -369,8 +369,14 @@ exact one is waiting; an agent is started only with a helper installed there, an
 in **Ask first**. A new folder never takes one that is already there, and its name is one
 plain name of 1 to 80 characters. Paths are the computer's own: a phone sends back what
 it was given and never builds one. Unknown
-actions and fields are refused. A `doing` or `summary` that ends in `…` was shortened:
-offer to open the agent so the person sees the whole step before allowing it.
+actions and fields are refused. A `doing` that ends in `…` was shortened. The `summary` of a waiting step is
+not: it is everything that would run or be sent, with its line breaks, so show all of it
+(let it scroll) above **Allow**. One request is sent up to 64 KiB, less when very many wait
+at once; a longer one begins with a sentence saying how many characters are missing. It does
+not hold the file changes: when the step makes any, it ends by naming the files and saying
+that the change is not shown, so offer to open the agent for those. Show the time from
+`last_active_ms` and say nothing when it is null; `since_ms` is then only when this
+computer started.
 Fixtures: [`agents-request.json`](../crates/sovra-core/src/remote_control/fixtures/agents-request.json),
 [`agents-response.json`](../crates/sovra-core/src/remote_control/fixtures/agents-response.json) and
 [`agent-answer-request.json`](../crates/sovra-core/src/remote_control/fixtures/agent-answer-request.json),
@@ -408,6 +414,7 @@ test their readers against. Change a name there and the phone apps change with i
 | A reply | `Article` | its text, as Markdown |
 | One step of the helper's work | `ListItem` | `<what it is> · <state>`; the state is after the last ` · ` and is one of `Waiting for you`, `Running`, `Running in background`, `Done`, `Declined`, `Blocked`, `Didn't work`. `expanded` is present when the step has a change or output to show; pressing the step opens or closes it |
 | What a finished step came back with | none | a few words, inside the step's bounds |
+| All of a long step that waits for an answer | `Note` | everything it would run or send, with its line breaks, after the step; a short one has only its `ListItem`. Longer than one label carries, it begins by saying how many characters are missing |
 | Why a step asks, was refused or failed | `Note` | its text, after the step |
 | A change | `Figure` | `Changes to <path>`, then one line per row starting with `+`, `−`, a space or `⋯` and one space; `More lines changed than are shown here.` ends a change with more lines than are kept |
 | Command output | `Terminal` | its text; the last lines while the command runs |

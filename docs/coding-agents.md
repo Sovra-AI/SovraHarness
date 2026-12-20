@@ -66,14 +66,31 @@ The page fills the Code pane with one pane per agent.
   follows the newest line unless you scrolled up to read. A pane holds the newest
   40 entries and says how many earlier ones there are; long ones are shortened.
   Open the agent for the whole conversation with its formatting and changes.
+  Its foot says when the agent last did something. Restarting Sovra or looking at
+  the agent does not change that, and an agent that last worked before Sovra kept
+  the time shows none until it works again.
 - **Answering.** When an agent waits for you its pane gets a heavier border, a
   bell and the words **Needs you**, and shows the whole step or question, however
   long, with **Allow**, **Don't allow** or the offered answers. A long one scrolls
   in its own room, and the pane says when there is more of it than shows: scroll
   it, or with the keyboard on that pane press the Down arrow or Page Down, before
-  you allow it. A question with
+  you allow it. A command keeps its line breaks, and a step for a connected service
+  shows what it would send. Only past 64 KiB is a request cut, and then it begins
+  by saying how many characters are missing. Why Sovra asks is written apart from the
+  step, so neither passes for the other, and characters that cannot be seen are written
+  out as codes. While it waits, the request is said only there, not
+  again in the lines above. A question with
   more than four answers, several questions at once, or an answer in your own
   words is answered in the opened agent; the pane has a button that opens it.
+- **Seeing a change before you allow it.** When the step changes files, the change
+  itself is under its words, file by file, and scrolls with them. A pane draws up to
+  400 lines: the first file always shows, up to the 400 lines Sovra keeps of one file.
+  When more files change than fit, the pane says how many, and **See every file** opens
+  the agent's conversation. It also says when one file has more lines, or a longer line,
+  than Sovra shows.
+- **Answering from the list at the left.** A short step or question is written out
+  under its row with its buttons. A longer one, or one that changes files, has
+  **See what it asks** instead, which goes to the agent's pane.
 - **Writing to any agent.** Each pane has its own message box. Type and press
   Enter or **Send**; the agent need not be the one that is open. A working agent
   reads the message when its current step ends, and the pane says how many

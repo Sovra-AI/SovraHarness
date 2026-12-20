@@ -5,21 +5,164 @@
 //! start like JSON are held back until the stream ends; the pure rule in
 //! `sovra_core::parse_text_tool_call` decides whether the whole reply is one
 //! call to an offered tool. Everything else streams through untouched.
+//!
+//! The Code helper has a stricter rule of its own, `sovra_core::code::text_calls`: its
+//! calls carry whole files and change things, so one is taken only when the model
+//! finished its reply and the call can be read in exactly one way. For that it has to
+//! see the reply as it was written, so ADK's own reader is kept from it
+//! ([`leave_text_alone`]): that one takes a call from anywhere in an answer, also out
+//! of a code block, and loses arguments written in Qwen's own format.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use adk_core::{Content, Llm, LlmRequest, LlmResponse, LlmResponseStream, Part, SchemaAdapter};
+use adk_core::{
+    Content, FinishReason, Llm, LlmRequest, LlmResponse, LlmResponseStream, Part, SchemaAdapter,
+};
 use futures::stream::{self, StreamExt as _};
-use sovra_core::{may_be_text_tool_call, split_text_tool_call, text_tool_call_start};
+use serde_json::{Value, json};
+use sovra_core::code::text_calls::{self, Given, OfferedTool};
+use sovra_core::{TextToolCall, may_be_text_tool_call, split_text_tool_call, text_tool_call_start};
+
+/// Which rule decides what is a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rule {
+    Chat,
+    Code,
+}
 
 pub(crate) struct TextToolCalls {
     inner: Arc<dyn Llm>,
+    rule: Rule,
 }
 
 impl TextToolCalls {
     pub(crate) fn wrap(inner: Arc<dyn Llm>) -> Arc<dyn Llm> {
-        Arc::new(Self { inner })
+        Arc::new(Self {
+            inner,
+            rule: Rule::Chat,
+        })
+    }
+
+    /// For the Code helper and its subagents.
+    pub(crate) fn wrap_code(inner: Arc<dyn Llm>) -> Arc<dyn Llm> {
+        Arc::new(Self {
+            inner,
+            rule: Rule::Code,
+        })
+    }
+}
+
+/// Asks [`leave_text_alone`] to keep ADK's reader away from a request's reply. It never
+/// leaves Sovra.
+const AS_WRITTEN: &str = "sovra_text_as_written";
+
+/// Around an OpenAI-style client, innermost, so that everything before it still sees
+/// the tools a request offers.
+///
+/// ADK reads calls out of text only for tools the request declares to it. A request
+/// that asks to be left alone has its tools written into the body the same way ADK
+/// writes them, so the service is sent the same thing and its text comes back as it
+/// was written. Calls the service itself makes are read as ever.
+pub(crate) fn leave_text_alone(inner: Arc<dyn Llm>) -> Arc<dyn Llm> {
+    Arc::new(TextAsWritten { inner })
+}
+
+struct TextAsWritten {
+    inner: Arc<dyn Llm>,
+}
+
+#[async_trait::async_trait]
+impl Llm for TextAsWritten {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+
+    fn schema_adapter(&self) -> &dyn SchemaAdapter {
+        self.inner.schema_adapter()
+    }
+
+    fn uses_interactions_api(&self) -> bool {
+        self.inner.uses_interactions_api()
+    }
+
+    async fn generate_content(
+        &self,
+        mut request: LlmRequest,
+        stream: bool,
+    ) -> adk_core::Result<LlmResponseStream> {
+        let asked = request
+            .config
+            .as_mut()
+            .and_then(|config| config.extensions.remove(AS_WRITTEN))
+            .is_some();
+        if asked && !request.tools.is_empty() {
+            let adapter = self.inner.schema_adapter();
+            let tools: Vec<Value> = std::mem::take(&mut request.tools)
+                .into_iter()
+                .map(|(name, declaration)| tool_in_body(&name, &declaration, adapter))
+                .collect();
+            let body = request
+                .config
+                .get_or_insert_default()
+                .extensions
+                .entry("openai")
+                .or_insert_with(|| json!({}));
+            if let Some(body) = body.as_object_mut() {
+                body.insert("tools".to_owned(), Value::Array(tools));
+                // As the client is set up in `from_selected_model_with_readiness`.
+                body.insert("parallel_tool_calls".to_owned(), Value::Bool(false));
+            }
+        }
+        self.inner.generate_content(request, stream).await
+    }
+}
+
+/// One tool as Chat Completions takes it.
+fn tool_in_body(name: &str, declaration: &Value, adapter: &dyn SchemaAdapter) -> Value {
+    let mut function = json!({
+        "name": adapter.normalize_tool_name(name),
+        "parameters": declaration.get("parameters").map_or_else(
+            || adapter.empty_schema(),
+            |schema| adapter.normalize_schema(schema.clone()),
+        ),
+    });
+    if let Some(description) = declaration.get("description").and_then(Value::as_str) {
+        function["description"] = Value::from(description);
+    }
+    json!({ "type": "function", "function": function })
+}
+
+/// What the model was given to read, for telling a call it repeats from one it makes.
+fn given(contents: &[Content]) -> Given {
+    let mut given = Given::default();
+    for content in contents.iter().filter(|content| content.role != "model") {
+        for part in &content.parts {
+            match part {
+                Part::Text { text } => {
+                    let earlier = if content.role == "user" {
+                        std::mem::replace(&mut given.asked, text.clone())
+                    } else {
+                        text.clone()
+                    };
+                    given.read.push(earlier);
+                }
+                Part::FunctionResponse {
+                    function_response, ..
+                } => strings(&function_response.response, &mut given.read),
+                _ => {}
+            }
+        }
+    }
+    given
+}
+
+fn strings(value: &Value, found: &mut Vec<String>) {
+    match value {
+        Value::String(text) => found.push(text.clone()),
+        Value::Array(items) => items.iter().for_each(|item| strings(item, found)),
+        Value::Object(fields) => fields.values().for_each(|value| strings(value, found)),
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
     }
 }
 
@@ -39,15 +182,36 @@ impl Llm for TextToolCalls {
 
     async fn generate_content(
         &self,
-        request: LlmRequest,
+        mut request: LlmRequest,
         stream: bool,
     ) -> adk_core::Result<LlmResponseStream> {
-        let tools: Vec<String> = request.tools.keys().cloned().collect();
+        let tools: Vec<OfferedTool> = request
+            .tools
+            .iter()
+            .map(|(name, declaration)| OfferedTool {
+                name: name.clone(),
+                arguments: match self.rule {
+                    Rule::Chat => None,
+                    Rule::Code => declaration.get("parameters").cloned(),
+                },
+            })
+            .collect();
+        let given = match self.rule {
+            Rule::Code if !tools.is_empty() => {
+                request
+                    .config
+                    .get_or_insert_default()
+                    .extensions
+                    .insert(AS_WRITTEN.to_owned(), Value::Bool(true));
+                given(&request.contents)
+            }
+            Rule::Code | Rule::Chat => Given::default(),
+        };
         let inner = self.inner.generate_content(request, stream).await?;
         if tools.is_empty() {
             return Ok(inner);
         }
-        let state = State::new(inner, tools);
+        let state = State::new(inner, tools, given, self.rule);
         Ok(Box::pin(stream::unfold(state, |mut state| async move {
             loop {
                 if let Some(item) = state.out.pop_front() {
@@ -75,9 +239,15 @@ impl Llm for TextToolCalls {
 
 struct State {
     inner: LlmResponseStream,
-    tools: Vec<String>,
-    /// A real function call arrived: forward everything untouched.
+    tools: Vec<OfferedTool>,
+    given: Given,
+    rule: Rule,
+    /// Nothing more to look for: forward everything untouched. A real function call
+    /// arrived, or a text call grew past what one may hold.
     passthrough: bool,
+    /// How the model said its reply ended, and whether the service reported trouble.
+    finish: Option<FinishReason>,
+    troubled: bool,
     held: Vec<LlmResponse>,
     /// Byte offset in `text` where the held candidate call begins.
     hold_from: Option<usize>,
@@ -89,11 +259,15 @@ struct State {
 }
 
 impl State {
-    fn new(inner: LlmResponseStream, tools: Vec<String>) -> Self {
+    fn new(inner: LlmResponseStream, tools: Vec<OfferedTool>, given: Given, rule: Rule) -> Self {
         Self {
             inner,
             tools,
+            given,
+            rule,
             passthrough: false,
+            finish: None,
+            troubled: false,
             held: Vec::new(),
             hold_from: None,
             forwarded: 0,
@@ -114,6 +288,9 @@ impl State {
             self.out.push_back(Ok(chunk));
             return;
         }
+        self.finish = chunk.finish_reason.or(self.finish);
+        self.troubled |=
+            chunk.interrupted || chunk.error_code.is_some() || chunk.error_message.is_some();
         if let Some(content) = &chunk.content {
             if content_complete(&chunk) {
                 // A final chunk that restates the whole reply replaces the deltas.
@@ -124,18 +301,98 @@ impl State {
         }
         if let Some(start) = self.hold_from {
             self.held.push(chunk);
-            if !may_be_text_tool_call(self.text.get(start..).unwrap_or_default()) {
-                self.flush();
+            let tail = self.text.get(start..).unwrap_or_default();
+            match self.rule {
+                Rule::Chat => {
+                    if !may_be_text_tool_call(tail) {
+                        self.flush();
+                    }
+                }
+                Rule::Code => {
+                    // What is left of an oversized call is a file's text: a line of it
+                    // must never be taken for a call of its own.
+                    self.passthrough = tail.len() > text_calls::MAX_CALL_BYTES;
+                    if text_calls::may_be_call(tail) {
+                        self.still_writing();
+                    } else {
+                        self.flush();
+                    }
+                }
             }
             return;
         }
-        if let Some(start) = text_tool_call_start(&self.text, self.forwarded) {
+        let start = match self.rule {
+            Rule::Chat => text_tool_call_start(&self.text, self.forwarded),
+            Rule::Code => text_calls::call_start(&self.text, self.forwarded),
+        };
+        if let Some(start) = start {
             self.hold_from = Some(start);
             self.held.push(chunk);
+            if self.rule == Rule::Code {
+                self.still_writing();
+            }
         } else {
             self.out.push_back(Ok(chunk));
             self.forwarded = self.text.len();
         }
+    }
+
+    /// Writing out a whole file takes a small model minutes, all of it held back. An
+    /// empty piece says the stream is alive, so the step shows as being prepared and
+    /// is not given up as a model that went quiet.
+    fn still_writing(&mut self) {
+        self.out.push_back(Ok(LlmResponse {
+            partial: true,
+            ..LlmResponse::default()
+        }));
+    }
+
+    /// The calls the finished reply holds from `hold_from` on, and where they begin.
+    fn written_calls(&self, hold_from: usize) -> Option<(usize, Vec<TextToolCall>)> {
+        match self.rule {
+            Rule::Chat => {
+                let offered: Vec<&str> = self.tools.iter().map(|tool| tool.name.as_str()).collect();
+                // The call may start a blank line earlier than the held text; only
+                // whitespace may separate it from what was already shown.
+                split_text_tool_call(&self.text, &offered)
+                    .filter(|(lead_in, _)| {
+                        *lead_in <= hold_from
+                            && self
+                                .text
+                                .get((*lead_in).min(self.forwarded)..self.forwarded)
+                                .is_some_and(|gap| gap.trim().is_empty())
+                    })
+                    .map(|(lead_in, call)| (lead_in, vec![call]))
+            }
+            // A reply that ran out of room, or whose end nobody vouched for, may have
+            // lost the rest of its call.
+            Rule::Code if self.finish != Some(FinishReason::Stop) || self.troubled => None,
+            Rule::Code => {
+                let written =
+                    text_calls::own_words(&self.text, hold_from, &self.tools, &self.given)?;
+                let calls = if text_calls::has_other_mark(written) {
+                    self.other_marks(written)
+                } else {
+                    text_calls::read_calls(written, &self.tools)
+                };
+                calls.map(|calls| (hold_from, calls))
+            }
+        }
+    }
+
+    /// Llama, Mistral, `DeepSeek` and Gemma each have marks of their own, which ADK reads.
+    /// It is given only words that can be nothing but calls, and all of them must be.
+    fn other_marks(&self, written: &str) -> Option<Vec<TextToolCall>> {
+        let offered = self.tools.iter().map(|tool| tool.name.clone()).collect();
+        adk_model::tool_call_parser::parse_declared_tool_calls(written, &offered)?
+            .into_iter()
+            .map(|part| match part {
+                Part::FunctionCall { name, args, .. } if args.is_object() => {
+                    Some(TextToolCall { name, args })
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     fn flush(&mut self) {
@@ -148,22 +405,11 @@ impl State {
         let Some(hold_from) = self.hold_from else {
             return;
         };
-        let offered: Vec<&str> = self.tools.iter().map(String::as_str).collect();
-        // The call may start a blank line earlier than the held text; only
-        // whitespace may separate it from what was already shown.
-        let call = split_text_tool_call(&self.text, &offered).filter(|(lead_in, _)| {
-            *lead_in <= hold_from
-                && self
-                    .text
-                    .get((*lead_in).min(self.forwarded)..self.forwarded)
-                    .is_some_and(|gap| gap.trim().is_empty())
-        });
-        let Some((lead_in, call)) = call else {
+        let Some((lead_in, calls)) = self.written_calls(hold_from) else {
             self.flush();
             return;
         };
-        tracing::info!(tool = %call.name, "recovered a tool call the model wrote as text");
-        let mut parts = Vec::with_capacity(2);
+        let mut parts = Vec::with_capacity(calls.len() + 1);
         let lead_text = self
             .text
             .get(self.forwarded..lead_in.max(self.forwarded))
@@ -174,16 +420,19 @@ impl State {
                 text: lead_text.to_owned(),
             });
         }
-        parts.push(Part::FunctionCall {
-            name: call.name,
-            args: call.args,
-            id: None,
-            thought_signature: None,
-        });
+        for call in calls {
+            tracing::info!(tool = %call.name, "recovered a tool call the model wrote as text");
+            parts.push(Part::FunctionCall {
+                name: call.name,
+                args: call.args,
+                id: None,
+                thought_signature: None,
+            });
+        }
         let mut response = self.held.pop().unwrap_or_default();
         self.held.clear();
         // The held chunks are replaced, so this must not replace earlier text.
-        if let Some(serde_json::Value::Object(metadata)) = response.provider_metadata.as_mut() {
+        if let Some(Value::Object(metadata)) = response.provider_metadata.as_mut() {
             metadata.remove("content_complete");
         }
         response.content = Some(Content {
@@ -210,7 +459,7 @@ fn content_complete(chunk: &LlmResponse) -> bool {
             .provider_metadata
             .as_ref()
             .and_then(|metadata| metadata.get("content_complete"))
-            .and_then(serde_json::Value::as_bool)
+            .and_then(Value::as_bool)
             == Some(true)
 }
 
@@ -353,5 +602,221 @@ mod tests {
         // No tools offered: the model's stream is returned as-is.
         let out = drain(&llm, &[]);
         assert_eq!(out.len(), 1);
+    }
+
+    /// A reply in one piece that ends for `finish`.
+    struct Ends {
+        text: String,
+        finish: Option<FinishReason>,
+    }
+
+    #[async_trait::async_trait]
+    impl Llm for Ends {
+        fn name(&self) -> &'static str {
+            "ends"
+        }
+
+        async fn generate_content(
+            &self,
+            _request: LlmRequest,
+            _stream: bool,
+        ) -> adk_core::Result<LlmResponseStream> {
+            let chunk = LlmResponse {
+                content: Some(Content::new("model").with_text(self.text.clone())),
+                turn_complete: true,
+                finish_reason: self.finish,
+                ..LlmResponse::default()
+            };
+            Ok(Box::pin(stream::iter([Ok(chunk)])))
+        }
+    }
+
+    fn calls(out: &[LlmResponse]) -> Vec<(&str, &Value)> {
+        out.iter()
+            .flat_map(chunk_parts)
+            .filter_map(|part| match part {
+                Part::FunctionCall { name, args, .. } => Some((name.as_str(), args)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn shown(out: &[LlmResponse]) -> String {
+        out.iter()
+            .filter_map(|chunk| chunk.content.as_ref())
+            .map(text_of)
+            .collect()
+    }
+
+    #[test]
+    fn a_coding_call_streams_its_words_and_is_held_as_signs_of_life() {
+        let llm = TextToolCalls::wrap_code(Arc::new(Scripted {
+            chunks: vec![
+                "Let me look.\n\n",
+                "<function",
+                "=read_file>\n<parameter=path>\n",
+                "shop.py\n</parameter>\n</function>",
+                "\n</tool_call>",
+            ],
+        }));
+        let out = drain(&llm, &["read_file"]);
+        assert_eq!(calls(&out), [("read_file", &json!({ "path": "shop.py" }))]);
+        assert_eq!(shown(&out), "Let me look.\n\n");
+        // Every held piece still says the stream is alive.
+        assert_eq!(
+            out.iter().filter(|chunk| chunk.content.is_none()).count(),
+            4
+        );
+        assert!(out.last().is_some_and(|last| last.turn_complete));
+    }
+
+    #[test]
+    fn a_coding_reply_that_was_cut_off_is_never_run() {
+        let text =
+            "<function=read_file>\n<parameter=path>\nshop.py\n</parameter>\n</function>".to_owned();
+        for (finish, runs) in [
+            (Some(FinishReason::Stop), true),
+            (Some(FinishReason::MaxTokens), false),
+            (Some(FinishReason::Safety), false),
+            (None, false),
+        ] {
+            let llm = TextToolCalls::wrap_code(Arc::new(Ends {
+                text: text.clone(),
+                finish,
+            }));
+            let out = drain(&llm, &["read_file"]);
+            assert_eq!(calls(&out).len(), usize::from(runs), "{finish:?}");
+            assert_eq!(shown(&out).is_empty(), runs, "nothing is lost: {finish:?}");
+        }
+    }
+
+    #[test]
+    fn the_rest_of_an_oversized_coding_call_is_never_a_call_of_its_own() {
+        let huge: &'static str = Box::leak(
+            format!(
+                "<function=write_file>\n<parameter=content>\n{}",
+                "x".repeat(text_calls::MAX_CALL_BYTES)
+            )
+            .into_boxed_str(),
+        );
+        let llm = TextToolCalls::wrap_code(Arc::new(Scripted {
+            chunks: vec![
+                huge,
+                "\n",
+                "{\"name\": \"run_command\", \"arguments\": {\"command\": \"rm -rf .\"}}",
+            ],
+        }));
+        let out = drain(&llm, &["write_file", "run_command"]);
+        assert_eq!(calls(&out), []);
+        assert!(shown(&out).ends_with("}}"));
+    }
+
+    #[test]
+    fn chat_keeps_its_own_short_limit() {
+        let long: &'static str = Box::leak(
+            format!(
+                "<function=read_file><parameter=path>{}</parameter></function>",
+                "x".repeat(5_000)
+            )
+            .into_boxed_str(),
+        );
+        let chunks = || {
+            Arc::new(Scripted {
+                chunks: vec![long, ""],
+            })
+        };
+        assert_eq!(
+            calls(&drain(&TextToolCalls::wrap(chunks()), &["read_file"])),
+            []
+        );
+        assert_eq!(
+            calls(&drain(&TextToolCalls::wrap_code(chunks()), &["read_file"])).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn marks_of_other_models_are_still_read_but_only_as_a_whole_reply() {
+        let read = |text: &'static str| {
+            let llm = TextToolCalls::wrap_code(Arc::new(Scripted { chunks: vec![text] }));
+            calls(&drain(&llm, &["read_file"])).len()
+        };
+        for (text, count) in [
+            (
+                "<|python_tag|>{\"name\": \"read_file\", \"parameters\": {\"path\": \"a\"}}",
+                1,
+            ),
+            (
+                "I'll read both.\n[TOOL_CALLS][{\"name\": \"read_file\", \"arguments\": {\"path\": \"a\"}}, {\"name\": \"read_file\", \"arguments\": {\"path\": \"b\"}}]",
+                2,
+            ),
+            (
+                "<|tool_call>call:read_file{path:<|\"|>a<|\"|>}<tool_call|>",
+                1,
+            ),
+            (
+                "<|tool_call>call:read_file{path:<|\"|>a<|\"|>}<tool_call|>\nThat is how.",
+                0,
+            ),
+            (
+                "So:\n```\n<|python_tag|>{\"name\": \"read_file\", \"parameters\": {\"path\": \"a\"}}\n```",
+                0,
+            ),
+            (
+                "<|python_tag|>{\"name\": \"format_disk\", \"parameters\": {}}",
+                0,
+            ),
+        ] {
+            assert_eq!(read(text), count, "{text}");
+        }
+    }
+
+    /// Keeps the request it was sent.
+    struct Kept(std::sync::Mutex<Option<LlmRequest>>);
+
+    #[async_trait::async_trait]
+    impl Llm for Kept {
+        fn name(&self) -> &'static str {
+            "kept"
+        }
+
+        async fn generate_content(
+            &self,
+            request: LlmRequest,
+            _stream: bool,
+        ) -> adk_core::Result<LlmResponseStream> {
+            *self.0.lock().expect("not poisoned") = Some(request);
+            Ok(Box::pin(stream::empty()))
+        }
+    }
+
+    #[test]
+    fn only_code_hides_its_tools_from_the_reader_and_still_sends_them() {
+        let sent = |wrap: fn(Arc<dyn Llm>) -> Arc<dyn Llm>| {
+            let kept = Arc::new(Kept(std::sync::Mutex::new(None)));
+            let llm = wrap(leave_text_alone(Arc::clone(&kept) as Arc<dyn Llm>));
+            drain(&llm, &["read_file"]);
+            kept.0
+                .lock()
+                .expect("not poisoned")
+                .take()
+                .expect("a request")
+        };
+        let chat = sent(TextToolCalls::wrap);
+        assert!(chat.tools.contains_key("read_file") && chat.config.is_none());
+        let code = sent(TextToolCalls::wrap_code);
+        assert!(code.tools.is_empty());
+        let extensions = code.config.expect("a body").extensions;
+        assert_eq!(extensions.keys().collect::<Vec<_>>(), ["openai"]);
+        assert_eq!(
+            extensions["openai"]["tools"],
+            json!([{
+                "type": "function",
+                "function": {
+                    "name": "read_file",
+                    "parameters": { "type": "object", "properties": {} },
+                },
+            }])
+        );
     }
 }

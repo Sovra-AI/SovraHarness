@@ -1307,3 +1307,33 @@ async fn a_declined_step_or_a_question_leaves_the_next_move_with_the_developer()
     .await;
     assert_eq!(nudges(&asked), 0, "{asked:?}");
 }
+
+/// Seen live with qwen3-coder:30b on Ollama: nothing ran, and the agent said it had
+/// finished.
+const WRITTEN_CALL: &str = "I'll help you add a function `average(prices)` to shop.py and test it. First, let me locate the shop.py file in the project.\n\n<function=find_files>\n<parameter=pattern>\nshop.py\n</parameter>\n</function>\n</tool_call>";
+
+#[tokio::test]
+async fn a_tool_call_written_as_text_runs_as_that_call() {
+    let (_, access, deltas, reply) = run(
+        vec![Step::Say(WRITTEN_CALL), Step::Say("Found it.")],
+        &[turn("Add average(prices)", PermissionMode::Manual)],
+    )
+    .await;
+    let calls = access.calls.lock().unwrap_or_else(PoisonError::into_inner);
+    assert!(
+        matches!(
+            calls.as_slice(),
+            [(_, CodeToolRequest::Glob { pattern, .. })] if pattern == "shop.py"
+        ),
+        "{calls:?}"
+    );
+    assert!(reply.ends_with("Found it."), "{reply}");
+    // The person reads the sentence before it, never the call's own marks.
+    assert!(reply.contains("let me locate the shop.py file"), "{reply}");
+    assert!(
+        !deltas
+            .iter()
+            .any(|delta| matches!(delta, CodeDelta::Text(text) if text.contains("<function"))),
+        "{deltas:?}"
+    );
+}

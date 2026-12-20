@@ -16,9 +16,10 @@ use serde::Serialize;
 use super::goal::GoalStatus;
 use super::inbox::Delivery;
 use super::question::QuestionPrompt;
+use super::visible::visible;
 use super::{
-    CallState, CodeCall, CodeEvent, CodeSessionSummary, CodeTranscript, TodoStatus, engine,
-    sovra_worktree,
+    CallState, CodeCall, CodeEvent, CodeSessionSummary, CodeTranscript, MAX_REQUEST_BYTES, Request,
+    TodoStatus, engine, sovra_worktree,
 };
 use crate::Timestamp;
 
@@ -85,13 +86,26 @@ impl AgentState {
     }
 }
 
+/// A file a waiting step would change, for a place that cannot show the change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedFile {
+    pub path: String,
+    pub added: usize,
+    pub removed: usize,
+}
+
 /// What an agent is waiting for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentAsk {
     /// One step waits on an approval card.
     Step {
         call_id: String,
+        /// The step in one line.
         summary: String,
+        /// Everything it asks to do, with its line breaks ([`CodeCall::asks`]).
+        request: Request,
+        /// The files it would change.
+        changes: Vec<ChangedFile>,
         why: Option<String>,
     },
     Question {
@@ -107,15 +121,12 @@ impl AgentAsk {
         }
     }
 
-    /// Everything that is asked, never shortened: the whole step with why it asks, or
-    /// every question. For a place that can wrap and scroll; [`Self::line`] is the
-    /// one-line form.
+    /// Everything that is asked, never shortened: the whole step or every question. For
+    /// a place that can wrap and scroll; [`Self::line`] is the one-line form. Why a
+    /// step asks is Sovra's own note, so it is apart from it ([`Self::why`]).
     pub fn whole(&self) -> String {
         match self {
-            Self::Step { summary, why, .. } => match why.as_deref().map(str::trim) {
-                Some(why) if !why.is_empty() => format!("{}\n\n{why}", summary.trim()),
-                _ => summary.trim().to_owned(),
-            },
+            Self::Step { request, .. } => request.shown(MAX_REQUEST_BYTES),
             Self::Question { questions, .. } if questions.is_empty() => {
                 "It has a question for you".to_owned()
             }
@@ -125,6 +136,26 @@ impl AgentAsk {
                 .collect::<Vec<_>>()
                 .join("\n\n"),
         }
+    }
+
+    /// Why Sovra asks about a step instead of letting it run.
+    pub fn why(&self) -> Option<&str> {
+        match self {
+            Self::Step { why, .. } => why.as_deref().map(str::trim).filter(|why| !why.is_empty()),
+            Self::Question { .. } => None,
+        }
+    }
+
+    /// [`Self::whole`] when it is short enough to read at a glance in a narrow list.
+    /// `None` means a list cannot show all of it, so it must not offer to allow it.
+    pub fn brief(&self) -> Option<String> {
+        const MAX_CHARS: usize = 200;
+        const MAX_LINES: usize = 4;
+        if matches!(self, Self::Step { changes, .. } if !changes.is_empty()) {
+            return None;
+        }
+        let whole = self.whole();
+        (whole.chars().count() <= MAX_CHARS && whole.lines().count() <= MAX_LINES).then_some(whole)
     }
 
     /// One line on what is asked.
@@ -163,8 +194,14 @@ pub struct AgentCard {
     pub engine: Option<String>,
     pub archived: bool,
     pub state: AgentState,
-    /// When it entered that state.
+    /// When it entered that state. For an agent nothing has happened to since Sovra
+    /// started this is only when Sovra saw it: never show it as when the agent last
+    /// did something, that is [`Self::last_active`].
     pub since: Timestamp,
+    /// When the agent itself last did something: worked, wrote or asked. Opening it,
+    /// reading it or starting Sovra does not count. `None` when nothing says, and
+    /// then nothing is to be said about it.
+    pub last_active: Option<Timestamp>,
     /// What it is doing now, or how its last turn ended.
     pub doing: String,
     /// Everything waiting for the person, oldest first.
@@ -185,6 +222,9 @@ pub struct AgentCard {
     /// Its place among the saved sessions, newest first: what orders cards that
     /// nothing has happened to yet.
     place: i64,
+    /// What orders it among cards in the same state, latest first: when something last
+    /// happened to it. `None`, when nobody knows, comes last.
+    moved: Option<Timestamp>,
     /// Steps running now, so `doing` falls back to the right one.
     running: BTreeMap<String, String>,
     goal_active: bool,
@@ -215,7 +255,8 @@ impl AgentCard {
     fn new(session: &CodeSessionSummary, now: Timestamp) -> Self {
         let mut card = Self {
             id: session.id.clone(),
-            since: now,
+            since: session.last_active.unwrap_or(now),
+            moved: session.last_active,
             ..Self::default()
         };
         card.describe(session);
@@ -233,6 +274,7 @@ impl AgentCard {
         self.engine.clone_from(&session.engine);
         self.archived = session.archived;
         self.number = session.number.filter(|_| !session.archived);
+        self.last_active = self.last_active.max(session.last_active);
     }
 
     /// The project's folder name, as people call it.
@@ -259,6 +301,7 @@ impl AgentCard {
         if self.state != state {
             self.state = state;
             self.since = now;
+            self.moved = Some(now);
         }
     }
 
@@ -282,6 +325,7 @@ impl AgentCard {
         self.to_bring_in = self.own_copy;
         self.turn = true;
         self.active = true;
+        self.last_active = Some(now);
         self.replying = false;
         self.asks.clear();
         self.running.clear();
@@ -291,6 +335,16 @@ impl AgentCard {
 
     fn call(&mut self, call: &CodeCall, now: Timestamp) {
         self.replying = false;
+        // Being declined or stopped is done to it; so is being asked about again. A step
+        // that failed by itself is followed by the agent saying something.
+        let asked = self.asks.iter().any(|ask| ask.call_id() == call.call_id);
+        if match call.state {
+            CallState::Asking => !asked,
+            CallState::Running | CallState::Background | CallState::Done => true,
+            CallState::Declined | CallState::Refused | CallState::Failed => false,
+        } {
+            self.last_active = Some(now);
+        }
         self.asks.retain(
             |ask| !matches!(ask, AgentAsk::Step { call_id, .. } if *call_id == call.call_id),
         );
@@ -298,7 +352,16 @@ impl AgentCard {
         match call.state {
             CallState::Asking => self.asks.push(AgentAsk::Step {
                 call_id: call.call_id.clone(),
-                summary: call.summary.clone(),
+                summary: visible(&call.summary).into_owned(),
+                request: call.asks(),
+                changes: call
+                    .changes()
+                    .map(|change| ChangedFile {
+                        path: visible(&change.path).into_owned(),
+                        added: change.added,
+                        removed: change.removed,
+                    })
+                    .collect(),
                 why: call.note.clone(),
             }),
             CallState::Running => {
@@ -327,6 +390,14 @@ impl AgentCard {
     }
 
     fn ended(&mut self, error: Option<&str>, now: Timestamp) {
+        // Stopping it, or closing Sovra, is not something the agent did. What could not
+        // be saved may be told on the lines after.
+        let stopped = error
+            .and_then(|error| error.lines().next())
+            .is_some_and(|words| matches!(words, STOPPED | STOPPED_BY_CLOSING));
+        if !stopped {
+            self.last_active = Some(now);
+        }
         self.turn = false;
         self.asks.clear();
         self.running.clear();
@@ -392,7 +463,7 @@ impl AgentBoard {
                 // latest change is the interesting one.
                 .then_with(|| match a.state {
                     AgentState::NeedsYou => a.since.cmp(&b.since),
-                    _ => b.since.cmp(&a.since),
+                    _ => b.moved.cmp(&a.moved),
                 })
                 .then_with(|| a.place.cmp(&b.place))
         });
@@ -546,7 +617,12 @@ impl AgentBoard {
                 None
             }
             CodeEvent::Opened(session) => {
+                let new = !self.cards.contains_key(&session.id);
                 self.describe(session, now);
+                // Just opened, so it is the one the person is looking for.
+                if new && let Some(card) = self.card(&session.id) {
+                    card.moved = Some(now);
+                }
                 Some(&session.id)
             }
             CodeEvent::Renamed { session_id, title } => {
@@ -598,6 +674,7 @@ impl AgentBoard {
                 text,
             } => {
                 let card = self.card(session_id)?;
+                card.last_active = Some(now);
                 if !thinking {
                     card.said(text);
                 }
@@ -621,8 +698,12 @@ impl AgentBoard {
                 questions,
             } => {
                 let card = self.card(session_id)?;
+                let asked = card.asks.iter().any(|ask| ask.call_id() == call_id);
                 card.asks.retain(|ask| ask.call_id() != call_id);
                 if let Some(questions) = questions {
+                    if !asked {
+                        card.last_active = Some(now);
+                    }
                     card.asks.push(AgentAsk::Question {
                         call_id: call_id.clone(),
                         questions: questions.clone(),

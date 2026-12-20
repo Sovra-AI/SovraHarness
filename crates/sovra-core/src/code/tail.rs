@@ -145,6 +145,11 @@ impl TailEntry {
 }
 
 impl TailEntry {
+    /// The step or question this entry follows, if it is one.
+    pub fn call_id(&self) -> Option<&str> {
+        self.call_id.as_deref()
+    }
+
     /// The entry as one piece of plain text a person reads in a pane: a step says how
     /// it stands in words (never by colour alone), a question says it is one, and
     /// text that was left out is marked with `…`.

@@ -144,8 +144,12 @@ impl CodeView {
         session_id: &str,
         mode: PermissionMode,
         transcript: Option<&CodeTranscript>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.waiting.borrow_mut().keep(|id| {
+            transcript.is_some_and(|transcript| transcript.asking().any(|call| call.call_id == id))
+        });
         let t = design::tokens(cx);
         let mut column = v_flex()
             .id("code-transcript")
@@ -351,7 +355,7 @@ impl CodeView {
                         .as_ref()
                         .filter(|(open, _)| *open == call.call_id)
                         .map(|(_, questions)| questions.as_slice());
-                    self.call_row(session_id, mode, call, card, cx)
+                    self.call_row(session_id, mode, call, card, window, cx)
                 }
                 CodeEntry::Notice { text, error } => div()
                     .id(("code-notice", index))
@@ -492,10 +496,14 @@ impl CodeView {
         mode: PermissionMode,
         call: &CodeCall,
         question: Option<&[QuestionPrompt]>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
         let asking = call.state == CallState::Asking || question.is_some();
+        // A step that waits for an answer, rather than a question.
+        let waits = call.state == CallState::Asking && question.is_none();
+        let at_length = waits && call.asks_at_length();
         let open = asking || self.expanded.contains(&call.call_id);
         let has_detail = call.change.is_some() || !call.output.is_empty();
         let toggle_id = call.call_id.clone();
@@ -522,10 +530,22 @@ impl CodeView {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
+                    // While it waits nothing of it is cut off: a short step wraps here,
+                    // a long one has its own room below.
+                    .map(|name| {
+                        if waits {
+                            name.whitespace_normal()
+                        } else {
+                            name.truncate()
+                        }
+                    })
                     .font_family(cx.theme().mono_font_family.clone())
                     .sovra_text(TextRole::Caption, cx)
-                    .child(call.summary.clone()),
+                    .child(if at_length {
+                        "Needs you: may it do this?".to_owned()
+                    } else {
+                        call.summary.clone()
+                    }),
             );
         if call.change.is_some() {
             let (added, removed) = call.changes().fold((0, 0), |(added, removed), change| {
@@ -638,6 +658,9 @@ impl CodeView {
                     .child(tail),
             );
         }
+        if waits {
+            row = row.children(self.waiting_step(call, window, cx));
+        }
         if let Some(note) = &call.note {
             row = row.child(
                 div()
@@ -656,7 +679,7 @@ impl CodeView {
                     .child(note.clone()),
             );
         }
-        if open {
+        if open && !waits {
             if call.more_changes.is_empty()
                 && let Some(change) = &call.change
             {

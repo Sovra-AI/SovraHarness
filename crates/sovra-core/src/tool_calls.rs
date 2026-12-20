@@ -29,6 +29,16 @@ pub fn parse_text_tool_call<'a>(
     if let Some(call) = xml_call(text.trim()) {
         return offered.contains(&call.name.as_str()).then_some(call);
     }
+    json_call(text, offered, false)
+}
+
+/// The JSON forms of [`parse_text_tool_call`]. With `says_arguments`, an object that
+/// has a tool's name but no arguments is data, not a call.
+pub(crate) fn json_call<'a>(
+    text: &str,
+    offered: impl IntoIterator<Item = &'a str>,
+    says_arguments: bool,
+) -> Option<TextToolCall> {
     let body = strip_wrappers(text.trim())?;
     let value: Value = serde_json::from_str(body).ok()?;
     let object = match value {
@@ -44,7 +54,10 @@ pub fn parse_text_tool_call<'a>(
         _ => object,
     };
     let name = object.get("name")?.as_str()?.trim();
-    if !offered.contains(&name) {
+    if !offered.into_iter().any(|tool| tool == name) {
+        return None;
+    }
+    if says_arguments && !ARGUMENT_KEYS.iter().any(|key| object.contains_key(*key)) {
         return None;
     }
     let args = arguments(&object)?;
@@ -63,9 +76,11 @@ const MAX_CALL_CHARS: usize = 4_000;
 /// streaming adapter should keep holding it back instead of showing it.
 pub fn may_be_text_tool_call(tail: &str) -> bool {
     let trimmed = tail.trim_start();
-    if trimmed.len() > MAX_CALL_CHARS {
-        return false;
-    }
+    trimmed.len() <= MAX_CALL_CHARS && opens_text_tool_call(trimmed)
+}
+
+/// Whether `trimmed` opens the way a call does, as far as it goes.
+pub(crate) fn opens_text_tool_call(trimmed: &str) -> bool {
     let body = if let Some(fenced) = trimmed.strip_prefix("```") {
         // Only an untagged or `json` fence can hold a call; ```rust is code.
         match fenced.split_once('\n') {
@@ -89,8 +104,8 @@ fn xml_call_prefix(body: &str) -> bool {
     body.starts_with(XML_FUNCTION) || XML_FUNCTION.starts_with(body)
 }
 
-const XML_FUNCTION: &str = "<function=";
-const XML_PARAMETER: &str = "<parameter=";
+pub(crate) const XML_FUNCTION: &str = "<function=";
+pub(crate) const XML_PARAMETER: &str = "<parameter=";
 
 /// Qwen 3 Coder's own call format, also when the model drops closing tags:
 /// `<tool_call><function=NAME><parameter=KEY>VALUE</parameter></function></tool_call>`.
@@ -176,11 +191,11 @@ pub fn split_text_tool_call(text: &str, offered: &[&str]) -> Option<(usize, Text
         })
 }
 
-fn line_starts(text: &str) -> impl Iterator<Item = usize> + '_ {
+pub(crate) fn line_starts(text: &str) -> impl Iterator<Item = usize> + '_ {
     std::iter::once(0).chain(text.match_indices('\n').map(|(index, _)| index + 1))
 }
 
-fn strip_wrappers(text: &str) -> Option<&str> {
+pub(crate) fn strip_wrappers(text: &str) -> Option<&str> {
     let text = text
         .strip_prefix("<tool_call>")
         .and_then(|rest| rest.strip_suffix("</tool_call>"))
@@ -200,10 +215,11 @@ fn strip_wrappers(text: &str) -> Option<&str> {
     Some(text)
 }
 
+/// Where a call's arguments may sit.
+const ARGUMENT_KEYS: [&str; 3] = ["arguments", "parameters", "args"];
+
 fn arguments(object: &Map<String, Value>) -> Option<Value> {
-    let raw = ["arguments", "parameters", "args"]
-        .iter()
-        .find_map(|key| object.get(*key));
+    let raw = ARGUMENT_KEYS.iter().find_map(|key| object.get(*key));
     match raw {
         None | Some(Value::Null) => Some(Value::Object(Map::new())),
         Some(Value::Object(args)) => Some(Value::Object(args.clone())),

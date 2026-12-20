@@ -433,6 +433,7 @@ mod tests {
         });
         let shell = shell.unwrap();
         let session = CodeSessionSummary {
+            last_active: None,
             number: None,
             thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
             engine: None,

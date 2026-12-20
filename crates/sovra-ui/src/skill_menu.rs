@@ -815,6 +815,7 @@ mod tests {
     fn open_project(shell: &Entity<Shell>, found: &[&str], cx: &mut gpui_kit::App) {
         use sovra_core::code::{CodeEvent, CodeSessionSummary, PermissionMode};
         let session = CodeSessionSummary {
+            last_active: None,
             number: None,
             id: "p1".into(),
             title: "Garden site".into(),

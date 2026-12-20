@@ -435,7 +435,7 @@ pub enum Step {
     Text(String),
     Thinking(String),
     /// A step appeared or changed; the whole row is sent each time.
-    Call(CodeCall),
+    Call(Box<CodeCall>),
     Todos(Vec<TodoItem>),
     /// The engine named the conversation.
     Title(String),
@@ -488,10 +488,13 @@ struct Partial {
     status: String,
     command: Option<String>,
     paths: Vec<String>,
-    change: Option<FileChange>,
+    /// Every file the step changes, in the engine's order.
+    changes: Vec<FileChange>,
     output: String,
     asking: Option<String>,
     refused: Option<(CallState, Option<String>)>,
+    /// What the engine hands the step, for the person to read before allowing it.
+    input: Option<Value>,
     /// The step is Sovra's own knowledge search, and what it looks for.
     knowledge: bool,
     query: Option<String>,
@@ -522,9 +525,11 @@ impl Fold {
         match text(update, "sessionUpdate").unwrap_or_default() {
             "agent_message_chunk" => chunk(update).map(Step::Text).into_iter().collect(),
             "agent_thought_chunk" => chunk(update).map(Step::Thinking).into_iter().collect(),
-            "tool_call" | "tool_call_update" => {
-                self.merge(update).map(Step::Call).into_iter().collect()
-            }
+            "tool_call" | "tool_call_update" => self
+                .merge(update)
+                .map(|call| Step::Call(Box::new(call)))
+                .into_iter()
+                .collect(),
             "plan" => vec![Step::Todos(plan(update))],
             "session_info_update" => text(update, "title")
                 .map(|title| clamp(title, 200))
@@ -547,7 +552,7 @@ impl Fold {
         let id = text(tool, "toolCallId")?;
         let partial = self.calls.iter().find(|call| call.id == id)?;
         let mut call = self.row(partial);
-        call.state = CallState::Asking;
+        call.ask_about(&self.request(partial));
         Some(PermissionAsk {
             actions: self.actions(partial),
             call,
@@ -569,11 +574,7 @@ impl Fold {
         let partial = self.calls.iter_mut().find(|call| call.id == call_id)?;
         partial.asking = note.map(str::to_owned);
         let partial = self.calls.iter().find(|call| call.id == call_id)?;
-        let mut call = self.row(partial);
-        if note.is_some() {
-            call.state = CallState::Asking;
-        }
-        Some(call)
+        Some(self.row(partial))
     }
 
     /// Settles a step Sovra declined or refused, whatever the engine says later.
@@ -601,6 +602,7 @@ impl Fold {
             .map(|mut call| {
                 call.state = state;
                 call.note = None;
+                call.request = None;
                 call
             })
             .collect();
@@ -633,6 +635,11 @@ impl Fold {
             status.clone_into(&mut partial.status);
         }
         let raw = update.get("rawInput");
+        if let Some(Value::Object(input)) = raw
+            && !input.is_empty()
+        {
+            partial.input = raw.cloned();
+        }
         if let Some(command) = raw
             .and_then(|raw| text(raw, "command").or_else(|| text(raw, "cmd")))
             .filter(|command| !command.trim().is_empty())
@@ -697,16 +704,22 @@ impl Fold {
             partial.paths = locations;
         }
         let content = list(update, "content");
-        if let Some(diff) = content
+        let diffs: Vec<(&str, &Value)> = content
             .iter()
-            .find(|part| text(part, "type") == Some("diff"))
-            && let Some(path) = text(diff, "path")
-        {
-            let before = text(diff, "oldText").filter(|old| !old.is_empty());
-            let after = text(diff, "newText").unwrap_or_default();
-            partial.change = Some(FileChange::between(&shown_path(&root, path), before, after));
+            .filter(|part| text(part, "type") == Some("diff"))
+            .filter_map(|diff| Some((text(diff, "path")?, diff)))
+            .collect();
+        if !diffs.is_empty() {
+            partial.changes = diffs
+                .iter()
+                .map(|(path, diff)| {
+                    let before = text(diff, "oldText").filter(|old| !old.is_empty());
+                    let after = text(diff, "newText").unwrap_or_default();
+                    FileChange::between(&shown_path(&root, path), before, after)
+                })
+                .collect();
             if partial.paths.is_empty() {
-                partial.paths = vec![path.to_owned()];
+                partial.paths = diffs.iter().map(|(path, _)| (*path).to_owned()).collect();
             }
         }
         let said: Vec<&str> = content
@@ -733,7 +746,7 @@ impl Fold {
             "edit" | "delete" | "move" => CallKind::Change,
             "execute" => CallKind::Command,
             "read" | "search" | "fetch" | "think" => CallKind::Look,
-            _ if partial.change.is_some() => CallKind::Change,
+            _ if !partial.changes.is_empty() => CallKind::Change,
             _ if partial.command.is_some() => CallKind::Command,
             _ => CallKind::Service,
         };
@@ -777,7 +790,8 @@ impl Fold {
                 title
             }
         };
-        CodeCall {
+        let mut call = CodeCall {
+            request: None,
             call_id: partial.id.clone(),
             kind,
             summary: clamp(&summary, MAX_SUMMARY_CHARS),
@@ -787,9 +801,76 @@ impl Fold {
                 CallKind::Command | CallKind::Look | CallKind::Service => partial.output.clone(),
                 CallKind::Change | CallKind::Todos => String::new(),
             },
-            change: partial.change.clone(),
-            more_changes: Vec::new(),
+            change: partial.changes.first().cloned(),
+            more_changes: partial.changes.iter().skip(1).cloned().collect(),
+        };
+        if call.state == CallState::Asking {
+            call.ask_about(&self.request(partial));
         }
+        call
+    }
+
+    /// Everything the engine asks to do, with its line breaks: what a person reads
+    /// before allowing it. The row's own line is cut short.
+    fn request(&self, partial: &Partial) -> String {
+        if let Some(query) = partial.query.as_deref().filter(|_| partial.knowledge) {
+            return format!("Search memory for {query}");
+        }
+        if let Some(talk) = &partial.talk {
+            return talk.request();
+        }
+        // Only what the engine itself calls a command. Any other step that is given a
+        // "command" is told by its name and all it is given: the rest may say where
+        // the command runs, or that it is no command at all.
+        if let Some(command) = partial
+            .command
+            .as_deref()
+            .filter(|_| partial.kind == "execute")
+        {
+            return super::tools::with_facts(
+                &self.command_facts(partial.input.as_ref(), command),
+                &format!("Run {command}"),
+            );
+        }
+        let title = self.relative_words(partial.title.trim());
+        // Without a change to show, what the step was given is all there is to judge
+        // it by: "create_issue" alone says nothing about the issue.
+        match &partial.input {
+            Some(input) if partial.changes.is_empty() => {
+                let title = if title.is_empty() {
+                    "Use a tool"
+                } else {
+                    title.as_str()
+                };
+                super::tools::with_input(title, input)
+            }
+            _ if partial.changes.is_empty() => title,
+            _ => title.replace('`', ""),
+        }
+    }
+
+    /// What else a command is given that decides what it does: the folder it runs in,
+    /// its environment, its shell. The engine's own description of it is left out.
+    fn command_facts(&self, input: Option<&Value>, command: &str) -> Vec<String> {
+        let Some(fields) = input.and_then(Value::as_object) else {
+            return Vec::new();
+        };
+        let mut facts = Vec::new();
+        for (name, value) in fields {
+            match (name.as_str(), value) {
+                ("description", _) | (_, Value::Null) => {}
+                ("command" | "cmd", Value::String(given)) if given == command => {}
+                ("cwd" | "workdir", Value::String(folder)) => {
+                    let here = folder.trim().is_empty()
+                        || folder.trim_end_matches('/') == self.root.trim_end_matches('/');
+                    if !here {
+                        facts.push(super::tools::in_folder(folder));
+                    }
+                }
+                _ => facts.push(super::tools::field(name, value)),
+            }
+        }
+        facts
     }
 
     /// Project paths inside a title are shown relative, as everywhere on the page.

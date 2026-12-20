@@ -68,6 +68,7 @@ pub(super) struct Desk {
 
 fn project(id: &str, title: &str, folder: &str) -> CodeSessionSummary {
     CodeSessionSummary {
+        last_active: None,
         number: None,
         thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
         id: id.into(),
@@ -659,6 +660,7 @@ pub(super) fn keep(name: &str, view: &Value) {
 
 fn step(id: &str, kind: CallKind, summary: &str, state: CallState) -> CodeCall {
     CodeCall {
+        request: None,
         more_changes: Vec::new(),
         call_id: id.into(),
         kind,

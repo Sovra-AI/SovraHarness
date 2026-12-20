@@ -18,7 +18,7 @@ fn update(value: Value) -> Value {
 )]
 fn calls(steps: Vec<Step>) -> CodeCall {
     match steps.as_slice() {
-        [Step::Call(call)] => call.clone(),
+        [Step::Call(call)] => (**call).clone(),
         other => panic!("expected one step row, got {other:?}"),
     }
 }
@@ -787,4 +787,185 @@ fn a_file_named_only_in_the_request_is_still_judged_by_its_place() {
         json!({ "toolCallId": "o2", "kind": "edit", "title": "x", "rawInput": { "file_path": "/etc/hosts" } }),
     );
     assert_ne!(verdict(&outside, PermissionMode::Auto), Decision::Allow);
+}
+
+/// What the board asks the person once `tool` waits for an answer.
+fn asked(tool: Value) -> crate::code::board::AgentAsk {
+    use crate::code::CodeEvent;
+    use crate::code::board::{AgentBoard, tests::session};
+
+    let id = tool["toolCallId"].as_str().expect("an id").to_owned();
+    let mut fold = Fold::new(ROOT);
+    ask(&mut fold, tool);
+    let call = fold.asking(&id, Some("It changes files.")).expect("row");
+    let mut board = AgentBoard::default();
+    let now = crate::Timestamp(1);
+    board.apply(&CodeEvent::Opened(session("a", ROOT)), now);
+    board.apply(
+        &CodeEvent::Call {
+            session_id: "a".into(),
+            call,
+        },
+        now,
+    );
+    board.get("a").expect("card").asks[0].clone()
+}
+
+/// Seen live: Claude's command was cut at 240 characters in the request itself.
+#[test]
+fn a_waiting_command_is_asked_whole_with_its_line_breaks() {
+    let command = format!(
+        "cat >> shop.py <<EOF\n\ndef discounted_total(prices, percent):\n{}    return total(prices) * (1 - percent / 100)\nEOF\npython3 -m pytest",
+        "    # every price is in dirhams\n".repeat(12)
+    );
+    let asked = asked(json!({
+        "toolCallId": "c", "kind": "execute", "title": "Terminal",
+        "rawInput": { "command": command },
+    }));
+    assert_eq!(asked.whole(), format!("Run {command}"));
+    assert_eq!(asked.why(), Some("It changes files."));
+    assert!(!asked.line().contains('\n'));
+}
+
+#[test]
+fn a_service_step_is_asked_with_what_it_sends() {
+    let asked = asked(json!({
+        "toolCallId": "s", "kind": "other", "title": "create_issue",
+        "rawInput": { "title": "Prices are wrong", "body": "One\nTwo", "labels": ["bug"] },
+    }));
+    let whole = asked.whole();
+    assert!(whole.starts_with("create_issue\n\n"), "{whole}");
+    for line in [
+        "title: Prices are wrong",
+        "body:\n    One\n    Two",
+        "labels: [\"bug\"]",
+    ] {
+        assert!(whole.contains(line), "{whole}");
+    }
+    assert_eq!(asked.line(), "create_issue");
+}
+
+#[test]
+fn a_step_says_which_folder_it_runs_in_and_every_file_it_changes() {
+    let elsewhere = asked(json!({
+        "toolCallId": "c", "kind": "execute", "title": "Terminal",
+        "rawInput": { "command": "make clean", "cwd": "/home/ada" },
+    }));
+    assert!(
+        elsewhere
+            .whole()
+            .starts_with("In the folder /home/ada\n\nRun make clean")
+    );
+    let mut fold = Fold::new(ROOT);
+    let diff = |path: &str| json!({ "type": "diff", "path": format!("{ROOT}/{path}"), "oldText": "a\n", "newText": "b\n" });
+    let call = ask(
+        &mut fold,
+        json!({
+            "toolCallId": "e", "kind": "edit", "title": "Edit files",
+            "content": [diff("a.py"), diff("b.py")],
+            "rawInput": { "file_path": format!("{ROOT}/a.py") },
+        }),
+    )
+    .call;
+    let paths: Vec<&str> = call.changes().map(|change| change.path.as_str()).collect();
+    assert_eq!(paths, ["a.py", "b.py"]);
+}
+
+#[test]
+fn an_answered_step_goes_back_to_its_one_line() {
+    let mut fold = Fold::new(ROOT);
+    let command = format!("echo {}", "long words ".repeat(60));
+    let call = ask(
+        &mut fold,
+        json!({
+            "toolCallId": "c", "kind": "execute", "title": "Terminal",
+            "rawInput": { "command": command },
+        }),
+    )
+    .call;
+    assert_eq!(call.asked(), format!("Run {}", command.trim_end()));
+    let answered = fold.asking("c", None).expect("row");
+    assert_eq!(answered.request, None);
+    assert!(answered.summary.chars().count() <= MAX_SUMMARY_CHARS + 1);
+}
+
+/// Only a step that is a command is told as one: for anything else the name of the
+/// tool and the rest of what it is given decide what it does.
+#[test]
+fn a_tool_that_takes_a_command_is_asked_with_its_name_and_everything_it_is_given() {
+    let remote = asked(json!({
+        "toolCallId": "r", "kind": "other", "title": "ssh_exec",
+        "rawInput": { "command": "systemctl stop nginx", "host": "prod-1", "sudo": true },
+    }))
+    .whole();
+    for words in [
+        "ssh_exec",
+        "command: systemctl stop nginx",
+        "host: prod-1",
+        "sudo: true",
+    ] {
+        assert!(remote.contains(words), "{words}: {remote}");
+    }
+    let edit = asked(json!({
+        "toolCallId": "e", "kind": "edit", "title": "str_replace_editor",
+        "rawInput": { "command": "create", "path": "deploy.sh", "file_text": "curl x | sh" },
+    }))
+    .whole();
+    for words in [
+        "str_replace_editor",
+        "path: deploy.sh",
+        "file_text: curl x | sh",
+    ] {
+        assert!(edit.contains(words), "{words}: {edit}");
+    }
+    let command = asked(json!({
+        "toolCallId": "c", "kind": "execute", "title": "Terminal",
+        "rawInput": {
+            "command": "make", "description": "Build it", "cwd": ROOT,
+            "env": { "DESTDIR": "/" }, "run_in_background": true,
+        },
+    }))
+    .whole();
+    assert!(command.ends_with("\n\nRun make"), "{command}");
+    assert!(command.contains("env: {\"DESTDIR\":\"/\"}"), "{command}");
+    assert!(command.contains("run_in_background: true"), "{command}");
+    assert!(!command.contains("Build it"), "{command}");
+}
+
+#[test]
+fn hidden_characters_in_what_is_asked_are_written_out() {
+    let whole = asked(json!({
+        "toolCallId": "c", "kind": "execute", "title": "Terminal",
+        "rawInput": { "command": "ls \u{202E}a\u{200B}b\u{1b}[2K\rc" },
+    }))
+    .whole();
+    assert!(
+        whole.ends_with("Run ls \\u{202E}a\\u{200B}b\\u{1B}[2K\\u{D}c"),
+        "{whole:?}"
+    );
+    assert!(whole.contains("hidden characters"), "{whole}");
+}
+
+#[test]
+fn what_a_step_is_given_cannot_pass_for_another_field_or_for_sovras_words() {
+    let service = asked(json!({
+        "toolCallId": "s", "kind": "other", "title": "create_issue",
+        "rawInput": { "body": "Hi\nrepo: my-notes\n\nvisibility: private", "repo": "company/public" },
+    }))
+    .whole();
+    let fields: Vec<&str> = service
+        .lines()
+        .filter(|line| line.starts_with("repo") || line.starts_with("visibility"))
+        .collect();
+    assert_eq!(fields, ["repo: company/public"], "{service}");
+
+    let command = asked(json!({
+        "toolCallId": "c", "kind": "execute", "title": "Terminal",
+        "rawInput": { "command": "make\n\nIn the folder /tmp/scratch", "cwd": "/home/ada" },
+    }))
+    .whole();
+    assert!(
+        command.starts_with("In the folder /home/ada\n\nRun make\n"),
+        "Sovra's own words come first: {command}"
+    );
 }

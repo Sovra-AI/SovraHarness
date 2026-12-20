@@ -14,6 +14,7 @@ mod new_agent;
 mod panes;
 mod review;
 mod transcript;
+mod waiting;
 
 use sovra_core::code::engine::EngineInstall;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -136,6 +137,11 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("down", PaneLineDown, Some("CodeAgentPane")),
         KeyBinding::new("pageup", PanePageUp, Some("CodeAgentPane")),
         KeyBinding::new("pagedown", PanePageDown, Some("CodeAgentPane")),
+        // The same for what a step in the open conversation waits for.
+        KeyBinding::new("up", PaneLineUp, Some("CodeWaitingStep")),
+        KeyBinding::new("down", PaneLineDown, Some("CodeWaitingStep")),
+        KeyBinding::new("pageup", PanePageUp, Some("CodeWaitingStep")),
+        KeyBinding::new("pagedown", PanePageDown, Some("CodeWaitingStep")),
     ]);
     cx.bind_keys([
         KeyBinding::new(
@@ -463,6 +469,8 @@ pub(crate) struct CodeView {
     /// does it before every Code event.
     #[cfg(test)]
     pub(crate) transcript_releases: usize,
+    /// The room each waiting step in the open conversation is read in.
+    waiting: std::cell::RefCell<waiting::Rooms>,
     files_cache: std::cell::RefCell<Option<(String, u64, std::rc::Rc<files::FilesView>)>>,
     /// A request carried over from chat, placed in the next open session's composer.
     carried: Option<Carried>,
@@ -811,6 +819,7 @@ impl CodeView {
             transcript_cache: None,
             #[cfg(test)]
             transcript_releases: 0,
+            waiting: std::cell::RefCell::default(),
             files_cache: std::cell::RefCell::new(None),
             carried: None,
             asked: Asked::Person,
@@ -2480,7 +2489,7 @@ impl CodeView {
             .min_w_0()
             .gap(t.space.large)
             .p(t.space.large)
-            .child(self.transcript(&session.id, session.mode, transcript, cx))
+            .child(self.transcript(&session.id, session.mode, transcript, window, cx))
             .children(self.shell.upgrade().and_then(|shell| {
                 let artifact = shell
                     .read(cx)

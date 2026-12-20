@@ -786,7 +786,7 @@ impl EngineSession {
                                 text,
                             },
                         ),
-                        Step::Call(call) => Self::show(turn, call),
+                        Step::Call(call) => Self::show(turn, *call),
                         Step::Todos(items) => Self::emit(
                             turn,
                             CodeEvent::Todos {
