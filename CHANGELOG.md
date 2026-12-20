@@ -13,6 +13,83 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.45.0] — 2026-12-20
+
+- **Every agent is told who else is working on the project, with every request.**
+  Each agent now gets a short note about the others: their number and name, which
+  program they are, what each was first asked to do, its plan, its latest
+  conclusion, the files it changed and whether it works in the same folder or its
+  own copy, with a line saying what is new since that agent's last step. Before,
+  an agent that started alone was told nothing, and the others only learned that a
+  `list_agents` tool existed. `list_agents` now answers with the same fuller
+  description. Each agent is named with its state every time; the lines under
+  its name are repeated only when they change, and when there is much to say
+  each description is shortened so that up to 6 agents are always named. See [Many coding agents](docs/coding-agents.md#what-agents-know-about-each-other).
+- **Sovra's own helper is told too.** Agents on OpenRouter and local models get the
+  same note; before, they were told nothing about the other agents.
+- **A program without Sovra's tools is no longer told to call them.** Sovra now goes
+  by whether Claude, Codex, Grok or OpenCode took its tool server, not whether it
+  was offered. One that did not take it still gets the list of agents as text.
+- **Other agents' words are marked as information.** What another agent wrote is
+  cut to length, put on one line, cleaned of control and hidden characters, put
+  in quotation marks (file and branch names too), and labelled as not an
+  instruction, not from you and not permission.
+- **An agent no longer hangs after its helper's program ends.** When the program
+  behind a Claude, Codex, Grok or OpenCode agent crashed or was closed, the next
+  message to that agent showed it working for ever, or answered that it was still
+  stopping. Now the next message starts the program again and reopens its saved
+  conversation, and a request to a program that is gone fails at once with a reason.
+- **A picture or file for another helper is refused, not dropped.** A message with
+  something attached for a Claude, Codex, Grok or OpenCode agent used to be sent
+  without it, and nothing said so. Sovra cannot pass attachments to those helpers
+  yet, so it now says so before sending (also for a typed `/command`, **Run** and
+  **Deploy**) and keeps what you attached and the message as that agent's saved
+  draft. The Code page's box keeps the words and the attachment after such a
+  refusal, so you can take the attachment off and send again.
+
+- **Carry on after Sovra stopped.** An agent that was working when Sovra quit, crashed
+  or was ended shows a note when you open Sovra again: what it was asked, which steps
+  may or may not have finished and which did not run. **Carry on** sends it back to
+  work, checking its last steps first and, when a step may already have happened,
+  asking before every change; **Leave it**
+  keeps the conversation and stops the offer. **Carry on all** on the Agents page
+  carries on the agents that stopped between steps, and `/carry-on` (or **Carry on
+  interrupted work** on the Skills page) does the same from chat. On Linux, a program
+  the earlier run left going is named, with **Stop it and carry on** and **Stop it**. See
+  [Carry on after Sovra stopped](docs/coding-agents.md#carry-on-after-sovra-stopped).
+- **The mark beside Code also counts interrupted agents.** After Sovra stopped
+  unexpectedly, you see from any page that an agent is waiting for Carry on or Leave it.
+
+- **Shortcuts that do something work in Code's own message box.** `/new-agent fix
+  the login`, `/coding-agents`, `/keep-working`, `/carry-on` and every other Sovra
+  shortcut that performs an action used to be sent to the agent as text when typed
+  in Code. They now do the same thing as from chat or the Skills page, with the same
+  checks. A project's own command files, Code's commands and the helper's own
+  `/commands` work as before, and what you were writing in chat is left alone.
+- **Carry on does not send what is attached now.** A picture or file put in the box
+  after an agent was interrupted went along with **Carry on** when the helper was
+  Sovra's own. Carry on now sends the interrupted request as it was, and the
+  attachment stays above the box for your next message.
+
+- **Coding agents are saved while they work.** If Sovra or the computer stops in the
+  middle of a request, the request, the steps that can change something, the messages
+  you had queued and the reply up to the last save are there when you open Sovra again.
+  Each step says what is known: one that had begun may or may not have finished, and one
+  still waiting for your OK did not run. Nothing starts by itself.
+- **Nothing repeats unasked after Sovra stops in the middle of a request.** The agent's
+  next request, however it is sent, is told what it was doing and which steps may
+  already have happened. When a step may already have happened, every change in it asks
+  first, even ones saved with **Always allow**. Claude, Codex, Grok and OpenCode are put
+  in their asking mode, or the request is not sent; Claude and OpenCode are not sent it
+  either while their own settings allow a step without asking. Sovra says when one of
+  them could not reopen its conversation.
+- **Programs left going are named (Linux).** Sovra marks what it starts for an agent,
+  finds what a run that ended suddenly left going, and tells the agent. It never stops
+  them by itself.
+
+- **`sovra --stop-agents` no longer says Sovra is still running when it has just stopped.**
+  On a busy computer, Sovra could end before it had answered the request to stop.
+
 ## [0.44.0] — 2026-12-20
 
 - **Development mode can drag.** The built-in test server has a `sovra_drag` tool
@@ -5324,7 +5401,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.44.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.45.0...HEAD
+[0.45.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.44.0...v0.45.0
 [0.44.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.43.0...v0.44.0
 [0.43.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.42.0...v0.43.0
 [0.42.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.41.0...v0.42.0
