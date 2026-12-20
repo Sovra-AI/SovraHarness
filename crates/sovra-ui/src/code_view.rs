@@ -387,8 +387,14 @@ pub(crate) struct CodeView {
     typed: BTreeMap<(String, usize), String>,
     show_thinking: bool,
     scroll: gpui_kit::ScrollHandle,
-    /// Transcript length and last entry size last rendered, to follow new output.
-    follow: (usize, usize),
+    /// Each command's output box and the terminal, kept on their newest line.
+    logs: crate::follow_end::EndScrolls,
+    /// Transcript length last rendered, to notice the reader's own new message.
+    follow: usize,
+    /// Keeps the conversation on its newest line while the reader is there.
+    end: crate::follow_end::FollowEnd,
+    /// The session the conversation last showed: another one starts at its end.
+    end_for: Option<String>,
     /// Bumped by every Code event. What a frame derives from the Code state (the
     /// conversation, the files pane) is reused until this moves, so typing and
     /// the once-a-second timer do not copy the whole session again.
@@ -739,7 +745,10 @@ impl CodeView {
             typed: BTreeMap::new(),
             show_thinking: false,
             scroll: gpui_kit::ScrollHandle::new(),
-            follow: (0, 0),
+            logs: crate::follow_end::EndScrolls::default(),
+            follow: 0,
+            end: crate::follow_end::FollowEnd::default(),
+            end_for: None,
             written_address: None,
             code_revision: 0,
             transcript_cache: None,
@@ -2324,26 +2333,28 @@ impl CodeView {
         let transcript = self.session_transcript(&session.id, cx);
         let transcript = transcript.as_deref();
         let entries = transcript.map_or(0, |t| t.entries.len());
-        let tail = transcript
-            .and_then(|t| t.entries.last())
-            .map(entry_size)
-            .unwrap_or_default();
-        if (entries, tail) != self.follow {
-            // New output keeps the newest line in view, as a terminal does, but
-            // only for a reader who is at the end: someone who scrolled up to read
-            // a diff is left where they are. Their own new message always shows.
-            let asked = entries != self.follow.0
-                && transcript
-                    .and_then(|t| t.entries.last())
-                    .is_some_and(|entry| matches!(entry, sovra_core::code::CodeEntry::Prompt(_)));
-            let at_end = self.scroll.offset().y
-                <= -(self.scroll.max_offset().y
-                    - t.layout.control_height.to_pixels(window.rem_size()));
-            self.follow = (entries, tail);
-            if asked || at_end {
-                self.scroll.scroll_to_bottom();
-            }
+        // Another session opens on its newest line, whatever the last one was showing.
+        if self.end_for.as_deref() != Some(session.id.as_str()) {
+            self.end_for = Some(session.id.clone());
+            self.end.rejoin();
+            self.logs.clear();
         }
+        // The reader's own new message always shows.
+        if entries != self.follow
+            && transcript
+                .and_then(|t| t.entries.last())
+                .is_some_and(|entry| matches!(entry, sovra_core::code::CodeEntry::Prompt(_)))
+        {
+            self.end.rejoin();
+        }
+        self.follow = entries;
+        // New output keeps the newest line in view, as a terminal does, on every
+        // frame: a reply's height arrives after its text, and the rows under the
+        // entries grow too. Someone who scrolled up to read a diff is left there.
+        self.end.settle(
+            &self.scroll,
+            t.layout.control_height.to_pixels(window.rem_size()),
+        );
         // More and the board panel sit above the conversation in their own bounded
         // scroll: inside the conversation's scroll they were pushed off the top as soon
         // as a long turn kept the newest output in view, so More looked like it did
@@ -2427,6 +2438,9 @@ impl CodeView {
             // Phones and screen readers find the conversation by this.
             .role(Role::Log)
             .aria_label(readout::CONVERSATION)
+            .on_scroll(cx.listener(|view, event, window, _| {
+                view.end.wheel(event, window);
+            }))
             .flex_1()
             .min_w_0();
         let conversation = if strip.is_some() {
@@ -4334,16 +4348,6 @@ impl Render for CodeView {
             panes = panes.child(main(pane));
         }
         root.child(panes)
-    }
-}
-
-/// How much an entry has grown, cheaply: streamed text and output only append.
-fn entry_size(entry: &sovra_core::code::CodeEntry) -> usize {
-    match entry {
-        sovra_core::code::CodeEntry::Prompt(text)
-        | sovra_core::code::CodeEntry::Notice { text, .. } => text.len(),
-        sovra_core::code::CodeEntry::Reply { text, thinking } => text.len() + thinking.len(),
-        sovra_core::code::CodeEntry::Call(call) => call.output.len() + call.state as usize,
     }
 }
 

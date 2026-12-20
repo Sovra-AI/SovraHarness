@@ -196,15 +196,22 @@ impl CodeView {
             lines = lines.child(div().child("Starting the terminal…"));
         }
         let key_id = id;
-        let terminal = div()
-            .id("code-console")
-            .test_support()
-            .role(Role::Terminal)
-            .aria_label(
-                screen
-                    .as_ref()
-                    .map(|screen| screen.rows.join("\n").trim_end().to_owned())
-                    .unwrap_or_default(),
+        // The prompt and the newest output are the last rows: keep them in view.
+        let terminal = self
+            .logs
+            .of("console")
+            .attach(
+                div()
+                    .id("code-console")
+                    .test_support()
+                    .role(Role::Terminal)
+                    .aria_label(
+                        screen
+                            .as_ref()
+                            .map(|screen| screen.rows.join("\n").trim_end().to_owned())
+                            .unwrap_or_default(),
+                    ),
+                cx,
             )
             .track_focus(&self.console_focus)
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {

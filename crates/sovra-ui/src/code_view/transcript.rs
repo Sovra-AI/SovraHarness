@@ -677,7 +677,12 @@ impl CodeView {
                         .child(diff_view(change, &format!("{}#{index}", call.call_id), cx));
                 }
             } else if !call.output.is_empty() {
-                row = row.child(output_view(&call.output, &call.call_id, cx));
+                row = row.child(output_view(
+                    &call.output,
+                    &call.call_id,
+                    &self.logs.of(&call.call_id),
+                    cx,
+                ));
             }
         }
         if asking {
@@ -1192,26 +1197,35 @@ pub(super) fn diff_rows(change: &FileChange, cx: &mut Context<CodeView>) -> AnyE
 }
 
 /// Keyed by the call, not by the text: the scroll position inside a running
-/// command's output must survive each new line.
-fn output_view(output: &str, call_id: &str, cx: &mut Context<CodeView>) -> AnyElement {
+/// command's output must survive each new line. It stays on the newest line,
+/// as a terminal does, unless the reader scrolled up inside the box.
+fn output_view(
+    output: &str,
+    call_id: &str,
+    log: &crate::follow_end::EndScroll,
+    cx: &mut Context<CodeView>,
+) -> AnyElement {
     let t = design::tokens(cx);
-    div()
-        .id(("code-output", hash(call_id)))
-        .test_support()
-        .role(Role::Terminal)
-        .aria_label(output.to_owned())
-        .w_full()
-        .min_w_0()
-        .max_h(t.diff.max_height)
-        .overflow_y_scroll()
-        .rounded(t.radius.small)
-        .bg(t.code_background)
-        .p(t.space.small)
-        .whitespace_normal()
-        .font_family(cx.theme().mono_font_family.clone())
-        .text_size(cx.theme().mono_font_size)
-        .child(output.to_owned())
-        .into_any_element()
+    log.attach(
+        div()
+            .id(("code-output", hash(call_id)))
+            .test_support()
+            .role(Role::Terminal)
+            .aria_label(output.to_owned()),
+        cx,
+    )
+    .w_full()
+    .min_w_0()
+    .max_h(t.diff.max_height)
+    .overflow_y_scroll()
+    .rounded(t.radius.small)
+    .bg(t.code_background)
+    .p(t.space.small)
+    .whitespace_normal()
+    .font_family(cx.theme().mono_font_family.clone())
+    .text_size(cx.theme().mono_font_size)
+    .child(output.to_owned())
+    .into_any_element()
 }
 
 fn todos(transcript: &CodeTranscript, cx: &mut Context<CodeView>) -> AnyElement {

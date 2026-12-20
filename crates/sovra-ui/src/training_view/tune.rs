@@ -683,10 +683,16 @@ impl TrainingView {
             .as_ref()
             .filter(|talk| talk.model == id);
         let busy = self.pending || talk.is_some_and(Talk::busy);
-        let mut transcript = v_flex()
-            .id("tune-talk-transcript")
-            .test_support()
-            .role(Role::Log)
+        // Each new turn and the reply being written are the last lines.
+        let mut transcript = self
+            .talk_end
+            .attach(
+                v_flex()
+                    .id("tune-talk-transcript")
+                    .test_support()
+                    .role(Role::Log),
+                cx,
+            )
             .w_full()
             .min_w_0()
             .max_h(t.training.sample_max_height)
