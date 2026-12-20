@@ -2889,7 +2889,7 @@ fn plugin_card(
             design::primary_button(("plugin-workspace-open", index), "Open workspace", cx)
                 .small()
                 .disabled(busy || !enabled)
-                .accessibility_label(format!("Open {title} workspace"))
+                .accessibility_label(format!("Open {title}"))
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     shell.open_plugin_workspace(open_id.clone(), cx);
                 })),
