@@ -454,9 +454,19 @@ fn report_bug_shortcut_opens_a_panel_that_fits_the_window(cx: &mut TestAppContex
                 "crash-report-discard",
                 "settings-bug-reports",
                 "settings-report-bug",
+                "settings-copy-bug-report-link",
             ] {
                 let bounds = window.find(id).bounds();
                 assert!(bounds.left() >= px(0.) && bounds.right() <= px(width));
+            }
+            if width > 640. {
+                window.click("settings-copy-bug-report-link", cx);
+                assert_eq!(
+                    cx.read_from_clipboard()
+                        .and_then(|item| item.text())
+                        .as_deref(),
+                    Some(sovra_core::bug_reports::BUG_FORM),
+                );
             }
             window.remove_window();
         })

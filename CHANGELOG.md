@@ -13,6 +13,11 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.37.1] — 2026-12-20
+
+- **Find the GitHub bug form from Sovra.** The report button tells you to check
+  your browser, and **Copy report link** lets you open the form yourself.
+
 ## [0.37.0] — 2026-12-20
 
 - **Watch every coding agent work, side by side.** Code's **Agents** page now shows
@@ -5199,7 +5204,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.37.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.37.1...HEAD
+[0.37.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.37.0...v0.37.1
 [0.37.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.3...v0.36.0
 [0.35.3]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.2...v0.35.3

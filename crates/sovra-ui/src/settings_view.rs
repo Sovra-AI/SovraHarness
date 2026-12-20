@@ -248,6 +248,8 @@ impl ModelsView {
     }
 
     fn render_bug_reports(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        use gpui_kit::ClipboardItem;
+        use gpui_kit::component::{WindowExt as _, notification::Notification};
         use sovra_core::bug_reports::BUG_FORM;
         use sovra_core::github::{GitHubCommand, GitHubState};
 
@@ -343,11 +345,32 @@ impl ModelsView {
             panel = panel.child(caption(notice, cx));
         }
         panel.child(
-            actions.child(
-                design::button("settings-report-bug", "Describe a problem on GitHub", cx)
-                    .small()
-                    .on_click(|_, _, cx| cx.open_url(BUG_FORM)),
-            ),
+            actions
+                .child(
+                    design::button("settings-report-bug", "Describe a problem on GitHub", cx)
+                        .small()
+                        .on_click(|_, window, cx| {
+                            cx.open_url(BUG_FORM);
+                            window.push_notification(
+                                Notification::info("Check your browser for the GitHub bug form."),
+                                cx,
+                            );
+                        }),
+                )
+                .child(
+                    design::button("settings-copy-bug-report-link", "Copy report link", cx)
+                        .small()
+                        .ghost()
+                        .on_click(|_, window, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(BUG_FORM.into()));
+                            window.push_notification(
+                                Notification::success(
+                                    "Report link copied. Paste it into your browser.",
+                                ),
+                                cx,
+                            );
+                        }),
+                ),
         )
     }
 
