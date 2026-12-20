@@ -217,6 +217,11 @@ pub struct AgentCard {
     pub to_bring_in: bool,
     /// The end of its last reply.
     pub last_words: String,
+    /// The first request it was given, as far as Sovra knows, bounded and cleaned
+    /// for telling other agents (`agent_talk::first_request`).
+    pub asked: String,
+    /// The first items of its plan, bounded and cleaned the same way.
+    pub plan_items: Vec<(TodoStatus, String)>,
     /// It has worked since Sovra started, so other agents may be told about it.
     pub active: bool,
     /// Its place among the saved sessions, newest first: what orders cards that
@@ -660,10 +665,23 @@ impl AgentBoard {
                 if card.last_words.is_empty() {
                     card.last_words = last_reply(transcript);
                 }
+                // A peek is only the end of a conversation; its first words are not
+                // the first request.
+                if card.asked.is_empty() && matches!(event, CodeEvent::ConversationRestored { .. })
+                {
+                    card.asked = super::agent_talk::first_request_in(transcript);
+                }
                 Some(session_id)
             }
-            CodeEvent::TurnStarted { session_id, .. }
-            | CodeEvent::CompactionStarted { session_id }
+            CodeEvent::TurnStarted { session_id, prompt } => {
+                let card = self.card(session_id)?;
+                if card.asked.is_empty() {
+                    card.asked = super::agent_talk::first_request(prompt);
+                }
+                card.started(now);
+                Some(session_id)
+            }
+            CodeEvent::CompactionStarted { session_id }
             | CodeEvent::ContinuationStarted { session_id } => {
                 self.card(session_id)?.started(now);
                 Some(session_id)
@@ -689,7 +707,9 @@ impl AgentBoard {
                     .iter()
                     .filter(|item| item.status == TodoStatus::Completed)
                     .count();
-                self.card(session_id)?.plan = (!items.is_empty()).then_some((done, items.len()));
+                let card = self.card(session_id)?;
+                card.plan = (!items.is_empty()).then_some((done, items.len()));
+                card.plan_items = super::agent_talk::plan_items(items);
                 Some(session_id)
             }
             CodeEvent::Question {

@@ -30,6 +30,15 @@ fn hides(before: Option<char>, c: char) -> bool {
             | '\u{FFF9}'..='\u{FFFB}' | '\u{E0000}'..='\u{E0FFF}')
 }
 
+/// `text` without anything that hides, for words quoted to a model instead of shown
+/// to a person: nothing unseen rides along. Line breaks and tabs stay.
+pub fn without_hidden(text: &str) -> String {
+    let mut before = None;
+    text.chars()
+        .filter(|&c| !hides(before.replace(c), c))
+        .collect()
+}
+
 /// Whether [`visible`] has anything to write out in `text`.
 pub fn hides_something(text: &str) -> bool {
     let mut before = None;

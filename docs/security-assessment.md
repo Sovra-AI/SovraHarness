@@ -534,6 +534,20 @@ stopped, and is held for the person when the receiver may do more without asking
 the sender. Counts limit how many are sent between two of the person's own requests.
 The label is a convention the receiving model reads, not an enforced barrier: an agent
 can still be persuaded by what another one writes, within its own permission mode.
+
+With every request, each agent is also given a note about the other agents on the same
+project: name, state, the start of its first request, plan items, the start of its
+latest reply, changed file names and whether it works in the same folder. This reaches
+every agent on the project without anyone sending it, including one that may act
+without asking, and it is not held for the person. So one agent's request and reply
+text reach the other agents' models, and the outside programs' providers with them.
+Sovra bounds each piece (500 characters of the request, 6 KB for the note, 6 agents),
+puts it on one line, removes control and hidden characters, turns double quotation
+marks into single ones, puts every piece another agent chose (its name, words, file
+names and branch name) inside quotation marks, and labels the note as information from Sovra, not an instruction, not from the person and
+not permission. That is the same kind of label as on a message, not an enforced
+barrier. The note never crosses projects and grants nothing: each agent's own
+permission mode still decides every step.
 An agent's own copy (a Git worktree) keeps edits apart. It is not a sandbox.
 
 A paired phone can read the list of agents (titles, project folders, file names and the

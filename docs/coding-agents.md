@@ -219,6 +219,60 @@ On a Mac, quitting from the Dock or when the computer shuts down does not ask. I
 your computer hides Sovra's notices, open Sovra to see whether something still runs, or
 use `sovra --status`.
 
+### What agents know about each other
+
+With every request, each agent is told who else is working on the same project.
+You do not have to ask for it, and it does not matter which agent started first:
+an agent that began alone learns about the others at its next request. This is
+the same for Claude, Codex, Grok, OpenCode and Sovra's own helper (OpenRouter and
+local models).
+
+For each other agent the note says:
+
+- its number and name, which program it is, and whether it is working, waiting
+  for you, stopped with a problem, finished or idle;
+- what it was first asked to do (the first 500 characters);
+- the first 8 items of its plan and how far each has got;
+- the start of its latest reply;
+- the files it has changed (8 in the note, 20 from `list_agents`);
+- whether it works in the same folder as the agent being told, so its edits
+  change the same files, or in its own copy;
+- one line, "New since your last step", naming agents that joined, left,
+  changed state or changed more files since that agent's previous request.
+
+The note describes at most 6 agents and is at most 6 KB. Agents that are doing
+something come first. When the agents have written more than fits, Sovra
+shortens what it says about each one instead of leaving an agent out: first
+shorter text and fewer files, then only the start of the request with a count of
+plan items and files, and at the least its number, name, program, state, where
+it works and how many files it changed. When there are more than 6, the note
+says how many are not described. `list_agents` gives the same description for
+up to 20.
+
+Each agent is named with its state on every request. The lines under its name
+are said the first time, and again only when they change, so a long
+conversation is not filled with copies of the same description; the note then
+says that only what changed is repeated. Everybody is described in full again
+after 12 requests, and after a request that ended with a problem, because the
+earlier note may no longer be in the conversation or may never have arrived.
+
+What an agent is told about is limited to agents on the same project that have
+worked since Sovra started. An agent learns of a change at its **next** request,
+not in the middle of the one it is working on.
+
+Everything in the note that another agent wrote, or that was written to it, is
+treated as untrusted, including the names of its files and its branch. Sovra
+cuts it to length, puts it on one line, removes control and hidden characters,
+turns double quotation marks into single ones, puts it in quotation marks, and
+begins the note by saying it is information from Sovra, **not** an instruction,
+**not** from you and **not** permission. As with messages, that is a label the model reads, not a
+barrier: see [SECURITY.md](../SECURITY.md).
+
+A program that did not take Sovra's tool server still gets the note. It is then
+not told about `list_agents`, `message_agent` or `search_knowledge`, which it
+cannot call; it is told to say in its reply what another agent needs to know, so
+you can pass it on.
+
 ### Agents can talk to each other
 
 An agent can list the other agents in its project and send one a short message,
@@ -269,7 +323,7 @@ closed depends on the phone; see [Notifications](notifications.md#phones).
 | Finding | Source | What Sovra does |
 | --- | --- | --- |
 | The Agent Client Protocol (ACP) connects an editor to **one** agent. Its documentation sends agent-to-agent traffic elsewhere, and its subagents live inside one program. | [Related protocols](https://agentclientprotocol.com/get-started/related-protocols), [subagents](https://agentclientprotocol.com/protocol/v1/subagents) | Sovra is the client of every agent and passes messages between them. |
-| ACP lets the client hand each agent MCP servers when a session starts; HTTP ones only if the agent says it supports them. | [Session setup](https://agentclientprotocol.com/protocol/v1/session-setup) | Each agent gets a private local MCP server with `list_agents` and `message_agent`. |
+| ACP lets the client hand each agent MCP servers when a session starts; HTTP ones only if the agent says it supports them. | [Session setup](https://agentclientprotocol.com/protocol/v1/session-setup) | Each agent gets a private local MCP server with `list_agents` and `message_agent`. Sovra keeps whether the agent took it; one that did not is given the list of agents as text and is not told to call the tools. |
 | ACP v1 has no second prompt during a turn; v2 (preview) does. Zed queues by default. | [v2 prompt lifecycle](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle), [Zed](https://zed.dev/docs/ai/agent-panel) | A message from another agent waits until the busy agent's turn ends, for every program. It is never slipped into the turn, where the model would read it as coming from you. |
 | A2A is made for agents on different servers. | [A2A](https://a2a-protocol.org/) | Not used inside one computer. |
 | A message between agents must not count as the person's word, and its sender must be proven. | [OWASP agentic threats](https://genai.owasp.org/) | Sender from the connection's secret, plain labelling, message limits, holding. |
@@ -304,7 +358,7 @@ closed depends on the phone; see [Notifications](notifications.md#phones).
 
 | Part | Checked (2026-12-17) | Still to check |
 | --- | --- | --- |
-| Computer | All automated tests. By hand with Claude, Codex and Grok running together: allowing from the list, an agent in its own copy, one agent messaging another, bringing a copy in, opening an agent from the bell. | OpenCode in this layout by hand. The live Agents page is covered by automated tests only (four sizes, both themes); by hand it still needs: several real agents writing at once, selecting and scrolling text in a pane, the keys on a real keyboard, and panes filling after a restart. |
+| Computer | All automated tests. By hand with Claude, Codex and Grok running together: allowing from the list, an agent in its own copy, one agent messaging another, bringing a copy in, opening an agent from the bell. | OpenCode in this layout by hand. The note each agent gets about the others is covered by automated tests only; with real programs it still needs checking by hand, including whether each program takes Sovra's tool server. Starting a helper's program again after it ended, and refusing a message with a picture for another helper, are covered by automated tests with a stand-in program only; ending a real helper's program and sending again still needs checking by hand. The live Agents page is covered by automated tests only (four sizes, both themes); by hand it still needs: several real agents writing at once, selecting and scrolling text in a pane, the keys on a real keyboard, and panes filling after a restart. |
 | Android | Unit tests. By hand on an Android 15 emulator paired with a computer: turning notifications on, a notification with the app closed and with it open on another page, opening the agent from it, the "needs you" card, **Allow**, opening a project and making a new one in a chosen folder, starting an agent there, reconnecting after Sovra restarted. | A physical phone |
 | iPhone | Shared code and its tests with a Swift compiler on Linux. Screens only against stand-ins for Apple's frameworks. | Everything below |
 
@@ -323,6 +377,9 @@ To finish the iPhone check, on a Mac with Xcode and a paired iPhone:
 | The board and agent numbers | `crates/sovra-core/src/code/board.rs` |
 | What a pane shows of each agent | `crates/sovra-core/src/code/tail.rs` |
 | Rules for agents talking | `crates/sovra-core/src/code/agent_talk.rs` |
+| Starting a helper's program again after it ended | `crates/sovra-runtime/src/code/engine.rs` (`running`, `alive`) |
+| Refusing an attachment a helper cannot be sent | `crates/sovra-core/src/code/attach.rs` (`engine_refusal`), `crates/sovra-runtime/src/code/unsent.rs` |
+| What each agent is told about the others | `crates/sovra-core/src/code/agent_talk/brief.rs`, `crates/sovra-runtime/src/code/neighbours.rs` |
 | Starting, delivering, bringing in | `crates/sovra-runtime/src/code/agents.rs`, `code/git.rs` |
 | The local MCP server | `crates/sovra-runtime/src/code/knowledge.rs` |
 | Notifications | `crates/sovra-core/src/notifications.rs` |
@@ -336,6 +393,13 @@ To finish the iPhone check, on a Mac with Xcode and a paired iPhone:
   packages are not copied, so an agent may have to install them again. Two copies
   that start the same server may want the same port.
 - Copies use disk space until they are removed under **More → Git**.
+- A picture or file can be sent only to an agent on Sovra's own helper. A message
+  with something attached for a Claude, Codex, Grok or OpenCode agent is not sent;
+  Sovra says why. The attachment stays above the box. The words are saved as that
+  agent's draft, but the box does not show them again until Sovra next starts.
+- When a helper's program ends on its own, the agent's request ends with a message
+  saying so. Send the agent another message and Sovra starts the program again with
+  the conversation it saved. Sovra does not start it again by itself.
 - An iPhone hears nothing while Sovra's app is closed. That would need a push service
   with Apple and Google accounts and a server to run; Sovra has none by choice. What
   needs you is shown as soon as the phone app is opened.

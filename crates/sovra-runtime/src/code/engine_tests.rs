@@ -641,6 +641,99 @@ async fn an_engine_without_http_tools_or_saved_sessions_still_opens() {
     assert_eq!(open["params"]["mcpServers"], json!([]));
     assert!(!session.resumed);
     assert_eq!(session.session, "fresh");
+    assert!(
+        !session.tools,
+        "it was offered Sovra's tools and did not take them"
+    );
+}
+
+#[tokio::test]
+async fn an_engine_has_sovras_tools_only_when_it_took_the_server() {
+    let handle = tokio::runtime::Handle::current();
+    let servers = [ToolServer {
+        name: "sovra".into(),
+        url: "http://127.0.0.1:1/mcp".into(),
+        bearer: "token".into(),
+    }];
+    let takes = json!({ "mcpCapabilities": { "http": true } });
+    for (offered, expected) in [(&servers[..], true), (&[][..], false)] {
+        let (connection, mut engine) = pipes();
+        let start = start(None, offered, &handle);
+        let (opened, _) = tokio::join!(
+            EngineSession::open(connection, &start),
+            engine.greet(takes.clone(), json!({ "sessionId": "s" })),
+        );
+        assert_eq!(opened.expect("opened").0.tools, expected);
+    }
+}
+
+fn two_agents() -> sovra_core::code::agent_talk::Briefing {
+    use sovra_core::code::{CodeSessionSummary, agent_talk, board::AgentBoard};
+    let session = |id: &str, number, title: &str| CodeSessionSummary {
+        last_active: None,
+        number: Some(number),
+        id: id.into(),
+        title: title.into(),
+        folder: "/p".into(),
+        mode: PermissionMode::Manual,
+        model: None,
+        draft: String::new(),
+        archived: false,
+        device: None,
+        language: None,
+        worktree_root: None,
+        project: None,
+        thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
+        engine: None,
+        agent: None,
+    };
+    let mut board = AgentBoard::default();
+    let now = sovra_core::Timestamp(1);
+    board.apply(
+        &CodeEvent::Loaded {
+            sessions: vec![session("a", 1, "Mine"), session("b", 2, "Add upload")],
+            sandboxed: false,
+        },
+        now,
+    );
+    for id in ["a", "b"] {
+        board.apply(
+            &CodeEvent::TurnStarted {
+                session_id: id.into(),
+                prompt: "Add upload to the photo page".into(),
+            },
+            now,
+        );
+    }
+    agent_talk::brief(&board, "a", &mut agent_talk::Told::default()).expect("a neighbour")
+}
+
+#[test]
+fn an_engine_without_sovras_tools_gets_the_list_but_is_not_told_to_call_them() {
+    let briefing = two_agents();
+    let with = super::super::neighbours::for_engine(Some(&briefing), true).expect("a note");
+    assert!(
+        with.contains("`list_agents` from the sovra server"),
+        "{with}"
+    );
+    let without = super::super::neighbours::for_engine(Some(&briefing), false).expect("a note");
+    assert!(without.contains("Agent 2 \"Add upload\""), "{without}");
+    assert!(
+        without.contains("- Asked to: \"Add upload to the photo page\""),
+        "{without}"
+    );
+    for tool in [
+        "list_agents",
+        "message_agent",
+        "sovra server",
+        "search_knowledge",
+    ] {
+        assert!(!without.contains(tool), "{tool} in: {without}");
+    }
+    assert_eq!(super::super::neighbours::for_engine(None, false), None);
+    // What goes to the engine is that text, whatever else there is to say.
+    let told = super::context(None, None, false, Some(without.clone()), None).expect("context");
+    assert_eq!(told, without);
 }
 
 #[tokio::test]
@@ -729,19 +822,19 @@ async fn an_engines_own_choice_can_be_changed() {
 
 #[test]
 fn context_says_only_what_there_is_to_say() {
-    assert_eq!(super::context(None, None, false, false, None), None);
+    assert_eq!(super::context(None, None, false, None, None), None);
     let told = super::context(
         Some("Go"),
         Some("Board: Pi".into()),
         true,
-        true,
+        Some("Who else is here".into()),
         Some("Earlier".into()),
     )
     .expect("context");
     assert!(told.contains("written in Go"));
     assert!(told.contains("Board: Pi"));
     assert!(told.contains("search_knowledge"));
-    assert!(told.contains("message_agent"));
+    assert!(told.contains("Who else is here"));
     assert!(told.ends_with("Earlier"));
 }
 
@@ -805,7 +898,7 @@ async fn live_engine_searches_knowledge_and_writes_a_file() {
             events: events.into(),
             mode: PermissionMode::Auto,
             os: HostOs::current(),
-            context: super::context(None, None, true, false, None),
+            context: super::context(None, None, true, None, None),
             prompt: "First use the search_knowledge tool to look up \"favourite editor\". Then create a file named hello.txt in this folder containing the single word hi. Answer in one short sentence.".into(),
             named: name,
         }),
@@ -878,4 +971,115 @@ async fn an_installer_that_works_says_nothing_and_one_that_fails_says_why() {
         super::install("read answer; test -z \"$answer\"", None, Some(home.path())).await,
         Ok(())
     );
+}
+
+/// Ends the fake program (both its pipes close) and waits until Sovra noticed.
+async fn end_program(engine: &mut Engine, session: &EngineSession) {
+    drop(std::mem::replace(engine, blank()));
+    for _ in 0..500 {
+        if !session.alive() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    panic!("Sovra never noticed the program ended");
+}
+
+#[tokio::test]
+async fn a_request_to_a_program_that_has_ended_fails_at_once() {
+    let mut engine = blank();
+    let session = opened(&mut engine, json!(null)).await;
+    assert!(session.alive());
+    let project = Project::new(PermissionMode::Auto);
+
+    // The program dies in the middle of a request: that request says so.
+    let dies = async {
+        let _prompt = engine.read().await;
+        drop(std::mem::replace(&mut engine, blank()));
+    };
+    let (first, ()) = tokio::join!(session.run(project.turn("One")), dies);
+    assert!(
+        first.is_err_and(|notice| notice.contains("Claude stopped before it could finish")),
+        "the request in flight ends with the reason"
+    );
+    end_program(&mut engine, &session).await;
+
+    // The next one is not written to a pipe nobody reads and waited on for ever.
+    let second = tokio::time::timeout(Duration::from_secs(2), session.run(project.turn("Two")))
+        .await
+        .expect("a request to an ended program must not hang");
+    assert!(
+        second.is_err_and(|notice| notice.contains("Claude stopped before it could finish")),
+        "it fails at once, in plain words"
+    );
+
+    // Stopping and sending again must not answer "still stopping" either.
+    let third = tokio::time::timeout(Duration::from_secs(2), session.run(project.turn("Three")))
+        .await
+        .expect("still no hang");
+    assert!(third.is_err_and(|notice| !notice.contains("still stopping")));
+
+    // A small request (one of the engine's own choices) fails at once as well.
+    let choice = tokio::time::timeout(Duration::from_secs(2), session.set_option("model", "a"))
+        .await
+        .expect("a choice on an ended program must not wait");
+    assert!(choice.is_err_and(|notice| notice.contains("Claude stopped")));
+}
+
+#[tokio::test]
+async fn a_program_that_ended_is_started_again_and_its_conversation_reopened() {
+    let handle = tokio::runtime::Handle::current();
+    let mut engine = blank();
+    let first = Arc::new(opened(&mut engine, json!(null)).await);
+    let slot: super::Slot = std::sync::Mutex::new(Some(Arc::clone(&first)));
+    assert!(
+        super::running(&slot, &ENGINES[0]).is_some(),
+        "a running program is kept for the next request"
+    );
+    assert!(
+        super::running(&slot, &ENGINES[1]).is_none(),
+        "another helper's program is not used"
+    );
+
+    end_program(&mut engine, &first).await;
+    assert!(
+        super::running(&slot, &ENGINES[0]).is_none(),
+        "an ended program is not sent the next request"
+    );
+
+    // So the next request starts the program again, with the conversation it saved.
+    let connection = pipes_into(&mut engine);
+    let start = start(Some(&first.session), &[], &handle);
+    let play = async {
+        let hello = engine.read().await;
+        engine
+            .result(
+                &hello,
+                json!({ "protocolVersion": 1, "agentCapabilities": { "loadSession": true } }),
+            )
+            .await;
+        let load = engine.read().await;
+        assert_eq!(load["method"], "session/load");
+        assert_eq!(load["params"]["sessionId"], "s1");
+        engine.result(&load, json!({})).await;
+        let prompt = engine.read().await;
+        assert_eq!(prompt["params"]["prompt"][0]["text"], "Carry on");
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let again = async {
+        let (session, _) = EngineSession::open(connection, &start)
+            .await
+            .expect("started again");
+        let session = Arc::new(session);
+        *slot.lock().unwrap() = Some(Arc::clone(&session));
+        let project = Project::new(PermissionMode::Auto);
+        let result = session.run(project.turn("Carry on")).await;
+        (session, result)
+    };
+    let ((session, result), ()) = tokio::join!(again, play);
+    assert!(session.resumed, "the saved conversation was reopened");
+    assert_eq!(result, Ok(()));
+    assert!(super::running(&slot, &ENGINES[0]).is_some_and(|kept| Arc::ptr_eq(&kept, &session)));
 }

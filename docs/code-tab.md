@@ -265,6 +265,8 @@ What stays the same whoever codes:
   snapshot Sovra takes around every request.
 - It can search what Sovra remembers, shown as a **Search memory** step.
 - The language you chose for new code and your board are told to it.
+- With every request it is told who else is working on the project
+  ([what agents know about each other](coding-agents.md#what-agents-know-about-each-other)).
 
 What differs:
 
@@ -273,6 +275,9 @@ What differs:
   **Model** and **How much it thinks**.
 - It reads its own instruction files (`CLAUDE.md`, `AGENTS.md`) and uses its own tools
   and the connections set up in its own program.
+- Pictures and files attached in the box go only to Sovra's own helper. A message for
+  another helper with something attached is refused before it is sent, and so are a
+  typed `/command`, **Run** and **Deploy**. What you attached stays above the box.
 - **Goals** (`/goal`) and summarising the conversation need Sovra's own helper, which
   keeps the conversation itself. **Revert to here** on an older request also needs it;
   **Undo** of the latest request works for every helper.
@@ -289,6 +294,13 @@ program's standard input and output. One client in Sovra serves every helper; a 
 is a name, the plugin that sets it up, and the command that starts it
 (`crates/sovra-core/src/code/engine.rs`). Those commands are part of Sovra, not of the
 plugin, so a changed plugin can never make Sovra start a different program.
+
+The program is kept running between requests. If it ends (it crashed, the computer
+ran short of memory, or it was closed from outside Sovra), the request it was working
+on ends with a message that says so. Your next message starts the program again and
+reopens the conversation it saved, when that helper can reopen one; otherwise the
+helper is told what was said so far. A request is never left waiting on a program
+that is gone.
 
 | Helper | Program Sovra starts |
 | --- | --- |
@@ -334,7 +346,14 @@ request to it instead.
 
 Paste a picture into the box, or press **+** to choose pictures and text files. They wait
 above the box (each with a **×** to take it off) and go with your next request: pictures
-to a model that can see them, text files as OpenCode attaches them.
+to a model that can see them, text files as OpenCode attaches them. This works with
+Sovra's own helper. Claude, Codex, Grok and OpenCode cannot be sent pictures or files
+from Sovra yet: a message with something attached is not sent to them and Sovra says
+why. What you attached stays above the box, so you can take it off and send again. The
+words are saved as that agent's draft, but the box still empties: it shows them again
+the next time Sovra starts, so for now you may have to type them again. A message that
+was already waiting for the helper when you attached something is sent as it was, and
+the attachment stays above the box for your next message.
 
 Start a line with **!** to run a command yourself, such as `!cargo test`: it runs in the
 project folder without the helper, the output shows in the conversation, and the helper
