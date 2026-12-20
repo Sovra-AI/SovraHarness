@@ -28,7 +28,8 @@ what was decided and what is still open. The rest of the Code tab is in
    Clicking one opens that agent. Looking at an agent clears its news.
 5. **Bring into project.** Offered each time an agent in its own copy finishes, on
    its pane and under its conversation, this adds its changes to the project. If it
-   changed nothing, Sovra says there is nothing new to bring in and stops offering it. Uncommitted work is committed first. If the changes do not fit
+   changed nothing, Sovra says there is nothing new to bring in and stops offering it. Uncommitted work is committed first, without what
+   tools leave behind and make again (`__pycache__`, `node_modules`, test caches). If the changes do not fit
    together, the project is left exactly as it was and Sovra says why. Sovra also
    refuses, and changes nothing, when the project has a merge of your own that isn't
    finished, or when the copy still has files in conflict. The reason is shown beside

@@ -28,3 +28,7 @@
   conversation again with every message, on the computer and on phones.
 - **Phones are told each agent's number,** so a phone can show the same numbers as the
   Agents page.
+- **Bring into project leaves throwaway files behind.** Two agents that had each run
+  Python could not both be brought in: their `__pycache__` files always conflicted, and
+  the first one's ended up in the project. Such leftovers now stay in the agent's copy,
+  and no longer stop you removing it.

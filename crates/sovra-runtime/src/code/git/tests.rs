@@ -197,6 +197,61 @@ async fn a_copys_work_is_brought_in_and_the_projects_own_edits_stay() {
 }
 
 #[tokio::test]
+async fn what_tools_leave_behind_is_not_brought_in_and_does_not_keep_the_copy() {
+    let repo = repository();
+    // This project already follows one compiled file, from an earlier mistake.
+    std::fs::create_dir(repo.path().join("__pycache__")).unwrap();
+    std::fs::write(repo.path().join("__pycache__/old.pyc"), "0").unwrap();
+    commit(repo.path(), "Keep a compiled file").await.unwrap();
+    let mut copies = Vec::new();
+    for name in ["one", "two"] {
+        let copy = new_agent_copy(repo.path(), &format!("sovra/{name}"), None, None)
+            .await
+            .unwrap();
+        std::fs::write(copy.folder.join(format!("{name}.py")), "work\n").unwrap();
+        for file in ["__pycache__/old.pyc", "__pycache__/shop.pyc"] {
+            std::fs::write(copy.folder.join(file), name).unwrap();
+        }
+        std::fs::create_dir_all(copy.folder.join("web/node_modules/x")).unwrap();
+        std::fs::write(copy.folder.join("web/node_modules/x/index.js"), name).unwrap();
+        copies.push(copy);
+    }
+    for (copy, name) in copies.iter().zip(["one", "two"]) {
+        assert_eq!(
+            bring_in(&copy.folder, repo.path(), name).await,
+            Ok("main".to_owned())
+        );
+        assert!(repo.path().join(format!("{name}.py")).exists());
+    }
+    assert!(!repo.path().join("__pycache__/shop.pyc").exists());
+    assert!(!repo.path().join("web").exists());
+    let root = |copy: &CreatedWorktree| copy.root.to_string_lossy().into_owned();
+    remove_owned_worktree(&copies[0].folder, Some(&root(&copies[0])))
+        .await
+        .expect("only throwaway files are left in it");
+    // Real work that was never committed still stops the removal.
+    std::fs::write(copies[1].folder.join("notes.txt"), "mine\n").unwrap();
+    remove_owned_worktree(&copies[1].folder, Some(&root(&copies[1])))
+        .await
+        .expect_err("uncommitted work is kept");
+    assert!(copies[1].folder.join("notes.txt").exists());
+}
+
+#[tokio::test]
+async fn a_copy_with_only_leftovers_has_nothing_to_bring_in() {
+    let repo = repository();
+    let copy = new_agent_copy(repo.path(), "sovra/ran", None, None)
+        .await
+        .unwrap();
+    std::fs::create_dir(copy.folder.join("__pycache__")).unwrap();
+    std::fs::write(copy.folder.join("__pycache__/a.pyc"), "a").unwrap();
+    assert_eq!(
+        bring_in(&copy.folder, repo.path(), "Ran it").await,
+        Err(sovra_core::code::board::NOTHING_TO_BRING_IN.to_owned())
+    );
+}
+
+#[tokio::test]
 async fn work_that_conflicts_leaves_the_project_exactly_as_it_was() {
     let repo = repository();
     let copy = new_agent_copy(repo.path(), "sovra/readme", None, None)

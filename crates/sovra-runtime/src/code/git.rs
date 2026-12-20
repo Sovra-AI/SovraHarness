@@ -322,13 +322,75 @@ async fn read_text(path: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// The whole repository, wherever in it the command runs.
+const EVERYTHING: &str = ":/";
+/// Python's compiled files. They differ on every run, so two agents that each ran the
+/// same program would always conflict on them.
+const COMPILED: &str = ":(top,exclude,glob)**/*.pyc";
+/// What tools leave behind and make again: never part of an agent's work when it is new.
+/// A project that keeps one of these in git still gets the changes to it.
+const THROWAWAY: [&str; 6] = [
+    ":(top,exclude,glob)**/__pycache__/**",
+    ":(top,exclude,glob)**/.pytest_cache/**",
+    ":(top,exclude,glob)**/.mypy_cache/**",
+    ":(top,exclude,glob)**/.ruff_cache/**",
+    ":(top,exclude,glob)**/node_modules/**",
+    ":(top,exclude,glob)**/.DS_Store",
+];
+
+/// Commits an agent's work without what its tools left behind. Does nothing when there
+/// is only that.
+async fn commit_work(dir: &Path, message: &str) -> Result<(), String> {
+    let tracked = ["add", "--update", "--", EVERYTHING, COMPILED];
+    let mut new = vec!["add", "--all", "--", EVERYTHING, COMPILED];
+    // Files git already follows were staged above, so this leaves out only new ones.
+    new.extend(THROWAWAY);
+    for args in [&tracked[..], &new] {
+        let staged = git(dir, args, SLOW).await?;
+        if !staged.success {
+            return Err(failure(&staged));
+        }
+    }
+    if git(dir, &["diff", "--cached", "--quiet"], SLOW)
+        .await?
+        .success
+    {
+        return Ok(());
+    }
+    commit_staged(dir, message).await.map(drop)
+}
+
+/// Whether everything uncommitted in the worktree at `tree` is what tools left behind.
+async fn only_throwaway(tree: &Path) -> Result<bool, String> {
+    let tracked = ["diff", "--quiet", "HEAD", "--", EVERYTHING, COMPILED];
+    if !git(tree, &tracked, SLOW).await?.success {
+        return Ok(false);
+    }
+    let mut new = vec![
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "--",
+        EVERYTHING,
+        COMPILED,
+    ];
+    new.extend(THROWAWAY);
+    let new = git(tree, &new, SLOW).await?;
+    Ok(new.success && new.stdout.is_empty())
+}
+
 /// Stages every change and commits it. Returns the new commit's hash.
 pub(super) async fn commit(dir: &Path, message: &str) -> Result<String, String> {
-    let message = valid_commit_message(message).ok_or("Write a short commit message first.")?;
+    valid_commit_message(message).ok_or("Write a short commit message first.")?;
     let staged = git(dir, &["add", "--all"], SLOW).await?;
     if !staged.success {
         return Err(failure(&staged));
     }
+    commit_staged(dir, message).await
+}
+
+async fn commit_staged(dir: &Path, message: &str) -> Result<String, String> {
+    let message = valid_commit_message(message).ok_or("Write a short commit message first.")?;
     // A message starting with `-` is safe: it is `-m`'s own argument.
     let committed = git(dir, &["commit", "--quiet", "-m", &message], SLOW).await?;
     if !committed.success {
@@ -537,7 +599,7 @@ pub(super) async fn bring_in(folder: &Path, project: &Path, title: &str) -> Resu
         ));
     }
     if !copy.files.is_empty() {
-        commit(folder, title).await?;
+        commit_work(folder, title).await?;
     }
     let new = git(
         project,
@@ -665,7 +727,13 @@ pub(super) async fn remove_owned_worktree(
     }
     let target = tree.to_string_lossy().into_owned();
     // Run from the main repository: a worktree cannot remove itself.
-    let output = git(&main, &["worktree", "remove", "--", &target], SLOW).await?;
+    // Git refuses when anything is uncommitted; what tools left behind is no reason to.
+    let mut args = vec!["worktree", "remove"];
+    if only_throwaway(&tree).await? {
+        args.push("--force");
+    }
+    args.extend(["--", &target]);
+    let output = git(&main, &args, SLOW).await?;
     if output.success {
         Ok(())
     } else {
