@@ -15,11 +15,155 @@ pub const PANE_ROWS: u16 = 20;
 /// Most bytes one keystroke or paste may send.
 pub const MAX_INPUT_BYTES: usize = 64 * 1024;
 
+/// Lines of earlier output a terminal keeps above its screen. Each kept line holds
+/// every cell of its width (about 4 KB at 120 columns), so this bounds one
+/// terminal's history near 8 MB however long Sovra runs.
+pub const HISTORY_LINES: usize = 2_000;
+
+/// A colour a terminal program asked for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ConsoleColor {
+    /// The pane's own text or background colour.
+    #[default]
+    Default,
+    /// One of the 256 numbered colours. The first sixteen are the theme's to choose
+    /// ([`ConsoleColor::rgb`] gives the rest).
+    Indexed(u8),
+    Rgb(u8, u8, u8),
+}
+
+impl ConsoleColor {
+    /// The fixed colour this stands for: `None` for the default and for the sixteen
+    /// named colours, which follow the theme so they stay readable in light and dark.
+    pub fn rgb(self) -> Option<(u8, u8, u8)> {
+        match self {
+            Self::Default | Self::Indexed(0..=15) => None,
+            Self::Rgb(red, green, blue) => Some((red, green, blue)),
+            // The 6x6x6 cube every 256-colour terminal uses.
+            Self::Indexed(index @ 16..=231) => {
+                let level = |step: u8| if step == 0 { 0 } else { 55 + step * 40 };
+                let cube = index - 16;
+                Some((level(cube / 36), level(cube / 6 % 6), level(cube % 6)))
+            }
+            // Twenty-four greys from near black to near white.
+            Self::Indexed(index) => {
+                let grey = 8 + (index - 232) * 10;
+                Some((grey, grey, grey))
+            }
+        }
+    }
+}
+
+/// How a stretch of a row is drawn.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "these are the independent on/off text attributes a terminal has"
+)]
+pub struct ConsoleStyle {
+    pub fg: ConsoleColor,
+    pub bg: ConsoleColor,
+    pub bold: bool,
+    pub dim: bool,
+    pub italic: bool,
+    pub underline: bool,
+    /// Text and background swap places.
+    pub inverse: bool,
+}
+
+/// `chars` characters of a row drawn in one style.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConsoleRun {
+    pub chars: u16,
+    pub style: ConsoleStyle,
+}
+
+/// Adds `chars` characters in `style` to a row's runs, joining a run of the same style.
+pub fn push_run(runs: &mut Vec<ConsoleRun>, chars: u16, style: ConsoleStyle) {
+    if chars == 0 {
+        return;
+    }
+    match runs.last_mut() {
+        Some(last) if last.style == style => last.chars = last.chars.saturating_add(chars),
+        _ => runs.push(ConsoleRun { chars, style }),
+    }
+}
+
+/// A row's runs as they are sent: nothing after the last styled character, and
+/// nothing at all for a row in the plain style, which is most rows.
+pub fn trim_runs(mut runs: Vec<ConsoleRun>) -> Vec<ConsoleRun> {
+    while runs
+        .last()
+        .is_some_and(|run| run.style == ConsoleStyle::default())
+    {
+        runs.pop();
+    }
+    runs
+}
+
+/// A stretch of a row to draw in one go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsoleSpan {
+    pub text: String,
+    pub style: ConsoleStyle,
+    /// The cursor is on this (one-character) span.
+    pub cursor: bool,
+}
+
+/// A row cut into stretches of one style, with the cursor (at column `cursor`, when
+/// it is on this row) as a stretch of its own. A cursor past the text is drawn on a space.
+pub fn row_spans(row: &str, runs: &[ConsoleRun], cursor: Option<u16>) -> Vec<ConsoleSpan> {
+    let chars: Vec<char> = row.chars().collect();
+    let styled: usize = runs.iter().map(|run| usize::from(run.chars)).sum();
+    let cursor = cursor.map(usize::from);
+    let width = chars
+        .len()
+        .max(styled)
+        .max(cursor.map_or(0, |column| column + 1));
+    let mut styles = runs
+        .iter()
+        .flat_map(|run| std::iter::repeat_n(run.style, usize::from(run.chars)));
+    let mut spans: Vec<ConsoleSpan> = Vec::new();
+    for column in 0..width {
+        let style = styles.next().unwrap_or_default();
+        let on_cursor = cursor == Some(column);
+        let character = chars.get(column).copied().unwrap_or(' ');
+        match spans.last_mut() {
+            Some(last) if last.style == style && !last.cursor && !on_cursor => {
+                last.text.push(character);
+            }
+            _ => spans.push(ConsoleSpan {
+                text: character.to_string(),
+                style,
+                cursor: on_cursor,
+            }),
+        }
+    }
+    spans
+}
+
+/// How far back the screen is scrolled after moving `lines` (up is positive) from
+/// `scrolled`, with `history` lines above the screen.
+pub fn scroll_to(scrolled: u32, lines: i32, history: u32) -> u32 {
+    let moved = i64::from(scrolled) + i64::from(lines);
+    u32::try_from(moved.clamp(0, i64::from(history))).unwrap_or(0)
+}
+
 /// What the terminal shows now.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConsoleScreen {
     /// One line of text per row, top to bottom, without trailing spaces.
     pub rows: Vec<String>,
+    /// The colours of each row, in step with `rows`. A row in the plain style has
+    /// none; characters after a row's last run are plain.
+    #[serde(default)]
+    pub styles: Vec<Vec<ConsoleRun>>,
+    /// Lines of earlier output above the screen.
+    #[serde(default)]
+    pub history: u32,
+    /// How many of those lines the screen is scrolled back by; 0 shows the newest.
+    #[serde(default)]
+    pub scrolled: u32,
     /// `(row, column)` of the cursor, when it is shown.
     pub cursor: Option<(u16, u16)>,
     pub cols: u16,
@@ -165,6 +309,137 @@ mod tests {
             key_bytes("1", Some("!"), false, false).as_deref(),
             Some("!")
         );
+    }
+
+    #[test]
+    fn numbered_colours_have_their_usual_values() {
+        assert_eq!(ConsoleColor::Default.rgb(), None);
+        // The sixteen named colours are the theme's.
+        assert_eq!(ConsoleColor::Indexed(1).rgb(), None);
+        assert_eq!(ConsoleColor::Indexed(15).rgb(), None);
+        assert_eq!(ConsoleColor::Indexed(16).rgb(), Some((0, 0, 0)));
+        assert_eq!(ConsoleColor::Indexed(196).rgb(), Some((255, 0, 0)));
+        assert_eq!(ConsoleColor::Indexed(46).rgb(), Some((0, 255, 0)));
+        assert_eq!(ConsoleColor::Indexed(21).rgb(), Some((0, 0, 255)));
+        assert_eq!(ConsoleColor::Indexed(231).rgb(), Some((255, 255, 255)));
+        assert_eq!(ConsoleColor::Indexed(232).rgb(), Some((8, 8, 8)));
+        assert_eq!(ConsoleColor::Indexed(255).rgb(), Some((238, 238, 238)));
+        assert_eq!(ConsoleColor::Rgb(1, 2, 3).rgb(), Some((1, 2, 3)));
+    }
+
+    #[test]
+    fn runs_join_and_plain_rows_send_nothing() {
+        let plain = ConsoleStyle::default();
+        let red = ConsoleStyle {
+            fg: ConsoleColor::Indexed(1),
+            ..plain
+        };
+        let mut runs = Vec::new();
+        push_run(&mut runs, 2, plain);
+        push_run(&mut runs, 1, plain);
+        push_run(&mut runs, 0, red);
+        push_run(&mut runs, 4, red);
+        push_run(&mut runs, 3, plain);
+        assert_eq!(
+            runs,
+            [
+                ConsoleRun {
+                    chars: 3,
+                    style: plain
+                },
+                ConsoleRun {
+                    chars: 4,
+                    style: red
+                },
+                ConsoleRun {
+                    chars: 3,
+                    style: plain
+                },
+            ]
+        );
+        assert_eq!(trim_runs(runs).len(), 2);
+        let mut only_plain = Vec::new();
+        push_run(&mut only_plain, 80, plain);
+        assert_eq!(trim_runs(only_plain), []);
+    }
+
+    #[test]
+    fn a_row_is_cut_where_its_style_changes_and_at_the_cursor() {
+        let plain = ConsoleStyle::default();
+        let red = ConsoleStyle {
+            fg: ConsoleColor::Indexed(1),
+            ..plain
+        };
+        let runs = [ConsoleRun {
+            chars: 2,
+            style: red,
+        }];
+        let texts = |spans: &[ConsoleSpan]| {
+            spans
+                .iter()
+                .map(|span| (span.text.clone(), span.style == red, span.cursor))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            texts(&row_spans("ok then", &runs, None)),
+            [
+                ("ok".to_owned(), true, false),
+                (" then".to_owned(), false, false)
+            ]
+        );
+        // The cursor splits a stretch and keeps its colour.
+        assert_eq!(
+            texts(&row_spans("ok then", &runs, Some(1))),
+            [
+                ("o".to_owned(), true, false),
+                ("k".to_owned(), true, true),
+                (" then".to_owned(), false, false)
+            ]
+        );
+        // Past the end of the text it sits on a space, after the gap.
+        assert_eq!(
+            texts(&row_spans("$", &[], Some(3))),
+            [
+                ("$  ".to_owned(), false, false),
+                (" ".to_owned(), false, true)
+            ]
+        );
+        // A coloured bar is as long as its colour, not as its text.
+        let bar = ConsoleStyle {
+            bg: ConsoleColor::Indexed(4),
+            ..plain
+        };
+        assert_eq!(
+            row_spans(
+                "ab",
+                &[ConsoleRun {
+                    chars: 5,
+                    style: bar
+                }],
+                None
+            )[0]
+            .text,
+            "ab   "
+        );
+        assert_eq!(row_spans("", &[], None), []);
+    }
+
+    #[test]
+    fn scrolling_stays_within_the_history() {
+        assert_eq!(scroll_to(0, 3, 10), 3);
+        assert_eq!(scroll_to(8, 5, 10), 10);
+        assert_eq!(scroll_to(2, -5, 10), 0);
+        assert_eq!(scroll_to(0, i32::MAX, u32::MAX), 2_147_483_647);
+        assert_eq!(scroll_to(5, 1, 0), 0);
+    }
+
+    #[test]
+    fn a_screen_saved_before_colours_still_reads() {
+        let old = r#"{"rows":["$ ls"],"cursor":[0,4],"cols":80,"title":"","ended":null}"#;
+        let screen: ConsoleScreen = serde_json::from_str(old).expect("an older screen");
+        assert_eq!(screen.rows, ["$ ls"]);
+        assert_eq!(screen.styles, Vec::<Vec<ConsoleRun>>::new());
+        assert_eq!((screen.history, screen.scrolled), (0, 0));
     }
 
     #[test]

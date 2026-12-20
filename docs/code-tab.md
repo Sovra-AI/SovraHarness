@@ -640,6 +640,13 @@ add one, and a program asks you first.
 project folder. Type as in any terminal; ⌘V pastes. The cross hides it and it keeps
 running; **End terminal** stops the shell and what you started in it.
 
+Programs show in their own colours. The sixteen named colours (red, green and so on)
+come from Sovra's theme so they stay readable in light and dark; a program that asks
+for an exact colour gets it. The terminal keeps the last 2,000 lines: turn the mouse
+wheel over it, or press Shift+Page Up and Shift+Page Down, to look back. A note under
+the terminal says when you are looking at earlier output; **Back to newest** or typing
+anything returns to the end.
+
 **Review** in the bar lists every file that differs from the last commit, each with its
 changes. Type a branch or commit name and press **Compare** to compare with that
 instead. **Mark reviewed** folds a file away.

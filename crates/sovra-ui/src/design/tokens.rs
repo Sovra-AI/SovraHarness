@@ -298,6 +298,22 @@ pub struct DiffTokens {
     pub picker_width: Rems,
 }
 
+impl SovraTokens {
+    /// The colour a terminal program asked for: `None` for the pane's own. The
+    /// sixteen named colours are this theme's; the rest are the program's choice.
+    pub fn terminal_colour(&self, colour: sovra_core::code::console::ConsoleColor) -> Option<Hsla> {
+        use sovra_core::code::console::ConsoleColor;
+        match colour {
+            ConsoleColor::Default => None,
+            ConsoleColor::Indexed(index @ 0..=15) => Some(self.terminal[usize::from(index)]),
+            ConsoleColor::Indexed(_) | ConsoleColor::Rgb(..) => {
+                let (red, green, blue) = colour.rgb()?;
+                Some(gpui_kit::rgb(u32::from_be_bytes([0, red, green, blue])).into())
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SovraTokens {
     pub diff: DiffTokens,
@@ -329,6 +345,11 @@ pub struct SovraTokens {
     pub nav_active_background: Hsla,
     pub status_pill_background: Hsla,
     pub code_background: Hsla,
+    /// The sixteen named colours a terminal program can ask for (black, red, green,
+    /// yellow, blue, magenta, cyan, white, then their bright forms). Each is readable
+    /// as text on `code_background` in its theme, so "black" and "white" are inks,
+    /// not the literal colours.
+    pub terminal: [Hsla; 16],
     /// QR codes stay black on white in both themes: phone cameras read that reliably.
     pub scan_code_dark: Hsla,
     pub scan_code_light: Hsla,
@@ -690,6 +711,20 @@ fn build_tokens(cx: &App) -> SovraTokens {
         },
         // Code and diffs sit on a surface barely lifted from the canvas, as editors do.
         code_background: if dark { layer(0.035) } else { colour(p.hover) },
+        terminal: if dark {
+            [
+                0x9a_9c_ac, 0xf8_71_71, 0x4a_de_80, 0xfb_bf_24, 0x7a_a2_f7, 0xc0_84_fc, 0x22_d3_ee,
+                0xd4_d5_de, 0xb5_b6_c3, 0xfc_a5_a5, 0x86_ef_ac, 0xfd_e0_47, 0x93_c5_fd, 0xd8_b4_fe,
+                0x67_e8_f9, 0xff_ff_ff,
+            ]
+        } else {
+            [
+                0x22_23_2c, 0xb9_1c_1c, 0x16_65_34, 0x85_4d_0e, 0x1d_4e_d8, 0x7e_22_ce, 0x15_5e_75,
+                0x59_5b_6b, 0x4a_4c_5b, 0x99_1b_1b, 0x14_53_2d, 0x71_3f_12, 0x1e_40_af, 0x6b_21_a8,
+                0x16_4e_63, 0x22_23_2c,
+            ]
+        }
+        .map(colour),
         scan_code_dark: colour(0x00_00_00),
         scan_code_light: colour(WHITE),
     }

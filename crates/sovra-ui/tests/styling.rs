@@ -10,6 +10,8 @@ mod artifact_library;
 mod artifact_source;
 #[path = "styling/code_agents.rs"]
 mod code_agents;
+#[path = "styling/code_console.rs"]
+mod code_console;
 #[path = "styling/code_git.rs"]
 mod code_git;
 #[path = "styling/code_panel.rs"]
@@ -151,6 +153,13 @@ fn both_modes_keep_native_components_and_product_surfaces_readable(cx: &mut Test
                 assert!(
                     contrast(theme.input, background) >= 3.0,
                     "input boundary contrast"
+                );
+            }
+            for (index, foreground) in t.terminal.into_iter().enumerate() {
+                assert!(
+                    contrast(foreground, t.code_background) >= 4.5,
+                    "{mode:?}: terminal colour {index} contrast {}",
+                    contrast(foreground, t.code_background)
                 );
             }
             for (foreground, background) in [

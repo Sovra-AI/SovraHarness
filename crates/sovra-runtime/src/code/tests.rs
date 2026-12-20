@@ -1966,3 +1966,72 @@ async fn the_terminal_runs_a_shell_in_the_project_folder_and_ends_with_it() {
     );
     stop(client).await;
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_terminal_shows_colours_and_earlier_output_can_be_looked_back_at() {
+    let temp = tempfile::tempdir().unwrap();
+    let client = client(&temp.path().join("code"));
+    let session = open(&client, temp.path()).await;
+    let command = |command: CodeCommand| send(&client, command);
+    let id = || session.id.clone();
+    command(CodeCommand::ConsoleOpen {
+        session_id: id(),
+        cols: 80,
+        rows: 10,
+    });
+    // More lines than the screen holds, then a word in green.
+    command(CodeCommand::ConsoleInput {
+        session_id: id(),
+        data: "seq 1 60; printf '\\033[32mgreen-%s\\033[0m\\n' done\r".into(),
+    });
+    let green = |e: &CodeEvent| {
+        matches!(e, CodeEvent::Console { screen: Some(screen), .. }
+        if screen.rows.iter().zip(&screen.styles).any(|(row, runs)| {
+            row.starts_with("green-done")
+                && runs.first().is_some_and(|run| {
+                    run.chars == 10
+                        && run.style.fg == sovra_core::code::console::ConsoleColor::Indexed(2)
+                })
+        }))
+    };
+    let CodeEvent::Console {
+        screen: Some(newest),
+        ..
+    } = next_for(&client, green).await
+    else {
+        panic!("a screen");
+    };
+    assert!(newest.history >= 50, "the lines above the screen are kept");
+    assert_eq!(newest.scrolled, 0);
+    command(CodeCommand::ConsoleScroll {
+        session_id: id(),
+        lines: 1_000,
+    });
+    let back = |e: &CodeEvent| matches!(e, CodeEvent::Console { screen: Some(screen), .. } if screen.scrolled > 0);
+    let CodeEvent::Console {
+        screen: Some(earliest),
+        ..
+    } = next_for(&client, back).await
+    else {
+        panic!("a screen");
+    };
+    assert_eq!(earliest.scrolled, earliest.history, "it stops at the top");
+    assert_eq!(earliest.cursor, None);
+    assert!(
+        earliest.rows.iter().any(|row| row == "1"),
+        "the first line printed is back in view: {:?}",
+        earliest.rows
+    );
+    // Typing returns to the newest output.
+    command(CodeCommand::ConsoleInput {
+        session_id: id(),
+        data: "echo back-$((1+1))\r".into(),
+    });
+    let returned = |e: &CodeEvent| {
+        matches!(e, CodeEvent::Console { screen: Some(screen), .. }
+            if screen.scrolled == 0 && screen.rows.iter().any(|row| row == "back-2"))
+    };
+    assert!(returned(&next_for(&client, returned).await));
+    stop(client).await;
+}

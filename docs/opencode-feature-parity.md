@@ -132,7 +132,7 @@ detection; those are therefore not parity requirements.
 | Diff of each change, turn summary | yes | Done |
 | Review: split/unified, branch/turn sources, mark reviewed | **Review**: every file against the last commit or a branch, its changes, Mark reviewed | Done (U04): unified only; a turn's own changes are on its cards |
 | Approval card: once / always / decline with feedback | Allow, Always allow, Allow all edits, Decline, Tell it what to do instead | Done |
-| Terminal pane (PTY) | **Terminal**: your shell in a pseudo-terminal, keys, paste and resize | Done (U01); shown without colours |
+| Terminal pane (PTY) | **Terminal**: your shell in a pseudo-terminal, keys, paste, resize, colours and 2,000 lines of history | Done (U01) |
 | Command palette | none | Missing |
 | Token speed, per-turn tokens, retry countdown | retry countdown only | Partial |
 | Todos, working status, thinking | yes | Done |
@@ -211,5 +211,5 @@ Done or native-equivalent at that baseline: the core edit/read/search/shell/web 
 configuration layers, instructions, skills, formatters, snapshots, git, goals and saved
 sessions, and typing while the helper works. The largest gaps recorded then were, in order of effect: an interactive terminal, background helpers that report
 later, and MCP resources and prompts. The terminal and MCP resources and prompts have
-since been added; what remains is background helpers that report later and terminal
-colours.
+since been added, and the terminal shows colours; what remains is background helpers
+that report later.

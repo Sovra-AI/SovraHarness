@@ -325,6 +325,7 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::ConsoleOpen { .. }
         | CodeCommand::ConsoleInput { .. }
         | CodeCommand::ConsoleResize { .. }
+        | CodeCommand::ConsoleScroll { .. }
         | CodeCommand::ConsoleClose { .. }
         | CodeCommand::Unqueue { .. }
         | CodeCommand::FindFiles { .. } => None,
@@ -1643,6 +1644,16 @@ impl Actor {
             } => {
                 if let Some(console) = self.consoles.get(&session_id) {
                     console.resize(cols, rows)?;
+                }
+            }
+            CodeCommand::ConsoleScroll { session_id, lines } => {
+                if let Some(console) = self.consoles.get(&session_id) {
+                    let screen = console.scroll(lines);
+                    self.emit(CodeEvent::Console {
+                        session_id,
+                        screen: Some(screen),
+                    })
+                    .await;
                 }
             }
             CodeCommand::ConsoleClose { session_id } => {

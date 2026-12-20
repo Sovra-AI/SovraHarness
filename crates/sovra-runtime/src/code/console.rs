@@ -12,13 +12,32 @@ use std::time::Duration;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use sovra_core::Event;
 use sovra_core::code::CodeEvent;
-use sovra_core::code::console::{ConsoleScreen, MAX_INPUT_BYTES, clamp_size};
+use sovra_core::code::console::{
+    ConsoleColor, ConsoleScreen, ConsoleStyle, HISTORY_LINES, MAX_INPUT_BYTES, clamp_size,
+    push_run, scroll_to, trim_runs,
+};
 
 use super::Events;
 use super::turn::lock;
 
-/// Lines kept above the screen.
-const SCROLLBACK: usize = 1_000;
+/// Most characters of a window title kept: a program may send any length.
+const MAX_TITLE_CHARS: usize = 120;
+
+/// Keeps the title a program gives its terminal (`ESC ] 0 ; title BEL`).
+#[derive(Debug, Default)]
+struct Title(String);
+
+impl vt100::Callbacks for Title {
+    fn set_window_title(&mut self, _: &mut vt100::Screen, title: &[u8]) {
+        self.0 = String::from_utf8_lossy(title)
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(MAX_TITLE_CHARS)
+            .collect();
+    }
+}
+
+type Parser = vt100::Parser<Title>;
 /// How often the page hears about a busy screen.
 const FRAME: Duration = Duration::from_millis(40);
 
@@ -27,7 +46,7 @@ pub(super) struct Console {
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn std::io::Write + Send>>,
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
-    parser: Arc<Mutex<vt100::Parser>>,
+    parser: Arc<Mutex<Parser>>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -41,22 +60,105 @@ fn size(value: u16) -> NonZeroU16 {
     NonZeroU16::new(value).unwrap_or(NonZeroU16::MIN)
 }
 
+fn color(color: vt100::Color) -> ConsoleColor {
+    match color {
+        vt100::Color::Default => ConsoleColor::Default,
+        vt100::Color::Idx(index) => ConsoleColor::Indexed(index),
+        vt100::Color::Rgb(red, green, blue) => ConsoleColor::Rgb(red, green, blue),
+    }
+}
+
+fn style(cell: &vt100::Cell) -> ConsoleStyle {
+    ConsoleStyle {
+        fg: color(cell.fgcolor()),
+        bg: color(cell.bgcolor()),
+        bold: cell.bold(),
+        dim: cell.dim(),
+        italic: cell.italic(),
+        underline: cell.underline(),
+        inverse: cell.inverse(),
+    }
+}
+
+/// One row's text without trailing spaces, and its colours in step with that text.
+fn row(
+    screen: &vt100::Screen,
+    row: u16,
+    cols: u16,
+) -> (String, Vec<sovra_core::code::console::ConsoleRun>) {
+    let mut text = String::new();
+    let mut runs = Vec::new();
+    for col in 0..cols {
+        let Some(cell) = screen.cell(row, col) else {
+            break;
+        };
+        // The second half of a wide character holds nothing of its own.
+        if cell.is_wide_continuation() {
+            continue;
+        }
+        let contents = if cell.has_contents() {
+            cell.contents()
+        } else {
+            " "
+        };
+        text.push_str(contents);
+        let chars = u16::try_from(contents.chars().count()).unwrap_or(u16::MAX);
+        push_run(&mut runs, chars, style(cell));
+    }
+    let kept = text.trim_end().chars().count();
+    text.truncate(text.trim_end().len());
+    // Colour past the last character still shows when it has a background.
+    let mut seen = 0usize;
+    let mut cut = Vec::new();
+    for run in runs {
+        let plain_tail = seen >= kept
+            && run.style.bg == ConsoleColor::Default
+            && !run.style.inverse
+            && !run.style.underline;
+        if plain_tail {
+            break;
+        }
+        seen += usize::from(run.chars);
+        cut.push(run);
+    }
+    (text, trim_runs(cut))
+}
+
 /// What the screen shows now.
-fn picture(parser: &Mutex<vt100::Parser>) -> ConsoleScreen {
+fn picture(parser: &Mutex<Parser>) -> ConsoleScreen {
     let parser = lock(parser);
     let screen = parser.screen();
-    let (_, cols) = screen.size();
-    let rows = screen
-        .rows(0, cols.get())
-        .map(|row| row.trim_end().to_owned())
-        .collect();
+    let (height, cols) = screen.size();
+    let (rows, styles): (Vec<_>, Vec<_>) = (0..height.get())
+        .map(|index| row(screen, index, cols.get()))
+        .unzip();
+    let scrolled = u32::try_from(screen.scrollback()).unwrap_or(u32::MAX);
     ConsoleScreen {
         rows,
-        cursor: (!screen.hide_cursor()).then(|| screen.cursor_position()),
+        // Most screens are plain: send no colours at all then.
+        styles: if styles.iter().all(Vec::is_empty) {
+            Vec::new()
+        } else {
+            styles
+        },
+        history: u32::try_from(screen.scrollback_len()).unwrap_or(u32::MAX),
+        scrolled,
+        // The cursor belongs to the newest output, not to what is scrolled back to.
+        cursor: (!screen.hide_cursor() && scrolled == 0).then(|| screen.cursor_position()),
         cols: cols.get(),
-        title: String::new(),
+        title: parser.callbacks().0.clone(),
         ended: None,
     }
+}
+
+/// Moves the view `lines` up (or down when negative), within what is kept.
+fn scroll(parser: &Mutex<Parser>, lines: i32) {
+    let mut parser = lock(parser);
+    let screen = parser.screen_mut();
+    let history = u32::try_from(screen.scrollback_len()).unwrap_or(u32::MAX);
+    let scrolled = u32::try_from(screen.scrollback()).unwrap_or(u32::MAX);
+    let to = scroll_to(scrolled, lines, history);
+    screen.set_scrollback(usize::try_from(to).unwrap_or(usize::MAX));
 }
 
 impl Console {
@@ -94,10 +196,11 @@ impl Console {
             .try_clone_reader()
             .map_err(|error| failed(&error))?;
         let writer = pair.master.take_writer().map_err(|error| failed(&error))?;
-        let parser = Arc::new(Mutex::new(vt100::Parser::new(
+        let parser = Arc::new(Mutex::new(vt100::Parser::new_with_callbacks(
             size(rows),
             size(cols),
-            SCROLLBACK,
+            HISTORY_LINES,
+            Title::default(),
         )));
         let child = Arc::new(Mutex::new(child));
         let (bytes, printed) = async_channel::bounded::<Vec<u8>>(256);
@@ -169,11 +272,19 @@ impl Console {
         if data.len() > MAX_INPUT_BYTES {
             return Err("That is too much to type into the terminal at once.".to_owned());
         }
+        // Typing is about the newest output: come back to it, as terminals do.
+        lock(&self.parser).screen_mut().set_scrollback(0);
         let mut writer = lock(&self.writer);
         writer
             .write_all(data.as_bytes())
             .and_then(|()| writer.flush())
             .map_err(|_| "The terminal has ended. Start it again.".to_owned())
+    }
+
+    /// Moves the view `lines` up (or down when negative) through earlier output.
+    pub(super) fn scroll(&self, lines: i32) -> ConsoleScreen {
+        scroll(&self.parser, lines);
+        picture(&self.parser)
     }
 
     pub(super) fn resize(&self, cols: u16, rows: u16) -> Result<(), String> {
@@ -198,5 +309,117 @@ impl Drop for Console {
         for task in &self.tasks {
             task.abort();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sovra_core::code::console::ConsoleRun;
+
+    use super::*;
+
+    fn terminal(rows: u16, cols: u16, printed: &str) -> Mutex<Parser> {
+        let mut parser = vt100::Parser::new_with_callbacks(
+            size(rows),
+            size(cols),
+            HISTORY_LINES,
+            Title::default(),
+        );
+        parser.process(printed.as_bytes());
+        Mutex::new(parser)
+    }
+
+    #[test]
+    fn a_plain_screen_sends_no_colours() {
+        let screen = picture(&terminal(3, 20, "$ ls\r\nnotes.txt"));
+        assert_eq!(screen.rows, ["$ ls", "notes.txt", ""]);
+        assert_eq!(screen.styles, Vec::<Vec<ConsoleRun>>::new());
+        assert_eq!(screen.cursor, Some((1, 9)));
+        assert_eq!((screen.history, screen.scrolled), (0, 0));
+    }
+
+    #[test]
+    fn colours_follow_the_text_they_belong_to() {
+        // "ok" in green, then plain, then "bad" bold on a true-colour background.
+        let printed = "\u{1b}[32mok\u{1b}[0m and \u{1b}[1;48;2;10;20;30mbad\u{1b}[0m";
+        let screen = picture(&terminal(2, 20, printed));
+        assert_eq!(screen.rows[0], "ok and bad");
+        let plain = ConsoleStyle::default();
+        assert_eq!(
+            screen.styles[0],
+            [
+                ConsoleRun {
+                    chars: 2,
+                    style: ConsoleStyle {
+                        fg: ConsoleColor::Indexed(2),
+                        ..plain
+                    }
+                },
+                ConsoleRun {
+                    chars: 5,
+                    style: plain
+                },
+                ConsoleRun {
+                    chars: 3,
+                    style: ConsoleStyle {
+                        bg: ConsoleColor::Rgb(10, 20, 30),
+                        bold: true,
+                        ..plain
+                    }
+                },
+            ]
+        );
+        assert_eq!(screen.styles[1], []);
+    }
+
+    #[test]
+    fn a_coloured_bar_keeps_its_spaces() {
+        // A status bar: spaces on a blue background must not be trimmed away as blank.
+        let screen = picture(&terminal(1, 10, "\u{1b}[44mab   \u{1b}[0m"));
+        assert_eq!(screen.rows[0], "ab");
+        assert_eq!(screen.styles[0].iter().map(|run| run.chars).sum::<u16>(), 5);
+    }
+
+    #[test]
+    fn a_wide_character_counts_once() {
+        let screen = picture(&terminal(1, 10, "\u{1b}[31m日本\u{1b}[0m!"));
+        assert_eq!(screen.rows[0], "日本!");
+        assert_eq!(screen.styles[0][0].chars, 2);
+    }
+
+    #[test]
+    fn the_title_a_program_sets_is_kept_short_and_clean() {
+        let long = "x".repeat(500);
+        let screen = picture(&terminal(
+            1,
+            10,
+            &format!("\u{1b}]0;build\u{7}\u{1b}]2;{long}\u{7}"),
+        ));
+        assert_eq!(screen.title.chars().count(), MAX_TITLE_CHARS);
+        let screen = picture(&terminal(1, 10, "\u{1b}]0;npm run dev\u{7}"));
+        assert_eq!(screen.title, "npm run dev");
+    }
+
+    #[test]
+    fn earlier_output_can_be_scrolled_back_to_and_typing_returns() {
+        let printed = (1..=10)
+            .map(|line| format!("line {line}\r\n"))
+            .collect::<Vec<_>>()
+            .concat();
+        let parser = terminal(3, 20, &printed);
+        let newest = picture(&parser);
+        assert_eq!(newest.rows, ["line 9", "line 10", ""]);
+        assert_eq!((newest.history, newest.scrolled), (8, 0));
+        scroll(&parser, 2);
+        let back = picture(&parser);
+        assert_eq!(back.rows, ["line 7", "line 8", "line 9"]);
+        assert_eq!(back.scrolled, 2);
+        assert_eq!(back.cursor, None, "no cursor in earlier output");
+        scroll(&parser, 100);
+        assert_eq!(picture(&parser).rows[0], "line 1");
+        assert_eq!(picture(&parser).scrolled, 8);
+        scroll(&parser, -100);
+        assert_eq!(picture(&parser).scrolled, 0);
+        assert!(picture(&parser).cursor.is_some());
     }
 }

@@ -442,6 +442,13 @@ pub enum CodeCommand {
         cols: u16,
         rows: u16,
     },
+    /// Moves the terminal's view through its earlier output: `lines` up when
+    /// positive, down when negative ([`console::scroll_to`]). Answers with
+    /// [`CodeEvent::Console`]. Typing returns to the newest output.
+    ConsoleScroll {
+        session_id: String,
+        lines: i32,
+    },
     /// Ends the shell and closes the terminal.
     ConsoleClose {
         session_id: String,
