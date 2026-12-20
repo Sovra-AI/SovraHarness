@@ -235,6 +235,16 @@ enum Asked {
 }
 
 /// A request carried over from chat.
+/// Where one agent's conversation was left.
+struct ReadingPlace {
+    scroll: gpui_kit::ScrollHandle,
+    follow: (usize, usize),
+    /// The reader was at the newest line. They are put there again on coming
+    /// back: the conversation is laid out afresh and may be a little taller or
+    /// shorter than the offset that was kept.
+    at_end: bool,
+}
+
 struct Carried {
     /// Empty when chat only asked to begin ("start a new project on my Pi"): the
     /// project opens ready to be told what to make.
@@ -463,7 +473,7 @@ pub(crate) struct CodeView {
     reading: Option<String>,
     /// Where every other agent's conversation was left, so coming back to one
     /// shows the place it was read to.
-    places: HashMap<String, (gpui_kit::ScrollHandle, (usize, usize))>,
+    places: HashMap<String, ReadingPlace>,
     /// Bumped by every Code event. What a frame derives from the Code state (the
     /// conversation, the files pane) is reused until this moves, so typing and
     /// the once-a-second timer do not copy the whole session again.
@@ -2532,20 +2542,30 @@ impl CodeView {
     /// place was shared: opening another agent showed it at the first one's
     /// offset, and coming back lost where the person had read to. A conversation
     /// opened for the first time starts at its newest line.
-    fn read_place(&mut self, session_id: &str, snapshot: &Snapshot) {
+    fn read_place(&mut self, session_id: &str, snapshot: &Snapshot, slack: gpui_kit::Pixels) {
         if self.reading.as_deref() == Some(session_id) {
             return;
         }
-        let (scroll, follow) = self
-            .places
-            .remove(session_id)
-            .unwrap_or_else(|| (gpui_kit::ScrollHandle::new(), (0, 0)));
-        let left = (
-            std::mem::replace(&mut self.scroll, scroll),
-            std::mem::replace(&mut self.follow, follow),
-        );
+        let arriving = self.places.remove(session_id).unwrap_or(ReadingPlace {
+            scroll: gpui_kit::ScrollHandle::new(),
+            follow: (0, 0),
+            at_end: true,
+        });
+        if arriving.at_end {
+            arriving.scroll.scroll_to_bottom();
+        }
+        let scroll = std::mem::replace(&mut self.scroll, arriving.scroll);
+        let follow = std::mem::replace(&mut self.follow, arriving.follow);
         if let Some(before) = self.reading.replace(session_id.to_owned()) {
-            self.places.insert(before, left);
+            let at_end = scroll.offset().y <= -(scroll.max_offset().y - slack);
+            self.places.insert(
+                before,
+                ReadingPlace {
+                    scroll,
+                    follow,
+                    at_end,
+                },
+            );
         }
         // Nothing is kept for an agent that is no longer listed.
         self.places
@@ -2573,7 +2593,11 @@ impl CodeView {
         else {
             return self.welcome(snapshot, cx);
         };
-        self.read_place(&session.id, snapshot);
+        self.read_place(
+            &session.id,
+            snapshot,
+            t.layout.control_height.to_pixels(window.rem_size()),
+        );
         let transcript = self.session_transcript(&session.id, cx);
         let transcript = transcript.as_deref();
         let entries = transcript.map_or(0, |t| t.entries.len());

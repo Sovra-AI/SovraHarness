@@ -2883,4 +2883,27 @@ fn each_agents_conversation_keeps_its_own_reading_place(cx: &mut TestAppContext)
     desk.draw(cx, |window, _| {
         assert!(shows(window, 59) && !shows(window, 0));
     });
+    // A reader in the middle is left in the middle.
+    desk.draw(cx, |window, cx| {
+        for _ in 0..200 {
+            if shows(window, 30) {
+                break;
+            }
+            window.scroll(
+                "code-workspace-scroll",
+                gpui_kit::ScrollDelta::Pixels(point(px(0.), px(200.))),
+                cx,
+            );
+            window.render_frame(cx);
+        }
+        assert!(shows(window, 30) && !shows(window, 59));
+    });
+    open(&desk, "one", "Fix the login page", 1, cx);
+    open(&desk, "two", "Write the tests", 2, cx);
+    desk.draw(cx, |window, _| {
+        assert!(
+            shows(window, 30) && !shows(window, 59) && !shows(window, 0),
+            "a place in the middle is kept"
+        );
+    });
 }
