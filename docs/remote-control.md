@@ -42,7 +42,12 @@ until the last phone disconnects. Access then stays off across restarts. A start
 that fails (no network yet, a locked keychain) is retried after 5 s, then at
 growing intervals up to a minute, and so is a listener that dies mid-run; the
 status card says so. A computer with no phone paired starts with access off: there
-is nobody to let in. The flag is a JSON `true` in the owner-private
+is nobody to let in. To keep a direct connection working after a restart,
+Sovra remembers its public device ID and local UDP ports in the private
+`remote-control/listener-ports.json` file. This file cannot enable access or
+add a phone. Missing or damaged port hints are ignored. If a port is taken,
+the next retry can choose another. When the phone cannot reach a relay and
+the direct route has changed, scan a fresh pairing code. The flag is a JSON `true` in the owner-private
 `remote-control/keep-on.json`, beside the phone list; a missing or damaged file
 means off.
 

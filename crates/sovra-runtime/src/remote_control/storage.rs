@@ -57,3 +57,52 @@ async fn keep_on(directory: &Path) -> Result<bool, String> {
         Err(error) => Err(io_error(&error)),
     }
 }
+
+// Direct-only phones cannot discover a new port after a desktop restart. Store
+// neither the interface addresses nor the relay, which may change between runs.
+const PORTS_FILE: &str = "listener-ports.json";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Ports {
+    device: super::DeviceId,
+    ipv4: Option<u16>,
+    ipv6: Option<u16>,
+}
+
+pub(super) async fn remember_ports(directory: &Path, endpoint: &dyn super::RemoteEndpoint) {
+    let sockets = endpoint.listening_sockets();
+    if sockets.is_empty() {
+        return;
+    }
+    let ports = Ports {
+        device: endpoint.address().device,
+        ipv4: sockets
+            .iter()
+            .find(|s| s.is_ipv4())
+            .map(std::net::SocketAddr::port),
+        ipv6: sockets
+            .iter()
+            .find(|s| s.is_ipv6())
+            .map(std::net::SocketAddr::port),
+    };
+    if let Err(error) = crate::private_storage::write_private(directory, PORTS_FILE, &ports).await {
+        tracing::warn!(%error, "could not remember direct phone ports for restart");
+    }
+}
+
+pub(super) async fn restart_hint(directory: &Path) -> Option<super::PeerAddress> {
+    let bytes = read_private(directory, PORTS_FILE).await.ok()?;
+    let ports: Ports = serde_json::from_slice(&bytes).ok()?;
+    let mut addrs = Vec::new();
+    if let Some(port) = ports.ipv4.filter(|port| *port >= 1024) {
+        addrs.push(format!("0.0.0.0:{port}"));
+    }
+    if let Some(port) = ports.ipv6.filter(|port| *port >= 1024) {
+        addrs.push(format!("[::]:{port}"));
+    }
+    (!addrs.is_empty()).then_some(super::PeerAddress {
+        device: ports.device,
+        relay: None,
+        addrs,
+    })
+}

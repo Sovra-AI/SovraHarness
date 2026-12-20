@@ -383,6 +383,10 @@ fn connection(
 
 #[async_trait::async_trait]
 impl RemoteEndpoint for RemoteMesh {
+    fn listening_sockets(&self) -> Vec<SocketAddr> {
+        self.primary().bound_sockets()
+    }
+
     fn online(&self) -> Option<bool> {
         (!self.relays.is_empty()).then(|| self.connected_relay().is_some())
     }

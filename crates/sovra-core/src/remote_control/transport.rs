@@ -11,6 +11,10 @@ use super::{RemoteRequest, RemoteResponse};
 #[async_trait::async_trait]
 pub trait RemoteEndpoint: Send + Sync + std::fmt::Debug {
     fn address(&self) -> PeerAddress;
+    /// Local listeners only. Public port mappings cannot be rebound on restart.
+    fn listening_sockets(&self) -> Vec<std::net::SocketAddr> {
+        Vec::new()
+    }
     /// Whether a phone on another network can reach this endpoint right now. `None` when
     /// it is not meant to be reached that way (same network only) or cannot tell.
     fn online(&self) -> Option<bool> {

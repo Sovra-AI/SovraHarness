@@ -552,7 +552,13 @@ impl Actor {
             // the runtime, after the window is up, so a slow keychain delays only
             // phone access.
             if self.policy.starts_at_launch() {
+                if let Some(config) = &self.config {
+                    self.preserve_address = storage::restart_hint(&config.directory).await;
+                }
                 self.command(RemoteCommand::Start).await;
+                // A port may now belong to another program. The normal retry
+                // must be free to bind a new one if the first attempt failed.
+                self.preserve_address = None;
             } else {
                 self.publish().await;
             }
@@ -884,6 +890,7 @@ impl Actor {
         let endpoint = tokio::time::timeout(IO_TIMEOUT, (config.transport)(preserve))
             .await
             .map_err(|_| "Phone connection setup timed out.")??;
+        storage::remember_ports(&config.directory, endpoint.as_ref()).await;
         self.policy.enable(generation.0);
         self.state.generation = Some(generation);
         self.state.error = None;

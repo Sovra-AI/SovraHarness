@@ -86,6 +86,14 @@ impl Phone {
 
 #[async_trait::async_trait]
 impl RemoteEndpoint for Endpoint {
+    fn listening_sockets(&self) -> Vec<std::net::SocketAddr> {
+        self.address
+            .addrs
+            .iter()
+            .filter_map(|s| s.parse().ok())
+            .collect()
+    }
+
     fn online(&self) -> Option<bool> {
         *self.online.lock().unwrap()
     }
@@ -1918,4 +1926,35 @@ async fn a_phone_answers_the_waiting_chat_card() {
             .await
     );
     assert_eq!(desk.read().await["approvals"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn restarted_computer_reuses_the_port_without_restoring_a_relay_or_network_address() {
+    let fixture = Fixture::new();
+    let (client, endpoints, _, _) = fixture.listen(Some("https://relay.example./".into()));
+    state(&client).await;
+    send(&client, RemoteCommand::Start);
+    let invitation = state(&client).await.invitation.unwrap();
+    let endpoint = endpoints.recv().await.unwrap();
+    let phone = endpoint.phone(DeviceId([4; 32])).await;
+    assert_eq!(
+        phone
+            .call(RemoteOperation::Pair {
+                secret: invitation.secret,
+                name: "Work phone".into(),
+            })
+            .await,
+        RemoteResponse::Paired {}
+    );
+    assert_eq!(state(&client).await.phones.len(), 1);
+    stop(&client, &fixture).await;
+
+    // The fixture returns the bind hint it received, or a fresh address if none.
+    let (client, endpoints, _, _) = fixture.listen(None);
+    assert!(state(&client).await.generation.is_some());
+    let restored = endpoints.recv().await.unwrap();
+    assert_eq!(restored.address.addrs, ["0.0.0.0:40000"]);
+    assert_eq!(restored.address.relay, None);
+    assert_eq!(restored.address.device, endpoint.address.device);
+    stop(&client, &fixture).await;
 }
