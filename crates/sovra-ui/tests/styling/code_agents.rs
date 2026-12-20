@@ -2814,7 +2814,6 @@ fn a_slash_word_sovra_does_not_know_still_goes_to_the_agent(cx: &mut TestAppCont
         "the agent's own commands still reach it"
     );
 }
-||||||| parent of 05f45adb (🐛 fix(code): each agent's conversation keeps its own reading place)
 
 #[gpui_kit::test]
 fn each_agents_conversation_keeps_its_own_reading_place(cx: &mut TestAppContext) {
