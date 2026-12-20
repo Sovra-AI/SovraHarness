@@ -783,7 +783,7 @@ impl Actor {
                 self.publish().await;
                 return;
             }
-            self.computer_name = name.trim().to_owned();
+            name.trim().clone_into(&mut self.computer_name);
         }
         let command = match command {
             RemoteCommand::NamedPairing(_) if self.endpoint.is_some() => RemoteCommand::PairAnother,
