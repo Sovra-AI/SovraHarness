@@ -135,15 +135,26 @@ impl NavTab {
 
 /// The OS window title: the page first so taskbars, Alt-Tab and tiling window
 /// managers stay distinguishable when the product name is truncated.
+///
+/// `waiting` is how many coding agents wait for the person. It leads the title as
+/// `(2)`, the way mail and chat windows count what is unread: it is seen from
+/// another window or workspace, reads the same in every language, and is the last
+/// thing a narrow tab cuts off.
 pub fn window_title(
     route: ScreenRoute,
     tab: NavTab,
     product: &str,
     language: &crate::models::UiLanguage,
+    waiting: usize,
 ) -> String {
     match route {
         ScreenRoute::Login => product.to_owned(),
-        ScreenRoute::MainWorkspace => format!("{} — {product}", tab.label_in(language)),
+        ScreenRoute::MainWorkspace if waiting == 0 => {
+            format!("{} — {product}", tab.label_in(language))
+        }
+        ScreenRoute::MainWorkspace => {
+            format!("({waiting}) {} — {product}", tab.label_in(language))
+        }
     }
 }
 
@@ -3131,6 +3142,7 @@ mod tests {
                 NavTab::Knowledge,
                 "Sovra",
                 &crate::models::UiLanguage::english(),
+                0,
             ),
             "Knowledge — Sovra"
         );
@@ -3140,6 +3152,7 @@ mod tests {
                 NavTab::Knowledge,
                 "Sovra",
                 &crate::models::UiLanguage::arabic(),
+                0,
             ),
             "المعرفة — Sovra"
         );
@@ -3149,9 +3162,28 @@ mod tests {
                 NavTab::Knowledge,
                 "Sovra",
                 &crate::models::UiLanguage::default(),
+                0,
             ),
             "Sovra"
         );
+    }
+
+    #[test]
+    fn window_title_leads_with_how_many_agents_wait_for_the_person() {
+        let title = |route, waiting| {
+            window_title(
+                route,
+                NavTab::Chat,
+                "Sovra",
+                &crate::models::UiLanguage::english(),
+                waiting,
+            )
+        };
+        assert_eq!(title(ScreenRoute::MainWorkspace, 1), "(1) Chat — Sovra");
+        assert_eq!(title(ScreenRoute::MainWorkspace, 12), "(12) Chat — Sovra");
+        assert_eq!(title(ScreenRoute::MainWorkspace, 0), "Chat — Sovra");
+        // Nothing about a person's work shows before they are signed in.
+        assert_eq!(title(ScreenRoute::Login, 3), "Sovra");
     }
 
     #[test]

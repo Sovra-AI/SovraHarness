@@ -231,6 +231,11 @@ The page fills the Code pane with one pane per agent.
   Its foot says when the agent last did something. Restarting Sovra or looking at
   the agent does not change that, and an agent that last worked before Sovra kept
   the time shows none until it works again.
+- **Seeing it from elsewhere.** While any agent waits for you, or was interrupted
+  and has not been carried on, the number of them shows beside **Code** in the
+  sidebar on every page, and leads the window's title, as in `(2) Chat — Sovra`, so
+  it is seen from the taskbar, from Alt-Tab or from another workspace. The number
+  goes when you have answered.
 - **Answering.** When an agent waits for you its pane gets a heavier border, a
   bell and the words **Needs you**, and shows the whole step or question, however
   long, with **Allow**, **Don't allow** or the offered answers. A long one scrolls
