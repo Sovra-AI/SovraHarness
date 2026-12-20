@@ -13,6 +13,16 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.40.0] — 2026-12-20
+
+- **More than one terminal for an agent.** The **+** in Code's Terminal opens another
+  shell in the same folder, up to four for each agent, with numbered buttons to
+  switch between them. Each keeps running while another shows.
+- **The terminal fits its box.** It is as wide as the space it has, and is told when
+  the window or text size changes, so long lines no longer run off the side.
+- **A closed terminal stays closed.** Ending a terminal could, rarely, leave it on
+  the page as "ended".
+
 ## [0.39.1] — 2026-12-20
 
 - **A coding step an open model writes as text now runs.** Some models, such as
@@ -5252,7 +5262,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.39.1...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.40.0...HEAD
+[0.40.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.39.1...v0.40.0
 [0.39.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.39.0...v0.39.1
 [0.39.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.37.1...v0.38.0
