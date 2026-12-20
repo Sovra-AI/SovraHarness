@@ -13,6 +13,17 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.47.0] — 2026-12-20
+
+- **The window's title says how many agents wait for you.** While a coding agent
+  needs an answer, or was interrupted and not yet carried on, the title leads with
+  the number, as in `(2) Chat — Sovra`. It shows in the taskbar, in Alt-Tab and on a
+  tiling window manager's tab, so you can work in another window and still see it.
+- **A button goes to the agent that needs you.** While someone waits, the Agents
+  page shows **Go to the one that needs you** beside **New agent**. It does what
+  Ctrl+Shift+U does, so the keyboard shortcut is no longer the only way. Both now
+  also stop at an agent that was interrupted and not yet carried on.
+
 ## [0.46.0] — 2026-12-20
 
 - **A brand-new project can give each agent its own copy.** In a folder with no
@@ -5448,7 +5459,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.46.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.47.0...HEAD
+[0.47.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.46.0...v0.47.0
 [0.46.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.45.1...v0.46.0
 [0.45.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.45.0...v0.45.1
 [0.45.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.44.0...v0.45.0
