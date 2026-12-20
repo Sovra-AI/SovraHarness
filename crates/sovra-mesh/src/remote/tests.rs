@@ -184,6 +184,53 @@ async fn a_fresh_internet_endpoint_puts_its_relay_in_the_pairing_address() {
     desktop.close().await;
 }
 
+/// A port that is still being let go is waited for, in both address families. One that
+/// something else keeps does not stop phone access on the other.
+#[tokio::test]
+async fn a_rebind_waits_for_an_ipv6_port_that_is_still_being_let_go() {
+    let secret = [92; 32];
+    let Ok(held) = std::net::UdpSocket::bind("[::]:0") else {
+        return; // This computer has no IPv6.
+    };
+    let port = held.local_addr().unwrap().port();
+    let first = RemoteMesh::bind(secret, Reach::LocalOnly).await.unwrap();
+    let mut saved = first.address();
+    first.close().await;
+    let free = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    let other = free.local_addr().unwrap().port();
+    drop(free);
+    saved.addrs = [format!("[::1]:{port}"), format!("127.0.0.1:{other}")]
+        .into_iter()
+        .collect();
+    let listens = |mesh: &RemoteMesh| {
+        let sockets = mesh.primary().bound_sockets();
+        sockets.iter().any(|socket| socket.port() == port)
+    };
+
+    let kept = RemoteMesh::bind_keeping(secret, Reach::LocalOnly, Some(&saved))
+        .await
+        .expect("the other family still opens");
+    assert!(!listens(&kept), "something else holds that port");
+    kept.close().await;
+    drop(kept);
+
+    let release = async {
+        n0_future::time::sleep(Duration::from_millis(150)).await;
+        drop(held);
+    };
+    let (restored, ()) = tokio::join!(
+        RemoteMesh::bind_keeping(secret, Reach::LocalOnly, Some(&saved)),
+        release
+    );
+    let restored = restored.unwrap();
+    assert!(
+        listens(&restored),
+        "{:?}",
+        restored.primary().bound_sockets()
+    );
+    restored.close().await;
+}
+
 /// The port a phone saved still accepts after the listener is closed and opened
 /// again, under the same device key. A fresh bind, while that port is held, gets
 /// a different one: preserving the port is the product path, not a frozen socket.

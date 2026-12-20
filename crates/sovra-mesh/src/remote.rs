@@ -239,10 +239,14 @@ impl RemoteMesh {
         sockets: &[SocketAddr],
         builder: &mut impl FnMut() -> endpoint::Builder,
     ) -> Result<Endpoint, MeshError> {
-        let attempts = if sockets.is_empty() { 1 } else { 20 };
+        let attempts = if sockets.is_empty() { 1 } else { 40 };
         let mut last = None;
         for attempt in 0..attempts {
-            match Self::open(secret, builder(), sockets).await {
+            // At first both families must open: an IPv6 port the closed listener still
+            // holds would otherwise be left out for good, and a phone that saved it would
+            // dial nothing. A computer that lost IPv6 opens without it after half a second.
+            let every = attempt < attempts / 2;
+            match Self::open(secret, builder(), sockets, every).await {
                 Ok(endpoint) => return Ok(endpoint),
                 Err(error) => {
                     last = Some(error);
@@ -259,6 +263,7 @@ impl RemoteMesh {
         secret: [u8; 32],
         builder: endpoint::Builder,
         sockets: &[SocketAddr],
+        every: bool,
     ) -> Result<Endpoint, MeshError> {
         let idle =
             IdleTimeout::try_from(IDLE).map_err(|error| MeshError::Bind(error.to_string()))?;
@@ -285,7 +290,7 @@ impl RemoteMesh {
                     SocketAddr::V6(addr) => builder
                         .bind_addr_with_opts(
                             addr,
-                            endpoint::BindOpts::default().set_is_required(false),
+                            endpoint::BindOpts::default().set_is_required(every),
                         )
                         .map_err(|error| MeshError::Bind(error.to_string()))?,
                 };
