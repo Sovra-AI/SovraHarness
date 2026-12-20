@@ -14,7 +14,7 @@ use gpui_kit::component::{
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Task, TestSupportExt as _, Window, div, relative,
+    Task, TestSupportExt as _, Window, div, prelude::FluentBuilder as _, relative,
 };
 use sovra_core::{
     Command,
@@ -936,14 +936,11 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 ))
                 .into_any_element();
         }
-        // A narrow pane keeps the toolbar to one row: at large text the full labels
-        // and a wrapped title took three rows and pushed the page out of the window.
-        let narrow = shell.plugins.width_class < design::WidthClass::Expanded;
-        let title = div()
-            .min_w_0()
-            .flex_1()
-            .sovra_text(TextRole::SectionTitle, cx)
-            .child(view.read(cx).title().to_owned());
+        // Large text in a short window, or a narrow pane: one row of short controls
+        // leaves the page room. Full labels and a wrapped title took three rows and
+        // pushed the page out of the window.
+        let short = shell.short_window;
+        let tight = short || shell.plugins.width_class < design::WidthClass::Expanded;
         return v_flex()
             .relative()
             .size_full()
@@ -958,14 +955,10 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 h_flex()
                     .w_full()
                     .min_w_0()
-                    .flex_wrap()
+                    .when(!short, gpui_kit::Styled::flex_wrap)
                     .flex_shrink_0()
                     .items_center()
-                    .px(if narrow {
-                        t.space.small
-                    } else {
-                        t.space.medium
-                    })
+                    .px(if tight { t.space.small } else { t.space.medium })
                     .py(t.space.small)
                     .gap(t.space.small)
                     .border_b_1()
@@ -973,10 +966,10 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                     .child(
                         design::button(
                             "plugin-workspace-back",
-                            if narrow { "Back" } else { "Back to Plugins" },
+                            if tight { "Back" } else { "Back to Plugins" },
                             cx,
                         )
-                        .icon(IconName::ArrowLeft)
+                        .flex_shrink_0()
                         .accessibility_label("Back to Plugins")
                         .on_click(cx.listener(|shell, _, _, cx| {
                             shell.leave_workspace(WorkspaceExit::Back, cx);
@@ -986,20 +979,36 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                     // "Tr…" said nothing, so the page's own heading names it there.
                     .child(match shell.plugins.width_class {
                         design::WidthClass::Compact => div().flex_1(),
-                        design::WidthClass::Medium => title.text_ellipsis(),
-                        design::WidthClass::Expanded
+                        design::WidthClass::Medium
+                        | design::WidthClass::Expanded
                         | design::WidthClass::Large
-                        | design::WidthClass::ExtraLarge => title.whitespace_normal(),
+                        | design::WidthClass::ExtraLarge => div()
+                            .min_w_0()
+                            .flex_1()
+                            .map(|title| {
+                                if tight {
+                                    title.truncate()
+                                } else {
+                                    title.whitespace_normal()
+                                }
+                            })
+                            .sovra_text(TextRole::SectionTitle, cx)
+                            .child(view.read(cx).title().to_owned()),
                     })
                     .children(crate::plugin_workspace::WorkspaceView::copy_button(
-                        view, cx,
+                        view, short, cx,
                     ))
                     .child(
-                        design::button("plugin-workspace-reopen", "Reopen", cx).on_click(
-                            cx.listener(move |shell, _, _, cx| {
-                                shell.leave_workspace(WorkspaceExit::Reopen, cx);
-                            }),
-                        ),
+                        design::bar_button(
+                            "plugin-workspace-reopen",
+                            "Reopen",
+                            IconName::RefreshCw,
+                            short,
+                            cx,
+                        )
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            shell.leave_workspace(WorkspaceExit::Reopen, cx);
+                        })),
                     )
                     // Last, so if the row still wraps it goes beside Reopen; beside the
                     // title it squeezed the title into a tall sliver.
@@ -1007,13 +1016,16 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         "plugin-workspace-sealed-box",
                         WORKSPACE_SEALED_BOX,
                         sovra_core::plugins::WORKSPACE_SAFETY_GUIDE,
-                        narrow,
+                        tight,
                         cx,
                     )),
             )
-            // The page gets what the toolbar leaves, never the full height again.
+            // The page gets what the toolbar leaves, never the full height again. A
+            // column, so the view below fills exactly that height and what it shows
+            // above its page (a problem, a notice) shrinks instead of pushing the page
+            // out of the window.
             .child(
-                div()
+                v_flex()
                     .flex_1()
                     .w_full()
                     .min_w_0()
@@ -1199,6 +1211,7 @@ pub(crate) fn sealed_box_button(
     cx: &gpui_kit::App,
 ) -> gpui_kit::component::button::Button {
     design::button(id, if compact { "" } else { "Sealed box" }, cx)
+        .flex_shrink_0()
         .small()
         .ghost()
         .icon(IconName::ShieldCheck)

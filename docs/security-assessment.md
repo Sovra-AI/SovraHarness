@@ -9,6 +9,11 @@ Its findings are not a promise about later commits. For behavior in this checkou
 [Configuration and local data](configuration.md). Later product notes are in the
 [changelog](../CHANGELOG.md). A documentation refresh
 does not constitute a new security assessment.
+
+This checkout also documents the separately consented public crash reporting
+boundary in [Bug reports](bug-reports.md). Public posting uses the connected
+GitHub account after a click or separate automatic-reporting consent. It sends
+the app version, platform and recognized Sovra source location. This behavior is outside the historical baseline below.
 The assessment covers the major application trust boundaries; it does not
 prove every code path safe or establish compliance certification.
 
@@ -499,6 +504,10 @@ The second development window uses a separate app-data root for credentials, pho
 identities and its authenticated MCP endpoint. An OS lock prevents two windows
 from writing the second profile concurrently. Its debug bridge selects the profile
 with `--development-mcp --second`.
+
+In desktop chat, dropping files or pasting copied files or pictures stages them
+for local preparation. Sending the message shares the prepared content with the
+selected model. Paired phone input cannot paste the desktop clipboard into chat.
 
 A paired phone can stage a user-selected JPEG in the currently observed chat. The desktop checks the session, revision, chat identity and size, decodes the image using the normal attachment reader, and chooses its own storage ID. Sending the draft uses the saved picture model, or the active chat model when it supports image input and no picture model was assigned. Phone dictation uses the phone’s speech service and supplies editable text.
 

@@ -341,6 +341,7 @@ pub(crate) fn search_results(found: &Value, kind: SearchKind) -> Value {
             SearchKind::PullRequests => "pull requests",
         },
         "total": found["total_count"],
+        "incomplete": found["incomplete_results"],
         "untrusted": UNTRUSTED,
         "results": items,
     })

@@ -1,0 +1,1205 @@
+{
+  "elements": [
+    {
+      "target": "d2abf3774f7244a9",
+      "visible": true,
+      "bounds": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 1280.0,
+        "height": 34.0
+      }
+    },
+    {
+      "target": "31c0045311cfcfaa",
+      "label": "Phone control is on. Open phone controls",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 1081.0,
+        "y": 0.0,
+        "width": 169.0,
+        "height": 33.0
+      }
+    },
+    {
+      "target": "35bbf3fe1309404d",
+      "label": "Notifications",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 1250.0,
+        "y": 0.0,
+        "width": 22.0,
+        "height": 33.0
+      }
+    },
+    {
+      "target": "22797b7906a2449b",
+      "visible": true,
+      "bounds": {
+        "x": 80.0,
+        "y": 7.5,
+        "width": 1001.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "1be875c18b33eaea",
+      "visible": true,
+      "bounds": {
+        "x": 0.0,
+        "y": 34.0,
+        "width": 256.0,
+        "height": 840.0
+      }
+    },
+    {
+      "target": "700e7edee6710834",
+      "visible": true,
+      "bounds": {
+        "x": 0.0,
+        "y": 34.0,
+        "width": 1280.0,
+        "height": 840.0
+      }
+    },
+    {
+      "target": "b25a13b147a06305",
+      "label": "My AIs",
+      "role": "ScrollView",
+      "visible": true,
+      "bounds": {
+        "x": 256.0,
+        "y": 34.0,
+        "width": 1024.0,
+        "height": 840.0
+      }
+    },
+    {
+      "target": "0fa813c3f77a2b30",
+      "label": "Collapse sidebar",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 221.0,
+        "y": 42.0,
+        "width": 22.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "afedc9e6997c1fcc",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 58.0,
+        "width": 768.0,
+        "height": 787.5
+      }
+    },
+    {
+      "target": "beb2b92943cc8528",
+      "label": "Start a fresh conversation",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 78.0,
+        "width": 239.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "3695f4844efb3723",
+      "label": "Chat",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 122.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "8129243224831f12",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 122.0,
+        "width": 239.0,
+        "height": 430.0
+      }
+    },
+    {
+      "target": "28c42833c5f7b98d",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 127.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "fc61960576833767",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 129.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "3a1a9f05e157f60e",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 144.5,
+        "width": 768.0,
+        "height": 129.5
+      }
+    },
+    {
+      "target": "fa28a283c4c3b117",
+      "label": "Code",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 152.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "4e578dbfddbd595e",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 157.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "118d385ccb908c61",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 159.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "0c9b4310e9e8fbcb",
+      "label": "Garden writer",
+      "visible": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 161.5,
+        "width": 734.0,
+        "height": 22.5
+      }
+    },
+    {
+      "target": "d098c9b07eb95327",
+      "label": "Skills",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 182.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "8659cae535625eaf",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 187.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "84ebac8c0add042b",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 189.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "7db33b711be07ac2",
+      "label": "This AI answers your chat messages.",
+      "visible": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 192.0,
+        "width": 734.0,
+        "height": 21.0
+      }
+    },
+    {
+      "target": "88a20c195a32b4bf",
+      "label": "Plugins",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 212.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "a543f8dabfae561b",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 217.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "b8a7926c3805186f",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 219.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "88b86fa58bea6aa5",
+      "label": "Chat",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 221.0,
+        "width": 66.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "c0a53c09a076c58c",
+      "label": "Change AI",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 475.0,
+        "y": 221.0,
+        "width": 110.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "4bd9068b8906b966",
+      "label": "Team",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 242.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "117e91738cc02638",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 247.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "da7567726c78afa8",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 249.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "689f30344531da96",
+      "label": "Artifacts",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 272.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "40bb14be8fce80cf",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 277.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "fa95c296f434e947",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 279.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "ac2b7310b1a186b1",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 298.0,
+        "width": 768.0,
+        "height": 152.5
+      }
+    },
+    {
+      "target": "b44d965968ae7b6c",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 298.0,
+        "width": 768.0,
+        "height": 547.5
+      }
+    },
+    {
+      "target": "5ffd9afb065c34ea",
+      "label": "Schedules",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 302.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "57567ad98d03b08a",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 307.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "fbe95e83dcd3ceff",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 309.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "5a994b224b2032fb",
+      "label": "How long your chat AI thinks",
+      "role": "Heading",
+      "visible": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 315.0,
+        "width": 734.0,
+        "height": 22.5
+      }
+    },
+    {
+      "target": "1e8384be8f938ca0",
+      "label": "Groups",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 332.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "9cefb1d38b36ddeb",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 337.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "d398429678f5ff0c",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 339.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "21dff611b97a719b",
+      "label": "More thinking gives steadier answers to hard questions, but is slower and costs more.",
+      "visible": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 345.5,
+        "width": 734.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "5e8c5a270f000e94",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 362.0,
+        "width": 239.0,
+        "height": 26.0
+      }
+    },
+    {
+      "target": "b8d79ec6c0aca004",
+      "visible": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 371.5,
+        "width": 734.0,
+        "height": 39.0
+      }
+    },
+    {
+      "target": "2b0050f952b31bb6",
+      "label": "Chat AI thinking: AI decides",
+      "role": "ComboBox",
+      "visible": true,
+      "expanded": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 371.5,
+        "width": 734.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "ba23bc647d0db6c7",
+      "label": "Models",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 390.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "ebee4bb51e56ebfb",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 395.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "0dda915c51e6a335",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 397.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "cfef044cb11108aa",
+      "label": "Use the AI's own setting.",
+      "visible": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 415.5,
+        "width": 734.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "ea561b5c64a2bfe0",
+      "label": "Training",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 420.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "9183cfc3725a6e48",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 425.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "f0eb8f12e6e6f62c",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 427.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "67ef35d555187910",
+      "label": "My AIs",
+      "role": "Button",
+      "visible": true,
+      "checked": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 450.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "9677fcb38789ae57",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 455.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "c2c0ecf107c31c7f",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 457.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "2ed0ef0959705fdc",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 474.5,
+        "width": 768.0,
+        "height": 62.5
+      }
+    },
+    {
+      "target": "8f54530a509f9e73",
+      "label": "Choose an AI by how hard the question is",
+      "role": "Switch",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 1116.0,
+        "y": 474.5,
+        "width": 36.0,
+        "height": 20.0
+      }
+    },
+    {
+      "target": "7e7b69d496ff6072",
+      "label": "Knowledge",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 480.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "c498c620bbe16eeb",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 485.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "49eba307c9fb40a0",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 487.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "97278ca4e2b01e57",
+      "label": "Save money and time on easy questions, and use your strongest AI for hard ones. Write \"think hard\" or \"quickly\" in a message to choose yourself.",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 501.0,
+        "width": 716.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "103b195ab5094728",
+      "label": "Connections",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 510.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "a681335039e37f67",
+      "label": "1",
+      "visible": true,
+      "bounds": {
+        "x": 223.0,
+        "y": 513.0,
+        "width": 16.0,
+        "height": 22.0
+      }
+    },
+    {
+      "target": "31211c77bfee17fc",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 515.0,
+        "width": 177.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "6b9a16bebdd1b648",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 517.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "99e34db7878f521e",
+      "label": "Settings",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 540.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "99dc26818633384c",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 545.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "2096dc19ffd20df0",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 547.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "79ba1fbc43a9e626",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 561.0,
+        "width": 250.5,
+        "height": 284.5
+      }
+    },
+    {
+      "target": "ea8ad5f4146e3551",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 561.0,
+        "width": 768.0,
+        "height": 284.5
+      }
+    },
+    {
+      "target": "7c2ed5003980e47a",
+      "visible": true,
+      "bounds": {
+        "x": 642.5,
+        "y": 561.0,
+        "width": 251.0,
+        "height": 284.5
+      }
+    },
+    {
+      "target": "8d1ac3f40befb427",
+      "visible": true,
+      "bounds": {
+        "x": 901.5,
+        "y": 561.0,
+        "width": 250.5,
+        "height": 284.5
+      }
+    },
+    {
+      "target": "5929d1f078652cd3",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 569.0,
+        "width": 239.0,
+        "height": 200.0
+      }
+    },
+    {
+      "target": "3adb7f39174c9694",
+      "visible": true,
+      "bounds": {
+        "x": 33.0,
+        "y": 572.0,
+        "width": 205.0,
+        "height": 24.0
+      }
+    },
+    {
+      "target": "708e43dd8b54795e",
+      "label": "Search chats",
+      "role": "TextInput",
+      "visible": true,
+      "bounds": {
+        "x": 41.0,
+        "y": 574.0,
+        "width": 189.0,
+        "height": 20.0
+      }
+    },
+    {
+      "target": "a98135f6cd6d563f",
+      "label": "Simple questions",
+      "role": "Heading",
+      "visible": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 578.0,
+        "width": 216.5,
+        "height": 22.5
+      }
+    },
+    {
+      "target": "fbb8141a55c59c61",
+      "label": "Medium questions",
+      "role": "Heading",
+      "visible": true,
+      "bounds": {
+        "x": 659.5,
+        "y": 578.0,
+        "width": 217.0,
+        "height": 22.5
+      }
+    },
+    {
+      "target": "4e64253f604372c4",
+      "label": "Complex questions",
+      "role": "Heading",
+      "visible": true,
+      "bounds": {
+        "x": 918.5,
+        "y": 578.0,
+        "width": 216.5,
+        "height": 22.5
+      }
+    },
+    {
+      "target": "a17c6726e656012b",
+      "label": "Filter conversations",
+      "role": "RadioGroup",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 603.0,
+        "width": 239.0,
+        "height": 32.0
+      }
+    },
+    {
+      "target": "139c11962b4e36d8",
+      "label": "Chats",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 10.0,
+        "y": 605.0,
+        "width": 116.5,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "ed85a04396c8a247",
+      "label": "Scheduled",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 128.5,
+        "y": 605.0,
+        "width": 116.5,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "e3734f330d5b20a4",
+      "label": "Greetings, quick facts, short rewrites.",
+      "visible": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 608.5,
+        "width": 216.5,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "637963b15a7dc2d8",
+      "label": "Emails, summaries, explanations, everyday help.",
+      "visible": true,
+      "bounds": {
+        "x": 659.5,
+        "y": 608.5,
+        "width": 217.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "dc9d963e4350f08e",
+      "label": "Code, maths, plans, research and long multi-step work.",
+      "visible": true,
+      "bounds": {
+        "x": 918.5,
+        "y": 608.5,
+        "width": 216.5,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "db82abf4aa2af319",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 639.0,
+        "width": 239.0,
+        "height": 70.0
+      }
+    },
+    {
+      "target": "2ae8164e3e1c0c17",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 639.0,
+        "width": 239.0,
+        "height": 130.0
+      }
+    },
+    {
+      "target": "4ca7033f6975b141",
+      "visible": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 678.5,
+        "width": 216.5,
+        "height": 39.0
+      }
+    },
+    {
+      "target": "138f48f75aaae14f",
+      "label": "AI for simple questions: Use my chat AI",
+      "role": "ComboBox",
+      "visible": true,
+      "expanded": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 678.5,
+        "width": 216.5,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0831817bfd758baa",
+      "visible": true,
+      "bounds": {
+        "x": 659.5,
+        "y": 678.5,
+        "width": 217.0,
+        "height": 39.0
+      }
+    },
+    {
+      "target": "16e9e85ebff43707",
+      "label": "AI for medium questions: Use my chat AI",
+      "role": "ComboBox",
+      "visible": true,
+      "expanded": false,
+      "bounds": {
+        "x": 659.5,
+        "y": 678.5,
+        "width": 217.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "f5a296e9720b3e36",
+      "visible": true,
+      "bounds": {
+        "x": 918.5,
+        "y": 678.5,
+        "width": 216.5,
+        "height": 39.0
+      }
+    },
+    {
+      "target": "34cefde902f8c88d",
+      "label": "AI for complex questions: Use my chat AI",
+      "role": "ComboBox",
+      "visible": true,
+      "expanded": false,
+      "bounds": {
+        "x": 918.5,
+        "y": 678.5,
+        "width": 216.5,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "ad6fd383d12aac5a",
+      "visible": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 748.5,
+        "width": 216.5,
+        "height": 39.0
+      }
+    },
+    {
+      "target": "88975de36219967e",
+      "label": "Thinking for simple questions: No thinking",
+      "role": "ComboBox",
+      "visible": true,
+      "expanded": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 748.5,
+        "width": 216.5,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "00281341f047a305",
+      "visible": true,
+      "bounds": {
+        "x": 659.5,
+        "y": 748.5,
+        "width": 217.0,
+        "height": 39.0
+      }
+    },
+    {
+      "target": "82ed5a9a35d0a63f",
+      "label": "Thinking for medium questions: AI decides",
+      "role": "ComboBox",
+      "visible": true,
+      "expanded": false,
+      "bounds": {
+        "x": 659.5,
+        "y": 748.5,
+        "width": 217.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "1cfcdc3d638b5587",
+      "visible": true,
+      "bounds": {
+        "x": 918.5,
+        "y": 748.5,
+        "width": 216.5,
+        "height": 39.0
+      }
+    },
+    {
+      "target": "e90d0f44ebcbdf55",
+      "label": "Thinking for complex questions: Think hard",
+      "role": "ComboBox",
+      "visible": true,
+      "expanded": false,
+      "bounds": {
+        "x": 918.5,
+        "y": 748.5,
+        "width": 216.5,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "8f014b428542ed9f",
+      "label": "Take a guided tour",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 782.0,
+        "width": 239.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "b011591792b693c3",
+      "label": "Fastest and cheapest. Best for chat and simple facts.",
+      "visible": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 792.5,
+        "width": 216.5,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "5ea1fa6df5652af2",
+      "label": "Use the AI's own setting.",
+      "visible": true,
+      "bounds": {
+        "x": 659.5,
+        "y": 792.5,
+        "width": 217.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "e5249d5d7004e659",
+      "label": "Slower and costs more. Better at plans, code and maths.",
+      "visible": true,
+      "bounds": {
+        "x": 918.5,
+        "y": 792.5,
+        "width": 216.5,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "179f3ef02600edca",
+      "label": "Sign out",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 822.0,
+        "width": 239.0,
+        "height": 44.0
+      }
+    },
+    {
+      "target": "eda6eb50c362a0f5",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 878.5,
+        "width": 103.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "c55368a9ecec299c",
+      "label": "Garden writer",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 1162.0,
+        "y": 878.5,
+        "width": 110.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "d59b07b0e5f96e9a",
+      "visible": false,
+      "bounds": {
+        "x": 1280.0,
+        "y": 16.5,
+        "width": 0.0,
+        "height": 0.0
+      }
+    }
+  ],
+  "total": 108,
+  "truncated": false,
+  "input_values": "omitted for privacy",
+  "appearance": "dark",
+  "interface_scale_percent": 100,
+  "revision": "5d0e2bce027e270f",
+  "view": "53971f212581bb8a"
+}

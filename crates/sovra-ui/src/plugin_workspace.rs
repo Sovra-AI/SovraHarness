@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{Disableable as _, v_flex};
 use gpui_kit::{
     Bounds, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
@@ -366,7 +367,11 @@ impl WorkspaceView {
     }
 
     /// The toolbar's copy button; absent until the page has saved something.
-    pub(crate) fn copy_button(view: &Entity<Self>, cx: &gpui_kit::App) -> Option<impl IntoElement> {
+    pub(crate) fn copy_button(
+        view: &Entity<Self>,
+        short: bool,
+        cx: &gpui_kit::App,
+    ) -> Option<impl IntoElement> {
         let this = view.read(cx);
         let saved = this.saved_data.as_ref()?;
         if saved.as_object().is_none_or(serde_json::Map::is_empty) {
@@ -374,10 +379,16 @@ impl WorkspaceView {
         }
         let target = view.clone();
         Some(
-            design::button("plugin-workspace-save-copy", "Save a copy", cx)
-                .disabled(this.pending_copy.is_some())
-                .accessibility_label("Save the last saved workspace data to your saved work")
-                .on_click(move |_, _, cx| target.update(cx, Self::save_copy)),
+            design::bar_button(
+                "plugin-workspace-save-copy",
+                "Save a copy",
+                IconName::Copy,
+                short,
+                cx,
+            )
+            .disabled(this.pending_copy.is_some())
+            .accessibility_label("Save the last saved workspace data to your saved work")
+            .on_click(move |_, _, cx| target.update(cx, Self::save_copy)),
         )
     }
 
@@ -671,6 +682,7 @@ impl Render for WorkspaceView {
         v_flex()
             .id("plugin-workspace-view")
             .test_support()
+            .flex_1()
             .size_full()
             .min_w_0()
             .min_h_0()
@@ -679,7 +691,10 @@ impl Render for WorkspaceView {
                 div()
                     .id("plugin-workspace-notice")
                     .test_support()
-                    .flex_shrink_0()
+                    // With no room under a wrapped toolbar, a line shrinks instead of
+                    // pushing the page out of the window.
+                    .min_h_0()
+                    .overflow_hidden()
                     .px(t.space.medium)
                     .py(t.space.small)
                     .sovra_text(TextRole::Caption, cx)
@@ -697,7 +712,8 @@ impl Render for WorkspaceView {
             }))
             .children((!self.loaded && self.problem.is_none()).then(|| {
                 div()
-                    .flex_shrink_0()
+                    .min_h_0()
+                    .overflow_hidden()
                     .px(t.space.medium)
                     .py(t.space.small)
                     .sovra_text(TextRole::Caption, cx)

@@ -4,7 +4,6 @@
   page cannot reach; press it for the plain-words guide. A screen's **Allow** card
   starts with the same words. See
   [What a workspace can reach](docs/plugin-workspaces.md#what-a-workspace-can-reach).
-- **A plugin's page keeps its room in a small window.** At large text sizes the
-  workspace toolbar took three rows and pushed the page out of view. In a narrow
-  window it now keeps to one row: **Back**, the page's name when there is room,
-  **Reopen** and the shield.
+- **A plugin's toolbar keeps to one row in a narrow window too.** As well as in a
+  short window, a narrow pane now shows **Back**, **Reopen** and the shield on one
+  row, and leaves out the page's name where only a few letters of it would fit.

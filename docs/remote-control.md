@@ -447,6 +447,32 @@ picker's name again to see what it is now set to.
 **Choose a folder…** opens a window of the computer's own, which a phone can neither see
 nor close. Pressed through phone control it does not open; the page says to type the
 folder's path instead. A phone offers the folder box and the projects, not that button.
+
+## My AIs on a phone
+
+A phone rebuilds My AIs from the same observation, so every control on the page has
+a name, and its headings and explanations are named too (`Heading` and plain text).
+`crates/sovra-ui/tests/styling/my_ais_phone.rs` presses each control through the
+phone's own request path and keeps the observations in
+`crates/sovra-ui/tests/fixtures/phone/my-ais*.json`, which the phone apps test against.
+
+| What | Role | Name |
+| --- | --- | --- |
+| The page, scrolled as one | `ScrollView` | `My AIs`. A page that names its scroller is read whole: what is under the window's edge is reported (`visible: false`) and a phone scrolls this before pressing it |
+| The chat AI | text | its name, then what it is doing (`This AI answers your chat messages.`) |
+| Go to the chat, change the AI | `Button` | `Chat` (opens the chat with the box ready; a phone follows to its Chat screen), `Change AI` (`Connect AI` or `Choose AI` before one is ready) |
+| How long the chat AI thinks | `ComboBox` | `Chat AI thinking: <level>` |
+| Sorting by difficulty | `Switch` | `Choose an AI by how hard the question is`, `checked` while on |
+| Each difficulty's AI and thinking | `ComboBox` | `AI for simple questions: <name>` (`Use my chat AI` when none is set), `Thinking for simple questions: <level>`, and the same for `medium` and `complex` |
+| How questions are sorted | `Button` | `Quick rules. …` and `Laya, on this computer. …`; the one in use is `checked` |
+| Laya | `Button` | `Download Laya`, `Stop download` while it downloads, `Delete Laya` once it is there; its state is text named `Laya: …` |
+| Try a question | `TextInput`, `Button` | `Type a question to see how it is sorted`, then `Sort it` (or Enter); the answer is text |
+
+A picker names what it is set to after `: `, since what it shows is never reported.
+While a My AIs picker is open, each of its choices is a `ListBoxOption` named with
+the choice, and the picker is `expanded`. Pressing a choice sets it and closes the
+list; Escape closes it unchanged. Its search box (`Search...`) is reported too, for a
+list too long to show at once.
 ## Runnable reference phone client
 
 Build with `cargo build -p sovra-app`, then run the resulting `sovra` binary with

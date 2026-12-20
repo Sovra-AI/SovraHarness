@@ -329,6 +329,12 @@ pub(crate) struct CodeView {
     box_lines: Option<u8>,
     box_drag: Option<box_size::BoxDrag>,
     box_edge_focus: gpui_kit::FocusHandle,
+    /// The workspace itself, so its shortcuts work when no control in it has the keyboard.
+    focus: gpui_kit::FocusHandle,
+    /// The page and open panels last drawn. A change may have removed the control
+    /// that had the keyboard (the message box, the terminal).
+    /// `None` when Code has just been opened from another page.
+    drawn: Option<(Page, Strip, Option<bool>)>,
     archived: bool,
     pending: Option<CodeCommand>,
     retry: Option<CodeCommand>,
@@ -681,6 +687,8 @@ impl CodeView {
             box_lines: None,
             box_drag: None,
             box_edge_focus: cx.focus_handle(),
+            focus: cx.focus_handle(),
+            drawn: None,
             archived: false,
             pending: None,
             retry: None,
@@ -842,6 +850,8 @@ impl CodeView {
     }
 
     pub(crate) fn load(&mut self, cx: &mut Context<Self>) {
+        // Code is being opened: its shortcuts must work before anything in it is clicked.
+        self.drawn = None;
         if self.pending.is_none() {
             self.send(CodeCommand::Load, cx);
         }
@@ -1066,7 +1076,9 @@ impl CodeView {
                     self.resume_quietly(id.clone(), cx);
                 }
             }
-            CodeEvent::AgentNotStarted { message, .. } => self.agent_not_started(message),
+            CodeEvent::AgentNotStarted { title, message } => {
+                self.agent_not_started(title, message);
+            }
             CodeEvent::Opened(session) => {
                 if !self.rail_fits() {
                     self.rail_open = None;
@@ -3410,6 +3422,8 @@ impl CodeView {
         let mut field = v_flex()
             .id("code-composer-box")
             .test_support()
+            .relative()
+            .child(self.box_edge(window, cx))
             .w_full()
             .min_w_0()
             .gap(t.space.compact)
@@ -3525,8 +3539,9 @@ impl CodeView {
                         .min_w_0()
                         .gap(t.space.small)
                         .px(t.space.medium)
+                        // Room for the box's drag edge, which straddles its top border.
+                        .pt(t.space.small)
                         .pb(t.space.medium)
-                        .child(self.box_edge(window, cx))
                         .children(slash_menu)
                         .children(mention_menu)
                         .children(modes)
@@ -4059,6 +4074,7 @@ impl Render for CodeView {
         self.sync_controls(&snapshot, window, cx);
         self.sync_new_agent(&snapshot, window, cx);
         self.note_seen(&snapshot, window, cx);
+        self.keep_keyboard(window, cx);
         let docked = self.width_class.fits_detail_pane();
         // A one-line toolbar leaves short windows room for the sessions list.
         let compact = self.width_class == design::WidthClass::Compact;
@@ -4069,6 +4085,7 @@ impl Render for CodeView {
             .role(Role::Group)
             .aria_label(readout::WORKSPACE)
             .key_context("CodeWorkspace")
+            .track_focus(&self.focus)
             .relative()
             .size_full()
             .min_w_0()
@@ -4186,7 +4203,15 @@ impl Render for CodeView {
                             })),
                     ),
             );
-        } else if let Some(error) = self.notice.as_ref().or(snapshot.error.as_ref()) {
+        } else if let Some(error) = self
+            .notice
+            .as_ref()
+            .or(snapshot.error.as_ref())
+            // The New agent page says this beside its own box; once is enough.
+            .filter(|error| {
+                !(self.page == Page::New && self.new_agent.problem.as_ref() == Some(*error))
+            })
+        {
             root = root.child(
                 h_flex()
                     .min_w_0()

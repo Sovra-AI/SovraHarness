@@ -152,7 +152,8 @@ impl CodeView {
         }
     }
 
-    /// The edge above the box that is dragged.
+    /// The box's top edge, dragged to change its height. It straddles the border
+    /// instead of taking a row of its own, so the conversation keeps that room.
     pub(super) fn box_edge(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let lines = self.lines_now(cx);
@@ -166,9 +167,11 @@ impl CodeView {
             .aria_label(format!(
                 "Message box height, {lines} lines. Up and down arrows change it"
             ))
-            .w_full()
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(-t.space.small)
             .h(t.space.medium)
-            .flex_shrink_0()
             .items_center()
             .justify_center()
             .cursor_row_resize()

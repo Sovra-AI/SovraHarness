@@ -13,6 +13,60 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.36.0] — 2026-12-20
+
+- **Report a Sovra crash in one click.** Open a prefilled GitHub draft from the crash notice, or choose automatic reporting through your connected GitHub account.
+
+## [0.35.3] — 2026-12-19
+
+- **The bell stays in view with large text.** In a narrow window the "Phone control
+  on" and "Development mode" buttons shorten, so they no longer push the bell out.
+
+## [0.35.2] — 2026-12-19
+
+- **Plugin pages keep their room with large text.** In a small window with large
+  text, the bar above a plugin page stays on one row instead of wrapping over it.
+
+## [0.35.1] — 2026-12-19
+
+- **Code keeps room for the conversation at large text sizes.** The edge you drag
+  to resize the message box now sits on the box's top border instead of taking a
+  row of its own.
+- **Plugin workspaces stay inside the window at large text sizes.** When the
+  toolbar wraps, the "Opening…" line and copy notices shrink instead of pushing
+  the page below the window.
+
+- **Every My AIs control works from a paired phone.** Each picker on My AIs now says
+  what it is set to, and while one is open its choices are named, so the Sovra phone
+  apps list them to tap. Headings, explanations, the question tester and the controls
+  below the window's edge reach the phone too. See
+  [My AIs on a phone](docs/remote-control.md#my-ais-on-a-phone).
+
+## [0.35.0] — 2026-12-19
+
+- **Paste or drag attachments into chat.** Paste a copied picture or file, or
+  drag files onto the message box. Review the attachments above your draft
+  before sending.
+
+## [0.34.2] — 2026-12-19
+
+- When a new agent can't get its own copy of the project, the reason is said once, in plain words, with what to do next. Before, it appeared twice and included Git's progress lines.
+
+## [0.34.1] — 2026-12-19
+
+- **Bring into project** no longer undoes a merge of your own. If the project has a merge you haven't finished, Sovra says so and changes nothing.
+- A copy whose files are still in conflict is no longer brought in with the conflict marks in it. Sovra names the files and asks you to let the agent settle them first.
+- Only one git action runs in a project at a time, so two copies brought in together can't trip over each other.
+- A message from one agent to a busy Sovra helper now waits for the end of its turn. Before, the helper read it as if you had sent it.
+- After you open **Agents** or an agent from the keyboard, the Code shortcuts keep working. Before, Ctrl+Shift+N did nothing until you clicked somewhere in Code.
+- When an agent can't start, only its own request comes back in the **New agent** box. Before, a failed earlier start could hand back the words of one that was running, so it was easy to send it twice.
+- **Bring into project** stops being offered once Sovra has said there is nothing new to bring in.
+- On a computer with an old Git, own copies say "Update Git to version 2.38 or newer" in place of Git's usage text.
+- Paired phones and the bell are told about agents only when a card changed, not on every line an agent prints. Code stays quicker while agents are busy.
+- When **Bring into project** is refused, the reason is shown beside the button, on the card and under the conversation. Before, it was only under **More**, so the button seemed to do nothing.
+- Code shortcuts such as **New agent** keep working after **Terminal**, **Files**, **Review** or **More** is closed. Before, closing the terminal took the keyboard with it.
+- Code shortcuts work as soon as Code opens from the sidebar or a notification. Before, you had to click inside Code first.
+
 ## [0.34.0] — 2026-12-18
 
 - **The local check fits on a nearly full disk.** `cargo xtask ci` now builds
@@ -5110,7 +5164,14 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.34.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.36.0...HEAD
+[0.36.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.3...v0.36.0
+[0.35.3]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.2...v0.35.3
+[0.35.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.1...v0.35.2
+[0.35.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.35.0...v0.35.1
+[0.35.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.34.2...v0.35.0
+[0.34.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.34.1...v0.34.2
+[0.34.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.34.0...v0.34.1
 [0.34.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.31.0...v0.32.0

@@ -149,8 +149,15 @@ pub enum GitHubCommand {
     Cancel,
     /// Sovra forgets the GitHub access on this computer.
     Disconnect,
+    /// Explicit consent to publish future crash details using the current account.
+    SetAutomaticBugReports(bool),
+    DiscardBugReport,
+    PostBugReport(crate::bug_reports::CrashReport),
     /// The person's answer on an Allow card.
-    Answer { id: u64, allow: bool },
+    Answer {
+        id: u64,
+        allow: bool,
+    },
 }
 
 /// A notification from the runtime about GitHub.
@@ -162,13 +169,19 @@ pub enum GitHubEvent {
         device_sign_in: bool,
     },
     /// Open GitHub's page in the browser and put `code` on the clipboard (once per attempt).
-    OpenSignIn { url: String, code: String },
+    OpenSignIn {
+        url: String,
+        code: String,
+    },
     /// Something to tell the person in plain words.
     Notice(String),
+    BugReports(crate::bug_reports::BugReportState),
     /// A change that matters waits for the person's Allow.
     ApprovalAsked(GitHubApproval),
     /// The card is answered, timed out or no longer needed.
-    ApprovalEnded { id: u64 },
+    ApprovalEnded {
+        id: u64,
+    },
 }
 
 /// What the UI shows about GitHub, folded from [`GitHubEvent`].
@@ -177,6 +190,7 @@ pub struct GitHubConnection {
     pub state: GitHubState,
     pub device_sign_in: bool,
     pub notice: Option<String>,
+    pub bug_reports: crate::bug_reports::BugReportState,
     /// Changes waiting for the person's Allow, oldest first.
     pub asking: Vec<GitHubApproval>,
 }
@@ -211,6 +225,7 @@ impl GitHubConnection {
                 }
             }
             GitHubEvent::OpenSignIn { .. } => {}
+            GitHubEvent::BugReports(state) => self.bug_reports.clone_from(state),
             GitHubEvent::Notice(message) => self.notice = Some(message.clone()),
             GitHubEvent::ApprovalAsked(approval) => {
                 if !self.asking.iter().any(|asked| asked.id == approval.id) {

@@ -20,6 +20,16 @@ Include the affected version or commit, OS, reproduction steps, expected impact,
 and a minimal example with secrets and personal data removed. Coordinate a fix
 and disclosure timeline with maintainers; no response-time guarantee is offered.
 
+## Public crash reports
+
+**Post public crash report** uses the connected GitHub account to post to
+SovraHarness only when clicked. Automatic reporting starts off and requires
+separate consent. Sovra keeps one recent crash record locally. Public reports
+contain the app version, platform and recognized Sovra source location.
+Logs, panic messages, conversations, files, absolute paths and secrets stay
+out of the report.
+See [Bug reports](docs/bug-reports.md).
+
 ## Supported versions
 
 Report issues against the latest release or current `main`, and identify the
@@ -171,6 +181,10 @@ requires the result ID, session and current version to fetch its contents.
 authenticated identity. Disconnecting the last phone stops listening and
 invalidates any pairing code. If the computer is offline, check its paired
 phones when it returns and disconnect any remaining entry there.
+
+In desktop chat, dropping files or pasting copied files or pictures stages them
+for local preparation. Sending the message shares the prepared content with the
+selected model. Paired phone input cannot paste the desktop clipboard into chat.
 
 A paired phone can stage a user-selected JPEG in the currently observed chat. The desktop checks the session, revision, chat identity and size, decodes the image using the normal attachment reader, and chooses its own storage ID. Sending the draft uses the saved picture model, or the active chat model when it supports image input and no picture model was assigned. Phone dictation uses the phone’s speech service and supplies editable text.
 

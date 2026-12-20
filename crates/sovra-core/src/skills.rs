@@ -80,6 +80,7 @@ pub enum SkillAction {
     InstallChromePlugin,
     Settings,
     AdvancedSignIn,
+    ReportBug,
     RemoteControl,
     /// Opens the bell's list of notifications.
     Notifications,

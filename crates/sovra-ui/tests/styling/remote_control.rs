@@ -4,6 +4,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ScrollDelta, TestAppContext, point, px, size};
 use sovra_core::{
     Command, Event,
+    development::{DevelopmentEvent, DevelopmentState},
     group::{DeviceId, PeerAddress},
     models::InterfaceScale,
     remote_control::{
@@ -53,6 +54,16 @@ fn phone_badge_and_disconnect_fit_all_supported_sizes(cx: &mut TestAppContext) {
                     },
                 ))))
                 .unwrap();
+            events
+                .send_blocking(Event::Development(DevelopmentEvent::State(
+                    DevelopmentState {
+                        enabled: true,
+                        generation: Some("test".into()),
+                        error: None,
+                        connection_command: "/path/to/sovra --development-mcp".into(),
+                    },
+                )))
+                .unwrap();
             cx.executor()
                 .advance_clock(std::time::Duration::from_millis(16));
             cx.run_until_parked();
@@ -60,7 +71,15 @@ fn phone_badge_and_disconnect_fit_all_supported_sizes(cx: &mut TestAppContext) {
                 window.render_frame(cx);
                 let badge = window.find("remote-control-badge");
                 assert!(badge.visible());
-                assert!(badge.bounds().right() <= px(width));
+                // With both badges on, nothing is pushed out of the window.
+                for id in [
+                    "remote-control-badge",
+                    "development-mode-badge",
+                    "notifications-bell",
+                ] {
+                    let right = window.find(id).bounds().right();
+                    assert!(right <= px(width), "{id} ends at {right} at {scale}%");
+                }
                 window.click("remote-control-badge", cx);
                 window.render_frame(cx);
                 let qr = window.find("remote-control-qr-grid").bounds();

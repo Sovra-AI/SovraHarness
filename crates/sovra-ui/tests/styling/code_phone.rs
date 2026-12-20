@@ -54,16 +54,16 @@ fn more_button(view: &Value) -> String {
 }
 
 /// A window on Code with a phone connected to it.
-struct Desk {
+pub(super) struct Desk {
     window: gpui_kit::AnyWindowHandle,
     shell: gpui_kit::Entity<Shell>,
-    commands: async_channel::Receiver<Command>,
-    events: async_channel::Sender<Event>,
+    pub(super) commands: async_channel::Receiver<Command>,
+    pub(super) events: async_channel::Sender<Event>,
     /// Code commands that arrived while waiting for a reply to the phone.
     code: Vec<CodeCommand>,
     /// Model commands that arrived the same way. A phone changes the chat model
     /// by pressing a named choice, which sends one of these.
-    models: Vec<ModelCommand>,
+    pub(super) models: Vec<ModelCommand>,
 }
 
 fn project(id: &str, title: &str, folder: &str) -> CodeSessionSummary {
@@ -93,7 +93,7 @@ fn file(path: &str, is_folder: bool) -> FolderEntry {
 }
 
 impl Desk {
-    fn open(cx: &mut TestAppContext, width: f32, height: f32) -> Self {
+    pub(super) fn open(cx: &mut TestAppContext, width: f32, height: f32) -> Self {
         let (client, commands, events) = Client::loopback();
         cx.update(|cx| sovra_ui::init(client, cx));
         let mut shell = None;
@@ -164,7 +164,7 @@ impl Desk {
     }
 
     /// One step of the phone's own typing: against a fresh look, as its apps do.
-    fn act(&mut self, cx: &mut TestAppContext, request: UiRequest) {
+    pub(super) fn act(&mut self, cx: &mut TestAppContext, request: UiRequest) {
         let view = self.look(cx);
         self.phone(cx, view["revision"].as_str(), request)
             .unwrap_or_else(|failure| panic!("the step failed: {failure:?}"));
@@ -172,7 +172,7 @@ impl Desk {
     }
 
     /// The phone replaces what a box holds: press it, select everything, delete, type.
-    fn fill(&mut self, cx: &mut TestAppContext, label: &str, text: &str) {
+    pub(super) fn fill(&mut self, cx: &mut TestAppContext, label: &str, text: &str) {
         let view = self.look(cx);
         let target = elements(&view)
             .iter()
@@ -215,7 +215,7 @@ impl Desk {
     }
 
     /// One request from the phone, answered the way the phone receives it.
-    fn phone(
+    pub(super) fn phone(
         &mut self,
         cx: &mut TestAppContext,
         revision: Option<&str>,
@@ -244,7 +244,7 @@ impl Desk {
     }
 
     /// What the phone sees now.
-    fn look(&mut self, cx: &mut TestAppContext) -> Value {
+    pub(super) fn look(&mut self, cx: &mut TestAppContext) -> Value {
         self.phone(cx, None, UiRequest::Inspect {})
             .expect("an observation")
     }
@@ -252,7 +252,7 @@ impl Desk {
     /// The phone presses the control with this role and name, as its apps do: look,
     /// bring it into the window if the conversation has scrolled it out, press it
     /// against that look.
-    fn press(&mut self, cx: &mut TestAppContext, role: &str, label: &str) -> Value {
+    pub(super) fn press(&mut self, cx: &mut TestAppContext, role: &str, label: &str) -> Value {
         let mut view = self.look(cx);
         for _ in 0..12 {
             if found(&view, role, label).is_some() {
@@ -345,7 +345,7 @@ impl Desk {
     }
 
     /// Chat models the computer can switch to, the named one already in use.
-    fn offer_models(&self, cx: &mut TestAppContext, names: &[&str], active: &str) {
+    pub(super) fn offer_models(&self, cx: &mut TestAppContext, names: &[&str], active: &str) {
         let models: Vec<ModelInfo> = names
             .iter()
             .map(|name| ModelInfo {
@@ -394,19 +394,19 @@ impl Desk {
     }
 }
 
-fn elements(view: &Value) -> &[Value] {
+pub(super) fn elements(view: &Value) -> &[Value] {
     view["elements"].as_array().expect("elements")
 }
 
 /// The visible element with this role and exactly this name.
-fn found<'a>(view: &'a Value, role: &str, label: &str) -> Option<&'a Value> {
+pub(super) fn found<'a>(view: &'a Value, role: &str, label: &str) -> Option<&'a Value> {
     elements(view).iter().find(|element| {
         element["visible"] == true && element["role"] == role && element["label"] == label
     })
 }
 
 /// The element with this role and exactly this name, on screen or scrolled out of it.
-fn anywhere<'a>(view: &'a Value, role: &str, label: &str) -> Option<&'a Value> {
+pub(super) fn anywhere<'a>(view: &'a Value, role: &str, label: &str) -> Option<&'a Value> {
     elements(view)
         .iter()
         .find(|element| element["role"] == role && element["label"] == label)
@@ -553,7 +553,7 @@ fn named(view: &Value, role: &str) -> Vec<String> {
 }
 
 /// Every visible role and name, for a failure message.
-fn names(view: &Value) -> String {
+pub(super) fn names(view: &Value) -> String {
     elements(view)
         .iter()
         .filter(|element| element["visible"] == true && !element["label"].is_null())
@@ -563,7 +563,7 @@ fn names(view: &Value) -> String {
 }
 
 /// Whether the page has this, on screen or scrolled out of it.
-fn has(view: &Value, role: &str, label: &str) -> bool {
+pub(super) fn has(view: &Value, role: &str, label: &str) -> bool {
     elements(view)
         .iter()
         .any(|element| element["role"] == role && element["label"] == label)
@@ -571,7 +571,7 @@ fn has(view: &Value, role: &str, label: &str) -> bool {
 
 /// What an observation says, without where things are: that depends on the fonts of
 /// the computer the test runs on, and a running clock is never the same twice.
-fn said(view: &Value) -> Vec<(String, String)> {
+pub(super) fn said(view: &Value) -> Vec<(String, String)> {
     let mut said: Vec<_> = elements(view)
         .iter()
         .filter(|element| element["role"] != "Timer")
@@ -633,7 +633,7 @@ fn differences(before: &Value, after: &Value) -> String {
 
 /// Keeps the observation for the phone apps' tests, or checks that the kept one still
 /// says what the page says.
-fn keep(name: &str, view: &Value) {
+pub(super) fn keep(name: &str, view: &Value) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/phone")
         .join(format!("{name}.json"));

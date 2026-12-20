@@ -11,7 +11,9 @@ mod approvals;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::bug_reports::{self, BugReportStorage, Reporter};
 use approvals::Approvals;
+use sovra_core::bug_reports::{BugReportState, CrashReport};
 
 use async_channel::{Receiver, Sender};
 use sovra_adk::GitHubTools;
@@ -33,6 +35,11 @@ enum Message {
     },
     /// A tool call found the saved access no longer works.
     SignInExpired,
+    BugReportFinished {
+        id: u64,
+        report: CrashReport,
+        result: Result<u64, GitHubError>,
+    },
 }
 
 pub(crate) struct GitHubRuntime {
@@ -46,6 +53,7 @@ pub(crate) struct GitHubRuntime {
 impl GitHubRuntime {
     pub(crate) fn start(
         connector: Option<Arc<dyn GitHubConnector>>,
+        reports: Option<BugReportStorage>,
         events: Sender<Event>,
         handle: &tokio::runtime::Handle,
     ) -> Self {
@@ -64,8 +72,12 @@ impl GitHubRuntime {
             handle: handle.clone(),
             pending: None,
             attempt: 0,
+            reporter: None,
+            report_state: None,
+            report_task: None,
+            report_id: 0,
         };
-        let task = handle.spawn(worker.run(inbox));
+        let task = handle.spawn(worker.run(inbox, reports));
         Self {
             messages,
             state,
@@ -150,6 +162,14 @@ impl Drop for Pending {
     }
 }
 
+struct PendingReport(tokio::task::JoinHandle<()>);
+
+impl Drop for PendingReport {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 struct Worker {
     approvals: Arc<Approvals>,
     connector: Option<Arc<dyn GitHubConnector>>,
@@ -160,6 +180,10 @@ struct Worker {
     pending: Option<Pending>,
     /// Ignores a late result from an attempt that was replaced or cancelled.
     attempt: u64,
+    reporter: Option<Reporter>,
+    report_state: Option<BugReportState>,
+    report_task: Option<PendingReport>,
+    report_id: u64,
 }
 
 async fn blocking<T: Send + 'static>(
@@ -190,15 +214,43 @@ async fn wait_for_device(
 }
 
 impl Worker {
-    async fn run(mut self, inbox: Receiver<Message>) {
-        while let Ok(message) = inbox.recv().await {
+    async fn run(mut self, inbox: Receiver<Message>, reports: Option<BugReportStorage>) {
+        if let Some(storage) = reports {
+            self.reporter = Some(Reporter::load(storage).await);
+        }
+        let mut check = tokio::time::interval(Duration::from_mins(1));
+        check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            let message = tokio::select! {
+                biased;
+                message = inbox.recv() => {
+                    let Ok(message) = message else { break };
+                    message
+                }
+                _ = check.tick(), if self.reporter.is_some() => {
+                    self.check_bug_reports(None).await;
+                    continue;
+                }
+            };
             match message {
                 Message::Command(command) => self.command(command).await,
                 Message::SignedIn { attempt, result } if attempt == self.attempt => {
                     self.signed_in(result).await;
                 }
                 Message::SignedIn { .. } => {}
+                Message::BugReportFinished { id, report, result } => {
+                    if self.report_task.is_some() && id == self.report_id {
+                        self.report_task = None;
+                        if matches!(result, Err(GitHubError::SignInNeeded(_))) {
+                            let _ = self.messages.try_send(Message::SignInExpired);
+                        }
+                        if let Some(reporter) = &mut self.reporter {
+                            reporter.finished(report, result).await;
+                        }
+                    }
+                }
                 Message::SignInExpired => {
+                    self.report_task = None;
                     self.approvals.call_off_all();
                     let current = self.state.read().await.clone();
                     if let GitHubState::Connected(account) = current {
@@ -206,9 +258,49 @@ impl Worker {
                     }
                 }
             }
+            self.check_bug_reports(None).await;
         }
         if let Some(pending) = self.pending.take() {
             pending.task.abort();
+        }
+    }
+
+    async fn check_bug_reports(&mut self, requested: Option<&CrashReport>) {
+        let Some(reporter) = &mut self.reporter else {
+            return;
+        };
+        let login = match &*self.state.read().await {
+            GitHubState::Connected(account) => Some(account.login.clone()),
+            _ => None,
+        };
+        reporter
+            .refresh(login.as_deref(), self.report_task.is_some())
+            .await;
+        if self.report_task.is_none()
+            && login.is_some()
+            && let Some(connector) = self.connector.clone()
+            && let Some(report) = reporter.next(requested).await
+        {
+            self.report_id = self.report_id.wrapping_add(1);
+            let id = self.report_id;
+            let messages = self.messages.clone();
+            let task = self.handle.spawn(async move {
+                let result = bug_reports::deliver(connector.as_ref(), &report).await;
+                let _ = messages
+                    .send(Message::BugReportFinished { id, report, result })
+                    .await;
+            });
+            self.report_task = Some(PendingReport(task));
+        }
+        let view = reporter
+            .refresh(login.as_deref(), self.report_task.is_some())
+            .await;
+        if self.report_state.as_ref() != Some(&view) {
+            self.report_state = Some(view.clone());
+            let _ = self
+                .events
+                .send(Event::GitHub(GitHubEvent::BugReports(view)))
+                .await;
         }
     }
 
@@ -256,8 +348,37 @@ impl Worker {
                     }
                 }
             }
-            GitHubCommand::Connect => self.connect_on_github(&connector).await,
-            GitHubCommand::UseKey(key) => self.use_key(&connector, key).await,
+            GitHubCommand::Connect => {
+                self.report_task = None;
+                self.connect_on_github(&connector).await;
+            }
+            GitHubCommand::UseKey(key) => {
+                self.report_task = None;
+                self.use_key(&connector, key).await;
+            }
+            GitHubCommand::SetAutomaticBugReports(enabled) => {
+                let account = match &*self.state.read().await {
+                    GitHubState::Connected(account) => Some(account.login.clone()),
+                    _ => None,
+                };
+                if let Some(reporter) = &mut self.reporter {
+                    if enabled {
+                        if account.is_some() {
+                            reporter.set_consent(account).await;
+                        }
+                    } else {
+                        self.report_task = None;
+                        reporter.set_consent(None).await;
+                    }
+                }
+            }
+            GitHubCommand::PostBugReport(report) => self.check_bug_reports(Some(&report)).await,
+            GitHubCommand::DiscardBugReport => {
+                self.report_task = None;
+                if let Some(reporter) = &mut self.reporter {
+                    reporter.discard().await;
+                }
+            }
             GitHubCommand::Cancel => {
                 if let Some(pending) = self.pending.take() {
                     pending.task.abort();
@@ -267,6 +388,10 @@ impl Worker {
             }
             GitHubCommand::Answer { id, allow } => self.approvals.answer(id, allow),
             GitHubCommand::Disconnect => {
+                self.report_task = None;
+                if let Some(reporter) = &mut self.reporter {
+                    reporter.set_consent(None).await;
+                }
                 self.approvals.call_off_all();
                 if let Some(pending) = self.pending.take() {
                     pending.task.abort();

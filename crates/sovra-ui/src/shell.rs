@@ -1,7 +1,7 @@
 //! The main window's root view: title bar (when the app draws one), Login, the workspace, and status bar.
 
 use gpui_kit::component::{
-    ActiveTheme as _, Selectable as _, TitleBar, WindowExt as _, h_flex,
+    ActiveTheme as _, Disableable as _, Selectable as _, TitleBar, WindowExt as _, h_flex,
     input::{InputEvent, InputState, TextareaState},
     v_flex,
 };
@@ -10,6 +10,7 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _,
     Subscription, Task, TestSupportExt as _, Window, div, img,
 };
+use sovra_core::bug_reports::BugReportBanner;
 use sovra_core::models::ChromeKey;
 use sovra_core::{
     ChatHistoryFilter, Command, NavTab, RuntimeStatus, ScheduleCommand, ScheduleStatus,
@@ -1928,6 +1929,7 @@ impl Shell {
         }
         self.models.update(cx, |models, cx| {
             models.remote_only = false;
+            models.bug_reports_open = false;
             models.groups_page = tab == NavTab::Groups;
             if tab == NavTab::Connections {
                 // Opening the tab shows the catalogue. A setup already in
@@ -2322,9 +2324,45 @@ impl Shell {
         }));
     }
 
-    /// Native picker and drop targets share the same command path; no file IO occurs here.
+    /// File picks, pastes and drops share the same attachment preparation path.
     pub fn add_files(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
         self.add_files_to_session(&self.state.session_id.clone(), paths, cx);
+    }
+
+    pub(crate) fn add_pasted_image(&mut self, image: &gpui_kit::Image, cx: &mut Context<Self>) {
+        use sovra_core::files::{FileCommand, FileError, FilePrepared, MAX_FILE_BYTES};
+
+        let session_id = self.state.session_id.clone();
+        let id = self.next_file_id();
+        let draft = self
+            .state
+            .file_drafts
+            .entry(session_id.clone())
+            .or_default();
+        let name = format!("Pasted picture.{}", image.format.extension());
+        if image.bytes.len() as u64 > MAX_FILE_BYTES {
+            draft.notice = Some("Copy a picture of at most 20 MB.".into());
+        } else if draft.begin(id.clone(), name.clone())
+            && cx
+                .global::<RuntimeClient>()
+                .0
+                .send(Command::Files(FileCommand::PreparePastedImage {
+                    session_id: session_id.clone(),
+                    id: id.clone(),
+                    name,
+                    image: image.bytes.clone().into(),
+                }))
+                .is_err()
+        {
+            draft.apply(&FilePrepared {
+                session_id,
+                id,
+                result: Err(FileError(
+                    "The file reader is unavailable. Please try again.".into(),
+                )),
+            });
+        }
+        self.refresh(cx);
     }
 
     pub(crate) fn add_phone_photo(
@@ -3308,10 +3346,85 @@ impl Render for Shell {
         self.sync_window_title(window);
         self.sync_chrome_placeholders(window, cx);
         let body_view = self.render_body(cx);
+        let crash = &self.state.github.bug_reports;
+        let actions = crash
+            .pending
+            .as_ref()
+            .filter(|_| {
+                matches!(
+                    crash.banner,
+                    BugReportBanner::Review | BugReportBanner::Sending
+                )
+            })
+            .map(|report| {
+                let primary = if crash.banner == BugReportBanner::Sending {
+                    design::button("crash-report-sending", "Checking GitHub…", cx).disabled(true)
+                } else if matches!(
+                    self.state.github.state,
+                    sovra_core::github::GitHubState::Connected(_)
+                ) && report.fingerprint().is_some()
+                    && crash.notice.is_none()
+                {
+                    let report = report.clone();
+                    design::button("crash-report-post", "Post public crash report", cx).on_click(
+                        move |_, _, cx| {
+                            if !crate::remote_control_view::is_remote_input(cx) {
+                                let _ = cx.global::<RuntimeClient>().0.send(Command::GitHub(
+                                    sovra_core::github::GitHubCommand::PostBugReport(
+                                        report.clone(),
+                                    ),
+                                ));
+                            }
+                        },
+                    )
+                } else {
+                    let draft = report.draft_url();
+                    design::button("crash-report-review", "Review saved crash on GitHub", cx)
+                        .on_click(move |_, _, cx| {
+                            if !crate::remote_control_view::is_remote_input(cx) {
+                                cx.open_url(&draft);
+                            }
+                        })
+                };
+                (primary, "Discard saved crash")
+            })
+            .or_else(|| {
+                let url = (crash.banner == BugReportBanner::Posted)
+                    .then(|| crash.issue_url())
+                    .flatten()?;
+                let button =
+                    design::button("crash-report-result", "View crash report on GitHub", cx)
+                        .on_click(move |_, _, cx| {
+                            if !crate::remote_control_view::is_remote_input(cx) {
+                                cx.open_url(&url);
+                            }
+                        });
+                Some((button, "Hide crash report"))
+            });
+        let crash_notice = actions.map(|(primary, dismiss)| {
+            h_flex()
+                .w_full()
+                .flex_shrink_0()
+                .flex_wrap()
+                .justify_end()
+                .gap(t.space.small)
+                .p(t.space.small)
+                .sovra_surface(Surface::Chrome, cx)
+                .child(primary)
+                .child(
+                    design::button("crash-report-discard", dismiss, cx).on_click(|_, _, cx| {
+                        if !crate::remote_control_view::is_remote_input(cx) {
+                            let _ = cx.global::<RuntimeClient>().0.send(Command::GitHub(
+                                sovra_core::github::GitHubCommand::DiscardBugReport,
+                            ));
+                        }
+                    }),
+                )
+        });
         let title_bar = (Self::app_owns_titlebar(window)
             || self.state.development.enabled
             || self.state.remote_control.generation.is_some())
-        .then(|| self.render_title_bar(cx));
+        .then(|| self.render_title_bar(window, cx));
         // Linux windows framed by the system have no bar of ours: the bell and the
         // update pill move to the bottom right instead, so they are always there.
         let has_bottom_status_controls = title_bar.is_none();
@@ -3329,6 +3442,7 @@ impl Render for Shell {
             .sovra_surface(Surface::Canvas, cx)
             .sovra_text(TextRole::Body, cx)
             .children(title_bar)
+            .children(crash_notice)
             .child(body_view)
             .child(
                 h_flex()
@@ -3527,13 +3641,19 @@ impl Shell {
 
     /// A drag strip in the chrome colour that names the open page, centred so it
     /// clears the macOS traffic lights and the Windows/Linux window controls alike.
-    fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_title_bar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let page = match self.state.route {
             ScreenRoute::Login => crate::WINDOW_BRAND,
             ScreenRoute::MainWorkspace => self.state.active_tab.label_in(&self.state.language),
         };
         let border = cx.theme().border;
         let muted_foreground = cx.theme().muted_foreground;
+        // Both badges and the bell must fit a narrow window, also with large text.
+        let narrow = design::WidthClass::of_window(window) == design::WidthClass::Compact;
         TitleBar::new()
             .sovra_surface(Surface::Chrome, cx)
             .border_color(border)
@@ -3550,12 +3670,22 @@ impl Shell {
                     .child(page),
             )
             .children(self.state.remote_control.generation.is_some().then(|| {
-                design::title_button("remote-control-badge", "Phone control on", cx)
+                let label = if narrow {
+                    "Phone on"
+                } else {
+                    "Phone control on"
+                };
+                design::title_button("remote-control-badge", label, cx)
                     .accessibility_label("Phone control is on. Open phone controls")
                     .on_click(cx.listener(|shell, _, _, cx| shell.open_remote_control(cx)))
             }))
             .children(self.state.development.enabled.then(|| {
-                design::title_button("development-mode-badge", "Development mode", cx)
+                let label = if narrow {
+                    "Dev mode"
+                } else {
+                    "Development mode"
+                };
+                design::title_button("development-mode-badge", label, cx)
                     .accessibility_label("Development mode is on. Open Settings")
                     .on_click(cx.listener(|shell, _, _, cx| {
                         shell.select_tab(NavTab::Settings, cx);

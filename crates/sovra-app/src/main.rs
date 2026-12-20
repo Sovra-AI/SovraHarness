@@ -170,6 +170,11 @@ fn main() -> anyhow::Result<ExitCode> {
         directory: development_directory,
         executable: std::env::current_exe().context("could not resolve Sovra executable")?,
     };
+    let bug_reports = if headless.is_none() {
+        sovra_runtime::BugReportStorage::install(data_dir.join("bug-reports"), VERSION).ok()
+    } else {
+        None
+    };
     let _log_guard = logging::init(&data_dir.as_path().join("logs"))?;
     tracing::info!(version = VERSION, "starting SovraHarness");
     let mut session_namespace = [0_u8; 16];
@@ -324,6 +329,7 @@ fn main() -> anyhow::Result<ExitCode> {
             signin: None,
             google: Some(Arc::new(google)),
             github: Some(Arc::new(github)),
+            bug_reports,
             microsoft: Some(Arc::new(microsoft)),
             storage: Some(sovra_runtime::StorageConfig {
                 connector: Arc::new(sovra_providers::HttpStorage::new(credential_store(
