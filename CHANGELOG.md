@@ -13,6 +13,13 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.43.0] — 2026-12-20
+
+- **Your own terminals stand beside the agents.** On the Agents page, **Terminal**
+  at the foot of an agent's pane opens your own command line in that agent's
+  folder as a pane of its own, so a server, a log or a test run is in view while
+  the agents work. Several can be open at once and each takes its own typing.
+
 ## [0.42.0] — 2026-12-20
 
 - **Open Code's Terminal from Skills or with `/code-terminal`.** The new card
@@ -5306,7 +5313,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.42.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.43.0...HEAD
+[0.43.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.42.0...v0.43.0
 [0.42.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.39.1...v0.40.0
