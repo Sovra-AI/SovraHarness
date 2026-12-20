@@ -591,7 +591,9 @@ impl AgentBoard {
     }
 
     /// The next agent waiting for the person after `id` in number order, going
-    /// round; `id` itself only when it is the only one waiting.
+    /// round; `id` itself only when it is the only one waiting. An agent that was
+    /// interrupted and not yet carried on or left waits too: it is in the count
+    /// that sends the person looking ([`Self::wants_a_look`]).
     pub fn next_needing_you(&self, id: Option<&str>) -> Option<&AgentCard> {
         let cards = self.by_number();
         let start = id
@@ -599,7 +601,7 @@ impl AgentBoard {
             .map_or(0, |at| at + 1);
         (0..cards.len())
             .map(|step| cards[(start + step) % cards.len()])
-            .find(|card| card.state == AgentState::NeedsYou)
+            .find(|card| card.state == AgentState::NeedsYou || card.unfinished.is_some())
     }
 
     /// Every project with an agent on the board, by name.

@@ -1119,6 +1119,67 @@ fn a_key_goes_to_the_next_agent_that_needs_you(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_button_goes_to_the_next_agent_that_needs_you_at_every_size(cx: &mut TestAppContext) {
+    for at in SIZES {
+        let desk = five(cx, at);
+        desk.draw(cx, show_panes);
+        desk.draw(cx, |window, _| {
+            assert!(
+                window.try_find("code-agents-needing").is_none(),
+                "nothing to go to while nobody waits, at {at:?}"
+            );
+        });
+        desk.starts("four", cx);
+        desk.asks("four", step("c1", "Run the tests: cargo test"), cx);
+        desk.draw(cx, |window, _| {
+            let button = window.find("code-agents-needing");
+            assert_eq!(button.label(), Some("Go to the agent that needs you"));
+            let (bounds, view) = (button.bounds(), window.viewport_size());
+            assert!(
+                bounds.left() >= px(0.) && bounds.right() <= view.width,
+                "the button is inside the window at {at:?}: {bounds:?}"
+            );
+        });
+        desk.starts("two", cx);
+        desk.asks("two", step("c2", "Run the tests: cargo test"), cx);
+        desk.draw(cx, |window, cx| {
+            assert_eq!(
+                window.find("code-agents-needing").label(),
+                Some("Go to the next of 2 agents that need you")
+            );
+            window.click("code-agents-needing", cx);
+        });
+        desk.draw(cx, |window, _| {
+            assert!(focused(window, "two"), "the first that waits, at {at:?}");
+        });
+        // It starts from the agent attended to, as the key does: from 2 it is 4.
+        desk.draw(cx, |window, cx| window.press(&shortcut("u"), cx));
+        desk.draw(cx, |window, _| {
+            assert!(focused(window, "four"), "then the next, at {at:?}");
+        });
+        // Answered, it no longer counts; with nobody waiting the button goes.
+        for id in ["two", "four"] {
+            desk.deliver(
+                CodeEvent::TurnEnded {
+                    session_id: id.into(),
+                    error: None,
+                    undoable: false,
+                },
+                cx,
+            );
+        }
+        desk.draw(cx, |window, _| {
+            assert!(
+                window.try_find("code-agents-needing").is_none(),
+                "gone once nobody waits, at {at:?}"
+            );
+        });
+        cx.update_window(desk.window, |_, window, _| window.remove_window())
+            .expect("the window closes");
+    }
+}
+
+#[gpui_kit::test]
 fn enter_opens_the_pane_with_the_keyboard_and_escape_comes_back_to_it(cx: &mut TestAppContext) {
     for at in [SIZES[1], SIZES[0]] {
         let desk = five(cx, at);

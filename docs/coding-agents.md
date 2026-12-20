@@ -235,7 +235,9 @@ The page fills the Code pane with one pane per agent.
   and has not been carried on, the number of them shows beside **Code** in the
   sidebar on every page, and leads the window's title, as in `(2) Chat — Sovra`, so
   it is seen from the taskbar, from Alt-Tab or from another workspace. The number
-  goes when you have answered.
+  goes when you have answered. On the Agents page, **Go to the one that needs you**
+  (beside **New agent**, shown only while someone waits) takes you to that agent's
+  pane; press it again, or Ctrl+Shift+U, for the next one.
 - **Answering.** When an agent waits for you its pane gets a heavier border, a
   bell and the words **Needs you**, and shows the whole step or question, however
   long, with **Allow**, **Don't allow** or the offered answers. A long one scrolls
@@ -289,7 +291,7 @@ row to press.
 | --- | --- |
 | Ctrl+1 to Ctrl+9 | Goes to the agent with that number, from anywhere in Code. Sovra says so when no agent has it. |
 | Ctrl+Shift+] and Ctrl+Shift+[ | Next and previous agent in number order, round at the ends |
-| Ctrl+Shift+U | The next agent that needs you, or "Nobody needs you." |
+| Ctrl+Shift+U | The next agent that needs you or was interrupted, or "Nobody needs you." |
 | Enter, on a pane | Opens that agent's whole conversation |
 | Up, Down, Page Up and Page Down, on a pane | Scroll the step or question it waits for when that is longer than its room; otherwise what the agent wrote |
 | Esc, in an agent opened from its pane | Back to the same pane. Esc first closes whatever panel or menu is open. Inside a pane it gives the keyboard back to the pane. It never clears a draft. |

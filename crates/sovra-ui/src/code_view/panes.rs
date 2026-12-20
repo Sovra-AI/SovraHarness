@@ -254,6 +254,34 @@ impl CodeView {
         }
     }
 
+    /// The button for [`Self::go_to_needing`], shown while anyone waits: the count
+    /// in the heading and the window title says how many, this goes to them.
+    fn go_to_needing_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let waiting = self
+            .on_board(cx, |board| Some(board.wants_a_look()))
+            .unwrap_or(0);
+        let (label, says) = match waiting {
+            0 => return None,
+            1 => (
+                "Go to the one that needs you".to_owned(),
+                "Go to the agent that needs you".to_owned(),
+            ),
+            count => (
+                "Go to the next that needs you".to_owned(),
+                format!("Go to the next of {count} agents that need you"),
+            ),
+        };
+        Some(
+            design::button("code-agents-needing", label, cx)
+                .icon(IconName::Bell)
+                .accessibility_label(says)
+                .on_click(cx.listener(|view, _, window, cx| {
+                    view.go_to_needing(window, cx);
+                }))
+                .into_any_element(),
+        )
+    }
+
     /// Puts the cursor in the message box of the pane attended to (or of the open
     /// agent), so a message can be typed without the mouse.
     pub(super) fn write_to_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -544,6 +572,7 @@ impl CodeView {
                     ),
             )
             .children(self.carry_on_all(cx))
+            .children(self.go_to_needing_button(cx))
             .child(
                 design::primary_button("code-agents-new", "New agent", cx)
                     .icon(IconName::Plus)
