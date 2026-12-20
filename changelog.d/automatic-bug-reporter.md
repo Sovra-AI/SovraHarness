@@ -1,1 +1,0 @@
-- **Report a Sovra crash in one click.** Open a prefilled GitHub draft from the crash notice, or choose automatic reporting through your connected GitHub account.
