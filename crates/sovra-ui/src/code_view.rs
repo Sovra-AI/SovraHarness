@@ -249,6 +249,10 @@ struct Pin {
     on: bool,
     /// Where the conversation was scrolled to on the last frame.
     last: gpui_kit::Pixels,
+    /// A place to put back after coming to this conversation from another, with
+    /// the frames it has held there and the frames tried. A conversation is laid
+    /// out over a few frames, short at first, which would cut the place off.
+    restore: Option<(gpui_kit::Pixels, u8, u8)>,
 }
 
 impl Default for Pin {
@@ -256,6 +260,7 @@ impl Default for Pin {
         Self {
             on: true,
             last: gpui_kit::Pixels::default(),
+            restore: None,
         }
     }
 }
@@ -2576,6 +2581,8 @@ impl CodeView {
         if let Some(before) = self.reading.replace(session_id.to_owned()) {
             self.places.insert(before, left);
         }
+        // A reader who was not at the end is put back where they were.
+        self.pin.restore = (!self.pin.on).then_some((self.pin.last, 0, 0));
         // Nothing is kept for an agent that is no longer listed.
         self.places
             .retain(|id, _| snapshot.rows.iter().any(|row| row.id == *id));
@@ -2618,7 +2625,29 @@ impl CodeView {
         let offset = self.scroll.offset().y;
         let slack = t.layout.control_height.to_pixels(window.rem_size());
         let end = -self.scroll.max_offset().y;
-        if offset <= end + t.layout.hairline {
+        if let Some((wanted, held, tried)) = self.pin.restore {
+            /// Frames the place must hold, and the most tried before giving up
+            /// (the conversation may have become shorter than the place).
+            const HELD: u8 = 3;
+            const TRIED: u8 = 40;
+            let held = if (offset - wanted).abs() <= t.layout.hairline {
+                held + 1
+            } else {
+                self.scroll
+                    .set_offset(gpui_kit::point(self.scroll.offset().x, wanted));
+                0
+            };
+            self.pin.last = wanted;
+            if held >= HELD || tried >= TRIED {
+                self.pin.restore = None;
+            } else {
+                self.pin.restore = Some((wanted, held, tried + 1));
+                let page = cx.weak_entity();
+                window.on_next_frame(move |_, cx| {
+                    page.update(cx, |_, cx| cx.notify()).ok();
+                });
+            }
+        } else if offset <= end + t.layout.hairline {
             self.pin.on = true;
         } else if offset > self.pin.last {
             // Scrolled up, however little: a reader a line above the end is
