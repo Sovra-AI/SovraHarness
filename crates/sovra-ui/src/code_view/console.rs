@@ -74,6 +74,20 @@ impl CodeView {
             cx.theme().foreground
         });
         let paper = t.terminal_colour(style.bg);
+        // A program that paints its own background and leaves the text colour alone
+        // expects it to show: take whichever of the pane's two colours stands out.
+        let ink = match paper {
+            Some(paper) if style.fg == sovra_core::code::console::ConsoleColor::Default => {
+                let (text, page) = (cx.theme().foreground, t.code_background);
+                let (light, dark) = if text.l > page.l {
+                    (text, page)
+                } else {
+                    (page, text)
+                };
+                if paper.l < 0.5 { light } else { dark }
+            }
+            _ => ink,
+        };
         // The cursor is the reverse of what it sits on, as is inverse text.
         let (ink, paper) = if style.inverse == span.cursor {
             (ink, paper)
@@ -334,6 +348,7 @@ impl CodeView {
                     .id("code-console-earlier")
                     .test_support()
                     .role(Role::Status)
+                    .aria_label("Showing earlier output. Typing returns to the newest.")
                     .w_full()
                     .min_w_0()
                     .flex_wrap()
