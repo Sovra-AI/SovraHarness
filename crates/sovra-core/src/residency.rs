@@ -230,7 +230,7 @@ pub struct Tracker {
     goals: BTreeSet<String>,
     /// Session and call id of each command running in the background.
     commands: BTreeSet<(String, String)>,
-    terminals: BTreeSet<String>,
+    terminals: BTreeSet<(String, u32)>,
     replies: usize,
     training: bool,
     phone_access: bool,
@@ -274,7 +274,7 @@ impl Tracker {
                 let known = |id: &str| sessions.iter().any(|session| session.id == id);
                 self.goals.retain(|id| known(id));
                 self.commands.retain(|(id, _)| known(id));
-                self.terminals.retain(|id| known(id));
+                self.terminals.retain(|(id, _)| known(id));
             }
             CodeEvent::GoalChanged { session_id, goal } => {
                 if goal
@@ -294,12 +294,17 @@ impl Tracker {
                     self.commands.remove(&key);
                 }
             }
-            CodeEvent::Console { session_id, screen } => {
+            CodeEvent::Console {
+                session_id,
+                console,
+                screen,
+            } => {
+                let key = (session_id.clone(), *console);
                 // A shell that has ended leaves its last picture behind.
                 if screen.as_ref().is_some_and(|screen| screen.ended.is_none()) {
-                    self.terminals.insert(session_id.clone());
+                    self.terminals.insert(key);
                 } else {
-                    self.terminals.remove(session_id);
+                    self.terminals.remove(&key);
                 }
             }
             // Every command of the session has ended, however it ended.
@@ -309,7 +314,7 @@ impl Tracker {
             CodeEvent::Archived { session_id } => {
                 self.goals.remove(session_id);
                 self.commands.retain(|(id, _)| id != session_id);
-                self.terminals.remove(session_id);
+                self.terminals.retain(|(id, _)| id != session_id);
             }
             _ => {}
         }

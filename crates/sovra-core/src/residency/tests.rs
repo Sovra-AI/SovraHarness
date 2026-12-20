@@ -54,6 +54,7 @@ fn call(id: &str, call_id: &str, state: CallState) -> CodeEvent {
             call_id: call_id.into(),
             kind: CallKind::Command,
             summary: "npm run dev".into(),
+            request: None,
             state,
             note: None,
             output: String::new(),
@@ -238,10 +239,12 @@ fn a_background_command_outlives_its_turn_and_counts_until_it_ends() {
 #[test]
 fn a_terminal_counts_while_its_shell_runs() {
     let mut tracker = loaded(&["a"]);
-    let console = |screen| CodeEvent::Console {
+    let numbered = |console, screen| CodeEvent::Console {
         session_id: "a".into(),
+        console,
         screen,
     };
+    let console = |screen| numbered(1, screen);
     assert_eq!(
         code(&mut tracker, console(Some(ConsoleScreen::default()))).terminals,
         1
@@ -252,7 +255,16 @@ fn a_terminal_counts_while_its_shell_runs() {
     };
     assert!(!code(&mut tracker, console(Some(ended))).stays());
     code(&mut tracker, console(Some(ConsoleScreen::default())));
-    assert!(!code(&mut tracker, console(None)).stays());
+    // Each of an agent's terminals counts, and one that ends leaves the other.
+    let second = numbered(2, Some(ConsoleScreen::default()));
+    assert_eq!(code(&mut tracker, second).terminals, 2);
+    assert_eq!(code(&mut tracker, console(None)).terminals, 1);
+    assert!(!code(&mut tracker, numbered(2, None)).stays());
+    code(&mut tracker, numbered(2, Some(ConsoleScreen::default())));
+    let archived = CodeEvent::Archived {
+        session_id: "a".into(),
+    };
+    assert_eq!(code(&mut tracker, archived).terminals, 0);
 }
 
 #[test]

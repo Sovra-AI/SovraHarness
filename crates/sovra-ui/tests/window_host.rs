@@ -163,6 +163,7 @@ impl Host {
 
 fn agent(number: u32, id: &str, title: &str) -> CodeSessionSummary {
     CodeSessionSummary {
+        last_active: None,
         number: Some(number),
         thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
         engine: Some("claude".into()),
@@ -671,6 +672,7 @@ fn the_keyboard_returns_to_the_pane_when_its_button_goes_in_a_second_window(
     let step = |state| CodeEvent::Call {
         session_id: "three".into(),
         call: CodeCall {
+            request: None,
             call_id: "c1".into(),
             kind: CallKind::Command,
             summary: "Run the tests: cargo test".into(),
@@ -764,6 +766,7 @@ fn thousands_of_events_are_read_with_no_window(cx: &mut TestAppContext) {
             .send_blocking(Event::Code(CodeEvent::Call {
                 session_id: "two".into(),
                 call: CodeCall {
+                    request: None,
                     call_id: format!("c{step}"),
                     kind: CallKind::Command,
                     summary: format!("Step {step}"),
@@ -784,6 +787,7 @@ fn thousands_of_events_are_read_with_no_window(cx: &mut TestAppContext) {
         CodeEvent::Call {
             session_id: "two".into(),
             call: CodeCall {
+                request: None,
                 call_id: "ask".into(),
                 kind: CallKind::Command,
                 summary: "Run the tests".into(),

@@ -472,6 +472,7 @@ fn a_stop_from_outside_leaves_without_asking(cx: &mut TestAppContext) {
 
 fn agent(number: u32, id: &str) -> CodeSessionSummary {
     CodeSessionSummary {
+        last_active: None,
         number: Some(number),
         thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
         engine: Some("claude".into()),
@@ -518,6 +519,7 @@ fn a_request_with_no_window_allows_nothing_and_its_notice_opens_that_agent(
         CodeEvent::Call {
             session_id: "two".into(),
             call: CodeCall {
+                request: None,
                 call_id: "ask".into(),
                 kind: CallKind::Command,
                 summary: "Run the tests".into(),
