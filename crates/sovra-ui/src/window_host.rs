@@ -169,11 +169,15 @@ pub fn show(cx: &mut App) -> bool {
 
 fn window_options(cx: &App) -> WindowOptions {
     let layout = design::tokens(cx).layout;
-    // The place it had, unless that display is gone.
-    let before = cx.global::<AppWindow>().bounds.filter(|bounds| {
-        cx.displays()
-            .iter()
-            .any(|display| display.bounds().intersects(&bounds.get_bounds()))
+    // The place it had, moved back into sight when the displays have changed.
+    let displays: Vec<_> = cx.displays().iter().map(|one| one.bounds()).collect();
+    let before = cx.global::<AppWindow>().bounds.and_then(|before| {
+        let seen = design::on_screen(before.get_bounds(), &displays)?;
+        Some(match before {
+            WindowBounds::Windowed(_) => WindowBounds::Windowed(seen),
+            WindowBounds::Maximized(_) => WindowBounds::Maximized(seen),
+            WindowBounds::Fullscreen(_) => WindowBounds::Fullscreen(seen),
+        })
     });
     WindowOptions {
         window_bounds: Some(

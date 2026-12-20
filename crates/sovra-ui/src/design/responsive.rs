@@ -279,6 +279,44 @@ pub fn initial_window_bounds(cx: &App) -> Bounds<Pixels> {
     Bounds::centered(None, fitted, cx)
 }
 
+/// Where a window that was at `before` opens again: there when all of it can be seen,
+/// also across two displays, or else moved and shrunk into the display that shows most
+/// of it. `None` when no display shows any of it.
+#[must_use]
+pub fn on_screen(before: Bounds<Pixels>, displays: &[Bounds<Pixels>]) -> Option<Bounds<Pixels>> {
+    let area = |bounds: Bounds<Pixels>| {
+        bounds.size.width.as_f32().max(0.) * bounds.size.height.as_f32().max(0.)
+    };
+    let seen: f32 = displays
+        .iter()
+        .map(|one| area(one.intersect(&before)))
+        .sum();
+    if seen >= area(before) - 1. {
+        return Some(before);
+    }
+    let home = displays
+        .iter()
+        .filter(|one| one.intersects(&before))
+        .max_by(|a, b| area(a.intersect(&before)).total_cmp(&area(b.intersect(&before))))?;
+    let fitted = size(
+        before.size.width.min(home.size.width),
+        before.size.height.min(home.size.height),
+    );
+    Some(Bounds::new(
+        gpui_kit::point(
+            before
+                .left()
+                .min(home.right() - fitted.width)
+                .max(home.left()),
+            before
+                .top()
+                .min(home.bottom() - fitted.height)
+                .max(home.top()),
+        ),
+        fitted,
+    ))
+}
+
 /// Large displays get proportionally more room (up to the preferred size),
 /// small ones shrink toward the minimum.
 fn fit_window(preferred: Size<Pixels>, room: Size<Pixels>, min: Size<Pixels>) -> Size<Pixels> {
@@ -304,6 +342,27 @@ mod tests {
         assert!((fit_within(90., reserve, cap).0 - 28.75).abs() < f32::EPSILON);
         // Nothing negative, however small.
         assert!(fit_within(2., reserve, cap).0.abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn a_window_opens_again_where_all_of_it_can_be_seen() {
+        let at = |x: f32, y: f32, width: f32, height: f32| {
+            Bounds::new(gpui_kit::point(px(x), px(y)), size(px(width), px(height)))
+        };
+        let left = at(0., 0., 1920., 1080.);
+        let right = at(1920., 0., 2560., 1440.);
+        let both = [left, right];
+        for kept in [at(100., 80., 1280., 820.), at(1500., 100., 1000., 700.)] {
+            assert_eq!(on_screen(kept, &both), Some(kept), "seen in full");
+        }
+        // It ran off the corner, and it was larger than the display that is left.
+        assert_eq!(
+            on_screen(at(1200., 600., 1280., 820.), &[left]),
+            Some(at(640., 260., 1280., 820.))
+        );
+        assert_eq!(on_screen(at(1800., 0., 2560., 1440.), &[left]), Some(left));
+        // The display it was on is gone.
+        assert_eq!(on_screen(at(2400., 100., 1280., 820.), &[left]), None);
     }
 
     #[test]
