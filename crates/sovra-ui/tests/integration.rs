@@ -31,3 +31,4 @@ mod remote_control;
 mod shell;
 mod styling;
 mod teams_artifacts;
+mod window_host;

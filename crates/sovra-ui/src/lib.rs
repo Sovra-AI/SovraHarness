@@ -68,6 +68,7 @@ mod terminal_card;
 mod terminal_settings;
 mod training_view;
 mod widgets;
+mod window_bound;
 mod work_log;
 
 use gpui_kit::component::TitleBar;
@@ -111,6 +112,7 @@ pub fn init(client: Client, cx: &mut App) {
     gpui_kit::init(cx);
     design::init(cx);
     code_view::init(cx);
+    window_bound::init(cx);
     cx.set_global(RuntimeClient(client));
     cx.on_app_quit(|cx| {
         let client = cx.global::<RuntimeClient>().0.clone();

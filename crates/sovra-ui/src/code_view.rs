@@ -527,6 +527,8 @@ pub(crate) struct CodeView {
     /// The pin picked in the Pins view: service id, pin map id, physical pin.
     pin_selection: Option<(String, &'static str, u8)>,
     _subscriptions: Vec<Subscription>,
+    /// Kept by the window that shows Code, so made again for each one.
+    focus_lost: Option<Subscription>,
 }
 
 impl CodeView {
@@ -744,10 +746,9 @@ impl CodeView {
         ];
         let new_agent = new_agent::NewAgent::new(window, cx);
         let mut subscriptions = subscriptions;
-        subscriptions.push(cx.on_focus_lost(window, Self::keyboard_lost));
         subscriptions.extend(device_events);
         subscriptions.extend(new_agent.events(window, cx));
-        Self {
+        let mut view = Self {
             shell,
             width_class: design::WidthClass::Compact,
             panels: OpenPanels::default(),
@@ -848,7 +849,18 @@ impl CodeView {
             tab_body: TabBody::File,
             pin_selection: None,
             _subscriptions: subscriptions,
-        }
+            focus_lost: None,
+        };
+        view.attached(window, cx);
+        view
+    }
+
+    /// Makes what belongs to the window showing Code: for the first window, and
+    /// again for each later one.
+    pub(crate) fn attached(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_lost = Some(cx.on_focus_lost(window, Self::keyboard_lost));
+        // The next frame gives the keyboard to the page, as when Code is opened.
+        self.drawn = None;
     }
 
     /// Whether the Files rail docks beside the main pane. Editors dock their file tree

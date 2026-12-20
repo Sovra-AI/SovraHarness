@@ -6,9 +6,10 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, TestSupportExt as _, Window, div, img,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _, Window,
+    div, img,
 };
 use sovra_core::bug_reports::BugReportBanner;
 use sovra_core::models::ChromeKey;
@@ -229,6 +230,8 @@ pub struct Shell {
     turn_ticker: Option<Task<()>>,
     /// Last title handed to the OS, so it is only sent when the page changes.
     window_title: String,
+    /// The window that shows this shell now; see [`Self::reattach`].
+    window: AnyWindowHandle,
     file_picker: Option<Task<()>>,
     next_attachment_id: u64,
     _events: Task<()>,
@@ -469,7 +472,6 @@ impl Shell {
                 cx.notify();
             }
         });
-        let development_window = window.window_handle();
         let task = cx.spawn(async move |this, cx| {
             while let Ok(event) = events.recv().await {
                 // Streamed tokens arrive far faster than frames. Wait out one frame
@@ -1186,21 +1188,25 @@ impl Shell {
                 if applied.is_err() {
                     break; // view dropped
                 }
+                // Read for every batch: the shell can be shown in a later window.
+                let Ok(shown_in) = this.read_with(cx, |shell, _| shell.window) else {
+                    break;
+                };
                 for alert in &alerts {
                     let shell = this.clone();
-                    let _ = development_window.update(cx, |_, window, cx| {
+                    let _ = shown_in.update(cx, |_, window, cx| {
                         crate::notifications_view::alert(shell, alert, window, cx);
                     });
                 }
                 // The result of adding a plugin, told wherever the person is.
                 if let Ok(Some(toast)) = this.update(cx, |shell, _| shell.plugins.toast.take()) {
                     let shell = this.clone();
-                    let _ = development_window.update(cx, |_, window, cx| {
+                    let _ = shown_in.update(cx, |_, window, cx| {
                         crate::plugin_browser::show_toast(shell, toast, window, cx);
                     });
                 }
                 if clear_login_password {
-                    let _ = development_window.update(cx, |_, window, cx| {
+                    let _ = shown_in.update(cx, |_, window, cx| {
                         if return_from_google {
                             window.activate_window();
                         }
@@ -1234,7 +1240,7 @@ impl Shell {
                     else {
                         continue;
                     };
-                    let output = development_window.update(cx, |_, window, cx| {
+                    let output = shown_in.update(cx, |_, window, cx| {
                         let allowed = this.upgrade().is_some_and(|shell| {
                             let shell = shell.read(cx);
                             shell
@@ -1298,7 +1304,7 @@ impl Shell {
                     });
                 }
                 for (generation, request_id, request, deadline) in development_requests {
-                    let output = development_window.update(cx, |_, window, cx| {
+                    let output = shown_in.update(cx, |_, window, cx| {
                         let allowed = this.upgrade().is_some_and(|shell| {
                             let shell = shell.read(cx);
                             shell.state.development.accepts(&generation)
@@ -1509,11 +1515,33 @@ impl Shell {
             _github_try_asking: github_try_asking,
             turn_ticker: None,
             window_title: String::new(),
+            window: window.window_handle(),
             transcript: cx.new(|_| crate::chat_view::Transcript::new(shell_handle)),
             sidebar,
             _sidebar_changes: sidebar_changes,
             _events: task,
         }
+    }
+
+    /// Shows this shell in a new window after its earlier one was closed. Call it
+    /// while the new window is being built, before the shell is drawn there.
+    ///
+    /// GPUI keeps some registrations with a window and drops them with it, so each
+    /// of them is made again here. Everything else (the open page, drafts, agents)
+    /// lives in the shell and needs nothing.
+    pub fn reattach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.window = window.window_handle();
+        // The new window has the app's plain title until it is told.
+        self.window_title.clear();
+        // Root's Tab bindings need a focus path, as in `new`.
+        self.focus_handle.focus(window, cx);
+        // The old window went without telling the box it lost the keyboard.
+        self.chat.composer_focused = false;
+        crate::window_bound::rebind(window, cx);
+        self.code_view
+            .update(cx, |view, cx| view.attached(window, cx));
+        self.ai_tiers
+            .update(cx, |view, cx| view.attached(window, cx));
     }
 
     /// State changed: redraw the shell and the cached conversation view.

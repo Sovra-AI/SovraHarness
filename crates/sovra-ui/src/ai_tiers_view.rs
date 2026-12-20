@@ -160,6 +160,8 @@ pub(crate) struct AiTiersView {
     /// Why the last change was not kept, said on this page.
     problem: Option<String>,
     _subscriptions: Vec<Subscription>,
+    /// Tied to the window showing the pickers; see [`Self::attached`].
+    models_changes: Option<Subscription>,
 }
 
 impl std::fmt::Debug for AiTiersView {
@@ -179,7 +181,6 @@ impl AiTiersView {
         let tier_thinking = [(); 3].map(|()| new_selector(thinking_choices(), window, cx));
         let test_input = cx.new(|cx| InputState::new(window, cx).placeholder(TEST_QUESTION));
         let mut subscriptions = vec![
-            cx.observe_in(&models, window, |view, _, window, cx| view.sync(window, cx)),
             cx.subscribe_in(
                 &chat_thinking,
                 window,
@@ -247,9 +248,23 @@ impl AiTiersView {
             awaiting: None,
             problem: None,
             _subscriptions: subscriptions,
+            models_changes: None,
         };
-        view.sync(window, cx);
+        view.attached(window, cx);
         view
+    }
+
+    /// Follows the model list in this window: for the first one, and again for each
+    /// later one. Filling a picker needs a window, so what changed while there was
+    /// none is caught up here. Bound to the window by its handle, because
+    /// `observe_in` keeps looking for a closed window until this page is drawn again.
+    pub(crate) fn attached(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        self.models_changes = Some(window.observe(&self.models, cx, move |_, window, cx| {
+            // Fails only once the page is gone, and the subscription goes with it.
+            let _ = view.update(cx, |view, cx| view.sync(window, cx));
+        }));
+        self.sync(window, cx);
     }
 
     /// The level the chat picker is showing. My AIs and the composer share this picker.
