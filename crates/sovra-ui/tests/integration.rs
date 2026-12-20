@@ -29,6 +29,8 @@ mod native_surface;
 mod people;
 mod remote_control;
 mod shell;
+mod silent_copy;
 mod styling;
 mod teams_artifacts;
 mod window_host;
+mod window_life;

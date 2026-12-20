@@ -224,7 +224,7 @@ the server and starts `ollama serve` if needed. Connection checks, refreshes and
 explicit downloads also prepare the server. Startup waits up to 30 seconds and
 reports missing installations or startup failures. Remote servers, HTTPS and
 reverse-proxy paths remain externally managed. Existing services stay running
-when Sovra closes; servers started by Sovra belong to its runtime.
+when Sovra quits; servers started by Sovra belong to its runtime.
 
 Discovery uses `/api/tags` and bounded
 `/api/show` requests for context, model family, parameter size, quantization and

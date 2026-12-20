@@ -236,6 +236,9 @@ are the source users build. Every agent owns keeping the source version and chan
   build + launch with `SOVRA_DEV=1`. Saving source does **not** rebuild or
   relaunch the app. The human (or an agent when asked) reloads by running
   `cargo xtask dev` again. See `docs/development.md`.
+- When the earlier build is still running, `cargo xtask dev` shows it instead of starting
+  the new one. `cargo xtask dev --replace` saves and stops it first, agents included: use
+  it only on a copy you started.
 - Do **not** start Watchexec, `cargo watch`, or any auto-rebuild loop for this
   app. Do not invent a competing live-reload workflow.
 - Prefer `cargo xtask dev` over launching `target/.../sovra` directly when you

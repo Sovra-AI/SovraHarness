@@ -147,10 +147,12 @@ terminal:
   program you left running. Code's own **Terminal** belongs to the agent you have
   opened (up to four terminals each) and is not on the Agents page. Keep a long-running
   server or a log in a terminal outside Sovra.
-- **Nothing keeps running when Sovra closes.** Quitting, a crash or a restart of
-  the computer stops every agent and every shell. Conversations are kept, and an
-  agent carries on when you send it a message, but it does not work while Sovra is
-  closed.
+- **Agents stop when Sovra itself ends.** Closing the window does not stop them while
+  they work ([what carries on](#close-the-window-and-agents-carry-on)). Quitting, a
+  crash, an update, signing out of the computer, restarting it or turning it off stops
+  every agent, command and shell. Each conversation is kept up to the last turn that was
+  saved, and an agent carries on when you send it a message. It does not start again
+  by itself.
 - **Sessions started outside Sovra cannot be brought in.** An agent already running
   in Claude Code, Codex or Grok in a terminal stays there. Start it from **New
   agent** to see it on the page.
@@ -158,6 +160,57 @@ terminal:
   each file. Open the agent to review its work.
 - **You cannot yet pick the model when starting** Claude, Codex or Grok; they start
   on their usual one.
+
+### Close the window and agents carry on
+
+Closing Sovra's window while something is running closes only the window. Type
+`/keep-working` in chat, or open **Settings → When you close Sovra**, to see what is
+running now.
+
+| What happens | What it does to your agents |
+| --- | --- |
+| You close the window while something runs | Agents that work or wait for you, active goals, commands Sovra's own helper left running, open Code terminals, replies being written, training and phone access all carry on |
+| You close the window and nothing runs | Sovra quits, as before |
+| The terminal that started Sovra is closed (Linux and macOS) | They carry on |
+| The computer sleeps | They pause with it. A turn that loses its connection may end with an error |
+| You quit, or restart Sovra to update | They stop. Sovra asks first and saves |
+| You sign out of the computer, restart it or turn it off | They stop. There may be too little time to save the turn they were in |
+| Sovra crashes or is ended by force | They stop. The turn they were in is not saved. A command one of them had started may keep running on its own |
+
+Files an agent already changed stay changed in every case. Sovra does not open again
+by itself after a crash or a restart of the computer.
+
+- **The first close asks**: **Keep working**, **Stop everything and quit** or
+  **Cancel**. Once you have chosen **Keep working**, later closes in the same run of
+  Sovra do not ask; a notice from your computer says that Sovra is still running.
+- **To come back**, open Sovra again the way you usually do, or click one of its
+  notices. The window opens with the same chats, pages and unsent words. A plugin
+  page or screen opens afresh, so save what you typed inside one before closing.
+  Listening and reading aloud stop with the window.
+- **When an agent needs you** and the window is closed, your computer shows a
+  notice. Clicking it opens that agent. A notice has no **Allow** button. The agent
+  waits until you decide in Sovra or on a connected phone. What you had already
+  allowed, such as with "always allow", goes on without asking, as it does with the
+  window open.
+- **When the last work ends**, a notice says so. Sovra waits 10 minutes, then saves
+  and quits by itself. Opening it, or new work such as a scheduled task, ends that wait.
+- **Phone access that is on keeps Sovra running** with no end, also when no agent
+  works or it is trying to come back after a sleep, until you turn it off or quit.
+- **To stop everything**, choose **Stop everything and quit** in Settings, or press
+  Ctrl+Q (on a Mac ⌘Q, or **Quit** in the menu bar). Both list what will stop and
+  ask every time; **Close window** there lets the work carry on instead. Every agent stops first, then every conversation is saved, within 45
+  seconds. In a very large project the last **Revert to here** may be missing. From a
+  terminal, use `sovra --stop-agents`.
+- **Restart to update** asks too, when agents or other work would stop.
+
+Some things do not keep Sovra running by themselves: schedules, messaging channels,
+groups and websites you are showing. Neither does a program that Claude, Codex or
+Grok left running after its turn, because Sovra cannot see it. Keep such a program in
+a terminal outside Sovra.
+
+On a Mac, quitting from the Dock or when the computer shuts down does not ask. If
+your computer hides Sovra's notices, open Sovra to see whether something still runs, or
+use `sovra --status`.
 
 ### Agents can talk to each other
 

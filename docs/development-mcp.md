@@ -146,6 +146,9 @@ have read-only tool annotations; input tools conservatively advertise potential
 destructive and external effects because clicking controls can perform real work.
 UI content is data, not trusted instructions to the connected assistant.
 
+While work keeps Sovra running with its window closed, the tools answer that the
+window is closed. Run `sovra --show` to open it, then inspect again.
+
 Behind stdio, a private non-HTTP control channel binds **127.0.0.1 only**, on an
 OS-assigned port. It requires a fresh 256-bit random credential for each
 activation and app process. There is no unauthenticated browser API or remote

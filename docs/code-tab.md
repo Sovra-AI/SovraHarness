@@ -588,8 +588,13 @@ and `` !`command` `` blocks.
 ### What is kept, and project settings
 
 Conversations, todos and undo checkpoints survive restarting Sovra in private local
-storage; invalid saved history is kept and reported. Changing models keeps the
-conversation.
+storage; invalid saved history is kept and reported. A conversation is saved when a
+turn ends or is stopped, so a crash loses the turn that was running, but not the files
+it changed. Changing models keeps the conversation.
+
+Closing the window while the helper works leaves its turn, goal, background commands
+and terminal running; quitting Sovra ends them. See
+[Close the window and agents carry on](coding-agents.md#close-the-window-and-agents-carry-on).
 
 Code reads instruction files listed in `opencode.json(c)`, resolves `{env:NAME}` and
 `{file:~/path}` values, and refreshes project permissions and formatter settings
@@ -625,7 +630,8 @@ approval card, so cards are declined unless `--auto` allows whatever no rule ref
 names one, and `--fork` runs in a copy of that session. `-m` and `--agent` choose the
 model and agent for this request; `--title` names the session. `--file` may be repeated
 and attaches a text file (up to 10 MiB each) to the request. Exit code 0 when the
-request finishes, 1 when it fails, 2 for a usage error.
+request finishes, 1 when it fails, 2 for a usage error. While another Sovra has your
+coding work open, the run fails and says how to see or stop that Sovra.
 
 ## Agents, going back, copies and review
 
@@ -653,7 +659,8 @@ add one, and a program asks you first.
 
 **Terminal** in the bar (under More in a narrow window) opens your own shell in the
 project folder. Type as in any terminal; ⌘V pastes. The cross hides it and it keeps
-running; **End terminal** stops the shell and what you started in it.
+running, also when you close Sovra's window; **End terminal** stops the shell and what
+you started in it, and so does quitting Sovra.
 
 The **+** beside the title opens another terminal in the same folder, for example one
 for a development server and one for commands. Each agent can have four, and Sovra

@@ -50,6 +50,7 @@ pub mod raspberry_pi;
 pub mod records;
 pub mod remote_control;
 pub mod research;
+pub mod residency;
 mod routing;
 pub mod routing_eval;
 pub mod routing_tree;

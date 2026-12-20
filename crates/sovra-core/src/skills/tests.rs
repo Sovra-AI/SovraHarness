@@ -85,6 +85,33 @@ fn builtins_are_valid_unique_and_aliases_resolve() {
 }
 
 #[test]
+fn keep_working_opens_what_closing_does_and_says_what_still_stops_agents() {
+    let catalog = SkillCatalog::default();
+    for shortcut in ["/keep-working", "/run-in-background", "/when-i-close"] {
+        let found = catalog.resolve(shortcut).unwrap().unwrap();
+        assert_eq!(found.skill.name, "keep-working", "{shortcut}");
+        assert_eq!(found.skill.kind, SkillKind::Action(SkillAction::Closing));
+    }
+    let copy = catalog.find("keep-working").unwrap().friendly_card_copy();
+    assert_eq!(
+        copy.friendly_title,
+        "Keep agents working when I close Sovra"
+    );
+    assert!(copy.sample_draft.starts_with("/keep-working"));
+    assert!(copy.example_display.contains("close Sovra"));
+    // Never a promise the app does not keep.
+    for ends in [
+        "crash",
+        "update",
+        "signing out",
+        "restarting",
+        "turning it off",
+    ] {
+        assert!(copy.summary.contains(ends), "{ends}");
+    }
+}
+
+#[test]
 fn rejects_collisions_including_disabled_skills_and_aliases() {
     let mut skills = builtin_skills();
     let mut duplicate = skills[0].clone();

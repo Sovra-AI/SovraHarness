@@ -56,7 +56,7 @@ box.
 While Sovra is looking, it says **Looking through what has already happened.**
 If nothing qualifies, it says **Nothing has been found yet.** If it cannot
 look, it says **Sovra could not look for patterns just now. Nothing was sent
-off this computer.** Closing Sovra clears this history. The next time you open
+off this computer.** Quitting Sovra clears this history. The next time you open
 it, before anything new happens, the empty sentence is back.
 
 The same section is [What has happened](knowledge.md#what-has-happened). Each

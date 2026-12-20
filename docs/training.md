@@ -529,7 +529,7 @@ has cannot be started.
 - **Progress, Pause, Cancel.** The card shows how much has arrived, the speed
   and the time left. **Pause** keeps what arrived; **Cancel** deletes it.
 - **It picks up where it stopped.** After a pause, a lost connection or
-  closing Sovra, **Continue** asks Hugging Face only for the rest of the file.
+  quitting Sovra, **Continue** asks Hugging Face only for the rest of the file.
 - **Disk space first.** Before starting, Sovra checks there is room for the
   rest of the download plus 512 MB to spare, and says how much to free if not.
 - **Checked before use.** Each file is checked against its pinned size and
@@ -581,7 +581,7 @@ A short text gets the lower number of steps so even a few paragraphs make a
 visible difference; a long one stops at the higher number.
 
 Teaching gives way whenever you chat or talk to a taught model, and saves its
-progress every minute. **Pause**, a crash or closing Sovra keeps everything up
+progress every minute. **Pause**, a crash or quitting Sovra keeps everything up
 to the last save; **Continue** carries on from exactly that step, reading the
 lessons in the same order. **Finish now and keep what it learned** saves the
 helper as it is. One real model is taught at a time, and not while a small
@@ -836,16 +836,16 @@ temporary file and a rename, so a crash leaves the previous file intact.
 | `tune/run.json` | The current or last teaching run: its choices, progress and chart, never the text |
 | `tune/run.txt`, `tune/run.checkpoint` | **The text** an unfinished teaching run learns from, and where it is. Removed once its taught model is saved. |
 
-A run is saved when it is paused, stopped, finished and when Sovra closes, and
+A run is saved when it is paused, stopped, finished and when Sovra quits, and
 every few seconds to a minute while it runs, depending on how long a save takes.
 A crash therefore loses at most that much training. While helpers are joined it
 is also saved before each piece of work leaves and before each update is
-acknowledged. Closing Sovra leaves an unfinished run paused; reopening never
+acknowledged. Closing the window lets a run carry on; quitting Sovra leaves it paused; reopening never
 starts training by itself. Runs saved by Sovra 0.5.0 (`run-<id>.json`) still
 open, as a **Starter** run.
 
 Keep backups private: run files contain your text and are not encrypted by
-Sovra. Close Sovra before copying the folder. The previous `knowledge-set/` is
+Sovra. Quit Sovra before copying the folder. The previous `knowledge-set/` is
 replaced when you make a new one. Finishing or explicitly discarding a teaching
 run removes its working text and
 checkpoint; cancelling or removing a model download deletes that download.

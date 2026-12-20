@@ -137,6 +137,27 @@ impl Shell {
         cx.notify();
     }
 
+    /// Closes the open screen with its window. Says which one it was when its page was
+    /// up and belongs to the chat that is open; its card in the chat opens any other.
+    pub(crate) fn take_screen(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        let live = |open: &OpenScreen| matches!(open.stage, Stage::Live(..) | Stage::Opening);
+        if !self.screen.open.as_ref().is_some_and(live) {
+            return None;
+        }
+        let open = self.screen.open.take()?;
+        if let Stage::Live(_, page) = &open.stage {
+            page.update(cx, |page, _| page.close_page());
+        }
+        (open.chat == self.state.session_id).then_some(open.id)
+    }
+
+    pub(crate) fn reopen_screen(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.state.route == sovra_core::ScreenRoute::MainWorkspace && self.screen.open.is_none()
+        {
+            self.start_screen(id, false, cx);
+        }
+    }
+
     fn shown_screen(&self) -> Option<&OpenScreen> {
         self.screen.open.as_ref().filter(|open| {
             open.chat == self.state.session_id && self.state.active_tab == NavTab::Chat

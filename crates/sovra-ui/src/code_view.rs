@@ -863,6 +863,12 @@ impl CodeView {
         self.drawn = None;
     }
 
+    /// The folder picker belongs to the window that goes. Its answer may never come,
+    /// and the page must not wait for it in the next one.
+    pub(crate) fn window_closing(&mut self) {
+        self.picking = false;
+    }
+
     /// Whether the Files rail docks beside the main pane. Editors dock their file tree
     /// from a laptop-sized pane, well below the window's own side-pane threshold.
     fn files_dock(&self) -> bool {

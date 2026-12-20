@@ -51,6 +51,14 @@ the direct route has changed, scan a fresh pairing code. The flag is a JSON `tru
 `remote-control/keep-on.json`, beside the phone list; a missing or damaged file
 means off.
 
+Phone access counts as running work: while it is on, closing Sovra's window leaves
+Sovra running, so the phone stays connected, also when no agent works
+([what carries on](coding-agents.md#close-the-window-and-agents-carry-on)). It ends
+when the last phone is disconnected or you quit Sovra. The list
+of agents, allowing a step, answers and messages keep working. Anything that needs the
+computer's screen is answered "Sovra's window is closed on the computer", and the phone
+cannot open the window. A phone cannot quit Sovra either.
+
 Sleep does not unpair a phone. While the computer is asleep a phone cannot reach
 it. When it wakes, a gap of more than 30 seconds between the one-second checks
 (the monotonic clock stops during sleep on macOS and Linux; both clocks jump on

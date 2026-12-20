@@ -259,7 +259,7 @@ async fn activate(
         Err(error) => {
             state.enabled = false;
             state.generation = None;
-            state.error = Some(error);
+            state.error = Some(endpoint::opening_problem(error));
         }
     }
 }

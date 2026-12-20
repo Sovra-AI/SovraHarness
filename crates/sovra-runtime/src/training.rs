@@ -439,10 +439,13 @@ impl Actor {
             tracing::warn!(%error, "the last training rounds could not be saved on quit");
         }
         self.stop_help();
+        // These wait on the network, so they are cut short: a helped computer that has
+        // gone would hold up quitting for a minute. A training step that is out still
+        // ends, because the runtime waits for its blocking work.
         if let Some(task) = self.help_task.take() {
+            task.abort();
             let _ = task.await;
         }
-        // These only wait on the network, so they are cut short.
         if let Some(task) = self.scout_task.take() {
             task.abort();
             let _ = task.await;

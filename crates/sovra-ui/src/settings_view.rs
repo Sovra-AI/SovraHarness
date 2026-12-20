@@ -70,9 +70,8 @@ impl ModelsView {
         let state = &self.updates;
         let send = |command: UpdateCommand| {
             move |_: &mut Self, _: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-                if command == UpdateCommand::Install
-                    && crate::remote_control_view::is_remote_input(cx)
-                {
+                if command == UpdateCommand::Install {
+                    crate::leaving::request_update(cx);
                     return;
                 }
                 let _ = cx
@@ -127,6 +126,39 @@ impl ModelsView {
     }
 }
 
+impl ModelsView {
+    /// What closing the window does, what is running now, and the way to end it all.
+    fn render_closing_section(cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let running = crate::window_host::residency(cx);
+        let label = if running.stays() {
+            "Stop everything and quit"
+        } else {
+            "Quit Sovra"
+        };
+        settings_section(
+            "settings-closing",
+            "When you close Sovra",
+            "If agents are working, or something else is running, only the window closes and the work carries on. Open Sovra again to see it. If nothing is running, Sovra quits. A crash, an update, or signing out of the computer, restarting it or turning it off stops your agents.",
+            cx,
+        )
+        .child(
+            div()
+                .id("settings-running-now")
+                .test_support()
+                .min_w_0()
+                .sovra_text(TextRole::Body, cx)
+                .child(running.sentence()),
+        )
+        .child(
+            h_flex().child(
+                design::button("settings-stop-and-quit", label, cx)
+                    .small()
+                    .on_click(|_, _, cx| crate::leaving::request_quit(cx)),
+            ),
+        )
+    }
+}
+
 pub(crate) fn settings_page(content: gpui_kit::AnyElement, cx: &App) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     v_flex()
@@ -155,6 +187,24 @@ impl ModelsView {
             return self.render_remote_page(cx).into_any_element();
         }
         let t = design::tokens(cx);
+        if self.closing_open {
+            let page = v_flex()
+                .w_full()
+                .max_w(t.layout.reading_width)
+                .min_w_0()
+                .flex_shrink_0()
+                .gap(t.space.small)
+                .child(
+                    design::button("settings-closing-back", "Back to Settings", cx)
+                        .small()
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.closing_open = false;
+                            cx.notify();
+                        })),
+                )
+                .child(Self::render_closing_section(cx));
+            return settings_page(page.into_any_element(), cx).into_any_element();
+        }
         if self.bug_reports_open {
             let page = v_flex()
                 .w_full()
@@ -235,6 +285,7 @@ impl ModelsView {
                     .child(Self::render_open_groups_section(cx))
                     .child(self.render_updates_section(cx))
                     .child(self.render_development_section(cx))
+                    .child(Self::render_closing_section(cx))
                     .child(self.render_always_context_section(cx))
                     .child(self.render_agent_behavior_section(cx))
                     .child(self.render_terminal_section(cx))

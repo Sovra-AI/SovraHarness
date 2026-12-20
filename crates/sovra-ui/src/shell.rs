@@ -107,6 +107,12 @@ enum SavedPage {
     Records,
 }
 
+/// A page in its own web view, which cannot outlive the window it is in.
+enum WebPage {
+    Plugin(String),
+    Screen(String),
+}
+
 /// A recent Pi reference either has a matching card or is only a text mention.
 /// The latter must not fall back to a different paired Pi.
 pub(crate) struct ChatPiReference {
@@ -232,6 +238,10 @@ pub struct Shell {
     window_title: String,
     /// The window that shows this shell now; see [`Self::reattach`].
     window: AnyWindowHandle,
+    /// Someone signed in or out with no window: empty the password box when one opens.
+    forget_password: bool,
+    /// The web pages the last window had, to open afresh in the next.
+    open_again: Vec<WebPage>,
     file_picker: Option<Task<()>>,
     next_attachment_id: u64,
     _events: Task<()>,
@@ -553,6 +563,15 @@ impl Shell {
                         sovra_core::Event::Notifications(
                             sovra_core::notifications::NotificationEvent::Alert(alert),
                         ) => Some(alert.clone()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                // What keeps Sovra running, and requests to show or stop it. They act
+                // on the window itself, so they wait until the shell is free.
+                let presence = batch
+                    .iter()
+                    .filter_map(|event| match event {
+                        sovra_core::Event::Presence(event) => Some(event.clone()),
                         _ => None,
                     })
                     .collect::<Vec<_>>();
@@ -1188,14 +1207,22 @@ impl Shell {
                 if applied.is_err() {
                     break; // view dropped
                 }
-                // Read for every batch: the shell can be shown in a later window.
+                for event in &presence {
+                    cx.update(|cx| crate::window_host::observe(event, cx));
+                }
+                // Read for every batch: the shell can be shown in a later window, or
+                // in none.
                 let Ok(shown_in) = this.read_with(cx, |shell, _| shell.window) else {
                     break;
                 };
-                for alert in &alerts {
-                    let shell = this.clone();
-                    let _ = shown_in.update(cx, |_, window, cx| {
-                        crate::notifications_view::alert(shell, alert, window, cx);
+                let in_front = shown_in
+                    .update(cx, |_, window, _| window.is_window_active())
+                    .unwrap_or(false);
+                if !in_front {
+                    cx.update(|cx| {
+                        for alert in &alerts {
+                            crate::system_notices::news(alert, cx);
+                        }
                     });
                 }
                 // The result of adding a plugin, told wherever the person is.
@@ -1206,7 +1233,7 @@ impl Shell {
                     });
                 }
                 if clear_login_password {
-                    let _ = shown_in.update(cx, |_, window, cx| {
+                    let cleared = shown_in.update(cx, |_, window, cx| {
                         if return_from_google {
                             window.activate_window();
                         }
@@ -1220,12 +1247,18 @@ impl Shell {
                                 });
                         }
                     });
+                    if cleared.is_err() {
+                        // Only a window can change a text box: the next one does,
+                        // before it is drawn.
+                        let _ = this.update(cx, |shell, _| shell.forget_password = true);
+                    }
                 }
                 if quit_to_install {
                     // Close the normal way so chats and settings are saved; the
-                    // installer is waiting for this process to end.
+                    // installer is waiting for this process to end. The person was
+                    // asked before the installer started.
                     tracing::info!("closing so the update can install");
-                    cx.update(|cx| cx.quit());
+                    cx.update(crate::window_host::begin_quit);
                 }
                 for event in remote_requests {
                     let sovra_core::remote_control::RemoteEvent::UiRequest {
@@ -1290,7 +1323,7 @@ impl Shell {
                         Ok(Err(error)) => Err(error),
                         Err(_) => Err(crate::remote_control_view::failure(
                             sovra_core::remote_control::ErrorCode::Disabled,
-                            "The app window was closed.",
+                            "Sovra's window is closed on the computer. Open Sovra there to see and use its screen.",
                         )),
                     };
                     let _ = this.update(cx, |_, cx| {
@@ -1327,7 +1360,7 @@ impl Shell {
                                 .await
                         }
                         Ok(Err(error)) => Err(error),
-                        Err(_) => Err("The app window was closed.".into()),
+                        Err(_) => Err("Sovra's window is closed. Open Sovra again (run `sovra --show`) to inspect or use its screen.".into()),
                     };
                     let _ = this.update(cx, |_, cx| {
                         let _ = cx.global::<RuntimeClient>().0.send(Command::Development(
@@ -1516,6 +1549,8 @@ impl Shell {
             turn_ticker: None,
             window_title: String::new(),
             window: window.window_handle(),
+            forget_password: false,
+            open_again: Vec::new(),
             transcript: cx.new(|_| crate::chat_view::Transcript::new(shell_handle)),
             sidebar,
             _sidebar_changes: sidebar_changes,
@@ -1537,11 +1572,42 @@ impl Shell {
         self.focus_handle.focus(window, cx);
         // The old window went without telling the box it lost the keyboard.
         self.chat.composer_focused = false;
+        if std::mem::take(&mut self.forget_password) {
+            self.login_password_input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
         crate::window_bound::rebind(window, cx);
         self.code_view
             .update(cx, |view, cx| view.attached(window, cx));
         self.ai_tiers
             .update(cx, |view, cx| view.attached(window, cx));
+        for page in std::mem::take(&mut self.open_again) {
+            match page {
+                WebPage::Plugin(id) => self.reopen_plugin_workspace(id, cx),
+                WebPage::Screen(id) => self.reopen_screen(id, cx),
+            }
+        }
+    }
+
+    /// The window is about to go and this shell stays. Everything that lives inside
+    /// that window, or makes no sense without one, ends here. May run twice.
+    pub(crate) fn window_closing(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.take_plugin_workspace(cx) {
+            self.open_again.push(WebPage::Plugin(id));
+        }
+        if let Some(id) = self.take_screen(cx) {
+            self.open_again.push(WebPage::Screen(id));
+        }
+        self.code_view.update(cx, |view, _| view.window_closing());
+        self.notifications_ui.open = false;
+        self.history_overlay_open = false;
+        // Nobody can see that the microphone is on, or stop a voice, without a window.
+        if self.voice.state.activity != sovra_core::voice::VoiceActivity::Idle
+            || self.voice.pending.is_some()
+            || self.voice.awaiting_playback
+        {
+            self.voice_command(sovra_core::voice::VoiceCommand::Stop, cx);
+        }
     }
 
     /// State changed: redraw the shell and the cached conversation view.
@@ -1958,6 +2024,7 @@ impl Shell {
         self.models.update(cx, |models, cx| {
             models.remote_only = false;
             models.bug_reports_open = false;
+            models.closing_open = false;
             models.groups_page = tab == NavTab::Groups;
             if tab == NavTab::Connections {
                 // Opening the tab shows the catalogue. A setup already in
@@ -3683,6 +3750,9 @@ impl Shell {
         // Both badges and the bell must fit a narrow window, also with large text.
         let narrow = design::WidthClass::of_window(window) == design::WidthClass::Compact;
         TitleBar::new()
+            // Linux, where Sovra draws this button itself: the same question as the
+            // system's own close button.
+            .on_close_window(|_, window, cx| crate::window_host::request_close(window, cx))
             .sovra_surface(Surface::Chrome, cx)
             .border_color(border)
             .child(

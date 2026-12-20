@@ -28,6 +28,7 @@ mod knowledge_explorer;
 mod knowledge_map;
 mod knowledge_review;
 mod knowledge_view;
+mod leaving;
 mod login;
 mod markdown_segments;
 mod memory_view;
@@ -60,19 +61,21 @@ mod service_connect_view;
 mod settings_view;
 mod shell;
 mod sidebar;
+mod silent_copy;
 mod skill_library;
 mod skill_menu;
 mod storage_view;
+mod system_notices;
 mod team_view;
 mod terminal_card;
 mod terminal_settings;
 mod training_view;
 mod widgets;
 mod window_bound;
+mod window_host;
 mod work_log;
 
-use gpui_kit::component::TitleBar;
-use gpui_kit::{App, AppContext as _, Global, TitlebarOptions, WindowBounds, WindowOptions};
+use gpui_kit::{App, Global};
 use sovra_runtime::Client;
 
 pub use artifact_highlight::{
@@ -80,6 +83,8 @@ pub use artifact_highlight::{
 };
 pub use models_view::ModelsView;
 pub use shell::Shell;
+pub use silent_copy::{SilentActions, SilentStep, SilentView, run_silent};
+pub use window_host::{Phase, phase as window_phase, show as show_window, start};
 
 const PRODUCT_NAME: &str = "SovraHarness";
 /// The name people see on the window, matching the sidebar brand.
@@ -94,17 +99,21 @@ impl Global for RuntimeClient {}
 
 /// Runs the desktop UI on the current (main) thread until the user quits.
 pub fn run(client: Client, session_namespace: u128) {
-    gpui_kit::application()
-        .with_assets(assets::Assets)
-        .run(move |cx| {
-            // Windows shows an app's notifications only under the identity its
-            // Start menu shortcut carries; the installer names it after the package.
-            #[cfg(target_os = "windows")]
-            cx.set_app_identity("velopack.SovraHarness", PRODUCT_NAME);
-            init(client, cx);
-            open_main_window(cx, session_namespace);
-            cx.activate(true);
-        });
+    let app = gpui_kit::application().with_assets(assets::Assets);
+    // macOS: the Dock icon of a Sovra whose window is closed.
+    app.on_reopen(|cx| {
+        if cx.has_global::<window_host::AppWindow>() {
+            show_window(cx);
+        }
+    });
+    app.run(move |cx| {
+        // Windows shows an app's notifications only under the identity its
+        // Start menu shortcut carries; the installer names it after the package.
+        #[cfg(target_os = "windows")]
+        cx.set_app_identity("velopack.SovraHarness", PRODUCT_NAME);
+        init(client, cx);
+        start(session_namespace, cx);
+    });
 }
 
 /// Registers globals, actions, key bindings and menus. Tests call this too.
@@ -113,10 +122,16 @@ pub fn init(client: Client, cx: &mut App) {
     design::init(cx);
     code_view::init(cx);
     window_bound::init(cx);
+    window_host::init(cx);
+    system_notices::init(cx);
     cx.set_global(RuntimeClient(client));
     cx.on_app_quit(|cx| {
+        window_host::drop_web_pages(cx);
         let client = cx.global::<RuntimeClient>().0.clone();
-        let _ = client.send(sovra_core::Command::Shutdown);
+        // Already asked when Sovra left by itself; this is for the system ending it.
+        if window_phase(cx) != Phase::Left {
+            let _ = client.send(sovra_core::Command::Shutdown);
+        }
         // Where the event loop never returns (macOS exits from the terminate
         // callback), this hook is the only wait the runtime gets. GPUI bounds
         // the wait, so a slow drain cannot hold the quit.
@@ -124,30 +139,6 @@ pub fn init(client: Client, cx: &mut App) {
     })
     .detach();
     app_menu::init(PRODUCT_NAME, cx);
-}
-
-fn open_main_window(cx: &mut App, session_namespace: u128) {
-    let layout = design::tokens(cx).layout;
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(design::initial_window_bounds(cx))),
-        window_min_size: Some(gpui_kit::size(
-            layout.window_min_width,
-            layout.window_min_height,
-        )),
-        // Window managers, taskbars and Alt-Tab read this even when the app draws
-        // its own title bar; the shell keeps it in step with the open page.
-        titlebar: Some(TitlebarOptions {
-            title: Some(WINDOW_BRAND.into()),
-            ..TitleBar::title_bar_options()
-        }),
-        ..TitleBar::window_options()
-    };
-    if let Err(error) = gpui_kit::open_window(options, cx, |window, cx| {
-        cx.new(|cx| Shell::new(session_namespace, window, cx))
-    }) {
-        tracing::error!(%error, "failed to open the main window");
-        cx.quit();
-    }
 }
 
 mod voice_view;

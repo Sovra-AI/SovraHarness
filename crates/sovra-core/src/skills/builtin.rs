@@ -223,6 +223,10 @@ impl Skill {
                 "Show me what's new, like a finished task or a new version of Sovra.".to_owned(),
                 "/notifications ".to_owned(),
             ),
+            "keep-working" => (
+                "I want to close Sovra while my agents carry on. How does that work?".to_owned(),
+                "/keep-working ".to_owned(),
+            ),
             "update" => (
                 "Is there a newer version of Sovra? Get it for me.".to_owned(),
                 "/update ".to_owned(),
@@ -736,6 +740,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Open the bell at the top right: new versions of Sovra and scheduled tasks that need you, all in one short list.",
             SkillAction::Notifications,
             &["bell", "inbox", "alerts"],
+        ),
+        action(
+            "keep-working",
+            "Keep agents working when I close Sovra",
+            "Close Sovra's window and your agents carry on. Settings shows what is running now and has one button that stops everything. A crash, an update, or signing out of the computer, restarting it or turning it off still stops them.",
+            SkillAction::Closing,
+            &["run-in-background", "when-i-close"],
         ),
         action(
             "update",

@@ -29,6 +29,9 @@ pub enum RemoteCommand {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct RemoteState {
     pub generation: Option<DeviceId>,
+    /// Off for the moment, against the person's wish: after a sleep or a failed start
+    /// Sovra tries again by itself.
+    pub coming_back: bool,
     pub phones: Vec<PairedPhone>,
     pub invitation: Option<PairingTicket>,
     pub qr: Vec<Vec<bool>>,

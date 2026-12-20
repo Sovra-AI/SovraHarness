@@ -159,9 +159,41 @@ permission bits on Unix. On Windows the file receives an owner-only access
 list with inheritance off, and a grant to anyone else is refused. A second
 Windows account was not used in this review. Same-user malware remains outside
 what filesystem permissions and a local bearer token can reliably stop.
-Evidence: [endpoint](../crates/sovra-runtime/src/development/endpoint.rs),
+Evidence: [connection](../crates/sovra-runtime/src/local_endpoint.rs),
+[endpoint](../crates/sovra-runtime/src/development/endpoint.rs),
 [private storage](../crates/sovra-runtime/src/private_storage.rs),
 [startup policy](../crates/sovra-app/src/main.rs).
+
+**One running copy: a private local connection with three words.**
+The copy of Sovra that has a data folder open answers **show**, **status** and
+**stop** on an IPv4 loopback port. It uses the same connection code as development
+control: a fresh 256-bit token in an owner-only file, an OS-held lock, and silence
+for a wrong token. A request may be 1 KiB, must arrive within 1 second and is
+answered within 5 seconds, with at most 8 connections at once. Unlike development
+control it is on in every build, so it is kept small. It cannot approve a step, send
+a prompt, read a conversation or operate the screen. Status carries the version, the
+program's path, whether its window is open or it is stopping, and counts, never an
+agent's title. A program that runs as the same
+person and reads the token can stop Sovra and its agents, as it could by ending the
+process. Evidence: [connection](../crates/sovra-runtime/src/local_endpoint.rs),
+[words](../crates/sovra-runtime/src/presence.rs).
+
+**Work with no window.**
+Closing the window while something runs leaves Sovra running with the access it
+already had. It gives agents nothing new: a step that needs permission waits, and the
+computer's notice about it has no buttons and only opens that agent. Phone
+access that is on keeps Sovra running with no time limit, so paired phones can reach
+this computer with no window open. They keep the same typed actions, allowing a step
+included, and screen control is refused while no window is open. A password
+typed but not sent is cleared when the person signs in or out with the window closed.
+Plugin and screen pages end with the window, and so does listening through the
+microphone. Because Sovra can be running unseen, the first close of each run asks,
+later ones post a notice, and Settings shows what is running with one button to stop
+it. If the computer does not show Sovra's notices, only opening Sovra or
+`sovra --status` tells the person.
+Evidence: [window life](../crates/sovra-ui/src/window_host.rs),
+[notices](../crates/sovra-ui/src/system_notices.rs),
+[tests](../crates/sovra-ui/tests/window_life.rs).
 
 **Phone control: layered authorization and replay defenses.**
 The runtime ties requests to the transport-reported peer and live activation.

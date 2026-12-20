@@ -70,6 +70,7 @@ accounts, memory or connections.
 | `remote-control/keep-on.json` | Whether paired-phone access should return at launch. Disconnecting the last phone saves this as off. See [Phone access](remote-control.md#enable-and-stop-access). |
 | `remote-control-reference/desktop.json` | Public desktop routing hints for the optional `--remote-control-client` developer client. Its separate phone identity is the credential `remote-control-reference-phone-key`. |
 | `terminal/settings.json` | Terminal preferences |
+| `running/` | Which running Sovra has this folder: an OS lock, its process number (`owner.json`) and, while it runs, its private local connection (`endpoint.json`). See [One Sovra per folder](#one-sovra-per-folder). |
 | `development-control/` | Local development-control state and endpoint descriptor |
 | `local-databases/` | Records, temporary downloads and the installed MySQL files for this profile. See [Storage on this computer](local-storage.md). |
 | `storage/places.json` | Linked online storage places, owner-only. Never holds a secret: each place's secret is in the credential store as `storage-secret-<place id>`. See [Online storage](online-storage.md). |
@@ -91,9 +92,34 @@ are separate files with owner-only permissions on Unix. Development and normal
 launches otherwise use the same app-data root: a dev launch is not an isolated
 copy of your workspace.
 
+## One Sovra per folder
+
+One copy of Sovra uses a data folder at a time. Starting Sovra again brings the
+window of the running copy forward and ends the new one with exit code 0. When the
+running copy belongs to a different build, the new one says which copy is running.
+If the running copy does not answer for a while, a small window offers **Try again**
+and **Stop it and open Sovra**. That asks the copy to save and stop, and ends it by
+force if it has not ended within about a minute. Then work it had not saved is lost, and
+commands it had started may keep running. Where there is no
+screen to show it on, the new Sovra prints the same and ends with exit code 3. The
+`--second` development slot has its own folder, so it runs beside the first.
+`sovra --code-headless` does not take this lock. It needs the Code store, and is
+refused while another Sovra has that open.
+
+From a terminal, a script or a status bar:
+
+| Command | What it does |
+| --- | --- |
+| `sovra --status` | One line about the running Sovra, such as `Sovra is open. 2 agents are working.` Add `--json` for one JSON object. |
+| `sovra --show` | Shows the running Sovra's window. Starts nothing. |
+| `sovra --stop-agents` | Lists what will stop, asks, then saves and quits Sovra. `--yes` does not ask. |
+
+Exit codes: 0 done, 1 not running, 2 usage error or nobody to ask, 3 no answer,
+4 you said no.
+
 ## Backup and troubleshooting
 
-Close the app before taking a filesystem copy of its data. Keep backups private:
+Quit the app (not only its window) before taking a filesystem copy of its data. Keep backups private:
 the database, attachments, training runs (which contain the chosen text), schedules, WhatsApp session and development credentials
 can contain sensitive information. Keychain entries are separate and do not come
 with a directory copy. There is no supported one-click backup/restore or database

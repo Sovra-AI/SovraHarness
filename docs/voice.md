@@ -19,7 +19,7 @@ conversation's draft, including if you have switched chats. Review and edit
 them, then send when ready. The detected language appears above the draft. Longer recordings are split at quiet boundaries so
 Whisper receives every part. If transcription fails, choose **Retry** to use
 the kept recording or **Discard recording** to delete it. Kept recordings are
-temporary and are removed when Sovra closes.
+temporary and are removed when Sovra quits.
 
 The microphone stays beside the message box. Voice controls open in a small
 panel; click outside or press Escape to close it. Closing that panel does not
@@ -79,7 +79,7 @@ removes its shortcuts.
 
 After setup, speech processing happens on this computer. Temporary audio is
 removed when its job finishes, when you discard a kept recording, or when
-Sovra closes. Dictation text is only sent to your chosen chat AI when you send
+Sovra quits. Dictation text is only sent to your chosen chat AI when you send
 the message. Sovra does not log recordings or transcripts. The pinned upstream
 speech executable accepts one-shot read-aloud text as a process argument.
 When the installed speech library can stay loaded, the same words are written

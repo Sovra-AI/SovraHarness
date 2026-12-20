@@ -7,7 +7,7 @@ mod host;
 mod process;
 
 pub(crate) use durable::{replace_file, set_file_aside};
-pub(crate) use process::{GroupGuard, own_group as own_process_group};
+pub(crate) use process::{GroupGuard, end_owned_groups, own_group as own_process_group};
 
 use std::collections::HashMap;
 use std::ffi::OsString;

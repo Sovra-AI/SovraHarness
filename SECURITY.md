@@ -96,6 +96,19 @@ and revocation in Settings. Debug `cargo xtask dev` starts it on; ordinary and
 release launches start it off. The bridge cannot enable its own access. See
 [Development MCP](docs/development-mcp.md) for the control boundary.
 
+Every running Sovra also answers three local requests from programs that can read its
+owner-only token file: show the window, say what is running (counts only), and save and
+quit. `sovra --status` and `sovra --stop-agents` use it. It cannot approve a step, send a
+prompt, read a conversation or operate the window. See
+[One Sovra per folder](docs/configuration.md#one-sovra-per-folder).
+
+Closing the window while agents or other work are running leaves Sovra running, with the
+permissions already given. Steps that need permission still wait for the person, in Sovra
+or on a paired phone: a computer notice only opens the agent and cannot allow anything.
+Phone access that is on keeps Sovra running and reachable by paired phones with no window
+open, until it is turned off or Sovra quits. **Settings → When you close Sovra** shows what is running and
+stops it. See [Close the window and agents carry on](docs/coding-agents.md#close-the-window-and-agents-carry-on).
+
 [Say](docs/voice.md#read-pasted-text-with-say) registers two user-invoked
 shortcuts for the desktop Voice controls when installed from the designated
 public repository, its catalog package, or a matching local plugin folder.

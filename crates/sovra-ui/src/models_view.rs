@@ -105,6 +105,8 @@ pub struct ModelsView {
     pub(crate) connections_open: bool,
     pub(crate) settings_open: bool,
     pub(crate) bug_reports_open: bool,
+    /// Settings shows only what closing Sovra does, as `/keep-working` opens it.
+    pub(crate) closing_open: bool,
     /// The Connections tab is showing this view.
     pub(crate) connections_page: bool,
     /// The Groups tab is showing this view (it owns the group state and form).
@@ -384,6 +386,7 @@ impl ModelsView {
             connections_open: false,
             settings_open: false,
             bug_reports_open: false,
+            closing_open: false,
             connections_page: false,
             groups_page: false,
             open_kind: None,

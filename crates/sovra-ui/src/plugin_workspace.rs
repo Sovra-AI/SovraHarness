@@ -153,12 +153,26 @@ impl Host {
     }
 }
 
+struct OpenSession {
+    host: Host,
+    session: u64,
+    client: Client,
+}
+
+impl Drop for OpenSession {
+    fn drop(&mut self) {
+        let _ = self.client.send(self.host.close(self.session));
+    }
+}
+
 pub(crate) struct WorkspaceView {
     host: Host,
     session: u64,
     package: Arc<PluginWorkspace>,
     client: Client,
     browser: Option<embed::Page>,
+    /// Tells the runtime when the page ends. With none, nothing may open it again.
+    open: Option<OpenSession>,
     signal: async_channel::Sender<NativeEvent>,
     ipc: Rc<Cell<IpcState>>,
     visible: bool,
@@ -295,6 +309,11 @@ impl WorkspaceView {
             host,
             session,
             package,
+            open: Some(OpenSession {
+                host,
+                session,
+                client: client.clone(),
+            }),
             client,
             browser: None,
             signal,
@@ -317,6 +336,13 @@ impl WorkspaceView {
             #[cfg(target_os = "linux")]
             _gtk: gtk,
         }
+    }
+
+    /// Ends the page now. Letting go of this view is not enough when its window is
+    /// about to close: GPUI drops a view later than it destroys the window.
+    pub(crate) fn close_page(&mut self) {
+        self.browser = None;
+        self.open = None;
     }
 
     pub(crate) fn set_visible(&mut self, visible: bool) {
@@ -545,7 +571,7 @@ impl WorkspaceView {
             self.sync_visibility();
             return;
         };
-        if self.browser.is_none() && self.problem.is_none() {
+        if self.browser.is_none() && self.problem.is_none() && self.open.is_some() {
             match self.build(placement, window, cx) {
                 Ok(browser) => {
                     self.browser = Some(browser);
@@ -656,12 +682,6 @@ impl WorkspaceView {
             tracing::warn!(%error, "plugin workspace webview could not open");
             "This computer's webview could not open the workspace. On Windows, install Microsoft Edge WebView2 Runtime; on Linux, use WebKitGTK 4.1 under X11. Your saved data is kept.".into()
         })
-    }
-}
-
-impl Drop for WorkspaceView {
-    fn drop(&mut self) {
-        let _ = self.client.send(self.host.close(self.session));
     }
 }
 

@@ -84,6 +84,15 @@ flowchart LR
   client -->|Event| ui
 ```
 
+One more process may ask for something: a second launch, or `sovra --status` and
+`sovra --stop-agents`. They reach the running copy through `presence` in
+sovra-runtime, which passes a request to show the window on as an event and stops
+Sovra in order itself. It also counts what is still running from the same events;
+the rule for staying without a window is `residency` in core. In sovra-ui,
+`window_host` owns the one window and the life around it (opening, closing while the
+view and its state stay, quitting once the runtime has stopped), `leaving` asks the
+questions, and `system_notices` is the only sender of computer notices.
+
 For a new capability, define its protocol and rules in core, perform IO through
 the runtime/adapters, and render the state in UI. Register user-facing capabilities
 in the Skills catalog; see [contribution rules](../CONTRIBUTING.md).

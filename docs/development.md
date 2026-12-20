@@ -174,9 +174,23 @@ through LaunchServices. Microphone permission therefore belongs to Sovra
 Development, separately from the installed app and your terminal. Its log is
 `target/dev/app.log`, also forwarded to the launching terminal. Ctrl-C closes
 the owned development app. There is no
-file watcher, save-triggered rebuild, or automatic relaunch. Close the running
-session and rerun the command after source changes. Do not start `cargo watch`
+file watcher, save-triggered rebuild, or automatic relaunch. Rerun the command after
+source changes. Do not start `cargo watch`
 or a competing reload loop.
+
+Closing the window leaves that build running while agents or other work run in it
+([what carries on](coding-agents.md#close-the-window-and-agents-carry-on)).
+When the earlier build is still running, `cargo xtask dev` builds nothing: it shows
+that window and says that it is the earlier build. To start the new one, run
+`cargo xtask dev --replace` (with `--second` for the second slot). It builds first, so
+a compile error leaves the earlier build and its agents alone, then asks that copy to
+save and stop, and starts the new one. It never stops a Sovra that this slot did not
+start. An installed Sovra or another worktree's build on the same data is left running:
+the command opens that Sovra's window, says which program it is, and ends.
+
+On Linux and macOS, SIGTERM and SIGINT (Ctrl-C) save and stop Sovra in order, for at
+most 45 seconds. Closing the terminal (SIGHUP) does not stop it. On macOS
+`cargo xtask dev` passes on only Ctrl-C.
 
 On Linux, start from a terminal in an active X11 or Wayland desktop session.
 If tmux retained an old display after reconnecting or logging in, start a new
@@ -190,7 +204,7 @@ app-data directory, credentials, phone pairings and Development MCP endpoint. On
 its bundle and log live under `target/dev/second/`. Its **Copy connection command**
 includes `--development-mcp --second`. Use that command to inspect the second window.
 
-Each slot holds its own OS lock. Stop both windows before reclaiming the build cache.
+Each slot holds its own OS lock. Stop both copies before reclaiming the build cache.
 The operating system releases it when the owner exits; do not delete the file
 to bypass a running session. Inspect build and runtime output in the launching
 terminal. A failed build leaves Cargo’s diagnostic visible and stops before launch. Daily application logs also live under the [app data root](configuration.md).

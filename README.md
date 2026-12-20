@@ -209,7 +209,7 @@ cargo xtask dev
 
 | Command | Purpose |
 | --- | --- |
-| `just dev` or `cargo xtask dev` | Build and launch once in development mode. Add `--second` for a second window with its own data and phone pairings. |
+| `just dev` or `cargo xtask dev` | Build and launch once in development mode. Add `--second` for a second window with its own data and phone pairings, or `--replace` to stop the earlier build and start the new one. |
 | `just build` | Build the release executable for this computer without launching it. |
 | `just build-mac` · `just build-linux` · `just build-windows` | Build on the named operating system. Add `--debug` for a debug executable. |
 | `cargo xtask run` | Debug launch without development mode |

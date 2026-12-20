@@ -559,6 +559,78 @@ async fn a_held_snapshot_does_not_stall_stop_or_other_sessions() {
     stop(client).await;
 }
 
+/// Stopping has a limit. One folder too big to picture in that time must not cost any
+/// agent its conversation.
+#[tokio::test]
+async fn closing_saves_every_conversation_before_it_takes_the_last_snapshots() {
+    use super::super::shadow::hold;
+    const AGENTS: usize = 4;
+    let root = tempfile::tempdir().unwrap();
+    let (_never, held) = std::sync::mpsc::channel();
+    let held = Arc::new(Mutex::new(held));
+    let server = http::Server::concurrent(move |request: &http::Request| {
+        if request.path == "/v1/models" {
+            return http::Reply::json(
+                &json!({"data":[{"id":"goal-model","supported_parameters":["tools"]}]}),
+            );
+        }
+        let chunk = json!({"id":"g","object":"chat.completion.chunk","created":1,"model":"goal-model","choices":[{"index":0,"delta":{"role":"assistant","content":"Halfway"},"finish_reason":null}]});
+        http::Reply {
+            status: 200,
+            content_type: "text/event-stream",
+            body: format!("data: {chunk}\n\n"),
+            tail: Some((held.clone(), "data: [DONE]\n\n".into())),
+        }
+    });
+    let client = model_client(root.path(), &server).await;
+    let mut sessions = Vec::new();
+    for number in 0..AGENTS {
+        let folder = root.path().join(format!("project{number}"));
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("notes.txt"), "notes\n").unwrap();
+        let session = open(&client, &folder).await;
+        send(
+            &client,
+            CodeCommand::Send {
+                session_id: session.id.clone(),
+                prompt: format!("Water bed {number}"),
+            },
+        );
+        next_matching(&client, |event| matches!(event, CodeEvent::Delta { .. })).await;
+        sessions.push(session);
+    }
+    // From here on a snapshot of any of these folders never ends.
+    for session in &sessions {
+        hold::hold(Path::new(&session.folder));
+    }
+    stop(client).await;
+    for session in &sessions {
+        hold::release(Path::new(&session.folder));
+    }
+    let reopened = super::client(&root.path().join("code"));
+    for (number, session) in sessions.iter().enumerate() {
+        send(
+            &reopened,
+            CodeCommand::Resume {
+                session_id: session.id.clone(),
+            },
+        );
+        let restored = next_matching(&reopened, |event| {
+            matches!(event, CodeEvent::ConversationRestored { .. })
+        })
+        .await;
+        let CodeEvent::ConversationRestored { transcript, .. } = restored else {
+            unreachable!()
+        };
+        assert!(!transcript.running);
+        assert!(
+            format!("{transcript:?}").contains(&format!("Water bed {number}")),
+            "agent {number} lost its turn"
+        );
+    }
+    stop(reopened).await;
+}
+
 #[tokio::test]
 async fn finished_code_request_keeps_the_approved_website_with_its_session() {
     use sovra_core::artifacts::{ArtifactEvent, ArtifactKind};

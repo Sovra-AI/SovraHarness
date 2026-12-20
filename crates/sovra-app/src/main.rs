@@ -9,7 +9,7 @@ mod updater;
 #[cfg(test)]
 mod google_client;
 
-use std::io::Write as _;
+use std::io::{IsTerminal as _, Write as _};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -144,6 +144,70 @@ fn main() -> anyhow::Result<ExitCode> {
         .context("Raspberry Pi plugin failed")
         .map(|()| ExitCode::SUCCESS);
     }
+    // Beside the folder every copy of Sovra that uses this data agrees on.
+    let running = data_dir.join("running");
+    // `sovra --status`, `--show`, `--stop-agents`: ask the running copy, start nothing.
+    let words: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|word| word.into_string().unwrap_or_default())
+        .collect();
+    if let Some(request) = sovra_runtime::ControlRequest::parse(words.iter().map(String::as_str)) {
+        let request = match request {
+            Ok(request) => request,
+            Err(usage) => {
+                writeln!(std::io::stderr().lock(), "{usage}")?;
+                return Ok(ExitCode::from(2));
+            }
+        };
+        let stdin = std::io::stdin();
+        let mut typed = stdin.is_terminal().then(|| stdin.lock());
+        return sovra_runtime::run_control(
+            request,
+            &running,
+            typed
+                .as_mut()
+                .map(|typed| typed as &mut dyn std::io::BufRead),
+            &mut std::io::stdout().lock(),
+        )
+        .map(ExitCode::from)
+        .context("could not answer in this terminal");
+    }
+    // One Sovra per data folder, taken before anything opens that data. Kept until the
+    // process ends. A headless run takes only the Code store's own lock, as before.
+    let ownership = if headless.is_some() {
+        None
+    } else {
+        match sovra_runtime::claim(&running) {
+            Ok(sovra_runtime::Claim::Owner(ownership)) => Some(ownership),
+            Ok(sovra_runtime::Claim::Shown(copy)) => {
+                let executable = std::env::current_exe().unwrap_or_default();
+                writeln!(
+                    std::io::stdout().lock(),
+                    "{}",
+                    copy.shown_instead_of(VERSION, &executable)
+                )?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            Ok(sovra_runtime::Claim::NotAnswering) => {
+                writeln!(
+                    std::io::stderr().lock(),
+                    "Sovra is already running but does not answer. Nothing was started, so \
+                     your work is safe. Try again in a moment."
+                )?;
+                return Ok(if sovra_ui::run_silent(silent_actions(&running)) {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::from(3)
+                });
+            }
+            // Without the folder's lock Sovra still works as a single window that ends
+            // when it is closed; a home folder without locks must not shut anyone out.
+            Err(error) => {
+                writeln!(std::io::stderr().lock(), "{error}")?;
+                None
+            }
+        }
+    };
     // Several worktrees can share one OS profile. Only its owning GUI may write here.
     let _second_profile_lock = if second {
         std::fs::create_dir_all(&data_dir)?;
@@ -338,6 +402,9 @@ fn main() -> anyhow::Result<ExitCode> {
                 directory: data_dir.as_path().join("storage"),
             }),
             development: Some(development),
+            presence: ownership
+                .as_ref()
+                .map(|ownership| ownership.config(VERSION, Some(exit_process()))),
             remote_control: Some(remote_services(&data_dir)),
             probes: Vec::new(),
             terminal: Some(terminal_config(data_dir.as_path())),
@@ -383,6 +450,54 @@ fn main() -> anyhow::Result<ExitCode> {
 
     tracing::info!("exiting");
     Ok(outcome)
+}
+
+/// The two buttons of the window about a copy that does not answer. Once the folder is
+/// free a new process starts Sovra: this one's event loop is taken by that window, and
+/// on macOS it never returns.
+fn silent_actions(running: &std::path::Path) -> sovra_ui::SilentActions {
+    use sovra_ui::SilentStep;
+    fn open(ownership: sovra_runtime::Ownership) -> SilentStep {
+        // The new process takes the folder itself.
+        drop(ownership);
+        let started = std::env::current_exe().and_then(|program| {
+            std::process::Command::new(program)
+                .args(std::env::args_os().skip(1))
+                .spawn()
+        });
+        match started {
+            Ok(_) => SilentStep::Done,
+            Err(error) => SilentStep::Failed(format!("Sovra could not start: {error}")),
+        }
+    }
+    let (again, stop) = (running.to_owned(), running.to_owned());
+    sovra_ui::SilentActions {
+        try_again: Arc::new(move || match sovra_runtime::claim(&again) {
+            Ok(sovra_runtime::Claim::Owner(ownership)) => open(ownership),
+            Ok(sovra_runtime::Claim::Shown(_)) => SilentStep::Done,
+            Ok(sovra_runtime::Claim::NotAnswering) => SilentStep::StillSilent,
+            Err(error) => SilentStep::Failed(error.to_string()),
+        }),
+        stop_and_open: Arc::new(move || match sovra_runtime::stop_and_claim(&stop) {
+            Ok(ownership) => open(ownership),
+            Err(error) => SilentStep::Failed(error.to_string()),
+        }),
+    }
+}
+
+/// Ends a process whose window stayed after a stop that was asked for from outside
+/// (a signal, `sovra --stop-agents`). Everything is saved by then, or the time for
+/// saving is over.
+#[expect(
+    clippy::exit,
+    clippy::disallowed_methods,
+    reason = "the last resort when the window's own event loop no longer returns to main"
+)]
+fn exit_process() -> sovra_runtime::ExitProcess {
+    Arc::new(|saved| {
+        tracing::warn!(saved, "the window did not close by itself; ending Sovra");
+        std::process::exit(i32::from(!saved))
+    })
 }
 
 /// Standing instructions a developer may already keep for other coding helpers,

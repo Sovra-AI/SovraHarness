@@ -437,7 +437,7 @@ impl Actor {
                     self.remove_advanced_credentials(setup).await;
                 }
                 if !saved {
-                    self.fail(AuthField::General, "Signed out for this run, but the saved session could not be cleared. Try signing out again before closing Sovra.".into()).await;
+                    self.fail(AuthField::General, "Signed out for this run, but the saved session could not be cleared. Try signing out again before quitting Sovra.".into()).await;
                 }
                 self.emit_local_profiles().await;
             }

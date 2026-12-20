@@ -4,19 +4,19 @@
 //! **Update** pill that restarts Sovra into it with one click.
 //!
 //! Calm by design: nothing here pops up or steals focus. The computer's own
-//! notification appears only for important news and only while Sovra's window
-//! is not in front. Closing the list marks what was shown as read.
+//! notification ([`crate::system_notices`]) appears only for important news and only
+//! while Sovra's window is not in front. Closing the list marks what was shown as read.
 
 use std::fmt::Write as _;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, button::ButtonVariants as _, h_flex,
-    notification::Notification as Toast, popover::Popover, v_flex,
+    popover::Popover, v_flex,
 };
 use gpui_kit::{
     Anchor, AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
     prelude::FluentBuilder as _,
 };
 use sovra_core::notifications::{
@@ -35,9 +35,6 @@ pub(crate) struct NotificationsUi {
     pub(crate) open: bool,
 }
 
-/// Identity for the computer's own notifications, one per item key.
-struct SovraAlert;
-
 impl Shell {
     pub(crate) fn notification_command(command: NotificationCommand, cx: &mut App) {
         let _ = cx
@@ -47,15 +44,14 @@ impl Shell {
     }
 
     pub(crate) fn update_command(&mut self, command: UpdateCommand, cx: &mut Context<Self>) {
-        // Installing closes this window: a phone watching it could not see it
-        // come back, so the restart is left to someone at the computer.
-        if command == UpdateCommand::Install && crate::remote_control_view::is_remote_input(cx) {
-            return;
+        if command == UpdateCommand::Install {
+            crate::leaving::request_update(cx);
+        } else {
+            let _ = cx
+                .global::<RuntimeClient>()
+                .0
+                .send(Command::Updates(command));
         }
-        let _ = cx
-            .global::<RuntimeClient>()
-            .0
-            .send(Command::Updates(command));
         self.refresh(cx);
     }
 
@@ -104,37 +100,6 @@ impl Shell {
             self.update_command(UpdateCommand::Install, cx);
         }
     }
-}
-
-/// Shows fresh important news with the computer's own notifications while
-/// Sovra's window is not the one in front. Clicking it brings Sovra forward
-/// with the list open, or on the coding agent it is about.
-pub(crate) fn alert(
-    shell: gpui_kit::WeakEntity<Shell>,
-    notification: &Notification,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    use gpui_kit::component::WindowExt as _;
-    if window.is_window_active() {
-        return;
-    }
-    let action = notification.action.clone();
-    let toast = Toast::new()
-        .id1::<SovraAlert>(gpui_kit::SharedString::from(notification.key.clone()))
-        .title(notification.title.clone())
-        .message(notification.body.clone())
-        .system()
-        .on_click(move |_, _, cx| {
-            let _ = shell.update(cx, |shell, cx| match &action {
-                // An agent that needs an answer is one click away, not two.
-                Some(action @ NotificationAction::OpenAgent { .. }) => {
-                    shell.run_notification_action(action, cx);
-                }
-                _ => shell.open_notifications(cx),
-            });
-        });
-    window.push_notification(toast, cx);
 }
 
 fn kind_icon(kind: NotificationKind) -> IconName {

@@ -357,6 +357,11 @@ async fn capture_after(shared: &turn::Shared, data: &Path) {
     shared.record_completed_tree(after);
 }
 
+/// How long Sovra's end waits for those pictures, once everything else is saved: short
+/// enough that the other services can still stop within the one limit on stopping.
+const LAST_SNAPSHOTS: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(test) { 5 } else { 15 });
+
 impl CodeRuntime {
     pub(crate) fn start(
         config: Option<CodeConfig>,
@@ -3290,16 +3295,9 @@ impl Actor {
             .await
     }
 
-    /// Saves the conversation and says the turn ended. `capture_now` takes the
-    /// turn's last snapshot here; only shutdown does, since a turn's own task (or
-    /// its stop) takes it everywhere else.
-    async fn end_turn(&self, session_id: &str, error: Option<String>, capture_now: bool) {
-        if capture_now
-            && let Some(live) = self.live.get(session_id)
-            && let Some(config) = &self.config
-        {
-            capture_after(&live.shared, &config.directory).await;
-        }
+    /// Saves the conversation and says the turn ended. The turn's own task (or its
+    /// stop) has taken its last snapshot; at shutdown [`Self::stop_all`] does, after.
+    async fn end_turn(&self, session_id: &str, error: Option<String>) {
         let undoable = self.live.get(session_id).is_some_and(|live| {
             live.shared.undoable()
                 || (live.engine_session().is_some() && live.shared.snapshot_changed())
@@ -3452,7 +3450,7 @@ impl Actor {
             {
                 self.save_turn_results(&done.session_id).await;
             }
-            self.end_turn(&done.session_id, done.error, false).await;
+            self.end_turn(&done.session_id, done.error).await;
             if error.is_some() {
                 self.hold_inbox(&done.session_id).await;
             }
@@ -3612,28 +3610,22 @@ impl Actor {
         false
     }
 
-    /// Shutdown only: ends the turn here and now, waiting for it.
-    async fn stop_turn(&mut self, session_id: &str, notice: &str) {
-        self.cancel_slash(session_id);
-        let Some(live) = self.live.get_mut(session_id) else {
-            return;
-        };
-        live.shared.decline_all();
-        if let Some(run) = live.run.take() {
-            // A stop already under way takes the last snapshot itself.
-            if !run.stopping {
-                run.task.abort();
-            }
+    /// Shutdown only: waits for the turn that [`Self::stop_all`] has cancelled and
+    /// saves the conversation. Returns whether the turn's last snapshot is missing.
+    async fn stop_turn(&mut self, session_id: &str, notice: &str) -> bool {
+        let run = self
+            .live
+            .get_mut(session_id)
+            .and_then(|live| live.run.take());
+        if let Some(run) = run {
             let _ = run.task.await;
-            self.end_turn(
-                session_id,
-                Some(notice.to_owned()),
-                run.capture_files && !run.stopping,
-            )
-            .await;
-        } else if let Err(message) = self.persist(session_id, None).await {
+            self.end_turn(session_id, Some(notice.to_owned())).await;
+            return run.capture_files;
+        }
+        if let Err(message) = self.persist(session_id, None).await {
             self.emit(CodeEvent::Error(message)).await;
         }
+        false
     }
 
     async fn stop_all(&mut self) {
@@ -3648,13 +3640,40 @@ impl Actor {
         for (_, (_, slash)) in self.slash_runs.drain() {
             slash.abort();
         }
-        let sessions: Vec<_> = self.live.keys().cloned().collect();
-        for session in sessions {
-            if let Some(live) = self.live.get(&session) {
-                live.shared.stop_jobs();
+        // Stopping has a limit, so in this order: every agent stops, every conversation
+        // is saved, and the time left goes to the snapshots "Revert to here" uses.
+        for live in self.live.values() {
+            live.shared.stop_jobs();
+            live.shared.decline_all();
+            if let Some(run) = &live.run {
+                run.task.abort();
             }
-            self.stop_turn(&session, sovra_core::code::board::STOPPED_BY_CLOSING)
-                .await;
+        }
+        let sessions: Vec<_> = self.live.keys().cloned().collect();
+        let mut without_snapshot = Vec::new();
+        for session in sessions {
+            if self
+                .stop_turn(&session, sovra_core::code::board::STOPPED_BY_CLOSING)
+                .await
+            {
+                without_snapshot.push(session);
+            }
+        }
+        let snapshots = async {
+            for session in without_snapshot {
+                if let (Some(live), Some(config)) = (self.live.get(&session), &self.config) {
+                    capture_after(&live.shared, &config.directory).await;
+                    if let Err(message) = self.persist(&session, None).await {
+                        tracing::warn!(%message, "the last snapshot was not saved");
+                    }
+                }
+            }
+        };
+        if tokio::time::timeout(LAST_SNAPSHOTS, snapshots)
+            .await
+            .is_err()
+        {
+            tracing::warn!("closing without the last snapshot of every folder");
         }
     }
 

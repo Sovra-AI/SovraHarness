@@ -82,6 +82,8 @@ pub enum SkillAction {
     AdvancedSignIn,
     ReportBug,
     RemoteControl,
+    /// What closing Sovra does, what is running, and the way to stop it all.
+    Closing,
     /// Opens the bell's list of notifications.
     Notifications,
     /// Opens the list and looks for a new version of Sovra now.

@@ -192,6 +192,10 @@ A one-off time such as `in 10 minutes` is refused for a set, because it has no g
 
 ### When Sovra was closed at the set time
 
+Closed here means that Sovra had quit. Schedules still run while Sovra carries on
+without its window, but a schedule alone does not keep it running: with nothing else
+to do, closing the window quits Sovra.
+
 A timed message or search note is only sent within an hour of its time. If
 Sovra was closed or the computer was off for longer, it is not sent late: the
 run is recorded as **Didn't finish** ("Sovra was not open at the set time"), a

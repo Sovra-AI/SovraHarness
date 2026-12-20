@@ -51,7 +51,7 @@ enum Applied {
 
 /// How long a change that could not be written waits before it is tried again.
 const WRITE_RETRY: std::time::Duration = std::time::Duration::from_secs(10);
-const LOAD_FAILED: &str = "Your earlier conversations could not be opened. They are still saved on this computer. Close Sovra and open it again to see them.";
+const LOAD_FAILED: &str = "Your earlier conversations could not be opened. They are still saved on this computer. Quit Sovra completely (Settings, When you close Sovra), then open it again to see them.";
 const WRITE_FAILED: &str =
     "Your latest conversation changes could not be saved yet. Sovra keeps trying while it is open.";
 

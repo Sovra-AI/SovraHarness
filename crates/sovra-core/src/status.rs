@@ -33,6 +33,7 @@ impl RuntimeStatus {
             | Event::Development(_)
             | Event::Notifications(_)
             | Event::Updates(_)
+            | Event::Presence(_)
             | Event::Chrome(_)
             | Event::Models(_)
             | Event::Skills(_)

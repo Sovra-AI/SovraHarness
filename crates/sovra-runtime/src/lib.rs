@@ -23,6 +23,11 @@ mod dns;
 mod download;
 mod voice;
 pub use voice::VoiceConfig;
+mod presence;
+pub use presence::{
+    CONTROL_USAGE, Claim, ControlRequest, ExitProcess, Ownership, PresenceConfig, PresenceError,
+    Running, RunningCopy, claim, run_control, stop_and_claim,
+};
 mod private_storage;
 mod records;
 mod remote_control;
@@ -39,6 +44,7 @@ mod google;
 mod google_browser;
 mod groups;
 mod knowledge_analysis;
+mod local_endpoint;
 mod local_host;
 mod local_models;
 mod mcp;
@@ -109,6 +115,8 @@ pub enum Error {
     Start(#[source] std::io::Error),
     #[error("the runtime has stopped")]
     Stopped,
+    #[error("the runtime did not finish saving in time")]
+    StopTimedOut,
     #[error("development MCP failed: {0}")]
     Development(String),
     #[error("bundled MCP server failed: {0}")]
@@ -133,11 +141,38 @@ struct Completion {
     closed: Receiver<()>,
     /// Set just before the sender drops; unset means the thread died early.
     clean: Arc<std::sync::atomic::AtomicBool>,
+    /// Started by whoever asks the runtime to stop first.
+    clock: presence::StopClock,
+}
+
+impl Completion {
+    /// Waits until the runtime's thread has finished, for at most `limit`. `true`
+    /// when it finished in order. Blocking.
+    fn wait(&self, limit: std::time::Duration) -> bool {
+        let closed = self.closed.clone();
+        let (done, finished) = std::sync::mpsc::channel();
+        // The channel has no bounded blocking wait of its own. Past the limit the
+        // process is about to end, and this thread with it.
+        let waiting = std::thread::Builder::new()
+            .name("sovra-stopped".into())
+            .spawn(move || {
+                let _ = closed.recv_blocking();
+                let _ = done.send(());
+            });
+        waiting.is_ok()
+            && finished.recv_timeout(limit).is_ok()
+            && self.clean.load(std::sync::atomic::Ordering::SeqCst)
+    }
 }
 
 impl Client {
     /// Queues a command. Never blocks; fails only once the runtime has stopped.
     pub fn send(&self, command: Command) -> Result<(), Error> {
+        if matches!(command, Command::Shutdown)
+            && let Some(completion) = &self.completion
+        {
+            completion.clock.begin();
+        }
         self.commands.try_send(command).map_err(|_| Error::Stopped)
     }
 
@@ -148,18 +183,40 @@ impl Client {
 
     /// The composition root calls this once, after the UI event loop has exited.
     /// Waits for worker draining and executor teardown without competing with the
-    /// UI for `Event::Stopped`. Never call it on an active UI or async thread.
+    /// UI for `Event::Stopped`. Gives up at [`sovra_core::residency::STOP_LIMIT`]
+    /// after stopping began, whoever began it. Never call it on an active UI or
+    /// async thread.
     pub fn shutdown_blocking(&self) -> Result<(), Error> {
         let completion = self.completion.as_ref().ok_or(Error::Stopped)?;
         // The UI quit hook may already have closed the command receiver.
         let _ = self.send(Command::Shutdown);
         // The UI quit hook may also have waited already; closing is seen by all.
-        let _ = completion.closed.recv_blocking();
-        if completion.clean.load(std::sync::atomic::Ordering::SeqCst) {
+        if completion.wait(completion.clock.left()) {
             Ok(())
-        } else {
+        } else if completion.closed.is_closed() {
             Err(Error::Stopped)
+        } else {
+            self.end_programs();
+            Err(Error::StopTimedOut)
         }
+    }
+
+    /// How long a wait for [`Self::stopped`] may still take: what is left of
+    /// [`sovra_core::residency::STOP_LIMIT`] since stopping began.
+    pub fn stop_time_left(&self) -> std::time::Duration {
+        self.completion
+            .as_ref()
+            .map_or(std::time::Duration::ZERO, |completion| {
+                completion.clock.left()
+            })
+    }
+
+    /// Ends the agents' programs and commands at once. Only when the time for stopping
+    /// in order is over and this process is about to end: what would have ended them
+    /// then never runs, and they would go on with nobody to see them.
+    pub fn end_programs(&self) {
+        tracing::warn!("stopping took too long; ending what Sovra started");
+        terminal::end_owned_groups();
     }
 
     /// Resolves once the runtime has drained its workers and its thread has
@@ -194,7 +251,27 @@ impl Client {
             event_tx,
         )
     }
+
+    /// [`Self::loopback`] with a runtime that is still running: [`Self::stopped`]
+    /// resolves only once the returned guard is dropped, so a test can look at what
+    /// happens between asking for the stop and its end.
+    pub fn loopback_running() -> (Self, Receiver<Command>, Sender<Event>, LoopbackRun) {
+        let (mut client, commands, events) = Self::loopback();
+        let (running, closed) = async_channel::bounded(1);
+        client.completion = Some(Completion {
+            closed,
+            clean: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            clock: presence::StopClock::default(),
+        });
+        (client, commands, events, LoopbackRun(running))
+    }
 }
+
+/// The scripted runtime behind [`Client::loopback_running`]. Drop it to stop.
+#[derive(Debug)]
+pub struct LoopbackRun(
+    #[expect(dead_code, reason = "held so that dropping it closes the channel")] Sender<()>,
+);
 
 /// A harness whose AI is a free computer in the group, when this computer's owner
 /// turned on "Use a free computer's AI when this one has none".
@@ -405,6 +482,7 @@ pub fn start_with_auth(
             notifications: None,
             screen_packages: None,
             updates: None,
+            presence: None,
         },
     )
 }
@@ -470,6 +548,9 @@ pub struct RuntimeServices {
     pub screen_packages: Option<std::path::PathBuf>,
     /// Looking for and installing new versions. `None` says this copy can't update itself.
     pub updates: Option<UpdatesConfig>,
+    /// Answers other copies of Sovra, counts what keeps this one running, and stops
+    /// in order on a signal. `None` for runs without a window.
+    pub presence: Option<PresenceConfig>,
 }
 
 impl std::fmt::Debug for RuntimeServices {
@@ -495,7 +576,9 @@ pub fn start_with_services(
     client.completion = Some(Completion {
         closed,
         clean: clean.clone(),
+        clock: presence::StopClock::default(),
     });
+    let completion = client.completion.clone();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("sovra-runtime-worker")
@@ -505,15 +588,14 @@ pub fn start_with_services(
     std::thread::Builder::new()
         .name("sovra-runtime".into())
         .spawn(move || {
-            let handle = runtime.handle().clone();
             runtime.block_on(serve(
                 version,
                 agent_config,
                 services,
                 commands_tx,
-                handle,
                 commands,
                 events.clone(),
+                completion,
             ));
             // Adapters may schedule asynchronous cleanup when their final handle
             // drops. Keep the executor alive for that work before cancelling it.
@@ -548,10 +630,11 @@ async fn serve(
     services: RuntimeServices,
     // Lets the messaging links run prompts through the same path as the UI.
     commands_tx: Sender<Command>,
-    handle: tokio::runtime::Handle,
     commands: Receiver<Command>,
     ui_events: Sender<Event>,
+    completion: Option<Completion>,
 ) {
+    let handle = tokio::runtime::Handle::current();
     let RuntimeServices {
         auth_plugin,
         voice,
@@ -586,7 +669,29 @@ async fn serve(
         notifications: notifications_directory,
         screen_packages,
         updates: updates_config,
+        presence,
     } = services;
+    // First, so another copy is answered while the saved work is still opening, and
+    // last in front of the window, so it counts what every service reports.
+    let (presence, ui_events) = match (presence, completion) {
+        (Some(config), Some(completion)) => {
+            let (presence, events) = presence::PresenceRuntime::start(
+                config,
+                ui_events,
+                commands_tx.clone(),
+                completion,
+                &handle,
+            )
+            .await;
+            (Some(presence), events)
+        }
+        _ => (None, ui_events),
+    };
+    let writing = |run: &ActiveRun| {
+        if let Some(presence) = &presence {
+            presence.writing(&run.task);
+        }
+    };
     let channels = connections::Channels {
         whatsapp: messaging.whatsapp,
         telegram: messaging.telegram,
@@ -1120,6 +1225,7 @@ async fn serve(
                         timeout,
                     },
                 );
+                writing(&run);
                 runs.insert(session_id, run);
             }
             Command::Teams(command) => team.handle(&handle, command),
@@ -1137,6 +1243,11 @@ async fn serve(
             Command::RemoteControl(command) => remote_control.send(command),
             Command::Notifications(command) => notifications.send(command),
             Command::Updates(command) => updates.send(command),
+            Command::Presence(command) => {
+                if let Some(presence) = &presence {
+                    presence.send(command);
+                }
+            }
             Command::Development(command) => {
                 if let Some(worker) = &development {
                     worker.send(command);
@@ -1239,6 +1350,7 @@ async fn serve(
                         search: search.clone(),
                     },
                 );
+                writing(&run);
                 runs.insert(session_id, run);
             }
             Command::Models(command) => {
@@ -1528,6 +1640,7 @@ async fn serve(
                             || sovra_core::channel_of_session(&session_id).is_some(),
                     },
                 );
+                writing(&run);
                 runs.insert(session_id, run);
             }
             Command::InterruptSession { session_id } => {
@@ -1580,6 +1693,9 @@ async fn serve(
             Command::Shutdown => break,
         }
     }
+    if let Some(presence) = &presence {
+        presence.stopping();
+    }
     for (session, run) in runs {
         run.interrupt(&session);
         run.task.abort();
@@ -1603,6 +1719,9 @@ async fn serve(
     }
     mcp.stop().await;
     auth.stop().await;
+    if let Some(presence) = presence {
+        presence.close().await;
+    }
     tracing::info!("runtime stopped");
 }
 

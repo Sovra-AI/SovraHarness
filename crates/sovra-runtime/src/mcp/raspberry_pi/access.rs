@@ -101,6 +101,7 @@ fn connection_problem(error: &crate::Error) -> String {
         crate::Error::PiConnection(_)
         | crate::Error::Start(_)
         | crate::Error::Stopped
+        | crate::Error::StopTimedOut
         | crate::Error::Development(_)
         | crate::Error::BuiltinMcp(_)
         | crate::Error::RemoteReference(_) => CONNECTION_FAILED.into(),

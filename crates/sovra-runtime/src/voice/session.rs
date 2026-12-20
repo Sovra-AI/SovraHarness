@@ -299,8 +299,8 @@ fn configure(command: &mut Command) {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    #[cfg(windows)]
-    command.creation_flags(0x0800_0000);
+    // The terminal that started Sovra may be closed while it reads aloud.
+    crate::terminal::own_process_group(command);
 }
 
 fn c_api_library(root: &Path) -> Option<PathBuf> {

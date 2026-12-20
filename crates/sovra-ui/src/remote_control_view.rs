@@ -23,6 +23,11 @@ pub(crate) fn is_remote_input(cx: &App) -> bool {
     cx.try_global::<RemoteInput>().is_some_and(|input| input.0)
 }
 
+#[cfg(test)]
+pub(crate) fn set_remote_input(on: bool, cx: &mut App) {
+    cx.set_global(RemoteInput(on));
+}
+
 impl Shell {
     pub(crate) fn open_remote_control(&mut self, cx: &mut Context<Self>) {
         self.select_tab(NavTab::Settings, cx);

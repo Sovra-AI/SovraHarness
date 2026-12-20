@@ -831,6 +831,42 @@ async fn hello_says_where_the_computer_is_and_an_explicit_stop_holds_across_rest
     stop(&client, &fixture).await;
 }
 
+/// Closing the window must not end a Sovra whose phone access is only between two tries.
+#[tokio::test]
+async fn access_that_could_not_start_says_that_it_is_coming_back_until_it_is_stopped() {
+    let fixture = Fixture::new();
+    crate::private_storage::write_private(
+        &fixture.0,
+        "phones.json",
+        &[sovra_core::remote_control::PairedPhone {
+            device: DeviceId([5; 32]),
+            name: "Away phone".into(),
+        }],
+    )
+    .await
+    .unwrap();
+    crate::private_storage::write_private(&fixture.0, storage::KEEP_ON_FILE, &true)
+        .await
+        .unwrap();
+    let (mut config, _endpoints) = fixture.config();
+    config.transport = Arc::new(|_| Box::pin(async { Err("No network.".to_owned()) }));
+    let client = crate::start_with_services(
+        "test",
+        AgentConfig::default(),
+        crate::RuntimeServices {
+            remote_control: Some(config),
+            ..crate::RuntimeServices::default()
+        },
+    )
+    .unwrap();
+    let failed = state(&client).await;
+    assert_eq!(failed.generation, None);
+    assert!(failed.coming_back, "Sovra tries again by itself");
+    send(&client, RemoteCommand::Stop);
+    assert!(!state(&client).await.coming_back);
+    stop(&client, &fixture).await;
+}
+
 #[tokio::test]
 async fn a_paired_phone_reads_records_without_the_window() {
     use sovra_core::artifacts::{

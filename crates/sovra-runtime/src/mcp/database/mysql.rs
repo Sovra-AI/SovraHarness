@@ -162,6 +162,8 @@ fn process(install: &Path, executable: &str) -> Command {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    // The terminal that started Sovra may be closed or interrupted meanwhile.
+    crate::terminal::own_process_group(&mut command);
     command
 }
 

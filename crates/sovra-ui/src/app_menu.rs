@@ -10,7 +10,7 @@ use crate::{RuntimeClient, design};
 actions!(sovra, [Quit, ZoomIn, ZoomOut, ResetZoom]);
 
 pub(crate) fn init(product_name: &'static str, cx: &mut App) {
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Quit, cx| crate::leaving::request_quit(cx));
     cx.on_action(|_: &ZoomIn, cx| zoom(design::interface_scale(cx).larger(), cx));
     cx.on_action(|_: &ZoomOut, cx| zoom(design::interface_scale(cx).smaller(), cx));
     cx.on_action(|_: &ResetZoom, cx| zoom(InterfaceScale::default(), cx));
@@ -27,13 +27,6 @@ pub(crate) fn init(product_name: &'static str, cx: &mut App) {
             .expect("built-in app shortcuts are valid on every platform")
     });
     cx.bind_keys(bindings);
-    // A single-window app: closing the last window quits, as users expect.
-    cx.on_window_closed(|cx, _| {
-        if cx.windows().is_empty() {
-            cx.quit();
-        }
-    })
-    .detach();
     cx.set_menus([
         Menu {
             name: product_name.into(),

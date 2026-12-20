@@ -220,7 +220,7 @@ port chosen from its id, or another free port if that one is taken. Opening or
 running it again replaces the files there and opens the address in the system
 browser. At most eight sites run at once. **View website** reopens the address;
 **Stop website** closes hosting. Editing saved source does not change what is
-already being served until you open or run it again. Closing Sovra stops hosting.
+already being served until you open or run it again. Quitting Sovra stops hosting.
 
 Self-contained HTML is served directly. `project` artifacts store JSON with
 `files` (relative paths to complete text source) and `output_dir` (default `dist`).

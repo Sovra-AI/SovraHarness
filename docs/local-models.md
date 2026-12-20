@@ -39,7 +39,7 @@ error. Automatic startup is only for plain HTTP on `localhost`, a loopback IPv4
 address, or `::1`, including a custom port. `localhost` is passed to Ollama as
 `127.0.0.1`. Remote addresses, HTTPS and a reverse-proxy path stay outside
 Sovra. Sovra looks for `ollama` on `PATH` and in common desktop install locations.
-A server that was already running stays running when Sovra closes. A server
+A server that was already running stays running when Sovra quits. A server
 Sovra started stops with the app.
 
 ## Other programs

@@ -394,6 +394,8 @@ pub struct WorkspaceState {
     pub code: crate::code::CodeState,
     pub training: crate::training::TrainingState,
     pub runtime_status: RuntimeStatus,
+    /// What is running that closing the window must not end.
+    pub residency: crate::residency::Residency,
     pub memory_status: crate::MemoryStatus,
     pub route: ScreenRoute,
     pub active_tab: NavTab,
@@ -516,6 +518,7 @@ impl WorkspaceState {
         let initial_thread = ChatThread::new(initial_id.clone(), at);
         Self {
             runtime_status: RuntimeStatus::default(),
+            residency: crate::residency::Residency::default(),
             memory_status: crate::MemoryStatus::Unavailable,
             route: ScreenRoute::MainWorkspace,
             active_tab: NavTab::Chat,
@@ -1365,6 +1368,10 @@ impl WorkspaceState {
                 self.notifications = inbox.clone();
                 None
             }
+            Event::Presence(crate::residency::PresenceEvent::Residency(residency)) => {
+                self.residency = *residency;
+                None
+            }
             Event::Updates(event) => {
                 self.updates.apply(event);
                 None
@@ -1481,6 +1488,11 @@ impl WorkspaceState {
             | Event::Pong
             | Event::Chrome(_)
             | Event::Stopped
+            // The window acts on these; nothing to keep.
+            | Event::Presence(
+                crate::residency::PresenceEvent::Show { .. }
+                | crate::residency::PresenceEvent::Stopping(_),
+            )
             // The window decides whether to show an alert; nothing to keep.
             | Event::Notifications(crate::notifications::NotificationEvent::Alert(_))
             | Event::FilePrepared(_) => None,

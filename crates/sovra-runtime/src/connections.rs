@@ -1746,6 +1746,7 @@ impl Actor {
             | Event::Development(_)
             | Event::Notifications(_)
             | Event::Updates(_)
+            | Event::Presence(_)
             | Event::Chrome(_)
             | Event::Google(_)
             | Event::GitHub(_)

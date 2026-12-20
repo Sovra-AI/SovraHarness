@@ -26,6 +26,7 @@ mod plugin;
 mod plugin_compiler;
 mod pr;
 mod release;
+mod running_copy;
 mod styles;
 mod test_layout;
 
@@ -38,7 +39,9 @@ const HELP: &str = "\
 cargo xtask <command>
 
   setup        Install pinned CI tools (deny, nextest, shear)
-  dev [--second]  One-shot debug build + launch with SOVRA_DEV=1 (re-run yourself to reload)
+  dev [--second] [--replace]  One-shot debug build + launch with SOVRA_DEV=1 (re-run yourself to
+               reload). When the earlier build is still running, shows it; --replace
+               stops it in order and starts the new one.
   build <mac|linux|windows|native> [--debug]
                Build a native executable without launching Sovra
   run          Run the desktop app (debug build, without SOVRA_DEV)
@@ -99,12 +102,8 @@ fn dispatch(args: &[String]) -> anyhow::Result<ExitCode> {
     match args.first().map(String::as_str) {
         Some("setup") => setup()?,
         Some("dev") => {
-            let second = match &args[1..] {
-                [] => false,
-                [flag] if flag == "--second" => true,
-                _ => anyhow::bail!("usage: cargo xtask dev [--second]"),
-            };
-            dev::run(&root()?, second)?;
+            let options = dev::Options::parse(&args[1..])?;
+            dev::run(&root()?, options)?;
         }
         Some("build") => build_app::native(&root()?, &args[1..])?,
         Some("run") => {

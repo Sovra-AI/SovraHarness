@@ -58,6 +58,14 @@ These follow published guidance and how widely used apps behave:
 | Mark read, dismiss, mark all; read items age out | Visa's [notification tray pattern](https://design.visa.com/patterns/notification-tray); Courier (archive read items after ~30 days) |
 | Same read state everywhere | Courier: sync read state across surfaces — phones read the same inbox |
 
+## Notices from your computer
+
+The same news can appear as a notice from your computer: when Sovra's window is not
+in front, and when it is closed while work carries on. Clicking one opens Sovra at
+that agent, or at the list. Notices have no buttons, so nothing can be allowed from
+one. Whether they appear is up to your computer's own notification settings, and a
+notice may show an agent's name and what it asks.
+
 ## How it works
 
 ```mermaid
@@ -93,7 +101,8 @@ flowchart LR
 - **The installer** (`sovra-app/src/updater.rs`) is Velopack reading the GitHub
   Release feed the [release workflow](releasing.md) publishes. Velopack checks each
   package's hash. **Restart to update** starts Velopack's updater, which waits for
-  Sovra to quit; the window then closes the normal way (chats and settings saved)
+  Sovra to quit. When agents or other work would stop, Sovra lists it and asks before
+  that. It then saves and quits the normal way (chats and settings saved)
   and the updater installs and reopens Sovra. `apply_updates_and_restart` is not
   used because it ends the process at once.
 - **A source or dev build** is not a Velopack install, but it can still read the feed.

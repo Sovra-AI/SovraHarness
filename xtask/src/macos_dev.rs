@@ -1,29 +1,41 @@
 //! Launch through `LaunchServices` so macOS attributes privacy prompts to Sovra.
 use anyhow::{Context as _, bail};
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc,
     time::{Duration, Instant},
 };
 
-pub(crate) fn run(
-    root: &Path,
-    executable: &Path,
-    state: &Path,
-    second: bool,
-) -> anyhow::Result<()> {
-    let (name, identifier) = if second {
+use crate::running_copy::Slot;
+
+/// How long Ctrl-C waits for the app to save: the app's own limit and a little more.
+const STOP_LIMIT: Duration = Duration::from_secs(55);
+
+/// The bundle's name and identity in each slot.
+fn identity(second: bool) -> (&'static str, &'static str) {
+    if second {
         (
             "Sovra Development 2",
             "com.sovra.harness.development.second",
         )
     } else {
         ("Sovra Development", "com.sovra.harness.development")
-    };
+    }
+}
+
+/// The program inside this slot's bundle.
+pub(crate) fn program(state: &Path, second: bool) -> PathBuf {
+    let (name, _) = identity(second);
+    state.join(format!("{name}.app/Contents/MacOS/sovra"))
+}
+
+pub(crate) fn run(root: &Path, executable: &Path, slot: &Slot<'_>) -> anyhow::Result<()> {
+    let (state, second) = (slot.state, slot.second);
+    let (name, identifier) = identity(second);
     let bundle = state.join(format!("{name}.app"));
     let contents = bundle.join("Contents");
-    let binary = contents.join("MacOS/sovra");
+    let binary = slot.program.clone();
     let pattern = process_pattern(&binary);
     if Command::new("/usr/bin/pgrep")
         .args(["-f", &pattern])
@@ -52,6 +64,8 @@ pub(crate) fn run(
             .args(["--force", "--sign", "-", "--identifier", identifier])
             .arg(&bundle),
     )?;
+    // After signing, which rewrites the program.
+    slot.staged()?;
 
     let log = state.join("app.log");
     std::fs::write(&log, [])?;
@@ -98,7 +112,7 @@ pub(crate) fn run(
             let _ = Command::new("/usr/bin/pkill")
                 .args(["-TERM", "-f", &pattern])
                 .status();
-            if started.elapsed() >= Duration::from_secs(5) {
+            if started.elapsed() >= STOP_LIMIT {
                 bail!("development launch interrupted");
             }
         }

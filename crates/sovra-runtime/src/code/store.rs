@@ -72,9 +72,11 @@ impl Store {
             .open(&path)
             .map_err(|_| "Could not open the Code session lock.")?;
         private_file(&path)?;
-        lock.try_lock().map_err(
-            |_| "Code sessions are open in another Sovra process. Close it and try again.",
-        )?;
+        lock.try_lock().map_err(|_| {
+            "Another Sovra has your coding work open, maybe with its window closed. Open \
+                 Sovra to see it, or run `sovra --stop-agents` in a terminal to stop it, then \
+                 try again."
+        })?;
         let store = Self {
             directory,
             lock: Arc::new(lock),

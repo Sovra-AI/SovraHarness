@@ -1,5 +1,6 @@
 //! Owned Ollama processes. Existing services are reused and never stopped by Sovra.
 
+use crate::terminal::{GroupGuard, own_process_group};
 use sovra_core::models::{ModelConnection, ModelError, ModelReadiness};
 use std::{collections::BTreeMap, path::PathBuf, process::Stdio, time::Duration};
 use tokio::{
@@ -13,7 +14,7 @@ use tokio::{
 #[derive(Debug)]
 pub struct LocalModelServers {
     programs: Vec<PathBuf>,
-    children: Mutex<BTreeMap<String, Child>>,
+    children: Mutex<BTreeMap<String, Server>>,
     /// One client for every check: building one per model call set up a new
     /// connection pool each time. `None` only if it could not be built.
     client: Option<reqwest::Client>,
@@ -21,6 +22,14 @@ pub struct LocalModelServers {
     /// Every model call checks readiness first; a turn with ten steps would
     /// otherwise ask the server ten times, one caller at a time.
     ready_until: std::sync::Mutex<BTreeMap<String, Instant>>,
+}
+
+/// A server Sovra started. In a group of its own, so closing the terminal that started
+/// Sovra does not end it under an agent that is using it.
+#[derive(Debug)]
+struct Server {
+    child: Child,
+    _group: GroupGuard,
 }
 
 /// How long an answer from the server is trusted before it is asked again.
@@ -82,7 +91,7 @@ impl LocalModelServers {
         self.children.try_lock().is_ok_and(|mut children| {
             children
                 .get_mut(address)
-                .is_some_and(|child| !matches!(child.try_wait(), Ok(None)))
+                .is_some_and(|server| !matches!(server.child.try_wait(), Ok(None)))
         })
     }
 
@@ -133,7 +142,7 @@ impl LocalModelServers {
         }
     }
 
-    fn launch(&self, address: &str) -> Result<Child, ModelError> {
+    fn launch(&self, address: &str) -> Result<Server, ModelError> {
         for program in &self.programs {
             let mut command = Command::new(program);
             command
@@ -143,10 +152,12 @@ impl LocalModelServers {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .kill_on_drop(true);
-            #[cfg(windows)]
-            command.creation_flags(0x0800_0000);
+            own_process_group(&mut command);
             match command.spawn() {
-                Ok(child) => return Ok(child),
+                Ok(child) => {
+                    let group = GroupGuard::new(child.id());
+                    return Ok(Server { child, _group: group });
+                }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
                 Err(_) => return Err(ModelError("Could not start Ollama. Check that Ollama is installed and can run on this computer.".into())),
             }
@@ -183,7 +194,7 @@ impl ModelReadiness for LocalModelServers {
                 let mut children = self.children.lock().await;
                 let alive = children
                     .get_mut(&address)
-                    .is_some_and(|child| matches!(child.try_wait(), Ok(None)));
+                    .is_some_and(|server| matches!(server.child.try_wait(), Ok(None)));
                 return if alive {
                     Ok(())
                 } else {
@@ -199,14 +210,14 @@ impl ModelReadiness for LocalModelServers {
             self.mark_ready(&address);
             return Ok(());
         }
-        if let Some(child) = children.get_mut(&address) {
-            match child.try_wait() {
+        if let Some(server) = children.get_mut(&address) {
+            match server.child.try_wait() {
                 Ok(Some(_)) => { children.remove(&address); },
                 _ => return Err(ModelError("The Ollama server started by Sovra stopped responding. Retry shortly or restart Sovra.".into())),
             }
         }
         tracing::info!(%address, "starting local Ollama server");
-        let mut child = self.launch(&address)?;
+        let mut server = self.launch(&address)?;
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             // A newly bound listener can still be initializing. A short probe
@@ -218,12 +229,13 @@ impl ModelReadiness for LocalModelServers {
                 tracing::info!(%address, "local Ollama server is ready");
                 // Another service may have won the bind race; an exited child owns nothing.
                 self.mark_ready(&address);
-                if child.try_wait().ok().flatten().is_none() {
-                    children.insert(address, child);
+                if server.child.try_wait().ok().flatten().is_none() {
+                    children.insert(address, server);
                 }
                 return Ok(());
             }
-            if child
+            if server
+                .child
                 .try_wait()
                 .map_err(|_| ModelError("Could not check Ollama startup.".into()))?
                 .is_some()

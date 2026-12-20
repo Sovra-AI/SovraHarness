@@ -52,7 +52,7 @@ rules in the sections below, not those papers.
 
 The log is a `MiningLog` behind a mutex on `CodeTools`. It is created empty
 when the runtime starts. It is not written to SurrealDB, the artifact
-library, or a file. Closing Sovra drops it. The next launch, before anything
+library, or a file. Quitting Sovra drops it. The next launch, before anything
 new happens, has no observations, so the place says `Nothing has been found yet.`
 
 `facts_written` is never increased. `store_as_fact` always returns

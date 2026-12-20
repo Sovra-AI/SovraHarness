@@ -532,6 +532,14 @@ impl Shell {
                 });
             }
             SkillAction::Settings => self.select_tab(NavTab::Settings, cx),
+            SkillAction::Closing => {
+                self.clear_composer(window, cx);
+                self.navigate_to_tab(NavTab::Settings, window, cx);
+                self.models().update(cx, |models, cx| {
+                    models.closing_open = true;
+                    cx.notify();
+                });
+            }
             SkillAction::Notifications => self.open_notifications(cx),
             SkillAction::Updates => {
                 self.open_notifications(cx);

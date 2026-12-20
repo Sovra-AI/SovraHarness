@@ -563,7 +563,7 @@ async fn a_second_runtime_cannot_overwrite_the_first_and_can_retry_after_it_clos
     let second = client(&root);
     send(&second, CodeCommand::Load);
     assert!(
-        matches!(next(&second).await, CodeEvent::Error(text) if text.contains("another Sovra process"))
+        matches!(next(&second).await, CodeEvent::Error(text) if text.contains("Another Sovra has your coding work open"))
     );
     stop(first).await;
     assert_eq!(load(&second).await, [saved]);

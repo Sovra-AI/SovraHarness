@@ -20,7 +20,7 @@ last search results there.
 and **About you**. It looks at steps you and your plugins have already taken
 during this run of Sovra. The note on the section reads: **These are
 suggestions, not saved facts and not new skills. Nothing is taught to a model,
-and nothing leaves this computer.** Closing Sovra clears this history. The next
+and nothing leaves this computer.** Quitting Sovra clears this history. The next
 time you open it, before anything new happens, the status is **Nothing has
 been found yet.**
 

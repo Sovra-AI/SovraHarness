@@ -22,6 +22,8 @@ pub enum Command {
     Development(crate::development::DevelopmentCommand),
     /// The bell's list: mark read, dismiss, clear.
     Notifications(crate::notifications::NotificationCommand),
+    /// Whether a window is open, and the answer to a request to show one.
+    Presence(crate::residency::PresenceCommand),
     /// Looking for and installing a new version of Sovra.
     Updates(crate::updates::UpdateCommand),
     /// Set up the visible Chrome helper, or show the one screen still needed.
@@ -126,6 +128,8 @@ pub enum Event {
     Development(crate::development::DevelopmentEvent),
     Notifications(crate::notifications::NotificationEvent),
     Updates(crate::updates::UpdateEvent),
+    /// What keeps Sovra running without a window, and requests from outside it.
+    Presence(crate::residency::PresenceEvent),
     /// The visible Chrome helper: the one sentence and screen for this computer.
     Chrome(crate::chrome_helper::ChromeStatus),
     Auth(crate::auth::AuthEvent),
@@ -246,6 +250,7 @@ impl Event {
             | Self::Development(_)
             | Self::Notifications(_)
             | Self::Updates(_)
+            | Self::Presence(_)
             | Self::Chrome(_)
             | Self::Auth(_)
             | Self::Memory(_)

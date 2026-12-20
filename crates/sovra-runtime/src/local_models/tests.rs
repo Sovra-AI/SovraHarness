@@ -67,9 +67,15 @@ async fn starts_once_reuses_restarts_and_cleans_up_only_owned_servers() {
     b.unwrap();
     assert_eq!(servers.children.lock().await.len(), 1);
     let address = sovra_providers::ollama_bind_address(&connection).unwrap();
-    let pid = servers.children.lock().await[&address].id().unwrap();
+    let pid = servers.children.lock().await[&address].child.id().unwrap();
+    // Closing the terminal that started Sovra ends every program in Sovra's own group.
+    let process = nix::unistd::Pid::from_raw(i32::try_from(pid).unwrap());
+    assert_eq!(nix::unistd::getpgid(Some(process)), Ok(process));
     servers.ensure_ready(&connection).await.unwrap();
-    assert_eq!(servers.children.lock().await[&address].id(), Some(pid));
+    assert_eq!(
+        servers.children.lock().await[&address].child.id(),
+        Some(pid)
+    );
     // An independent manager must reuse this server without taking ownership.
     let other = LocalModelServers::new(vec![]);
     other.ensure_ready(&connection).await.unwrap();
@@ -81,11 +87,15 @@ async fn starts_once_reuses_restarts_and_cleans_up_only_owned_servers() {
         .await
         .get_mut(&address)
         .unwrap()
+        .child
         .kill()
         .await
         .unwrap();
     servers.ensure_ready(&connection).await.unwrap();
-    assert_ne!(servers.children.lock().await[&address].id(), Some(pid));
+    assert_ne!(
+        servers.children.lock().await[&address].child.id(),
+        Some(pid)
+    );
     drop(servers);
     tokio::time::timeout(TEST_DEADLINE, async {
         while tokio::net::TcpStream::connect(&address).await.is_ok() {

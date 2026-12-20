@@ -311,6 +311,33 @@ impl Shell {
         self.plugins.open_after_approval = None;
     }
 
+    /// Closes the open page with its window and says which plugin it was.
+    pub(crate) fn take_plugin_workspace(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        let open = self.plugins.workspace.as_ref().map(|(id, page)| {
+            page.update(cx, |page, _| page.close_page());
+            id.clone()
+        });
+        let opening = self.plugins.workspace_opening.as_ref();
+        let id = open.or_else(|| opening.map(|(id, _)| id.clone()))?;
+        self.close_plugin_workspace();
+        Some(id)
+    }
+
+    /// Opens that page again in a new window, on whichever tab the person was.
+    pub(crate) fn reopen_plugin_workspace(&mut self, id: String, cx: &mut Context<Self>) {
+        // Signed out meanwhile, or opened by something else already.
+        if self.state.route != sovra_core::ScreenRoute::MainWorkspace
+            || self.plugins.workspace_opening.is_some()
+        {
+            return;
+        }
+        let tab = self.state.active_tab;
+        self.start_plugin_workspace(id, cx);
+        if tab != sovra_core::NavTab::Plugins {
+            self.select_tab(tab, cx);
+        }
+    }
+
     pub(crate) fn observe_workspace_install(
         &mut self,
         event: &PluginEvent,

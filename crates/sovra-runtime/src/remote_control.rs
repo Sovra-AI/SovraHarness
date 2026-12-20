@@ -1053,6 +1053,7 @@ impl Actor {
 
     async fn publish(&mut self) {
         self.state.phones = self.policy.phones().to_vec();
+        self.state.coming_back = self.endpoint.is_none() && self.retry_at.is_some();
         let _ = self
             .events
             .send(Event::RemoteControl(Box::new(RemoteEvent::State(

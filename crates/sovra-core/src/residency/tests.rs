@@ -1,0 +1,389 @@
+use super::*;
+use crate::code::console::ConsoleScreen;
+use crate::code::goal::GoalState;
+use crate::code::{CallKind, CodeCall, CodeSessionSummary};
+use crate::group::DeviceId;
+use crate::remote_control::RemoteState;
+use crate::training::TrainingEvent;
+use crate::training::tune::{DownloadStatus, ModelDownload, ModelKey, TuneRunState};
+
+fn session(id: &str) -> CodeSessionSummary {
+    serde_json::from_value(serde_json::json!({
+        "id": id, "title": "Agent", "folder": "/tmp/app", "mode": "Manual", "archived": false,
+    }))
+    .unwrap()
+}
+
+fn loaded(ids: &[&str]) -> Tracker {
+    let mut tracker = Tracker::default();
+    assert_eq!(
+        tracker.observe(&Event::Code(CodeEvent::Loaded {
+            sessions: ids.iter().map(|id| session(id)).collect(),
+            sandboxed: true,
+        })),
+        None,
+        "saved agents that do nothing are no reason to stay"
+    );
+    tracker
+}
+
+fn code(tracker: &mut Tracker, event: CodeEvent) -> Residency {
+    tracker.observe(&Event::Code(event));
+    tracker.now()
+}
+
+fn started(id: &str) -> CodeEvent {
+    CodeEvent::TurnStarted {
+        session_id: id.into(),
+        prompt: "Fix it".into(),
+    }
+}
+
+fn ended(id: &str) -> CodeEvent {
+    CodeEvent::TurnEnded {
+        session_id: id.into(),
+        error: None,
+        undoable: false,
+    }
+}
+
+fn call(id: &str, call_id: &str, state: CallState) -> CodeEvent {
+    CodeEvent::Call {
+        session_id: id.into(),
+        call: CodeCall {
+            call_id: call_id.into(),
+            kind: CallKind::Command,
+            summary: "npm run dev".into(),
+            state,
+            note: None,
+            output: String::new(),
+            change: None,
+            more_changes: Vec::new(),
+        },
+    }
+}
+
+fn goal(id: &str, status: Option<GoalStatus>) -> CodeEvent {
+    CodeEvent::GoalChanged {
+        session_id: id.into(),
+        goal: status.map(|status| GoalState {
+            id: 1,
+            revision: 1,
+            objective: "Ship".into(),
+            status,
+            reason: None,
+            rounds: 0,
+            max_rounds: 5,
+            stalls: 0,
+        }),
+    }
+}
+
+#[test]
+fn each_reason_alone_keeps_sovra_and_none_lets_it_quit() {
+    let none = Residency::default();
+    assert!(!none.stays());
+    assert_eq!(none.sentence(), "Nothing is running.");
+    assert_eq!(none.will_stop(), Vec::<String>::new());
+    let one = |change: fn(&mut Residency)| {
+        let mut residency = none;
+        change(&mut residency);
+        residency
+    };
+    for (residency, sentence, stops, agents) in [
+        (
+            one(|r| r.working = 1),
+            "1 agent is working.",
+            "1 agent that is working",
+            true,
+        ),
+        (
+            one(|r| r.waiting = 2),
+            "2 agents need you.",
+            "2 agents that are waiting for you",
+            true,
+        ),
+        (
+            one(|r| r.goals = 1),
+            "1 goal is active.",
+            "1 active goal",
+            true,
+        ),
+        (
+            one(|r| r.commands = 1),
+            "1 background command is running.",
+            "1 background command",
+            true,
+        ),
+        (
+            one(|r| r.terminals = 2),
+            "2 terminals are open.",
+            "2 open terminals",
+            false,
+        ),
+        (
+            one(|r| r.replies = 1),
+            "1 reply is being written.",
+            "1 reply that is being written",
+            false,
+        ),
+        (
+            one(|r| r.training = true),
+            "Training is running.",
+            "Training",
+            false,
+        ),
+        (
+            one(|r| r.phone_access = true),
+            "Phone access is on.",
+            "Phone access",
+            false,
+        ),
+    ] {
+        assert!(residency.stays(), "{residency:?}");
+        assert_eq!(residency.sentence(), sentence);
+        assert_eq!(residency.will_stop(), [stops]);
+        assert_eq!(residency.interrupts_agents(), agents);
+    }
+    let several = Residency {
+        working: 3,
+        waiting: 1,
+        phone_access: true,
+        ..none
+    };
+    assert_eq!(
+        several.sentence(),
+        "3 agents are working, 1 agent needs you and phone access is on."
+    );
+    assert_eq!(several.keep_question().0, "Keep your agents working?");
+    assert_eq!(
+        one(|r| r.terminals = 1).keep_question(),
+        (
+            "Keep Sovra running?",
+            "1 terminal is open. This can carry on with the window closed. To see it again, open Sovra."
+                .to_owned()
+        )
+    );
+}
+
+#[test]
+fn an_agent_counts_while_it_works_or_waits_and_not_once_it_finished() {
+    let mut tracker = loaded(&["a", "b"]);
+    assert_eq!(code(&mut tracker, started("a")).working, 1);
+    let asking = code(&mut tracker, call("a", "1", CallState::Asking));
+    assert_eq!((asking.working, asking.waiting), (0, 1));
+    assert_eq!(
+        code(&mut tracker, call("a", "1", CallState::Done)).working,
+        1
+    );
+    assert_eq!(
+        tracker.observe(&Event::Code(CodeEvent::Delta {
+            session_id: "a".into(),
+            thinking: false,
+            text: "words".into(),
+        })),
+        None
+    );
+    assert!(!code(&mut tracker, ended("a")).stays());
+}
+
+#[test]
+fn a_goal_between_turns_counts_once() {
+    let mut tracker = loaded(&["a"]);
+    let active = code(&mut tracker, goal("a", Some(GoalStatus::Active)));
+    assert_eq!((active.goals, active.working), (1, 0));
+    let working = code(&mut tracker, started("a"));
+    assert_eq!((working.goals, working.working), (0, 1));
+    assert!(code(&mut tracker, ended("a")).stays(), "the goal goes on");
+    assert!(!code(&mut tracker, goal("a", Some(GoalStatus::Paused))).stays());
+    code(&mut tracker, goal("a", Some(GoalStatus::Active)));
+    assert!(!code(&mut tracker, goal("a", None)).stays());
+}
+
+#[test]
+fn a_background_command_outlives_its_turn_and_counts_until_it_ends() {
+    let mut tracker = loaded(&["a", "b"]);
+    code(&mut tracker, started("a"));
+    code(&mut tracker, call("a", "dev", CallState::Background));
+    let left = code(&mut tracker, ended("a"));
+    assert_eq!((left.working, left.commands), (0, 1));
+    // Its output can still be reported as an ordinary running step.
+    assert_eq!(
+        code(&mut tracker, call("a", "dev", CallState::Running)).commands,
+        1
+    );
+    assert!(!code(&mut tracker, call("a", "dev", CallState::Failed)).stays());
+
+    // Ended without a last word (undo stops it): the session says it is idle.
+    code(&mut tracker, call("a", "two", CallState::Background));
+    code(&mut tracker, call("b", "three", CallState::Background));
+    let idle = code(
+        &mut tracker,
+        CodeEvent::SessionIdle {
+            session_id: "a".into(),
+        },
+    );
+    assert_eq!(idle.commands, 1, "only that session's commands");
+    assert!(
+        !code(
+            &mut tracker,
+            CodeEvent::Archived {
+                session_id: "b".into()
+            }
+        )
+        .stays()
+    );
+}
+
+#[test]
+fn a_terminal_counts_while_its_shell_runs() {
+    let mut tracker = loaded(&["a"]);
+    let console = |screen| CodeEvent::Console {
+        session_id: "a".into(),
+        screen,
+    };
+    assert_eq!(
+        code(&mut tracker, console(Some(ConsoleScreen::default()))).terminals,
+        1
+    );
+    let ended = ConsoleScreen {
+        ended: Some("The shell ended.".into()),
+        ..ConsoleScreen::default()
+    };
+    assert!(!code(&mut tracker, console(Some(ended))).stays());
+    code(&mut tracker, console(Some(ConsoleScreen::default())));
+    assert!(!code(&mut tracker, console(None)).stays());
+}
+
+#[test]
+fn training_phone_access_and_replies_are_folded() {
+    let mut tracker = Tracker::default();
+    let training = |phase| {
+        Event::Training(TrainingEvent::new(TrainingState {
+            phase,
+            ..TrainingState::default()
+        }))
+    };
+    assert_eq!(tracker.observe(&training(TrainingPhase::Loading)), None);
+    assert!(
+        tracker
+            .observe(&training(TrainingPhase::Running))
+            .unwrap()
+            .training
+    );
+    assert!(
+        !tracker
+            .observe(&training(TrainingPhase::Paused))
+            .unwrap()
+            .stays()
+    );
+
+    let teaching = |status, phase| {
+        let mut state = TrainingState {
+            phase: TrainingPhase::Ready,
+            ..TrainingState::default()
+        };
+        state.tune.run = Some(TuneRunState {
+            phase,
+            ..TuneRunState::default()
+        });
+        state.tune.downloads = vec![ModelDownload {
+            key: ModelKey::ALL[0],
+            status,
+        }];
+        teaches(&state)
+    };
+    assert!(teaching(DownloadStatus::default(), TunePhase::Running));
+    assert!(
+        !teaching(DownloadStatus::default(), TunePhase::Downloading),
+        "nobody is downloading it"
+    );
+
+    let phone = |on: bool| {
+        Event::RemoteControl(Box::new(RemoteEvent::State(RemoteState {
+            generation: on.then_some(DeviceId([1; 32])),
+            ..RemoteState::default()
+        })))
+    };
+    assert!(tracker.observe(&phone(true)).unwrap().phone_access);
+    assert_eq!(tracker.observe(&phone(true)), None, "only changes are told");
+    // Between two tries after a sleep nobody can connect, and it is still wanted.
+    let between_tries = Event::RemoteControl(Box::new(RemoteEvent::State(RemoteState {
+        coming_back: true,
+        error: Some("No network.".into()),
+        ..RemoteState::default()
+    })));
+    assert_eq!(
+        tracker.observe(&between_tries),
+        None,
+        "nothing has finished"
+    );
+    assert!(!tracker.observe(&phone(false)).unwrap().stays());
+
+    assert_eq!(tracker.replies(2).unwrap().replies, 2);
+    assert_eq!(tracker.replies(2), None);
+    assert!(!tracker.replies(0).unwrap().stays());
+}
+
+#[test]
+fn after_the_last_reason_sovra_says_so_once_waits_ten_minutes_and_quits() {
+    let start = Instant::now();
+    let at = |minutes: u64| start + Duration::from_mins(minutes);
+    let busy = Residency {
+        working: 1,
+        ..Residency::default()
+    };
+    let idle = Residency::default();
+    let mut after = AfterClose::default();
+    assert_eq!(after.step(&busy, at(0)), AfterCloseStep::Stay);
+    assert_eq!(
+        after.step(&idle, at(5)),
+        AfterCloseStep::JustFinished { quit_in: LINGER }
+    );
+    assert_eq!(
+        after.step(&idle, at(8)),
+        AfterCloseStep::Waiting {
+            quit_in: Duration::from_mins(7)
+        }
+    );
+    // A phone gives it something to do: the wait starts over and is told again.
+    assert_eq!(after.step(&busy, at(9)), AfterCloseStep::Stay);
+    assert_eq!(
+        after.step(&idle, at(20)),
+        AfterCloseStep::JustFinished { quit_in: LINGER }
+    );
+    assert_eq!(after.step(&idle, at(30)), AfterCloseStep::Quit);
+}
+
+#[test]
+fn another_versions_counts_are_still_read() {
+    let newer: Residency =
+        serde_json::from_str(r#"{"working":2,"something_new":true,"training":true}"#).unwrap();
+    assert_eq!(
+        newer,
+        Residency {
+            working: 2,
+            training: true,
+            ..Residency::default()
+        }
+    );
+}
+
+#[test]
+fn an_update_asks_about_work_but_not_about_phone_access_alone() {
+    let phone = Residency {
+        phone_access: true,
+        ..Residency::default()
+    };
+    assert_eq!(phone.update_stops(), [] as [String; 0]);
+    assert_eq!(phone.will_stop(), ["Phone access"]);
+    let both = Residency {
+        working: 2,
+        ..phone
+    };
+    assert_eq!(both.update_stops(), ["2 agents that are working"]);
+    assert_eq!(
+        both.closed_notice(),
+        "2 agents are working and phone access is on. Open Sovra to see it or to stop it."
+    );
+}

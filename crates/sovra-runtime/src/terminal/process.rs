@@ -9,11 +9,12 @@
 //! Timeouts, Stop and an interrupted conversation all end the whole tree, not
 //! just the shell.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::path::Path;
 use std::pin::Pin;
 use std::process::Stdio;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use async_channel::Sender;
@@ -391,8 +392,28 @@ struct ProcessTree {
     live: bool,
 }
 
+/// Every tree that is still owned, for an end of the process that drops nothing.
+static OWNED: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
+
+fn owned() -> std::sync::MutexGuard<'static, BTreeSet<u32>> {
+    OWNED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Ends every program started in a group of its own. Only for the moment before the
+/// process ends without its orderly cleanup: each owner does this when dropped.
+pub(crate) fn end_owned_groups() {
+    for pid in std::mem::take(&mut *owned()) {
+        ProcessTree {
+            pid: Some(pid),
+            live: false,
+        }
+        .kill();
+    }
+}
+
 impl ProcessTree {
     fn new(pid: Option<u32>) -> Self {
+        owned().extend(pid);
         Self {
             live: pid.is_some(),
             pid,
@@ -402,6 +423,13 @@ impl ProcessTree {
     /// The shell exited and nothing kept its output open: nothing is left to kill.
     fn exited_cleanly(&mut self) {
         self.live = false;
+        self.forget();
+    }
+
+    fn forget(&self) {
+        if let Some(pid) = self.pid {
+            owned().remove(&pid);
+        }
     }
 
     /// Asks every process in the tree to stop.
@@ -457,6 +485,37 @@ impl Drop for ProcessTree {
     fn drop(&mut self) {
         if self.live {
             self.kill();
+            self.forget();
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// The last resort of an end that ran out of time, when no owner is dropped.
+    #[tokio::test]
+    async fn a_hurried_end_takes_whole_groups_that_are_still_owned_and_no_others() {
+        let start = |script: &str| {
+            let mut command = tokio::process::Command::new("sh");
+            command.args(["-c", script]).stdin(Stdio::null());
+            own_group(&mut command);
+            command.spawn().expect("sh")
+        };
+        let mut owned_child = start("sleep 60 & wait");
+        let owner = GroupGuard::new(owned_child.id());
+        let mut released = start("exit 0");
+        let guard = GroupGuard::new(released.id());
+        released.wait().await.expect("it ends");
+        let pid = released.id().or(guard.0.pid).expect("a pid");
+        guard.finished();
+        assert!(!owned().contains(&pid), "its number may be anyone's now");
+        end_owned_groups();
+        tokio::time::timeout(Duration::from_secs(20), owned_child.wait())
+            .await
+            .expect("ended")
+            .expect("reaped");
+        drop(owner);
     }
 }
