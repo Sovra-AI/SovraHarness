@@ -13,6 +13,13 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.39.0] — 2026-12-20
+
+- **Code's Terminal shows colours and lets you look back.** Programs appear in
+  their own colours, readable in both themes. The terminal keeps the last 2,000
+  lines: use the mouse wheel or Shift+Page Up and Shift+Page Down to read earlier
+  output, and **Back to newest** or any key to return.
+
 ## [0.38.0] — 2026-12-20
 
 - **Switch computers on your phone.** Give each computer a name when pairing, then switch between Work and Personal in phone Settings without scanning again. On a Mac, a phone can reconnect over a private IPv6 connection when switching back. Sovra also tries the same phone connection ports after a restart, so a phone can reconnect without internet access.
@@ -5208,7 +5215,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.38.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.39.0...HEAD
+[0.39.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.37.1...v0.38.0
 [0.37.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.37.0...v0.37.1
 [0.37.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.36.0...v0.37.0
