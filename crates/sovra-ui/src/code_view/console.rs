@@ -5,15 +5,26 @@
 use super::*;
 use gpui_kit::{FontWeight, KeyDownEvent, ScrollEvent};
 use sovra_core::code::console::{
-    ConsoleScreen, ConsoleSpan, PANE_ROWS, PaneWidth, key_bytes, pane_cols, paste_bytes, row_spans,
+    ConsoleScreen, ConsoleSpan, FIRST, MAX_PER_AGENT, PANE_ROWS, PaneWidth, fit, key_bytes,
+    next_number, pane_cols, paste_bytes, row_spans,
 };
 
-/// Part of a line the wheel has moved but the terminal has not yet scrolled: a
-/// touchpad sends many moves smaller than a line.
+/// What the Terminal strip keeps between frames. It is here, not in the page's own
+/// state, because nothing else on the page uses it.
 #[derive(Default)]
-struct WheelRemainder(f32);
+struct ConsolePanes {
+    /// Part of a line the wheel has moved but the terminal has not yet scrolled: a
+    /// touchpad sends many moves smaller than a line.
+    wheel: f32,
+    /// Which of each agent's terminals is showing.
+    shown: HashMap<String, u32>,
+    /// Columns that fit each agent's terminal box, as last measured on screen.
+    fits: HashMap<String, u16>,
+    /// Columns each open terminal was last given.
+    given: HashMap<(String, u32), u16>,
+}
 
-impl gpui_kit::Global for WheelRemainder {}
+impl gpui_kit::Global for ConsolePanes {}
 
 impl CodeView {
     fn console_width(&self) -> u16 {
@@ -26,10 +37,47 @@ impl CodeView {
         })
     }
 
-    /// Opens the Terminal strip, starting the shell if it isn't running.
+    /// The numbers of this agent's open terminals, lowest first.
+    fn consoles_open(&self, session_id: &str, cx: &App) -> Vec<u32> {
+        self.shell
+            .upgrade()
+            .and_then(|shell| {
+                let open = shell.read(cx).state.code.consoles.get(session_id)?;
+                Some(open.keys().copied().collect())
+            })
+            .unwrap_or_default()
+    }
+
+    /// The terminal that shows for this agent: the one last chosen while it is
+    /// still open, else the lowest open one, else the first.
+    fn console_shown(&self, session_id: &str, cx: &App) -> u32 {
+        let open = self.consoles_open(session_id, cx);
+        let chosen = cx
+            .try_global::<ConsolePanes>()
+            .and_then(|panes| panes.shown.get(session_id).copied());
+        match chosen {
+            Some(chosen) if open.is_empty() || open.contains(&chosen) => chosen,
+            _ => open.first().copied().unwrap_or(FIRST),
+        }
+    }
+
+    /// Opens the Terminal strip on the terminal that was showing, starting its
+    /// shell if it isn't running.
     pub(super) fn open_console(
         &mut self,
         session_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let console = self.console_shown(session_id, cx);
+        self.open_console_number(session_id, console, window, cx);
+    }
+
+    /// Shows this one of the agent's terminals, starting its shell if it isn't running.
+    fn open_console_number(
+        &mut self,
+        session_id: &str,
+        console: u32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -39,10 +87,18 @@ impl CodeView {
             return;
         }
         self.console_cols = self.console_width();
+        let fallback = self.console_cols;
+        let panes = cx.default_global::<ConsolePanes>();
+        // As wide as the box was last seen to be; a first terminal goes by the
+        // pane's width class until its box has been drawn once.
+        let cols = panes.fits.get(session_id).copied().unwrap_or(fallback);
+        panes.shown.insert(session_id.to_owned(), console);
+        panes.given.insert((session_id.to_owned(), console), cols);
         self.dispatch(
             CodeCommand::ConsoleOpen {
                 session_id: session_id.to_owned(),
-                cols: self.console_cols,
+                console,
+                cols,
                 rows: PANE_ROWS,
             },
             cx,
@@ -52,11 +108,27 @@ impl CodeView {
         cx.notify();
     }
 
+    /// Ends one of the agent's terminals and forgets what was kept for it.
+    fn close_console(&mut self, session_id: &str, console: u32, cx: &mut Context<Self>) {
+        cx.default_global::<ConsolePanes>()
+            .given
+            .remove(&(session_id.to_owned(), console));
+        self.dispatch(
+            CodeCommand::ConsoleClose {
+                session_id: session_id.to_owned(),
+                console,
+            },
+            cx,
+        );
+    }
+
     fn console_scroll(&mut self, session_id: &str, lines: i32, cx: &mut Context<Self>) {
         if lines != 0 {
+            let console = self.console_shown(session_id, cx);
             self.dispatch(
                 CodeCommand::ConsoleScroll {
                     session_id: session_id.to_owned(),
+                    console,
                     lines,
                 },
                 cx,
@@ -146,9 +218,11 @@ impl CodeView {
             data
         };
         cx.stop_propagation();
+        let console = self.console_shown(session_id, cx);
         self.dispatch(
             CodeCommand::ConsoleInput {
                 session_id: session_id.to_owned(),
+                console,
                 data,
             },
             cx,
@@ -161,19 +235,28 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        let screen: Option<ConsoleScreen> = self
-            .shell
-            .upgrade()
-            .and_then(|shell| shell.read(cx).state.code.consoles.get(&session.id).cloned());
-        // A pane that changed width gets a terminal as wide as it.
-        let wanted = self.console_width();
+        let open = self.consoles_open(&session.id, cx);
+        let console = self.console_shown(&session.id, cx);
+        let screen: Option<ConsoleScreen> = self.shell.upgrade().and_then(|shell| {
+            let consoles = &shell.read(cx).state.code.consoles;
+            consoles.get(&session.id)?.get(&console).cloned()
+        });
+        // A box that changed width gets a terminal as wide as it: as many
+        // characters as were measured to fit, or the pane's width class until the
+        // box has been drawn once.
+        self.console_cols = self.console_width();
+        let fallback = self.console_cols;
+        let panes = cx.default_global::<ConsolePanes>();
+        let wanted = panes.fits.get(&session.id).copied().unwrap_or(fallback);
+        let key = (session.id.clone(), console);
         if screen.as_ref().is_some_and(|screen| screen.ended.is_none())
-            && wanted != self.console_cols
+            && panes.given.get(&key) != Some(&wanted)
         {
-            self.console_cols = wanted;
+            panes.given.insert(key, wanted);
             self.dispatch(
                 CodeCommand::ConsoleResize {
                     session_id: session.id.clone(),
+                    console,
                     cols: wanted,
                     rows: PANE_ROWS,
                 },
@@ -182,6 +265,11 @@ impl CodeView {
         }
         let id = session.id.clone();
         let ended = screen.as_ref().and_then(|screen| screen.ended.clone());
+        let title = screen
+            .as_ref()
+            .map(|screen| screen.title.clone())
+            .unwrap_or_default();
+        let others = open.iter().any(|&number| number != console);
         let header = h_flex()
             .w_full()
             .min_w_0()
@@ -193,19 +281,60 @@ impl CodeView {
                     .flex_1()
                     .min_w_0()
                     .sovra_text(TextRole::SectionTitle, cx)
-                    .child("Terminal"),
+                    .truncate()
+                    .child(match (open.len() > 1, title.is_empty()) {
+                        (false, true) => "Terminal".to_owned(),
+                        (false, false) => format!("Terminal · {title}"),
+                        (true, true) => format!("Terminal {console}"),
+                        (true, false) => format!("Terminal {console} · {title}"),
+                    }),
             )
+            // One button for each terminal once there is more than one.
+            .children((open.len() > 1).then(|| {
+                h_flex()
+                    .id("code-console-tabs")
+                    .test_support()
+                    .role(Role::Group)
+                    .aria_label("This agent's terminals")
+                    .flex_wrap()
+                    .gap(t.space.compact)
+                    .children(open.iter().map(|&number| {
+                        let id = id.clone();
+                        let tab = design::button(
+                            ("code-console-tab", usize::try_from(number).unwrap_or(0)),
+                            number.to_string(),
+                            cx,
+                        )
+                        .selected(number == console)
+                        .accessibility_label(if number == console {
+                            format!("Terminal {number}, showing")
+                        } else {
+                            format!("Show terminal {number}")
+                        });
+                        let tab = if number == console { tab } else { tab.ghost() };
+                        tab.on_click(cx.listener(move |view, _, window, cx| {
+                            view.open_console_number(&id, number, window, cx);
+                        }))
+                    }))
+            }))
+            .children((open.len() < MAX_PER_AGENT && !open.is_empty()).then(|| {
+                let id = id.clone();
+                let next = next_number(open.iter().copied());
+                design::button("code-console-add", "", cx)
+                    .ghost()
+                    .icon(IconName::Plus)
+                    .accessibility_label("Open another terminal")
+                    .tooltip("Another terminal in this folder, beside this one.")
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.open_console_number(&id, next, window, cx);
+                    }))
+            }))
             .children(ended.is_some().then(|| {
                 let id = id.clone();
                 design::button("code-console-again", "Start again", cx).on_click(cx.listener(
                     move |view, _, window, cx| {
-                        view.dispatch(
-                            CodeCommand::ConsoleClose {
-                                session_id: id.clone(),
-                            },
-                            cx,
-                        );
-                        view.open_console(&id, window, cx);
+                        view.close_console(&id, console, cx);
+                        view.open_console_number(&id, console, window, cx);
                     },
                 ))
             }))
@@ -215,13 +344,11 @@ impl CodeView {
                     .ghost()
                     .accessibility_label("End the terminal and its shell")
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        view.dispatch(
-                            CodeCommand::ConsoleClose {
-                                session_id: id.clone(),
-                            },
-                            cx,
-                        );
-                        view.panels.strip = Strip::None;
+                        view.close_console(&id, console, cx);
+                        // The agent's other terminals stay; the strip shows the next.
+                        if !others {
+                            view.panels.strip = Strip::None;
+                        }
                         cx.notify();
                     }))
             })
@@ -265,13 +392,38 @@ impl CodeView {
         let in_view = std::rc::Rc::new(std::cell::Cell::new(false));
         let seen = in_view.clone();
         let slack = t.layout.hairline;
+        let padding = t.space.compact;
+        let measured_for = session.id.clone();
+        let page = cx.weak_entity();
         let watch = gpui_kit::canvas(
-            move |bounds: gpui_kit::Bounds<gpui_kit::Pixels>, window, _| {
+            move |bounds: gpui_kit::Bounds<gpui_kit::Pixels>, window, cx| {
                 let shown = window.content_mask().bounds;
                 seen.set(
                     bounds.top() >= shown.top() - slack
                         && bounds.bottom() <= shown.bottom() + slack,
                 );
+                // How many characters fit across the box, in the font it is drawn
+                // in. This runs on every draw, so a new window measures afresh.
+                let style = window.text_style();
+                let rem = window.rem_size();
+                let size = style.font_size.to_pixels(rem);
+                let font = window.text_system().resolve_font(&style.font());
+                let Ok(cell) = window.text_system().em_advance(font, size) else {
+                    return;
+                };
+                if cell <= gpui_kit::px(0.) {
+                    return;
+                }
+                let room = bounds.size.width - padding.to_pixels(rem) * 2.;
+                let (cols, _) = fit(room / cell, f32::from(PANE_ROWS));
+                let panes = cx.default_global::<ConsolePanes>();
+                if panes.fits.get(&measured_for) != Some(&cols) {
+                    panes.fits.insert(measured_for.clone(), cols);
+                    // Drawn again so the terminal is told its new width.
+                    window.on_next_frame(move |_, cx| {
+                        page.update(cx, |_, cx| cx.notify()).ok();
+                    });
+                }
             },
             |_, (), _, _| {},
         )
@@ -311,9 +463,10 @@ impl CodeView {
                 if !room || !in_view.get() {
                     return;
                 }
-                let total = cx.default_global::<WheelRemainder>().0 + moved;
+                let panes = cx.default_global::<ConsolePanes>();
+                let total = panes.wheel + moved;
                 let whole = total.trunc();
-                cx.default_global::<WheelRemainder>().0 = total - whole;
+                panes.wheel = total - whole;
                 cx.stop_propagation();
                 #[expect(
                     clippy::cast_possible_truncation,

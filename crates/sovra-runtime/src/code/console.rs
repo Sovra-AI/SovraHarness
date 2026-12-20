@@ -47,6 +47,9 @@ pub(super) struct Console {
     writer: Mutex<Box<dyn std::io::Write + Send>>,
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
     parser: Arc<Mutex<Parser>>,
+    /// Set when the terminal is closed, so the task that shows the screen says no
+    /// more about it: a screen sent after "closed" would bring it back on the page.
+    closed: Arc<std::sync::atomic::AtomicBool>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -168,6 +171,7 @@ impl Console {
         cols: u16,
         rows: u16,
         session_id: String,
+        console: u32,
         events: Events,
         spawner: &tokio::runtime::Handle,
     ) -> Result<Self, String> {
@@ -217,12 +221,15 @@ impl Console {
                 }
             }
         });
+        let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let showing = spawner.spawn({
             let (parser, child) = (Arc::clone(&parser), Arc::clone(&child));
+            let closed = Arc::clone(&closed);
             async move {
                 let send = |screen: ConsoleScreen| {
                     events.send(Event::Code(CodeEvent::Console {
                         session_id: session_id.clone(),
+                        console,
                         screen: Some(screen),
                     }))
                 };
@@ -242,6 +249,9 @@ impl Console {
                     }
                     let _ = send(picture(&parser)).await;
                 }
+                if closed.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
                 let status = lock(&child).try_wait().ok().flatten();
                 let mut screen = picture(&parser);
                 screen.cursor = None;
@@ -259,6 +269,7 @@ impl Console {
             writer: Mutex::new(writer),
             child,
             parser,
+            closed,
             tasks: vec![reading, showing],
         })
     }
@@ -304,11 +315,14 @@ impl Console {
 
 impl Drop for Console {
     fn drop(&mut self) {
-        // Ends the shell and every program it started in the terminal.
-        let _ = lock(&self.child).kill();
+        // Quiet first: ending the shell closes its output, which the task that
+        // shows the screen would otherwise report as the shell ending by itself.
+        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
         for task in &self.tasks {
             task.abort();
         }
+        // Ends the shell and every program it started in the terminal.
+        let _ = lock(&self.child).kill();
     }
 }
 

@@ -12,6 +12,55 @@ pub const MIN_ROWS: u16 = 5;
 pub const MAX_ROWS: u16 = 200;
 /// Rows the pane shows.
 pub const PANE_ROWS: u16 = 20;
+/// The number of an agent's first terminal. Terminals are numbered from here and a
+/// closed one's number is given to the next that opens.
+pub const FIRST: u32 = 1;
+/// Most terminals one agent keeps open, and most open in all: each is a running
+/// shell with its history in memory.
+pub const MAX_PER_AGENT: usize = 4;
+pub const MAX_OPEN: usize = 16;
+
+/// The number for an agent's next terminal: the lowest one not in `open`.
+pub fn next_number(open: impl IntoIterator<Item = u32>) -> u32 {
+    let open: std::collections::BTreeSet<u32> = open.into_iter().collect();
+    (FIRST..=u32::MAX)
+        .find(|number| !open.contains(number))
+        .unwrap_or(FIRST)
+}
+
+/// Whether another terminal may open for an agent that has `for_agent` of the
+/// `in_all` open ones, and what to tell the person when it may not.
+pub fn may_open(for_agent: usize, in_all: usize) -> Result<(), &'static str> {
+    if for_agent >= MAX_PER_AGENT {
+        Err("This agent already has four terminals open. End one to open another.")
+    } else if in_all >= MAX_OPEN {
+        Err("Sixteen terminals are open, which is the most Sovra keeps. End one to open another.")
+    } else {
+        Ok(())
+    }
+}
+
+/// Columns and rows for a box that has room for `across` characters and `down`
+/// lines, within the limits.
+pub fn fit(across: f32, down: f32) -> (u16, u16) {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped to the terminal limits, which fit a u16, before the cast"
+    )]
+    let whole = |value: f32, least: u16, most: u16| {
+        if value.is_finite() {
+            value.floor().clamp(f32::from(least), f32::from(most)) as u16
+        } else {
+            least
+        }
+    };
+    (
+        whole(across, MIN_COLS, MAX_COLS),
+        whole(down, MIN_ROWS, MAX_ROWS),
+    )
+}
+
 /// Most bytes one keystroke or paste may send.
 pub const MAX_INPUT_BYTES: usize = 64 * 1024;
 
@@ -440,6 +489,61 @@ mod tests {
         assert_eq!(screen.rows, ["$ ls"]);
         assert_eq!(screen.styles, Vec::<Vec<ConsoleRun>>::new());
         assert_eq!((screen.history, screen.scrolled), (0, 0));
+    }
+
+    #[test]
+    fn each_of_an_agents_terminals_is_kept_until_it_is_closed() {
+        use crate::code::{CodeEvent, CodeState};
+        let shows = |console, text: &str| CodeEvent::Console {
+            session_id: "a".into(),
+            console,
+            screen: Some(ConsoleScreen {
+                rows: vec![text.to_owned()],
+                ..ConsoleScreen::default()
+            }),
+        };
+        let closed = |console| CodeEvent::Console {
+            session_id: "a".into(),
+            console,
+            screen: None,
+        };
+        let mut state = CodeState::default();
+        state.apply(&shows(1, "one"));
+        state.apply(&shows(2, "two"));
+        state.apply(&shows(1, "one again"));
+        assert_eq!(state.consoles["a"][&1].rows, ["one again"]);
+        assert_eq!(state.consoles["a"][&2].rows, ["two"]);
+        state.apply(&closed(1));
+        assert_eq!(state.consoles["a"].keys().copied().collect::<Vec<_>>(), [2]);
+        // Closing one that is not open changes nothing; the last one clears the agent.
+        state.apply(&closed(7));
+        state.apply(&closed(2));
+        assert_eq!(state.consoles.get("a"), None);
+    }
+
+    #[test]
+    fn terminals_are_numbered_from_one_and_reuse_a_closed_number() {
+        assert_eq!(next_number([]), 1);
+        assert_eq!(next_number([1, 2]), 3);
+        assert_eq!(next_number([1, 3]), 2);
+        assert_eq!(next_number([2, 3]), 1);
+    }
+
+    #[test]
+    fn opening_stops_at_the_limits_with_what_to_do() {
+        assert_eq!(may_open(0, 0), Ok(()));
+        assert_eq!(may_open(MAX_PER_AGENT - 1, MAX_OPEN - 1), Ok(()));
+        assert!(may_open(MAX_PER_AGENT, 4).is_err_and(|say| say.contains("End one")));
+        assert!(may_open(1, MAX_OPEN).is_err_and(|say| say.contains("End one")));
+    }
+
+    #[test]
+    fn a_box_is_given_the_characters_that_fit_it() {
+        assert_eq!(fit(100.9, 30.2), (100, 30));
+        assert_eq!(fit(3., 1.), (MIN_COLS, MIN_ROWS));
+        assert_eq!(fit(9_999., 9_999.), (MAX_COLS, MAX_ROWS));
+        assert_eq!(fit(f32::NAN, f32::INFINITY), (MIN_COLS, MIN_ROWS));
+        assert_eq!(fit(-5., -5.), (MIN_COLS, MIN_ROWS));
     }
 
     #[test]

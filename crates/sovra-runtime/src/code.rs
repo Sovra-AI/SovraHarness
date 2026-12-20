@@ -577,7 +577,8 @@ struct Actor {
     /// Pictures and files waiting for each session's next request.
     attached: HashMap<String, Vec<Attached>>,
     /// Each session's open terminal; dropping one ends its shell.
-    consoles: HashMap<String, console::Console>,
+    /// Open terminals, by agent and the terminal's number within it.
+    consoles: HashMap<(String, u32), console::Console>,
     /// Each session's service prompts by command name: the service and the prompt.
     service_prompts: HashMap<String, Vec<(String, String, sovra_core::mcp::ServicePrompt)>>,
     reports: Sender<Report>,
@@ -621,6 +622,27 @@ impl Drop for Actor {
 }
 
 impl Actor {
+    /// Ends this agent's terminals (every terminal for `None`) and says so once
+    /// for each, so whoever counts open terminals never keeps one that is gone.
+    async fn end_consoles(&mut self, session_id: Option<&str>) {
+        let mut ending: Vec<(String, u32)> = self
+            .consoles
+            .keys()
+            .filter(|(id, _)| session_id.is_none_or(|wanted| wanted == id))
+            .cloned()
+            .collect();
+        ending.sort();
+        for (session_id, console) in ending {
+            self.consoles.remove(&(session_id.clone(), console));
+            self.emit(CodeEvent::Console {
+                session_id,
+                console,
+                screen: None,
+            })
+            .await;
+        }
+    }
+
     async fn emit(&self, event: CodeEvent) {
         let _ = self.events.send(Event::Code(event)).await;
     }
@@ -1629,61 +1651,82 @@ impl Actor {
             } => self.attach(session_id, attachment).await?,
             CodeCommand::ConsoleOpen {
                 session_id,
+                console,
                 cols,
                 rows,
             } => {
-                let screen = if let Some(console) = self.consoles.get(&session_id) {
-                    console.screen()
+                let key = (session_id, console);
+                let screen = if let Some(open) = self.consoles.get(&key) {
+                    open.screen()
                 } else {
-                    let folder =
-                        PathBuf::from(&self.book.sessions[self.index(&session_id)?].folder);
-                    let console = console::Console::open(
+                    let for_agent = self.consoles.keys().filter(|(id, _)| *id == key.0).count();
+                    sovra_core::code::console::may_open(for_agent, self.consoles.len())?;
+                    let folder = PathBuf::from(&self.book.sessions[self.index(&key.0)?].folder);
+                    let open = console::Console::open(
                         &folder,
                         cols,
                         rows,
-                        session_id.clone(),
+                        key.0.clone(),
+                        console,
                         self.events.clone(),
                         &self.spawner,
                     )?;
-                    let screen = console.screen();
-                    self.consoles.insert(session_id.clone(), console);
+                    let screen = open.screen();
+                    self.consoles.insert(key.clone(), open);
                     screen
                 };
                 self.emit(CodeEvent::Console {
-                    session_id,
+                    session_id: key.0,
+                    console,
                     screen: Some(screen),
                 })
                 .await;
             }
-            CodeCommand::ConsoleInput { session_id, data } => self
+            CodeCommand::ConsoleInput {
+                session_id,
+                console,
+                data,
+            } => self
                 .consoles
-                .get(&session_id)
+                .get(&(session_id, console))
                 .ok_or("Open the terminal first.")?
                 .input(&data)?,
             CodeCommand::ConsoleResize {
                 session_id,
+                console,
                 cols,
                 rows,
             } => {
-                if let Some(console) = self.consoles.get(&session_id) {
-                    console.resize(cols, rows)?;
+                if let Some(open) = self.consoles.get(&(session_id, console)) {
+                    open.resize(cols, rows)?;
                 }
             }
-            CodeCommand::ConsoleScroll { session_id, lines } => {
-                if let Some(console) = self.consoles.get(&session_id) {
-                    let screen = console.scroll(lines);
+            CodeCommand::ConsoleScroll {
+                session_id,
+                console,
+                lines,
+            } => {
+                let key = (session_id, console);
+                if let Some(open) = self.consoles.get(&key) {
+                    let screen = open.scroll(lines);
                     self.emit(CodeEvent::Console {
-                        session_id,
+                        session_id: key.0,
+                        console,
                         screen: Some(screen),
                     })
                     .await;
                 }
             }
-            CodeCommand::ConsoleClose { session_id } => {
-                // Dropping it ends the shell.
-                self.consoles.remove(&session_id);
+            CodeCommand::ConsoleClose {
+                session_id,
+                console,
+            } => {
+                // Dropping it ends the shell. A terminal that was never open (or
+                // is already closed) is told closed again, so the page can rely on it.
+                self.consoles.remove(&(session_id.clone(), console));
                 self.emit(CodeEvent::Console {
                     session_id,
+                    console,
                     screen: None,
                 })
                 .await;
@@ -1912,13 +1955,7 @@ impl Actor {
     }
 
     async fn archive(&mut self, session_id: String) -> Result<(), String> {
-        if self.consoles.remove(&session_id).is_some() {
-            self.emit(CodeEvent::Console {
-                session_id: session_id.clone(),
-                screen: None,
-            })
-            .await;
-        }
+        self.end_consoles(Some(&session_id)).await;
         self.pause_goal(
             &session_id,
             "The project was archived. Open it and resume the goal to continue.",
@@ -3600,6 +3637,7 @@ impl Actor {
     }
 
     async fn stop_all(&mut self) {
+        self.end_consoles(None).await;
         self.goals.stop_all();
         for (_, git) in self.git.drain() {
             git.task.abort();

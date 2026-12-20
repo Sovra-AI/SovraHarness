@@ -132,7 +132,7 @@ detection; those are therefore not parity requirements.
 | Diff of each change, turn summary | yes | Done |
 | Review: split/unified, branch/turn sources, mark reviewed | **Review**: every file against the last commit or a branch, its changes, Mark reviewed | Done (U04): unified only; a turn's own changes are on its cards |
 | Approval card: once / always / decline with feedback | Allow, Always allow, Allow all edits, Decline, Tell it what to do instead | Done |
-| Terminal pane (PTY) | **Terminal**: your shell in a pseudo-terminal, keys, paste, resize, colours and 2,000 lines of history | Done (U01) |
+| Terminal pane (PTY) | **Terminal**: your shell in a pseudo-terminal, keys, paste, colours, 2,000 lines of history, sized to its box, up to four per agent | Done (U01) |
 | Command palette | none | Missing |
 | Token speed, per-turn tokens, retry countdown | retry countdown only | Partial |
 | Todos, working status, thinking | yes | Done |

@@ -655,6 +655,13 @@ add one, and a program asks you first.
 project folder. Type as in any terminal; ⌘V pastes. The cross hides it and it keeps
 running; **End terminal** stops the shell and what you started in it.
 
+The **+** beside the title opens another terminal in the same folder, for example one
+for a development server and one for commands. Each agent can have four, and Sovra
+keeps sixteen open in all; past that it asks you to end one. Numbered buttons switch
+between an agent's terminals, and each keeps running while another shows. A terminal
+is as wide as its box: it is told the new width when the window or the text size
+changes, so programs redraw to fit.
+
 Programs show in their own colours. The sixteen named colours (red, green and so on)
 come from Sovra's theme so they stay readable in light and dark; a program that asks
 for an exact colour gets it. The terminal keeps the last 2,000 lines: turn the mouse

@@ -433,20 +433,25 @@ pub enum CodeCommand {
         session_id: String,
         base: Option<String>,
     },
-    /// Starts (or shows again) the project's terminal: the person's own shell in
-    /// the project folder. Answers with [`CodeEvent::Console`].
+    /// Starts (or shows again) one of the agent's terminals: the person's own shell
+    /// in the project folder. `console` is its number ([`console::FIRST`] for the
+    /// first; [`console::next_number`] for another). Answers with
+    /// [`CodeEvent::Console`], or an error at the limits ([`console::may_open`]).
     ConsoleOpen {
         session_id: String,
+        console: u32,
         cols: u16,
         rows: u16,
     },
     /// Keys or pasted text for the terminal ([`console::key_bytes`]).
     ConsoleInput {
         session_id: String,
+        console: u32,
         data: String,
     },
     ConsoleResize {
         session_id: String,
+        console: u32,
         cols: u16,
         rows: u16,
     },
@@ -455,11 +460,13 @@ pub enum CodeCommand {
     /// [`CodeEvent::Console`]. Typing returns to the newest output.
     ConsoleScroll {
         session_id: String,
+        console: u32,
         lines: i32,
     },
     /// Ends the shell and closes the terminal.
     ConsoleClose {
         session_id: String,
+        console: u32,
     },
     /// Chooses the agent and model for this session's next request only, as a
     /// command file or `sovra --code-headless --agent/-m` does.
@@ -756,9 +763,12 @@ pub enum CodeEvent {
         session_id: String,
         agent: Option<String>,
     },
-    /// What the project's terminal shows now; `None` once it is closed.
+    /// What one of the agent's terminals shows now. A shell that ended by itself
+    /// sends a last screen with `ended` set; `None` once the terminal is closed,
+    /// its agent is archived or Sovra stops.
     Console {
         session_id: String,
+        console: u32,
         screen: Option<console::ConsoleScreen>,
     },
     /// The services the project's `opencode.json` lists under `mcp.servers`, for the
@@ -1030,7 +1040,7 @@ pub struct CodeState {
     /// What each session's next request carries.
     pub attached: BTreeMap<String, Vec<attach::AttachedItem>>,
     /// Each session's terminal, while it is open.
-    pub consoles: BTreeMap<String, console::ConsoleScreen>,
+    pub consoles: BTreeMap<String, BTreeMap<u32, console::ConsoleScreen>>,
     /// Services each session's project suggests.
     pub suggested_services: BTreeMap<String, Vec<SuggestedService>>,
     /// Each session's last review: what it was compared with, the files, and how
@@ -1245,12 +1255,24 @@ impl CodeState {
                     self.redo.remove(session_id);
                 }
             }
-            CodeEvent::Console { session_id, screen } => match screen {
+            CodeEvent::Console {
+                session_id,
+                console,
+                screen,
+            } => match screen {
                 Some(screen) => {
-                    self.consoles.insert(session_id.clone(), screen.clone());
+                    self.consoles
+                        .entry(session_id.clone())
+                        .or_default()
+                        .insert(*console, screen.clone());
                 }
                 None => {
-                    self.consoles.remove(session_id);
+                    if let Some(open) = self.consoles.get_mut(session_id) {
+                        open.remove(console);
+                        if open.is_empty() {
+                            self.consoles.remove(session_id);
+                        }
+                    }
                 }
             },
             CodeEvent::SuggestedServices {

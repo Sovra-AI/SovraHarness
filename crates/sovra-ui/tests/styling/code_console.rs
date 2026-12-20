@@ -18,7 +18,8 @@ use sovra_core::{
 use sovra_runtime::Client;
 use sovra_ui::{Shell, design};
 
-/// The next terminal command the page sent, looking past everything else.
+/// The next terminal command the page sent, looking past everything else and
+/// past the width the page gives the terminal once it has measured its box.
 fn take(commands: &async_channel::Receiver<sovra_core::Command>, at: &str) -> CodeCommand {
     let seen: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
     seen.iter()
@@ -27,7 +28,6 @@ fn take(commands: &async_channel::Receiver<sovra_core::Command>, at: &str) -> Co
                 command @ (CodeCommand::ConsoleOpen { .. }
                 | CodeCommand::ConsoleInput { .. }
                 | CodeCommand::ConsoleScroll { .. }
-                | CodeCommand::ConsoleResize { .. }
                 | CodeCommand::ConsoleClose { .. }),
             ) => Some(command.clone()),
             _ => None,
@@ -189,6 +189,7 @@ fn the_terminal_shows_colours_and_earlier_output_at_every_size(cx: &mut TestAppC
                 &events,
                 CodeEvent::Console {
                     session_id: "t".into(),
+                    console: 1,
                     screen: Some(screen(40, 0)),
                 },
                 cx,
@@ -221,6 +222,7 @@ fn the_terminal_shows_colours_and_earlier_output_at_every_size(cx: &mut TestAppC
                 take(&commands, &at),
                 CodeCommand::ConsoleScroll {
                     session_id: "t".into(),
+                    console: 1,
                     lines: i32::from(PANE_ROWS) - 1
                 }
             );
@@ -228,6 +230,7 @@ fn the_terminal_shows_colours_and_earlier_output_at_every_size(cx: &mut TestAppC
                 &events,
                 CodeEvent::Console {
                     session_id: "t".into(),
+                    console: 1,
                     screen: Some(screen(40, 19)),
                 },
                 cx,
@@ -254,6 +257,7 @@ fn the_terminal_shows_colours_and_earlier_output_at_every_size(cx: &mut TestAppC
                 take(&commands, &at),
                 CodeCommand::ConsoleScroll {
                     session_id: "t".into(),
+                    console: 1,
                     lines: -i32::MAX
                 }
             );
@@ -295,8 +299,59 @@ fn the_terminal_shows_colours_and_earlier_output_at_every_size(cx: &mut TestAppC
                 take(&commands, &at),
                 CodeCommand::ConsoleInput {
                     session_id: "t".into(),
+                    console: 1,
                     data: "l".into()
                 }
+            );
+            // Another terminal for the same agent, and back to the first.
+            cx.update_window(window.into(), |_, window, cx| {
+                super::code_workspace::reveal(window, "code-strip-scroll", "code-console-add", cx);
+                assert!(
+                    window.try_find("code-console-tabs").is_none(),
+                    "{at}: one terminal needs no buttons to choose it"
+                );
+                window.click("code-console-add", cx);
+            })
+            .unwrap();
+            settle(cx);
+            let CodeCommand::ConsoleOpen { console, cols, .. } = take(&commands, &at) else {
+                panic!("{at}: another terminal was asked for");
+            };
+            assert_eq!(console, 2, "{at}");
+            // It is as wide as the box was measured to be, not a fixed guess.
+            // The page's column is capped, so a wide window does not mean a very wide
+            // terminal; a narrow one means a narrow terminal.
+            assert!(
+                (20..=140).contains(&cols) && (width > 700. || cols < 80),
+                "{at}: {cols} columns"
+            );
+            deliver(
+                &events,
+                CodeEvent::Console {
+                    session_id: "t".into(),
+                    console: 2,
+                    screen: Some(screen(0, 0)),
+                },
+                cx,
+            );
+            cx.update_window(window.into(), |_, window, cx| {
+                super::code_workspace::reveal(window, "code-strip-scroll", "code-console-tabs", cx);
+                let tabs = window.find("code-console-tabs").bounds();
+                let panel = window.find("code-console-panel").bounds();
+                assert!(
+                    tabs.left() >= panel.left() && tabs.right() <= panel.right() + px(1.),
+                    "{at}: the terminal buttons fit the panel"
+                );
+                window.click(("code-console-tab", 1usize), cx);
+            })
+            .unwrap();
+            settle(cx);
+            assert!(
+                matches!(
+                    take(&commands, &at),
+                    CodeCommand::ConsoleOpen { console: 1, .. }
+                ),
+                "{at}: the first terminal shows again"
             );
             cx.update_window(window.into(), |_, window, _| window.remove_window())
                 .unwrap();

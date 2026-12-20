@@ -1901,6 +1901,7 @@ async fn the_terminal_runs_a_shell_in_the_project_folder_and_ends_with_it() {
         &client,
         CodeCommand::ConsoleOpen {
             session_id: session.id.clone(),
+            console: 1,
             cols: 80,
             rows: 24,
         },
@@ -1916,6 +1917,7 @@ async fn the_terminal_runs_a_shell_in_the_project_folder_and_ends_with_it() {
         &client,
         CodeCommand::ConsoleInput {
             session_id: session.id.clone(),
+            console: 1,
             data: "ls; echo sovra-$((40+2))\r".into(),
         },
     );
@@ -1936,6 +1938,7 @@ async fn the_terminal_runs_a_shell_in_the_project_folder_and_ends_with_it() {
         &client,
         CodeCommand::ConsoleResize {
             session_id: session.id.clone(),
+            console: 1,
             cols: 100,
             rows: 30,
         },
@@ -1944,6 +1947,7 @@ async fn the_terminal_runs_a_shell_in_the_project_folder_and_ends_with_it() {
         &client,
         CodeCommand::ConsoleClose {
             session_id: session.id.clone(),
+            console: 1,
         },
     );
     assert!(matches!(
@@ -1958,6 +1962,7 @@ async fn the_terminal_runs_a_shell_in_the_project_folder_and_ends_with_it() {
         &client,
         CodeCommand::ConsoleInput {
             session_id: session.id.clone(),
+            console: 1,
             data: "ls\r".into(),
         },
     );
@@ -1965,6 +1970,144 @@ async fn the_terminal_runs_a_shell_in_the_project_folder_and_ends_with_it() {
         matches!(next_for(&client, |_| false).await, CodeEvent::Error(message) if message.contains("Open the terminal"))
     );
     stop(client).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agent_has_several_terminals_and_every_end_is_told_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let client = client(&temp.path().join("code"));
+    let session = open(&client, temp.path()).await;
+    let id = || session.id.clone();
+    let open_one = |console| {
+        send(
+            &client,
+            CodeCommand::ConsoleOpen {
+                session_id: id(),
+                console,
+                cols: 80,
+                rows: 10,
+            },
+        );
+    };
+    let shown = |number: u32| move |e: &CodeEvent| matches!(e, CodeEvent::Console { console, screen: Some(_), .. } if *console == number);
+    for console in 1..=4 {
+        open_one(console);
+        assert!(shown(console)(&next_for(&client, shown(console)).await));
+    }
+    // What is typed into one terminal shows in that one only.
+    send(
+        &client,
+        CodeCommand::ConsoleInput {
+            session_id: id(),
+            console: 2,
+            data: "echo two-$((1+1))\r".into(),
+        },
+    );
+    let said = |e: &CodeEvent| {
+        matches!(e, CodeEvent::Console { screen: Some(screen), .. }
+            if screen.rows.iter().any(|row| row == "two-2"))
+    };
+    assert!(matches!(
+        next_for(&client, said).await,
+        CodeEvent::Console { console: 2, .. }
+    ));
+    // A fifth is refused, with what to do.
+    open_one(5);
+    assert!(
+        matches!(next_for(&client, |_| false).await, CodeEvent::Error(message) if message.contains("End one"))
+    );
+    let ended = |number: u32| {
+        move |e: &CodeEvent| {
+            matches!(e, CodeEvent::Console { console, screen, .. }
+                if *console == number
+                    && screen.as_ref().is_none_or(|screen| screen.ended.is_some()))
+        }
+    };
+    // Closed by the person: told closed.
+    send(
+        &client,
+        CodeCommand::ConsoleClose {
+            session_id: id(),
+            console: 2,
+        },
+    );
+    assert!(matches!(
+        next_for(&client, ended(2)).await,
+        CodeEvent::Console { screen: None, .. }
+    ));
+    // A shell that exits by itself: its last screen says it ended.
+    send(
+        &client,
+        CodeCommand::ConsoleInput {
+            session_id: id(),
+            console: 3,
+            data: "exit\r".into(),
+        },
+    );
+    assert!(matches!(
+        next_for(&client, ended(3)).await,
+        CodeEvent::Console {
+            screen: Some(_),
+            ..
+        }
+    ));
+    // The closed number is free again and there is room for it.
+    open_one(2);
+    assert!(shown(2)(&next_for(&client, shown(2)).await));
+    // Archiving the agent closes every terminal it still has, each told once.
+    send(&client, CodeCommand::Archive { session_id: id() });
+    let mut closed = Vec::new();
+    while closed.len() < 4 {
+        if let CodeEvent::Console {
+            console,
+            screen: None,
+            ..
+        } = next_for(&client, |e| {
+            matches!(e, CodeEvent::Console { screen: None, .. })
+        })
+        .await
+        {
+            closed.push(console);
+        }
+    }
+    assert_eq!(closed, [1, 2, 3, 4]);
+    stop(client).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn stopping_sovra_ends_every_terminal_and_says_so() {
+    let temp = tempfile::tempdir().unwrap();
+    let client = client(&temp.path().join("code"));
+    let session = open(&client, temp.path()).await;
+    for console in [1, 2] {
+        send(
+            &client,
+            CodeCommand::ConsoleOpen {
+                session_id: session.id.clone(),
+                console,
+                cols: 80,
+                rows: 10,
+            },
+        );
+        let opened = move |e: &CodeEvent| matches!(e, CodeEvent::Console { console: number, screen: Some(_), .. } if *number == console);
+        assert!(opened(&next_for(&client, opened).await));
+    }
+    let events = client.events().clone();
+    stop(client).await;
+    let mut closed = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let Event::Code(CodeEvent::Console {
+            console,
+            screen: None,
+            ..
+        }) = event
+        {
+            closed.push(console);
+        }
+    }
+    assert_eq!(closed, [1, 2]);
 }
 
 #[cfg(unix)]
@@ -1977,12 +2120,14 @@ async fn the_terminal_shows_colours_and_earlier_output_can_be_looked_back_at() {
     let id = || session.id.clone();
     command(CodeCommand::ConsoleOpen {
         session_id: id(),
+        console: 1,
         cols: 80,
         rows: 10,
     });
     // More lines than the screen holds, then a word in green.
     command(CodeCommand::ConsoleInput {
         session_id: id(),
+        console: 1,
         data: "seq 1 60; printf '\\033[32mgreen-%s\\033[0m\\n' done\r".into(),
     });
     let green = |e: &CodeEvent| {
@@ -2006,6 +2151,7 @@ async fn the_terminal_shows_colours_and_earlier_output_can_be_looked_back_at() {
     assert_eq!(newest.scrolled, 0);
     command(CodeCommand::ConsoleScroll {
         session_id: id(),
+        console: 1,
         lines: 1_000,
     });
     let back = |e: &CodeEvent| matches!(e, CodeEvent::Console { screen: Some(screen), .. } if screen.scrolled > 0);
@@ -2026,6 +2172,7 @@ async fn the_terminal_shows_colours_and_earlier_output_can_be_looked_back_at() {
     // Typing returns to the newest output.
     command(CodeCommand::ConsoleInput {
         session_id: id(),
+        console: 1,
         data: "echo back-$((1+1))\r".into(),
     });
     let returned = |e: &CodeEvent| {

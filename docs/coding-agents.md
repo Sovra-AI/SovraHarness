@@ -144,8 +144,8 @@ The page replaces a terminal window full of agents. It does not replace all of a
 terminal:
 
 - **Development servers, logs and test watchers.** A pane shows an agent, not a
-  program you left running. Code's own **Terminal** is one small shell that belongs
-  to the agent you have opened and is not on the Agents page. Keep a long-running
+  program you left running. Code's own **Terminal** belongs to the agent you have
+  opened (up to four terminals each) and is not on the Agents page. Keep a long-running
   server or a log in a terminal outside Sovra.
 - **Nothing keeps running when Sovra closes.** Quitting, a crash or a restart of
   the computer stops every agent and every shell. Conversations are kept, and an
