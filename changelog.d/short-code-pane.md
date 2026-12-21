@@ -1,1 +1,0 @@
-- **Short windows keep the newest Code message in view.** Opening More shares the space above the message box with the conversation.

@@ -13,6 +13,24 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.53.1] — 2026-12-21
+
+- **Short windows keep the newest Code message in view.** Opening More shares the space above the message box with the conversation.
+
+- **The Code conversation stays on its newest line.** It follows a reply while it is written,
+  steps as they arrive and less room above it, and opens each project at its end. Scrolling
+  up leaves you where you are reading; going back to the end follows again.
+- **Output boxes show their newest lines.** A command's output and the training talk
+  transcript now stay on the last lines instead of the first.
+- **The Code terminal shows its prompt.** In a short window the last rows, where you type,
+  were cut off below the panel. The panel now stays on them.
+- **Scrolling inside a box no longer moves the chat.** Turning the wheel in a thinking box, an
+  expanded terminal card or a command's output moves that box, so the conversation around it
+  keeps following.
+- **A long reply no longer disappears from the phone.** A reply with code blocks vanished from
+  a paired phone once its beginning scrolled off the top of the computer's window, which is
+  where the computer is while it follows the newest line. The phone now keeps the whole reply.
+
 ## [0.53.0] — 2026-12-21
 
 - **Read the full Deep Research report in chat**, including on a paired phone. Earlier drafts stay with their turn. A chat with previous attachments can start a new web report.
@@ -5610,7 +5628,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.53.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.53.1...HEAD
+[0.53.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.53.0...v0.53.1
 [0.53.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.51.1...v0.52.0
 [0.51.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.51.0...v0.51.1
