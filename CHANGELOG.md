@@ -13,6 +13,13 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.48.0] — 2026-12-21
+
+- **A terminal pane uses the height of its pane.** On the Agents page a terminal is
+  now as tall as the panes beside it and shows as many lines as fit, never fewer
+  than twenty. Programs are told the new size, so a log, `less` or an editor fills
+  it. Shift+Page Up and Down move by what the pane shows.
+
 ## [0.47.0] — 2026-12-20
 
 - **The window's title says how many agents wait for you.** While a coding agent
@@ -5459,7 +5466,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.47.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.48.0...HEAD
+[0.48.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.47.0...v0.48.0
 [0.47.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.46.0...v0.47.0
 [0.46.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.45.1...v0.46.0
 [0.45.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.45.0...v0.45.1
