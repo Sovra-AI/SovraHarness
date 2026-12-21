@@ -225,6 +225,65 @@ pub(super) async fn status(dir: &Path) -> Result<Option<GitStatus>, String> {
     }
 }
 
+/// The files in the copy at `folder` that the project it was copied from does not
+/// have: what is changed and not saved there, and what its branch holds since it
+/// left the project's. Relative to `folder`, at most `max`. `None` when the copy
+/// is not a git folder any more.
+pub(super) async fn copy_changes(
+    folder: &Path,
+    project: &Path,
+    max: usize,
+) -> Result<Option<Vec<String>>, String> {
+    let Some(copy) = status(folder).await? else {
+        return Ok(None);
+    };
+    // Git names files from the top of the copy. A project that is one folder of a
+    // larger repository has its agent in that folder of the copy, and the agent's
+    // steps name files from there: so does this, leaving out the rest of the copy.
+    let place = git(folder, &["rev-parse", "--show-prefix"], QUICK).await?;
+    let place = if place.success {
+        place.stdout.trim().to_owned()
+    } else {
+        String::new()
+    };
+    let mut files: Vec<String> = copy
+        .files
+        .into_iter()
+        .filter_map(|file| file.path.strip_prefix(place.as_str()).map(str::to_owned))
+        .collect();
+    // The project's commit is in the copy's store too: they are one repository.
+    let head = git(
+        project,
+        &["rev-parse", "--verify", "--quiet", "HEAD"],
+        QUICK,
+    )
+    .await?;
+    if head.success && !head.stdout.trim().is_empty() {
+        let since = format!("{}...HEAD", head.stdout.trim());
+        let saved = git(
+            folder,
+            &["diff", "--name-only", "--relative", "-z", &since],
+            QUICK,
+        )
+        .await?;
+        // A copy of another repository has no such commit: what is unsaved is
+        // all that can be told.
+        if saved.success {
+            files.extend(
+                saved
+                    .stdout
+                    .split('\0')
+                    .filter(|path| !path.is_empty())
+                    .map(str::to_owned),
+            );
+        }
+    }
+    files.sort();
+    files.dedup();
+    files.truncate(max);
+    Ok(Some(files))
+}
+
 /// Largest file a review shows line by line.
 const MAX_REVIEW_FILE_BYTES: u64 = 1024 * 1024;
 

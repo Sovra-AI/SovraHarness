@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use sovra_core::code::agent_talk;
 use sovra_core::code::board::{self, AgentState};
+use sovra_core::code::feature::{self, Feature, Reach, Reached};
 use sovra_core::code::starting_point::{NoCopy, StartingPoint};
 use sovra_core::code::{AgentStart, CodeSessionSummary, inbox::Delivery};
 
@@ -184,6 +185,13 @@ impl Actor {
         project: Option<String>,
     ) -> Result<(), String> {
         let before = self.book.sessions.first().map(|session| session.id.clone());
+        let feature = match &start.feature {
+            Some(wanted) => {
+                self.feature_for(wanted, &folder, project.as_deref())
+                    .await?
+            }
+            None => None,
+        };
         self.open_session(
             folder,
             None,
@@ -194,6 +202,7 @@ impl Actor {
                 worktree_root,
                 project,
                 engine: start.engine,
+                feature,
             }),
         )
         .await?;
@@ -206,6 +215,189 @@ impl Actor {
         // The session is there and its request is not lost: it waits in the box.
         self.keep_draft(&session, start.prompt).await?;
         Err(message)
+    }
+
+    /// The feature a new agent is saved with: the one it names, the one an open
+    /// agent of its project already has under the same goal, or a new one.
+    async fn feature_for(
+        &self,
+        wanted: &Feature,
+        folder: &str,
+        project: Option<&str>,
+    ) -> Result<Option<Feature>, String> {
+        let Some(mut feature) = wanted.cleaned() else {
+            return Ok(None);
+        };
+        if !feature.id.is_empty() {
+            return Ok(Some(feature));
+        }
+        // Sessions hold resolved paths, and the project is recognised by the same.
+        let project = match project {
+            Some(project) => project.to_owned(),
+            None => tokio::fs::canonicalize(folder).await.map_or_else(
+                |_| folder.to_owned(),
+                |path| path.to_string_lossy().into_owned(),
+            ),
+        };
+        let project = self
+            .book
+            .sessions
+            .iter()
+            .find(|session| session.folder == project)
+            .map_or(project, board::project_of);
+        // Joining takes the goal as it was first worded, so every agent on it is
+        // told the same words.
+        if let Some(known) = feature::joins(&self.book.sessions, &project, &feature.goal) {
+            return Ok(Some(known.clone()));
+        }
+        feature.id = crate::private_storage::random_secret()?
+            .chars()
+            .take(16)
+            .collect();
+        Ok(Some(feature))
+    }
+
+    /// Says one thing to several agents, as the person's own message to each, and
+    /// reports what became of it for each. One agent that cannot take it does not
+    /// keep it from the others.
+    pub(super) async fn tell_agents(
+        &mut self,
+        session_ids: &[String],
+        message: String,
+    ) -> Result<(), String> {
+        let ids = feature::check(session_ids, &message)?;
+        if message.len() > MAX_PROMPT_BYTES {
+            return Err("This message is over 64 KiB. Shorten it and send again.".into());
+        }
+        let mut reached = Vec::with_capacity(ids.len());
+        for session_id in ids {
+            let result = self.tell_agent(&session_id, &message).await;
+            reached.push(Reached { session_id, result });
+        }
+        self.emit(CodeEvent::AgentsTold { message, reached }).await;
+        Ok(())
+    }
+
+    /// One agent's share of [`Self::tell_agents`]: what [`CodeCommand::Send`] does
+    /// with the same words, so its own asking mode decides what follows.
+    async fn tell_agent(&mut self, session_id: &str, message: &str) -> Result<Reach, String> {
+        let session = self.book.sessions[self.index(session_id)?].clone();
+        if session.archived {
+            return Err("This agent was archived. Resume it first.".into());
+        }
+        // One that is being stopped, or whose turn is over and being saved, has no
+        // turn left to read it in: a message put in its box now would be held
+        // there unsent. It is sent once that has ended and starts the agent again,
+        // as the person's own message in that moment is.
+        if let Some(run) = self
+            .live
+            .get_mut(session_id)
+            .and_then(|live| live.run.as_mut())
+            .filter(|run| run.settling())
+        {
+            run.deferred
+                .push(sovra_core::code::CodeCommand::TellAgents {
+                    session_ids: vec![session_id.to_owned()],
+                    message: message.to_owned(),
+                });
+            return Ok(Reach::StartsAgain);
+        }
+        let busy = self.busy(session_id);
+        let reach = self
+            .events
+            .with_board(|board| board.get(session_id).map(|card| Reach::of(card, busy)))
+            .ok_or("This agent is no longer open.")?;
+        self.talk_budget.person_spoke(session_id);
+        if busy {
+            self.enqueue(session_id, message, Delivery::Steer).await?;
+            return Ok(reach);
+        }
+        // What is attached in this agent's box was not attached to these words: it
+        // stays there for the person's next message to it.
+        let kept = self.attached.remove(session_id);
+        let sent = self.send(session_id.to_owned(), message.to_owned()).await;
+        if let Some(kept) = kept {
+            self.attached.insert(session_id.to_owned(), kept);
+        }
+        sent.map(|()| reach)
+    }
+
+    /// Tells Sovra's own helpers that are in the middle of a turn that `new` has
+    /// started on their project: each once per newcomer, with its next step, and
+    /// counted so a crowd of new agents cannot fill a turn with notes. Another
+    /// company's tool learns of it with its next request, as every agent does.
+    pub(super) fn note_joined(&mut self, new: &str) {
+        let working: Vec<String> = self
+            .live
+            .iter()
+            .filter(|(id, live)| id.as_str() != new && live.run.is_some())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in working {
+            let own_helper = self
+                .book
+                .sessions
+                .iter()
+                .any(|session| session.id == id && session.engine.is_none());
+            if !own_helper || self.joined_told.contains(&(id.clone(), new.to_owned())) {
+                continue;
+            }
+            let Some(note) = self
+                .events
+                .with_board(|board| agent_talk::joined(board, &id, new))
+            else {
+                continue;
+            };
+            if !self.talk_budget.note(&id) {
+                continue;
+            }
+            self.joined_told.insert((id.clone(), new.to_owned()));
+            if let Some(live) = self.live.get(&id) {
+                live.shared.push_note(note);
+            }
+        }
+    }
+
+    /// Looks up, once after Sovra starts, what each agent's own copy holds that its
+    /// project does not have yet, so agents that finished before it closed are
+    /// still known to have changed those files.
+    pub(super) fn look_at_copies(&mut self) {
+        if std::mem::replace(&mut self.copies_looked_at, true) {
+            return;
+        }
+        let copies: Vec<(String, PathBuf, PathBuf)> = self
+            .book
+            .sessions
+            .iter()
+            .filter(|session| !session.archived)
+            .filter_map(|session| {
+                let project = board::project_of(session);
+                (project != session.folder).then(|| {
+                    (
+                        session.id.clone(),
+                        PathBuf::from(&session.folder),
+                        PathBuf::from(project),
+                    )
+                })
+            })
+            .collect();
+        if copies.is_empty() {
+            return;
+        }
+        let events = self.events.clone();
+        self.spawner.spawn(async move {
+            for (session_id, folder, project) in copies {
+                match git::copy_changes(&folder, &project, MAX_COPY_FILES).await {
+                    Ok(Some(files)) => {
+                        let _ = events
+                            .send(Event::Code(CodeEvent::CopyChanges { session_id, files }))
+                            .await;
+                    }
+                    Ok(None) => {}
+                    Err(error) => tracing::debug!(%error, "an agent's copy could not be read"),
+                }
+            }
+        });
     }
 
     async fn keep_draft(
@@ -369,6 +561,9 @@ impl Actor {
         Ok(())
     }
 }
+
+/// Files looked up per copy when Sovra starts; a card keeps no more.
+const MAX_COPY_FILES: usize = 200;
 
 /// Why a copy is not made now: the person must be asked, or it cannot be.
 #[derive(Debug)]

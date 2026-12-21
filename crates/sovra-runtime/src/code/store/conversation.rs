@@ -238,6 +238,7 @@ mod tests {
 
     fn session(folder: &std::path::Path) -> CodeSessionSummary {
         CodeSessionSummary {
+            feature: None,
             last_active: None,
             number: None,
             id: "a".repeat(64),

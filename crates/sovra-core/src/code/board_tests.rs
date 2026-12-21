@@ -21,6 +21,7 @@ pub(crate) fn session(id: &str, folder: &str) -> CodeSessionSummary {
         thinking: crate::ai_tiers::ThinkingLevel::default(),
         engine: None,
         agent: None,
+        feature: None,
     }
 }
 
@@ -703,4 +704,311 @@ fn carry_on_all_takes_only_agents_with_nothing_unfinished_or_left_going() {
     });
     desk.see(&started("d"));
     assert_eq!(desk.board.carry_on_together().len(), 0);
+}
+
+fn copy(id: &str) -> CodeSessionSummary {
+    CodeSessionSummary {
+        project: Some("/p".into()),
+        worktree_root: Some(format!("/trees/{id}")),
+        ..session(id, &format!("/trees/{id}"))
+    }
+}
+
+fn changing(desk: &Desk, id: &str) -> Vec<String> {
+    desk.board
+        .get(id)
+        .expect("card")
+        .changing()
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn a_card_says_which_files_its_running_turn_is_changing_and_forgets_them_when_it_ends() {
+    let mut desk = Desk::with(&[session("a", "/p")]);
+    desk.see(&started("a"));
+    desk.see(&call("a", "1", CallState::Asking, Some("src/app.rs")));
+    assert_eq!(changing(&desk, "a"), ["src/app.rs"]);
+    desk.see(&call("a", "1", CallState::Running, Some("src/app.rs")));
+    desk.see(&call("a", "2", CallState::Running, Some("./src/lib.rs")));
+    desk.see(&call("a", "1", CallState::Done, Some("/p/src/app.rs")));
+    // A finished step keeps its file while the turn runs: the agent is still on it.
+    assert_eq!(changing(&desk, "a"), ["src/app.rs", "src/lib.rs"]);
+    // A step that came to nothing gives its file up.
+    desk.see(&call("a", "2", CallState::Declined, Some("src/lib.rs")));
+    assert_eq!(changing(&desk, "a"), ["src/app.rs"]);
+    desk.see(&ended("a", None));
+    assert_eq!(changing(&desk, "a"), Vec::<String>::new());
+    assert!(
+        desk.board
+            .get("a")
+            .expect("card")
+            .files
+            .contains("src/app.rs")
+    );
+    // A stopped turn clears them too, and so does a new one.
+    desk.see(&started("a"));
+    desk.see(&call("a", "3", CallState::Running, Some("x.rs")));
+    desk.see(&ended("a", Some(STOPPED)));
+    assert_eq!(changing(&desk, "a"), Vec::<String>::new());
+}
+
+#[test]
+fn a_file_another_agent_is_changing_in_the_same_folder_is_held_and_says_who_has_it() {
+    let mut first = session("a", "/p");
+    first.number = Some(2);
+    first.title = "Add \"upload\"".into();
+    first.engine = Some("claude".into());
+    let mut desk = Desk::with(&[first, session("b", "/p/"), copy("c")]);
+    desk.see(&started("a"));
+    desk.see(&call("a", "1", CallState::Asking, Some("src/app.rs")));
+    let held = desk
+        .board
+        .held_by_another("b", ["README.md", "./src/app.rs"])
+        .expect("held");
+    assert_eq!(held.path, "src/app.rs");
+    assert_eq!(
+        held.note(),
+        "Not changed: src/app.rs is being changed by another agent right now. Agent 2 \"Add 'upload'\" (Claude) has it."
+    );
+    assert!(held.told().starts_with(
+        "Sovra did not make this change: agent 2 \"Add 'upload'\" (Claude) is changing src/app.rs right now"
+    ));
+    // Its own file is not held from itself, and a free file is nobody's.
+    assert_eq!(desk.board.held_by_another("a", ["src/app.rs"]), None);
+    assert_eq!(desk.board.held_by_another("b", ["src/other.rs"]), None);
+    // An agent in its own copy cannot overwrite it, so it is not refused.
+    assert_eq!(desk.board.held_by_another("c", ["src/app.rs"]), None);
+    // Once the turn ends the file is free.
+    desk.see(&ended("a", None));
+    assert_eq!(desk.board.held_by_another("b", ["src/app.rs"]), None);
+}
+
+#[test]
+fn paths_are_compared_relative_to_the_agents_folder() {
+    assert_eq!(claim_path("/p", "/p/src/app.rs"), "src/app.rs");
+    assert_eq!(claim_path("/p/", "./src/app.rs"), "src/app.rs");
+    assert_eq!(claim_path("C:\\p", "C:\\p\\src\\app.rs"), "src/app.rs");
+    assert_eq!(claim_path("/p", "/pother/app.rs"), "/pother/app.rs");
+    assert_eq!(claim_path("/p", " src/app.rs "), "src/app.rs");
+}
+
+#[test]
+fn every_spelling_of_one_file_is_the_same_file() {
+    for spelled in [
+        "src/./app.rs",
+        "src//app.rs",
+        "lib/../src/app.rs",
+        "./src/../src/app.rs",
+        "/p/lib/../src/app.rs",
+        "src\\app.rs",
+    ] {
+        assert_eq!(claim_path("/p", spelled), "src/app.rs", "{spelled}");
+    }
+    // A drive letter in either case is one drive.
+    assert_eq!(claim_path("C:\\p", "c:\\p\\src\\app.rs"), "src/app.rs");
+    assert_eq!(claim_path("c:/p", "C:/p/src/./app.rs"), "src/app.rs");
+    // Out of the folder is out of it, in one spelling.
+    assert_eq!(claim_path("/p", "../q/./app.rs"), "/q/app.rs");
+    assert_eq!(claim_path("/p", "/q//app.rs"), "/q/app.rs");
+    // A folder that is no full path still gets one spelling per file.
+    assert_eq!(claim_path("p", "src/./app.rs"), "src/app.rs");
+    assert_eq!(claim_path("p", "/q/../app.rs"), "/app.rs");
+}
+
+#[test]
+fn a_held_file_is_held_however_the_second_agent_spells_it() {
+    let mut desk = Desk::with(&[session("a", "/p"), session("b", "/p")]);
+    desk.see(&started("a"));
+    desk.see(&call("a", "1", CallState::Running, Some("src/app.rs")));
+    for spelled in [
+        "src/./app.rs",
+        "src//app.rs",
+        "lib/../src/app.rs",
+        "/p/src/app.rs",
+    ] {
+        assert_eq!(
+            desk.board
+                .held_by_another("b", [spelled])
+                .map(|held| held.path),
+            Some("src/app.rs".to_owned()),
+            "{spelled}"
+        );
+    }
+    // The first agent's own odd spelling claims the same file.
+    desk.see(&call(
+        "a",
+        "2",
+        CallState::Running,
+        Some("./docs//guide.md"),
+    ));
+    assert!(desk.board.held_by_another("b", ["docs/guide.md"]).is_some());
+}
+
+#[test]
+fn where_disks_ignore_case_two_spellings_are_one_file() {
+    assert!(same_file("src/app.rs", "src/app.rs", false));
+    assert!(!same_file("Src/App.rs", "src/app.rs", false));
+    assert!(same_file("Src/App.rs", "src/app.rs", true));
+    assert!(!same_file("src/app.rs", "src/other.rs", true));
+}
+
+fn status(files: &[&str]) -> CodeEvent {
+    CodeEvent::Git {
+        session_id: "c".into(),
+        status: Some(crate::code::GitStatus {
+            commit: Some("abc".into()),
+            files: files
+                .iter()
+                .map(|path| crate::code::GitFile {
+                    path: (*path).to_owned(),
+                    original: None,
+                    staged: crate::code::FileState::Unchanged,
+                    unstaged: crate::code::FileState::Modified,
+                })
+                .collect(),
+            ..crate::code::GitStatus::default()
+        }),
+    }
+}
+
+#[test]
+fn what_is_changed_in_an_agents_own_copy_counts_as_its_files_and_a_shared_folders_does_not() {
+    let mut desk = Desk::with(&[session("a", "/p"), copy("c")]);
+    desk.see(&status(&["src/app.rs"]));
+    assert!(
+        desk.board
+            .get("c")
+            .expect("card")
+            .files
+            .contains("src/app.rs")
+    );
+    let mut shared = status(&["src/app.rs"]);
+    if let CodeEvent::Git { session_id, .. } = &mut shared {
+        "a".clone_into(session_id);
+    }
+    desk.see(&shared);
+    assert!(desk.board.get("a").expect("card").files.is_empty());
+}
+
+#[test]
+fn after_a_restart_work_not_yet_brought_in_is_still_known_and_still_warned_about() {
+    // Nothing has happened since Sovra started: both cards are quiet.
+    let mut desk = Desk::with(&[copy("b"), copy("c"), session("a", "/p")]);
+    assert_eq!(desk.board.overlaps("b"), []);
+    assert!(!desk.board.get("c").expect("card").waits_to_be_brought_in());
+    for id in ["b", "c"] {
+        desk.see(&CodeEvent::CopyChanges {
+            session_id: id.into(),
+            files: vec!["src/app.rs".into(), format!("src/{id}.rs")],
+        });
+    }
+    let card = desk.board.get("c").expect("card");
+    assert!(card.waits_to_be_brought_in());
+    assert!(card.to_bring_in);
+    assert_eq!(
+        desk.board.overlaps("b"),
+        [("src/app.rs".to_owned(), "Agent c".to_owned())]
+    );
+    // A copy that holds nothing the project lacks is no longer offered.
+    desk.see(&CodeEvent::CopyChanges {
+        session_id: "c".into(),
+        files: Vec::new(),
+    });
+    let card = desk.board.get("c").expect("card");
+    assert!(!card.to_bring_in && !card.waits_to_be_brought_in());
+    assert_eq!(desk.board.overlaps("b"), []);
+    // Brought in: nothing waits any more.
+    desk.see(&CodeEvent::BroughtIn {
+        session_id: "b".into(),
+        into: "main".into(),
+    });
+    assert!(!desk.board.get("b").expect("card").waits_to_be_brought_in());
+}
+
+#[test]
+fn two_agents_in_one_copy_do_not_overlap_with_each_other() {
+    // A fork of an agent works in the same copy as the agent it came from.
+    let mut fork = copy("b");
+    fork.id = "f".into();
+    fork.title = "Agent f".into();
+    let mut desk = Desk::with(&[copy("b"), fork, copy("c")]);
+    for id in ["b", "f"] {
+        desk.see(&CodeEvent::CopyChanges {
+            session_id: id.into(),
+            files: vec!["a.rs".into(), "b.rs".into()],
+        });
+    }
+    assert_eq!(desk.board.overlaps("b"), []);
+    assert_eq!(desk.board.overlaps("f"), []);
+    // The same holds for what a status reports while Sovra runs.
+    for id in ["b", "f"] {
+        let mut seen = status(&["c.rs"]);
+        if let CodeEvent::Git { session_id, .. } = &mut seen {
+            id.clone_into(session_id);
+        }
+        desk.see(&seen);
+    }
+    assert_eq!(desk.board.overlaps("b"), []);
+    // Another copy that changed the file still overlaps with both.
+    desk.see(&CodeEvent::CopyChanges {
+        session_id: "c".into(),
+        files: vec!["a.rs".into()],
+    });
+    assert_eq!(
+        desk.board.overlaps("c"),
+        [
+            ("a.rs".to_owned(), "Agent b".to_owned()),
+            ("a.rs".to_owned(), "Agent f".to_owned())
+        ]
+    );
+}
+
+#[test]
+fn a_copy_of_one_folder_of_a_repository_names_files_from_that_folder() {
+    // The project is `repo/web`: the agent's folder is `web` inside its copy.
+    let inner = CodeSessionSummary {
+        project: Some("/repo/web".into()),
+        worktree_root: Some("/trees/c".into()),
+        ..session("c", "/trees/c/web")
+    };
+    let mut desk = Desk::with(&[inner]);
+    desk.see(&started("c"));
+    desk.see(&call("c", "1", CallState::Done, Some("src/app.rs")));
+    desk.see(&ended("c", None));
+    // The status names files from the top of the copy.
+    desk.see(&status(&[
+        "web/src/app.rs",
+        "web/new.rs",
+        "docs/other.md",
+        "webby/x.rs",
+    ]));
+    let files: Vec<&str> = desk
+        .board
+        .get("c")
+        .expect("card")
+        .files
+        .iter()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(files, ["new.rs", "src/app.rs"]);
+}
+
+#[test]
+fn a_card_carries_the_feature_its_agent_was_started_under() {
+    let mut with = session("a", "/p");
+    with.feature = Some(Feature {
+        id: "f1".into(),
+        goal: "Photo page".into(),
+    });
+    let desk = Desk::with(&[with, session("b", "/p")]);
+    assert_eq!(
+        desk.board
+            .get("a")
+            .and_then(|card| card.feature.as_ref())
+            .map(|feature| feature.goal.as_str()),
+        Some("Photo page")
+    );
+    assert_eq!(desk.board.get("b").expect("card").feature, None);
 }

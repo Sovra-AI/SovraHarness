@@ -25,6 +25,8 @@ what was decided and what is still open. The rest of the Code tab is in
    have typed something or pressed Enter: the request, the project folder, or the
    chosen helper's sign-in or install. Enter in the box says the same line and starts
    nothing.
+   **Overall goal (optional)**, above **Start**, is for several agents on one job:
+   see [One goal for several agents](#one-goal-for-several-agents).
 2. **Its own copy.** When another agent is already busy in that folder, the switch
    **Give it its own copy of the project** turns itself on. The agent then works in a
    separate folder on its own branch (a Git worktree), so two agents never write
@@ -204,6 +206,20 @@ The page fills the Code pane with one pane per agent.
   joins, at its place in the order, while something is happening to it. The list at the
   left shows the same number on each row and stays grouped under **Needs you**,
   **Couldn't finish**, **Finished**, **Working** and **Earlier**.
+- **Agents that share a goal stand together.** Once any agent has an
+  [overall goal](#one-goal-for-several-agents), the page and the list at the left
+  put each goal's agents under a heading, **Goal:** and the goal's first line. The
+  goals come in the order of their first agent's number, then **Other agents** for
+  the ones without a goal. On the page a goal's panes never share a row with
+  another goal's, and stay in number order under their heading. In the list,
+  **Needs you** with its count stays first, above every goal, and holds every
+  agent that waits for you whichever goal it is on. Under each goal come that
+  goal's other agents, and every row keeps its mark and its words. **Other
+  agents** keeps **Couldn't finish**, **Finished**, **Working** and **Earlier**
+  with their counts, counted among the agents without a goal. With no goals, both
+  look as described above. The keys that
+  go to the next and the previous agent follow the numbers, which is the order on
+  screen unless agents of different goals were started in turn.
 - **How many show.** As many panes stand side by side as fit, each at least 25rem
   wide and never more than four across: four on a wide monitor, two in a
   1280-pixel window. More agents make more rows and the page scrolls. In that
@@ -233,6 +249,11 @@ The page fills the Code pane with one pane per agent.
   Its foot says when the agent last did something. Restarting Sovra or looking at
   the agent does not change that, and an agent that last worked before Sovra kept
   the time shows none until it works again.
+  While its request runs, a line under the conversation says **Changing now:** and
+  up to three of the files it is changing, then how many more. When another agent
+  is changing one of this agent's files right now in the same folder, a second
+  line names that agent by its number, title and helper
+  ([two agents and one file](#two-agents-and-one-file)).
 - **Seeing it from elsewhere.** While any agent waits for you, or was interrupted
   and has not been carried on, the number of them shows beside **Code** in the
   sidebar on every page, and leads the window's title, as in `(2) Chat — Sovra`, so
@@ -298,6 +319,7 @@ row to press.
 | Up, Down, Page Up and Page Down, on a pane | Scroll the step or question it waits for when that is longer than its room; otherwise what the agent wrote |
 | Esc, in an agent opened from its pane | Back to the same pane. Esc first closes whatever panel or menu is open. Inside a pane it gives the keyboard back to the pane. It never clears a draft. |
 | Ctrl+Shift+M | Puts the cursor in the message box of the pane you are on |
+| Ctrl+Shift+B | Opens **Message several agents**, to write one message for several agents |
 | Ctrl+Shift+A | The Agents page |
 | Ctrl+Shift+N | New agent |
 | Ctrl+Shift+J | Shows or hides the list at the left |
@@ -471,11 +493,17 @@ local models).
 For each other agent the note says:
 
 - its number and name, which program it is, and whether it is working, waiting
-  for you, stopped with a problem, finished or idle;
+  for you, stopped with a problem, finished or idle. An agent that is not working
+  and whose own copy holds work the project does not have yet is called
+  "finished, its work is not yet in the project";
+- "on your goal", when it was started under the same
+  [overall goal](#one-goal-for-several-agents) as the agent being told;
 - what it was first asked to do (the first 500 characters);
 - the first 8 items of its plan and how far each has got;
 - the start of its latest reply;
-- the files it has changed (8 in the note, 20 from `list_agents`);
+- the files it has changed (8 in the note, 20 from `list_agents`), and apart from
+  those the files it is changing right now
+  ([two agents and one file](#two-agents-and-one-file));
 - whether it works in the same folder as the agent being told, so its edits
   change the same files, or in its own copy;
 - one line, "New since your last step", naming agents that joined, left,
@@ -498,8 +526,23 @@ after 12 requests, and after a request that ended with a problem, because the
 earlier note may no longer be in the conversation or may never have arrived.
 
 What an agent is told about is limited to agents on the same project that have
-worked since Sovra started. An agent learns of a change at its **next** request,
-not in the middle of the one it is working on.
+worked since Sovra started, and agents whose own copy still holds work that has
+not been brought into the project. The second kind is why the list survives a
+restart: when Sovra starts, it looks once at every agent's own copy and notes the
+files that differ from the project, saved in the copy or not. Those agents are
+described to the others, and the line under an agent that says another agent
+"also changed" a file still names the files two of them touched. An agent that has not worked since the restart can be
+read about but not written to: only you can start it again. A copy that turns out
+to hold nothing new is no longer offered for **Bring into project**.
+
+An agent learns of a change at its **next** request. The one exception is a new
+agent starting on the project while Sovra's own helper (OpenRouter or a local
+model) is in the middle of a long request: that helper is told with the result of
+its next step, in a note that says it comes from Sovra and is not an instruction,
+not from you and not permission. It is told once for each new agent, and at most
+6 times before you next write to it. Claude, Codex, Grok and OpenCode are not
+interrupted: they learn of a new agent with their next request, like any other
+change.
 
 Everything in the note that another agent wrote, or that was written to it, is
 treated as untrusted, including the names of its files and its branch. Sovra
@@ -515,6 +558,159 @@ A program that did not take Sovra's tool server still gets the note. It is then
 not told about `list_agents`, `message_agent` or `search_knowledge`, which it
 cannot call; it is told to say in its reply what another agent needs to know, so
 you can pass it on.
+
+### One goal for several agents
+
+An agent can be started under an overall goal that it shares with other agents,
+for example "Build the photo page for the club". On **New agent**, write it in
+**Overall goal (optional)**. **Start and add another** keeps it in the box, so each
+agent you add joins the same goal; **Start** is for the last of them, and empties
+the box once that agent has started. When the project already has goals, up to
+three are offered under the box as **Join a goal in this project**: press one to
+put it in the box. Leave the box empty for an agent on its own.
+
+Each agent still gets its own
+request, which is its part of the work. The overall goal is kept with the agent,
+also after Sovra restarts, and Sovra tells it to each agent on it: the goal in
+your words, how many others are working toward it, and which of the agents in the
+list are "on your goal". An agent on another goal has that goal named beside its
+request. `list_agents` answers with the same (`your_goal`, and for each agent
+`goal` and `same_goal_as_you`).
+
+Two agents started in one project with the same goal belong together, however the
+words were spaced or capitalised; the goal keeps the wording it was first given.
+An agent started with no overall goal belongs to none. The Agents page and the list
+show each goal as a heading over its agents
+([the Agents page](#the-agents-page)). In the list, the agents that need you stay
+at the very top under **Needs you**, above every goal, whichever goal they are on.
+The agents without a goal stand under **Other agents** with the headings and
+counts they always had (**Couldn't finish**, **Finished**, **Working**,
+**Earlier**).
+
+A copy of an agent, a copied conversation and a conversation opened from a file
+start without the goal of the one they came from.
+
+This is not the same as a [goal the helper keeps working toward](code-tab.md#keep-working-toward-a-goal)
+(`/goal`). That one belongs to a single agent: Sovra checks the result after each
+request and sends the agent on again. It is never copied to another agent, because
+two agents would then loop over the same work. The overall goal starts nothing: it
+is only told, and each agent does just what it was asked.
+
+### One message to several agents
+
+The same words can be sent to several agents of a project at once. On the Agents
+page, **Message several agents…** (shown once there are two agents) opens a panel
+at the top of the page; so does Ctrl+Shift+B (Cmd+Shift+B on a Mac) anywhere in
+Code. `/tell-agents the address field is now called street`
+opens the same panel from chat or from Code's own message box with those words in
+it, and so does the **Say one thing to several coding helpers** card on **Skills**.
+The shortcut and the card send nothing: they open the panel.
+
+1. Write the message. Enter makes a new line; it does not send. Only plain words
+   go to several agents: a message starting with `/` or `!` is a command for one
+   agent, so the panel says to type it in that agent's own box and **Send** stays
+   off.
+2. Tick the agents. Nobody is ticked for you. Every agent of the project has a row
+   with a tick box, its number, title and helper, and under it what the message
+   will do to it. Press the box or the words to tick or clear one.
+   **Everyone working in this project** ticks every agent that is working or
+   waiting for you (press it again to clear them); it is there while at least one
+   agent is at work. With agents in more than one project, **Agents in** chooses
+   the project; it starts on the open agent's.
+
+   When the project has overall goals, the rows stand under the same headings as
+   on the page (**Goal: …**, then **Other agents**), and each goal's heading has
+   **Everyone on this goal**, which ticks all of that goal's agents, or clears
+   them when they are all ticked.
+
+   A ticked agent whose asking mode does not ask before each change (**Accept
+   edits**, **Auto** or **Bypass**) gets the line **May change files without
+   asking you first.** beside it.
+3. Read the line above **Send**. It says how many agents that are not working the
+   message starts, and that starting them again uses their AI service, which may
+   cost money. It says how many working agents read it only after they have
+   finished what they are doing now. It is not there when neither applies.
+4. Press **Send to 3 agents**. The button says how many get it, and cannot be
+   pressed until there is a message and at least one tick; a line under it says
+   which is missing.
+
+**Cancel**, Esc, or the **Message several agents…** button again closes the panel
+and sends nothing. What you typed stays in its box for next time.
+
+For each agent it is your own message, exactly as if you had typed it in that
+agent's box:
+
+| The agent is | What happens |
+| --- | --- |
+| Working, on Sovra's own helper | It reads the message before its next step |
+| Sovra's own helper, waiting for your answer | It reads the message when the step it is on ends |
+| Working on Claude, Codex, Grok or OpenCode | The message waits above that agent's message box and is sent as its next request, once everything it is doing now has ended |
+| Not working: finished, stopped by you, or could not finish | The message starts it again |
+| Being stopped at that moment | The message starts it again once the stop has ended |
+
+A Claude, Codex, Grok or OpenCode agent takes nothing in between its steps, so it
+finishes its whole current request first, however long that takes. If you stop it
+or it fails before then, the message stays above its message box, unsent, until
+you press **Send now** there or remove it. To reach such an agent sooner, stop it
+first and then send.
+
+Starting an agent that is not working makes it work on your message, which uses
+its AI service and may cost money. The panel says so before anything is sent. The message changes nothing about what an agent may do:
+each agent's own asking mode still decides that, and no agent gets more
+access from it. At most 20 agents get one message, and the panel lists the first
+20 of a project by number. What you have typed or attached in an agent's
+own box is not sent with it and stays there, as it was. A `/goal`, or any other
+`/` or `!` command, is typed in the agent's own box, not this way.
+
+Afterwards the panel says how it went, for example **Sent to 2 agents. Not sent to
+1 agent.**, and under it one line for each agent: **Got it**, **Reads it when its
+current step ends**, **Waiting in its box until it has finished what it is doing
+now**, **Started again with it**, or **Not sent** with the reason.
+One agent that could not take it does not keep it from the others. When every
+agent got it the box is emptied and every agent that got it stays ticked, so the
+next message can be written and sent to them straight away. Otherwise the words
+stay and only the agents it missed remain ticked, so **Send** tries those again;
+once they have it too, the answer counts every agent the words reached. The
+answer stays until you write or tick something else. If you closed the panel
+before Sovra answered, the answer is shown when you open it again.
+
+### Two agents and one file
+
+Sovra notes the files each agent is changing while its request runs: every file a
+step changed, is changing or asks you to let it change. Other agents see them in
+their note and in `list_agents` (`changing_now`). The list is empty again as soon
+as the request ends, is stopped or fails.
+
+When Sovra's own helper wants to change a file that another agent is changing
+right now **in the same folder**, Sovra does not make the change. The file is
+recognised however its path is written (`src/app.rs`, `src/./app.rs`,
+`lib/../src/app.rs` or the full path), and on a Mac and on Windows also when only
+capital letters differ. The step shows as
+refused with who has the file, and the helper is told to work on something else or
+write to that agent, and to read the file again before changing it later. This is
+checked before you are asked, so you are never asked to allow a change that cannot
+be made, and again after you allowed it.
+
+On the Agents page each pane says what its agent is changing (**Changing now:**),
+and names the other agent when one is changing one of its files right now in the
+same folder. That second line is the only warning for a Claude, Codex, Grok or
+OpenCode agent, which Sovra cannot refuse.
+
+What this does not do:
+
+- **Claude, Codex, Grok and OpenCode cannot be refused.** They write files
+  themselves, and Sovra learns of a change only when such a program asks first or
+  reports it. A file one of them changes by running a command is not seen at all.
+  They are warned, in the note and in `list_agents`, and nothing more.
+- **A command Sovra's own helper runs is not checked.** Only its steps that
+  change a file directly (edit, write, patch) are refused. A command can still
+  write a file another agent is changing, for example a formatter run over the
+  whole folder, and the files a command changes are not counted as being changed.
+  The helper is told not to write the file by a command either, and that is all.
+- **Agents in their own copies are never refused.** They cannot overwrite each
+  other. Two of them changing the same file is told to both, and to you in the
+  line that says another agent "also changed" it, because the two changes have to
+  be put together when the copies are brought into the project.
 
 ### Agents can talk to each other
 
@@ -601,7 +797,7 @@ closed depends on the phone; see [Notifications](notifications.md#phones).
 
 | Part | Checked (2026-12-17) | Still to check |
 | --- | --- | --- |
-| Computer | All automated tests. By hand with Claude, Codex and Grok running together: allowing from the list, an agent in its own copy, one agent messaging another, bringing a copy in, opening an agent from the bell. | OpenCode in this layout by hand. The note each agent gets about the others is covered by automated tests only; with real programs it still needs checking by hand, including whether each program takes Sovra's tool server. Starting a helper's program again after it ended, and refusing a message with a picture for another helper, are covered by automated tests with a stand-in program only; ending a real helper's program and sending again still needs checking by hand. The live Agents page is covered by automated tests only (four sizes, both themes); by hand it still needs: several real agents writing at once, selecting and scrolling text in a pane, the keys on a real keyboard, and panes filling after a restart. |
+| Computer | All automated tests. By hand with Claude, Codex and Grok running together: allowing from the list, an agent in its own copy, one agent messaging another, bringing a copy in, opening an agent from the bell. | OpenCode in this layout by hand. The note each agent gets about the others is covered by automated tests only; with real programs it still needs checking by hand, including whether each program takes Sovra's tool server. Starting a helper's program again after it ended, and refusing a message with a picture for another helper, are covered by automated tests with a stand-in program only; ending a real helper's program and sending again still needs checking by hand. The overall goal, one message to several agents, the refusal of a file another agent is changing, the note to a helper in a long request and the files remembered after a restart are covered by automated tests only, with Sovra's own helper on a stand-in model; with real programs and after a real restart they still need checking by hand. Their screens (the goal box on New agent, the goal headings, **Message several agents** and the **Changing now** line) are covered by automated tests only, at four sizes; none has been used by hand in the running app. The live Agents page is covered by automated tests only (four sizes, both themes); by hand it still needs: several real agents writing at once, selecting and scrolling text in a pane, the keys on a real keyboard, and panes filling after a restart. |
 | Android | Unit tests. By hand on an Android 15 emulator paired with a computer: turning notifications on, a notification with the app closed and with it open on another page, opening the agent from it, the "needs you" card, **Allow**, opening a project and making a new one in a chosen folder, starting an agent there, reconnecting after Sovra restarted. | A physical phone |
 | iPhone | Shared code and its tests with a Swift compiler on Linux. Screens only against stand-ins for Apple's frameworks. | Everything below |
 
@@ -623,11 +819,15 @@ To finish the iPhone check, on a Mac with Xcode and a paired iPhone:
 | Starting a helper's program again after it ended | `crates/sovra-runtime/src/code/engine.rs` (`running`, `alive`) |
 | Refusing an attachment a helper cannot be sent | `crates/sovra-core/src/code/attach.rs` (`engine_refusal`), `crates/sovra-runtime/src/code/unsent.rs` |
 | What each agent is told about the others | `crates/sovra-core/src/code/agent_talk/brief.rs`, `crates/sovra-runtime/src/code/neighbours.rs` |
+| The overall goal, and one message to several agents | `crates/sovra-core/src/code/feature.rs`, `crates/sovra-runtime/src/code/agents.rs` (`feature_for`, `tell_agents`) |
+| Files being changed, and the refusal | `crates/sovra-core/src/code/board.rs` (`changing`, `held_by_another`), `crates/sovra-runtime/src/code/turn.rs` |
+| What a copy holds after a restart | `crates/sovra-runtime/src/code/git.rs` (`copy_changes`), `crates/sovra-runtime/src/code/agents.rs` (`look_at_copies`) |
 | Starting, delivering, bringing in | `crates/sovra-runtime/src/code/agents.rs`, `code/git.rs` |
 | The local MCP server | `crates/sovra-runtime/src/code/knowledge.rs` |
 | Notifications | `crates/sovra-core/src/notifications.rs` |
 | What a phone may read and do | `crates/sovra-core/src/remote_control/agents.rs` |
 | The Agents page and its keys | `crates/sovra-ui/src/code_view/panes.rs`, `crates/sovra-ui/src/code_view.rs` |
+| Goal headings, **Message several agents**, what a pane says is being changed | `crates/sovra-ui/src/code_view/several.rs` |
 | The list, New agent, the box edge | `crates/sovra-ui/src/code_view/{agents,new_agent,box_size}.rs` |
 
 ### Limits and open work

@@ -18,6 +18,8 @@ mod http;
 
 #[path = "agents_tests.rs"]
 mod agents;
+#[path = "feature_tests.rs"]
+mod feature;
 #[path = "inbox_tests.rs"]
 mod inbox;
 #[path = "live_agents_tests.rs"]

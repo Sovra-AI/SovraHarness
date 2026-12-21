@@ -65,6 +65,7 @@ fn aim(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
 
 fn session() -> CodeSessionSummary {
     CodeSessionSummary {
+        feature: None,
         last_active: None,
         number: Some(1),
         thinking: sovra_core::ai_tiers::ThinkingLevel::default(),

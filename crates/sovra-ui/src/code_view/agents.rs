@@ -20,6 +20,8 @@ const MAX_ANSWERS: usize = 4;
 pub(super) enum RailItem {
     Header,
     Group(AgentState, usize),
+    /// The goal several agents share, over them.
+    Goal(several::GoalHead),
     Row(Box<SessionRow>),
 }
 
@@ -332,22 +334,93 @@ impl CodeView {
         let mut group = None;
         let counts = AgentState::ALL
             .map(|state| (state, rows.iter().filter(|row| row.state == state).count()));
-        for row in rows {
-            if grouped && group != Some(row.state) {
-                group = Some(row.state);
-                let count = counts
-                    .iter()
-                    .find(|(state, _)| *state == row.state)
-                    .map_or(0, |(_, count)| *count);
-                items.push(RailItem::Group(row.state, count));
+        // Agents that share a goal stand under it. Who needs the person is still
+        // first of all, above every goal, and the agents without a goal keep their
+        // headings and counts: one agent with a goal must not hide who is waiting.
+        // Without goals the list is as it always was.
+        let by_goal: Vec<(Option<several::GoalHead>, Vec<SessionRow>)> = if self.archived {
+            Vec::new()
+        } else {
+            let sections = self.goal_sections(&rows.iter().collect::<Vec<_>>(), cx);
+            if sections.iter().any(|(head, _)| head.is_some()) {
+                sections
+                    .into_iter()
+                    .map(|(head, rows)| (head, rows.into_iter().cloned().collect()))
+                    .collect()
+            } else {
+                Vec::new()
             }
-            items.push(RailItem::Row(Box::new(row)));
+        };
+        let heading = |state: AgentState| {
+            let count = counts
+                .iter()
+                .find(|(counted, _)| *counted == state)
+                .map_or(0, |(_, count)| *count);
+            RailItem::Group(state, count)
+        };
+        if by_goal.is_empty() {
+            for row in rows {
+                if grouped && group != Some(row.state) {
+                    group = Some(row.state);
+                    items.push(heading(row.state));
+                }
+                items.push(RailItem::Row(Box::new(row)));
+            }
+        } else {
+            let waiting: Vec<&SessionRow> = rows
+                .iter()
+                .filter(|row| row.state == AgentState::NeedsYou)
+                .collect();
+            if !waiting.is_empty() {
+                items.push(heading(AgentState::NeedsYou));
+                items.extend(
+                    waiting
+                        .into_iter()
+                        .map(|row| RailItem::Row(Box::new(row.clone()))),
+                );
+            }
+            for (head, rows) in by_goal {
+                let with_goal = head.as_ref().is_some_and(several::GoalHead::has_goal);
+                let rest: Vec<SessionRow> = rows
+                    .into_iter()
+                    .filter(|row| row.state != AgentState::NeedsYou)
+                    .collect();
+                if rest.is_empty() {
+                    continue;
+                }
+                items.extend(head.map(RailItem::Goal));
+                if with_goal {
+                    items.extend(rest.into_iter().map(|row| RailItem::Row(Box::new(row))));
+                    continue;
+                }
+                // The agents without a goal, under the headings they always had.
+                let mut ordered = rest;
+                ordered.sort_by_key(|row| {
+                    AgentState::ALL.iter().position(|state| *state == row.state)
+                });
+                // Counted among these agents only: the ones on a goal stand
+                // under their goal.
+                let among = AgentState::ALL
+                    .map(|state| ordered.iter().filter(|row| row.state == state).count());
+                for row in ordered {
+                    if grouped && group != Some(row.state) {
+                        group = Some(row.state);
+                        let count = AgentState::ALL
+                            .iter()
+                            .position(|state| *state == row.state)
+                            .map_or(0, |index| among[index]);
+                        items.push(RailItem::Group(row.state, count));
+                    }
+                    items.push(RailItem::Row(Box::new(row)));
+                }
+            }
         }
         let keys: Vec<_> = items
             .iter()
             .map(|item| match item {
                 RailItem::Header => format!("{any_archived}{}", self.archived),
                 RailItem::Group(state, count) => format!("{state:?}{count}"),
+                RailItem::Goal(head) => head.key(),
                 RailItem::Row(row) => row.key(),
             })
             .collect();
@@ -381,6 +454,7 @@ impl CodeView {
                     cx.processor(move |view, index, _, cx| match items.get(index) {
                         Some(RailItem::Header) => view.session_header(empty, any_archived, cx),
                         Some(RailItem::Group(state, count)) => group_heading(*state, *count, cx),
+                        Some(RailItem::Goal(head)) => several::goal_heading("list", head, cx),
                         Some(RailItem::Row(row)) => {
                             view.session_row(row, active.as_deref() == Some(&row.id), cx)
                         }

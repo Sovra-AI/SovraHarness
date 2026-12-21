@@ -542,6 +542,8 @@ mod tests {
             events: async_channel::unbounded().0.into(),
             talk_budget: sovra_core::code::agent_talk::Budget::default(),
             briefed: super::super::neighbours::Briefed::default(),
+            joined_told: std::collections::HashSet::new(),
+            copies_looked_at: false,
             unsent: super::super::unsent::Unsent::default(),
             live: HashMap::new(),
             slash: HashMap::new(),
@@ -568,6 +570,7 @@ mod tests {
         };
         actor.initialize().await.unwrap();
         let session = CodeSessionSummary {
+            feature: None,
             last_active: None,
             number: None,
             thinking: sovra_core::ai_tiers::ThinkingLevel::default(),

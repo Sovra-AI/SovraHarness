@@ -529,6 +529,12 @@ impl CodeView {
             .filter_map(|id| all.iter().copied().find(|row| row.id == *id))
             .collect();
         let more = all.len() - shown.len();
+        // Agents that share a goal stand together under it.
+        let sections = self.goal_sections(&shown, cx);
+        let shown: Vec<&SessionRow> = several::goal_firsts(&sections)
+            .into_iter()
+            .map(|(_, row)| row)
+            .collect();
         let folded = self.width_class == design::WidthClass::Compact;
         let columns = self.panes.columns.clamp(1, MAX_COLUMNS);
         let heading = summary(&snapshot.rows).unwrap_or_else(|| {
@@ -573,6 +579,7 @@ impl CodeView {
             )
             .children(self.carry_on_all(cx))
             .children(self.go_to_needing_button(cx))
+            .children(self.tell_several_button(all.len(), cx))
             .child(
                 design::primary_button("code-agents-new", "New agent", cx)
                     .icon(IconName::Plus)
@@ -596,6 +603,10 @@ impl CodeView {
             .child(header);
         // Children of the page so far, so a pane's row can be scrolled to.
         let mut children = 1;
+        if let Some(panel) = self.tell_several_panel(window, cx) {
+            page = page.child(panel);
+            children += 1;
+        }
         if shown.len() > 1 {
             let jump = if cfg!(target_os = "macos") {
                 "Cmd"
@@ -618,7 +629,11 @@ impl CodeView {
         let reveal = self.panes.reveal.take();
         if folded {
             // One pane open, the others a line each: nothing is left out, only folded.
-            for row in &shown {
+            for (goal, row) in several::goal_firsts(&sections) {
+                if let Some(goal) = goal {
+                    page = page.child(several::goal_heading("agents", goal, cx));
+                    children += 1;
+                }
                 let open = focus.as_ref() == Some(&row.id);
                 if reveal.as_ref() == Some(&row.id) {
                     self.panes.scroll.scroll_to_item(children);
@@ -658,7 +673,11 @@ impl CodeView {
                         .map(|console| (*row, Some((console, several)))),
                 );
             }
-            for group in cells.chunks(columns) {
+            for (goal, group) in several::goal_rows(&cells, columns, &sections) {
+                if let Some(goal) = goal {
+                    page = page.child(several::goal_heading("agents", goal, cx));
+                    children += 1;
+                }
                 // The row of the pane asked for, or of a terminal just opened.
                 if group.iter().any(|(row, terminal)| match terminal {
                     None => reveal.as_ref() == Some(&row.id),
@@ -931,6 +950,7 @@ impl CodeView {
             .child(status)
             .children(self.unfinished_note("card", &row.id, cx))
             .child(self.pane_tail(row, cx))
+            .children(self.changing_note(&row.id, cx))
             .children(shared.map(|shared| {
                 div()
                     .id(SharedString::from(format!("code-agent-shared-{}", row.id)))

@@ -39,6 +39,7 @@ fn shown(window: &mut gpui_kit::Window, id: &str, cx: &mut gpui_kit::App) {
 
 fn start(own_copy: bool, starting_point: StartingPoint) -> AgentStart {
     AgentStart {
+        feature: None,
         folder: PROJECT.into(),
         prompt: "Add a photo page".into(),
         engine: None,

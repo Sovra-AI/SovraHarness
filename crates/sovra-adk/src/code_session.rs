@@ -283,6 +283,10 @@ impl ProjectAccess for WaitingAccess {
         self.inner.take_steering()
     }
 
+    fn take_notes(&self) -> Vec<String> {
+        self.inner.take_notes()
+    }
+
     async fn call(&self, call_id: &str, request: CodeToolRequest) -> CodeToolOutcome {
         let _wait = self.waits.begin();
         self.inner.call(call_id, request).await
@@ -1625,9 +1629,14 @@ impl Tool for CodeTool {
         );
         // What the developer typed meanwhile goes in with this result, so the helper
         // reads it before its next model call and keeps it in its history.
-        Ok(sovra_core::code::inbox::with_steering(
-            outcome.report_for_model(),
-            &self.access.take_steering(),
+        // Sovra's own notes (another agent joined) go in the same way, under their
+        // own name: they are not the developer's words.
+        Ok(sovra_core::code::agent_talk::with_notes(
+            sovra_core::code::inbox::with_steering(
+                outcome.report_for_model(),
+                &self.access.take_steering(),
+            ),
+            &self.access.take_notes(),
         ))
     }
 }

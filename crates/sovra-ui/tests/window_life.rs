@@ -472,6 +472,7 @@ fn a_stop_from_outside_leaves_without_asking(cx: &mut TestAppContext) {
 
 fn agent(number: u32, id: &str) -> CodeSessionSummary {
     CodeSessionSummary {
+        feature: None,
         last_active: None,
         number: Some(number),
         thinking: sovra_core::ai_tiers::ThinkingLevel::default(),

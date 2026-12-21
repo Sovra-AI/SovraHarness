@@ -26,7 +26,13 @@ fn board() -> AgentBoard {
             sessions: vec![
                 copy(1, "login", "Fix the login page", Some("claude")),
                 copy(2, "prices", "Add prices", Some("codex")),
-                copy(3, "search", "Search box", None),
+                CodeSessionSummary {
+                    feature: Some(crate::code::feature::Feature {
+                        id: "shop-search".into(),
+                        goal: "Let people find things in the shop".into(),
+                    }),
+                    ..copy(3, "search", "Search box", None)
+                },
                 main,
             ],
             sandboxed: false,

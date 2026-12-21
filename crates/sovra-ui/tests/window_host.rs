@@ -163,6 +163,7 @@ impl Host {
 
 fn agent(number: u32, id: &str, title: &str) -> CodeSessionSummary {
     CodeSessionSummary {
+        feature: None,
         last_active: None,
         number: Some(number),
         thinking: sovra_core::ai_tiers::ThinkingLevel::default(),

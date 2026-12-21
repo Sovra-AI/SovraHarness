@@ -97,6 +97,9 @@ pub(super) struct Shared {
     active_jobs: AtomicUsize,
     /// Results of finished background commands the helper hasn't been told yet.
     notices: Mutex<Vec<String>>,
+    /// Sovra's own notes for the turn that is running (another agent joined),
+    /// handed to the helper with its next step's result.
+    notes: Mutex<Vec<String>>,
     /// Wakes the owning actor; delivery never directly starts model work.
     wake: Mutex<Option<async_channel::Sender<String>>>,
     /// Another engine's own conversation for this project (engine id, its session
@@ -177,6 +180,7 @@ impl Shared {
             jobs: Mutex::new(Vec::new()),
             active_jobs: AtomicUsize::new(0),
             notices: Mutex::new(Vec::new()),
+            notes: Mutex::new(Vec::new()),
             wake: Mutex::new(None),
             engine_session: Mutex::new(None),
             engine_without_key: AtomicBool::new(false),
@@ -517,6 +521,17 @@ impl Shared {
             session_id: self.session_id.clone(),
             messages: lock(&self.inbox).messages().to_vec(),
         }
+    }
+
+    /// A note from Sovra for the helper's next model call in the turn that runs.
+    pub(super) fn push_note(&self, note: String) {
+        lock(&self.notes).push(note);
+    }
+
+    /// The notes not yet handed over. A new request carries its own note about the
+    /// other agents, so what is left from the last turn is dropped then.
+    pub(super) fn take_notes(&self) -> Vec<String> {
+        std::mem::take(&mut *lock(&self.notes))
     }
 
     pub(super) fn has_notices(&self) -> bool {
@@ -1028,6 +1043,17 @@ impl Access {
         };
         *lock(&self.skills) = found;
         guidance
+    }
+
+    /// The file this step would change that another agent is changing right now in
+    /// this same folder, with who has it (`sovra_core::code::board`). A subagent
+    /// works in its session's name, so its session's own files are never held
+    /// from it.
+    fn held_by_another(&self, call: &CodeCall) -> Option<sovra_core::code::board::Held> {
+        let mut paths = call.changes().map(|change| change.path.as_str()).peekable();
+        paths.peek()?;
+        self.events
+            .with_board(|board| board.held_by_another(&self.shared.session_id, paths))
     }
 
     fn emit(&self, event: CodeEvent) {
@@ -1841,6 +1867,13 @@ impl ProjectAccess for Access {
         steered
     }
 
+    fn take_notes(&self) -> Vec<String> {
+        if self.agent.is_some() {
+            return Vec::new();
+        }
+        self.shared.take_notes()
+    }
+
     async fn call(&self, call_id: &str, request: CodeToolRequest) -> CodeToolOutcome {
         // Model call ids repeat across turns ("call_0"), so make them unique.
         let serial = self.serial.fetch_add(1, Ordering::Relaxed);
@@ -1929,6 +1962,16 @@ impl ProjectAccess for Access {
             }
             call.change = Some(prepared.change.clone());
         }
+        // Two agents writing one file in the same folder would overwrite each
+        // other. Checked before the person is asked, so nobody allows a change
+        // that then cannot be made; and before this step is shown, so it never
+        // counts as a file this agent is changing.
+        if let Some(held) = self.held_by_another(&call) {
+            call.state = CallState::Refused;
+            call.note = Some(held.note());
+            self.show(&call);
+            return CodeToolOutcome::Refused(held.told());
+        }
         if let Decision::Ask(reason) = decision {
             call.ask_about(&match &self.agent {
                 Some(agent) => format!("{} · {}", agent.name, request.request()),
@@ -1955,6 +1998,13 @@ impl ProjectAccess for Access {
                     call.note = None;
                 }
             }
+        }
+        // Another agent may have taken the file while the card was open.
+        if let Some(held) = self.held_by_another(&call) {
+            call.state = CallState::Refused;
+            call.note = Some(held.note());
+            self.show(&call);
+            return CodeToolOutcome::Refused(held.told());
         }
         // The policy may have changed while the card was open. A one-time
         // approval settles an ask, but can never override a newly configured deny.

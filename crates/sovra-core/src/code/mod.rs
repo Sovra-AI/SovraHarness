@@ -21,6 +21,7 @@ mod devices;
 mod diff;
 pub mod engine;
 pub mod entry;
+pub mod feature;
 mod formatter;
 mod git;
 mod glob;
@@ -176,6 +177,11 @@ pub struct CodeSessionSummary {
     /// kept this: nothing there says when it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_active: Option<crate::Timestamp>,
+    /// The overall goal it shares with other agents, when it was started under one
+    /// ([`feature::Feature`]). `None` for an agent started by itself, and in a file
+    /// saved before features existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature: Option<feature::Feature>,
 }
 
 /// The thinking levels a Code project offers, deepest last. The model's own default
@@ -310,6 +316,10 @@ pub struct AgentStart {
     /// With `own_copy`, what to do when the folder has no starting point to copy
     /// from yet. Ignored without it.
     pub starting_point: starting_point::StartingPoint,
+    /// The overall goal it works toward with other agents, in the person's words;
+    /// `prompt` is its own part. An empty id joins the feature with the same goal
+    /// in this project, or starts a new one ([`feature::joins`]).
+    pub feature: Option<feature::Feature>,
 }
 
 /// Requests from the Code tab to the runtime.
@@ -334,6 +344,16 @@ pub enum CodeCommand {
     /// this again with [`starting_point::StartingPoint::Save`]) or
     /// [`CodeEvent::CopyNotPossible`].
     StartAgent(AgentStart),
+    /// Says one thing to several agents at once, as the person's own message to
+    /// each: an agent that is working gets it as [`CodeCommand::Send`] would give
+    /// it, one that is not is started again. Each agent's own asking mode still
+    /// decides what it may do; nothing here grants access. What will happen to each
+    /// is [`feature::recipients`], to show before sending. Answers with
+    /// [`CodeEvent::AgentsTold`].
+    TellAgents {
+        session_ids: Vec<String>,
+        message: String,
+    },
     /// The person looked at this session: its news is not news any more. Answers
     /// with [`CodeEvent::Seen`].
     Seen {
@@ -798,6 +818,19 @@ pub enum CodeEvent {
     Seen {
         session_id: String,
     },
+    /// The answer to [`CodeCommand::TellAgents`]: what became of the message for
+    /// each agent it was meant for, in the order they were given.
+    AgentsTold {
+        message: String,
+        reached: Vec<feature::Reached>,
+    },
+    /// The files in a session's own copy that the project does not have yet,
+    /// relative to the session's folder in it: looked up when Sovra starts, so agents that finished
+    /// before it closed are still known to have changed them.
+    CopyChanges {
+        session_id: String,
+        files: Vec<String>,
+    },
     /// The work of a session's own copy is in the project now, on its branch `into`.
     BroughtIn {
         session_id: String,
@@ -1104,6 +1137,9 @@ pub struct CodeState {
     pub sandboxed: bool,
     pub loaded: bool,
     pub error: Option<String>,
+    /// The last message said to several agents, and what became of it for each
+    /// ([`CodeEvent::AgentsTold`]).
+    pub told: Option<(String, Vec<feature::Reached>)>,
     pub instructions: BTreeMap<String, Vec<ProjectInstruction>>,
     pub draft_errors: BTreeMap<String, String>,
     pub transcripts: Transcripts,
@@ -1561,6 +1597,7 @@ impl CodeState {
             | CodeEvent::StartingPointNeeded { .. }
             | CodeEvent::StartingPointSaved { .. }
             // The board has already taken these in.
+            | CodeEvent::CopyChanges { .. }
             | CodeEvent::Seen { .. }
             | CodeEvent::Unfinished { .. }
             | CodeEvent::Leftovers { .. } => {}
@@ -1576,6 +1613,9 @@ impl CodeState {
             }
             CodeEvent::Usage { session_id, turn } => {
                 self.transcript(session_id).usage.add_turn(turn);
+            }
+            CodeEvent::AgentsTold { message, reached } => {
+                self.told = Some((message.clone(), reached.clone()));
             }
             CodeEvent::Steered { session_id, prompt } => {
                 self.transcript(session_id).steered(prompt);

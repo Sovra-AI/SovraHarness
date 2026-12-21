@@ -23,6 +23,16 @@ pub enum GoalStatus {
 }
 
 /// Belongs to one session, never copied into a child or a new worktree.
+///
+/// A goal is a promise one agent keeps working on by itself: Sovra reviews the
+/// evidence after each turn and sends the agent on again, up to [`MAX_ROUNDS`]
+/// times. Copied to a second agent it would start a second loop that spends money
+/// on the same work, with two reviews that each judge the other's changes.
+///
+/// The overall goal several agents share is a different thing and lives in
+/// [`super::feature::Feature`]. It is only told: it starts no review, no further
+/// turn and no loop, and each agent still does just the request it was given. That
+/// is why a feature may be the same for many agents and this may not.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GoalState {

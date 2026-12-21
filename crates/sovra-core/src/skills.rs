@@ -54,6 +54,10 @@ pub enum SkillAction {
     CodeTerminal,
     /// Opens New agent with the words in its box: `/new-agent fix the login page`.
     CodeNewAgent,
+    /// Opens Code's "Message several agents" with the words in its box:
+    /// `/tell-agents the address field is now called street`. The person still
+    /// chooses who gets it and presses Send there.
+    CodeTellAgents,
     /// Opens Code with `/fork` ready: the conversation is copied into a new session.
     CodeFork,
     /// Carries on the coding agents Sovra stopped in the middle of their work, those

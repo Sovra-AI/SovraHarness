@@ -198,6 +198,8 @@ struct Template {
     worktree_root: Option<String>,
     project: Option<String>,
     engine: Option<String>,
+    /// The overall goal a new agent shares with others; a copy of a session has none.
+    feature: Option<sovra_core::code::feature::Feature>,
 }
 
 /// A name for a session, worked out from its first request while it ran.
@@ -406,6 +408,10 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::RemoveWorktree { session_id } => Some(session_id),
         CodeCommand::Load
         | CodeCommand::StartAgent(_)
+        // Each agent it names takes it as it stands. One being stopped has no turn
+        // to read it in: `tell_agent` keeps its share until the stop has ended and
+        // starts it again then, like any agent that is not working.
+        | CodeCommand::TellAgents { .. }
         | CodeCommand::Seen { .. }
         | CodeCommand::Peek { .. }
         | CodeCommand::Open { .. }
@@ -628,6 +634,8 @@ impl CodeRuntime {
                 events,
                 talk_budget: sovra_core::code::agent_talk::Budget::default(),
                 briefed: neighbours::Briefed::default(),
+                joined_told: HashSet::new(),
+                copies_looked_at: false,
                 unsent: unsent::Unsent::default(),
                 live: HashMap::new(),
                 slash: HashMap::new(),
@@ -838,6 +846,10 @@ struct Actor {
     talk_budget: sovra_core::code::agent_talk::Budget,
     /// What each agent was last told about the others on its project.
     briefed: neighbours::Briefed,
+    /// Which helper was told mid-turn that which agent joined: once each.
+    joined_told: HashSet<(String, String)>,
+    /// The agents' own copies were looked at for work not yet in their projects.
+    copies_looked_at: bool,
     /// A typed message refused before sending, kept as its agent's draft.
     unsent: unsent::Unsent,
     live: HashMap<String, Live>,
@@ -1814,6 +1826,7 @@ impl Actor {
             CodeCommand::Load => {
                 self.tell_sessions().await;
                 self.find_engines();
+                self.look_at_copies();
             }
             CodeCommand::CarryOn { session_id } => self.carry_on(&session_id).await?,
             CodeCommand::StopLeftovers {
@@ -1837,6 +1850,10 @@ impl Actor {
                         .await;
                 }
             }
+            CodeCommand::TellAgents {
+                session_ids,
+                message,
+            } => self.tell_agents(&session_ids, message).await?,
             CodeCommand::Seen { session_id } => self.emit(CodeEvent::Seen { session_id }).await,
             CodeCommand::BringIn { session_id } => self.bring_in(session_id).await?,
             CodeCommand::SuggestFolder { name } => self.suggest_folder(name).await,
@@ -2899,6 +2916,7 @@ impl Actor {
                     worktree_root: Some(created.root.to_string_lossy().into_owned()),
                     project,
                     engine: source.engine,
+                    feature: None,
                 }),
             )
             .await;
@@ -3319,7 +3337,17 @@ impl Actor {
         prompt: String,
         shown: Option<String>,
     ) -> Result<(), String> {
-        self.send_request(session_id, prompt, shown, false).await
+        // An agent that had not worked since Sovra started is new to the others.
+        let known = self
+            .events
+            .with_board(|board| board.get(&session_id).is_some_and(|card| card.active));
+        let id = session_id.clone();
+        // Boxed: this sits inside every future that sends a waiting message.
+        let result = Box::pin(self.send_request(session_id, prompt, shown, false)).await;
+        if result.is_ok() && !known {
+            self.note_joined(&id);
+        }
+        result
     }
 
     /// The model for the next request: the agent's own `model` when it names one
@@ -3704,6 +3732,8 @@ impl Actor {
         // Results of background commands that finished since the last turn come first,
         // as OpenCode's `<background-result>` notices do.
         let notices = live.shared.take_notices();
+        // This request carries its own note about the other agents.
+        live.shared.take_notes();
         let told = match &after {
             Some(after) => {
                 let remembers = after.own_helper_remembers();
@@ -4929,6 +4959,7 @@ impl Actor {
                 worktree_root: session.worktree_root.clone(),
                 project: session.project.clone(),
                 engine: None,
+                feature: None,
             }),
         )
         .await?;
@@ -5099,6 +5130,7 @@ impl Actor {
                 worktree_root: session.worktree_root.clone(),
                 project: session.project.clone(),
                 engine: None,
+                feature: None,
             }),
         )
         .await?;
@@ -6086,6 +6118,7 @@ impl Actor {
         let mut session = CodeSessionSummary {
             last_active: None,
             number: None,
+            feature: None,
             thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
             engine: None,
             agent: None,
@@ -6114,6 +6147,7 @@ impl Actor {
             session.worktree_root = like.worktree_root;
             session.project = like.project;
             session.engine = like.engine;
+            session.feature = like.feature;
         }
         let mut next = self.book.clone();
         next.sessions.insert(0, session);

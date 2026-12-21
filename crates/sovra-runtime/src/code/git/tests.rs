@@ -165,6 +165,48 @@ fn shell(dir: &Path, args: &[&str]) -> String {
 }
 
 #[tokio::test]
+async fn a_copy_of_one_folder_of_a_repository_names_its_changes_from_that_folder() {
+    // The project is the `web` folder of a larger repository.
+    let repo = repository();
+    let root = std::fs::canonicalize(repo.path()).unwrap();
+    std::fs::create_dir_all(root.join("web/src")).unwrap();
+    std::fs::write(root.join("web/src/app.txt"), "one\n").unwrap();
+    shell(&root, &["add", "-A"]);
+    shell(&root, &["commit", "--quiet", "-m", "Web"]);
+    let trees = tempfile::tempdir().unwrap();
+    let tree = std::fs::canonicalize(trees.path()).unwrap().join("copy");
+    shell(
+        &root,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "copy",
+            tree.to_str().unwrap(),
+        ],
+    );
+    // Saved in the copy, unsaved in the copy, and a change outside the folder.
+    std::fs::write(tree.join("web/saved.txt"), "new\n").unwrap();
+    shell(&tree, &["add", "-A"]);
+    shell(&tree, &["commit", "--quiet", "-m", "Saved"]);
+    std::fs::write(tree.join("web/src/app.txt"), "two\n").unwrap();
+    std::fs::write(tree.join("README.md"), "changed\n").unwrap();
+
+    let files = copy_changes(&tree.join("web"), &root.join("web"), 10)
+        .await
+        .expect("git")
+        .expect("a copy");
+    assert_eq!(files, ["saved.txt", "src/app.txt"]);
+    // From the top of a copy everything is named as before.
+    let all = copy_changes(&tree, &root, 10)
+        .await
+        .expect("git")
+        .expect("a copy");
+    assert_eq!(all, ["README.md", "web/saved.txt", "web/src/app.txt"]);
+}
+
+#[tokio::test]
 async fn a_copys_work_is_brought_in_and_the_projects_own_edits_stay() {
     let repo = repository();
     let copy = new_agent_copy(repo.path(), "sovra/api", None, None)

@@ -249,6 +249,7 @@ impl AgentOperation {
                     mode: PermissionMode::Manual,
                     own_copy: *own_copy,
                     starting_point: StartingPoint::Never,
+                    feature: None,
                 })
             }
         })
@@ -305,6 +306,16 @@ pub fn agents(board: &AgentBoard, limit: Option<usize>) -> Value {
 }
 
 fn agent(board: &AgentBoard, card: &AgentCard, room: usize) -> Value {
+    let mut row = agent_row(board, card, room);
+    // Only for an agent started under an overall goal, so an app that shipped
+    // before features sees exactly what it always did.
+    if let Some(feature) = &card.feature {
+        row["feature"] = json!({ "id": feature.id, "goal": feature.goal });
+    }
+    row
+}
+
+fn agent_row(board: &AgentBoard, card: &AgentCard, room: usize) -> Value {
     json!({
         "id": card.id,
         "number": card.number,
@@ -321,6 +332,7 @@ fn agent(board: &AgentBoard, card: &AgentCard, room: usize) -> Value {
         "steps": card.steps,
         "plan": card.plan.map(|(done, total)| json!({ "done": done, "total": total })),
         "files_changed": card.files.len(),
+        "changing_now": card.changing().len(),
         "shared_files": board.overlaps(&card.id).len(),
         "last_words": card.said_last(),
         "asks": card.asks.iter().map(|waiting| ask(waiting, room)).collect::<Vec<_>>(),

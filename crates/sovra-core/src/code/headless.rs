@@ -381,6 +381,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::Unfinished { session_id, .. }
         | CodeEvent::Leftovers { session_id, .. }
         | CodeEvent::BroughtIn { session_id, .. }
+        | CodeEvent::CopyChanges { session_id, .. }
         | CodeEvent::ConversationRestored { session_id, .. }
         | CodeEvent::Peeked { session_id, .. }
         | CodeEvent::Renamed { session_id, .. }
@@ -442,6 +443,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::CopyNotPossible { .. }
         | CodeEvent::StartingPointSaved { .. }
         | CodeEvent::AgentNotStarted { .. }
+        | CodeEvent::AgentsTold { .. }
         | CodeEvent::Error(_) => None,
     }
 }
@@ -574,6 +576,7 @@ mod tests {
     #[test]
     fn continue_picks_the_folders_latest_session() {
         let session = |id: &str, folder: &str, archived: bool| CodeSessionSummary {
+            feature: None,
             last_active: None,
             number: None,
             thinking: crate::ai_tiers::ThinkingLevel::default(),

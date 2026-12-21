@@ -5,6 +5,7 @@ use super::{
 
 fn session(id: &str, mode: PermissionMode) -> CodeSessionSummary {
     CodeSessionSummary {
+        feature: None,
         last_active: None,
         number: None,
         thinking: crate::ai_tiers::ThinkingLevel::default(),

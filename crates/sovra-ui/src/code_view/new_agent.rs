@@ -4,6 +4,7 @@
 use super::*;
 use sovra_core::code::AgentStart;
 use sovra_core::code::board;
+use sovra_core::code::feature::Feature;
 use sovra_core::code::start_check::{
     NotReady, StartAnswer, StartForm, StartQuestion, copy_by_default, not_ready,
 };
@@ -269,8 +270,11 @@ impl CodeView {
             prompt: prompt.clone(),
             follow: !another,
         });
+        // Kept in its box: the next agent started here joins the same goal.
+        let feature = Feature::new(self.new_agent.goal.read(cx).value().as_ref());
         self.dispatch(
             CodeCommand::StartAgent(AgentStart {
+                feature,
                 folder,
                 prompt,
                 engine,
@@ -476,6 +480,11 @@ impl CodeView {
             if started.follow && self.page == Page::New && self.new_agent.question.is_none() {
                 self.page = Page::Session;
             }
+            // "Start" was the last agent of its goal; "Start and add another" keeps
+            // the goal for the next one.
+            if started.follow {
+                self.new_agent.goal_next = Some(String::new());
+            }
         }
     }
 
@@ -509,6 +518,11 @@ impl CodeView {
             self.new_agent
                 .prompt
                 .update(cx, |input, cx| input.set_value(prompt, window, cx));
+        }
+        if let Some(goal) = self.new_agent.goal_next.take() {
+            self.new_agent
+                .goal
+                .update(cx, |input, cx| input.set_value(goal, window, cx));
         }
         let missing = self.missing(cx);
         let ready = missing.is_none();
@@ -662,6 +676,7 @@ impl CodeView {
                     ),
             )
             .child(copy_choice(own_copy, busy, cx))
+            .child(self.goal_field(cx))
             .children(question)
             .child(
                 h_flex()
@@ -741,6 +756,96 @@ impl CodeView {
             .overflow_y_scroll()
             .child(h_flex().w_full().min_w_0().justify_center().child(body))
             .into_any_element()
+    }
+
+    /// The overall goal several agents share: optional, and kept while more agents
+    /// are added. The goals already in this project are offered to join.
+    fn goal_field(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let project = self.target(cx);
+        let mut known: Vec<Feature> = Vec::new();
+        if let Some(shell) = self.shell.upgrade() {
+            for card in shell.read(cx).state.code.board.by_number() {
+                if let Some(feature) = card.feature.as_ref()
+                    && Some(&card.project) == project.as_ref()
+                    && known.len() < MAX_GOALS
+                    && !known.iter().any(|one| one.id == feature.id)
+                {
+                    known.push(feature.clone());
+                }
+            }
+        }
+        let mut field = v_flex()
+            .id("code-new-agent-goal-field")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.hair)
+            .child(
+                div()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child("Overall goal (optional)"),
+            )
+            .child(
+                div().w_full().min_w_0().h(t.layout.control_height).child(
+                    Input::new(&self.new_agent.goal)
+                        .id("code-new-agent-goal")
+                        .aria_label(
+                            "Overall goal, optional. For example: Let people sign up from their phone",
+                        )
+                        .size_full(),
+                ),
+            )
+            .child(
+                agents::caption(GOAL_HINT, cx)
+                    .id("code-new-agent-goal-hint")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(GOAL_HINT),
+            );
+        if !known.is_empty() {
+            let mut joins = h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .items_center()
+                .gap(t.space.compact)
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child("Join a goal in this project:"),
+                );
+            for (index, feature) in known.into_iter().enumerate() {
+                let heading = feature.heading();
+                joins = joins.child(
+                    design::button(format!("code-new-agent-join-{index}"), "", cx)
+                        .small()
+                        .ghost()
+                        .max_w_full()
+                        .min_w_0()
+                        .accessibility_label(format!("Join the goal: {heading}"))
+                        .tooltip("Put this goal in the box above")
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .sovra_text(TextRole::Caption, cx)
+                                .child(heading),
+                        )
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.new_agent.goal.update(cx, |input, cx| {
+                                input.set_value(feature.goal.clone(), window, cx);
+                            });
+                            cx.notify();
+                        })),
+                );
+            }
+            field = field.child(joins);
+        }
+        field.into_any_element()
     }
 
     fn new_agent_box(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -898,6 +1003,10 @@ fn copy_choice(own_copy: bool, busy: bool, cx: &mut Context<CodeView>) -> AnyEle
         .into_any_element()
 }
 
+/// Goals of the project offered to join on New agent.
+const MAX_GOALS: usize = 3;
+const GOAL_HINT: &str = "Agents that share a goal are told the goal and about each other. Press Start and add another to keep the goal here for the next agent. Later, choose it again under Join a goal in this project.";
+
 /// The agent asked for last, until it opens or fails to.
 pub(super) struct StartedAgent {
     title: String,
@@ -922,6 +1031,11 @@ struct Asked {
 /// The New agent page's own state: nothing here is saved.
 pub(super) struct NewAgent {
     pub(super) prompt: Entity<TextareaState>,
+    /// The overall goal the next agents share; empty for none.
+    goal: Entity<InputState>,
+    /// What the goal's box holds from the next frame on: nothing, once the last
+    /// agent of a goal has started.
+    goal_next: Option<String>,
     pub(super) projects: Entity<Selector>,
     pub(super) modes: Entity<Selector>,
     pub(super) project: Option<String>,
@@ -958,6 +1072,10 @@ impl NewAgent {
                     .submit_on_enter(true)
                     .auto_grow(3, 12)
             }),
+            goal: cx.new(|cx| {
+                InputState::new(window, cx).placeholder("Let people sign up from their phone")
+            }),
+            goal_next: None,
             projects: selector(Vec::new(), window, cx),
             modes: selector(Vec::new(), window, cx),
             project: None,
@@ -992,6 +1110,14 @@ impl NewAgent {
                     InputEvent::PressEnter { shift: false, .. } => {
                         view.start_agent(false, window, cx);
                     }
+                    _ => cx.notify(),
+                },
+            ),
+            cx.subscribe_in(
+                &self.goal,
+                window,
+                |view, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => view.start_agent(false, window, cx),
                     _ => cx.notify(),
                 },
             ),

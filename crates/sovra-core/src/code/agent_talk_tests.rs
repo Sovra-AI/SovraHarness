@@ -88,3 +88,32 @@ fn chatter_stops_until_the_person_speaks() {
             .is_err()
     );
 }
+
+#[test]
+fn notes_about_newcomers_are_counted_until_the_person_speaks() {
+    let mut budget = Budget::default();
+    for _ in 0..MAX_NOTED {
+        assert!(budget.note("a"));
+    }
+    assert!(!budget.note("a"), "enough for one stretch of work");
+    assert!(budget.note("b"), "each agent has its own count");
+    budget.person_spoke("a");
+    assert!(budget.note("a"));
+}
+
+#[test]
+fn sovras_notes_ride_on_a_tool_result_under_their_own_name() {
+    let plain = json!({ "output": "ok" });
+    assert_eq!(with_notes(plain.clone(), &[]), plain);
+    let noted = with_notes(plain, &["Agent 2 joined.".into(), "Agent 3 joined.".into()]);
+    assert_eq!(noted["output"], "ok");
+    assert_eq!(noted["sovra_note"], "Agent 2 joined.\n\nAgent 3 joined.");
+    assert!(
+        noted.get("developer_message").is_none(),
+        "never the person's voice"
+    );
+    assert_eq!(
+        with_notes(json!("done"), &["Agent 2 joined.".into()]),
+        json!({ "result": "done", "sovra_note": "Agent 2 joined." })
+    );
+}

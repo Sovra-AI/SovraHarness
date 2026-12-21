@@ -26,18 +26,22 @@ use super::board::{AgentBoard, AgentCard};
 mod brief;
 pub use brief::{
     Briefing, MAX_BRIEFED, MAX_BRIEFING_BYTES, MAX_LISTED, MAX_PLAN_ITEMS, MAX_REQUEST_CHARS, Told,
-    Tools, brief, first_request, first_request_in, list, plan_items, quoted,
+    Tools, brief, first_request, first_request_in, joined, list, plan_items, quoted,
 };
 
 pub const LIST_TOOL: &str = "list_agents";
 pub const MESSAGE_TOOL: &str = "message_agent";
-pub const LIST_DESCRIPTION: &str = "List the other agents working on this project right now: their id, number and name, what each was asked to do, its plan, its latest conclusion, the files it changed and whether it works in your folder or its own copy.";
+pub const LIST_DESCRIPTION: &str = "List the other agents working on this project right now: their id, number and name, what each was asked to do, the overall goal you share, its plan, its latest conclusion, the files it changed, the files it is changing right now and whether it works in your folder or its own copy.";
 pub const MESSAGE_DESCRIPTION: &str = "Send a short message to another agent in this project, for example to say what you changed or to ask what it plans. It arrives in that agent's conversation. Don't send thanks or acknowledgements.";
 
 /// Messages one agent may send before the person speaks to it again.
 pub const MAX_SENT: u32 = 12;
 /// Times messages may start an idle agent's turn before the person speaks to it again.
 pub const MAX_WOKEN: u32 = 6;
+/// Notes about agents that joined which one agent gets in the middle of its turns
+/// before the person speaks to it again. After that it learns of newcomers with its
+/// next request, as every agent does.
+pub const MAX_NOTED: u32 = 6;
 pub const MAX_MESSAGE_BYTES: usize = 8 * 1024;
 /// Files listed per agent.
 const MAX_LISTED_FILES: usize = 20;
@@ -76,10 +80,13 @@ pub fn handle(session_id: &str) -> &str {
         .map_or(session_id, |(cut, _)| &session_id[..cut])
 }
 
-/// The agents `from` may know about: in its project, and at work since Sovra
-/// started. An old session nobody opened is not woken by a machine.
+/// The agents `from` is told about: in its project, and either at work since Sovra
+/// started or holding work in their own copy that is not in the project yet, which
+/// `from` can still run into. Only the first kind can be written to ([`find`]).
 pub fn neighbours<'a>(board: &'a AgentBoard, from: &'a str) -> impl Iterator<Item = &'a AgentCard> {
-    board.others_in_project(from).filter(|card| card.active)
+    board
+        .others_in_project(from)
+        .filter(|card| card.active || card.waits_to_be_brought_in())
 }
 
 /// The agent `handle` names among the others in `from`'s project.
@@ -93,6 +100,11 @@ pub fn find<'a>(
         handle(&card.id) == wanted || card.id == wanted || card.title.eq_ignore_ascii_case(wanted)
     });
     match (found.next(), found.next()) {
+        // An old session nobody opened is not woken by a machine.
+        (Some(card), None) if !card.active => Err(format!(
+            "\"{}\" finished before Sovra was last started and has not worked since. Only the person can start it again; tell them instead.",
+            card.title.replace('"', "'")
+        )),
         (Some(card), None) => Ok(card),
         (Some(_), Some(_)) => Err(format!(
             "Two agents are called \"{wanted}\". Use the id from list_agents."
@@ -126,12 +138,29 @@ pub fn shown(prompt: &str) -> Option<String> {
         .then(|| format!("From {title}: {message}"))
 }
 
+/// Adds Sovra's own notes to a tool's report, so the helper reads them before its
+/// next model call in the same turn. Apart from what the person typed meanwhile
+/// (`inbox::with_steering`): a note is never the person's voice.
+pub fn with_notes(mut report: Value, notes: &[String]) -> Value {
+    if notes.is_empty() {
+        return report;
+    }
+    let note = Value::String(notes.join("\n\n"));
+    if let Value::Object(map) = &mut report {
+        map.insert("sovra_note".into(), note);
+        report
+    } else {
+        json!({ "result": report, "sovra_note": note })
+    }
+}
+
 /// Counts messages between two words from the person, so agents can't keep each
 /// other busy for ever.
 #[derive(Debug, Clone, Default)]
 pub struct Budget {
     sent: BTreeMap<String, u32>,
     woken: BTreeMap<String, u32>,
+    noted: BTreeMap<String, u32>,
 }
 
 impl Budget {
@@ -139,6 +168,18 @@ impl Budget {
     pub fn person_spoke(&mut self, session_id: &str) {
         self.sent.remove(session_id);
         self.woken.remove(session_id);
+        self.noted.remove(session_id);
+    }
+
+    /// Counts a note Sovra adds to `to`'s running turn about an agent that joined.
+    /// `false` when it has had enough of them: the note is then not given.
+    pub fn note(&mut self, to: &str) -> bool {
+        let noted = self.noted.entry(to.to_owned()).or_default();
+        if *noted >= MAX_NOTED {
+            return false;
+        }
+        *noted += 1;
+        true
     }
 
     /// Counts a message. `wakes`: it would start the receiver's turn.

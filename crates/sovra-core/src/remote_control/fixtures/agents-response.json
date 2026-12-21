@@ -10,6 +10,7 @@
         }
       ],
       "branch": null,
+      "changing_now": 0,
       "doing": "Run npm install",
       "files_changed": 0,
       "helper": "Claude",
@@ -52,6 +53,7 @@
         }
       ],
       "branch": null,
+      "changing_now": 0,
       "doing": "Which currency should prices use?",
       "files_changed": 0,
       "helper": "Codex",
@@ -72,6 +74,7 @@
     {
       "asks": [],
       "branch": null,
+      "changing_now": 0,
       "doing": "All 12 tests pass.",
       "files_changed": 0,
       "helper": "Sovra",
@@ -92,7 +95,12 @@
     {
       "asks": [],
       "branch": null,
+      "changing_now": 1,
       "doing": "Run npm test",
+      "feature": {
+        "goal": "Let people find things in the shop",
+        "id": "shop-search"
+      },
       "files_changed": 1,
       "helper": "Sovra",
       "id": "search",

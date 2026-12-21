@@ -68,6 +68,7 @@ pub(super) struct Desk {
 
 fn project(id: &str, title: &str, folder: &str) -> CodeSessionSummary {
     CodeSessionSummary {
+        feature: None,
         last_active: None,
         number: None,
         thinking: sovra_core::ai_tiers::ThinkingLevel::default(),

@@ -31,6 +31,7 @@ impl Skill {
             "coding-agents" => "Watch all your coding helpers work side by side",
             "code-terminal" => "Type commands in your project yourself",
             "new-agent" => "Start another coding helper on a task",
+            "tell-agents" => "Say one thing to several coding helpers",
             "code-fork" => "Try another idea in a copy",
             "code-save" => "Save or open a coding conversation",
             "carry-on" => "Carry on interrupted work",
@@ -160,6 +161,7 @@ impl Skill {
             "coding-agents" => ("Show me all the helpers working on my garden club website side by side, so I can watch them and answer the one that is waiting for me.".into(), "/coding-agents".into()),
             "code-terminal" => ("Open a command line in my garden club website's folder so I can start the website on my computer and watch what it prints.".into(), "/code-terminal".into()),
             "new-agent" => ("Have another helper make my garden club website easier to read on phones while the first one adds the photo page.".into(), "/new-agent Make my garden club website easier to read on phones.".into()),
+            "tell-agents" => ("Tell all the helpers working on my garden club website that the opening times moved to their own page, so none of them changes the old one.".into(), "/tell-agents The opening times moved to their own page. Please don't change the old one.".into()),
             "code-fork" => ("Copy this conversation so I can try a bolder design for my garden club website without losing the first one.".into(), "/code-fork".into()),
             "carry-on" => ("Sovra closed while my helper was changing my garden club website. Let it carry on from where it stopped.".into(), "/carry-on".into()),
             "code-save" => ("Save the conversation about my garden club website so I can carry on with it on my other computer.".into(), "/code-save".into()),
@@ -625,6 +627,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Start a coding agent on a task while others keep working. Type what it should do after the shortcut. You choose who does it (Sovra, Claude, Codex, Grok or OpenCode); when another agent is busy in the same project it gets its own copy, so they never overwrite each other.",
             SkillAction::CodeNewAgent,
             &["start-agent"],
+        ),
+        action(
+            "tell-agents",
+            "Say one thing to several coding agents",
+            "Write one message and send it to several of your coding agents at once, instead of typing it in each one's box. Type the message after the shortcut. Sovra shows the agents of the project with a tick box each, and you tick who gets it, or everyone on a goal in one press. It says what will happen to every one (it gets it now, after what it is doing, or one that is not working starts again, which uses its AI service and may cost money) and sends only when you press Send. Each agent treats it as a message from you, so it asks before a step exactly as it did before.",
+            SkillAction::CodeTellAgents,
+            &["message-agents", "tell-all-agents"],
         ),
         action(
             "code-fork",
@@ -1378,6 +1387,7 @@ fn action(
         "connections" => "Optional words to find, like email or photos",
         "find-patterns" => "Optional words, like research",
         "install-plugin" => "A GitHub address (https or SSH) or a folder's full path",
+        "tell-agents" => "What the agents should know",
         _ => "",
     }
     .to_owned();

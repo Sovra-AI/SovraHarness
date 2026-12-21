@@ -13,14 +13,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
+use super::feature::Feature;
 use super::goal::GoalStatus;
 use super::inbox::Delivery;
 use super::question::QuestionPrompt;
 use super::unfinished::{Interrupted, Leftovers};
 use super::visible::visible;
 use super::{
-    CallState, CodeCall, CodeEvent, CodeSessionSummary, CodeTranscript, MAX_REQUEST_BYTES, Request,
-    TodoStatus, engine, sovra_worktree,
+    CallState, CodeCall, CodeEvent, CodeSessionSummary, CodeTranscript, MAX_REQUEST_BYTES,
+    ProjectPath, Request, TodoStatus, engine, resolve, sovra_worktree,
 };
 use crate::Timestamp;
 
@@ -211,7 +212,10 @@ pub struct AgentCard {
     pub steps: usize,
     /// Plan items done and in total.
     pub plan: Option<(usize, usize)>,
-    /// Project-relative files it changed in this run of Sovra.
+    /// The overall goal it shares with other agents, when it was started under one.
+    pub feature: Option<Feature>,
+    /// Files it changed, relative to its folder: in this run of Sovra, and for an
+    /// agent in its own copy also what the copy holds that the project does not.
     pub files: BTreeSet<String>,
     /// Whether its folder has a starting point agents can be copied from: `None`
     /// until Sovra has looked.
@@ -242,6 +246,13 @@ pub struct AgentCard {
     moved: Option<Timestamp>,
     /// Steps running now, so `doing` falls back to the right one.
     running: BTreeMap<String, String>,
+    /// The files each step of the turn that is running changes or asks to change,
+    /// by step. Empty outside a turn: see [`Self::changing`].
+    claimed: BTreeMap<String, BTreeSet<String>>,
+    /// Where its folder lies inside its own copy, `/`-separated: `web` for a
+    /// project that is one folder of a larger repository, empty otherwise. What is
+    /// reported about the whole copy is named from the copy's top.
+    in_copy: String,
     goal_active: bool,
     queued: bool,
     turn: bool,
@@ -267,6 +278,27 @@ impl AgentCard {
             .replace('`', "")
     }
 
+    /// The files it is changing right now, relative to its folder: what the steps of
+    /// the turn that is running changed, change or ask to change. Empty as soon as
+    /// the turn ends. Another company's tool tells Sovra about a change only when it
+    /// asks or reports one, so this can miss files such a tool changes by a command.
+    #[must_use]
+    pub fn changing(&self) -> BTreeSet<&str> {
+        self.claimed
+            .values()
+            .flatten()
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// It is not working, and its own copy is known to hold files the project does
+    /// not have yet: "finished, not yet in the project". Other agents are still told
+    /// about it, also after Sovra restarted.
+    #[must_use]
+    pub fn waits_to_be_brought_in(&self) -> bool {
+        self.own_copy && self.to_bring_in && !self.turn && !self.files.is_empty()
+    }
+
     fn new(session: &CodeSessionSummary, now: Timestamp) -> Self {
         let mut card = Self {
             id: session.id.clone(),
@@ -284,9 +316,18 @@ impl AgentCard {
         self.title.clone_from(&session.title);
         self.folder.clone_from(&session.folder);
         self.project = project_of(session);
-        self.own_copy = session.worktree_root.is_some()
-            || sovra_worktree(std::path::Path::new(&session.folder)).is_some();
+        let made = sovra_worktree(std::path::Path::new(&session.folder));
+        self.own_copy = session.worktree_root.is_some() || made.is_some();
+        let top = session
+            .worktree_root
+            .clone()
+            .or_else(|| made.map(|(_, copy)| copy.to_string_lossy().into_owned()));
+        self.in_copy = match top.map(|top| resolve(&top, &session.folder)) {
+            Some(ProjectPath::Inside(inside)) => inside,
+            Some(ProjectPath::Outside(_)) | None => String::new(),
+        };
         self.engine.clone_from(&session.engine);
+        self.feature.clone_from(&session.feature);
         self.archived = session.archived;
         self.number = session.number.filter(|_| !session.archived);
         self.last_active = self.last_active.max(session.last_active);
@@ -344,6 +385,7 @@ impl AgentCard {
         self.replying = false;
         self.asks.clear();
         self.running.clear();
+        self.claimed.clear();
         self.steps = 0;
         self.settle(now);
     }
@@ -364,6 +406,7 @@ impl AgentCard {
             |ask| !matches!(ask, AgentAsk::Step { call_id, .. } if *call_id == call.call_id),
         );
         let running = self.running.remove(&call.call_id).is_some();
+        self.claim(call);
         match call.state {
             CallState::Asking => self.asks.push(AgentAsk::Step {
                 call_id: call.call_id.clone(),
@@ -386,7 +429,7 @@ impl AgentCard {
             CallState::Done => {
                 for change in call.changes() {
                     if self.files.len() < MAX_FILES {
-                        self.files.insert(change.path.clone());
+                        self.files.insert(claim_path(&self.folder, &change.path));
                     }
                 }
             }
@@ -404,6 +447,31 @@ impl AgentCard {
         }
     }
 
+    /// Notes the files a step changes while its turn runs, and forgets them when the
+    /// step came to nothing. A step that is done keeps them until the turn ends: the
+    /// agent is most likely still working on those files.
+    fn claim(&mut self, call: &CodeCall) {
+        match call.state {
+            CallState::Asking | CallState::Running | CallState::Background | CallState::Done => {
+                let held: usize = self.claimed.values().map(BTreeSet::len).sum();
+                let paths: BTreeSet<String> = call
+                    .changes()
+                    .map(|change| claim_path(&self.folder, &change.path))
+                    .filter(|path| !path.is_empty())
+                    .take(MAX_FILES.saturating_sub(held))
+                    .collect();
+                // Only in a turn, or waiting on a card: a background command that
+                // ends later changes nothing here.
+                if !paths.is_empty() && (self.turn || call.state == CallState::Asking) {
+                    self.claimed.insert(call.call_id.clone(), paths);
+                }
+            }
+            CallState::Declined | CallState::Refused | CallState::Failed => {
+                self.claimed.remove(&call.call_id);
+            }
+        }
+    }
+
     fn ended(&mut self, error: Option<&str>, now: Timestamp) {
         // Stopping it, or closing Sovra, is not something the agent did. What could not
         // be saved may be told on the lines after.
@@ -416,6 +484,7 @@ impl AgentCard {
         self.turn = false;
         self.asks.clear();
         self.running.clear();
+        self.claimed.clear();
         match error {
             Some(STOPPED | STOPPED_BY_CLOSING) => {
                 "Stopped".clone_into(&mut self.doing);
@@ -706,13 +775,70 @@ impl AgentBoard {
             return Vec::new();
         };
         self.others_in_project(id)
-            .filter(|other| other.state != AgentState::Quiet)
+            // One that finished before Sovra restarted still holds its changes.
+            .filter(|other| other.state != AgentState::Quiet || other.waits_to_be_brought_in())
+            // Two agents in one copy (a fork of an agent shares its copy) hold the
+            // same files there: nothing of theirs has to be put together.
+            .filter(|other| {
+                !(card.own_copy && other.own_copy && same_folder(&other.folder, &card.folder))
+            })
             .flat_map(|other| {
                 card.files
                     .intersection(&other.files)
                     .map(|path| (path.clone(), other.title.clone()))
             })
             .collect()
+    }
+
+    /// The other agents started under the same overall goal as `id`.
+    pub fn others_on_feature<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a AgentCard> {
+        let feature = self
+            .cards
+            .get(id)
+            .and_then(|card| card.feature.as_ref())
+            .map(|feature| feature.id.as_str());
+        self.cards.values().filter(move |card| {
+            !card.archived
+                && card.id != id
+                && feature.is_some_and(|feature| {
+                    card.feature
+                        .as_ref()
+                        .is_some_and(|other| other.id == feature)
+                })
+        })
+    }
+
+    /// The first of `paths` that another agent is changing right now in the very
+    /// folder `id` works in, with who has it. Agents in separate copies cannot
+    /// overwrite each other, so they are never in each other's way here: their
+    /// changes meet when they are brought into the project ([`Self::overlaps`]).
+    pub fn held_by_another<'p>(
+        &self,
+        id: &str,
+        paths: impl IntoIterator<Item = &'p str>,
+    ) -> Option<Held> {
+        let me = self.cards.get(id)?;
+        paths.into_iter().find_map(|path| {
+            let path = claim_path(&me.folder, path);
+            self.cards
+                .values()
+                .filter(|other| {
+                    !other.archived && other.id != id && same_folder(&other.folder, &me.folder)
+                })
+                .find(|other| {
+                    other
+                        .claimed
+                        .values()
+                        .flatten()
+                        .any(|held| same_file(held, &path, NAMES_IGNORE_CASE))
+                })
+                .map(|other| Held {
+                    path: visible(&path).into_owned(),
+                    number: other.number,
+                    title: visible(&other.title).into_owned(),
+                    helper: other.helper().to_owned(),
+                })
+        })
     }
 
     fn card(&mut self, id: &str) -> Option<&mut AgentCard> {
@@ -757,6 +883,7 @@ impl AgentBoard {
                 card.number = None;
                 card.turn = false;
                 card.asks.clear();
+                card.claimed.clear();
                 card.enter(AgentState::Quiet, now);
                 Some(session_id)
             }
@@ -768,6 +895,24 @@ impl AgentBoard {
                         .as_ref()
                         .is_some_and(|status| status.commit.is_some()),
                 );
+                // What is changed in its own copy is its own work. In a folder
+                // agents share, nothing says whose a changed file is.
+                if card.own_copy {
+                    // The status names files from the top of the copy; the card
+                    // names them from its folder, as its steps do.
+                    let inside: Vec<String> = status
+                        .iter()
+                        .flat_map(|status| &status.files)
+                        .filter_map(|file| within(&card.in_copy, &file.path))
+                        .map(|path| claim_path(&card.folder, path))
+                        .filter(|path| !path.is_empty())
+                        .collect();
+                    for path in inside {
+                        if card.files.len() < MAX_FILES {
+                            card.files.insert(path);
+                        }
+                    }
+                }
                 Some(session_id)
             }
             CodeEvent::StartingPointSaved { folder, .. } => {
@@ -935,6 +1080,24 @@ impl AgentBoard {
                 }
                 Some(session_id)
             }
+            CodeEvent::CopyChanges { session_id, files } => {
+                let card = self.card(session_id)?;
+                let folder = card.folder.clone();
+                let known = files
+                    .iter()
+                    .map(|path| claim_path(&folder, path))
+                    .filter(|path| !path.is_empty())
+                    .take(MAX_FILES);
+                if card.turn {
+                    // It is at work: what it changes meanwhile is told by its steps.
+                    card.files.extend(known);
+                } else {
+                    card.files = known.collect();
+                    // This was looked up, not guessed: nothing there, nothing to offer.
+                    card.to_bring_in = card.own_copy && !card.files.is_empty();
+                }
+                Some(session_id)
+            }
             // Its changes are in the project now; they overlap with nobody.
             CodeEvent::BroughtIn { session_id, .. } => {
                 let card = self.card(session_id)?;
@@ -957,6 +1120,7 @@ impl AgentBoard {
             CodeEvent::GoalAccepted { .. }
             | CodeEvent::Peeked { .. }
             | CodeEvent::AgentNotStarted { .. }
+            | CodeEvent::AgentsTold { .. }
             | CodeEvent::StartingPointNeeded { .. }
             | CodeEvent::CopyNotPossible { .. }
             | CodeEvent::FolderSuggested { .. }
@@ -1006,6 +1170,90 @@ impl AgentBoard {
             .and_modify(|card| card.describe(session))
             .or_insert_with(|| AgentCard::new(session, now));
     }
+}
+
+/// A file another agent is changing right now, in the folder both work in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    pub path: String,
+    /// The agent that has it.
+    pub number: Option<u32>,
+    pub title: String,
+    pub helper: String,
+}
+
+impl Held {
+    fn who(&self) -> String {
+        let title = self.title.replace('"', "'");
+        match self.number {
+            Some(number) => format!("agent {number} \"{title}\" ({})", self.helper),
+            None => format!("agent \"{title}\" ({})", self.helper),
+        }
+    }
+
+    /// What the person reads on the step that was not made.
+    pub fn note(&self) -> String {
+        let mut who = self.who();
+        who.replace_range(..1, "A");
+        format!(
+            "Not changed: {} is being changed by another agent right now. {who} has it.",
+            self.path
+        )
+    }
+
+    /// What the helper that wanted the file is told. It is Sovra's own words about
+    /// another agent, so it says it gives no instruction of that agent's.
+    pub fn told(&self) -> String {
+        format!(
+            "Sovra did not make this change: {} is changing {} right now, in this same folder, and two agents writing one file would overwrite each other. Do not write it another way, and not with a command either. Work on something else first, or tell that agent what you need with message_agent. When it has finished, read the file again before you change it.",
+            self.who(),
+            self.path
+        )
+    }
+}
+
+/// A path as files are compared between agents: relative to the agent's `folder`
+/// and `/`-separated, worked out the way the file layer itself finds the file
+/// ([`super::resolve`]), so `src/./app.rs`, `src//app.rs`, `lib/../src/app.rs` and
+/// the full path all name `src/app.rs`. A file outside the folder keeps its whole
+/// normalised path: it is no file of it.
+pub fn claim_path(folder: &str, path: &str) -> String {
+    let path = path.trim();
+    match resolve(folder.trim(), path) {
+        ProjectPath::Inside(inside) => inside,
+        ProjectPath::Outside(_) if !is_absolute(folder) => {
+            // A folder that is not a full path says nothing about where a full
+            // path lies; the spelling is still made one.
+            match resolve("/", path) {
+                ProjectPath::Inside(inside) if is_absolute(path) => format!("/{inside}"),
+                ProjectPath::Inside(inside) | ProjectPath::Outside(inside) => inside,
+            }
+        }
+        ProjectPath::Outside(outside) => outside,
+    }
+}
+
+fn is_absolute(path: &str) -> bool {
+    matches!(resolve(path.trim(), ""), ProjectPath::Inside(_))
+}
+
+/// Whether this computer's disks take `App.rs` and `app.rs` for one file, as they
+/// do on a Mac and on Windows unless set up otherwise.
+const NAMES_IGNORE_CASE: bool = cfg!(any(target_os = "macos", target_os = "windows"));
+
+/// Whether two compared paths name one file.
+fn same_file(a: &str, b: &str, ignore_case: bool) -> bool {
+    a == b || (ignore_case && a.to_lowercase() == b.to_lowercase())
+}
+
+/// A file's path in the repository that holds an agent's folder, as the agent's
+/// folder names it: without `prefix`, the folder's own place in that repository.
+/// `None` for a file that is not in the folder.
+fn within<'p>(prefix: &str, path: &'p str) -> Option<&'p str> {
+    if prefix.is_empty() {
+        return Some(path);
+    }
+    path.strip_prefix(prefix)?.strip_prefix('/')
 }
 
 /// Gives every open session its own number and takes it back from archived ones.

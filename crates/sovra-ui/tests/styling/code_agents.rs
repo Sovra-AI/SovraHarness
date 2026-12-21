@@ -32,6 +32,10 @@ const PROJECT: &str = "/projects/garden";
 #[path = "code_start.rs"]
 mod start;
 
+/// Several agents on one goal, and one message for several of them.
+#[path = "code_several.rs"]
+mod several;
+
 /// The next Code command, looking past what the page asks for on its own: the
 /// project's folder, the saved conversation of an agent whose pane shows, and which
 /// helpers are here when New agent opens.
@@ -65,6 +69,7 @@ fn numbered(number: u32, id: &str, title: &str, engine: Option<&str>) -> CodeSes
 
 fn agent(id: &str, title: &str, engine: Option<&str>) -> CodeSessionSummary {
     CodeSessionSummary {
+        feature: None,
         last_active: None,
         number: None,
         thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
@@ -344,6 +349,7 @@ fn a_new_agent_starts_from_one_box_and_gets_its_own_copy_when_one_is_busy(cx: &m
         assert_eq!(
             take(&desk.commands),
             CodeCommand::StartAgent(AgentStart {
+                feature: None,
                 folder: PROJECT.into(),
                 prompt: "Add a photo page".into(),
                 engine: Some("codex".into()),

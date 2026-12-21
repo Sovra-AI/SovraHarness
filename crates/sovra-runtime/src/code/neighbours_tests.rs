@@ -57,6 +57,7 @@ async fn start(client: &crate::Client, project: &Path, prompt: &str) -> CodeSess
     send(
         client,
         CodeCommand::StartAgent(AgentStart {
+            feature: None,
             folder: project.to_string_lossy().into_owned(),
             prompt: prompt.into(),
             engine: None,

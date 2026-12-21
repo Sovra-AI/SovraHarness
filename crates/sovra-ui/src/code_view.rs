@@ -14,6 +14,7 @@ mod inbox;
 mod new_agent;
 mod panes;
 mod review;
+mod several;
 mod transcript;
 pub(crate) mod unfinished;
 mod waiting;
@@ -92,6 +93,7 @@ gpui_kit::actions!(
         PreviousAgent,
         NextNeedsYou,
         WriteToAgent,
+        TellSeveral,
         OpenPane,
         // In a pane: read what does not fit, without a mouse.
         PaneLineUp,
@@ -133,6 +135,7 @@ pub(crate) fn init(cx: &mut App) {
         // A chord, not a letter: it works while a message is being typed and never
         // takes a letter out of one.
         KeyBinding::new(chord!("-shift-m"), WriteToAgent, workspace),
+        KeyBinding::new(chord!("-shift-b"), TellSeveral, workspace),
         KeyBinding::new("enter", OpenPane, Some("CodeAgentPane")),
         // A message box inside the pane keeps its own arrow keys: it is nearer.
         KeyBinding::new("up", PaneLineUp, Some("CodeAgentPane")),
@@ -422,6 +425,8 @@ pub(crate) struct CodeView {
     /// The news last reported as read: the agent, and when it happened.
     seen: Option<(String, sovra_core::Timestamp)>,
     new_agent: new_agent::NewAgent,
+    /// One message for several agents.
+    several: several::Several,
     /// Lines the message box was dragged to; `None` lets it follow its text.
     box_lines: Option<u8>,
     /// The least and most lines the drafts were last given (see `fit_boxes`).
@@ -786,6 +791,8 @@ impl CodeView {
         let mut subscriptions = subscriptions;
         subscriptions.extend(device_events);
         subscriptions.extend(new_agent.events(window, cx));
+        let several = several::Several::new(window, cx);
+        subscriptions.push(several.events(cx));
         let mut view = Self {
             shell,
             width_class: design::WidthClass::Compact,
@@ -795,6 +802,7 @@ impl CodeView {
             opening: None,
             seen: None,
             new_agent,
+            several,
             box_lines: None,
             box_fit: None,
             box_drag: None,
@@ -1197,6 +1205,7 @@ impl CodeView {
             }
             CodeEvent::Error(_) => {
                 self.opening = None;
+                self.several.failed();
                 self.submitted_goals
                     .retain(|_, submitted| submitted.accepted);
                 self.refresh.selection = true;
@@ -1377,7 +1386,9 @@ impl CodeView {
             | CodeEvent::Unfinished { .. }
             | CodeEvent::Leftovers { .. }
             | CodeEvent::BroughtIn { .. }
+            | CodeEvent::CopyChanges { .. }
             | CodeEvent::Undone { .. } => {}
+            CodeEvent::AgentsTold { message, reached } => self.agents_told(message, reached, cx),
             // Summarising and carrying on after a background command are work too.
             CodeEvent::TurnStarted { session_id, .. }
             | CodeEvent::CompactionStarted { session_id }
@@ -4518,6 +4529,9 @@ impl Render for CodeView {
             }))
             .on_action(cx.listener(|view, _: &WriteToAgent, window, cx| {
                 view.write_to_agent(window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &TellSeveral, window, cx| {
+                view.tell_several_with("", window, cx);
             }))
             .on_action(cx.listener(|view, _: &CycleMode, _, cx| {
                 if let Some(session) = view.active(cx) {

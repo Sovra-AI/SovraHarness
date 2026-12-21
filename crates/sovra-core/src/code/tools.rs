@@ -830,6 +830,12 @@ pub trait ProjectAccess: Send + Sync + fmt::Debug {
     fn take_steering(&self) -> Vec<String> {
         Vec::new()
     }
+    /// Notes from Sovra itself for the next model call of the turn that is running,
+    /// such as another agent having started on the project; each is handed over
+    /// once. Never the person's words. Subagents get none.
+    fn take_notes(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// Checks the request, asks the developer when needed, runs it and reports.
     /// Dropping the future abandons the approval wait or stops the command.
     async fn call(&self, call_id: &str, request: CodeToolRequest) -> CodeToolOutcome;

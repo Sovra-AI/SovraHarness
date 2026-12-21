@@ -280,6 +280,7 @@ impl Shell {
                 | SkillAction::CodeAgents
                 | SkillAction::CodeTerminal
                 | SkillAction::CodeNewAgent
+                | SkillAction::CodeTellAgents
                 | SkillAction::CodeFork
                 | SkillAction::CodeCarryOn
                 | SkillAction::CodeSave
@@ -394,6 +395,15 @@ impl Shell {
                 self.select_tab(NavTab::Code, cx);
                 self.code_view.update(cx, |view, cx| {
                     view.new_agent_with(&prompt, window, cx);
+                });
+            }
+            SkillAction::CodeTellAgents => {
+                let words = arguments.to_owned();
+                self.clear_composer(window, cx);
+                self.select_tab(NavTab::Code, cx);
+                // Only opens the list of who would get it: Send is pressed there.
+                self.code_view.update(cx, |view, cx| {
+                    view.tell_several_with(&words, window, cx);
                 });
             }
             SkillAction::CodeAgent => self.continue_in_code("/agents".to_owned(), cx),
@@ -887,6 +897,7 @@ mod tests {
     fn open_project(shell: &Entity<Shell>, found: &[&str], cx: &mut gpui_kit::App) {
         use sovra_core::code::{CodeEvent, CodeSessionSummary, PermissionMode};
         let session = CodeSessionSummary {
+            feature: None,
             last_active: None,
             number: None,
             id: "p1".into(),

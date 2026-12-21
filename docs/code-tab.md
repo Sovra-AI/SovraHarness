@@ -289,6 +289,11 @@ What differs:
 - **Goals** (`/goal`) and summarising the conversation need Sovra's own helper, which
   keeps the conversation itself. **Revert to here** on an older request also needs it;
   **Undo** of the latest request works for every helper.
+- Sovra's own helper is refused a change to a file another agent is changing right
+  now in the same folder, and is told during a long request when another agent
+  starts on the project. Another helper writes its files itself: it is only warned
+  about such a file, and learns of a new agent with its next request
+  ([two agents and one file](coding-agents.md#two-agents-and-one-file)).
 - Changing to another helper part-way keeps the conversation on screen and tells that
   helper what was said so far. Sovra's own helper keeps its own conversation and
   carries on from it when you choose it again, without what the other helper did in

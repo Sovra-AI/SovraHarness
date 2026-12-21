@@ -17,6 +17,7 @@ use crate::Client;
 
 fn session() -> CodeSessionSummary {
     CodeSessionSummary {
+        feature: None,
         last_active: None,
         number: None,
         thinking: sovra_core::ai_tiers::ThinkingLevel::default(),

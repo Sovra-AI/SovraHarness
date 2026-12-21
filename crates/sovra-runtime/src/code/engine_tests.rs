@@ -726,6 +726,7 @@ async fn an_engine_has_sovras_tools_only_when_it_took_the_server() {
 fn two_agents() -> sovra_core::code::agent_talk::Briefing {
     use sovra_core::code::{CodeSessionSummary, agent_talk, board::AgentBoard};
     let session = |id: &str, number, title: &str| CodeSessionSummary {
+        feature: None,
         last_active: None,
         number: Some(number),
         id: id.into(),
