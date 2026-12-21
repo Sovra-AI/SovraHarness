@@ -2035,3 +2035,60 @@ async fn mentioned_files_and_folders_are_attached_like_opencode() {
         Vec::<String>::new()
     );
 }
+
+#[tokio::test]
+async fn a_command_in_a_folder_that_is_not_there_says_so_and_does_not_blame_the_shell() {
+    let temp = tempfile::tempdir().unwrap();
+    let (access, _, _) = setup(PermissionMode::Manual);
+    let mut access = Arc::try_unwrap(access).expect("unique fixture access");
+    access.shared = Arc::new(Shared::new(
+        "copy",
+        temp.path().to_str().unwrap(),
+        PermissionMode::Manual,
+    ));
+    access.shared.set_rules(
+        vec![PermissionRule {
+            effect: RuleEffect::Allow,
+            target: RuleTarget::AnyCommand,
+        }],
+        None,
+    );
+    std::fs::create_dir(temp.path().join("site")).unwrap();
+    // Seen live: an agent in its own copy named that copy again, relative to the
+    // project, and the shell "could not start".
+    let outcome = access
+        .call(
+            "missing",
+            CodeToolRequest::Command {
+                command: "git status".into(),
+                description: "Status".into(),
+                timeout_secs: 5,
+                background: false,
+                workdir: ".sovra/worktrees/copy".into(),
+            },
+        )
+        .await;
+    let CodeToolOutcome::Failed(message) = outcome else {
+        panic!("a missing folder must fail: {outcome:?}");
+    };
+    assert!(message.contains("does not exist"), "{message}");
+    assert!(message.contains("leave workdir empty"), "{message}");
+    assert!(!message.contains("Could not start"), "{message}");
+    // A folder that is there passes the check (and then needs a command host).
+    let outcome = access
+        .call(
+            "present",
+            CodeToolRequest::Command {
+                command: "git status".into(),
+                description: "Status".into(),
+                timeout_secs: 5,
+                background: false,
+                workdir: "site".into(),
+            },
+        )
+        .await;
+    assert_eq!(
+        outcome,
+        CodeToolOutcome::Failed("Commands aren't available on this computer.".into())
+    );
+}

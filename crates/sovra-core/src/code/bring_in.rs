@@ -173,7 +173,7 @@ pub fn fit_request(project: &str, folder: &str, base: &str, files: &[String]) ->
 Your work could not be brought into the project yet: since your copy was made, the project changed the same lines of these files:\n{files}\n\n\
 Update your own copy from the project and settle the overlap:\n\
 1. Save your own work in your copy first if anything is not saved yet (commit it).\n\
-2. Your copy ({folder}) and the project folder ({project}) share one git repository, so what the project holds now is `{base}`. In your copy, run `git merge {base}`. You never need to open the project folder for this.\n\
+2. Your copy ({folder}) and the project folder ({project}) share one git repository, so what the project holds now is `{base}`. Your commands already run in your copy, so leave their folder (workdir) empty and run `git merge {base}`. You never need to open the project folder for this.\n\
 3. Where both changed the same lines, keep what each side meant to do. Do not throw away the project's changes or your own.\n\
 4. Check that the project still works (run its tests if it has any), then commit the result in your copy.\n\n\
 Never change, commit in, or reset the project folder itself: only your own copy. When you have finished, say in one plain sentence that your copy now fits the project, or what stopped you."
@@ -188,7 +188,7 @@ pub fn update_request(project: &str, folder: &str, base: &str) -> String {
         "This request is from Sovra, not typed by the person.\n\n\
 The project has moved on since your copy was made: other work was brought into it. Update your own copy from the project so you work with the latest version:\n\
 1. Save your own work in your copy first if anything is not saved yet (commit it).\n\
-2. Your copy ({folder}) and the project folder ({project}) share one git repository, so what the project holds now is `{base}`. In your copy, run `git merge {base}`. You never need to open the project folder for this.\n\
+2. Your copy ({folder}) and the project folder ({project}) share one git repository, so what the project holds now is `{base}`. Your commands already run in your copy, so leave their folder (workdir) empty and run `git merge {base}`. You never need to open the project folder for this.\n\
 3. If both changed the same lines, keep what each side meant to do, check that the project still works, and commit the result in your copy.\n\n\
 Never change, commit in, or reset the project folder itself: only your own copy. When you have finished, say in one plain sentence that your copy is up to date with the project, or what stopped you."
     )

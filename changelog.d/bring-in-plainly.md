@@ -18,3 +18,7 @@
 - **Plainer words.** The Code list's search box is **Find an agent or project**;
   **Remove its own copy…** replaces **Remove worktree…** and says what it keeps; and
   the message when Sovra holds as many agents as it can says that nothing was lost.
+
+### Fixed
+
+- Code: a command an agent runs in a folder that does not exist now says so, and tells the agent to leave the folder empty to run in its own working folder, instead of failing with "Could not start zsh: No such file or directory".

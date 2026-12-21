@@ -1573,15 +1573,25 @@ impl Access {
         workdir: &str,
         call: &mut CodeCall,
     ) -> Result<String, String> {
+        // The folder was checked as a change of folder when the call was decided,
+        // which says whether it may be used, not whether it is there. A model often
+        // names its own folder again, relative to somewhere else
+        // (`.sovra/worktrees/<its copy>`); started there the shell would fail with
+        // an error that blames the shell, so the model is told what to fix instead.
+        let mut dir = PathBuf::from(&self.shared.root);
+        if !workdir.trim().is_empty() {
+            dir.push(workdir.trim());
+            if !tokio::fs::metadata(&dir)
+                .await
+                .is_ok_and(|found| found.is_dir())
+            {
+                return Err(missing_workdir(workdir.trim(), &self.shared.root));
+            }
+        }
         let host = self
             .commands
             .clone()
             .ok_or("Commands aren't available on this computer.")?;
-        // The folder was checked as a change of folder when the call was decided.
-        let mut dir = PathBuf::from(&self.shared.root);
-        if !workdir.trim().is_empty() {
-            dir.push(workdir.trim());
-        }
         let plan = CommandPlan::new(background, self.agent.is_some(), timeout_secs);
         let background = plan.background;
         let (done_tx, done_rx) = oneshot::channel::<(CallStatus, String)>();
@@ -2113,3 +2123,10 @@ impl ProjectAccess for Access {
 #[cfg(test)]
 #[path = "turn_tests.rs"]
 pub(super) mod tests;
+
+/// What the model is told when the folder it asked a command to run in is not there.
+fn missing_workdir(workdir: &str, root: &str) -> String {
+    format!(
+        "The folder \"{workdir}\" does not exist inside your working folder ({root}), so the command did not run. You already work in {root}: leave workdir empty to run there, or give a folder inside it."
+    )
+}
