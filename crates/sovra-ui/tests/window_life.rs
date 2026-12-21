@@ -389,6 +389,15 @@ fn the_skills_page_leads_to_what_closing_does(cx: &mut TestAppContext) {
                 })
             })
             .expect("a card on the Skills page");
+        let pane = window.find("sovra-skills-view").bounds();
+        let button = window.find(("skill-use", card)).bounds();
+        let delta = pane.center().y - button.center().y;
+        window.scroll(
+            "sovra-skills-view",
+            ScrollDelta::Pixels(point(px(0.), delta)),
+            cx,
+        );
+        window.render_frame(cx);
         window.click(("skill-use", card), cx);
     });
     press("enter", cx);

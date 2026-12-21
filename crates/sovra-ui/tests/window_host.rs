@@ -393,13 +393,27 @@ fn the_file_editor_edits_undoes_and_saves_in_a_second_window(cx: &mut TestAppCon
         assert!(window.find("code-editor").visible());
     });
     host.click("code-editor", cx);
-    host.press("secondary-home", cx);
+    host.press(
+        if cfg!(target_os = "macos") {
+            "cmd-up"
+        } else {
+            "ctrl-home"
+        },
+        cx,
+    );
     host.type_in("// one\n", cx);
     host.second_window(cx);
     host.sent();
 
     host.click("code-editor", cx);
-    host.press("secondary-home", cx);
+    host.press(
+        if cfg!(target_os = "macos") {
+            "cmd-up"
+        } else {
+            "ctrl-home"
+        },
+        cx,
+    );
     host.press("down", cx);
     host.type_in("// two\n", cx);
     host.type_in("oops", cx);

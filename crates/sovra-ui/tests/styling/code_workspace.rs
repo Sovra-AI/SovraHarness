@@ -108,6 +108,7 @@ pub(super) fn reveal(
     cx: &mut gpui_kit::App,
 ) {
     let id: gpui_kit::ElementId = id.into();
+    let mut read_top = false;
     for _ in 0..200 {
         window.render_frame(cx);
         let bounds = window.find(pane).bounds();
@@ -118,6 +119,21 @@ pub(super) fn reveal(
                     && target.right() <= bounds.right() + px(1.),
                 "{id:?} exceeds its pane: {target:?} vs {bounds:?}"
             );
+            // At large text sizes a long prompt may need more than one screen.
+            // Check both ends in order so a clipped last line still fails.
+            if target.size.height > bounds.size.height && element.visible() {
+                if target.top() >= bounds.top() && target.top() < bounds.bottom() {
+                    read_top = true;
+                }
+                if read_top {
+                    if target.bottom() <= bounds.bottom() && target.bottom() > bounds.top() {
+                        return;
+                    }
+                    let down = (target.bottom() - bounds.bottom()).min(bounds.size.height / 2.);
+                    window.scroll(pane, ScrollDelta::Pixels(point(px(0.), -down)), cx);
+                    continue;
+                }
+            }
             if element.visible()
                 && target.top() >= bounds.top()
                 && target.bottom() <= bounds.bottom()

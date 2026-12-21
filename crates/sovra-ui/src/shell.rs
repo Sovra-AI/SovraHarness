@@ -4536,7 +4536,8 @@ mod tests {
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             assert!(window.find("chat-new-btn-collapsed").visible());
-            window.click("nav-skills", cx);
+            // Use a page beside New chat on the compact rail, even at large text sizes.
+            window.click("nav-projects", cx);
             window.render_frame(cx);
             assert_ne!(shell.read(cx).state.active_tab, NavTab::Chat);
             window.click("chat-new-btn-collapsed", cx);
