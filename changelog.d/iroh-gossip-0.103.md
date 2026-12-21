@@ -1,1 +1,0 @@
-- **Groups use iroh-gossip 0.103.0.** Groups still send the same messages.

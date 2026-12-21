@@ -13,6 +13,20 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.54.0] — 2026-12-21
+
+- **Groups use iroh-gossip 0.103.0.** Groups still send the same messages.
+
+- **Install the phone app from Connections or Skills.** Chat checks for the official release, shows the link to scan on your phone, and guides you to pairing. Installation on a real phone is marked untested.
+
+- **Connected helpers use rmcp 3.13.0.** Programs and built-in helpers that talk to Sovra still connect, list what they can do, and answer the same way.
+
+- **Small library updates.** Compression, dates, the async runtime, and the WebAssembly checker move to their latest compatible fixes. Sovra works the same way.
+
+- **Code colours stay the same with two-face 0.5.3.** Saved work still colours code the same way after the two-face 0.5.3 update.
+
+- **Tests that write WebAssembly by hand use wat 1.264.0.** Only that test helper changed. Sovra works the same way.
+
 ## [0.53.2] — 2026-12-21
 
 ## [0.53.1] — 2026-12-21
@@ -5630,7 +5644,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.53.2...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.54.0...HEAD
+[0.54.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.53.2...v0.54.0
 [0.53.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.53.1...v0.53.2
 [0.53.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.53.0...v0.53.1
 [0.53.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.52.0...v0.53.0
