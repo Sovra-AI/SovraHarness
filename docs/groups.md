@@ -87,6 +87,13 @@ If two admin computers both cannot reach the inviter, each can admit the same
 link until it hears that the other has already spent it. There is no fixed
 wait for that notice. Cancel a link that went to the wrong person.
 
+## Share a project
+
+Open a [project](projects.md#share-it-with-a-group) and press **Share**. It sends the
+project's instructions and notes, and the saved work and chats you tick, as one shared
+document. Files are named but not sent. Others press **Add to my projects** on their own
+**Projects** page.
+
 ## Who can do what
 
 | Role | Can do |

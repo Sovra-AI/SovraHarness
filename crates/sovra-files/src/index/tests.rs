@@ -710,3 +710,41 @@ fn inclusion_options_persist_and_excluded_files_leave_current_search_before_resc
     store.scan(&root.id, &Observer::default()).unwrap();
     assert_eq!(search(&store, "Hiddenneedle"), [] as [IndexPassage; 0]);
 }
+
+/// Saving a scan's rows starts with a read. A folder added while another was
+/// being saved failed with "database is locked" instead of waiting.
+#[test]
+fn a_save_that_reads_first_waits_for_another_writer() {
+    let path = std::env::temp_dir().join(format!(
+        "sovra-turns-{}-{}.db",
+        std::process::id(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let open = || {
+        let db = Connection::open(&path).unwrap();
+        db.busy_timeout(Duration::from_secs(5)).unwrap();
+        db
+    };
+    let mut first = open();
+    first
+        .execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE t(n INTEGER);")
+        .unwrap();
+    let mut second = open();
+    let busy = writing(&mut first).unwrap();
+    busy.execute("INSERT INTO t VALUES(1)", []).unwrap();
+    let (started, waiting) = std::sync::mpsc::channel();
+    let other = std::thread::spawn(move || {
+        started.send(()).unwrap();
+        let tx = writing(&mut second).unwrap();
+        let seen: i64 = tx
+            .query_row("SELECT COUNT(*) FROM t", [], |row| row.get(0))
+            .unwrap();
+        tx.execute("INSERT INTO t VALUES(2)", []).unwrap();
+        tx.commit().unwrap();
+        seen
+    });
+    waiting.recv().unwrap();
+    busy.commit().unwrap();
+    assert_eq!(other.join().unwrap(), 1);
+    let _ = std::fs::remove_file(path);
+}

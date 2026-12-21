@@ -301,6 +301,7 @@ impl AdkHarness {
 
     /// Attach only the scoped index reader supplied by the runtime. This never
     /// gives the model arbitrary path access or enables unsupported model tools.
+    /// A model without tools still gets the passages chosen from the question.
     pub fn with_indexed_files(
         &self,
         reader: Option<Arc<dyn sovra_core::file_index::IndexedFiles>>,
@@ -313,13 +314,18 @@ impl AdkHarness {
         prepared.own_records = None;
         let mut tools = prepared.base_tools.clone();
         tools.retain(|tool| !file_index::TOOL_NAMES.contains(&tool.name()));
-        if prepared.tools_enabled
-            && let Some(reader) = reader
-        {
-            prepared.own_records = Some(Arc::clone(&reader));
-            tools.extend(file_index::tools(&reader));
+        if let Some(reader) = reader {
+            if prepared.tools_enabled {
+                prepared.own_records = Some(Arc::clone(&reader));
+                tools.extend(file_index::tools(&reader));
+            }
+            // Passages chosen from the question need no tools to be read.
             prepared.file_model = Some(Arc::clone(&prepared.llm));
-            prepared.llm = file_index::evidence::model(Arc::clone(&prepared.llm), reader);
+            prepared.llm = file_index::evidence::model(
+                Arc::clone(&prepared.llm),
+                reader,
+                prepared.tools_enabled,
+            );
         }
         prepared.rebuild(prepared.base_instruction.clone(), tools)
     }

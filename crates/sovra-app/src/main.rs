@@ -421,6 +421,7 @@ fn main() -> anyhow::Result<ExitCode> {
             ))),
             schedule_search: None,
             notifications: Some(data_dir.as_path().join("notifications")),
+            projects: Some(data_dir.as_path().join("projects")),
             screen_packages: Some(data_dir.as_path().join("screen-packages")),
             updates: Some(sovra_runtime::UpdatesConfig {
                 updater: Arc::new(updater::VelopackUpdater::new(read_update_feed())),

@@ -80,6 +80,10 @@ From [Models](models.md).
      optionally offered as a plugin's suggested connection. Hosted Foundry
      agents speak the Responses API, which Sovra does not support yet.
 
+## Screen readers
+
+- **Messages that appear on their own are read out only in Projects.** A screen reader says what the keyboard lands on. A warning or confirmation that appears elsewhere on a page is spoken only when it is marked as one to announce. Projects marks its messages (`design::announced`). The messages on the other pages are shown but not spoken, and each needs the same mark, chosen so that text that changes often does not chatter.
+
 ## Install and phones
 
 - **Notifications on a closed phone.** Phones read the bell's list while connected; nothing wakes a closed phone app, since that would route news through Apple's or another push server. [Notifications and updates](notifications.md).

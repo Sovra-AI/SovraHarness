@@ -50,6 +50,14 @@ impl PendingDelete {
         format!("schedule:{schedule_id}")
     }
 
+    pub(crate) fn project(id: &str) -> String {
+        format!("project:{id}")
+    }
+
+    pub(crate) fn project_thing(id: &str, path: &std::path::Path) -> String {
+        format!("project-thing:{id}:{}", path.display())
+    }
+
     pub(crate) fn is(cx: &App, key: &str) -> bool {
         cx.try_global::<Self>()
             .is_some_and(|pending| pending.0.as_deref() == Some(key))
@@ -217,6 +225,12 @@ pub struct Shell {
     pub(crate) code_view: Entity<crate::code_view::CodeView>,
     artifacts_view: Entity<crate::artifacts_view::ArtifactsView>,
     decisions_view: Entity<crate::decisions_view::DecisionsView>,
+    projects_view: Entity<crate::projects_view::ProjectsView>,
+    /// The list of what a project chat can use is open above the message box.
+    pub(crate) project_uses_open: bool,
+    /// The project a file was last dropped into from its chat. What came of
+    /// it is said in that chat, and nowhere else.
+    pub(crate) project_drop: Option<String>,
     records_view: Entity<crate::records_view::RecordsView>,
     /// Which of the Artifacts pages is showing.
     saved_page: SavedPage,
@@ -1048,6 +1062,9 @@ impl Shell {
                             let client = &cx.global::<RuntimeClient>().0;
                             let _ =
                                 client.send(Command::Teams(sovra_core::teams::TeamCommand::Load));
+                            let _ = client.send(Command::Projects(
+                                sovra_core::projects::ProjectCommand::Load,
+                            ));
                             let _ = client.send(Command::Artifacts(
                                 sovra_core::artifacts::ArtifactCommand::Load,
                             ));
@@ -1067,6 +1084,9 @@ impl Shell {
                         // this pass, so its notes and roster are not copied.
                         if let sovra_core::Event::Group(event) = &event {
                             shell.chat.share.apply(event);
+                            shell
+                                .projects_view
+                                .update(cx, |view, cx| view.group_event(event, cx));
                             shell
                                 .artifacts_view
                                 .update(cx, |view, cx| view.group_event(event, cx));
@@ -1395,6 +1415,10 @@ impl Shell {
             let shell = shell_handle.clone();
             cx.new(|cx| crate::artifacts_view::ArtifactsView::new(shell, window, cx))
         };
+        let projects_view = {
+            let shell = shell_handle.clone();
+            cx.new(|cx| crate::projects_view::ProjectsView::new(shell, window, cx))
+        };
         let decisions_view = {
             let shell = shell_handle.clone();
             cx.new(|cx| crate::decisions_view::DecisionsView::new(shell, window, cx))
@@ -1535,6 +1559,9 @@ impl Shell {
             team_view,
             artifacts_view,
             decisions_view,
+            projects_view,
+            project_uses_open: false,
+            project_drop: None,
             records_view,
             saved_page: SavedPage::Work,
             _team_ask: team_ask,
@@ -1621,6 +1648,8 @@ impl Shell {
         match self.state.active_tab {
             NavTab::Code => self.code_view.update(cx, |_, cx| cx.notify()),
             NavTab::Team => self.team_view.update(cx, |_, cx| cx.notify()),
+            // Its own buttons lead here, while it is already being updated.
+            NavTab::Projects => App::notify(cx, self.projects_view.entity_id()),
             NavTab::Artifacts => {
                 self.artifacts_view.update(cx, |_, cx| cx.notify());
                 self.decisions_view.update(cx, |_, cx| cx.notify());
@@ -1998,6 +2027,9 @@ impl Shell {
         // Native buttons preserve mouse focus. Release the old page's input so
         // Tab reaches controls on the newly opened page.
         self.focus_handle.focus(window, cx);
+        if tab == NavTab::Projects {
+            self.press_projects(window, cx);
+        }
         self.history_overlay_open = false;
         self.select_tab(tab, cx);
     }
@@ -2793,6 +2825,237 @@ impl Shell {
         self.announced_open_chat = Some(session_id);
     }
 
+    /// Opens an empty chat inside a project, ready to type in.
+    pub(crate) fn start_project_chat(
+        &mut self,
+        project_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.observe_time(wall_time());
+        self.history_overlay_open = false;
+        let previous = self.state.session_id.clone();
+        let Some(thread) = self.state.start_project_chat(project_id) else {
+            return;
+        };
+        // The runtime must know the chat is in the project before its first
+        // message arrives, and commands are handled in the order they are sent.
+        self.project_command(
+            sovra_core::projects::ProjectCommand::AddChat {
+                id: project_id.to_owned(),
+                session_id: thread.id.clone(),
+            },
+            cx,
+        );
+        self.keep_text_draft(&previous, cx);
+        let draft = self.text_drafts.remove(&thread.id).unwrap_or_default();
+        self.pending_composer_text = None;
+        self.forget_pending_delete(cx);
+        self.persist_thread(&previous, cx);
+        self.clear_composer(window, cx);
+        if !draft.is_empty() {
+            self.fill_composer_draft(&draft, window, cx);
+        }
+        self.select_tab(NavTab::Chat, cx);
+        self.composer_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+        self.refresh(cx);
+    }
+
+    fn project_command(
+        &mut self,
+        command: sovra_core::projects::ProjectCommand,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let sent = cx
+            .global::<RuntimeClient>()
+            .0
+            .send(Command::Projects(command));
+        if let Err(error) = sent {
+            self.state.projects.adding = None;
+            self.state.projects.notice = Some(format!("That did not work. {error}"));
+            return false;
+        }
+        true
+    }
+
+    /// Shows one project's page.
+    pub(crate) fn show_project(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.state.projects.open = Some(id.to_owned());
+        self.state.projects.notice = None;
+        self.project_drop = None;
+        let missing = self.state.projects.opened().is_some_and(|project| {
+            project
+                .chats
+                .iter()
+                .any(|chat| !self.state.threads.iter().any(|thread| thread.id == *chat))
+        });
+        if missing {
+            // Older chats are not among the recent ones already here.
+            self.project_command(
+                sovra_core::projects::ProjectCommand::LoadChats { id: id.to_owned() },
+                cx,
+            );
+        }
+        self.select_tab(NavTab::Projects, cx);
+    }
+
+    pub(crate) fn open_project(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.projects_view
+            .update(cx, crate::projects_view::ProjectsView::settle);
+        self.show_project(id, cx);
+    }
+
+    /// The project's page with **Add** already open.
+    pub(crate) fn open_project_adding(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.open_project(id, cx);
+        self.projects_view
+            .update(cx, |view, cx| view.add_now(id, cx));
+    }
+
+    pub(crate) fn close_project(&mut self, cx: &mut Context<Self>) {
+        self.state.projects.open = None;
+        self.state.projects.notice = None;
+        self.project_drop = None;
+        self.forget_pending_delete(cx);
+        self.refresh(cx);
+    }
+
+    /// "Put in a project" on a conversation: choose one, or name a new one.
+    pub(crate) fn choose_project_for(
+        &mut self,
+        session_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.projects.notice = None;
+        self.projects_view.update(cx, |view, cx| {
+            view.settle(cx);
+            view.file_chat(session_id, window, cx);
+        });
+        self.history_overlay_open = false;
+        self.select_tab(NavTab::Projects, cx);
+    }
+
+    /// A press on Projects. Pressed while it is showing it goes back to the
+    /// list, and the first visit is ready for a name.
+    fn press_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.active_tab == NavTab::Projects {
+            self.close_project(cx);
+        }
+        // A preview left open may no longer match the project.
+        self.state.projects.share = None;
+        self.projects_view
+            .update(cx, super::projects_view::ProjectsView::settle);
+        if self.state.projects.loaded && self.state.projects.book.active().is_empty() {
+            self.projects_view
+                .update(cx, |view, cx| view.type_name(window, cx));
+        }
+    }
+
+    /// `/projects`, with or without a name for a new one.
+    pub(crate) fn projects_from_skill(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.projects.open = None;
+        self.select_tab(NavTab::Projects, cx);
+        self.projects_view.update(cx, |view, cx| {
+            view.settle(cx);
+            view.suggest_name(name.trim(), window, cx);
+        });
+    }
+
+    /// Files are copied into the project and folders are read where they are.
+    pub(crate) fn add_to_project(
+        &mut self,
+        id: &str,
+        paths: Vec<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        if paths.is_empty() {
+            return;
+        }
+        self.state.projects.notice = None;
+        self.state.projects.adding = Some(id.to_owned());
+        self.project_command(
+            sovra_core::projects::ProjectCommand::AddPaths {
+                id: id.to_owned(),
+                paths,
+            },
+            cx,
+        );
+        self.refresh(cx);
+    }
+
+    /// Files dropped on a chat: kept in its project when it has one, otherwise
+    /// attached to the next message.
+    pub(crate) fn drop_on_chat(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+        let project = self
+            .state
+            .chat_project()
+            .filter(|project| project.is_active())
+            .map(|project| project.id.clone());
+        match project {
+            Some(id) => {
+                self.project_drop = Some(id.clone());
+                self.add_to_project(&id, paths, cx);
+            }
+            None => self.add_files(paths, cx),
+        }
+    }
+
+    /// Deleting a project asks once more; it can be restored afterwards.
+    pub(crate) fn request_delete_project(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.confirm_delete(PendingDelete::project(id), cx) {
+            return;
+        }
+        let here = self
+            .state
+            .chat_project()
+            .is_some_and(|project| project.id == id);
+        if !self.project_command(
+            sovra_core::projects::ProjectCommand::Delete { id: id.to_owned() },
+            cx,
+        ) {
+            self.refresh(cx);
+            return;
+        }
+        if here {
+            // Its chats are put away with it, the one on screen included.
+            self.start_new_chat(window, cx);
+        }
+        self.close_project(cx);
+        self.select_tab(NavTab::Projects, cx);
+    }
+
+    pub(crate) fn request_remove_project_thing(
+        &mut self,
+        id: &str,
+        path: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) {
+        if self.confirm_delete(PendingDelete::project_thing(id, path), cx) {
+            self.project_command(
+                sovra_core::projects::ProjectCommand::RemoveSource {
+                    id: id.to_owned(),
+                    path: path.to_path_buf(),
+                },
+                cx,
+            );
+            self.refresh(cx);
+        }
+    }
+
     pub fn select_thread(&mut self, session_id: &str, cx: &mut Context<Self>) {
         let previous = self.state.session_id.clone();
         self.forget_pending_delete(cx);
@@ -2837,7 +3100,7 @@ impl Shell {
     /// Deletes ask twice: the first click on a delete button only arms it (and
     /// returns `false`); a second click on the same button within a few seconds
     /// carries it out. Anything else in between disarms it.
-    fn confirm_delete(&mut self, key: String, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn confirm_delete(&mut self, key: String, cx: &mut Context<Self>) -> bool {
         if PendingDelete::is(cx, &key) {
             self.forget_pending_delete(cx);
             return true;
@@ -3531,6 +3794,25 @@ impl Render for Shell {
             .track_focus(&self.focus_handle)
             .tab_stop(false)
             .size_full()
+            // After a key press the interface library treats nothing as under
+            // the pointer until the mouse moves, and a file dragged in from
+            // another program does not count as moving. Saying where the
+            // pointer is lets a file dropped straight after typing land.
+            .on_drag_move::<gpui_kit::ExternalPaths>(|event, window, cx| {
+                if window.last_input_was_keyboard() {
+                    let position = event.event.position;
+                    window.defer(cx, move |window, cx| {
+                        let _ = window.dispatch_event(
+                            gpui_kit::PlatformInput::MouseMove(gpui_kit::MouseMoveEvent {
+                                position,
+                                pressed_button: Some(gpui_kit::MouseButton::Left),
+                                modifiers: gpui_kit::Modifiers::default(),
+                            }),
+                            cx,
+                        );
+                    });
+                }
+            })
             .sovra_surface(Surface::Canvas, cx)
             .sovra_text(TextRole::Body, cx)
             .children(title_bar)
@@ -3886,6 +4168,7 @@ impl Shell {
                             .into_any_element()
                     }
                     NavTab::Code => self.code_view.clone().into_any_element(),
+                    NavTab::Projects => self.projects_view.clone().into_any_element(),
                     NavTab::Training => self.training_view.clone().into_any_element(),
                     NavTab::MyAis => {
                         render_my_ais_view(&self.models, &self.ai_tiers, cx).into_any_element()

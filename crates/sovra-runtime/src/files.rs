@@ -164,6 +164,7 @@ pub(crate) struct FilePrompt {
     pub(crate) terminal: Option<Arc<dyn sovra_core::terminal::TerminalAccess>>,
     pub(crate) context: Option<sovra_core::ConversationContext>,
     pub(crate) memory_reader: Option<Arc<dyn sovra_core::MemoryReader>>,
+    pub(crate) projects: crate::projects::ProjectGate,
     pub(crate) skills: Arc<sovra_core::skills::SkillCatalog>,
     pub(crate) skill_resources: Option<Arc<dyn sovra_core::skills::SkillResources>>,
     pub(crate) indexed_files: Option<Arc<dyn sovra_core::file_index::IndexedFiles>>,
@@ -297,6 +298,8 @@ async fn run(
         .with_working_context(job.context.as_ref())
         .map_err(|error| FileError(error.to_string()))?
         .with_local_time(&crate::user_zone(), crate::now())
+        .map_err(|error| FileError(error.to_string()))?
+        .with_project(job.projects.guidance(&job.session_id).await)
         .map_err(|error| FileError(error.to_string()))?
         .with_conversation_memory(job.memory_reader, &prompt, crate::now())
         .map_err(|error| FileError(error.to_string()))?;

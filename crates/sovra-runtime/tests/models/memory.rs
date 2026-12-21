@@ -59,6 +59,15 @@ impl Store {
 }
 #[async_trait::async_trait]
 impl MemoryStore for Store {
+    async fn list_records(
+        &self,
+        _kind: &str,
+        _offset: usize,
+        _limit: usize,
+    ) -> Result<Vec<String>, MemoryError> {
+        Ok(Vec::new())
+    }
+
     async fn save_artifact(
         &self,
         _artifact: &sovra_core::artifacts::Artifact,
@@ -241,6 +250,7 @@ impl MemoryStore for Store {
             .unwrap()
             .take()
             .map(|input| MemoryClaim {
+                apart: Vec::new(),
                 extracted: None,
                 cursor: 0,
                 revision: 0,

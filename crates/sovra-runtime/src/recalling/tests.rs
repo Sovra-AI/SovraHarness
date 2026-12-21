@@ -21,9 +21,13 @@ struct Store {
 
 impl Store {
     fn add(&self, id: &str, said: &str, entities: &[&str], note: bool) {
+        self.add_in("earlier", id, said, entities, note);
+    }
+
+    fn add_in(&self, session: &str, id: &str, said: &str, entities: &[&str], note: bool) {
         let source = Episode {
             id: EpisodeId(format!("episode:{id}")),
-            session_id: "earlier".into(),
+            session_id: session.into(),
             kind: if note {
                 EpisodeKind::Note
             } else {
@@ -168,7 +172,13 @@ fn turn(store: &Arc<Store>, control: &MemoryControl) -> Arc<dyn MemoryReader> {
         .revision
         .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst);
     let store = store.clone() as Arc<dyn MemoryStore>;
-    reader(Some(&store), control, None).expect("remembering is on")
+    reader(
+        Some(&store),
+        control,
+        None,
+        crate::projects::Viewer::Outside,
+    )
+    .expect("remembering is on")
 }
 
 fn question(text: &str) -> MemorySearch {
@@ -301,4 +311,95 @@ async fn later_turns_reuse_who_the_person_is_until_a_detail_changes_or_rememberi
         3,
         "pausing forgets the shared read"
     );
+}
+
+/// Kitchen holds `kitchen-chat`; Garden holds `garden-chat`.
+fn with_projects(control: &MemoryControl) {
+    let mut book = sovra_core::projects::ProjectBook::default();
+    for name in ["kitchen", "garden"] {
+        book.create(name, name, Timestamp(1)).unwrap();
+        book.add_chat(name, &format!("{name}-chat"), Timestamp(1))
+            .unwrap();
+    }
+    control.projects().set(book);
+}
+
+#[tokio::test]
+async fn what_was_said_in_a_project_is_recalled_only_there() {
+    use crate::projects::Viewer;
+    let store = Arc::new(Store::default());
+    store.add("city", "I live in Porto", &["user"], false);
+    // Enough project details to fill every list, were they not held back.
+    for number in 0..30 {
+        store.add_in(
+            "kitchen-chat",
+            &format!("tile{number}"),
+            &format!("I chose blue tile {number}"),
+            &["user"],
+            number % 2 == 0,
+        );
+    }
+    let (_, control) = open(&store);
+    with_projects(&control);
+    let dynamic = store.clone() as Arc<dyn MemoryStore>;
+    let ask = |viewer: Viewer| {
+        let reader = reader(Some(&dynamic), &control, None, viewer).unwrap();
+        async move {
+            reader
+                .search(question("Which tile did I choose?"))
+                .await
+                .unwrap()
+        }
+    };
+    for viewer in [
+        Viewer::Outside,
+        Viewer::Chat("ordinary".into()),
+        Viewer::Chat("garden-chat".into()),
+    ] {
+        let context = ask(viewer.clone()).await;
+        let text = serde_json::to_string(&context).unwrap();
+        assert!(!text.contains("tile"), "{viewer:?} saw {text}");
+        assert_eq!(
+            context.about_you[0].statement, "I live in Porto",
+            "held-back details do not crowd out what may be shown"
+        );
+        assert!(
+            context.notice.is_none(),
+            "nothing hints at what is held back"
+        );
+    }
+    for viewer in [Viewer::Owner, Viewer::Chat("kitchen-chat".into())] {
+        let context = ask(viewer).await;
+        assert_ne!(context.memories.len(), 0);
+    }
+}
+
+#[tokio::test]
+async fn moving_a_chat_takes_effect_within_the_same_turn() {
+    use crate::projects::Viewer;
+    let store = Arc::new(Store::default());
+    store.add_in(
+        "kitchen-chat",
+        "oven",
+        "The oven is a Neff",
+        &["oven"],
+        false,
+    );
+    let (_, control) = open(&store);
+    with_projects(&control);
+    let dynamic = store.clone() as Arc<dyn MemoryStore>;
+    let turn = reader(
+        Some(&dynamic),
+        &control,
+        None,
+        Viewer::Chat("kitchen-chat-2".into()),
+    )
+    .unwrap();
+    let ask = question("Which oven?");
+    assert_eq!(turn.search(ask.clone()).await.unwrap().memories.len(), 0);
+    let mut book = (*control.projects().book().await.unwrap()).clone();
+    book.add_chat("kitchen", "kitchen-chat-2", Timestamp(2))
+        .unwrap();
+    control.projects().set(book);
+    assert_eq!(turn.search(ask).await.unwrap().memories.len(), 1);
 }

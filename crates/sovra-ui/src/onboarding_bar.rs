@@ -68,6 +68,7 @@ fn step_icon(step: TourStep) -> IconName {
         TourStep::Welcome => IconName::Sparkles,
         TourStep::ConnectAi => IconName::Brain,
         TourStep::AskAnything => IconName::MessageCircle,
+        TourStep::Projects => IconName::Folder,
         TourStep::Skills => IconName::LayoutDashboard,
         TourStep::Plugins => IconName::Puzzle,
         TourStep::Knowledge | TourStep::Training => IconName::BookOpen,

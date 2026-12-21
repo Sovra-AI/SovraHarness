@@ -32,7 +32,7 @@ pub use styles::{
     FitsPane, SovraStyled, Surface, TextRole, bar_button, button, markdown_style, page_header,
     primary_button, round_icon_button, title_button,
 };
-pub(crate) use styles::{slash_pill, text_with_slash_pills};
+pub(crate) use styles::{announced, slash_pill, text_with_slash_pills};
 pub use tokens::{
     AccentTokens, ChatTokens, GraphTokens, LayoutTokens, MotionTokens, RadiusTokens, SovraTokens,
     SpaceTokens, TileTokens, TileTone, tokens,

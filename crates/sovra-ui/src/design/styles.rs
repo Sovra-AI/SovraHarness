@@ -8,7 +8,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, App, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled, TestSupportExt as _, div, relative, rems,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _,
+    div, relative, rems,
 };
 
 use super::tokens;
@@ -266,6 +267,17 @@ pub fn markdown_style(cx: &App) -> gpui_kit::component::text::TextViewStyle {
         .table(table)
 }
 
+/// Marks a message that appears on its own so a screen reader says it.
+///
+/// A screen reader only speaks what the keyboard lands on unless a message is
+/// marked as one to announce. The element needs an id and a role.
+pub(crate) fn announced<E: gpui_kit::StatefulInteractiveElement>(message: E) -> E {
+    message.a11y_synthetic_children(|node| {
+        node.parent_node()
+            .set_live(gpui_kit::accesskit::Live::Polite);
+    })
+}
+
 /// A shared title rhythm for workspace pages; actions sit beside this at wide sizes.
 pub fn page_header(
     title: impl Into<SharedString>,
@@ -273,6 +285,7 @@ pub fn page_header(
     cx: &App,
 ) -> Div {
     let t = tokens(cx);
+    let (title, description) = (title.into(), description.into());
     let mut header = div()
         .flex()
         .flex_col()
@@ -290,7 +303,13 @@ pub fn page_header(
                 .min_w_0()
                 .whitespace_normal()
                 .sovra_text(TextRole::PageTitle, cx)
-                .child(super::paragraph(title).id("page-title")),
+                // Text with no role is not read out by a screen reader.
+                .child(
+                    super::paragraph(title.clone())
+                        .role(gpui_kit::Role::Heading)
+                        .aria_label(title)
+                        .id("page-title"),
+                ),
         )
         .child(
             div()
@@ -299,6 +318,11 @@ pub fn page_header(
                 .whitespace_normal()
                 .sovra_text(TextRole::Body, cx)
                 .text_color(t.text_secondary)
-                .child(super::paragraph(description).id("page-description")),
+                .child(
+                    super::paragraph(description.clone())
+                        .role(gpui_kit::Role::Note)
+                        .aria_label(description)
+                        .id("page-description"),
+                ),
         )
 }

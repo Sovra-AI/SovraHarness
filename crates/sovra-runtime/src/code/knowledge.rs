@@ -75,9 +75,12 @@ impl Knowledge {
         }
         // A reader lives for one search, so a pause or a correction made since
         // the last one is always honoured.
-        let Some(reader) =
-            crate::recalling::reader(Some(&self.store), &self.control, self.semantics.clone())
-        else {
+        let Some(reader) = crate::recalling::reader(
+            Some(&self.store),
+            &self.control,
+            self.semantics.clone(),
+            crate::projects::Viewer::Outside,
+        ) else {
             return Ok(
                 "Remembering is switched off in Sovra, so there is nothing to search.".into(),
             );
