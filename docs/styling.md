@@ -255,6 +255,32 @@ Radii are pixels (GPUI buttons take `Pixels`) multiplied by the live root. Only
 | Short windows | The minimum window at 200% text is only 13rem tall, and on macOS and Windows Sovra's own title bar takes another 34px. `design::is_short_window` (under 20rem, read by the shell) reduces the gap above the message box, tightens the message box's own padding, and keeps the model chip on one line, so the conversation keeps room. It also leaves out the keyboard tips below the message box once a conversation shows anything. A message waiting to be sent keeps Send, Cancel and Save on one row in that pane. An empty chat still shows how to get help, and notes about attached files stay. Pages whose lists keep a minimum height (the model catalog's `layout.catalog_min_height`) scroll as a whole rather than letting rows run under the status bar. | [Apple HIG: Accessibility (200% text)](https://developer.apple.com/design/human-interface-guidelines/accessibility) |
 | Window | First launch uses 1280×820, clamped to 90% of the display's visible area (dock and taskbar excluded) and centred. The minimum is 640×420. | [Apple: Designing for macOS](https://developer.apple.com/design/human-interface-guidelines/designing-for-macos) |
 
+### Checking the whole workspace
+
+Check the space left **inside** a page. At 640×420 and 200% text, the
+window is 20rem wide. After a 3.5rem rail and two 1.5rem insets, Team has
+13.5rem for a card. Use `FitsPane::prefer_width` for Team cards, the tour's
+AI choices and the **Try a question** field in My AIs. The preferred 14rem
+tells the row when to wrap. A single item can shrink to its column.
+The Team introduction gets the same preference so that its actions move
+to the next line before the explanation becomes a sliver.
+
+The full sidebar measures its own height after the title, notices, tour and
+status bar take their share. Below 30rem, scroll the sidebar to reach pages,
+history and the profile together. Above that threshold the page list and
+history can scroll independently. The drawer always uses the short layout.
+This decision is independent of the chat box's 20rem window threshold.
+
+Use these checks when reviewing a layout change. The web guidance supplies
+test cases for the native app, not a claim of browser conformance.
+
+| Area | What to verify | Rationale |
+| --- | --- | --- |
+| Sign-in, tour, navigation and Settings | Resize while the tour is open. Reach the next step, leave the tour and open Settings. Try a wide, short window as well as portrait. | [Material window size classes](https://developer.android.com/develop/ui/compose/layouts/adaptive/use-window-size-classes) treat height independently of width. |
+| Chat, Team, Skills, Groups and My AIs | Keep a draft, resize, then reach the action beside it. Check the child bounds against the padded column. | [W3C reflow](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html) and [text resizing](https://www.w3.org/WAI/WCAG22/Understanding/resize-text.html) cover narrow layouts and intermediate sizes. |
+| Connections, Models, Plugins, Training and Schedules | Check loading, errors and retry with long names. Tab to the last action and check it is visible above fixed controls. | [W3C focus visibility around fixed content](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html) and [target size](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html). |
+| Knowledge, Code and saved work | Keep diagrams, terminal output and source scrolling locally. Check the surrounding text and commands still fit when details undock. | [Windows responsive techniques](https://learn.microsoft.com/en-us/windows/apps/design/layout/responsive-design) describe moving controls and changing pane arrangements. |
+
 ### Patterns
 
 ```rust,ignore

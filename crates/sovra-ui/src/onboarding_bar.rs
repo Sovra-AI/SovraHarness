@@ -19,7 +19,7 @@ use gpui_kit::{
 use sovra_core::models::SetupStage;
 use sovra_core::{NavTab, TourStep, WorkspaceState};
 
-use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
 use crate::models_view::{caption, pill};
 use crate::shell::Shell;
 
@@ -368,8 +368,7 @@ fn choice_card(
     v_flex()
         .id(id)
         .test_support()
-        .flex_1()
-        .min_w(t.layout.card_min_width)
+        .prefer_width(t.layout.card_min_width)
         .gap(t.space.compact)
         .p(t.space.small)
         .rounded(t.radius.card)

@@ -22,7 +22,7 @@ use sovra_core::Command;
 use sovra_core::teams::{TeamCommand, TeamMember, TeamRoom, helper_templates, member_id_for};
 
 use crate::RuntimeClient;
-use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
 use crate::shell::Shell;
 
 /// Opens chat for this team. A room is its own conversation. A member only
@@ -468,8 +468,7 @@ impl TeamView {
                             .id("team-page-intro")
                             .test_support()
                             .aria_label(intro)
-                            .flex_1()
-                            .min_w_0(),
+                            .prefer_width(t.layout.card_min_width),
                     )
                     .child(
                         design::button("team-start-group", "Start a group chat", cx)
@@ -779,8 +778,7 @@ fn how_it_works(cx: &mut Context<TeamView>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let step = |n: &'static str, text: &'static str, cx: &Context<TeamView>| {
         h_flex()
-            .flex_1()
-            .min_w(t.layout.card_min_width)
+            .prefer_width(t.layout.card_min_width)
             .gap(t.space.small)
             .items_center()
             .p(t.space.small)
@@ -826,8 +824,7 @@ fn card_shell(
     let t = design::tokens(cx);
     v_flex()
         .id(id)
-        .flex_1()
-        .min_w(t.layout.card_min_width)
+        .prefer_width(t.layout.card_min_width)
         .max_w(t.layout.card_max_width)
         .gap(t.space.small)
         .p(t.space.medium)

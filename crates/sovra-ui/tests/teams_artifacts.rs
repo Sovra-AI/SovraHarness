@@ -102,6 +102,27 @@ fn ready_loads_the_team_and_library(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn team_cards_and_intro_fit_their_column_at_double_text(cx: &mut TestAppContext) {
+    let (window, shell, _commands, _events) = open(cx, 640., 420.);
+    cx.update_window(window.into(), |_, window, cx| {
+        design::set_interface_scale(InterfaceScale::LARGEST, cx);
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Team, cx));
+        for _ in 0..4 {
+            window.render_frame(cx);
+        }
+        let column = window.find("team-members").bounds();
+        let intro = window.find("team-page-intro").bounds();
+        let card = window.find(("team-member", 0usize)).bounds();
+        assert!(intro.size.width >= column.size.width - px(1.), "{intro:?}");
+        assert!(
+            card.left() >= column.left() && card.right() <= column.right() + px(1.),
+            "{card:?} in {column:?}"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn team_page_fits_every_window_and_text_size_and_asks_the_team(cx: &mut TestAppContext) {
     for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (1280., 820., 200)] {
         let (window, shell, commands, _events) = open(cx, width, height);

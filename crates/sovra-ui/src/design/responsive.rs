@@ -115,10 +115,31 @@ pub fn width_probe<V: 'static>(
     view: &Context<V>,
     class: fn(&mut V) -> &mut WidthClass,
 ) -> impl IntoElement + use<V> {
+    pane_probe(view, class, |size, window| {
+        WidthClass::of(size.width, window)
+    })
+}
+
+/// Below 30rem the history minimum (12.5rem), header, profile and spacing
+/// leave too little space for several complete navigation rows.
+pub(crate) fn sidebar_height_probe<V: 'static>(
+    view: &Context<V>,
+    short: fn(&mut V) -> &mut bool,
+) -> impl IntoElement + use<V> {
+    pane_probe(view, short, |size, window| {
+        size.height / window.rem_size() < 30.
+    })
+}
+
+fn pane_probe<V: 'static, T: Eq + 'static>(
+    view: &Context<V>,
+    class: fn(&mut V) -> &mut T,
+    measure: fn(Size<Pixels>, &Window) -> T,
+) -> impl IntoElement + use<V, T> {
     let view: WeakEntity<V> = view.weak_entity();
     canvas(
         move |bounds: Bounds<Pixels>, window, cx| {
-            let measured = WidthClass::of(bounds.size.width, window);
+            let measured = measure(bounds.size, window);
             let changed = view
                 .update(cx, |view, cx| {
                     let current = class(view);

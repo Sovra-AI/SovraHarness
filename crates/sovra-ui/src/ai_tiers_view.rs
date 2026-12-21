@@ -625,8 +625,9 @@ impl AiTiersView {
                     .gap(t.space.small)
                     .child(
                         div()
-                            .flex_1()
-                            .min_w(t.layout.card_min_width)
+                            .id("tier-question-field")
+                            .test_support()
+                            .prefer_width(t.layout.card_min_width)
                             .child(Input::new(&self.test_input).aria_label(TEST_QUESTION)),
                     )
                     .child(

@@ -23,6 +23,7 @@ use gpui_kit::{App, Global};
 use sovra_core::models::{ChromeKey, UiLanguage};
 
 pub use paragraph::paragraph;
+pub(crate) use responsive::sidebar_height_probe;
 pub use responsive::{
     ColumnFit, WidthClass, columns_probe, columns_that_fit, fit_within, initial_window_bounds,
     interface_scale, is_short_window, on_screen, set_interface_scale, width_probe, window_room,

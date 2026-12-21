@@ -394,7 +394,13 @@ fn check_page(
 
 #[gpui_kit::test]
 fn workspace_pages_follow_the_pane(cx: &mut TestAppContext) {
-    for (width, height, scale) in [(640., 420., 100u16), (640., 420., 200), (2560., 1440., 100)] {
+    for (width, height, scale) in [
+        (640., 420., 100u16),
+        (640., 420., 200),
+        (720., 1280., 125),
+        (1366., 500., 150),
+        (2560., 1440., 100),
+    ] {
         for mode in [ThemeMode::Dark, ThemeMode::Light] {
             let (client, _commands, _events) = Client::loopback();
             cx.update(|cx| {
@@ -502,12 +508,8 @@ fn workspace_pages_follow_the_pane(cx: &mut TestAppContext) {
                         "skill card squeezed: {card:?}"
                     );
                 }
-                let wide = column.size.width
-                    >= design::tokens(cx)
-                        .layout
-                        .content_min_width
-                        .to_pixels(window.rem_size())
-                        * 1.6;
+                let wide =
+                    design::WidthClass::of(column.size.width, window) >= design::WidthClass::Medium;
                 let side_by_side = cards.iter().any(|a| {
                     cards
                         .iter()

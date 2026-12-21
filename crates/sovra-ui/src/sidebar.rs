@@ -51,6 +51,7 @@ const AI_SETUP_TABS: [NavTab; 6] = [
 /// changed (`Shell::new`).
 pub(crate) struct Sidebar {
     shell: WeakEntity<Shell>,
+    short: bool,
     /// How often this view was built; tests check that streaming adds none.
     #[cfg(test)]
     pub(crate) renders: usize,
@@ -60,6 +61,7 @@ impl Sidebar {
     pub(crate) fn new(shell: WeakEntity<Shell>) -> Self {
         Self {
             shell,
+            short: false,
             #[cfg(test)]
             renders: 0,
         }
@@ -91,7 +93,14 @@ impl Render for Sidebar {
         let Some(shell) = self.shell.upgrade() else {
             return div().into_any_element();
         };
-        shell.update(cx, Shell::render_docked_sidebar)
+        div()
+            .relative()
+            .size_full()
+            .child(design::sidebar_height_probe(cx, |sidebar| {
+                &mut sidebar.short
+            }))
+            .child(shell.update(cx, |shell, cx| shell.render_docked_sidebar(self.short, cx)))
+            .into_any_element()
     }
 }
 
