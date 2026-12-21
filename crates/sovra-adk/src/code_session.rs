@@ -187,10 +187,10 @@ pub struct CodeHelper {
     stall: std::time::Duration,
 }
 
-/// How long a model stream may go without an event before the step is cut off: a
-/// request that never answers (an overloaded machine, a dropped connection) used to
-/// hold the turn open for an hour with nothing on screen.
-const MODEL_STALL: std::time::Duration = std::time::Duration::from_secs(120);
+/// A tool call can stream a whole file before the adapter releases a single
+/// event. Leave room for the transport's ten-minute idle timer to notice a
+/// genuinely dead connection and for the model retry loop to handle it.
+const MODEL_STALL: std::time::Duration = crate::code_retry::STEP_BACKSTOP;
 
 /// Where the conversation stands after any compactions.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -245,7 +245,7 @@ impl OtherWaits {
         OtherWait(Arc::clone(&self.0))
     }
 
-    fn any(&self) -> bool {
+    pub(crate) fn any(&self) -> bool {
         self.0.load(std::sync::atomic::Ordering::SeqCst) > 0
     }
 }
@@ -359,7 +359,14 @@ impl CodeHelper {
     /// attempt that failed is never read as a call.
     fn model(&self, waits: Option<&OtherWaits>) -> Arc<dyn adk_core::Llm> {
         let llm = crate::thinking::code_default(
-            Arc::clone(&self.harness.llm),
+            Arc::clone(if self.retries.is_some() {
+                self.harness
+                    .interactive_llm
+                    .as_ref()
+                    .unwrap_or(&self.harness.llm)
+            } else {
+                &self.harness.llm
+            }),
             self.harness.provider_kind,
             &self.harness.model_info,
             self.harness.thinking,

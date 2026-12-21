@@ -200,3 +200,40 @@ fn errors_are_classified_like_opencode() {
     );
     assert_eq!(classify(&error(ErrorCategory::Conflict)), Failure::Fatal);
 }
+
+#[test]
+fn openrouter_offline_errors_keep_their_network_budget_despite_the_generic_message() {
+    let offline = AdkError::new(
+        ErrorComponent::Model,
+        ErrorCategory::Unavailable,
+        "model.openrouter.request_failed",
+        "OpenRouter request failed before the server returned a response",
+    )
+    .with_source(std::io::Error::from(std::io::ErrorKind::NetworkUnreachable));
+    assert_eq!(classify(&offline), Failure::Unreachable);
+}
+
+#[test]
+fn an_interrupted_openrouter_connection_gets_the_offline_window_before_headers_only() {
+    let failure = |code| {
+        AdkError::new(
+            ErrorComponent::Model,
+            ErrorCategory::Unavailable,
+            code,
+            "no reply",
+        )
+    };
+    for cause in [
+        std::io::Error::from(std::io::ErrorKind::ConnectionReset),
+        std::io::Error::other("connection closed before message completed"),
+    ] {
+        let dropped = failure("model.openrouter.request_failed").with_source(cause);
+        assert_eq!(classify(&dropped), Failure::Unreachable);
+    }
+    let service = failure("model.openrouter.http_error")
+        .with_source(std::io::Error::from(std::io::ErrorKind::ConnectionReset));
+    assert!(matches!(
+        classify(&service),
+        Failure::ProviderInternal { .. }
+    ));
+}

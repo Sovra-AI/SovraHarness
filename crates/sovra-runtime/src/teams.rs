@@ -20,6 +20,7 @@ pub(crate) struct TeamRunRequest {
     pub history: Vec<TranscriptLine>,
     pub room: TeamRoom,
     pub timeout: Option<std::time::Duration>,
+    pub recovery: sovra_adk::TurnRecovery,
 }
 
 #[derive(Clone)]
@@ -153,6 +154,7 @@ impl TeamRuntime {
             history,
             room,
             timeout,
+            recovery,
         } = request;
         let runtime = self.clone();
         let slot = Arc::new(std::sync::RwLock::new(Some(harness.clone())));
@@ -178,12 +180,11 @@ impl TeamRuntime {
                 // A long team turn is fine while members keep replying; stop only
                 // when nobody has said anything for the whole timeout.
                 Some(quiet) => {
-                    let quiet = harness.team_quiet_timeout(quiet);
                     let (relay, relayed) = crate::quiet_deadline::relay();
                     let run = harness.run_team(&turn, &relay);
                     // Team members have no terminal, so nobody is ever waiting on an approval card.
                     if crate::quiet_deadline::forward(run, &relayed, &runtime.events, quiet, || {
-                        false
+                        recovery.waiting()
                     })
                     .await
                     .is_err()

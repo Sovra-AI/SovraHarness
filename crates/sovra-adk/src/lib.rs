@@ -51,7 +51,7 @@ mod work_log;
 mod working_context;
 
 pub use artifacts::ArtifactSaver;
-pub use code_retry::{RetryHooks, RetryNotice, RetrySleep};
+pub use code_retry::{RetryHooks, RetryNotice, RetrySleep, TurnRecovery};
 pub use code_session::{
     CODE_MAX_STEPS, CodeDelta, CodeHelper, CodeHistory, CodeHistoryMark, CodeTurn,
 };
@@ -273,6 +273,9 @@ pub struct AdkHarness {
     /// The model's context window from the catalogue, when known; Code sessions
     /// compact against it.
     context_window: Option<u64>,
+    /// Interactive requests use one retry loop. Background tasks keep the SDK's
+    /// short policy and do not inherit a chat's connection waits or notifications.
+    interactive_llm: Option<Arc<dyn Llm>>,
 }
 
 impl std::fmt::Debug for AdkHarness {
@@ -496,6 +499,47 @@ impl AdkHarness {
         thinking: sovra_core::ai_tiers::ThinkingLevel,
         readiness: Option<Arc<dyn sovra_core::models::ModelReadiness>>,
     ) -> Result<Self, Error> {
+        let build = |retry, readiness| {
+            Self::selected_llm(connection, model, secret, thinking, readiness, retry)
+        };
+        let llm = build(adk_model::RetryConfig::default(), readiness.clone())?;
+        let interactive = build(adk_model::RetryConfig::disabled(), readiness)?;
+        let tools = web_search::chat_tools(model.supports("tools"), None);
+        let mut harness = Self::assemble(
+            config,
+            llm,
+            tools,
+            None,
+            None,
+            false,
+            model.supports("tools"),
+        )?;
+        harness.response_model = ResponseModel {
+            route: None,
+            model_id: model.id.clone(),
+            name: model.name.clone(),
+            provider: connection.name.clone(),
+        };
+        harness.memory_output = memory::OutputMode::for_selected(connection.kind, model);
+        harness.thinking = thinking;
+        harness.provider_kind = connection.kind;
+        harness.model_info = model.clone();
+        if !secret.0.is_empty() {
+            harness.secrets.push(secret.clone());
+        }
+        harness.context_window = model.context_length;
+        harness.interactive_llm = Some(interactive);
+        Ok(harness)
+    }
+
+    fn selected_llm(
+        connection: &ModelConnection,
+        model: &ModelInfo,
+        secret: &ModelSecret,
+        thinking: sovra_core::ai_tiers::ThinkingLevel,
+        readiness: Option<Arc<dyn sovra_core::models::ModelReadiness>>,
+        retry: adk_model::RetryConfig,
+    ) -> Result<Arc<dyn Llm>, Error> {
         let llm: Arc<dyn Llm> = match connection.kind {
             ProviderKind::OpenRouter => Arc::new(
                 adk_model::OpenRouterClient::new(
@@ -503,6 +547,20 @@ impl AdkHarness {
                         .with_base_url(&connection.base_url)
                         .with_title("SovraHarness"),
                 )
+                .and_then(|client| {
+                    // OpenRouter sends SSE comments while it waits upstream.
+                    // A dead link sends no bytes at all. Only foreground requests
+                    // have the outer recovery loop to take over when that happens.
+                    if retry.enabled || !connection.streaming {
+                        return Ok(client);
+                    }
+                    let idle = std::time::Duration::from_secs(connection.timeout_seconds.max(120));
+                    client.with_timeouts(adk_model::HttpTimeouts::new(
+                        std::time::Duration::from_secs(30),
+                        idle,
+                    ))
+                })
+                .map(|client| client.with_retry_config(retry))
                 .map_err(Error::ModelInit)?,
             ),
             ProviderKind::Ollama | ProviderKind::OpenAiCompatible => {
@@ -554,6 +612,7 @@ impl AdkHarness {
                 text_tool_calls::leave_text_alone(Arc::new(
                     adk_model::OpenAICompatible::new(compatible)
                         .map_err(Error::ModelInit)?
+                        .with_retry_config(retry)
                         .with_default_headers(headers)
                         .map_err(Error::ModelInit)?,
                 ))
@@ -568,13 +627,16 @@ impl AdkHarness {
                 let plain = thinking::anthropic_budget(model, thinking)
                     .map(|budget| {
                         adk_model::AnthropicClient::new(anthropic.clone())
-                            .map(|client| (budget, client))
+                            .map(|client| (budget, client.with_retry_config(retry.clone())))
                     })
                     .transpose()
                     .map_err(Error::ModelInit)?;
                 let anthropic = thinking::anthropic_config(anthropic, model, thinking);
-                let client: Arc<dyn Llm> =
-                    Arc::new(adk_model::AnthropicClient::new(anthropic).map_err(Error::ModelInit)?);
+                let client: Arc<dyn Llm> = Arc::new(
+                    adk_model::AnthropicClient::new(anthropic)
+                        .map_err(Error::ModelInit)?
+                        .with_retry_config(retry),
+                );
                 match plain {
                     Some((budget, plain)) => {
                         thinking::BudgetRoute::wrap(client, Arc::new(plain), budget)
@@ -592,7 +654,6 @@ impl AdkHarness {
         };
         let llm = thinking::wrap(llm, connection.kind, model, thinking);
         let llm = readiness::wrap(llm, connection, readiness);
-        let tools = web_search::chat_tools(model.supports("tools"), None);
         let llm = admission::wrap(
             llm,
             sovra_core::ContextBudget {
@@ -600,30 +661,17 @@ impl AdkHarness {
                 max_output_tokens: model.max_output_tokens,
             },
         );
-        let mut harness = Self::assemble(
-            config,
-            llm,
-            tools,
-            None,
-            None,
-            false,
-            model.supports("tools"),
-        )?;
-        harness.response_model = ResponseModel {
-            route: None,
-            model_id: model.id.clone(),
-            name: model.name.clone(),
-            provider: connection.name.clone(),
+        Ok(llm)
+    }
+
+    /// Install on the selected model before adding turn-specific context and
+    /// tools. Never replay the runner or any tool that already completed.
+    pub fn with_turn_retries(mut self, recovery: &TurnRecovery) -> Result<Self, Error> {
+        let Some(inner) = self.interactive_llm.take() else {
+            return Ok(self);
         };
-        harness.memory_output = memory::OutputMode::for_selected(connection.kind, model);
-        harness.thinking = thinking;
-        harness.provider_kind = connection.kind;
-        harness.model_info = model.clone();
-        if !secret.0.is_empty() {
-            harness.secrets.push(secret.clone());
-        }
-        harness.context_window = model.context_length;
-        Ok(harness)
+        self.llm = Arc::new(recovery.wrap(inner));
+        self.rebuild(self.base_instruction.clone(), self.base_tools.clone())
     }
 
     /// Labels this harness's replies with why it was chosen (shown beside the model name).
@@ -927,6 +975,7 @@ impl AdkHarness {
             artifact_saver: None,
             skill_guide: None,
             context_window: parent.and_then(|parent| parent.context_window),
+            interactive_llm: parent.and_then(|parent| parent.interactive_llm.clone()),
             root,
             search,
             web_search_enabled,
@@ -1048,6 +1097,8 @@ impl AdkHarness {
                         rejected_key_message(&self.response_model.provider)
                     } else if let Some(credits) = credits_block_reply(&err) {
                         credits
+                    } else if err.code == "model.openrouter.request_failed" {
+                        "Sovra couldn’t reconnect to OpenRouter. Check your internet connection, then ask Sovra to continue.".to_owned()
                     } else if sovra_core::work::is_step_limit_error(&err.to_string()) {
                         sovra_core::work::STEP_LIMIT_MESSAGE.to_owned()
                     } else {

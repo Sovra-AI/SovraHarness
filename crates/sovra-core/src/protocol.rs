@@ -195,6 +195,10 @@ pub enum Event {
         session_id: String,
         model: crate::ResponseModel,
     },
+    /// A transient model failure is being retried. This is not part of the reply.
+    AgentReconnecting {
+        session_id: String,
+    },
     /// A streamed text chunk emitted by the ADK agent for a session.
     AgentChunk {
         session_id: String,
@@ -238,6 +242,7 @@ impl Event {
         match self {
             Self::AgUi { session_id, .. }
             | Self::AgentResponseStarted { session_id, .. }
+            | Self::AgentReconnecting { session_id }
             | Self::AgentChunk { session_id, .. }
             | Self::AgentThinkingChunk { session_id, .. }
             | Self::AgUiSurface { session_id, .. }

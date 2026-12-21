@@ -6441,8 +6441,12 @@ fn retry_hooks(events: &Events, session_id: &str) -> sovra_adk::RetryHooks {
         sleep: Arc::new(|delay| -> futures::future::BoxFuture<'static, ()> {
             Box::pin(tokio::time::sleep(delay))
         }),
-        on_retry: Arc::new(move |retry, reason: &str| {
-            tracing::info!(attempt = retry.attempt, delay_ms = retry.delay_ms, %reason, "Code model call retried");
+        on_retry: Arc::new(move |retry, _: &str| {
+            tracing::info!(
+                attempt = retry.attempt,
+                delay_ms = retry.delay_ms,
+                "Code model call retried"
+            );
             // Unbounded channel: never blocks the model call.
             let _ = events.try_send(Event::Code(CodeEvent::Notice {
                 session_id: session_id.clone(),

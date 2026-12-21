@@ -294,7 +294,10 @@ async fn run(
     let pages: Option<Arc<dyn PageViewer>> = (tools_enabled
         && ModelPurpose::Images.accepts(&selected.model, selected.provider))
     .then(|| Arc::new(page_viewer) as Arc<dyn PageViewer>);
+    let recovery = crate::quiet_deadline::recovery(&job.events, &job.session_id);
     let harness = harness
+        .with_turn_retries(&recovery)
+        .map_err(|error| FileError(error.to_string()))?
         .with_working_context(job.context.as_ref())
         .map_err(|error| FileError(error.to_string()))?
         .with_local_time(&crate::user_zone(), crate::now())
@@ -350,7 +353,7 @@ async fn run(
         &job.events,
         timeout,
         // Reading attached files runs no commands, so it never waits on an approval.
-        || false,
+        || recovery.waiting(),
     ))
     .await
     .map_err(|_| {

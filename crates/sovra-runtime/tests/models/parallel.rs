@@ -249,3 +249,133 @@ async fn a_model_that_stops_sending_is_still_stopped_after_the_timeout() {
     assert!(started.elapsed() < Duration::from_secs(10));
     stop(client).await;
 }
+
+/// A web search or other tool has already run. Losing the connection to the
+/// model now must retry only the follow-up request with that result intact.
+#[tokio::test]
+async fn openrouter_recovers_after_a_tool_without_running_it_twice() {
+    let calls = AtomicU64::new(0);
+    let server = Server::new(move |request| {
+        if request.path.starts_with("/api/v1/models") {
+            return Reply::json(
+                &json!({"data":[{"id":"local-chat","supported_parameters":["tools"]}]}),
+            );
+        }
+        let index = calls.fetch_add(1, Ordering::SeqCst);
+        let body = match index {
+            0 => {
+                let args = json!({"title":"Report", "content":"Already prepared"}).to_string();
+                let call = json!({"index":0,"id":"once","type":"function","function":{"name":"render_card","arguments":args}});
+                let delta = json!({"role":"assistant","tool_calls":[call]});
+                let frame = json!({"id":"c","object":"chat.completion.chunk","created":1,"model":"local-chat","choices":[{"index":0,"delta":delta,"finish_reason":null}]});
+                format!(
+                    "data: {frame}\n\n{}data: [DONE]\n\n",
+                    chunk("", Some("tool_calls"))
+                )
+            }
+            // Outlast the SDK's initial attempt and three quick retries.
+            1..=4 => return Reply::disconnect(),
+            _ => format!(
+                "{}{}data: [DONE]\n\n",
+                chunk("Recovered.", None),
+                chunk("", Some("stop"))
+            ),
+        };
+        Reply {
+            status: 200,
+            content_type: "text/event-stream",
+            body,
+            tail: None,
+        }
+    });
+    let (_fixture, client) = hosted(&server, 5).await;
+    client
+        .send(Command::RunPrompt {
+            context: None,
+            session_id: "recover".into(),
+            prompt: "Show a report".into(),
+        })
+        .unwrap();
+    let mut cards = 0;
+    let mut reconnects = 0;
+    let mut answer = String::new();
+    tokio::time::timeout(Duration::from_secs(65), async {
+        loop {
+            match client.events().recv().await.unwrap() {
+                Event::AgUiSurface { .. } => cards += 1,
+                Event::AgentReconnecting { .. } => reconnects += 1,
+                Event::AgentChunk { text, .. } => answer.push_str(&text),
+                Event::AgentError { message, .. } => panic!("recovery failed: {message}"),
+                Event::AgentCompleted { .. } => break,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("the original turn must finish");
+    assert_eq!(cards, 1);
+    assert_eq!(reconnects, 4);
+    assert_eq!(answer, "Recovered.");
+    let requests = server
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.path.ends_with("/chat/completions") && r.body["stream"] == true)
+        .map(|r| r.body["messages"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(requests.len(), 6);
+    assert!(
+        requests[1]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["role"] == "tool")
+    );
+    assert!(requests[1..].iter().all(|m| m == &requests[1]));
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn stopping_during_reconnect_prevents_another_request() {
+    let server = Server::new(|request| hosted_models(request).unwrap_or_else(Reply::disconnect));
+    let (_fixture, client) = hosted(&server, 5).await;
+    client
+        .send(Command::RunPrompt {
+            context: None,
+            session_id: "stop-retry".into(),
+            prompt: "Hello".into(),
+        })
+        .unwrap();
+    let retry = event(&client, |e| {
+        matches!(
+            e,
+            Event::AgentReconnecting { .. } | Event::AgentError { .. }
+        )
+    })
+    .await;
+    assert!(
+        matches!(retry, Event::AgentReconnecting {ref session_id} if session_id == "stop-retry"),
+        "{retry:?}"
+    );
+    client
+        .send(Command::InterruptSession {
+            session_id: "stop-retry".into(),
+        })
+        .unwrap();
+    client.send(Command::Ping).unwrap();
+    event(&client, |e| matches!(e, Event::Pong)).await;
+    // The first retry would start within 2.4 seconds, including jitter.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        server
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.path.ends_with("/chat/completions"))
+            .count(),
+        1
+    );
+    stop(client).await;
+}

@@ -239,16 +239,27 @@ entry retains desktop masking. This is not a general filesystem, shell, raw
 Use one active controlling phone at a time. Serialize mutations per connection.
 `SessionGuard` uses constant memory: require the exact next sequence, starting
 at 1, and consume it even when validation or execution fails. Reject duplicates
-and gaps instead of delivering input twice; requests whose result was lost
+and gaps to avoid delivering input twice. Actions whose result was lost
 are **outcome unknown**, never automatically replayed. After a timeout, reconnect
-or stale revision, inspect again. Read operations may retry. A version mismatch
+or stale revision, inspect again. Read operations may retry. An `approval` query
+changes a decision, so never retry it automatically. A version mismatch
 offers an update instruction, not silent downgrade.
 
 Enforced protocol limits: 256 KiB request frames (UI text retains its 4 KiB limit), 8 MiB response
 frames, 5 MiB PNGs, 1000 observed controls, 4096-byte text, 100 scroll lines,
-16 connections, 8 pending UI calls, 5-second transport deadlines (a reply gets 20 more
-seconds per MiB it carries, so a window snapshot still reaches a phone on a slow relay) and 3-second UI
-deadlines. After 4096 requests on the shared sequence (control, record reads, agent actions and workspace),
+16 connections and 8 pending UI calls. The desktop allows 5 seconds for a handshake,
+pairing, Hello or disconnect. The worker waits 5 seconds for a 3-second UI operation,
+12 seconds for a data query or agent action (including up to 10 seconds for a folder check)
+and 67 seconds for a 65-second workspace operation. A successful agent reply
+confirms submission. The agent keeps working on the computer if the phone loses its connection.
+After reconnecting, read the agent list to check what happened before sending anything again.
+
+For a successful reply, the desktop allows 15 seconds plus 100 seconds per MiB,
+up to 3 minutes in total, including the phone's acknowledgment. This gives a
+100 KiB window snapshot about 25 seconds to cross a slow relay. Error replies get
+5 seconds. The phone may give up earlier if it stops receiving data.
+
+After 4096 requests on the shared sequence (control, record reads, agent actions and workspace),
 require a fresh Hello session with a new
 random nonce; never reuse previous session IDs. Rate-limit handshake
 and pairing attempts globally so new keys cannot bypass limits: the runtime

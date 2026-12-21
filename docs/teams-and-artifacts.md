@@ -50,8 +50,9 @@ and are designed for someone with no technical experience.
 4. Choose **Save** on a reply or code block to keep it in Artifacts.
 
 Helpers use the model selected in Models. Up to three helpers answer at a time,
-then Alex decides whether another round is needed. If OpenRouter briefly drops
-the connection, the team leaves time for the provider’s connection retries.
+then Alex decides whether another round is needed. If the connection drops before
+a helper’s model call produces output, Sovra [retries that call](models.md#if-your-internet-drops-during-a-reply)
+with the completed work included.
 If it still can’t answer, try again or choose a different model in Models. From the second
 round, a continue that repeats the previous round, adds little new wording, or
 is unsure hands the chat back. A turn stays within three rounds and eight
