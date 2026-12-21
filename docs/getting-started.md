@@ -55,7 +55,11 @@ For a source checkout, follow [Native development](development.md) to install
 the build prerequisites and run `cargo xtask dev`. The interface starts in
 English. On the sign-in screen,
 **English** and **العربية** switch the language; Arabic uses a right-to-left
-layout. Other languages, and **Text size** from 75–200%, are in **Settings**.
+layout. Other languages and **Text size** are in **Settings**.
+
+Hold **Ctrl** and roll the mouse wheel up to make Sovra larger or down to
+make it smaller. Release Ctrl to scroll normally. Sovra remembers your size
+from 75% to 200%. To return to 100%, click the percentage beside **Text size**.
 **View → Zoom In**, **Zoom Out** and **Actual Size** change that same text size.
 
 If you see **Continue with Google**, select it and sign in with Google in your
