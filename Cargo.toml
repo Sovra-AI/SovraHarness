@@ -87,7 +87,7 @@ if-addrs = "0.15.0"
 iroh = { version = "1.4.1", default-features = false, features = ["tls-ring", "portmapper"] }
 # Fleet-wide broadcast of signed audit checkpoints over the same iroh endpoint
 # (MIT OR Apache-2.0). Metrics off, like iroh: nothing reports out.
-iroh-gossip = { version = "=0.102.0", default-features = false, features = ["net"] }
+iroh-gossip = { version = "=0.103.0", default-features = false, features = ["net"] }
 # Local training for the sovereign swarm (MIT OR Apache-2.0). Pure-Rust CPU (flex) with
 # autodiff by default; `sovra-train/gpu`, which the app enables, adds Burn's CubeCL
 # wgpu backend for training on a graphics card. `simd` and
