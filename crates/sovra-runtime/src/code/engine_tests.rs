@@ -1496,3 +1496,214 @@ async fn a_sign_in_the_engine_never_answers_gives_way_to_the_login_command() {
         "one press waits once, not once per way: {took:?}"
     );
 }
+
+/// Waits until the card for `call_id` is up.
+async fn card_up(project: &Project, call_id: &str) {
+    for _ in 0..500 {
+        if project
+            .shared
+            .waiting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(call_id)
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    panic!("no card for {call_id}");
+}
+
+#[tokio::test]
+async fn a_mode_picked_while_a_step_waits_lets_it_run_when_it_allows_it() {
+    let mut engine = blank();
+    let session = opened(&mut engine, json!(null)).await;
+    let project = Project::new(PermissionMode::Manual);
+    let play = async {
+        let prompt = engine.read().await;
+        engine
+            .write(permission(
+                7,
+                json!({
+                    "toolCallId": "e1", "kind": "edit", "title": "Edit app.py",
+                    "locations": [{ "path": "/home/ada/shop/app.py" }],
+                }),
+            ))
+            .await;
+        // Nobody answers the card: the person picks Edits allowed instead.
+        let answer = engine.read().await;
+        assert_eq!(answer["id"], 7);
+        assert_eq!(answer["result"]["outcome"]["optionId"], "yes");
+        // The next step is judged by the new mode too: no card for it.
+        engine
+            .write(permission(
+                8,
+                json!({
+                    "toolCallId": "e2", "kind": "edit", "title": "Edit shop.py",
+                    "locations": [{ "path": "/home/ada/shop/shop.py" }],
+                }),
+            ))
+            .await;
+        assert_eq!(engine.read().await["result"]["outcome"]["optionId"], "yes");
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let pick = async {
+        card_up(&project, "e1").await;
+        project.shared.set_mode(PermissionMode::AcceptEdits);
+    };
+    let (result, (), ()) = tokio::join!(session.run(project.turn("Change it")), play, pick);
+    assert_eq!(result, Ok(()));
+    let rows = project.rows();
+    assert!(
+        rows.iter()
+            .all(|row| row.call_id != "e2" || row.state != CallState::Asking),
+        "the step after the change was not asked about: {rows:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_mode_that_still_asks_leaves_the_waiting_step_to_the_person() {
+    let mut engine = blank();
+    let session = opened(&mut engine, json!(null)).await;
+    let project = Project::new(PermissionMode::Manual);
+    let play = async {
+        let prompt = engine.read().await;
+        engine
+            .write(permission(
+                3,
+                json!({ "toolCallId": "rm", "kind": "execute", "title": "rm", "rawInput": { "command": "rm notes.txt" } }),
+            ))
+            .await;
+        assert_eq!(engine.read().await["result"]["outcome"]["optionId"], "no");
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let pick = async {
+        card_up(&project, "rm").await;
+        // Edits allowed still asks before a command that changes things.
+        project.shared.set_mode(PermissionMode::AcceptEdits);
+        assert!(
+            project
+                .shared
+                .waiting
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains_key("rm"),
+            "the card still waits for the person"
+        );
+        project.answer("rm", CodeAnswer::Decline).await;
+    };
+    let (result, (), ()) = tokio::join!(session.run(project.turn("Tidy up")), play, pick);
+    assert_eq!(result, Ok(()));
+}
+
+#[tokio::test]
+async fn a_mode_picked_while_it_works_is_sent_to_an_engine_with_modes_at_once() {
+    let mut engine = blank();
+    let session = opened(
+        &mut engine,
+        json!({
+            "currentModeId": "default",
+            "availableModes": [{ "id": "default" }, { "id": "plan" }, { "id": "auto" }],
+        }),
+    )
+    .await;
+    let project = Project::new(PermissionMode::Manual);
+    let (told, telling) = tokio::sync::oneshot::channel::<()>();
+    let play = async {
+        let prompt = engine.read().await;
+        assert_eq!(prompt["method"], "session/prompt");
+        let _ = told.send(());
+        // While the request runs, the person picks Plan only.
+        let mode = engine.read().await;
+        assert_eq!(mode["method"], "session/set_mode");
+        assert_eq!(mode["params"]["modeId"], "plan");
+        engine.result(&mode, json!({})).await;
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let pick = async {
+        telling.await.expect("the request started");
+        project.shared.set_mode(PermissionMode::Plan);
+        session.follow_mode(PermissionMode::Plan, false).await;
+    };
+    let (result, (), ()) = tokio::join!(session.run(project.turn("Look")), play, pick);
+    assert_eq!(result, Ok(()));
+}
+
+#[tokio::test]
+async fn a_choice_made_during_a_request_is_applied_before_the_next_one() {
+    use sovra_core::code::held::HeldSetting;
+
+    let mut engine = blank();
+    let session = opened(&mut engine, json!(null)).await;
+    let project = Project::new(PermissionMode::Auto);
+    let (asked, asking) = tokio::sync::oneshot::channel::<()>();
+    let (chosen, choosing) = tokio::sync::oneshot::channel::<()>();
+    let play = async {
+        let prompt = engine.read().await;
+        assert_eq!(prompt["params"]["prompt"][0]["text"], "One");
+        let _ = asked.send(());
+        choosing.await.expect("the choice was made");
+        // Nothing is changed under the running request.
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+        let set = engine.read().await;
+        assert_eq!(set["method"], "session/set_config_option");
+        assert_eq!(set["params"]["configId"], "model");
+        assert_eq!(set["params"]["value"], "fast");
+        engine
+            .result(
+                &set,
+                json!({
+                    "configOptions": [{
+                        "id": "model", "name": "Model", "type": "select", "currentValue": "fast",
+                        "options": [{ "value": "big", "name": "Big" }, { "value": "fast", "name": "Fast" }],
+                    }],
+                }),
+            )
+            .await;
+        let next = engine.read().await;
+        assert_eq!(next["method"], "session/prompt");
+        assert_eq!(next["params"]["prompt"][0]["text"], "Two");
+        engine
+            .result(&next, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let work = async {
+        let first = session.run(project.turn("One"));
+        let choose = async {
+            asking.await.expect("the request started");
+            let held = project.shared.hold(
+                HeldSetting::Engine("model".into()),
+                "fast".into(),
+                "fast".into(),
+                None,
+            );
+            assert!(!held.is_empty());
+            let _ = chosen.send(());
+        };
+        let (first, ()) = tokio::join!(first, choose);
+        assert_eq!(first, Ok(()));
+        // What the request's task does when the request ends.
+        crate::code::tell_held(&session, &project.shared, &project.events).await;
+        session.run(project.turn("Two")).await
+    };
+    let (second, ()) = tokio::join!(work, play);
+    assert_eq!(second, Ok(()));
+    assert!(project.shared.held().is_empty());
+    let events = project.events();
+    assert!(events.iter().any(|event| matches!(
+        event,
+        CodeEvent::EngineOptions { options, .. } if options[0].current == "fast"
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        CodeEvent::ChoicesHeld { held, .. } if held.is_empty()
+    )));
+}

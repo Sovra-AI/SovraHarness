@@ -1138,6 +1138,7 @@ impl AgentBoard {
             | CodeEvent::RedoAvailable { .. }
             | CodeEvent::AgentsListed { .. }
             | CodeEvent::EngineOptions { .. }
+            | CodeEvent::ChoicesHeld { .. }
             | CodeEvent::EngineInstall { .. }
             | CodeEvent::DraftSaved { .. }
             | CodeEvent::DraftFailed { .. }

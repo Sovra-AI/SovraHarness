@@ -2477,6 +2477,21 @@ fn a_pane_says_when_its_agent_last_worked_or_nothing_at_all(cx: &mut TestAppCont
             "nobody knows when it last worked, so nothing is said"
         );
     });
+    // A mode other than Ask first is named on its card, as under its box.
+    desk.deliver(
+        CodeEvent::ModeChanged {
+            session_id: "two".into(),
+            mode: PermissionMode::AcceptEdits,
+        },
+        cx,
+    );
+    desk.draw(cx, |window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("code-agent-facts-two").label(),
+            Some("Edits allowed")
+        );
+    });
 }
 
 #[gpui_kit::test]

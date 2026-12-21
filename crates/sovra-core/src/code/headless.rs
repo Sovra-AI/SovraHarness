@@ -402,6 +402,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::RedoAvailable { session_id, .. }
         | CodeEvent::AgentsListed { session_id, .. }
         | CodeEvent::EngineOptions { session_id, .. }
+        | CodeEvent::ChoicesHeld { session_id, .. }
         | CodeEvent::DraftSaved { session_id, .. }
         | CodeEvent::DraftFailed { session_id, .. }
         | CodeEvent::Archived { session_id }

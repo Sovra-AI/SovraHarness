@@ -61,6 +61,9 @@ pub(super) struct SessionRow {
     pub(super) copy: OwnCopy,
     pub(super) plan: Option<(usize, usize)>,
     pub(super) files: usize,
+    /// How much it asks, as its conversation and More show it; `None` when its
+    /// project is not known here.
+    pub(super) mode: Option<PermissionMode>,
 }
 
 impl SessionRow {
@@ -92,6 +95,7 @@ impl SessionRow {
             },
             plan: card.plan,
             files: card.files.len(),
+            mode: session.map(|session| session.mode),
         }
     }
 
@@ -1044,6 +1048,7 @@ mod tests {
             copy: OwnCopy::No,
             plan: None,
             files: 0,
+            mode: None,
         }
     }
 

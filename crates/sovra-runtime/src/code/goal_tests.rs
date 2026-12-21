@@ -18,6 +18,8 @@ mod http;
 
 #[path = "agents_tests.rs"]
 mod agents;
+#[path = "change_while_running_tests.rs"]
+mod change_while_running;
 #[path = "feature_tests.rs"]
 mod feature;
 #[path = "inbox_tests.rs"]

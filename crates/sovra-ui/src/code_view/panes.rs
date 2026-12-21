@@ -1504,6 +1504,11 @@ impl CodeView {
         if row.copy != OwnCopy::No {
             facts.push("In its own copy".to_owned());
         }
+        // How much it asks, the same words as under its message box and in More.
+        // Asking first is how every agent starts, so only another mode is said.
+        if let Some(mode) = row.mode.filter(|mode| *mode != PermissionMode::Manual) {
+            facts.push(mode.label().to_owned());
+        }
         facts.extend(
             row.last_active
                 .map(|at| sovra_core::notifications::when(crate::notifications_view::now(), at)),

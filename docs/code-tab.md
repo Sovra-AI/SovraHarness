@@ -280,7 +280,8 @@ What differs:
 
 - The helper brings its own model. Its choices (model, how hard it thinks) appear
   under **More** after your first request, in its own words, in place of Sovra's
-  **Model** and **How much it thinks**.
+  **Model** and **How much it thinks**. One changed while it works takes hold before
+  its next request ([change how it works while it works](#change-how-it-works-while-it-works)).
 - It reads its own instruction files (`CLAUDE.md`, `AGENTS.md`) and uses its own tools
   and the connections set up in its own program.
 - Pictures and files attached in the box go only to Sovra's own helper. A message for
@@ -340,6 +341,30 @@ To try a real helper from a checkout, with it installed and signed in:
 ```sh
 SOVRA_LIVE_ENGINE=grok cargo test -p sovra-runtime --lib live_engine -- --ignored
 ```
+
+## Change how it works while it works
+
+You don't have to wait for a step to end to change how the helper works:
+
+- **How much it asks** (the first button under the box) applies at once. The next
+  step is judged by the new mode, and a step already waiting on its card runs straight
+  away when the new mode allows it (picking **Edits allowed** while an edit waits lets
+  that edit through). A step the new mode still asks about keeps waiting for you;
+  nothing is refused for you. The mode is saved with the agent, kept after a restart,
+  and another helper with modes of its own is told at once. **More** names it as
+  *How much it asks: …*, and so does the agent's card on **Agents**.
+- **Model** and **How much it thinks** (or another helper's own choices, such as
+  *Model* and *Reasoning Effort*) can be changed while it works. A model is not
+  swapped under a step that is running, so the new choice is saved at once and takes
+  hold when the current step ends, before its next request. Until then the line under
+  it says *Grok 4 Fast from its next step*.
+- **Who does the coding** can only change between steps. While it works, **More**
+  says *Grok is working. You can switch when it finishes this step.* with a
+  **Stop and switch** button: it stops the step as **Stop** does, then puts you on
+  the choice.
+
+Every control under **More** that cannot be used at the moment says why, in words a
+screen reader reads too.
 
 ## Keep typing while it works
 

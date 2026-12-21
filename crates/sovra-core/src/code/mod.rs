@@ -27,6 +27,7 @@ mod git;
 mod glob;
 pub mod goal;
 mod headless;
+pub mod held;
 pub mod inbox;
 pub mod mention;
 mod mode;
@@ -945,6 +946,12 @@ pub enum CodeEvent {
         session_id: String,
         options: Vec<engine::EngineOption>,
     },
+    /// Choices made while the helper works that take hold when its current step
+    /// ends ([`held`]); empty once none waits.
+    ChoicesHeld {
+        session_id: String,
+        held: held::HeldChoices,
+    },
     /// The engines whose program is on this computer, by id.
     EnginesFound {
         engines: Vec<String>,
@@ -1171,6 +1178,8 @@ pub struct CodeState {
     pub engine_sign_ins: BTreeMap<String, engine::EngineSignIn>,
     /// The choices each session's engine offers for itself.
     pub engine_options: BTreeMap<String, Vec<engine::EngineOption>>,
+    /// Choices waiting for an agent's current step to end, by session.
+    pub held: BTreeMap<String, held::HeldChoices>,
     /// Messages typed while the helper works, by session.
     pub inbox: BTreeMap<String, Vec<inbox::QueuedMessage>>,
     /// The agents each session's picker offers, from its last listing.
@@ -1462,6 +1471,7 @@ impl CodeState {
                 if let Some(session) = self.sessions.iter_mut().find(|s| s.id == *session_id) {
                     session.engine.clone_from(engine);
                     self.engine_options.remove(session_id);
+                    self.held.remove(session_id);
                     self.error = None;
                 }
             }
@@ -1474,6 +1484,13 @@ impl CodeState {
                 } else {
                     self.engine_options
                         .insert(session_id.clone(), options.clone());
+                }
+            }
+            CodeEvent::ChoicesHeld { session_id, held } => {
+                if held.is_empty() {
+                    self.held.remove(session_id);
+                } else {
+                    self.held.insert(session_id.clone(), held.clone());
                 }
             }
             CodeEvent::EnginesFound { engines } => {
@@ -1520,6 +1537,7 @@ impl CodeState {
                     self.error = None;
                 }
                 self.tails.remove(session_id);
+                self.held.remove(session_id);
                 self.instructions.remove(session_id);
                 self.git.remove(session_id);
                 self.slash_commands.remove(session_id);

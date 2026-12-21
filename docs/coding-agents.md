@@ -292,6 +292,12 @@ The page fills the Code pane with one pane per agent.
   Commands that act on the open conversation, such as `/undo` or `/compact`, ask
   you to open the agent first and keep what you typed. `/coding-helper` with a
   name chooses who does the coding for that pane's agent.
+- **The facts line** at the foot of a pane says how far its plan is, how many
+  files it changed, whether it works in its own copy, how much it asks when that
+  is not *Ask first* (*Edits allowed*, *Plan only*, *Auto*, the same words as under
+  its message box), and when it last did something. A mode changed while it works applies to its next step and to a
+  step already waiting, see
+  [change how it works while it works](code-tab.md#change-how-it-works-while-it-works).
 - **The rest.** **Stop** while it works or waits; **Archive** and **Bring into
   project** when it does not. The title opens the agent's whole conversation. It
   opens at its newest line the first time; after that each agent's conversation is

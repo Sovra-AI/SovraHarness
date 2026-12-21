@@ -926,6 +926,15 @@ impl EngineSession {
         Ok(acp::options(&result))
     }
 
+    /// Tells the engine about a mode the person picked while it works. The protocol
+    /// lets a client change the mode at any time, and the engine's own mode decides
+    /// whether it asks Sovra at all, so this is not held for the next request.
+    pub(super) async fn follow_mode(&self, mode: PermissionMode, careful: bool) {
+        if let Err(message) = self.match_mode(mode, careful).await {
+            tracing::warn!(engine = self.engine.id, %message, "engine did not take the new mode");
+        }
+    }
+
     /// Puts the engine in the working mode that matches Sovra's permission setting.
     /// After an interruption (`careful`) the engine must ask before every change: it
     /// is put in its asking mode, and when that cannot be done the request is refused.
@@ -1208,7 +1217,15 @@ impl EngineSession {
                 None
             }
             Decision::Ask(reason) => {
-                let answer = turn.shared.wait_for(&call_id, about.and_then(proposal));
+                // A step Sovra cannot judge waits for the person whatever the mode.
+                let recheck = (!ask.actions.is_empty()).then(|| super::turn::Recheck {
+                    actions: ask.actions.clone(),
+                    agent: None,
+                    os: turn.os,
+                });
+                let answer = turn
+                    .shared
+                    .wait_for(&call_id, about.and_then(proposal), recheck);
                 if let Some(call) = lock(&self.fold).asking(&call_id, Some(ask_note(reason))) {
                     Self::show(turn, call);
                 }
