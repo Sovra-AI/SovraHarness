@@ -1,0 +1,1 @@
+- Desktop tests check the command-line response from a busy copy without leaving a recovery window open on macOS.
