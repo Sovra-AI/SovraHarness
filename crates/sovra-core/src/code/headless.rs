@@ -383,6 +383,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::BroughtIn { session_id, .. }
         | CodeEvent::NotBroughtIn { session_id, .. }
         | CodeEvent::CopyBehind { session_id, .. }
+        | CodeEvent::CopyWorkStarted { session_id }
         | CodeEvent::ProjectChangesSaved { session_id, .. }
         | CodeEvent::CopyChanges { session_id, .. }
         | CodeEvent::ConversationRestored { session_id, .. }

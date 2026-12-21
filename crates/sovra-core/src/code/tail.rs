@@ -195,7 +195,7 @@ pub fn pane_markdown(kind: TailKind, words: &str) -> String {
 /// block. An unclosed fence would turn everything after it into code, so the
 /// missing fence is put back: before the text when its start was cut (`… `),
 /// otherwise after it.
-fn balanced_fences(words: &str) -> String {
+pub(crate) fn balanced_fences(words: &str) -> String {
     let fences = words
         .lines()
         .filter(|line| line.trim_start().starts_with("```"))

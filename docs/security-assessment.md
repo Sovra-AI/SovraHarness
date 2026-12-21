@@ -587,7 +587,10 @@ An agent's own copy (a Git worktree) keeps edits apart. It is not a sandbox.
 When an agent's work can't be brought into the project because the project folder has
 unsaved changes in the same files, **Save these changes** saves exactly the files the
 person was shown by name, and only after they agreed: one local step in the project's
-own history, without the person's hooks or signing, and never from a phone. It is
+own history, without the person's hooks or signing. A paired phone can do it only after
+its person confirmed the same question, naming the same files, and only when every file
+name shows exactly as it would be saved; the computer refuses any other list, so a phone
+never saves more than the window would. It is
 refused while an agent works in the project folder itself, or when the unsaved files
 are no longer the ones shown. **Ask the agent to fit its work** and **Update this copy
 from the project** send a fixed request written by Sovra, labelled as from Sovra and not
@@ -639,7 +642,10 @@ A paired phone can read the list of agents (titles, project folders, file names 
 start of each reply, how many messages wait for each, and the full words of the next
 one) and allow or decline one waiting step, answer, message, stop or start an agent, or
 send that next waiting message now. It sends only the message it was shown: if another
-is next by then, nothing is sent. It can read the names of this computer's folders, never of files, to
+is next by then, nothing is sent. For an agent in its own copy it can press **Bring into
+project** (which changes nothing when the work does not fit), ask the agent to fit its
+work to the project or update its copy, and save the project's unsaved changes after
+confirming the list it was shown, as above. It cannot remove an agent's copy. It can read the names of this computer's folders, never of files, to
 choose where a project is, make one new folder for a new project, and start an agent in
 any folder you can open. It cannot choose "always allow", change a permission mode, or
 start an agent that acts without asking first. Anyone holding an unlocked paired phone can do these things; remove a lost

@@ -809,7 +809,16 @@ send that message now, as **Send now** beside it does on the computer. Only the 
 the phone showed is sent; if another is next by then, nothing is sent and the phone
 reads the list again. It can choose any folder of the computer, like in a file explorer, to open a
 project or to start a new one there. An agent started from a phone always begins in
-**Ask first** mode, and there is no "always allow". What arrives while the app is
+**Ask first** mode, and there is no "always allow".
+
+For an agent in its own copy the phone offers what its card here offers: **Bring into
+project**, asking the agent to fit its work to the project or to update its copy, and
+**Save these changes** for unsaved project changes that are in the way. Saving asks on
+the phone with the same list of files first, and the computer saves nothing if the list
+is different; when a file name cannot be shown exactly, saving is left to the computer.
+The phone says how the last try went, for example that a bring-in stopped part way and
+was undone, so it can be tried again. Removing an agent's own copy, and choosing its
+model, thinking or helper, stay on the computer. What arrives while the app is
 closed depends on the phone; see [Notifications](notifications.md#phones).
 
 ## The plan

@@ -1392,6 +1392,7 @@ impl CodeView {
             | CodeEvent::BroughtIn { .. }
             | CodeEvent::NotBroughtIn { .. }
             | CodeEvent::CopyBehind { .. }
+            | CodeEvent::CopyWorkStarted { .. }
             | CodeEvent::ProjectChangesSaved { .. }
             | CodeEvent::CopyChanges { .. }
             | CodeEvent::Undone { .. } => {}

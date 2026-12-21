@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use super::bring_in::Blocked;
+use super::bring_in::{self, Blocked};
 use super::feature::Feature;
 use super::goal::GoalStatus;
 use super::inbox::{Delivery, QueuedMessage};
@@ -231,6 +231,17 @@ pub struct AgentCard {
     /// Its own copy was made before work the project has now: **Update this copy
     /// from the project** is offered. As last looked up; `false` until then.
     pub behind: bool,
+    /// How the last bring-in, save or request to update its copy went, in the
+    /// words the window shows, and whether it went well. A paired phone reads it,
+    /// since its request is answered before the work is done. Gone when the agent
+    /// starts other work or the next try starts.
+    pub copy_note: Option<(String, bool)>,
+    /// A bring-in or save runs now: the git failure that ends it is its outcome.
+    copy_work: bool,
+    /// The model it uses, by its id; `None` follows the project, then the app.
+    pub model: Option<String>,
+    /// How much it thinks before each step.
+    pub thinking: crate::ai_tiers::ThinkingLevel,
     /// Messages waiting for it that go out by themselves: steered ones at its next
     /// step, queued ones when its turn ends.
     pub waiting: usize,
@@ -344,6 +355,8 @@ impl AgentCard {
             Some(ProjectPath::Outside(_)) | None => String::new(),
         };
         self.engine.clone_from(&session.engine);
+        self.model = session.model.as_ref().map(|key| key.model_id.clone());
+        self.thinking = session.thinking;
         self.feature.clone_from(&session.feature);
         self.archived = session.archived;
         self.number = session.number.filter(|_| !session.archived);
@@ -398,6 +411,7 @@ impl AgentCard {
         self.to_bring_in = self.own_copy;
         // It is at work on it: what stopped its work last time may be settled now.
         self.blocked = None;
+        self.copy_note = None;
         self.turn = true;
         self.active = true;
         self.last_active = Some(now);
@@ -977,6 +991,11 @@ impl AgentBoard {
                     card.asked = super::agent_talk::first_request(prompt);
                 }
                 card.started(now);
+                // Sovra's own request about its copy: the conversation shows this
+                // line for it, and so does the card until the agent answers.
+                if [bring_in::FIT_SHOWN, bring_in::UPDATE_SHOWN].contains(&prompt.as_str()) {
+                    card.copy_note = Some((prompt.clone(), true));
+                }
                 Some(session_id)
             }
             CodeEvent::CompactionStarted { session_id }
@@ -1134,13 +1153,24 @@ impl AgentBoard {
                 card.files.clear();
                 card.to_bring_in = false;
                 card.blocked = None;
+                card.copy_work = false;
+                card.copy_note = Some((bring_in::BROUGHT_IN.to_owned(), true));
                 Some(session_id)
             }
             CodeEvent::NotBroughtIn {
                 session_id,
                 blocked,
             } => {
-                self.card(session_id)?.blocked = Some(blocked.clone());
+                let card = self.card(session_id)?;
+                card.copy_work = false;
+                card.copy_note = Some((blocked.words(&card.title), false));
+                card.blocked = Some(blocked.clone());
+                Some(session_id)
+            }
+            CodeEvent::CopyWorkStarted { session_id } => {
+                let card = self.card(session_id)?;
+                card.copy_work = true;
+                card.copy_note = None;
                 Some(session_id)
             }
             CodeEvent::CopyBehind { session_id, behind } => {
@@ -1153,6 +1183,8 @@ impl AgentBoard {
                 if matches!(card.blocked, Some(Blocked::Unsaved { .. })) {
                     card.blocked = None;
                 }
+                card.copy_work = false;
+                card.copy_note = Some((bring_in::CHANGES_SAVED.to_owned(), true));
                 Some(session_id)
             }
             // Everything it made is in the project already: stop offering it.
@@ -1163,6 +1195,32 @@ impl AgentBoard {
                 let card = self.card(session_id)?;
                 card.to_bring_in = false;
                 card.blocked = None;
+                card.copy_work = false;
+                card.copy_note = Some((NOTHING_TO_BRING_IN.to_owned(), true));
+                Some(session_id)
+            }
+            // How a bring-in or save ended: the words the window shows for it, which
+            // are Sovra's own (git's own output goes to the log). Other git actions
+            // are not about its copy.
+            CodeEvent::GitFailed {
+                session_id,
+                message,
+            } if self
+                .cards
+                .get(session_id)
+                .is_some_and(|card| card.copy_work) =>
+            {
+                let card = self.card(session_id)?;
+                card.copy_work = false;
+                card.copy_note = Some((message.clone(), false));
+                Some(session_id)
+            }
+            CodeEvent::ModelChanged { session_id, model } => {
+                self.card(session_id)?.model = model.as_ref().map(|key| key.model_id.clone());
+                Some(session_id)
+            }
+            CodeEvent::ThinkingChanged { session_id, level } => {
+                self.card(session_id)?.thinking = *level;
                 Some(session_id)
             }
             CodeEvent::EnginesFound { engines } => {
@@ -1179,8 +1237,6 @@ impl AgentBoard {
             | CodeEvent::InstructionsLoaded { .. }
             | CodeEvent::ModeChanged { .. }
             | CodeEvent::LanguageChanged { .. }
-            | CodeEvent::ThinkingChanged { .. }
-            | CodeEvent::ModelChanged { .. }
             | CodeEvent::AgentChanged { .. }
             | CodeEvent::Console { .. }
             | CodeEvent::SuggestedServices { .. }
