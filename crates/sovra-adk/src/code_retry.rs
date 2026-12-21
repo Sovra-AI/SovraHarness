@@ -6,9 +6,14 @@
 //! fails halfway is reported, never replayed, so nothing is said twice. The model
 //! crates' own quick retries still run inside each attempt. This crate has no async
 //! runtime, so the runtime supplies how to wait.
+//!
+//! A timeout after the service sent nothing for the transport's whole idle limit is
+//! not retried: each try would keep the person waiting that long again for what is
+//! almost always the same silence. A connect timeout, or a service's own timeout
+//! status, comes sooner and is retried as usual.
 
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use adk_core::{AdkError, ErrorCategory, Llm, LlmRequest, LlmResponseStream, SchemaAdapter};
 use futures::StreamExt as _;
@@ -38,6 +43,9 @@ pub(crate) struct RetryingLlm {
     hooks: RetryHooks,
     /// Told while a retry waits, so the pause is not read as a silent model.
     waits: Option<crate::code_session::OtherWaits>,
+    /// The transport's idle limit: a timeout this long after the request is the
+    /// service's silence, not a hiccup.
+    idle: Option<Duration>,
 }
 
 impl RetryingLlm {
@@ -46,7 +54,14 @@ impl RetryingLlm {
             inner,
             hooks,
             waits: None,
+            idle: None,
         }
+    }
+
+    /// Does not retry a timeout that came `idle` or more after its request started.
+    pub(crate) fn not_after_silence(mut self, idle: Option<Duration>) -> Self {
+        self.idle = idle;
+        self
     }
 
     pub(crate) fn reporting_waits(mut self, waits: crate::code_session::OtherWaits) -> Self {
@@ -54,8 +69,15 @@ impl RetryingLlm {
         self
     }
 
-    /// Waits and returns `true` when `error` is worth another attempt.
-    async fn retry(&self, policy: &mut RetryPolicy, error: &AdkError) -> bool {
+    /// Waits and returns `true` when `error`, for a request sent at `sent`, is
+    /// worth another attempt.
+    async fn retry(&self, policy: &mut RetryPolicy, error: &AdkError, sent: Instant) -> bool {
+        if self
+            .idle
+            .is_some_and(|idle| error.category == ErrorCategory::Timeout && sent.elapsed() >= idle)
+        {
+            return false;
+        }
         let Some(retry) = policy.next(classify(error), now_ms(), jitter()) else {
             return false;
         };
@@ -82,15 +104,16 @@ impl Llm for RetryingLlm {
     ) -> adk_core::Result<LlmResponseStream> {
         let mut policy = RetryPolicy::default();
         loop {
+            let sent = Instant::now();
             match self.inner.generate_content(request.clone(), stream).await {
                 Err(error) => {
-                    if !self.retry(&mut policy, &error).await {
+                    if !self.retry(&mut policy, &error, sent).await {
                         return Err(error);
                     }
                 }
                 Ok(mut replies) => match replies.next().await {
                     Some(Err(error)) => {
-                        if !self.retry(&mut policy, &error).await {
+                        if !self.retry(&mut policy, &error, sent).await {
                             return Ok(Box::pin(futures::stream::once(async { Err(error) })));
                         }
                     }

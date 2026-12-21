@@ -81,6 +81,10 @@ struct Run {
 }
 
 async fn run(steps: Vec<Step>) -> Run {
+    run_with_idle(steps, None).await
+}
+
+async fn run_with_idle(steps: Vec<Step>, idle: Option<Duration>) -> Run {
     let scripted = Arc::new(Scripted {
         steps: Mutex::new(steps),
         calls: Mutex::new(0),
@@ -108,7 +112,8 @@ async fn run(steps: Vec<Step>) -> Run {
             })
         },
     };
-    let llm = RetryingLlm::new(Arc::clone(&scripted) as Arc<dyn Llm>, hooks);
+    let llm =
+        RetryingLlm::new(Arc::clone(&scripted) as Arc<dyn Llm>, hooks).not_after_silence(idle);
     let request = LlmRequest::new("scripted", Vec::new());
     let items = match llm.generate_content(request, true).await {
         Ok(stream) => stream.collect().await,
@@ -160,6 +165,45 @@ async fn a_reply_that_fails_halfway_is_not_replayed() {
     assert_eq!(result.items.len(), 2);
     assert!(result.items[0].is_ok() && result.items[1].is_err());
     assert_eq!(result.waits, Vec::<Duration>::new());
+}
+
+#[tokio::test]
+async fn a_timeout_after_the_whole_idle_limit_is_not_retried() {
+    // Every request here is at least zero long, so its timeout is the silence.
+    for step in [
+        Step::Refuse(ErrorCategory::Timeout),
+        Step::FirstItemFails(ErrorCategory::Timeout),
+    ] {
+        let result = run_with_idle(
+            vec![step, Step::Reply { then_fail: false }],
+            Some(Duration::ZERO),
+        )
+        .await;
+        assert_eq!(result.calls, 1);
+        assert!(result.items[0].is_err());
+        assert_eq!(result.lines, Vec::<(u32, String)>::new());
+    }
+    // Other failures are still retried under the same limit.
+    let other = run_with_idle(
+        vec![
+            Step::FirstItemFails(ErrorCategory::Unavailable),
+            Step::Reply { then_fail: false },
+        ],
+        Some(Duration::ZERO),
+    )
+    .await;
+    assert_eq!(other.calls, 2);
+    // A timeout well inside the limit (a connect timeout) is retried.
+    let early = run_with_idle(
+        vec![
+            Step::FirstItemFails(ErrorCategory::Timeout),
+            Step::Reply { then_fail: false },
+        ],
+        Some(Duration::from_secs(3600)),
+    )
+    .await;
+    assert_eq!(early.calls, 2);
+    assert!(early.items[0].is_ok());
 }
 
 #[tokio::test]

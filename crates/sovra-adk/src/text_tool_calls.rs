@@ -110,7 +110,7 @@ impl Llm for TextAsWritten {
                 .or_insert_with(|| json!({}));
             if let Some(body) = body.as_object_mut() {
                 body.insert("tools".to_owned(), Value::Array(tools));
-                // As the client is set up in `from_selected_model_with_readiness`.
+                // As the client is set up in `AdkHarness::selected_llm`.
                 body.insert("parallel_tool_calls".to_owned(), Value::Bool(false));
             }
         }
