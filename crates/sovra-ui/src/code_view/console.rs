@@ -3,6 +3,7 @@
 //! screen shows.
 
 use super::*;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point,
     ScrollEvent,
@@ -23,13 +24,13 @@ struct ConsolePanes {
     shown: HashMap<String, u32>,
     /// Columns that fit each terminal box, as last measured on screen, by
     /// [`Place::key`].
-    fits: HashMap<String, u16>,
+    fits: HashMap<String, (u16, u16)>,
     /// Where keys go for each terminal that is a pane of its own.
     focus: HashMap<(String, u32), gpui_kit::FocusHandle>,
     /// The terminal pane to give the keyboard to once it is drawn.
     focus_next: Option<(String, u32)>,
-    /// Columns each open terminal was last given.
-    given: HashMap<(String, u32), u16>,
+    /// Columns and rows each open terminal was last given.
+    given: HashMap<(String, u32), (u16, u16)>,
     /// Where each terminal's first character was last drawn and how big one is
     /// there, by [`Place::key`]: what turns the pointer's place into a cell.
     metrics: HashMap<String, Metrics>,
@@ -197,10 +198,11 @@ impl CodeView {
         let cols = panes
             .fits
             .get(&Place::Strip.key(session_id, console))
-            .copied()
-            .unwrap_or(fallback);
+            .map_or(fallback, |fitted| fitted.0);
         panes.shown.insert(session_id.to_owned(), console);
-        panes.given.insert((session_id.to_owned(), console), cols);
+        panes
+            .given
+            .insert((session_id.to_owned(), console), (cols, PANE_ROWS));
         self.dispatch(
             CodeCommand::ConsoleOpen {
                 session_id: session_id.to_owned(),
@@ -310,7 +312,12 @@ impl CodeView {
         let keys = &event.keystroke;
         // Shift+Page Up and Down look through earlier output, as in other terminals.
         if keys.modifiers.shift && matches!(keys.key.as_str(), "pageup" | "pagedown") {
-            let page = i32::from(PANE_ROWS) - 1;
+            // A page is what this terminal shows: a tall pane shows more rows.
+            let rows = cx
+                .try_global::<ConsolePanes>()
+                .and_then(|panes| panes.given.get(&(session_id.to_owned(), shown)))
+                .map_or(PANE_ROWS, |given| given.1);
+            let page = i32::from(rows) - 1;
             cx.stop_propagation();
             self.console_scroll(
                 session_id,
@@ -527,7 +534,7 @@ impl CodeView {
             .fits
             .get(&place.key(session_id, console))
             .copied()
-            .unwrap_or(fallback);
+            .unwrap_or((fallback, PANE_ROWS));
         let key = (session_id.to_owned(), console);
         if screen.as_ref().is_some_and(|screen| screen.ended.is_none())
             && panes.given.get(&key) != Some(&wanted)
@@ -537,8 +544,8 @@ impl CodeView {
                 CodeCommand::ConsoleResize {
                     session_id: session_id.to_owned(),
                     console,
-                    cols: wanted,
-                    rows: PANE_ROWS,
+                    cols: wanted.0,
+                    rows: wanted.1,
                 },
                 cx,
             );
@@ -600,6 +607,13 @@ impl CodeView {
             .as_ref()
             .filter(|picked| picked.session == session_id && picked.console == console)
             .map(|picked| picked.cells);
+        // Each row is given the line height the box was measured with, so the rows
+        // counted to fit, the rows drawn and the row under the pointer all agree
+        // whatever a font rounds its own height to.
+        let pitch = panes
+            .metrics
+            .get(&place.key(session_id, console))
+            .map(|metrics| metrics.line);
         if let Some(screen) = screen {
             for (index, row) in screen.rows.iter().enumerate() {
                 let picked = selection
@@ -616,7 +630,10 @@ impl CodeView {
                 } else {
                     h_flex().children(spans.into_iter().map(|span| Self::console_span(span, cx)))
                 };
-                lines = lines.child(line.whitespace_nowrap());
+                lines = lines.child(
+                    line.whitespace_nowrap()
+                        .when_some(pitch, gpui_kit::Styled::h),
+                );
             }
         } else {
             lines = lines.child(div().child("Starting the terminal…"));
@@ -630,6 +647,7 @@ impl CodeView {
         let slack = t.layout.hairline;
         let padding = t.space.compact;
         let measured_for = place.key(session_id, console);
+        let tall = place == Place::Pane;
         let page = cx.weak_entity();
         let watch = gpui_kit::canvas(
             move |bounds: gpui_kit::Bounds<Pixels>, window, cx| {
@@ -652,7 +670,16 @@ impl CodeView {
                 }
                 let inset = padding.to_pixels(rem);
                 let room = bounds.size.width - inset * 2.;
-                let (cols, _) = fit(room / cell, f32::from(PANE_ROWS));
+                // A pane's terminal is as tall as its pane: the rows that fit down
+                // the box. Under a conversation it keeps its usual rows.
+                let down = if tall {
+                    // A hair more than measured: pixel snapping can leave a box
+                    // made for twenty rows a fraction short of twenty.
+                    (bounds.size.height - inset * 2. + slack) / window.line_height()
+                } else {
+                    f32::from(PANE_ROWS)
+                };
+                let fitted = fit(room / cell, down);
                 let panes = cx.default_global::<ConsolePanes>();
                 panes.metrics.insert(
                     measured_for.clone(),
@@ -663,9 +690,9 @@ impl CodeView {
                         inset,
                     },
                 );
-                if panes.fits.get(&measured_for) != Some(&cols) {
-                    panes.fits.insert(measured_for.clone(), cols);
-                    // Drawn again so the terminal is told its new width.
+                if panes.fits.get(&measured_for) != Some(&fitted) {
+                    panes.fits.insert(measured_for.clone(), fitted);
+                    // Drawn again so the terminal is told its new size.
                     window.on_next_frame(move |_, cx| {
                         page.update(cx, |_, cx| cx.notify()).ok();
                     });
@@ -747,7 +774,29 @@ impl CodeView {
         let click_focus = focus.clone();
         let down_focus = focus.clone();
         let (down_id, move_id) = (session_id.to_owned(), session_id.to_owned());
-        div()
+        // In a pane the box takes the height its pane has left, and the shell is
+        // told the rows that fit. The rows are laid over the box so that they never
+        // set its height themselves; unseen lines keep it at least its usual rows
+        // tall.
+        let (spacer, body) = if tall {
+            (
+                Some(
+                    v_flex().invisible().children(
+                        (0..PANE_ROWS)
+                            .map(|_| h_flex().child(" ").when_some(pitch, gpui_kit::Styled::h)),
+                    ),
+                ),
+                div()
+                    .absolute()
+                    .top(t.space.compact)
+                    .left(t.space.compact)
+                    .child(lines)
+                    .into_any_element(),
+            )
+        } else {
+            (None, lines.into_any_element())
+        };
+        let terminal = div()
             .id(place.id("code-console", "pane-console", mark))
             .test_support()
             .role(Role::Terminal)
@@ -822,8 +871,17 @@ impl CodeView {
             .bg(t.code_background)
             .p(t.space.compact)
             .font_family(mono)
-            .text_size(mono_size)
-            .child(lines)
+            .text_size(mono_size);
+        let terminal = if tall {
+            // Grows from its usual rows; never shrinks below them (a box that
+            // hides what overflows would otherwise be squeezed to nothing).
+            terminal.flex_grow(1.).flex_shrink_0().overflow_y_hidden()
+        } else {
+            terminal
+        };
+        terminal
+            .children(spacer)
+            .child(body)
             .child(watch)
             .children(chip)
             .into_any_element()
@@ -999,7 +1057,9 @@ impl CodeView {
         let console = next_number(open);
         let cols = self.console_width();
         let panes = cx.default_global::<ConsolePanes>();
-        panes.given.insert((session_id.to_owned(), console), cols);
+        panes
+            .given
+            .insert((session_id.to_owned(), console), (cols, PANE_ROWS));
         panes.focus_next = Some((session_id.to_owned(), console));
         self.dispatch(
             CodeCommand::ConsoleOpen {
@@ -1092,7 +1152,9 @@ impl CodeView {
                         view.close_console(&again_id, console, cx);
                         let cols = view.console_width();
                         let panes = cx.default_global::<ConsolePanes>();
-                        panes.given.insert((again_id.clone(), console), cols);
+                        panes
+                            .given
+                            .insert((again_id.clone(), console), (cols, PANE_ROWS));
                         panes.focus_next = Some((again_id.clone(), console));
                         view.dispatch(
                             CodeCommand::ConsoleOpen {

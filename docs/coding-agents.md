@@ -216,7 +216,9 @@ The page fills the Code pane with one pane per agent.
   own straight after it: a development server, a log or a test watcher runs there
   while you watch the agents. It has the keyboard as soon as it opens; click a
   terminal to type in that one. Press **Terminal** again for another (four for each
-  agent, sixteen in all). **End** closes one and stops what runs in it. Where the
+  agent, sixteen in all). **End** closes one and stops what runs in it. A terminal
+  pane is as tall as the panes beside it and shows as many lines as fit, never
+  fewer than twenty, so a tall window shows more of a log at once. Where the
   panes are folded into a list, the open agent's terminals come under it. A terminal
   opened from an agent's own conversation is the same terminal and shows here too.
 - **What a pane shows.** Its number, title, who does the work (Claude, Codex, Grok,

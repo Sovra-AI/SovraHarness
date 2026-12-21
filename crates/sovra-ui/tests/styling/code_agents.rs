@@ -2538,6 +2538,72 @@ fn aim_at_terminal(window: &mut gpui_kit::Window, mark: usize, cx: &mut gpui_kit
 }
 
 #[gpui_kit::test]
+fn a_terminal_pane_is_as_tall_as_its_pane_and_tells_its_shell_the_rows(cx: &mut TestAppContext) {
+    let usual = sovra_core::code::console::PANE_ROWS;
+    for at in SIZES {
+        // One agent: its pane and its terminal share the page's whole height.
+        let desk = desk_with(
+            cx,
+            at,
+            &[numbered(1, "one", "Fix the login page", Some("claude"))],
+        );
+        desk.draw(cx, |window, cx| {
+            show_all(window, cx);
+            reveal(window, "code-agents", "code-agent-terminal-one", cx);
+            window.click("code-agent-terminal-one", cx);
+        });
+        desk.drain();
+        desk.deliver(
+            CodeEvent::Console {
+                session_id: "one".into(),
+                console: 1,
+                screen: Some(shell_screen()),
+            },
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            for _ in 0..4 {
+                window.render_frame(cx);
+            }
+        });
+        // The size the shell was last told.
+        let told = desk.drain().iter().rev().find_map(|command| match command {
+            Command::Code(CodeCommand::ConsoleResize {
+                session_id,
+                console: 1,
+                cols,
+                rows,
+            }) if session_id == "one" => Some((*cols, *rows)),
+            _ => None,
+        });
+        let (terminal, pane, side_by_side) = desk.draw(cx, |window, _| {
+            let terminal = window.find(("pane-console", 11_usize)).bounds();
+            let agent = window.find(pane("one")).bounds();
+            let pane = window.find(("code-terminal-pane", 11_usize)).bounds();
+            (terminal, pane, agent.top() == pane.top())
+        });
+        assert!(
+            terminal.bottom() <= pane.bottom() + px(1.) && terminal.top() >= pane.top(),
+            "the terminal stays inside its pane at {at:?}: {terminal:?} in {pane:?}"
+        );
+        let rows = told.map_or(usual, |(_, rows)| rows);
+        assert!(
+            rows >= usual,
+            "never fewer than the usual rows at {at:?}: told {told:?}, box {terminal:?}"
+        );
+        if side_by_side && at.1 >= 1440. {
+            assert!(
+                rows > usual,
+                "a tall pane shows more rows than the usual {usual} at {at:?}: {told:?}"
+            );
+        }
+        cx.update_window(desk.window, |_, window, _| window.remove_window())
+            .expect("the window is open");
+        settle(cx);
+    }
+}
+
+#[gpui_kit::test]
 fn terminals_are_panes_beside_the_agents_at_every_size(cx: &mut TestAppContext) {
     for at in SIZES {
         let desk = desk(cx, at);
