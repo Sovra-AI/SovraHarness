@@ -524,12 +524,14 @@ struct AfterInterruption {
 
 impl AfterInterruption {
     /// What the agent is sent. `remembers` is whether it still has its own memory of
-    /// the interrupted request.
-    fn prompt(&self, remembers: bool, request: &str) -> String {
+    /// the interrupted request. In Auto nothing asks, so the agent is not told it will.
+    fn prompt(&self, remembers: bool, mode: PermissionMode, request: &str) -> String {
+        let asks = mode != PermissionMode::Auto;
         if self.carry_on {
-            self.doubt.carry_on_prompt(remembers, &self.leftovers)
+            self.doubt.carry_on_prompt(remembers, asks, &self.leftovers)
         } else {
-            self.doubt.with_request(remembers, &self.leftovers, request)
+            self.doubt
+                .with_request(remembers, asks, &self.leftovers, request)
         }
     }
 
@@ -3135,7 +3137,8 @@ impl Actor {
         if self.busy(&session_id) {
             return Err("The helper is still working. Stop it or wait for it to finish.".into());
         }
-        // Typing it is the approval; a deny rule still holds.
+        // Typing it is the approval; a deny rule still holds. Auto's catastrophic list
+        // guards against an agent's mistakes, not the person's own command.
         let request = sovra_core::code::CodeToolRequest::Command {
             command: command.clone(),
             description: String::new(),
@@ -3152,7 +3155,9 @@ impl Actor {
             && request.actions(&session.folder).iter().any(|action| {
                 matches!(
                     live.shared.decision(action, context),
-                    sovra_core::code::Decision::Deny(_)
+                    sovra_core::code::Decision::Deny(
+                        sovra_core::code::DenyReason::Rule | sovra_core::code::DenyReason::PlanMode
+                    )
                 )
             })
         {
@@ -3750,7 +3755,7 @@ impl Actor {
             Some(after) => {
                 let remembers = after.own_helper_remembers();
                 live.shared.set_careful(after.careful(remembers));
-                after.prompt(remembers, &prompt)
+                after.prompt(remembers, session.mode, &prompt)
             }
             None => prompt.clone(),
         };
@@ -5896,7 +5901,7 @@ impl Actor {
                                 .records
                                 .doubt_more(&session.id, record.may_have_happened(false));
                         }
-                        after.prompt(remembers, &request)
+                        after.prompt(remembers, session.mode, &request)
                     }
                     None => request.clone(),
                 };

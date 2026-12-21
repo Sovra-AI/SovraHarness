@@ -485,7 +485,7 @@ fn an_edit_inside_the_project_follows_sovras_permission_setting() {
 }
 
 #[test]
-fn an_edit_outside_the_project_never_passes_unasked() {
+fn an_edit_outside_the_project_asks_except_in_auto() {
     let mut fold = Fold::new(ROOT);
     let ask = ask(
         &mut fold,
@@ -500,8 +500,10 @@ fn an_edit_outside_the_project_never_passes_unasked() {
             "/home/ada/.zshrc".into()
         ))]
     );
-    assert_ne!(verdict(&ask, PermissionMode::Auto), Decision::Allow);
+    // Auto runs every step without asking; the careful modes still ask.
+    assert_eq!(verdict(&ask, PermissionMode::Auto), Decision::Allow);
     assert_ne!(verdict(&ask, PermissionMode::AcceptEdits), Decision::Allow);
+    assert_ne!(verdict(&ask, PermissionMode::Manual), Decision::Allow);
 }
 
 #[test]
@@ -802,7 +804,11 @@ fn a_file_named_only_in_the_request_is_still_judged_by_its_place() {
         &mut fold,
         json!({ "toolCallId": "o2", "kind": "edit", "title": "x", "rawInput": { "file_path": "/etc/hosts" } }),
     );
-    assert_ne!(verdict(&outside, PermissionMode::Auto), Decision::Allow);
+    assert!(matches!(
+        verdict(&outside, PermissionMode::AcceptEdits),
+        Decision::Ask(_)
+    ));
+    assert_eq!(verdict(&outside, PermissionMode::Auto), Decision::Allow);
 }
 
 /// What the board asks the person once `tool` waits for an answer.

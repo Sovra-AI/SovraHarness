@@ -498,7 +498,9 @@ at once when a step that can change something begins. When you open Sovra again:
   OpenCode settings file allows one, Sovra does not send that request either and asks
   you to turn those settings off or choose another helper. Codex's and Grok's own
   allow lists are not checked. When no step can have happened unseen, Carry on uses
-  your usual permissions. When one of them cannot reopen its earlier conversation,
+  your usual permissions. An agent in **Auto** never asks, so none of this applies to
+  it: it is told to check its last steps, then carries on without asking, and its own
+  settings do not stop the request. When one of them cannot reopen its earlier conversation,
   Sovra says so and gives it a short summary instead.
 - **Leave it** keeps the conversation and stops the offer. The agent does nothing until
   you write to it. If a step may already have happened, its next request is still told
@@ -506,7 +508,8 @@ at once when a step that can change something begins. When you open Sovra again:
 - **Writing to it** instead of pressing Carry on works the same way: whatever starts its
   next request (typed, queued, a goal you resume, a phone or the local server), that
   request is told what was going on, and every change in it asks first when a step may
-  already have happened. This careful mode ends once a request ends well.
+  already have happened (except in **Auto**). This careful mode ends once a request
+  ends well.
 - **Carry on all**, at the top of the Agents page when several agents were interrupted,
   carries on only those that stopped between steps. One that needs a look first keeps
   its own note so you can read it: it stopped during a step, a step or a question of it
@@ -789,7 +792,8 @@ programs. The receiver sees who wrote, in words that say it is **not** you and
 - Messages stay inside one project. An agent you stopped cannot be woken by another.
 - When an agent that must ask first writes to one that may act freely, the message
   is held above that agent's message box until you press **Send now**. Otherwise a
-  careful agent could get things done through a free one.
+  careful agent could get things done through a free one. A message from an agent in
+  **Auto** is never held: you chose to let it run every step without asking.
 - Between two of your own requests an agent may send 12 messages and wake others 6
   times. Two agents cannot keep each other busy all night.
 

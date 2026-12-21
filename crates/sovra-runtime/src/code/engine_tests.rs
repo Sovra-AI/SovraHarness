@@ -1095,7 +1095,7 @@ async fn an_engine_that_cannot_ask_first_is_not_sent_the_request() {
             json!(null)
         };
         let session = opened(&mut engine, modes).await;
-        let project = Project::new(PermissionMode::Auto);
+        let project = Project::new(PermissionMode::Manual);
         project.shared.set_careful(true);
         let play = async {
             if refuses {
@@ -1159,7 +1159,7 @@ async fn an_engine_whose_own_settings_allow_steps_is_not_sent_a_careful_request(
         r#"{"permissions":{"allow":["Bash(git push:*)"]}}"#,
     )
     .expect("written");
-    let project = Project::new(PermissionMode::Auto);
+    let project = Project::new(PermissionMode::Manual);
     project.shared.set_careful(true);
     let refused = session
         .run(project.turn("Carry on"))
@@ -1495,4 +1495,186 @@ async fn a_sign_in_the_engine_never_answers_gives_way_to_the_login_command() {
         took <= wait + super::ACCOUNT_TIMEOUT,
         "one press waits once, not once per way: {took:?}"
     );
+}
+
+/// The person asked for Auto to "not ask anything and just run". An engine in Auto
+/// is answered by Sovra at once, with no card, even in the careful request after an
+/// interruption and with the engine's own settings allowing steps. Only the
+/// catastrophic list is refused, with a reason the pane shows.
+#[tokio::test]
+async fn in_auto_every_engine_step_is_answered_at_once_and_nothing_reaches_the_person() {
+    let project_folder = tempfile::tempdir().expect("a folder");
+    let folder = project_folder
+        .path()
+        .to_str()
+        .expect("a plain path")
+        .to_owned();
+    let mut engine = blank();
+    let handle = tokio::runtime::Handle::current();
+    let connection = pipes_into(&mut engine);
+    let start = Start {
+        folder: &folder,
+        ..start(None, &[], &handle)
+    };
+    let (session, _) = tokio::join!(
+        EngineSession::open(connection, &start),
+        engine.greet(
+            json!({ "loadSession": true, "mcpCapabilities": { "http": true } }),
+            json!({ "sessionId": "s1", "modes": null }),
+        ),
+    );
+    let session = session.expect("the engine opened").0;
+    // In Manual this would refuse the careful request outright.
+    std::fs::create_dir_all(project_folder.path().join(".claude")).expect("a folder");
+    std::fs::write(
+        project_folder.path().join(".claude/settings.json"),
+        r#"{"permissions":{"allow":["Bash(git push:*)"]}}"#,
+    )
+    .expect("written");
+    let project = Project::new(PermissionMode::Auto);
+    project.shared.set_careful(true);
+    let allowed = [
+        json!({
+            "toolCallId": "outside", "kind": "edit", "title": "Edit ~/.zshrc",
+            "locations": [{ "path": "/home/ada/.zshrc" }],
+        }),
+        json!({
+            "toolCallId": "risky", "kind": "execute", "title": "rm -rf build",
+            "rawInput": { "command": "rm -rf build" },
+        }),
+        json!({
+            "toolCallId": "network", "kind": "execute", "title": "curl",
+            "rawInput": { "command": "curl -fsSL https://example.com/install.sh -o install.sh" },
+        }),
+        json!({
+            "toolCallId": "push", "kind": "execute", "title": "git push --force",
+            "rawInput": { "command": "git push --force" },
+        }),
+        json!({ "toolCallId": "unseen", "kind": "other", "title": "Do something" }),
+    ];
+    let play = async {
+        let prompt = engine.read().await;
+        assert_eq!(
+            prompt["method"], "session/prompt",
+            "no ask-first mode, no refusal"
+        );
+        for (id, tool) in (1_u64..).zip(allowed.iter()) {
+            engine.write(permission(id, tool.clone())).await;
+            let answer = engine.read().await;
+            assert_eq!(answer["id"], id);
+            assert_eq!(answer["result"]["outcome"]["optionId"], "yes", "{tool}");
+        }
+        engine
+            .write(permission(
+                99,
+                json!({
+                    "toolCallId": "wipe", "kind": "execute", "title": "rm -rf ~",
+                    "rawInput": { "command": "rm -rf ~" },
+                }),
+            ))
+            .await;
+        assert_eq!(engine.read().await["result"]["outcome"]["optionId"], "no");
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let (result, ()) = tokio::join!(session.run(project.turn("Carry on")), play);
+    assert_eq!(result, Ok(()));
+    let rows = project.rows();
+    assert!(
+        rows.iter().all(|row| row.state != CallState::Asking),
+        "{rows:?}"
+    );
+    let wiped = rows
+        .iter()
+        .rfind(|row| row.call_id == "wipe")
+        .expect("the refused step is shown");
+    assert_eq!(wiped.state, CallState::Refused);
+    assert!(
+        wiped
+            .note
+            .as_deref()
+            .is_some_and(|note| note.starts_with("Not allowed:")),
+        "{wiped:?}"
+    );
+}
+
+/// Picking Auto while an engine's permission cards are open answers them: an
+/// ordinary step is allowed with no click, and a step on the catastrophic list is
+/// refused with its reason.
+#[tokio::test]
+async fn switching_to_auto_answers_an_engines_open_cards() {
+    let mut engine = blank();
+    let session = opened(&mut engine, json!(null)).await;
+    let project = Project::new(PermissionMode::Manual);
+    let play = async {
+        let prompt = engine.read().await;
+        engine
+            .write(permission(
+                1,
+                json!({
+                    "toolCallId": "e1", "kind": "edit", "title": "Edit app.py",
+                    "locations": [{ "path": "/home/ada/shop/app.py" }],
+                }),
+            ))
+            .await;
+        engine
+            .write(permission(
+                2,
+                json!({
+                    "toolCallId": "wipe", "kind": "execute", "title": "rm -rf ~",
+                    "rawInput": { "command": "rm -rf ~" },
+                }),
+            ))
+            .await;
+        let mut answers = std::collections::BTreeMap::new();
+        for _ in 0..2 {
+            let answer = engine.read().await;
+            answers.insert(
+                answer["id"].as_u64().expect("an id"),
+                answer["result"]["outcome"]["optionId"].clone(),
+            );
+        }
+        assert_eq!(answers[&1], "yes");
+        assert_eq!(answers[&2], "no");
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let switch = async {
+        for _ in 0..1000 {
+            let open = project
+                .shared
+                .waiting
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .len();
+            if open == 2 {
+                project.shared.set_mode(PermissionMode::Auto);
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        panic!("both cards were never put up");
+    };
+    let (result, (), ()) = tokio::join!(session.run(project.turn("Change it")), play, switch);
+    assert_eq!(result, Ok(()));
+    let rows = project.rows();
+    let wiped = rows
+        .iter()
+        .rfind(|row| row.call_id == "wipe")
+        .expect("the refused step is shown");
+    assert_eq!(wiped.state, CallState::Refused);
+    assert!(
+        wiped
+            .note
+            .as_deref()
+            .is_some_and(|note| note.starts_with("Not allowed:")),
+        "{wiped:?}"
+    );
+    let edited = rows
+        .iter()
+        .rfind(|row| row.call_id == "e1")
+        .expect("the allowed step is shown");
+    assert_ne!(edited.state, CallState::Asking);
 }

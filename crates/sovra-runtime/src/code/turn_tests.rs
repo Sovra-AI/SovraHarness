@@ -2092,3 +2092,189 @@ async fn a_command_in_a_folder_that_is_not_there_says_so_and_does_not_blame_the_
         CodeToolOutcome::Failed("Commands aren't available on this computer.".into())
     );
 }
+
+/// The person asked for Auto to "not ask anything and just run". Sovra's own helper
+/// in Auto runs a network command, a risky command and an edit outside the project
+/// with no card at all, even in the careful request after an interruption; each of
+/// them asks in Manual.
+#[tokio::test]
+#[cfg(unix)]
+async fn auto_runs_network_risky_and_outside_steps_without_any_pending_request() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::create_dir(temp.path().join("build")).unwrap();
+    std::fs::write(temp.path().join("build/out.o"), "x").unwrap();
+    let (access, files, events) = setup(PermissionMode::Auto);
+    let mut access = Arc::try_unwrap(access).expect("unique fixture access");
+    access.shared = Arc::new(Shared::new(
+        "auto-runs",
+        temp.path().to_str().unwrap(),
+        PermissionMode::Auto,
+    ));
+    access.shared.set_careful(true);
+    let terminal = crate::terminal::TerminalRuntime::start(
+        Some(crate::terminal::TerminalConfig {
+            settings_path: temp.path().join("terminal.json"),
+            working_dir: temp.path().to_owned(),
+            login_shell: Some("/bin/sh".into()),
+            search_path: None,
+            use_login_env: false,
+        }),
+        access.events.sender(),
+        &tokio::runtime::Handle::current(),
+    )
+    .await;
+    access.commands = terminal.command_host();
+    let access = Arc::new(access);
+    let command = |text: &str| CodeToolRequest::Command {
+        command: text.into(),
+        description: "Auto fixture".into(),
+        timeout_secs: 30,
+        background: false,
+        workdir: String::new(),
+    };
+    let steps = [
+        (
+            "network",
+            // Nothing listens on the discard port, so nothing leaves the computer.
+            command("curl -s --max-time 2 -o /dev/null http://127.0.0.1:9/ ; true"),
+        ),
+        ("risky", command("rm -rf build")),
+        (
+            "outside",
+            CodeToolRequest::Write {
+                path: "/home/ada/elsewhere/notes.md".into(),
+                content: "hello\n".into(),
+            },
+        ),
+    ];
+    let manual = CheckContext {
+        mode: PermissionMode::Manual,
+        sandboxed: false,
+        os: sovra_core::terminal::HostOs::current(),
+    };
+    for (id, request) in steps {
+        // Each of these asks in Manual, so a missing card is Auto's doing.
+        let actions = request.actions(temp.path().to_str().unwrap());
+        assert!(
+            actions.iter().any(|action| matches!(
+                sovra_core::code::decide(
+                    &sovra_core::code::PermissionSet::default(),
+                    action,
+                    manual
+                ),
+                Decision::Ask(_)
+            )),
+            "{id} asks in Manual"
+        );
+        let outcome = tokio::time::timeout(Duration::from_secs(20), access.call(id, request))
+            .await
+            .expect("Auto never waits for the person");
+        assert!(
+            matches!(outcome, CodeToolOutcome::Done(_)),
+            "{id}: {outcome:?}"
+        );
+    }
+    assert!(!temp.path().join("build").exists(), "the risky command ran");
+    assert_eq!(
+        files.get("/home/ada/elsewhere/notes.md").as_deref(),
+        Some("hello\n")
+    );
+    let mut shown = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let Event::Code(CodeEvent::Call { call, .. }) = event {
+            shown.push(call);
+        }
+    }
+    assert!(
+        shown.iter().all(|call| call.state != CallState::Asking),
+        "{shown:?}"
+    );
+}
+
+/// In Auto a step on the catastrophic list is refused at once, with a reason the
+/// agent and the pane both get. The project is in memory and has no terminal, so
+/// nothing here can touch the computer.
+#[tokio::test]
+async fn auto_refuses_passwords_and_keys_at_once_with_a_reason() {
+    let (access, files, events) = setup(PermissionMode::Auto);
+    files.seed("/home/ada/.ssh/id_rsa", "not a real key\n");
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(5),
+        access.call(
+            "keys",
+            CodeToolRequest::Read {
+                path: "/home/ada/.ssh/id_rsa".into(),
+                offset: 1,
+                limit: 10,
+            },
+        ),
+    )
+    .await
+    .expect("refused at once");
+    assert_eq!(
+        outcome,
+        CodeToolOutcome::Refused(
+            "Not allowed: this would read or send where passwords and keys are kept.".into()
+        )
+    );
+    let call = next_call(&events).await;
+    assert_eq!(call.state, CallState::Refused);
+    assert_eq!(
+        call.note.as_deref(),
+        Some("Not allowed: this would read or send where passwords and keys are kept.")
+    );
+}
+
+/// Picking Auto while a card is open answers it: the person chose not to be asked,
+/// so the waiting step runs without a click. A step on the catastrophic list is
+/// refused instead, with its reason. The project is in memory and has no terminal.
+#[tokio::test]
+async fn switching_to_auto_answers_the_cards_already_open() {
+    let (access, memory, events) = setup(PermissionMode::Manual);
+    let running = {
+        let access = Arc::clone(&access);
+        tokio::runtime::Handle::current().spawn(async move { access.call("call_0", edit()).await })
+    };
+    let asking = next_call(&events).await;
+    assert_eq!(asking.state, CallState::Asking);
+    access.shared.set_mode(PermissionMode::Auto);
+    let outcome = tokio::time::timeout(Duration::from_secs(5), running)
+        .await
+        .expect("runs without an answer from the person")
+        .expect("tool call");
+    assert!(matches!(outcome, CodeToolOutcome::Done(_)), "{outcome:?}");
+    assert_eq!(
+        memory.get("src/lib.rs").as_deref(),
+        Some("pub fn add() -> i32 {\n    2\n}\n")
+    );
+
+    let (access, _, events) = setup(PermissionMode::Manual);
+    let running = {
+        let access = Arc::clone(&access);
+        tokio::runtime::Handle::current().spawn(async move {
+            access
+                .call(
+                    "wipe",
+                    CodeToolRequest::Command {
+                        command: "rm -rf ~".into(),
+                        description: "fixture".into(),
+                        timeout_secs: 5,
+                        background: false,
+                        workdir: String::new(),
+                    },
+                )
+                .await
+        })
+    };
+    let asking = next_call(&events).await;
+    assert_eq!(asking.state, CallState::Asking);
+    access.shared.set_mode(PermissionMode::Auto);
+    let outcome = tokio::time::timeout(Duration::from_secs(5), running)
+        .await
+        .expect("settled without an answer from the person")
+        .expect("tool call");
+    assert!(
+        matches!(&outcome, CodeToolOutcome::Refused(reason) if reason.starts_with("Not allowed:")),
+        "{outcome:?}"
+    );
+}

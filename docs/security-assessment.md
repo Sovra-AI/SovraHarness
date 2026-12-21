@@ -171,6 +171,28 @@ are contained by an OS sandbox. Once an ordinary command is approved, its
 program's behavior is a separate trust decision; command-text analysis cannot
 establish all effects of arbitrary executables or scripts. Auto mode should not
 be described as providing the same isolation as plugin WebAssembly.
+
+**Auto mode asks for nothing.** At the person's request, Auto never shows an approval
+card, for the native helper or for an outside engine, including in the careful request
+after an interruption. Ask rules, saved approvals, outside-folder checks, the
+risky-command analysis and unreadable commands all resolve to "run" in Auto, without a
+sandbox. Only configured deny rules and a short catastrophic list refuse a step:
+deleting or overwriting the home folder, the disk root or a whole system folder;
+reading or sending places that hold passwords and keys (project `.docker`, `.kube`,
+`.npmrc`, `credentials` and `secrets` paths excepted; uploads are judged by what a
+command sends, not what it downloads); erasing a disk. Engine delete and move steps of
+a whole place count as wiping it. Switching a session to Auto answers its open cards
+with allow, and both the native dispatcher and the engine client recheck for a deny
+after any answer before the step runs. The list is
+pure text analysis over the parsed command and the launchers it can read
+(`sh -c`, `sudo`, `xargs`, `find -exec`), so anything it cannot read (variables,
+`eval "$X"`, inline interpreter code, a script file) runs; it guards against model
+mistakes, not a determined adversary. Outside engines in Auto stay in their asking
+mode so that each step still reaches this check, and Sovra answers allow-once without
+a card. Messages from an Auto agent to another agent are not held for the person.
+Evidence: [Auto's decision](../crates/sovra-core/src/code/permissions.rs),
+[catastrophic list](../crates/sovra-core/src/code/catastrophe.rs),
+[engine answers](../crates/sovra-runtime/src/code/engine.rs).
 Evidence: [permission decisions](../crates/sovra-core/src/code/permissions.rs),
 [runtime mode selection and shell blocks](../crates/sovra-runtime/src/code.rs).
 The native tool dispatcher evaluates the request actions, refuses deny results,
