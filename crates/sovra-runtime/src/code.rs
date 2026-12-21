@@ -195,6 +195,9 @@ struct Template {
     title: String,
     mode: PermissionMode,
     model: Option<ModelKey>,
+    /// How much it thinks; `None` starts at the default.
+    thinking: Option<sovra_core::ai_tiers::ThinkingLevel>,
+    language: Option<String>,
     worktree_root: Option<String>,
     project: Option<String>,
     engine: Option<String>,
@@ -244,6 +247,7 @@ enum Report {
     /// The copy of the project for a new agent is ready, or couldn't be made.
     AgentCopyMade {
         start: Box<sovra_core::code::AgentStart>,
+        alike: Option<sovra_core::code::goal::Alike>,
         result: Result<git::CreatedWorktree, git::CopyError>,
     },
     /// A helper offers no sign-in of its own: its login command runs in a terminal.
@@ -408,6 +412,8 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::RemoveWorktree { session_id } => Some(session_id),
         CodeCommand::Load
         | CodeCommand::StartAgent(_)
+        // A new agent of its own: the one it was asked from may go on working.
+        | CodeCommand::SeparateGoal { .. }
         // Each agent it names takes it as it stands. One being stopped has no turn
         // to read it in: `tell_agent` keeps its share until the stop has ended and
         // starts it again then, like any agent that is not working.
@@ -1057,9 +1063,13 @@ impl Actor {
                     self.emit(CodeEvent::Error(message)).await;
                 }
             }
-            Report::AgentCopyMade { start, result } => {
-                let title = sovra_core::code::board::title_for(&start.prompt);
-                if let Err(message) = self.agent_copy_made(*start, result).await {
+            Report::AgentCopyMade {
+                start,
+                alike,
+                result,
+            } => {
+                let title = sovra_core::code::goal::start_title(&start.prompt);
+                if let Err(message) = self.agent_copy_made(*start, alike, result).await {
                     self.emit(CodeEvent::AgentNotStarted { title, message })
                         .await;
                 }
@@ -1844,12 +1854,16 @@ impl Actor {
                 self.open(folder, None).await?;
             }
             CodeCommand::StartAgent(start) => {
-                let title = sovra_core::code::board::title_for(&start.prompt);
-                if let Err(message) = self.start_agent(start).await {
+                let title = sovra_core::code::goal::start_title(&start.prompt);
+                if let Err(message) = self.start_agent(start, None).await {
                     self.emit(CodeEvent::AgentNotStarted { title, message })
                         .await;
                 }
             }
+            CodeCommand::SeparateGoal {
+                session_id,
+                objective,
+            } => self.separate_goal(&session_id, &objective).await?,
             CodeCommand::TellAgents {
                 session_ids,
                 message,
@@ -1967,6 +1981,9 @@ impl Actor {
                 self.can_carry_attachments(&session_id, &prompt)?;
                 self.talk_budget.person_spoke(&session_id);
                 if let Some(input) = sovra_core::code::goal::slash_input(&prompt) {
+                    // The same rule as the goal's own controls: a phone or a typed
+                    // message gets the reason, never a goal another tool ignores.
+                    self.own_helper_only(&session_id, "Goals work")?;
                     self.goal_command(session_id, input.to_owned()).await?;
                 } else if self.busy(&session_id) {
                     self.enqueue(&session_id, &prompt, Delivery::Steer).await?;
@@ -2913,6 +2930,8 @@ impl Actor {
                     title,
                     mode: source.mode,
                     model: source.model,
+                    thinking: None,
+                    language: None,
                     worktree_root: Some(created.root.to_string_lossy().into_owned()),
                     project,
                     engine: source.engine,
@@ -3254,14 +3273,35 @@ impl Actor {
             .with_inbox(|inbox| inbox.push(prompt, delivery))
             .is_none()
         {
-            return Err(format!(
-                "{} messages are already waiting. Remove one or wait for the helper.",
-                sovra_core::code::inbox::MAX_WAITING
-            ));
+            return Err(Self::box_full());
         }
         let event = live.shared.inbox_event();
         self.emit(event).await;
         Ok(())
+    }
+
+    /// Whether [`Self::enqueue`] can take one more message for this session. Only the
+    /// actor adds to a box, so the answer holds until it adds the next one; changes
+    /// that go with a message check this first and make none of them when it cannot.
+    fn room_to_wait(&self, session_id: &str) -> Result<(), String> {
+        let live = self
+            .live
+            .get(session_id)
+            .ok_or("Open this session first.")?;
+        if live
+            .shared
+            .with_inbox(|inbox| inbox.messages().len() >= sovra_core::code::inbox::MAX_WAITING)
+        {
+            return Err(Self::box_full());
+        }
+        Ok(())
+    }
+
+    fn box_full() -> String {
+        format!(
+            "{} messages are already waiting. Remove one or wait for the helper.",
+            sovra_core::code::inbox::MAX_WAITING
+        )
     }
 
     /// A turn that was stopped or failed keeps what was typed meanwhile, but a
@@ -4956,6 +4996,8 @@ impl Actor {
                 title,
                 mode: session.mode,
                 model: session.model.clone(),
+                thinking: None,
+                language: None,
                 worktree_root: session.worktree_root.clone(),
                 project: session.project.clone(),
                 engine: None,
@@ -5127,6 +5169,8 @@ impl Actor {
                 title,
                 mode: session.mode,
                 model: session.model.clone(),
+                thinking: None,
+                language: None,
                 worktree_root: session.worktree_root.clone(),
                 project: session.project.clone(),
                 engine: None,
@@ -6144,6 +6188,10 @@ impl Actor {
             session.title = like.title;
             session.mode = like.mode.effective(false);
             session.model = like.model;
+            if let Some(thinking) = like.thinking {
+                session.thinking = thinking;
+            }
+            session.language = like.language;
             session.worktree_root = like.worktree_root;
             session.project = like.project;
             session.engine = like.engine;

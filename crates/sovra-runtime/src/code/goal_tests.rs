@@ -390,7 +390,14 @@ async fn goal_pause_clear_and_replacement_cancel_pending_reviews() {
         match control {
             "pause" => assert_eq!(changed.as_ref().unwrap().status, GoalStatus::Paused),
             "clear" => assert!(changed.is_none()),
-            _ => assert!(changed.as_ref().unwrap().id > initial.id),
+            // New words for a goal it still works on are one more point of that
+            // goal: the same goal, at a revision the held review cannot settle.
+            _ => {
+                let added = changed.as_ref().unwrap();
+                assert_eq!(added.id, initial.id);
+                assert!(added.revision > initial.revision);
+                assert!(added.objective.ends_with(&format!("Also: {control}")));
+            }
         }
         release.send(()).unwrap();
         // A command acknowledgement fences actor processing without a timing-only assertion.
@@ -475,6 +482,426 @@ async fn goal_missing_model_and_failed_save_preserve_user_control() {
     assert_eq!(goal_event(&client).await.unwrap(), paused);
     stop(client).await;
     assert_eq!(std::fs::read(path).unwrap(), saved);
+}
+
+/// Waits until the reviewer has been asked about the goal, so it is between turns.
+async fn review_asked(server: &http::Server) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !server.requests.lock().unwrap().iter().any(|request| {
+            request.body["messages"]
+                .to_string()
+                .contains("independent reviewer")
+        }) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+/// `/goal <words>` sent to an agent that already has a goal, from somewhere that
+/// cannot ask (a phone's message), joins that goal, says so, and sends it on now.
+#[tokio::test]
+async fn goal_words_for_an_agent_with_a_goal_are_added_to_it_and_it_goes_on_now() {
+    let root = tempfile::tempdir().unwrap();
+    let (release, gate) = std::sync::mpsc::channel();
+    let server = server(Some(Arc::new(Mutex::new(gate))));
+    let client = model_client(root.path(), &server).await;
+    let session = open(&client, root.path()).await;
+    goal_command(&client, &session, "Read evidence.txt");
+    let initial = goal_event(&client).await.unwrap();
+    review_asked(&server).await;
+    send(
+        &client,
+        CodeCommand::Send {
+            session_id: session.id.clone(),
+            prompt: "/goal Also say what it contains".into(),
+        },
+    );
+    let added = goal_event(&client).await.unwrap();
+    assert_eq!(added.id, initial.id);
+    assert!(added.revision > initial.revision);
+    assert_eq!(added.status, GoalStatus::Active);
+    assert_eq!(
+        added.objective,
+        "Read evidence.txt\n\nAlso: Also say what it contains"
+    );
+    let told = next_matching(&client, |event| matches!(event, CodeEvent::Notice { .. })).await;
+    assert!(
+        matches!(&told, CodeEvent::Notice { text, .. } if text.contains("Added to its current goal")),
+        "{told:?}"
+    );
+    // Not left for the held review: a new worker turn starts with the added words.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !server.requests.lock().unwrap().iter().any(|request| {
+            let messages = request.body["messages"].to_string();
+            !messages.contains("independent reviewer")
+                && messages.contains("The person added to this goal")
+        }) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the agent was sent on with the added words");
+    for _ in 0..3 {
+        let _ = release.send(());
+    }
+    stop(client).await;
+    let (_, book) = super::super::store::Store::open(root.path().join("code")).unwrap();
+    let kept = &book.goals[&session.id];
+    assert_eq!(kept.id, initial.id);
+    assert!(kept.objective.contains("Also say what it contains"));
+}
+
+/// A model whose worker turns stay in the middle of their first step until
+/// `release` is sent once for each; its reviews say the goal is met.
+fn working_server() -> (http::Server, std::sync::mpsc::Sender<()>) {
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = Arc::new(Mutex::new(held));
+    let server = http::Server::concurrent(move |request: &http::Request| {
+        if request.path == "/v1/models" {
+            return http::Reply::json(
+                &json!({"data":[{"id":"goal-model","supported_parameters":["tools"]}]}),
+            );
+        }
+        if request.body["messages"]
+            .to_string()
+            .contains("independent reviewer")
+        {
+            return reply(
+                &json!({"role":"assistant","content":"{\"verdict\":\"done\",\"reason\":\"Read\"}"}),
+                "stop",
+                request.body["stream"] == true,
+            );
+        }
+        let chunk = json!({"id":"g","object":"chat.completion.chunk","created":1,"model":"goal-model","choices":[{"index":0,"delta":{"role":"assistant","content":"Working"},"finish_reason":null}]});
+        http::Reply {
+            status: 200,
+            content_type: "text/event-stream",
+            body: format!("data: {chunk}\n\n"),
+            tail: Some((held.clone(), "data: [DONE]\n\n".into())),
+        }
+    });
+    (server, release)
+}
+
+/// Added while the helper is in the middle of its turn, the words reach it at its
+/// next step instead of waiting for the turn to end.
+#[tokio::test]
+async fn goal_words_added_while_the_helper_works_reach_its_next_step() {
+    let root = tempfile::tempdir().unwrap();
+    let (server, release) = working_server();
+    let client = model_client(root.path(), &server).await;
+    let session = open(&client, root.path()).await;
+    goal_command(&client, &session, "Read evidence.txt");
+    let initial = goal_event(&client).await.unwrap();
+    next_matching(&client, |event| matches!(event, CodeEvent::Delta { .. })).await;
+    goal_command(&client, &session, "Also say what it contains");
+    let added = goal_event(&client).await.unwrap();
+    assert_eq!(added.id, initial.id);
+    assert!(added.objective.ends_with("Also: Also say what it contains"));
+    let waiting = next_matching(&client, |event| matches!(event, CodeEvent::Inbox { .. })).await;
+    let CodeEvent::Inbox { messages, .. } = waiting else {
+        unreachable!()
+    };
+    assert!(
+        messages.iter().any(
+            |message| message.delivery == sovra_core::code::inbox::Delivery::Steer
+                && message
+                    .text
+                    .contains("The person added to this goal: Also say what it contains")
+        ),
+        "{messages:?}"
+    );
+    for _ in 0..4 {
+        let _ = release.send(());
+    }
+    stop(client).await;
+}
+
+/// Words that cannot reach a working helper because its box is full change
+/// nothing: the goal stays as it was and nobody is told they were added. Sent again
+/// once there is room, they are added once.
+#[tokio::test]
+async fn goal_words_a_full_box_cannot_take_leave_the_goal_unchanged_and_a_retry_adds_them_once() {
+    use sovra_core::code::inbox::MAX_WAITING;
+    let root = tempfile::tempdir().unwrap();
+    let (server, release) = working_server();
+    let client = model_client(root.path(), &server).await;
+    let session = open(&client, root.path()).await;
+    goal_command(&client, &session, "Read evidence.txt");
+    let initial = goal_event(&client).await.unwrap();
+    next_matching(&client, |event| matches!(event, CodeEvent::Delta { .. })).await;
+    for n in 0..MAX_WAITING {
+        send(
+            &client,
+            CodeCommand::Send {
+                session_id: session.id.clone(),
+                prompt: format!("Note {n}"),
+            },
+        );
+    }
+    let full = next_for(
+        &client,
+        |event| matches!(event, CodeEvent::Inbox { messages, .. } if messages.len() == MAX_WAITING),
+    )
+    .await;
+    let CodeEvent::Inbox { messages, .. } = full else {
+        unreachable!()
+    };
+    goal_command(&client, &session, "Also say what it contains");
+    let refused = next_matching(&client, |event| {
+        matches!(
+            event,
+            CodeEvent::Error(_) | CodeEvent::GoalChanged { .. } | CodeEvent::Notice { .. }
+        )
+    })
+    .await;
+    assert!(
+        matches!(&refused, CodeEvent::Error(message) if message.contains("already waiting")),
+        "{refused:?}"
+    );
+    send(
+        &client,
+        CodeCommand::Unqueue {
+            session_id: session.id.clone(),
+            id: messages[0].id,
+        },
+    );
+    next_for(&client, |event| {
+        matches!(event, CodeEvent::Inbox { messages, .. } if messages.len() == MAX_WAITING - 1)
+    })
+    .await;
+    goal_command(&client, &session, "Also say what it contains");
+    let added = goal_event(&client).await.unwrap();
+    assert_eq!(added.id, initial.id);
+    assert_eq!(
+        added.objective,
+        "Read evidence.txt\n\nAlso: Also say what it contains"
+    );
+    for _ in 0..30 {
+        let _ = release.send(());
+    }
+    stop(client).await;
+}
+
+/// A new agent asked to start on `/goal <words>` whose first step cannot be sent
+/// keeps the goal, paused with the reason, and an empty box: the words put back
+/// there would be asked about as a second goal, or added to the one it has.
+#[tokio::test]
+async fn a_goal_start_that_cannot_be_sent_keeps_the_paused_goal_and_not_the_words() {
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("club");
+    // The project asks for a model that no connection in Models serves, so the
+    // first step is refused before it is sent.
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        project.join("opencode.json"),
+        r#"{"model":"nowhere/missing-model"}"#,
+    )
+    .unwrap();
+    let client = client(&root.path().join("code"));
+    send(
+        &client,
+        CodeCommand::StartAgent(sovra_core::code::AgentStart {
+            folder: project.to_string_lossy().into_owned(),
+            prompt: "/goal Fix the login".into(),
+            engine: None,
+            mode: PermissionMode::Manual,
+            own_copy: false,
+            starting_point: sovra_core::code::starting_point::StartingPoint::Never,
+            feature: None,
+        }),
+    );
+    let CodeEvent::Opened(started) =
+        next_matching(&client, |event| matches!(event, CodeEvent::Opened(_))).await
+    else {
+        unreachable!()
+    };
+    let not_started = next_for(&client, |event| {
+        matches!(
+            event,
+            CodeEvent::AgentNotStarted { .. } | CodeEvent::DraftSaved { .. }
+        )
+    })
+    .await;
+    assert!(
+        matches!(&not_started, CodeEvent::AgentNotStarted { title, .. } if title == "Fix the login"),
+        "{not_started:?}"
+    );
+    stop(client).await;
+    let (_, book) = super::super::store::Store::open(root.path().join("code")).unwrap();
+    let goal = &book.goals[&started.id];
+    assert_eq!(goal.objective, "Fix the login");
+    assert_eq!(goal.status, GoalStatus::Paused);
+    let kept = book
+        .sessions
+        .iter()
+        .find(|session| session.id == started.id)
+        .unwrap();
+    assert_eq!(kept.draft, "");
+}
+
+/// "Start it as a separate goal": a new agent beside this one, with the same mode,
+/// starts on the new words at once; the first agent keeps its own goal.
+#[tokio::test]
+async fn a_separate_goal_starts_a_new_agent_and_the_first_keeps_its_goal() {
+    let root = tempfile::tempdir().unwrap();
+    let (release, gate) = std::sync::mpsc::channel();
+    let server = server(Some(Arc::new(Mutex::new(gate))));
+    let client = model_client(root.path(), &server).await;
+    let session = open(&client, root.path()).await;
+    send(
+        &client,
+        CodeCommand::SetMode {
+            session_id: session.id.clone(),
+            mode: PermissionMode::AcceptEdits,
+        },
+    );
+    next_matching(&client, |event| {
+        matches!(event, CodeEvent::ModeChanged { .. })
+    })
+    .await;
+    // The model, thinking and language chosen for this agent go with the new one.
+    let model = ModelKey {
+        connection_id: "goal".into(),
+        model_id: "goal-model".into(),
+    };
+    for command in [
+        CodeCommand::SetModel {
+            session_id: session.id.clone(),
+            model: Some(model.clone()),
+        },
+        CodeCommand::SetThinking {
+            session_id: session.id.clone(),
+            level: sovra_core::ai_tiers::ThinkingLevel::High,
+        },
+        CodeCommand::SetLanguage {
+            session_id: session.id.clone(),
+            language: Some("Rust".into()),
+        },
+    ] {
+        send(&client, command);
+    }
+    next_matching(&client, |event| {
+        matches!(event, CodeEvent::LanguageChanged { .. })
+    })
+    .await;
+    goal_command(&client, &session, "Read evidence.txt");
+    let first = goal_event(&client).await.unwrap();
+    review_asked(&server).await;
+    send(
+        &client,
+        CodeCommand::SeparateGoal {
+            session_id: session.id.clone(),
+            objective: "Read evidence.txt aloud".into(),
+        },
+    );
+    let CodeEvent::Opened(beside) = next_matching(&client, |event| {
+        matches!(
+            event,
+            CodeEvent::Opened(_) | CodeEvent::AgentNotStarted { .. } | CodeEvent::Error(_)
+        )
+    })
+    .await
+    else {
+        panic!("no new agent");
+    };
+    assert_ne!(beside.id, session.id);
+    assert_eq!(beside.folder, session.folder);
+    assert_eq!(beside.mode, PermissionMode::AcceptEdits);
+    assert_eq!(beside.engine, None);
+    assert_eq!(beside.model, Some(model));
+    assert_eq!(beside.thinking, sovra_core::ai_tiers::ThinkingLevel::High);
+    assert_eq!(beside.language.as_deref(), Some("Rust"));
+    let started = next_for(&client, |event| {
+        matches!(
+            event,
+            CodeEvent::GoalChanged { goal: Some(_), .. } | CodeEvent::Error(_)
+        )
+    })
+    .await;
+    let CodeEvent::GoalChanged {
+        session_id,
+        goal: Some(goal),
+    } = started
+    else {
+        panic!("{started:?}");
+    };
+    assert_eq!(session_id, beside.id);
+    assert_eq!(goal.objective, "Read evidence.txt aloud");
+    assert!(goal.id > first.id);
+    for _ in 0..4 {
+        let _ = release.send(());
+    }
+    stop(client).await;
+    let (_, book) = super::super::store::Store::open(root.path().join("code")).unwrap();
+    assert_eq!(book.goals[&session.id].objective, first.objective);
+    assert_eq!(book.goals[&session.id].id, first.id);
+    assert_eq!(book.goals[&beside.id].objective, "Read evidence.txt aloud");
+}
+
+/// A goal that is met is replaced by new words, at once and without a question.
+#[tokio::test]
+async fn goal_words_after_a_goal_is_met_start_a_new_goal_now() {
+    let root = tempfile::tempdir().unwrap();
+    let server = server(None);
+    let client = model_client(root.path(), &server).await;
+    let session = open(&client, root.path()).await;
+    goal_command(&client, &session, "Read evidence.txt twice");
+    let initial = goal_event(&client).await.unwrap();
+    let _continued = goal_event(&client).await.unwrap();
+    let met = goal_event(&client).await.unwrap();
+    assert_eq!(met.status, GoalStatus::Complete);
+    goal_command(&client, &session, "Read evidence.txt once more");
+    let next = goal_event(&client).await.unwrap();
+    assert!(next.id > initial.id);
+    assert_eq!(next.objective, "Read evidence.txt once more");
+    assert_eq!(next.status, GoalStatus::Active);
+    stop(client).await;
+}
+
+/// Another company's tool has no goals: `/goal` from a phone or typed, and a
+/// separate goal, are refused with the reason rather than saved and ignored.
+#[tokio::test]
+async fn goal_words_for_another_companys_tool_are_refused_with_the_reason() {
+    let root = tempfile::tempdir().unwrap();
+    let client = client(&root.path().join("code"));
+    let session = open(&client, root.path()).await;
+    send(
+        &client,
+        CodeCommand::SetEngine {
+            session_id: session.id.clone(),
+            engine: Some("claude".into()),
+        },
+    );
+    next_for(&client, |event| {
+        matches!(event, CodeEvent::EngineChanged { .. })
+    })
+    .await;
+    for command in [
+        CodeCommand::Send {
+            session_id: session.id.clone(),
+            prompt: "/goal Fix the login".into(),
+        },
+        CodeCommand::SeparateGoal {
+            session_id: session.id.clone(),
+            objective: "Fix the login".into(),
+        },
+    ] {
+        send(&client, command);
+        let refused = next_matching(&client, |event| {
+            matches!(event, CodeEvent::Error(_) | CodeEvent::GoalChanged { .. })
+        })
+        .await;
+        assert!(
+            matches!(&refused, CodeEvent::Error(message) if message.contains("Sovra's own helper")),
+            "{refused:?}"
+        );
+    }
+    stop(client).await;
+    let (_, book) = super::super::store::Store::open(root.path().join("code")).unwrap();
+    assert!(!book.goals.contains_key(&session.id));
 }
 
 /// The next turn start or end for one session, whatever else arrives meanwhile.

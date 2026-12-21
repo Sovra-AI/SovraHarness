@@ -36,6 +36,10 @@ mod start;
 #[path = "code_several.rs"]
 mod several;
 
+/// `/goal` for an agent that already has a goal: added to it or started apart.
+#[path = "code_goal_choice.rs"]
+mod goal_choice;
+
 /// The next Code command, looking past what the page asks for on its own: the
 /// project's folder, the saved conversation of an agent whose pane shows, and which
 /// helpers are here when New agent opens.

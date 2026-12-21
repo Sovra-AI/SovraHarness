@@ -1,7 +1,22 @@
-//! A compact, persistent goal status beside the Code composer.
+//! A compact, persistent goal status beside the Code composer, and the question
+//! asked when an agent that has a goal is given another.
 
 use super::*;
-use sovra_core::code::goal::{GoalState, GoalStatus};
+use sovra_core::code::goal::{GoalState, GoalStatus, Placement};
+
+/// `/goal <words>` typed for an agent whose goal is active or paused: the words stay
+/// in its box until the person says where they go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct GoalChoice {
+    pub(super) session_id: String,
+    pub(super) objective: String,
+    /// What was typed, to empty the box once the choice is made and accepted.
+    pub(super) prompt: String,
+}
+
+/// What the question says, for the screen and for a screen reader.
+pub(super) const GOAL_CHOICE_QUESTION: &str =
+    "This agent already has a goal. Add these words to it, or start them as a separate goal?";
 
 impl CodeView {
     /// One line above the message box: the goal's state, what it is, and the one or
@@ -132,5 +147,187 @@ impl CodeView {
             );
         }
         panel.into_any_element()
+    }
+
+    /// Sends `input` for `session_id`'s goal, or with `separate` as the goal of a
+    /// new agent beside it. The box is emptied once the runtime accepts it.
+    pub(super) fn send_goal(
+        &mut self,
+        session_id: String,
+        input: String,
+        separate: bool,
+        prompt: String,
+        cx: &mut Context<Self>,
+    ) {
+        let command = if separate {
+            CodeCommand::SeparateGoal {
+                session_id: session_id.clone(),
+                objective: input.clone(),
+            }
+        } else {
+            CodeCommand::Goal {
+                session_id: session_id.clone(),
+                input: input.clone(),
+            }
+        };
+        match cx.global::<RuntimeClient>().0.send(Command::Code(command)) {
+            Ok(()) => {
+                self.notice = None;
+                self.submitted_goals.insert(
+                    session_id,
+                    SubmittedGoal {
+                        input,
+                        prompt,
+                        accepted: false,
+                        separate,
+                    },
+                );
+            }
+            Err(error) => self.notice = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    /// A separate goal's new agent could not start: its words are still in the box
+    /// they were typed in, and the reason is shown on every Code page, the Agents
+    /// page included. Sending them again is not mistaken for a repeat.
+    pub(super) fn separate_goal_failed(&mut self, message: &str) {
+        let before = self.submitted_goals.len();
+        self.submitted_goals
+            .retain(|_, submitted| !submitted.separate || submitted.accepted);
+        if self.submitted_goals.len() != before {
+            self.notice = Some(message.to_owned());
+        }
+    }
+
+    /// Empties an agent's box once the goal typed in it was accepted, wherever the
+    /// box is shown: its conversation or its pane on the Agents page.
+    pub(super) fn settle_goal_draft(
+        &mut self,
+        session_id: &str,
+        draft: &Entity<TextareaState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .submitted_goals
+            .get(session_id)
+            .is_some_and(|submitted| submitted.accepted)
+            && let Some(submitted) = self.submitted_goals.remove(session_id)
+            && draft.read(cx).value().as_ref() == submitted.prompt
+        {
+            draft.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+    }
+
+    /// The person's answer to [`GOAL_CHOICE_QUESTION`].
+    fn place_goal(&mut self, placement: Option<Placement>, cx: &mut Context<Self>) {
+        let Some(choice) = self.goal_choice.take() else {
+            return;
+        };
+        let separate = match placement {
+            // Cancel: the words stay in the box, as typed.
+            None => {
+                cx.notify();
+                return;
+            }
+            Some(Placement::AddToCurrent) => false,
+            Some(Placement::Separate) => true,
+        };
+        self.send_goal(
+            choice.session_id,
+            choice.objective,
+            separate,
+            choice.prompt,
+            cx,
+        );
+    }
+
+    /// Asked in place, under the box the words were typed in. `place` tells the
+    /// conversation's copy (`chat`) from a pane's (`card`).
+    pub(super) fn goal_choice_panel(
+        &self,
+        place: &str,
+        session_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let choice = self
+            .goal_choice
+            .as_ref()
+            .filter(|choice| choice.session_id == session_id)?;
+        let t = design::tokens(cx);
+        let id = |what: &str| {
+            gpui_kit::SharedString::from(format!("code-{place}-goal-{what}-{session_id}"))
+        };
+        let words = format!("“{}”", choice.objective);
+        let actions = h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .gap(t.space.compact)
+            .child(
+                design::primary_button(id("add"), "Add to its current goal", cx)
+                    .small()
+                    .accessibility_label("Add these words to its current goal")
+                    .tooltip("The agent goes on with its goal, now including these words")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.place_goal(Some(Placement::AddToCurrent), cx);
+                    })),
+            )
+            .child(
+                design::button(id("separate"), "Start it as a separate goal", cx)
+                    .small()
+                    .accessibility_label("Start these words as a separate goal")
+                    .tooltip(
+                        "A new agent on this project works on it now, the same way; this one keeps its goal",
+                    )
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.place_goal(Some(Placement::Separate), cx);
+                    })),
+            )
+            .child(
+                design::button(id("cancel"), "Cancel", cx)
+                    .small()
+                    .ghost()
+                    .accessibility_label("Cancel and keep the words in the box")
+                    .on_click(cx.listener(|view, _, _, cx| view.place_goal(None, cx))),
+            );
+        Some(
+            v_flex()
+                .id(id("choice"))
+                .test_support()
+                .role(Role::Group)
+                .aria_label(GOAL_CHOICE_QUESTION)
+                .w_full()
+                .min_w_0()
+                .flex_shrink_0()
+                .gap(t.space.compact)
+                .p(t.space.small)
+                .rounded(t.radius.small)
+                .sovra_surface(Surface::Subtle, cx)
+                .child(
+                    div()
+                        .id(id("question"))
+                        .test_support()
+                        .role(Role::Status)
+                        .aria_label(format!("{GOAL_CHOICE_QUESTION} {words}"))
+                        .w_full()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Body, cx)
+                        .child(GOAL_CHOICE_QUESTION),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(words),
+                )
+                .child(actions)
+                .into_any_element(),
+        )
     }
 }

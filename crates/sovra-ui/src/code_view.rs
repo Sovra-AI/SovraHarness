@@ -226,6 +226,9 @@ struct SubmittedGoal {
     input: String,
     prompt: String,
     accepted: bool,
+    /// Started as the goal of a new agent beside this one: its acceptance there
+    /// empties this agent's box.
+    separate: bool,
 }
 
 /// Who asked for the project a command opens.
@@ -471,6 +474,9 @@ pub(crate) struct CodeView {
     panes: panes::Panes,
     drafts: BTreeMap<String, Draft>,
     submitted_goals: BTreeMap<String, SubmittedGoal>,
+    /// New goal words for an agent that already has a goal, waiting for the person
+    /// to add them to that goal or start them apart.
+    goal_choice: Option<goal::GoalChoice>,
     goal_details: BTreeSet<String>,
     session_list: ListState,
     shown_sessions: Vec<String>,
@@ -836,6 +842,7 @@ impl CodeView {
             panes: panes::Panes::default(),
             drafts: BTreeMap::new(),
             submitted_goals: BTreeMap::new(),
+            goal_choice: None,
             goal_details: BTreeSet::new(),
             // The list only measures rows inside its overdraw and cannot scroll past
             // measured rows: with none, a header that exactly fills a short pane hides
@@ -1199,8 +1206,15 @@ impl CodeView {
             CodeEvent::GoalAccepted { session_id, input } => {
                 if let Some(submitted) = self.submitted_goals.get_mut(session_id)
                     && submitted.input == *input
+                    && !submitted.separate
                 {
                     submitted.accepted = true;
+                }
+                // A separate goal is accepted by the new agent it started.
+                for submitted in self.submitted_goals.values_mut() {
+                    if submitted.separate && submitted.input == *input {
+                        submitted.accepted = true;
+                    }
                 }
             }
             CodeEvent::Error(_) => {
@@ -1221,6 +1235,7 @@ impl CodeView {
             }
             CodeEvent::AgentNotStarted { title, message } => {
                 self.agent_not_started(title, message);
+                self.separate_goal_failed(message);
             }
             CodeEvent::Opened(session) => {
                 if !self.rail_fits() {
@@ -1571,26 +1586,26 @@ impl CodeView {
             {
                 return;
             }
-            let input = input.to_owned();
-            let command = CodeCommand::Goal {
-                session_id: session_id.to_owned(),
-                input: input.clone(),
-            };
-            match cx.global::<RuntimeClient>().0.send(Command::Code(command)) {
-                Ok(()) => {
-                    self.notice = None;
-                    self.submitted_goals.insert(
-                        session_id.to_owned(),
-                        SubmittedGoal {
-                            input,
-                            prompt,
-                            accepted: false,
-                        },
-                    );
-                }
-                Err(error) => self.notice = Some(error.to_string()),
+            let has = self
+                .shell
+                .upgrade()
+                .and_then(|shell| shell.read(cx).state.code.goals.get(session_id).cloned());
+            // An agent working toward a goal is asked whether these words join it.
+            if let Ok(sovra_core::code::goal::GoalInput::Set(objective)) =
+                sovra_core::code::goal::parse_input(input)
+                && sovra_core::code::goal::new_objective(has.as_ref())
+                    == sovra_core::code::goal::NewObjective::Choose
+            {
+                self.notice = None;
+                self.goal_choice = Some(goal::GoalChoice {
+                    session_id: session_id.to_owned(),
+                    objective,
+                    prompt,
+                });
+                cx.notify();
+                return;
             }
-            cx.notify();
+            self.send_goal(session_id.to_owned(), input.to_owned(), false, prompt, cx);
             return;
         }
         // `!command` runs it yourself, as OpenCode's shell mode does.
@@ -3414,15 +3429,7 @@ impl CodeView {
                 }
             }
         }
-        if self
-            .submitted_goals
-            .get(&session.id)
-            .is_some_and(|submitted| submitted.accepted)
-            && let Some(submitted) = self.submitted_goals.remove(&session.id)
-            && draft.read(cx).value().as_ref() == submitted.prompt
-        {
-            draft.update(cx, |input, cx| input.set_value("", window, cx));
-        }
+        self.settle_goal_draft(&session.id, &draft, window, cx);
         let text = draft.read(cx).value().to_string();
         let saved = text == session.draft;
         let running = transcript.is_some_and(|t| t.running);
@@ -3656,6 +3663,7 @@ impl CodeView {
             } else {
                 "Saving draft"
             });
+        let goal_choice = self.goal_choice_panel("chat", &session.id, cx);
         let draft_error = snapshot.draft_error.clone().map(|error| {
             div()
                 .w_full()
@@ -3898,7 +3906,8 @@ impl CodeView {
                         .children(mention_menu)
                         .children(modes)
                         .children(draft_error)
-                        .child(field),
+                        .child(field)
+                        .children(goal_choice),
                 ),
             )
             .into_any_element()

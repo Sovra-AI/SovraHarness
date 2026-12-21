@@ -594,7 +594,10 @@ This is not the same as a [goal the helper keeps working toward](code-tab.md#kee
 (`/goal`). That one belongs to a single agent: Sovra checks the result after each
 request and sends the agent on again. It is never copied to another agent, because
 two agents would then loop over the same work. The overall goal starts nothing: it
-is only told, and each agent does just what it was asked.
+is only told, and each agent does just what it was asked. Typing `/goal <words>` in
+the pane of an agent that already has such a goal asks whether to add the words to
+it or start them as a separate goal in a new agent beside it, which joins the same
+overall goal.
 
 ### One message to several agents
 

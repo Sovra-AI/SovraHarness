@@ -549,10 +549,18 @@ pub enum CodeCommand {
         session_id: String,
         id: u64,
     },
-    /// Sets, pauses, resumes, clears or describes this session's coding goal.
+    /// Sets, pauses, resumes, clears or describes this session's coding goal. New
+    /// words for an agent whose goal is active or paused are added to that goal
+    /// ([`goal::NewObjective::Choose`]); a goal that is met is replaced.
     Goal {
         session_id: String,
         input: String,
+    },
+    /// Starts `objective` as a goal of its own in a new agent beside this one
+    /// ([`goal::separate_start`]); this agent keeps its goal.
+    SeparateGoal {
+        session_id: String,
+        objective: String,
     },
     /// Lets an interrupted agent go on with what it was doing, after checking what may
     /// already have happened ([`CodeEvent::Unfinished`]).

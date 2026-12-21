@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use sovra_core::code::agent_talk;
 use sovra_core::code::board::{self, AgentState};
 use sovra_core::code::feature::{self, Feature, Reach, Reached};
+use sovra_core::code::goal::Alike;
 use sovra_core::code::starting_point::{NoCopy, StartingPoint};
 use sovra_core::code::{AgentStart, CodeSessionSummary, inbox::Delivery};
 
@@ -50,7 +51,13 @@ impl Talk {
 impl Actor {
     /// Starts a new agent on a task. Making a copy of the project is slow, so it runs
     /// in a task and [`Self::agent_copy_made`] carries on.
-    pub(super) async fn start_agent(&mut self, mut start: AgentStart) -> Result<(), String> {
+    /// `alike` gives it the model, thinking and language of the agent it was asked
+    /// from (a separate goal); `None` follows the project's.
+    pub(super) async fn start_agent(
+        &mut self,
+        mut start: AgentStart,
+        alike: Option<Alike>,
+    ) -> Result<(), String> {
         if start.prompt.trim().is_empty() {
             return Err("Describe what you'd like the agent to do.".into());
         }
@@ -75,7 +82,7 @@ impl Actor {
                 .await
                 .map_err(|error| format!("Couldn't create the folder {}: {error}", start.folder))?;
             let folder = start.folder.clone();
-            return self.open_agent(start, folder, None, None).await;
+            return self.open_agent(start, alike, folder, None, None).await;
         }
         // A project that is new today has no folder yet; it gets one, and a starting
         // point when the person agrees.
@@ -102,6 +109,7 @@ impl Actor {
                     )
                     .await,
                     start: Box::new(start),
+                    alike,
                 },
                 Err(answer) => Report::AgentCopyRefused {
                     start: Box::new(start),
@@ -127,12 +135,12 @@ impl Actor {
             // Nobody can be asked from a phone: it is told like any start that failed.
             (NoCopyYet::Ask { .. }, StartingPoint::Never | StartingPoint::Save) => {
                 CodeEvent::AgentNotStarted {
-                    title: board::title_for(&start.prompt),
+                    title: sovra_core::code::goal::start_title(&start.prompt),
                     message: NoCopy::NothingSaved.words(),
                 }
             }
             (NoCopyYet::No(reason), StartingPoint::Never) => CodeEvent::AgentNotStarted {
-                title: board::title_for(&start.prompt),
+                title: sovra_core::code::goal::start_title(&start.prompt),
                 message: reason,
             },
             (NoCopyYet::No(reason), StartingPoint::Ask | StartingPoint::Save) => {
@@ -145,6 +153,7 @@ impl Actor {
     pub(super) async fn agent_copy_made(
         &mut self,
         start: AgentStart,
+        alike: Option<Alike>,
         result: Result<git::CreatedWorktree, git::CopyError>,
     ) -> Result<(), String> {
         let created = result.map_err(|error| error.words())?;
@@ -158,7 +167,7 @@ impl Actor {
         let folder = created.folder.to_string_lossy().into_owned();
         let root = created.root.to_string_lossy().into_owned();
         let result = self
-            .open_agent(start, folder, Some(root.clone()), Some(project))
+            .open_agent(start, alike, folder, Some(root.clone()), Some(project))
             .await;
         if result.is_err()
             && !self
@@ -180,6 +189,7 @@ impl Actor {
     async fn open_agent(
         &mut self,
         start: AgentStart,
+        alike: Option<Alike>,
         folder: String,
         worktree_root: Option<String>,
         project: Option<String>,
@@ -192,13 +202,23 @@ impl Actor {
             }
             None => None,
         };
+        // A first request that is `/goal <objective>` starts that goal, as it does
+        // typed in the agent's own box. Another company's tool has no goals: it
+        // gets the words as they were typed.
+        let objective = start
+            .engine
+            .is_none()
+            .then(|| sovra_core::code::goal::start_objective(&start.prompt))
+            .flatten();
         self.open_session(
             folder,
             None,
             Some(Template {
-                title: board::title_for(&start.prompt),
+                title: board::title_for(objective.as_deref().unwrap_or(&start.prompt)),
                 mode: start.mode,
-                model: None,
+                model: alike.as_ref().and_then(|alike| alike.model.clone()),
+                thinking: alike.as_ref().map(|alike| alike.thinking),
+                language: alike.and_then(|alike| alike.language),
                 worktree_root,
                 project,
                 engine: start.engine,
@@ -209,11 +229,20 @@ impl Actor {
         let session = self.book.sessions[0].clone();
         debug_assert_ne!(before.as_deref(), Some(session.id.as_str()));
         self.talk_budget.person_spoke(&session.id);
-        let Err(message) = self.send(session.id.clone(), start.prompt.clone()).await else {
+        let goal = objective.is_some();
+        let sent = match objective {
+            Some(objective) => self.goal_command(session.id.clone(), objective).await,
+            None => self.send(session.id.clone(), start.prompt.clone()).await,
+        };
+        let Err(message) = sent else {
             return Ok(());
         };
-        // The session is there and its request is not lost: it waits in the box.
-        self.keep_draft(&session, start.prompt).await?;
+        // The session is there and its request is not lost: a goal that was saved
+        // waits paused, with the reason and Resume beside it. Its words back in the
+        // box would be taken for a second goal. Any other request waits in the box.
+        if !(goal && self.book.goals.contains_key(&session.id)) {
+            self.keep_draft(&session, start.prompt).await?;
+        }
         Err(message)
     }
 

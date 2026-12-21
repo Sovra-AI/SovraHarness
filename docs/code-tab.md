@@ -486,11 +486,31 @@ is open, because they are about its goal.
   objective; a completed goal stays complete. These commands never replace the
   objective with the word “continue”.
 - `/goal clear` removes the saved goal without deleting files or conversation.
-- A new objective replaces the old one. If a turn is running, it starts when that
-  turn finishes. Pause, clear and replacement cancel any pending review.
+- `/goal <objective>` for a helper whose goal is active or paused asks, under the
+  box you typed in (the conversation's box or the helper's pane on **Agents**):
+  - **Add to its current goal** adds your words to the goal as one more point
+    (“Also: …”). A helper at work reads them at its next step and the whole goal is
+    reviewed when its turn ends; one that is not working goes on with them now.
+  - **Start it as a separate goal** starts a new helper on the same project, with
+    the same helper, model, thinking, language, asking mode, own-copy choice and
+    overall goal, working on your words at once. The first helper keeps its goal.
+    If the new helper cannot start working (no model connection, say), it keeps
+    the goal paused with the reason, and **Resume** starts it.
+  - **Cancel** keeps your words in the box.
+
+  Where Sovra cannot ask (a message from the phone, or a headless run), the words
+  are added to the current goal, and the conversation says “Added to its current
+  goal”. When a helper at work already has 20 messages waiting, nothing is added:
+  remove one, then send the words again. A goal together with what is added must stay within 4,000 characters;
+  otherwise start it as a separate goal.
+- `/goal <objective>` after a goal is met replaces it and starts at once. If a turn
+  is running, it starts when that turn finishes. Pause, clear, adding and
+  replacement cancel any pending review.
 
 Objectives allow up to 4,000 characters, optionally wrapped in matching quotes.
 Each session owns its goal; another session, worktree or helper does not inherit it.
+Goals need Sovra's own helper: `/goal` for an agent run by Claude, Codex, Grok or
+OpenCode, typed or from the phone, is refused with that reason and nothing is saved.
 Normal permissions and approval cards still apply. The Skills page's **Keep working
 toward a coding goal** opens Code with an editable example.
 
