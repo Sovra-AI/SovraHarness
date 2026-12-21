@@ -2836,6 +2836,7 @@ fn read_step(n: usize) -> CodeEvent {
     CodeEvent::Call {
         session_id: "long".into(),
         call: CodeCall {
+            request: None,
             more_changes: Vec::new(),
             call_id: format!("r-{n}"),
             kind: CallKind::Look,
@@ -2851,8 +2852,10 @@ fn read_step(n: usize) -> CodeEvent {
 /// Whether the row that says the helper is working, the last line of the
 /// conversation, is inside the conversation's window.
 fn newest_line_shows(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) -> bool {
-    window.render_frame(cx);
-    window.render_frame(cx);
+    // Allow the extra frame needed after the strip changes the pane height.
+    for _ in 0..4 {
+        window.render_frame(cx);
+    }
     let pane = window.find("code-workspace-scroll").bounds();
     window
         .try_find("code-working")
@@ -2906,7 +2909,12 @@ fn the_conversation_stays_on_its_newest_line_until_the_reader_scrolls_up(cx: &mu
             );
             // Less room for the same text is not the reader leaving the end.
             window.click("code-more", cx);
-            assert!(newest_line_shows(window, cx), "More open, {width}x{height}");
+            assert!(
+                newest_line_shows(window, cx),
+                "More open, {width}x{height}, pane {:?}, row {:?}",
+                window.find("code-workspace-scroll").bounds(),
+                window.try_find("code-working").map(|w| w.bounds())
+            );
             window.click("code-more", cx);
             assert!(newest_line_shows(window, cx));
             // The reader scrolls up to read an earlier step.
@@ -2955,6 +2963,8 @@ fn the_conversation_stays_on_its_newest_line_until_the_reader_scrolls_up(cx: &mu
             );
         })
         .unwrap();
+        cx.update_window(window.into(), |_, window, _| window.remove_window())
+            .unwrap();
     }
 }
 
@@ -3006,8 +3016,14 @@ fn the_terminal_shows_its_last_rows_where_the_prompt_is(cx: &mut TestAppContext)
         deliver(
             &events,
             CodeEvent::Console {
+                console: sovra_core::code::console::FIRST,
                 session_id: "long".into(),
                 screen: Some(sovra_core::code::console::ConsoleScreen {
+                    styles: vec![Vec::new(); rows.len()],
+                    history: 0,
+                    scrolled: 0,
+                    application_cursor: false,
+                    bracketed_paste: false,
                     rows,
                     cursor: Some((19, 2)),
                     cols: 80,
@@ -3028,6 +3044,8 @@ fn the_terminal_shows_its_last_rows_where_the_prompt_is(cx: &mut TestAppContext)
             );
         })
         .unwrap();
+        cx.update_window(window.into(), |_, window, _| window.remove_window())
+            .unwrap();
     }
 }
 

@@ -2784,10 +2784,8 @@ impl CodeView {
             }))
             .children(self.unfinished_note("open", &session.id, cx))
             .children(self.copy_note(&session.id, cx));
-        // While More or the board panel is open the conversation is what gives way:
-        // each may take half the pane, and a floor under the conversation as well
-        // pushed the message box under the window's edge in a short window at a
-        // large text size.
+        // Share the room left above the composer. Taking half of the whole pane
+        // for More could leave only the bottom padding of the conversation visible.
         let conversation = div()
             .id("code-workspace-scroll")
             .test_support()
@@ -2796,22 +2794,29 @@ impl CodeView {
             .aria_label(readout::CONVERSATION)
             .flex_1()
             .min_w_0();
-        let conversation = if strip.is_some() {
-            conversation.min_h_0()
+        let conversation = conversation
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(h_flex().w_full().min_w_0().justify_center().child(column));
+        let area = if let Some(strip) = strip {
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .w_full()
+                .child(strip)
+                .child(conversation.min_h_0())
+                .into_any_element()
         } else {
-            conversation.min_h(t.layout.control_height)
+            conversation
+                .min_h(t.layout.control_height)
+                .into_any_element()
         };
         v_flex()
             .size_full()
             .min_w_0()
             .min_h_0()
-            .children(strip)
-            .child(
-                conversation
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .child(h_flex().w_full().min_w_0().justify_center().child(column)),
-            )
+            .child(area)
             .child(self.composer(&session, snapshot, transcript, window, cx))
             .into_any_element()
     }

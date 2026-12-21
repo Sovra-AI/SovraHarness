@@ -137,6 +137,8 @@ the reading position during further updates, and resumes at the bottom or via
 Jump to latest. Sending a new message also resumes following. This uses the
 native list's layout/scroll state rather than estimated text heights or timers.
 
+In Code, More and the terminal take at most half the room left above the message box.
+
 Code remembers a separate reading position for each agent. Other logs follow the same rule through
 `crates/sovra-ui/src/follow_end.rs`: a command's output,
 the Code terminal, a thinking box, an expanded terminal card and the training
