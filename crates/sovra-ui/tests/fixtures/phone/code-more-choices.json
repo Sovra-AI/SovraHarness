@@ -842,11 +842,24 @@
       }
     },
     {
+      "target": "a0c337218e6a060e",
+      "label": "My AIs",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 450.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
       "target": "dc42e714e11eb502",
       "visible": true,
       "bounds": {
         "x": 890.0,
-        "y": 447.0,
+        "y": 451.5,
         "width": 365.0,
         "height": 32.0
       }
@@ -858,22 +871,9 @@
       "visible": true,
       "bounds": {
         "x": 910.0,
-        "y": 447.0,
+        "y": 451.5,
         "width": 345.0,
         "height": 32.0
-      }
-    },
-    {
-      "target": "a0c337218e6a060e",
-      "label": "My AIs",
-      "role": "Button",
-      "visible": true,
-      "checked": false,
-      "bounds": {
-        "x": 8.0,
-        "y": 450.0,
-        "width": 239.0,
-        "height": 28.0
       }
     },
     {
@@ -1122,7 +1122,7 @@
       }
     },
     {
-      "target": "2426ab842767e045",
+      "target": "fbbd0e4df0f38e16",
       "label": "Describe your next code change",
       "role": "MultilineTextInput",
       "visible": true,
@@ -1134,7 +1134,7 @@
       }
     },
     {
-      "target": "9ae3a7e582be8ce0",
+      "target": "239bd710b6e82d6f",
       "visible": true,
       "bounds": {
         "x": 289.0,
@@ -1705,6 +1705,6 @@
   "interface_scale_percent": 100,
   "chat_session": "chat-00000000000000000000000000000000-0",
   "code_session": "garden",
-  "revision": "42b8b7e57f0db095",
-  "view": "09defc49fce3bfdb"
+  "revision": "0708e82181a795e7",
+  "view": "5215e6a64852ef5d"
 }

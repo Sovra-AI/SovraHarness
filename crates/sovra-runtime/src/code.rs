@@ -19,6 +19,7 @@ mod neighbours;
 mod patch;
 mod preview;
 mod project_config;
+mod projects;
 mod saving;
 mod shadow;
 mod sign_ins;
@@ -413,6 +414,8 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::FitToProject { session_id }
         | CodeCommand::RemoveWorktree { session_id } => Some(session_id),
         CodeCommand::Load
+        | CodeCommand::ChooseProject { .. }
+        | CodeCommand::HideProject { .. }
         | CodeCommand::StartAgent(_)
         // A new agent of its own: the one it was asked from may go on working.
         | CodeCommand::SeparateGoal { .. }
@@ -672,6 +675,7 @@ impl CodeRuntime {
                 installed,
                 store: None,
                 approvals: None,
+                projects: None,
                 book: Book::default(),
                 worked_save: None,
                 records: spawner_records,
@@ -880,6 +884,8 @@ struct Actor {
     installed: Sender<&'static str>,
     store: Option<Store>,
     approvals: Option<approvals::Approvals>,
+    /// Which project Code shows, saved across restarts.
+    projects: Option<projects::SavedProjects>,
     book: Book,
     /// Writes when agents last worked, away from the actor.
     worked_save: Option<tokio::task::JoinHandle<Result<(), String>>>,
@@ -1202,6 +1208,7 @@ impl Actor {
             .directory
             .clone();
         let approvals_directory = directory.clone();
+        let projects_directory = directory.clone();
         let (store, mut book) = tokio::task::spawn_blocking(move || Store::open(directory))
             .await
             .map_err(|_| "Could not start Code session storage.")??;
@@ -1231,6 +1238,15 @@ impl Actor {
         match approvals {
             Ok(approvals) => self.approvals = Some(approvals),
             Err(message) => tracing::warn!(%message, "saved approvals unavailable"),
+        }
+        // So is the project Code opens on: without it Code opens on the latest one.
+        let projects =
+            tokio::task::spawn_blocking(move || projects::SavedProjects::load(&projects_directory))
+                .await
+                .map_err(|_| "Could not read saved projects.".to_owned())?;
+        match projects {
+            Ok(projects) => self.projects = Some(projects),
+            Err(message) => tracing::warn!(%message, "saved projects unavailable"),
         }
         self.load_unfinished().await;
         Ok(())
@@ -1326,7 +1342,36 @@ impl Actor {
         }
     }
 
+    /// Changes which project Code shows, saves it and says so. Without saved
+    /// projects (a broken file) the choice is only the window's, until a restart.
+    async fn change_projects(
+        &mut self,
+        change: impl FnOnce(&mut sovra_core::code::projects::ProjectChoice) -> bool,
+    ) -> Result<(), String> {
+        let Some(saved) = self.projects.as_mut() else {
+            return Ok(());
+        };
+        if saved.update(change)? {
+            let choice = saved.choice.clone();
+            self.emit(CodeEvent::Projects(choice)).await;
+        }
+        Ok(())
+    }
+
+    /// An agent opened: its project is the one in front from now on. Failing to
+    /// save that is not a reason to fail opening it.
+    async fn follow_project(&mut self, session: &CodeSessionSummary) {
+        if let Err(message) = self.change_projects(|choice| choice.follow(session)).await {
+            tracing::warn!(%message, "the project in front was not saved");
+        }
+    }
+
     async fn tell_sessions(&self) {
+        // First, so the agent Code reopens is one of the project in front.
+        if let Some(projects) = &self.projects {
+            self.emit(CodeEvent::Projects(projects.choice.clone()))
+                .await;
+        }
         self.emit(CodeEvent::Loaded {
             sessions: self.book.sessions.clone(),
             sandboxed: false,
@@ -1875,6 +1920,13 @@ impl Actor {
                 self.tell_sessions().await;
                 self.find_engines();
                 self.look_at_copies();
+            }
+            CodeCommand::ChooseProject { folder } => {
+                self.change_projects(|choice| choice.choose(&folder))
+                    .await?;
+            }
+            CodeCommand::HideProject { folder } => {
+                self.change_projects(|choice| choice.hide(&folder)).await?;
             }
             CodeCommand::CarryOn { session_id } => self.carry_on(&session_id).await?,
             CodeCommand::StopLeftovers {
@@ -6349,6 +6401,7 @@ impl Actor {
         let session = next.sessions[0].clone();
         self.save(next).await?;
         self.emit(CodeEvent::Opened(session.clone())).await;
+        self.follow_project(&session).await;
         self.emit(CodeEvent::InstructionsLoaded {
             session_id: session.id.clone(),
             files: project.files,
@@ -6472,6 +6525,7 @@ impl Actor {
         let session = next.sessions[0].clone();
         self.save(next).await?;
         self.emit(CodeEvent::Opened(session.clone())).await;
+        self.follow_project(&session).await;
         self.emit(CodeEvent::InstructionsLoaded {
             session_id: id.to_owned(),
             files: project.files,

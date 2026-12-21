@@ -346,7 +346,7 @@ impl CodeView {
     pub(super) fn carry_on_all(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let plan = {
             let shell = self.shell.upgrade()?;
-            CarryOnPlan::from_board(&shell.read(cx).state.code.board)?
+            CarryOnPlan::from_board(&shell.read(cx).state.code.project_board())?
         };
         let all = plan.together.len() + plan.to_look_at.len();
         if plan.together.is_empty() || all < 2 {

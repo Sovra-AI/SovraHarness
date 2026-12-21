@@ -154,7 +154,8 @@ impl CodeView {
             return;
         };
         let state = &shell.read(cx).state.code;
-        let board = &state.board;
+        // Only this project's agents: the others are not on the page.
+        let board = &state.project_board();
         let shown = |id: &String| board.get(id).is_some_and(|card| !card.archived);
         let needs = |id: &String| {
             board
@@ -195,13 +196,41 @@ impl CodeView {
         }
     }
 
+    /// The Agents page of a project with no agents yet: what to press. **New agent**
+    /// beside the title is the one first step, so it is not offered twice.
+    fn no_agents_here(project: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let words = project.map_or_else(
+            || "No projects yet. Press New agent and say what you want made; it asks which folder to work in.".to_owned(),
+            |name| format!("No agents in {name} yet. Press New agent and say what you want done; it starts working here."),
+        );
+        div()
+            .id("code-agents-empty-words")
+            .test_support()
+            .role(Role::Note)
+            .aria_label(words.clone())
+            .w_full()
+            .max_w(t.layout.reading_width)
+            .min_w_0()
+            .p(t.space.medium)
+            .rounded(t.radius.card)
+            .border_1()
+            .border_color(cx.theme().border)
+            .whitespace_normal()
+            .sovra_text(TextRole::Body, cx)
+            .child(words)
+            .into_any_element()
+    }
+
     /// Looks something up on the board.
     fn on_board<T>(
         &self,
         cx: &App,
         find: impl FnOnce(&sovra_core::code::board::AgentBoard) -> Option<T>,
     ) -> Option<T> {
-        find(&self.shell.upgrade()?.read(cx).state.code.board)
+        // The project in front only: the keys, counts and buttons act on what the
+        // page shows.
+        find(&self.shell.upgrade()?.read(cx).state.code.project_board())
     }
 
     /// Says something plain above the page, such as "Nobody needs you."
@@ -476,7 +505,7 @@ impl CodeView {
                 let state = &shell.read(cx).state.code;
                 (
                     state
-                        .board
+                        .project_board()
                         .by_number()
                         .into_iter()
                         .map(|card| card.id.clone())
@@ -537,12 +566,31 @@ impl CodeView {
             .collect();
         let folded = self.width_class == design::WidthClass::Compact;
         let columns = self.panes.columns.clamp(1, MAX_COLUMNS);
+        let here = snapshot
+            .projects
+            .iter()
+            .find(|project| project.current)
+            .map(|project| project.name.clone());
         let heading = summary(&snapshot.rows).unwrap_or_else(|| {
             if all.is_empty() {
                 "Start one and watch it work. Start as many as you like.".to_owned()
             } else {
                 "Nothing is running.".to_owned()
             }
+        });
+        // Which project this is, and the way to another, at every width: the list
+        // of projects may be folded away.
+        let project_chip = here.as_ref().map(|name| {
+            design::button("code-agents-project", name.clone(), cx)
+                .ghost()
+                .small()
+                .icon(IconName::FolderOpen)
+                .accessibility_label(format!("Showing project {name}. Choose another project"))
+                .tooltip("Only this project's agents are shown. Others keep working; the bell tells you when one needs you.")
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.rail_open = Some(true);
+                    cx.notify();
+                }))
         });
         let header = h_flex()
             .w_full()
@@ -557,13 +605,23 @@ impl CodeView {
                     .flex_basis(t.layout.card_min_width)
                     .min_w_0()
                     .child(
-                        div()
-                            .id("code-agents-title")
-                            .test_support()
-                            .role(Role::Heading)
-                            .aria_label("Agents")
-                            .sovra_text(TextRole::PageTitle, cx)
-                            .child("Agents"),
+                        // The project shares the title's line where it fits.
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(t.space.small)
+                            .child(
+                                div()
+                                    .id("code-agents-title")
+                                    .test_support()
+                                    .role(Role::Heading)
+                                    .aria_label("Agents")
+                                    .sovra_text(TextRole::PageTitle, cx)
+                                    .child("Agents"),
+                            )
+                            .children(project_chip),
                     )
                     .child(
                         div()
@@ -601,6 +659,9 @@ impl CodeView {
             .overflow_y_scroll()
             .track_scroll(&self.panes.scroll)
             .child(header);
+        if all.is_empty() {
+            page = page.child(Self::no_agents_here(here.as_deref(), cx));
+        }
         // Children of the page so far, so a pane's row can be scrolled to.
         let mut children = 1;
         if let Some(panel) = self.tell_several_panel(window, cx) {

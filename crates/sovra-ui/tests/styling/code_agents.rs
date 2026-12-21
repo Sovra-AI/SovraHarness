@@ -40,6 +40,10 @@ mod several;
 #[path = "code_goal_choice.rs"]
 mod goal_choice;
 
+/// One project's agents at a time, and the way to the others.
+#[path = "code_projects.rs"]
+mod projects;
+
 /// The next Code command, looking past what the page asks for on its own: the
 /// project's folder, the saved conversation of an agent whose pane shows, and which
 /// helpers are here when New agent opens.

@@ -38,6 +38,7 @@ mod output;
 pub mod patch;
 mod path;
 mod permissions;
+pub mod projects;
 pub mod question;
 pub mod readout;
 pub mod retry;
@@ -330,6 +331,16 @@ pub struct AgentStart {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeCommand {
     Load,
+    /// Shows `folder`'s agents and hides the others'; saved, so Code opens on it
+    /// next time. Answered with [`CodeEvent::Projects`].
+    ChooseProject {
+        folder: String,
+    },
+    /// Takes a project without agents on the list off the projects list. Its
+    /// folder and archived agents stay. Answered with [`CodeEvent::Projects`].
+    HideProject {
+        folder: String,
+    },
     Open {
         folder: String,
     },
@@ -786,6 +797,8 @@ pub enum CodeCommand {
 /// Runtime notifications for the Code tab. Mutations acknowledge durable saves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeEvent {
+    /// Which project is in front and which were taken off the list, as saved.
+    Projects(projects::ProjectChoice),
     /// Observed goal state, including startup recovery and an explicit save-failure pause.
     GoalChanged {
         session_id: String,
@@ -1248,6 +1261,8 @@ pub struct CodeState {
     /// The time the next event is folded at; whoever owns the state sets it, so the
     /// reducer reads no clock.
     pub clock: crate::Timestamp,
+    /// The project in front and the ones taken off the list ([`projects`]).
+    pub projects: projects::ProjectChoice,
 }
 
 /// At most this many file tabs stay open; the oldest closes first.
@@ -1331,9 +1346,30 @@ impl CodeState {
         ))
     }
 
+    /// The project in front ([`projects::current`]).
+    pub fn current_project(&self) -> Option<String> {
+        projects::current(&self.sessions, &self.projects, self.active_session())
+    }
+
+    /// Every project for the list, the one in front marked.
+    pub fn project_entries(&self) -> Vec<projects::ProjectEntry> {
+        projects::entries(
+            &self.sessions,
+            &self.board,
+            &self.projects,
+            self.current_project().as_deref(),
+        )
+    }
+
+    /// The agents of the project in front only: what the Code page shows.
+    pub fn project_board(&self) -> board::AgentBoard {
+        self.board.in_project(self.current_project().as_deref())
+    }
+
     pub fn apply(&mut self, event: &CodeEvent) {
         self.board.apply(event, self.clock);
         match event {
+            CodeEvent::Projects(choice) => self.projects = choice.clone(),
             CodeEvent::BroughtIn { session_id, into } => {
                 self.git.entry(session_id.clone()).or_default().error = None;
                 self.transcript(session_id)
@@ -1402,10 +1438,12 @@ impl CodeState {
                     .as_deref()
                     .is_some_and(|id| self.open_session(id).is_some());
                 if !keep {
-                    self.active = self.first_open();
+                    self.active = self.first_open_here().or_else(|| self.first_open());
                 }
             }
             CodeEvent::Opened(session) => {
+                // The runtime saves the same choice and says so with `Projects`.
+                self.projects.follow(session);
                 self.sessions.retain(|existing| existing.id != session.id);
                 let mut session = session.clone();
                 session.mode = session.mode.effective(self.sandboxed);
@@ -1603,7 +1641,7 @@ impl CodeState {
                 self.questions.remove(session_id);
                 self.files.remove(session_id);
                 if self.active.as_deref() == Some(session_id.as_str()) {
-                    self.active = self.first_open();
+                    self.active = self.first_open_here().or_else(|| self.first_open());
                 }
             }
             CodeEvent::ConversationRestored {
@@ -1909,6 +1947,27 @@ impl CodeState {
             .iter()
             .find(|session| !session.archived)
             .map(|session| session.id.clone())
+    }
+
+    /// The latest agent on the list in the project in front, so reopening one
+    /// never takes the person to another project.
+    fn first_open_here(&self) -> Option<String> {
+        let here = self.current_project()?;
+        self.sessions
+            .iter()
+            .find(|session| !session.archived && projects::same(&board::project_of(session), &here))
+            .map(|session| session.id.clone())
+    }
+
+    /// Whether `session_id` is an agent of the project in front.
+    pub fn is_here(&self, session_id: &str) -> bool {
+        let Some(here) = self.current_project() else {
+            return true;
+        };
+        self.sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .is_some_and(|session| projects::same(&board::project_of(session), &here))
     }
 }
 

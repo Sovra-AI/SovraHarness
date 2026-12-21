@@ -18,6 +18,8 @@ impl CodeView {
         self.new_agent.elsewhere = false;
         self.new_agent.nudged = false;
         self.new_agent.saved = None;
+        // Chosen again from the project in front each time the page opens.
+        self.new_agent.project = None;
         self.page = Page::New;
         self.panels.strip = Strip::None;
         if !self.rail_fits() {
@@ -54,11 +56,36 @@ impl CodeView {
         self.show_new_agent(window, cx);
     }
 
+    /// Projects with agents, and the one in front even while it has none.
     fn known_projects(&self, cx: &App) -> Vec<String> {
-        self.shell
-            .upgrade()
-            .map(|shell| shell.read(cx).state.code.board.projects())
-            .unwrap_or_default()
+        let Some(shell) = self.shell.upgrade() else {
+            return Vec::new();
+        };
+        let code = &shell.read(cx).state.code;
+        let mut known = code.board.projects();
+        if let Some(here) = code.current_project()
+            && !known
+                .iter()
+                .any(|project| sovra_core::code::projects::same(project, &here))
+        {
+            known.push(here);
+        }
+        known
+    }
+
+    /// The project in front, as New agent's picker names it.
+    fn project_here(&self, known: &[String], cx: &App) -> Option<String> {
+        let here = self
+            .shell
+            .upgrade()?
+            .read(cx)
+            .state
+            .code
+            .current_project()?;
+        known
+            .iter()
+            .find(|project| sovra_core::code::projects::same(project, &here))
+            .cloned()
     }
 
     /// The folder the new agent will work in.
@@ -153,11 +180,16 @@ impl CodeView {
             .as_ref()
             .is_none_or(|project| !known.contains(project))
         {
-            self.new_agent.project = snapshot
-                .active
-                .as_ref()
-                .map(board::project_of)
-                .filter(|here| known.contains(here))
+            // A new agent starts in the project in front.
+            self.new_agent.project = self
+                .project_here(&known, cx)
+                .or_else(|| {
+                    snapshot
+                        .active
+                        .as_ref()
+                        .map(board::project_of)
+                        .filter(|here| known.contains(here))
+                })
                 .or_else(|| known.first().cloned());
         }
         let projects: Vec<Choice> = known

@@ -9,6 +9,7 @@
 use super::*;
 use sovra_core::code::board::{AgentAsk, AgentCard, AgentState};
 use sovra_core::code::bring_in::{self, Blocked};
+use sovra_core::code::projects::{self, ProjectEntry};
 use sovra_core::code::{CodeAnswer, inbox::QueuedMessage};
 
 /// Shared files named on a card before "and N more".
@@ -20,6 +21,14 @@ const MAX_ANSWERS: usize = 4;
 #[derive(Clone)]
 pub(super) enum RailItem {
     Header,
+    /// "Projects", or what to do while there are none.
+    ProjectsHead,
+    Project(Box<ProjectEntry>),
+    /// **Show all projects** with how many more there are, or **Show fewer**.
+    MoreProjects(usize),
+    /// "Agents in garden", the Recent and Archived choice, and what to do when the
+    /// project has no agents.
+    AgentsHead,
     Group(AgentState, usize),
     /// The goal several agents share, over them.
     Goal(several::GoalHead),
@@ -141,13 +150,15 @@ impl SessionRow {
     }
 }
 
-/// Every session: the ones on the board in its order, then the archived ones.
+/// Every session of the project in front: the ones on the board in its order, then
+/// the archived ones. Other projects' agents are not drawn at all.
 pub(super) fn rows(state: &CodeState) -> Vec<SessionRow> {
-    let shown = state.board.cards();
+    let board = state.project_board();
+    let shown = board.cards();
     let archived = state
         .sessions
         .iter()
-        .filter_map(|session| state.board.get(&session.id))
+        .filter_map(|session| board.get(&session.id))
         .filter(|card| card.archived);
     shown
         .into_iter()
@@ -344,7 +355,26 @@ impl CodeView {
         let any_archived = snapshot.rows.iter().any(|row| row.archived);
         // Headings appear once something is going on; a plain list needs none.
         let grouped = !self.archived && rows.iter().any(|row| row.state != AgentState::Quiet);
-        let mut items = vec![RailItem::Header];
+        let mut items = vec![RailItem::Header, RailItem::ProjectsHead];
+        let (projects, more) = projects::shown(
+            &snapshot.projects,
+            &query,
+            self.all_projects == ProjectList::All,
+        );
+        items.extend(
+            projects
+                .into_iter()
+                .map(|project| RailItem::Project(Box::new(project.clone()))),
+        );
+        if more > 0
+            || (self.all_projects == ProjectList::All
+                && snapshot.projects.len() > projects::MAX_SHOWN)
+        {
+            items.push(RailItem::MoreProjects(more));
+        }
+        if !snapshot.projects.is_empty() {
+            items.push(RailItem::AgentsHead);
+        }
         let mut group = None;
         let counts = AgentState::ALL
             .map(|state| (state, rows.iter().filter(|row| row.state == state).count()));
@@ -432,7 +462,15 @@ impl CodeView {
         let keys: Vec<_> = items
             .iter()
             .map(|item| match item {
-                RailItem::Header => format!("{any_archived}{}", self.archived),
+                RailItem::Header => "header".to_owned(),
+                RailItem::ProjectsHead => format!("projects{}", snapshot.projects.is_empty()),
+                RailItem::Project(project) => format!("{project:?}"),
+                RailItem::MoreProjects(more) => format!("more{more}"),
+                RailItem::AgentsHead => format!(
+                    "agents{any_archived}{}{empty}{:?}",
+                    self.archived,
+                    snapshot.projects.iter().find(|project| project.current)
+                ),
                 RailItem::Group(state, count) => format!("{state:?}{count}"),
                 RailItem::Goal(head) => head.key(),
                 RailItem::Row(row) => row.key(),
@@ -452,6 +490,12 @@ impl CodeView {
             .as_ref()
             .filter(|_| self.page == Page::Session)
             .map(|session| session.id.clone());
+        let here = snapshot
+            .projects
+            .iter()
+            .find(|project| project.current)
+            .map(|project| project.name.clone());
+        let no_projects = snapshot.projects.is_empty();
         div()
             .id("code-session-list")
             .test_support()
@@ -466,7 +510,13 @@ impl CodeView {
                 list(
                     self.session_list.clone(),
                     cx.processor(move |view, index, _, cx| match items.get(index) {
-                        Some(RailItem::Header) => view.session_header(empty, any_archived, cx),
+                        Some(RailItem::Header) => view.session_header(cx),
+                        Some(RailItem::ProjectsHead) => Self::projects_heading(no_projects, cx),
+                        Some(RailItem::Project(project)) => Self::project_row(project, cx),
+                        Some(RailItem::MoreProjects(more)) => Self::more_projects(*more, cx),
+                        Some(RailItem::AgentsHead) => {
+                            view.agents_heading(here.as_deref(), empty, any_archived, cx)
+                        }
                         Some(RailItem::Group(state, count)) => group_heading(*state, *count, cx),
                         Some(RailItem::Goal(head)) => several::goal_heading("list", head, cx),
                         Some(RailItem::Row(row)) => {
@@ -480,14 +530,9 @@ impl CodeView {
             .into_any_element()
     }
 
-    fn session_header(
-        &self,
-        empty: bool,
-        any_archived: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn session_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
-        let mut header = v_flex()
+        v_flex()
             .w_full()
             .min_w_0()
             .min_h_0()
@@ -506,7 +551,7 @@ impl CodeView {
                             .flex_1()
                             .justify_start()
                             .icon(IconName::LayoutGrid)
-                            .tooltip("See what every agent is doing")
+                            .tooltip("See what every agent in this project is doing")
                             .selected(self.page == Page::Agents)
                             .toggled(self.page == Page::Agents)
                             .on_click(cx.listener(|view, _, _, cx| view.show_agents(cx))),
@@ -516,7 +561,7 @@ impl CodeView {
                             .ghost()
                             .icon(IconName::FolderPlus)
                             .accessibility_label("Start something new")
-                            .tooltip("Open another folder or connect a board")
+                            .tooltip("Open another project folder or connect a board")
                             .selected(self.page == Page::Start)
                             .on_click(cx.listener(|view, _, _, cx| {
                                 if view.page == Page::Start {
@@ -559,7 +604,210 @@ impl CodeView {
                             .w_full(),
                     ),
                 ),
-            );
+            )
+            .into_any_element()
+    }
+
+    /// "Projects" over the list of projects, or the first step while there are none.
+    fn projects_heading(none: bool, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let heading = section_heading("code-projects-heading", "Projects", cx);
+        if !none {
+            return heading;
+        }
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.compact)
+            .pb(t.space.small)
+            .child(heading)
+            .child(
+                caption(
+                    "No projects yet. A project is a folder your agents work in.",
+                    cx,
+                )
+                .id("code-projects-empty")
+                .test_support()
+                .role(Role::Note)
+                .aria_label("No projects yet. A project is a folder your agents work in.")
+                .px(t.space.small),
+            )
+            .child(
+                h_flex().w_full().min_w_0().px(t.space.small).child(
+                    design::primary_button("code-projects-open", "Open a project", cx)
+                        .small()
+                        .icon(IconName::FolderPlus)
+                        .accessibility_label("Open a project folder")
+                        .tooltip("Choose a folder, or start something new")
+                        .on_click(cx.listener(|view, _, _, cx| view.start_empty(cx))),
+                ),
+            )
+            .into_any_element()
+    }
+
+    /// One project. Pressing it shows its agents and hides the others'; what waits
+    /// there is said beside its name, with its own mark, never in colour alone.
+    fn project_row(project: &ProjectEntry, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let folder = project.folder.clone();
+        let waiting = project.waiting();
+        let line = project.line();
+        let open = design::button(format!("code-project-{}", project.folder), "", cx)
+            .ghost()
+            .selected(project.current)
+            .toggled(project.current)
+            .flex_1()
+            .min_w_0()
+            .h_auto()
+            .min_h(t.layout.control_height)
+            .px(t.space.small)
+            .py(t.space.compact)
+            .accessibility_label(project.label())
+            .tooltip(project.folder.clone())
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_start()
+                    .gap(t.space.small)
+                    .child(
+                        div().pt(t.space.hair).child(
+                            Icon::new(if project.current {
+                                IconName::FolderOpen
+                            } else {
+                                IconName::Folder
+                            })
+                            .small()
+                            .flex_shrink_0()
+                            .text_color(t.text_secondary),
+                        ),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_start()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .truncate()
+                                    .sovra_text(TextRole::Body, cx)
+                                    .child(project.name.clone()),
+                            )
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .min_w_0()
+                                    .gap(t.space.hair)
+                                    .items_center()
+                                    .children(waiting.then(|| {
+                                        Icon::new(IconName::BellRing)
+                                            .small()
+                                            .flex_shrink_0()
+                                            .text_color(cx.theme().warning)
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .sovra_text(TextRole::Caption, cx)
+                                            .text_color(if waiting {
+                                                cx.theme().warning
+                                            } else {
+                                                t.text_secondary
+                                            })
+                                            .child(line),
+                                    ),
+                            ),
+                    ),
+            )
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.choose_project(&folder, window, cx);
+            }));
+        let hide = project.removable().then(|| {
+            let folder = project.folder.clone();
+            design::button(format!("code-project-remove-{}", project.folder), "", cx)
+                .ghost()
+                .small()
+                .flex_shrink_0()
+                .icon(IconName::Close)
+                .accessibility_label(format!("Remove {} from the projects list", project.name))
+                .tooltip("Takes it off this list. The folder and its archived agents stay.")
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.dispatch(
+                        CodeCommand::HideProject {
+                            folder: folder.clone(),
+                        },
+                        cx,
+                    );
+                }))
+        });
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .px(t.space.compact)
+            .pb(t.space.hair)
+            .child(open)
+            .children(hide)
+            .into_any_element()
+    }
+
+    /// **Show all projects (4 more)**, or **Show fewer projects** once they are all
+    /// shown.
+    fn more_projects(more: usize, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let label = if more > 0 {
+            format!("Show all projects ({more} more)")
+        } else {
+            "Show fewer projects".to_owned()
+        };
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .px(t.space.compact)
+            .pb(t.space.compact)
+            .child(
+                design::button("code-projects-more", label, cx)
+                    .ghost()
+                    .small()
+                    .icon(if more > 0 {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.all_projects = match view.all_projects {
+                            ProjectList::Few => ProjectList::All,
+                            ProjectList::All => ProjectList::Few,
+                        };
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// Over the agents: whose they are, the Recent and Archived choice, and the
+    /// first step when there are none here.
+    fn agents_heading(
+        &self,
+        project: Option<&str>,
+        empty: bool,
+        any_archived: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let title = project.map_or_else(|| "Agents".to_owned(), |name| format!("Agents in {name}"));
+        let mut header = v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .pb(t.space.compact)
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(section_heading("code-agents-in", title, cx));
         // Only once something was put away. Both choices show at the same time, which is
         // also how a paired phone reads them.
         if self.archived || any_archived {
@@ -580,25 +828,63 @@ impl CodeView {
                     .min_w_0()
                     .flex_wrap()
                     .gap(t.space.compact)
+                    .px(t.space.small)
                     .child(choice("code-recent", "Recent", false))
                     .child(choice("code-archived", "Archived", true)),
             );
         }
         if empty {
+            let searching = !self.search.read(cx).value().is_empty();
             header = header.child(
                 div()
+                    .px(t.space.small)
                     .whitespace_normal()
                     .sovra_text(TextRole::Caption, cx)
-                    .child(if !self.search.read(cx).value().is_empty() {
+                    .child(if searching {
                         "No matching agents."
                     } else if self.archived {
                         "Nothing is archived."
                     } else {
-                        "No agents here yet."
+                        "No agents in this project yet."
                     }),
             );
+            if !searching && !self.archived {
+                header = header.child(
+                    h_flex().w_full().min_w_0().px(t.space.small).child(
+                        design::primary_button("code-rail-start-agent", "Start an agent", cx)
+                            .small()
+                            .icon(IconName::Plus)
+                            .accessibility_label("Start an agent in this project")
+                            .tooltip("Say what it should do, and it starts working here")
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.show_new_agent(window, cx);
+                            })),
+                    ),
+                );
+            }
         }
         header.into_any_element()
+    }
+
+    /// Puts `folder` in front: its agents show and the others' are hidden, every
+    /// one of them still working. Saved, so Code opens on it next time.
+    pub(super) fn choose_project(
+        &mut self,
+        folder: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A search that found the project would hide its agents.
+        self.search
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.panes.focus = None;
+        self.dispatch(
+            CodeCommand::ChooseProject {
+                folder: folder.to_owned(),
+            },
+            cx,
+        );
+        self.enter_agents(cx);
     }
 
     fn session_row(&self, row: &SessionRow, active: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -1258,6 +1544,30 @@ pub(super) fn caption(text: impl Into<gpui_kit::SharedString>, cx: &App) -> gpui
         .sovra_text(TextRole::Caption, cx)
         .text_color(design::tokens(cx).text_secondary)
         .child(text.into())
+}
+
+/// A heading over a part of the list at the left.
+fn section_heading(
+    id: &'static str,
+    label: impl Into<gpui_kit::SharedString>,
+    cx: &App,
+) -> AnyElement {
+    let t = design::tokens(cx);
+    let label = label.into();
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Heading)
+        .aria_label(label.clone())
+        .w_full()
+        .min_w_0()
+        .truncate()
+        .px(t.space.small)
+        .pt(t.space.small)
+        .sovra_text(TextRole::Caption, cx)
+        .text_color(t.text_secondary)
+        .child(label)
+        .into_any_element()
 }
 
 fn group_heading(state: AgentState, count: usize, cx: &App) -> AnyElement {
