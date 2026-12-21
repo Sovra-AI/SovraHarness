@@ -13,6 +13,11 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.53.0] — 2026-12-21
+
+- **Read the full Deep Research report in chat**, including on a paired phone. Earlier drafts stay with their turn. A chat with previous attachments can start a new web report.
+- **Review WhatsApp and Telegram drafts on the computer or a paired phone.** Choose **Review again** after a review expires, then check the details before pressing **Send**.
+
 ## [0.52.0] — 2026-12-21
 
 - **A file dropped straight after typing is taken.** Dragging a file in from another
@@ -5605,7 +5610,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.52.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.53.0...HEAD
+[0.53.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.51.1...v0.52.0
 [0.51.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.51.0...v0.51.1
 [0.51.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.50.2...v0.51.0

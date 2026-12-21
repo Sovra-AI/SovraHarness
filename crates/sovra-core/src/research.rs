@@ -424,6 +424,14 @@ pub fn decide_research_depth(prompt: &str, unattended: bool) -> DepthDecision {
     })
 }
 
+/// Phones show chat records without the desktop's clarification buttons.
+pub fn phone_research_prompt(question: &str) -> Option<String> {
+    match decide_research_depth(question, false) {
+        DepthDecision::Ask(_) => Some(depth_choice(question, ResearchDepth::Detailed, "").prompt),
+        DepthDecision::Proceed { .. } => None,
+    }
+}
+
 fn depth_choice(question: &str, depth: ResearchDepth, label: &str) -> ResearchDepthChoice {
     let mark = match depth {
         ResearchDepth::Short => "Write a short summary.",
@@ -873,32 +881,10 @@ fn decimal_point(line: &str, index: usize) -> bool {
     prev_digit && next_digit
 }
 
-/// Chat text that leads with the report, then says the full document is saved.
+/// The document card is desktop-only. Keep the complete answer and sources
+/// in the conversation so history and paired devices can read them too.
 pub fn research_closing(document: &str) -> String {
-    let mut portion = String::new();
-    for line in document.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let sentence = trimmed.trim_start_matches(['-', '*', '•']).trim();
-        if sentence.is_empty() {
-            continue;
-        }
-        if !portion.is_empty() {
-            portion.push(' ');
-        }
-        portion.push_str(sentence);
-        if portion.chars().count() >= 500 {
-            break;
-        }
-    }
-    let portion = truncate_chars(portion.trim(), 600);
-    if portion.is_empty() {
-        "The full report is saved. Open it below.".to_owned()
-    } else {
-        format!("{portion}\n\nThe full report is saved. Open it below.")
-    }
+    format!("{document}\n\nA copy is saved in Artifacts.")
 }
 
 fn truncate_chars(text: &str, max: usize) -> String {
@@ -1029,6 +1015,14 @@ mod tests {
             ]
         );
         let chosen = &ask.choices[1];
+        assert_eq!(
+            phone_research_prompt("Compare heat pumps vs gas boilers").as_deref(),
+            Some(chosen.prompt.as_str())
+        );
+        assert_eq!(
+            phone_research_prompt("Write a short overview of batteries"),
+            None
+        );
         assert!(chosen.prompt.contains("Compare heat pumps vs gas boilers"));
         let arguments = chosen
             .prompt
@@ -1207,7 +1201,12 @@ mod tests {
         });
         let closing = research_closing(&document);
         assert!(closing.contains("COP of 2.4"), "{closing}");
-        assert!(closing.contains("Open it below"), "{closing}");
+        assert!(closing.contains(&document));
+        let long = format!(
+            "{}\n## Sources\nhttps://example.org",
+            "Details. ".repeat(100)
+        );
+        assert!(research_closing(&long).contains(&long));
         assert!(!closing.to_ascii_lowercase().contains("persona"));
         assert!(!closing.to_ascii_lowercase().contains("export"));
     }

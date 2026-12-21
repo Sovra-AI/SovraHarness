@@ -642,6 +642,11 @@ pub enum ConnectionCommand {
     },
     /// Stop the bot and forget its token.
     DisconnectTelegram,
+    /// Reopen an expired draft for a new decision. Never authorizes a send.
+    RenewReview {
+        id: String,
+        session_id: String,
+    },
     /// Native review only; tools cannot issue this command.
     ReviewMessage {
         id: String,

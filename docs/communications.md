@@ -48,6 +48,14 @@ message, the card says **Delivered to their device**. That still does not mean
 they read it. Timed messages use [Schedules](schedules.md)
 and are authorized when the schedule is created.
 
+On a paired phone, open the same conversation to see **Send** and **Cancel**.
+After ten minutes or a restart, choose **Review again** on the computer or
+open **Expired drafts** on the phone first. This creates a fresh review for the
+same address and text, even for a trusted chat. Check the current sender and
+recipient before pressing **Send**. If the service is offline, reconnect it in
+Settings on the computer and try **Review again**. Check the desktop receipt
+before retrying a send if the phone lost its connection.
+
 ## Tool and recipient rules
 
 The desktop orchestrator offers `CommunicationsAgent` when a messaging adapter is
@@ -161,7 +169,7 @@ does not establish delivery or reading. Restart expires unapproved reviews and
 marks interrupted sends uncertain. Receipts and drafts remain in the bounded
 connections history and can be saved to Artifacts.
 
-Phone-originated sessions never receive outbound messaging tools. Authenticated
+Incoming WhatsApp and Telegram sessions never receive outbound messaging tools. Authenticated
 WhatsApp self-chat messages and the Telegram owner established by linking retain
 private tools and memory. Other direct-message senders receive a sanitized harness
 without private standing instructions, files, memories, imported skills, connected

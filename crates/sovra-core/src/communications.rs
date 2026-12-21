@@ -94,7 +94,7 @@ impl MessageDelivery {
             }
             Self::Delivered { .. } => "Delivered to their device.",
             Self::Cancelled => "Cancelled — not sent",
-            Self::Expired => "Review expired — ask for a new message",
+            Self::Expired => "Review expired. Nothing was sent.",
             Self::NotSent => {
                 "Not sent — the review could not be saved. Try again when storage is available."
             }

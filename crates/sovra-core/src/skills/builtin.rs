@@ -137,7 +137,7 @@ impl Skill {
         .to_owned();
 
         let summary = if self.name == "deep-research" {
-            "Looks into your question, shows the work on a board, and saves a report with the sources it found. You can choose a short overview, a detailed report, or a very detailed one.".to_owned()
+            "Looks into your question, shows the work on a board, and puts the full report and sources in chat. A copy is saved in Artifacts. You can choose a short overview, a detailed report, or a very detailed one.".to_owned()
         } else {
             self.description
                 .strip_prefix("Consult this specialist when you need help with: ")

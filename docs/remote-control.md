@@ -199,7 +199,7 @@ input or pairing.
 | Screenshot | Generation, session and sequence | Bounded image of the current Sovra window |
 | Click, type, key, scroll | Generation, session, sequence, observed revision and validated action arguments | Delivered acknowledgment or typed refusal |
 | Attach photo | Generation, session, sequence, observed revision, chat ID and bounded JPEG | Queued for preparation in the open draft. Inspect for readiness or a reading error before sending. |
-| Data | Generation, session, sequence and a query: `chats`, `messages`, `approval`, `schedules`, `skills`, `groups`, `notifications`, `agents`, `outputs` or `output` | The records themselves, not the window. `approval` answers a waiting terminal card (see *Record reads*) |
+| Data | Generation, session, sequence and a query: `chats`, `messages`, `approval`, `schedules`, `skills`, `groups`, `notifications`, `agents`, `outputs` or `output` | The records themselves, not the window. `approval` answers a waiting terminal or messaging card (see *Record reads*) |
 | Agent | Generation, session, sequence and one action on a coding agent | `{accepted: true}`, or a typed refusal (see *Coding agents*) |
 
 The outer request has `version` and `operation`; `operation.op` is `pair`, `hello`,
@@ -344,7 +344,7 @@ new phone is being paired. `query.kind` is one of:
 | Query | Fields | `result.value` |
 | --- | --- | --- |
 | `chats` | `limit` (1–200, default 50) | `chats`: `[{id, title, kind: "chat"\|"scheduled", pinned, updated_at_ms, preview, messages}]` pinned first then newest first, without untouched drafts; `total` counts them all; `open`: the id of the conversation the window shows, where typed text goes, or null before there is one (it may be a new, empty chat not in the list) |
-| `messages` | `chat` (its id), `before`, `limit` (1–200, default 50) | `chat`, `title`, `messages`: `[{id, from: "you"\|"sovra", author, text, timestamp, at_ms}]` oldest first within the page, the newest page when `before` is absent; `total`; `before`: the position to ask for next for older ones, absent at the beginning; `approvals`: `[{id, command, reason, choices: [{id, label}]}]` for terminal cards that chat is still waiting on (empty when none are waiting; the same list on an older page). The choices are the ones the desktop card shows, so **Always allow** is absent when that card has no rule to save. An older computer omits `approvals`; treat that as no cards. |
+| `messages` | `chat` (its id), `before`, `limit` (1–200, default 50) | `chat`, `title`, `messages`: `[{id, from: "you"\|"sovra", author, text, timestamp, at_ms}]` oldest first within the page, the newest page when `before` is absent; `total`; `before`: the position to ask for next for older ones, absent at the beginning; `approvals`: `[{id, command, reason, choices: [{id, label}]}]` for terminal and message cards that chat is still waiting on (empty when none are waiting; the same list on an older page). The choices are the ones the desktop card shows, so **Always allow** is absent when that card has no rule to save. An older computer omits `approvals`; treat that as no cards. |
 | `approval` | `chat`, `id` (the card's id), `choice` (`allow_once`, `always_allow` or `deny`) | `{applied: true}` only when that card is still waiting in that chat and it offers `choice`. The decision is the same one the desktop card's buttons use. `{applied: false}` does not run a command and does not change another card. |
 | `schedules` | none | `schedules`: `[{id, name, cadence, next, status: "active"\|"paused", last}]` in the Schedules page's own words; `time_zone` |
 | `skills` | none | `skills`: `[{name, title, description, argument_hint, workspace, aliases, help, examples, desktop_action}]`, enabled ones only. `workspace` is the plugin id or `null`. New fields are optional for older computers. Examples are editable drafts including the shortcut. A desktop action runs on the computer when submitted. |
@@ -364,6 +364,12 @@ version can refresh the list and read the latest one. Clients present the frame
 at the matching preview notice in the Code transcript.
 
 The current inspect reply can include `chat_session` and `code_session`, the opaque ids of the current chat and Code project conversation. An older computer can omit it. Treat it as a record id. The computer decides which saved files it can return.
+
+Message cards carry the service, sender and recipient in `command` and the exact
+body in `reason`. For a `send:` card, `allow_once` means **Send** and `deny`
+means **Cancel**. The eight most recent expired drafts offer **Review again**
+with `allow_once` on a separate `renew:` card. This only prepares a fresh card.
+A successful Send decision starts sending. The desktop receipt reports the outcome.
 
 A paired phone shows those `approvals` on the chat and sends `approval` for the
 choice the person picks. It can answer a card that is already waiting, and only

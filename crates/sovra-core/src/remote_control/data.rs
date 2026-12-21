@@ -45,8 +45,8 @@ pub enum DataQuery {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<usize>,
     },
-    /// Answer one waiting terminal card in that chat. `choice` is a button id
-    /// from the chat's `approvals` list (`allow_once`, `always_allow`, `deny`).
+    /// Answer one waiting card in that chat. `choice` is a button id
+    /// from the chat's terminal or messaging `approvals` list (`allow_once`, `always_allow`, `deny`).
     Approval {
         chat: String,
         id: String,

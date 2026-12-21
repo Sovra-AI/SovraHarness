@@ -16,7 +16,7 @@
   <tr>
     <td align="center" bgcolor="#1b1c22">
       <sub><strong>🟣 GITHUB MAIN · CURRENT VERSION</strong></sub><br>
-      <strong>0.52.0</strong> <!-- sovra-source-version --><br>
+      <strong>0.53.0</strong> <!-- sovra-source-version --><br>
       <sub>Build from source</sub>
     </td>
   </tr>
@@ -142,7 +142,7 @@ Train a small model or teach a downloaded chat model with your text.
 
 <table>
   <tr>
-    <td width="33%" valign="top"><b>Skills</b><br>Try Help &amp; examples. Type <code>group</code> in Chat.</td>
+    <td width="33%" valign="top"><b>Skills</b><br>Try <code>group</code> or <a href="docs/agent-loop.md">/deep-research</a> in chat.</td>
     <td width="33%" valign="top"><b>Code</b><br><a href="docs/coding-agents.md">Run coding agents side by side</a>, also from your phone.</td>
     <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed. See patterns.</td>
   </tr>
@@ -152,7 +152,7 @@ Train a small model or teach a downloaded chat model with your text.
     <td width="33%" valign="top"><b>Schedules</b><br>Headlines every Monday at 9.</td>
   </tr>
   <tr>
-    <td width="33%" valign="top"><b>Connections</b><br>Search by words; GitHub changes need Allow.</td>
+    <td width="33%" valign="top"><b>Connections</b><br><a href="docs/communications.md">Review messages</a> on your phone. GitHub changes need Allow.</td>
   </tr>
 </table>
 

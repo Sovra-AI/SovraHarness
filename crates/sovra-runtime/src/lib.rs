@@ -1013,6 +1013,7 @@ async fn serve(
             workspaces: Some(skills.workspaces.host.clone()),
             home: home_folder,
             approvals: terminal.phone_bridge(),
+            messaging: Some(connections.clone()),
         },
     );
     while let Ok(command) = commands.recv().await {

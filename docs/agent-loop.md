@@ -3,6 +3,19 @@
 How Sovra's helpers reason and act, which guard rails every loop runs under, and
 how the person sees each step while it happens.
 
+## Deep Research in chat
+
+Start with `/deep-research` and a question, or say “Please do deep research on home batteries”.
+Turn on web search in Models. This runs a web report even in a chat with earlier attachments.
+For a report that uses your files, ask a separate question about the files.
+Choose a length on the computer. A paired phone defaults to a detailed report.
+Include “short overview” or “very detailed report” in the question to choose a different length.
+
+The board shows each finished step as results come back. The full report appears
+in chat, including the sources found, and Sovra saves a copy in Artifacts.
+If saving fails, the answer stays in chat. If every research step fails,
+Sovra shows the reason and saves no report. Check the connection and try again.
+
 ## What the loop is
 
 Each built-in chat helper uses a **ReAct loop**: it reasons, calls a tool,
