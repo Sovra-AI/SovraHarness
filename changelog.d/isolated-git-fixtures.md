@@ -1,0 +1,1 @@
+- Code tests now use their own Git ignore settings so personal rules for Python files cannot hide test fixtures.
