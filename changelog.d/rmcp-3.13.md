@@ -1,0 +1,1 @@
+- **Connected helpers use rmcp 3.13.0.** Programs and built-in helpers that talk to Sovra still connect, list what they can do, and answer the same way.

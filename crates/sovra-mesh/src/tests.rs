@@ -1554,7 +1554,7 @@ async fn a_topic_whose_listener_ended_is_forgotten_so_it_can_be_joined_again() {
     );
     for (topic, join) in [(topic, 7), (other, 99)] {
         listen_topic(
-            n0_future::stream::iter([Err::<iroh_gossip::api::Event, _>("the link was lost")]),
+            n0_future::stream::iter([Err::<iroh_gossip::Event, _>("the link was lost")]),
             Arc::new(Heard::default()),
             Joining {
                 topics: topics.clone(),

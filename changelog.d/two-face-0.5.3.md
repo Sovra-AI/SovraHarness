@@ -1,0 +1,1 @@
+- **Code colours stay the same with two-face 0.5.3.** Saved work still colours code the same way after the two-face 0.5.3 update.

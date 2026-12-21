@@ -453,7 +453,7 @@ pub struct Mesh {
     /// changed computers, so a code shown before someone presses Join is still here.
     heard: Arc<std::sync::Mutex<std::collections::BTreeMap<DeviceId, Heard>>>,
     /// Broadcast trees (iroh-gossip) on this same endpoint, for audit checkpoints.
-    gossip: iroh_gossip::net::Gossip,
+    gossip: iroh_gossip::Gossip,
     /// Addresses the group already knows, so gossip can dial members by key alone.
     known: iroh::address_lookup::memory::MemoryLookup,
     /// Joined topics and their senders.
@@ -483,7 +483,7 @@ struct Topic {
     /// Which join this is, so a listener that ended forgets only its own.
     join: u64,
     /// `None` while the join is still under way.
-    sender: Option<iroh_gossip::api::GossipSender>,
+    sender: Option<iroh_gossip::GossipSender>,
 }
 
 /// Forgets one join of a topic when dropped: the join failed or was abandoned,
@@ -564,7 +564,7 @@ impl Mesh {
                 // knows them, plain ones for a computer on an older Sovra.
                 PEER_ALPN_DEFLATE.to_vec(),
                 PEER_ALPN.to_vec(),
-                iroh_gossip::net::GOSSIP_ALPN.to_vec(),
+                iroh_gossip::ALPN.to_vec(),
             ])
             // One-way streams keep their default: broadcasts (iroh-gossip)
             // travel on them over this same endpoint.
@@ -576,7 +576,7 @@ impl Mesh {
             .bind()
             .await
             .map_err(|error| MeshError::Bind(error.to_string()))?;
-        let gossip = iroh_gossip::net::Gossip::builder().spawn(endpoint.clone());
+        let gossip = iroh_gossip::Gossip::builder().spawn(endpoint.clone());
         let known = iroh::address_lookup::memory::MemoryLookup::new();
         tracing::info!(device = %endpoint.id().fmt_short(), ?reach, "group network ready");
         let cipher = Arc::new(cipher::MeshCipher::new(&device_secret));
@@ -939,7 +939,7 @@ struct Link {
 async fn serve_connection(
     incoming: iroh::endpoint::Incoming,
     handler: Arc<dyn PeerHandler>,
-    gossip: iroh_gossip::net::Gossip,
+    gossip: iroh_gossip::Gossip,
     spawn: Spawn,
     pool: Pool,
     admitted: Admitted,
@@ -951,7 +951,7 @@ async fn serve_connection(
             return;
         }
     };
-    if connection.alpn() == iroh_gossip::net::GOSSIP_ALPN {
+    if connection.alpn() == iroh_gossip::ALPN {
         if let Err(error) = gossip.handle_connection(connection).await {
             tracing::debug!(%error, "gossip connection ended");
         }
@@ -1149,7 +1149,7 @@ async fn serve_request(
 /// Hands every message on one joined topic to `handler` until the topic closes,
 /// then forgets the topic (by dropping `joined`) so it can be joined again.
 async fn listen_topic<E: std::fmt::Display>(
-    mut receiver: impl n0_future::Stream<Item = Result<iroh_gossip::api::Event, E>> + Unpin,
+    mut receiver: impl n0_future::Stream<Item = Result<iroh_gossip::Event, E>> + Unpin,
     handler: Arc<dyn sovra_core::group::GossipHandler>,
     joined: Joining,
 ) {
@@ -1157,7 +1157,7 @@ async fn listen_topic<E: std::fmt::Display>(
     let _joined = joined;
     while let Some(event) = receiver.next().await {
         match event {
-            Ok(iroh_gossip::api::Event::Received(message)) => {
+            Ok(iroh_gossip::Event::Received(message)) => {
                 handler.received(message.content.to_vec()).await;
             }
             Ok(_) => {}
@@ -1253,7 +1253,7 @@ impl GroupTransport for Mesh {
         };
         match self
             .gossip
-            .subscribe(iroh_gossip::proto::TopicId::from_bytes(topic), ids)
+            .subscribe(iroh_gossip::TopicId::from_bytes(topic), ids)
             .await
         {
             Ok(joined) => {

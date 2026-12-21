@@ -1,0 +1,1 @@
+- **Tests that write WebAssembly by hand use wat 1.264.0.** Only that test helper changed. Sovra works the same way.
