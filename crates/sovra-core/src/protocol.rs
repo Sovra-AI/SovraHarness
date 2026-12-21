@@ -17,6 +17,8 @@ pub enum Command {
     Decisions(crate::decisions::DecisionCommand),
     /// Outside parties, pieces of work, packs, plans and the language of record.
     Records(crate::records::RecordCommand),
+    /// One named place for the chats, files and notes of one piece of work.
+    Projects(crate::projects::ProjectCommand),
     Training(crate::training::TrainingCommand),
     RemoteControl(crate::remote_control::RemoteCommand),
     Development(crate::development::DevelopmentCommand),
@@ -123,6 +125,7 @@ pub enum Event {
     Code(crate::code::CodeEvent),
     Decisions(crate::decisions::DecisionEvent),
     Records(crate::records::RecordEvent),
+    Projects(crate::projects::ProjectEvent),
     Training(crate::training::TrainingEvent),
     RemoteControl(Box<crate::remote_control::RemoteEvent>),
     Development(crate::development::DevelopmentEvent),
@@ -252,6 +255,7 @@ impl Event {
             | Self::RemoteControl(_)
             | Self::Decisions(_)
             | Self::Records(_)
+            | Self::Projects(_)
             | Self::Development(_)
             | Self::Notifications(_)
             | Self::Updates(_)

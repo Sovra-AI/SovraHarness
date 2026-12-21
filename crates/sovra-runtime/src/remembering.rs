@@ -32,6 +32,8 @@ pub(crate) struct MemoryControl {
     /// Moves when something other than the worker put a job in the queue.
     work: watch::Sender<u64>,
     standing: crate::recalling::StandingCache,
+    /// Which project each conversation is in, for everything that recalls or learns.
+    projects: crate::projects::ProjectGate,
 }
 impl MemoryControl {
     pub(crate) fn new() -> Self {
@@ -42,7 +44,11 @@ impl MemoryControl {
             recall_changes: watch::channel(0).0,
             work: watch::channel(0).0,
             standing: crate::recalling::StandingCache::default(),
+            projects: crate::projects::ProjectGate::default(),
         }
+    }
+    pub(crate) fn projects(&self) -> &crate::projects::ProjectGate {
+        &self.projects
     }
     pub(crate) fn request(&self, enabled: bool) {
         self.requested.store(enabled, Ordering::SeqCst);
@@ -396,12 +402,13 @@ impl Worker {
                         Ok(Some(claim)) => {
                             let store = self.store.clone();
                             let task_claim = claim.clone();
+                            let projects = self.control.projects().clone();
                             self.status(MemoryStatus::Working).await;
                             let limit = job_limit(&claim, crate::now());
                             let task = self.jobs.spawn(async move {
                                 let _permit = permit;
                                 let progress = Arc::new(JobProgress::new(limit));
-                                let work = process_chunk(store, harness, task_claim, progress.clone());
+                                let work = process_chunk(store, harness, projects, task_claim, progress.clone());
                                 tokio::pin!(work);
                                 loop {
                                     tokio::select! {
@@ -573,9 +580,59 @@ impl JobProgress {
     }
 }
 
+/// Conversations whose details this one must not link to: an identical detail
+/// said in another project would otherwise be the only copy, kept from here.
+fn out_of_reach(book: &sovra_core::projects::ProjectBook, session: &str) -> Vec<String> {
+    book.all()
+        .iter()
+        .flat_map(|project| &project.chats)
+        .filter(|chat| !book.may_recall(Some(session), chat))
+        .cloned()
+        .collect()
+}
+
+/// Earlier details that a correction here may replace: those with the same
+/// readers. A change said in a project must not retire what every chat knows,
+/// and the other way round.
+async fn with_same_readers(
+    store: &dyn MemoryStore,
+    book: &sovra_core::projects::ProjectBook,
+    session: &str,
+    mut related: Vec<sovra_core::Fact>,
+    mut recent: Vec<sovra_core::Fact>,
+) -> Result<(Vec<sovra_core::Fact>, Vec<sovra_core::Fact>), String> {
+    if book.all().iter().all(|project| project.chats.is_empty()) {
+        return Ok((related, recent));
+    }
+    let mut ids: Vec<sovra_core::EpisodeId> = Vec::new();
+    for id in related
+        .iter()
+        .chain(&recent)
+        .filter_map(|fact| fact.source.as_ref())
+    {
+        if !ids.contains(id) {
+            ids.push(id.clone());
+        }
+    }
+    let sources = store
+        .memory_episodes(&ids)
+        .await
+        .map_err(|_| "Earlier memories could not be read.".to_owned())?;
+    let same = |fact: &sovra_core::Fact| match &fact.source {
+        None => book.of_chat(session).is_none(),
+        Some(id) => sources
+            .iter()
+            .any(|source| &source.id == id && book.same_readers(session, &source.session_id)),
+    };
+    related.retain(same);
+    recent.retain(same);
+    Ok((related, recent))
+}
+
 async fn process_chunk(
     store: Arc<dyn MemoryStore>,
     harness: AdkHarness,
+    projects: crate::projects::ProjectGate,
     mut claim: MemoryClaim,
     progress: Arc<JobProgress>,
 ) -> Result<(), String> {
@@ -676,11 +733,18 @@ async fn process_chunk(
         )
         .map_err(|_| "Earlier memories could not be read.".to_owned())?;
         let related = fuse_rrf(legs, 24).into_iter().map(|hit| hit.fact).collect();
-        let known = consolidation_context(
+        let recent = recent.into_iter().map(|hit| hit.fact).collect();
+        let book = projects.book().await?;
+        claim.apart = out_of_reach(&book, &claim.episode.session_id);
+        let (related, recent) = with_same_readers(
+            store.as_ref(),
+            &book,
+            &claim.episode.session_id,
             related,
-            recent.into_iter().map(|hit| hit.fact).collect(),
-            now,
-        );
+            recent,
+        )
+        .await?;
+        let known = consolidation_context(related, recent, now);
         let candidates = if known.is_empty() || extracted.candidates.is_empty() {
             extracted.candidates.clone()
         } else {

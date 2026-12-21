@@ -29,6 +29,7 @@ pub use presence::{
     Running, RunningCopy, claim, run_control, stop_and_claim,
 };
 mod private_storage;
+mod projects;
 mod records;
 mod remote_control;
 mod remote_reference;
@@ -481,6 +482,7 @@ pub fn start_with_auth(
             schedule_search: None,
             notifications: None,
             screen_packages: None,
+            projects: None,
             updates: None,
             presence: None,
         },
@@ -546,6 +548,9 @@ pub struct RuntimeServices {
     pub notifications: Option<std::path::PathBuf>,
     /// Keeps the libraries and fonts that screens use.
     pub screen_packages: Option<std::path::PathBuf>,
+    /// Private folder for the files and notes people put in their projects.
+    /// `None` lets a project use folders only.
+    pub projects: Option<std::path::PathBuf>,
     /// Looking for and installing new versions. `None` says this copy can't update itself.
     pub updates: Option<UpdatesConfig>,
     /// Answers other copies of Sovra, counts what keeps this one running, and stops
@@ -668,6 +673,7 @@ async fn serve(
         schedule_search: schedule_search_override,
         notifications: notifications_directory,
         screen_packages,
+        projects: projects_directory,
         updates: updates_config,
         presence,
     } = services;
@@ -791,6 +797,19 @@ async fn serve(
     );
     mcp.set_home(code.as_ref().and_then(|code| code.home.clone()));
     let memory = open_memory(memory_factory).await;
+    // First after the store opens: it closes the gate until projects are read.
+    let mut projects = projects::ProjectsRuntime::start(
+        memory_control.projects().clone(),
+        projects::Services {
+            store: memory.clone(),
+            index: index.clone(),
+            index_commands: file_index.adder(),
+            commands: commands_tx.clone(),
+            directory: projects_directory,
+        },
+        events.clone(),
+        &handle,
+    );
     let mut memory_semantic = memory_semantic::SemanticRuntime::start(
         memory.clone(),
         memory_repository,
@@ -869,7 +888,7 @@ async fn serve(
         let store = memory.clone();
         let control = memory_control.clone();
         groups.attach_memory(Arc::new(move || {
-            recalling::reader(store.as_ref(), &control, None)
+            recalling::reader(store.as_ref(), &control, None, projects::Viewer::Outside)
         }));
     }
     {
@@ -1112,7 +1131,19 @@ async fn serve(
                         .await;
                 }
             }
-            Command::FileIndex(command) => file_index.send(command),
+            Command::Projects(command) => projects.handle(command).await,
+            Command::FileIndex(command) => {
+                match &command {
+                    sovra_core::file_index::IndexCommand::AddRoot { path } => {
+                        projects.connected(vec![path.clone()]);
+                    }
+                    sovra_core::file_index::IndexCommand::AddRoots { paths } => {
+                        projects.connected(paths.clone());
+                    }
+                    _ => {}
+                }
+                file_index.send(command);
+            }
             Command::Teams(sovra_core::teams::TeamCommand::Run {
                 session_id,
                 prompt,
@@ -1153,6 +1184,7 @@ async fn serve(
                     .unwrap_or(base);
                 let capture = memory_capture::Capture::new(Some(&context), captured_input);
                 let inputs = capture.inputs.clone();
+                let project_guidance = memory_control.projects().guidance(&session_id).await;
                 let recovery = quiet_deadline::recovery(&events, &session_id);
                 let base = match base
                     .with_turn_retries(&recovery)
@@ -1166,13 +1198,20 @@ async fn serve(
                                 memory.as_ref(),
                                 &memory_control,
                                 memory_semantic.service.clone(),
+                                projects::Viewer::Chat(session_id.clone()),
                             ))),
                             &prompt,
                             now(),
                         )
                     })
-                    .and_then(|base| base.with_indexed_files(file_index.reader.clone()))
-                {
+                    .and_then(|base| base.with_project(project_guidance))
+                    .and_then(|base| {
+                        base.with_indexed_files(
+                            memory_control
+                                .projects()
+                                .scoped(file_index.reader.as_ref(), Some(&session_id)),
+                        )
+                    }) {
                     Ok(base) => base,
                     Err(error) => {
                         let _ = events
@@ -1344,12 +1383,16 @@ async fn serve(
                         store: store.clone(),
                         skills: skill_catalog.clone(),
                         skill_resources: skills.resources.clone(),
-                        indexed_files: file_index.reader.clone(),
+                        indexed_files: memory_control
+                            .projects()
+                            .scoped(file_index.reader.as_ref(), Some(&session_id)),
                         memory_reader: groups.knowledge.wrap(recalling::reader(
                             memory.as_ref(),
                             &memory_control,
                             memory_semantic.service.clone(),
+                            projects::Viewer::Chat(session_id.clone()),
                         )),
+                        projects: memory_control.projects().clone(),
                         models: models.file_models.clone(),
                         events: output,
                         web_search_enabled,
@@ -1608,8 +1651,11 @@ async fn serve(
                         search: search.clone(),
                         skills: skill_catalog.clone(),
                         skill_resources: skills.resources.clone(),
+                        projects: private_access.then(|| memory_control.projects().clone()),
                         indexed_files: if private_access {
-                            file_index.reader.clone()
+                            memory_control
+                                .projects()
+                                .scoped(file_index.reader.as_ref(), Some(&session_id))
                         } else {
                             None
                         },
@@ -1638,6 +1684,7 @@ async fn serve(
                                 memory.as_ref(),
                                 &memory_control,
                                 memory_semantic.service.clone(),
+                                projects::Viewer::Chat(session_id.clone()),
                             )))
                         } else {
                             None
@@ -1719,6 +1766,7 @@ async fn serve(
     memory_review.stop().await;
     memory_semantic.stop().await;
     chat_history.stop().await;
+    projects.stop().await;
     remote_control.stop().await;
     if let Some(worker) = development {
         worker.stop().await;
@@ -1833,6 +1881,8 @@ type Equip = Box<dyn FnOnce(AdkHarness) -> AdkHarness + Send>;
 
 struct PromptJob {
     private_access: bool,
+    /// Where to look up the project this chat is in; `None` for other senders.
+    projects: Option<projects::ProjectGate>,
     context: Option<sovra_core::ConversationContext>,
     memory_reader: Option<Arc<dyn sovra_core::MemoryReader>>,
     /// The AI that answers, unless `router` picks another for this message.
@@ -1863,6 +1913,7 @@ struct PromptJob {
 fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
     let PromptJob {
         private_access,
+        projects,
         context,
         memory_reader,
         harness,
@@ -2040,7 +2091,11 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 }
             }
         };
-        let adk = match adk.with_working_context(context.as_ref()).and_then(|adk| adk.with_local_time(&user_zone(), now())).and_then(|adk| adk.with_conversation_memory(memory_reader, &prompt, now())).and_then(|adk| adk.with_indexed_files(indexed_files))
+        let project = match &projects {
+            Some(projects) => projects.guidance(&session_id).await,
+            None => None,
+        };
+        let adk = match adk.with_working_context(context.as_ref()).and_then(|adk| adk.with_local_time(&user_zone(), now())).and_then(|adk| adk.with_project(project)).and_then(|adk| adk.with_conversation_memory(memory_reader, &prompt, now())).and_then(|adk| adk.with_indexed_files(indexed_files))
             .and_then(|adk| adk.with_messaging(messaging)).and_then(|adk| if private_access { adk.with_skill_library(skills, skill_resources) } else { Ok(adk) })
             .and_then(|adk| {
                 if deep_research || coding {

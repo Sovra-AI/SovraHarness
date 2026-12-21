@@ -1142,3 +1142,64 @@ async fn when_no_passage_matches_the_model_still_sees_related_findings() {
     );
     assert!(asked.len() <= 12, "{asked:?}");
 }
+
+/// A model that was given no tools: it records what it was sent and answers.
+struct PlainModel {
+    sent: std::sync::Mutex<Vec<(String, usize)>>,
+}
+
+#[async_trait::async_trait]
+impl Llm for PlainModel {
+    fn name(&self) -> &'static str {
+        "plain-test"
+    }
+
+    async fn generate_content(
+        &self,
+        request: LlmRequest,
+        _: bool,
+    ) -> adk_core::Result<LlmResponseStream> {
+        self.sent.lock().expect("request log").push((
+            serde_json::to_string(&request).expect("request is JSON"),
+            request.tools.len(),
+        ));
+        let mut response = LlmResponse::new(Content {
+            role: "model".into(),
+            parts: vec![Part::Text {
+                text: "The orchid budget is 420 dollars.".into(),
+            }],
+        });
+        response.finish_reason = Some(FinishReason::Stop);
+        Ok(Box::pin(futures::stream::once(async { Ok(response) })))
+    }
+}
+
+#[tokio::test]
+async fn a_model_without_tools_still_reads_passages_from_the_question() {
+    let reader = Arc::new(Reader::default());
+    let model = Arc::new(PlainModel {
+        sent: std::sync::Mutex::new(Vec::new()),
+    });
+    let harness = AdkHarness::with_llm_and_tools(&AgentConfig::default(), model.clone(), vec![])
+        .unwrap()
+        .with_files(Arc::new(vec![]), false)
+        .unwrap()
+        .with_indexed_files(Some(reader.clone()))
+        .unwrap();
+    let (events, _received) = async_channel::unbounded();
+    harness
+        .run_prompt("plain", "What is the orchid budget?", &events)
+        .await;
+    let sent = model.sent.lock().expect("request log");
+    let (text, tools) = sent.first().expect("the model was asked");
+    assert_eq!(*tools, 0, "it is offered no tools");
+    assert!(
+        text.contains("The orchid budget is 420 dollars."),
+        "the passage is in what it reads"
+    );
+    assert!(
+        !text.contains("search_indexed_files"),
+        "and it is not told about tools it does not have"
+    );
+    assert_eq!(reader.searches.load(Ordering::SeqCst), 1);
+}

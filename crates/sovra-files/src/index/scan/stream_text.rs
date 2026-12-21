@@ -106,7 +106,7 @@ impl Scan<'_> {
             )
             .map_err(|e| db_error(&e))?;
         let _saving = self.observer.working(0, ScanPhase::Saving, Some(path));
-        let tx = self.db.transaction().map_err(|e| db_error(&e))?;
+        let tx = writing(self.db)?;
         let note = format!(
             "Complete {} source text indexed in blocks. {}Markup and structured files are searchable as source, without rendering or executing them.",
             source.encoding.label(),

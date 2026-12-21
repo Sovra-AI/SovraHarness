@@ -28,10 +28,10 @@ impl SignatureVerifier for AcceptAll {
     }
 }
 
-const MUM: DeviceId = DeviceId([1; 32]);
-const DAD: DeviceId = DeviceId([2; 32]);
+pub(crate) const MUM: DeviceId = DeviceId([1; 32]);
+pub(crate) const DAD: DeviceId = DeviceId([2; 32]);
 
-fn family() -> GroupState {
+pub(crate) fn family() -> GroupState {
     let (group, ops) = family_ops();
     fold(group, &ops, &AcceptAll)
 }
@@ -517,7 +517,7 @@ fn the_owner_sees_this_computers_checked_history(cx: &mut TestAppContext) {
     .expect("window open");
 }
 
-fn dads_list() -> SharedArtifact {
+pub(crate) fn dads_list() -> SharedArtifact {
     SharedArtifact {
         id: OpHash([8; 32]),
         title: "Shopping list".into(),

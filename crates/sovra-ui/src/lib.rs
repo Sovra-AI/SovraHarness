@@ -46,6 +46,7 @@ mod onboarding_bar;
 mod plugin_browser;
 mod plugin_workspace;
 mod pool_card;
+mod projects_view;
 mod raspberry_pi_gpio_view;
 mod raspberry_pi_pairing_view;
 mod raspberry_pi_view;

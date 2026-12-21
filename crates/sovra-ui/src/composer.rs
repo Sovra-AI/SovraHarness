@@ -181,6 +181,7 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 .sovra_text(TextRole::Caption, cx)
                 .child(design::text_with_slash_pills("skill-notice", notice, cx))
         }))
+        .children(crate::projects_view::composer_strip(shell, cx))
         .children((!state.queued_prompts.is_empty()).then(|| {
             div()
                 .id("composer-queue-strip")

@@ -164,6 +164,7 @@ pub(crate) fn tap(
                     | Event::Screens(_)
                     | Event::Decisions(_)
                     | Event::Records(_)
+                    | Event::Projects(_)
                     | Event::Connections(_)
                     | Event::RemoteControl(_)
                     | Event::Development(_)
