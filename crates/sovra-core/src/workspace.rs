@@ -444,6 +444,8 @@ pub struct WorkspaceState {
     pub file_drafts: std::collections::BTreeMap<String, crate::files::AttachmentDraft>,
     pub file_setup: Option<crate::files::FileSetup>,
     pub is_generating: bool,
+    /// Live model retry status for this conversation only. Never saved with its messages.
+    pub is_reconnecting: bool,
     pub schedules: Vec<ScheduleItem>,
     pub schedule_runs: Vec<ScheduleRun>,
     /// This computer's time zone, as the runtime reports it (with the
@@ -567,6 +569,7 @@ impl WorkspaceState {
             file_drafts: std::collections::BTreeMap::new(),
             file_setup: None,
             is_generating: false,
+            is_reconnecting: false,
             schedules: default_schedules(),
             code: crate::code::CodeState::default(),
             training: crate::training::TrainingState::default(),
@@ -1276,6 +1279,7 @@ impl WorkspaceState {
 
     /// Stops the visible turn and discards queued work so Stop cannot trigger another request.
     pub fn interrupt_generation(&mut self) {
+        self.is_reconnecting = false;
         self.is_generating = false;
         self.queued_prompts.clear();
         self.queued_schedule_runs
@@ -1301,6 +1305,7 @@ impl WorkspaceState {
         let mut message = ChatMessage::user(user_id, prompt, "Just now");
         message.occurred_at = Some(self.observed_at);
         self.messages.push(message);
+        self.is_reconnecting = false;
         self.is_generating = true;
         self.sync_active_thread();
     }
@@ -1414,6 +1419,21 @@ impl WorkspaceState {
 
     fn fold_event(&mut self, event: &Event) -> Option<String> {
         self.runtime_status.apply(event);
+        if self.is_reconnecting
+            && matches!(
+                event,
+                Event::AgentResponseStarted { .. }
+                    | Event::AgentChunk { .. }
+                    | Event::AgentThinkingChunk { .. }
+                    | Event::AgUiSurface { .. }
+                    | Event::AgUi { .. }
+                    | Event::AgentCompleted { .. }
+                    | Event::AgentError { .. }
+                    | Event::Stopped
+            )
+        {
+            self.is_reconnecting = false;
+        }
         match event {
             Event::Code(event) => {
                 self.code.apply(event);
@@ -1633,6 +1653,7 @@ impl WorkspaceState {
             }
             Event::AgUi { session_id, event } => self.apply_agui(session_id, event),
             Event::AgentResponseStarted { session_id, .. }
+            | Event::AgentReconnecting { session_id }
             | Event::AgentChunk { session_id, .. }
             | Event::AgentThinkingChunk { session_id, .. }
             | Event::AgUiSurface { session_id, .. }
@@ -1640,6 +1661,17 @@ impl WorkspaceState {
             | Event::AgentError { session_id, .. }
                 if session_id != &self.session_id =>
             {
+                None
+            }
+            Event::AgentReconnecting { .. } => {
+                // An empty response placeholder says nothing about whether the
+                // first connection worked. Only count progress since this prompt.
+                self.is_reconnecting = self.is_generating && self.messages.iter().rev()
+                    .take_while(|message| message.role != crate::MessageRole::User)
+                    .any(|message| {
+                        !message.text.is_empty() || !message.thinking.is_empty()
+                            || !message.widgets.is_empty()
+                    });
                 None
             }
             Event::AgentResponseStarted { model, .. } => {

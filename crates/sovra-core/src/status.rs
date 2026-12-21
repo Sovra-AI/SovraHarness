@@ -61,6 +61,7 @@ impl RuntimeStatus {
             | Event::RouteEvaluated { .. }
             | Event::AgentChunk { .. }
             | Event::AgentThinkingChunk { .. }
+            | Event::AgentReconnecting { .. }
             | Event::AgentResponseStarted { .. }
             | Event::AgUiSurface { .. }
             | Event::AgentCompleted { .. }

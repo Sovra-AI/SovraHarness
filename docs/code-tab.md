@@ -529,12 +529,20 @@ conversation shows **Older messages were summarised to save space.** Your files 
 the transcript on screen aren't changed. If the summary doesn't come back in that
 form, nothing is replaced and the helper keeps the full conversation.
 
+Sovra’s built-in helper waits for large edits even when the model sends the
+file in pieces before there is anything to show. A step can go up to 15 minutes
+without a model event. Running tools, approval waits and retry pauses do not
+count toward that limit. [Connection recovery](models.md#if-your-internet-drops-during-a-reply)
+applies before a call returns output. A call that already produced output is
+never replayed automatically.
+
 When a model call fails for a reason worth retrying (the provider is busy, a call
 times out, or the network dropped), the helper tries again on its own. The first wait
 is about 2 seconds (**Attempt 2 – retrying in 2s**); later waits double, up to 10
-seconds, for at most 10 tries. A provider that says how long to wait is honoured, up
+seconds, for at most 10 retries. A provider that says how long to wait is honoured, up
 to 15 minutes. A timed-out call is tried at most three more times. If this computer
-cannot reach the provider at all, waits are capped at 30 seconds and retrying stops
+cannot reach the provider or the OpenRouter connection closes before the response
+headers arrive, waits are capped at 30 seconds and retrying stops
 an hour after the first such failure. A bad key, a bad request or a used-up quota is
 not retried.
 

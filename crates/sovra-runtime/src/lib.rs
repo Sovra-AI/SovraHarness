@@ -1183,8 +1183,10 @@ async fn serve(
                 let capture = memory_capture::Capture::new(Some(&context), captured_input);
                 let inputs = capture.inputs.clone();
                 let project_guidance = memory_control.projects().guidance(&session_id).await;
+                let recovery = quiet_deadline::recovery(&events, &session_id);
                 let base = match base
-                    .with_reply_input_observer(inputs.clone())
+                    .with_turn_retries(&recovery)
+                    .and_then(|base| base.with_reply_input_observer(inputs.clone()))
                     // Inside the memory wrapper, so the time line comes first
                     // and the evidence JSON stays last in the system text.
                     .and_then(|base| base.with_local_time(&user_zone(), now()))
@@ -1261,6 +1263,7 @@ async fn serve(
                         session_id: session_id.clone(),
                         prompt,
                         history: context.team_history(),
+                        recovery,
                         room,
                         timeout,
                     },
@@ -1954,7 +1957,15 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
             },
             None => (harness, timeout),
         };
-        let harness = harness.map(equip);
+        let recovery = quiet_deadline::recovery(&events, &session_id);
+        let waiting = || asking() || recovery.waiting();
+        let harness = match harness.map(|base| base.with_turn_retries(&recovery)).transpose() {
+            Ok(harness) => harness.map(equip),
+            Err(error) => {
+                let _ = events.send(Event::AgentError { session_id, message: error.to_string() }).await;
+                return;
+            }
+        };
         let (skill, prompt) = match if private_access { skills::resolve(&skills, &prompt) } else { Ok((None, prompt.clone())) } {
             Ok(resolved) => resolved,
             Err(error) => {
@@ -2121,7 +2132,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
             if let Some(timeout) = timeout {
                 let (relay, relayed) = quiet_deadline::relay();
                 let run = adk.run_deep_research(&turn, &relay);
-                if Box::pin(quiet_deadline::forward(run, &relayed, &events, timeout, &asking)).await.is_err() {
+                if Box::pin(quiet_deadline::forward(run, &relayed, &events, timeout, &waiting)).await.is_err() {
                     adk.interrupt(&session_id);
                     let _ = events
                         .send(Event::AgUi {
@@ -2143,9 +2154,10 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 run_id: sovra_adk::new_opencode_run_id(),
                 prompt,
             };
-            let run = adk.run_opencode_for_pi(&turn, &events, pi_deployment);
             if let Some(timeout) = timeout {
-                if tokio::time::timeout(timeout, run).await.is_err() {
+                let (relay, relayed) = quiet_deadline::relay();
+                let run = adk.run_opencode_for_pi(&turn, &relay, pi_deployment);
+                if Box::pin(quiet_deadline::forward(run, &relayed, &events, timeout, &waiting)).await.is_err() {
                     adk.interrupt(&session_id);
                     let _ = events
                         .send(Event::AgUi {
@@ -2157,14 +2169,14 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                         .await;
                 }
             } else {
-                run.await;
+                adk.run_opencode_for_pi(&turn, &events, pi_deployment).await;
             }
             return;
         }
         if let Some(timeout) = timeout {
             let (relay, relayed) = quiet_deadline::relay();
             let run = adk.run_prompt(&session_id, &prompt, &relay);
-            if Box::pin(quiet_deadline::forward(run, &relayed, &events, timeout, &asking)).await.is_err() {
+            if Box::pin(quiet_deadline::forward(run, &relayed, &events, timeout, &waiting)).await.is_err() {
                 adk.interrupt(&session_id);
                 let _ = events
                     .send(Event::AgentError {

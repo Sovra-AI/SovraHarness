@@ -190,7 +190,7 @@ Compatible servers use `/models` for discovery and `/chat/completions` for chat.
 The preset cannot guarantee compatibility with every gateway: an endpoint that
 only implements Responses, Gemini, Azure deployment-specific routes or OAuth
 needs its matching adapter. Optional OpenAI organization/project headers and a
-custom API-key header name are supported. Request/chat timeout is configurable
+custom API-key header name are supported. The timeout is configurable
 between 5 and 600 seconds for individual catalog and connection requests. Local
 presets default to 600 seconds, and chat turns on loopback Ollama/compatible
 connections allow at least ten minutes even with an older saved wait setting.
@@ -198,6 +198,37 @@ connections allow at least ten minutes even with an older saved wait setting.
 the GPT4All preset uses complete replies and `max_tokens`.
 See [local model servers](local-models.md) for all 16 alternatives, their official
 API references, and version-specific ports and setup requirements.
+
+### If your internet drops during a reply
+
+Chat shows **Sovra is thinking…** while waiting for the first result, even if
+Sovra needs several attempts. If the connection drops after work has appeared,
+you’ll see **Reconnecting…**. Leave the conversation running. You can switch
+chats or press **Stop** to cancel. A paired phone shows the conversation running
+on your computer. If you see “OpenRouter request failed before the server returned
+a response”, the computer lost contact with the AI service before receiving
+response headers. The phone can still be connected to the computer.
+
+Sovra retries the current model request with completed steps included. This keeps
+earlier searches and edits from running again. The service may have received and
+billed an earlier attempt even if its reply never reached Sovra. Once a model call
+has started returning output, Sovra keeps the partial reply and avoids replaying
+that call. Check the last step before asking Sovra to continue.
+
+For a temporary failure, the first wait is about two seconds. Later waits grow
+to about ten seconds, with up to ten retries per call, including at most three
+for timeouts. A service can ask for a longer pause, up to 15 minutes. If the
+computer reports no route to the service, cannot resolve its name, or loses
+the OpenRouter connection before the response headers arrive, Sovra tries
+for up to an hour with pauses of at most 30 seconds. Check the key or
+account if the service refuses access or reports insufficient credit.
+
+The AI can be working before any words appear. Each attempt allows 30 seconds
+to connect and normally ten minutes between reads. For streaming OpenRouter
+requests the read limit is the configured timeout or two minutes, whichever is
+longer. Keep-alives count. An attempt has up to 15 minutes to produce its first
+output. After output starts, the chat timeout measures gaps in progress.
+A long file-writing request in chat can also continue while it makes progress.
 
 **Check connection** verifies discovery and, for OpenRouter, the key endpoint; it
 does not send a paid inference request. Saving is also possible when discovery

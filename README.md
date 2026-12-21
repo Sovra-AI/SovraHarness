@@ -16,7 +16,7 @@
   <tr>
     <td align="center" bgcolor="#1b1c22">
       <sub><strong>🟣 GITHUB MAIN · CURRENT VERSION</strong></sub><br>
-      <strong>0.50.1</strong> <!-- sovra-source-version --><br>
+      <strong>0.50.2</strong> <!-- sovra-source-version --><br>
       <sub>Build from source</sub>
     </td>
   </tr>
@@ -66,6 +66,8 @@
 ## It's yours
 
 Add keys under **Models → API keys**. They stay in your keychain. [Attach files in chat](docs/files.md).
+
+[Chat reconnects automatically](docs/models.md#if-your-internet-drops-during-a-reply).
 
 On phones, [switch computers by name](docs/remote-control.md), dictate, switch models, share photos, approve commands or disconnect.
 

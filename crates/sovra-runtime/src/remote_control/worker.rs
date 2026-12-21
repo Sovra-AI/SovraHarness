@@ -1,10 +1,14 @@
 //! Each connection has an owned handshake/read/reply loop, cancelled by its actor.
-use super::{IDLE_TIMEOUT, IO_TIMEOUT, WorkerMessage, failure, reply_deadline};
+use super::{
+    DATA_TIMEOUT, IDLE_TIMEOUT, IO_TIMEOUT, UI_TIMEOUT, WORKSPACE_TIMEOUT, WorkerMessage, failure,
+    reply_deadline,
+};
 use async_channel::Sender;
 use sovra_core::{
     group::DeviceId,
-    remote_control::{ErrorCode, RemoteHandshake, RemoteResponse},
+    remote_control::{ErrorCode, RemoteHandshake, RemoteOperation, RemoteResponse},
 };
+use std::time::Duration;
 use tokio::sync::oneshot;
 
 /// How many "not paired" or "wrong invitation" answers one connection gets
@@ -41,13 +45,16 @@ pub(super) async fn serve(
         else {
             break;
         };
-        let deadline = if matches!(
-            incoming.request.operation,
-            sovra_core::remote_control::RemoteOperation::Workspace { .. }
-        ) {
-            std::time::Duration::from_secs(67)
-        } else {
-            IO_TIMEOUT
+        // Give the actor time to report its own outcome, including any folder
+        // check before starting an agent. An early timeout can hide an accepted action.
+        let grace = Duration::from_secs(2);
+        let deadline = match &incoming.request.operation {
+            RemoteOperation::Data { .. } | RemoteOperation::Agent { .. } => DATA_TIMEOUT + grace,
+            RemoteOperation::Workspace { .. } => WORKSPACE_TIMEOUT + grace,
+            RemoteOperation::Control { .. } => UI_TIMEOUT + grace,
+            RemoteOperation::Pair { .. }
+            | RemoteOperation::Hello {}
+            | RemoteOperation::Disconnect {} => IO_TIMEOUT,
         };
         let (reply, received) = oneshot::channel();
         if messages
@@ -85,9 +92,8 @@ pub(super) async fn serve(
         }
         // A large reply gets time in proportion to its size, so a window snapshot still
         // reaches a phone on a slow relay instead of timing out and dropping the link.
-        let bytes = serde_json::to_vec(&response).map_or(0, |bytes| bytes.len());
         if !matches!(
-            tokio::time::timeout(reply_deadline(bytes), incoming.reply.send(response)).await,
+            tokio::time::timeout(reply_deadline(&response), incoming.reply.send(response)).await,
             Ok(Ok(()))
         ) || refusals >= MAX_REFUSALS
         {

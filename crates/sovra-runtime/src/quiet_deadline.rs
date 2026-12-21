@@ -7,11 +7,32 @@
 //! shows no progress for the whole timeout is stopped.
 
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use sovra_core::Event;
 use tokio::time::Instant;
+
+/// Retrying a single inference keeps the completed tool results in its request.
+/// Keep the timer in this task, so Stop also cancels any outstanding backoff.
+pub(crate) fn recovery(events: &Sender<Event>, session_id: &str) -> sovra_adk::TurnRecovery {
+    let events = events.clone();
+    let session_id = session_id.to_owned();
+    sovra_adk::TurnRecovery::new(sovra_adk::RetryHooks {
+        sleep: Arc::new(|delay| Box::pin(tokio::time::sleep(delay))),
+        on_retry: Arc::new(move |retry, _| {
+            tracing::info!(
+                attempt = retry.attempt,
+                delay_ms = retry.delay_ms,
+                "Retrying model request before first output"
+            );
+            let _ = events.try_send(Event::AgentReconnecting {
+                session_id: session_id.clone(),
+            });
+        }),
+    })
+}
 
 /// Enough room that a fast stream never waits on the forwarder.
 const RELAY_CAPACITY: usize = 64;
@@ -27,14 +48,14 @@ pub(crate) fn relay() -> (Sender<Event>, Receiver<Event>) {
 
 /// Runs `run`, passing everything it sends through `relayed` on to `events` in
 /// order. Fails with [`Stalled`] once `quiet` passes without a single event,
-/// unless `waiting_on_person` says the turn is waiting for the person (an approval
-/// card): their time to decide is not the AI going quiet.
+/// unless the person is deciding an approval or the model transport is still
+/// handling an attempt under its own connect, read and retry limits.
 pub(crate) async fn forward<T>(
     run: impl Future<Output = T>,
     relayed: &Receiver<Event>,
     events: &Sender<Event>,
     quiet: Duration,
-    waiting_on_person: impl Fn() -> bool,
+    waiting: impl Fn() -> bool,
 ) -> Result<T, Stalled> {
     let mut run = std::pin::pin!(run);
     let mut deadline = Instant::now() + quiet;
@@ -58,7 +79,7 @@ pub(crate) async fn forward<T>(
                 return Ok(output);
             }
             () = tokio::time::sleep_until(deadline) => {
-                if !waiting_on_person() {
+                if !waiting() {
                     return Err(Stalled);
                 }
                 deadline = Instant::now() + quiet;

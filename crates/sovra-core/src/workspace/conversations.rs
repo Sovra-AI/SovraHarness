@@ -11,6 +11,7 @@ pub(super) struct ConversationRun {
     messages: Vec<ChatMessage>,
     queued: Vec<String>,
     generating: bool,
+    reconnecting: bool,
     room: crate::teams::TeamRoom,
     speakers: BTreeMap<String, Speaker>,
     awaiting_setup: Option<(String, String)>,
@@ -21,6 +22,7 @@ impl ConversationRun {
         std::mem::swap(&mut self.messages, &mut workspace.messages);
         std::mem::swap(&mut self.queued, &mut workspace.queued_prompts);
         std::mem::swap(&mut self.generating, &mut workspace.is_generating);
+        std::mem::swap(&mut self.reconnecting, &mut workspace.is_reconnecting);
         std::mem::swap(&mut self.room, &mut workspace.room);
         std::mem::swap(&mut self.speakers, &mut workspace.team_subagents);
         std::mem::swap(
@@ -196,6 +198,53 @@ impl WorkspaceState {
 mod tests {
     use super::*;
     use crate::{AgUiEvent, Timestamp};
+
+    #[test]
+    fn reconnecting_only_follows_the_running_turn_and_never_enters_history() {
+        let mut state = WorkspaceState::new(1);
+        state.submit_prompt("First");
+        let first = state.session_id.clone();
+        let retry = Event::AgentReconnecting {
+            session_id: first.clone(),
+        };
+        state.apply_event(&retry);
+        assert!(!state.is_reconnecting);
+        state.apply_event(&Event::AgentThinkingChunk {
+            session_id: first.clone(),
+            text: "Checking".into(),
+            elapsed_ms: 10,
+        });
+        state.start_new_chat();
+        state.submit_prompt("Second");
+        let saved = state.threads.clone();
+        state.apply_event(&retry);
+        assert!(!state.is_reconnecting);
+        assert_eq!(state.threads, saved);
+        assert!(state.select_thread(&first));
+        assert!(state.is_reconnecting);
+        assert_eq!(state.messages.len(), 2);
+        state.apply_event(&Event::AgentChunk {
+            session_id: first.clone(),
+            text: "Progress".into(),
+        });
+        assert!(!state.is_reconnecting);
+        state.apply_event(&retry);
+        state.interrupt_generation();
+        assert!(!state.is_reconnecting);
+        state.apply_event(&retry);
+        assert!(
+            !state.is_reconnecting,
+            "a late notice after Stop does nothing"
+        );
+        state.submit_prompt("Next");
+        state.apply_event(&retry);
+        assert!(
+            !state.is_reconnecting,
+            "progress from earlier turns does not count"
+        );
+        state.apply_event(&Event::AgentCompleted { session_id: first });
+        assert!(!state.is_reconnecting);
+    }
 
     #[test]
     fn words_after_a_step_start_a_new_paragraph() {
