@@ -85,6 +85,23 @@ fn board() -> AgentBoard {
             text: "All 12 tests pass.".into(),
         },
         ended("tests", None),
+        // One message waits for its turn to end; one from another agent is held
+        // for the person to pass on.
+        CodeEvent::Inbox {
+            session_id: "search".into(),
+            messages: vec![
+                QueuedMessage {
+                    id: 4,
+                    text: "Use the new colours".into(),
+                    delivery: Delivery::Queue,
+                },
+                QueuedMessage {
+                    id: 7,
+                    text: "From agent 1: the login box moved".into(),
+                    delivery: Delivery::Held,
+                },
+            ],
+        },
     ];
     for (minute, event) in (0..).zip(&events) {
         board.apply(event, Timestamp(1_765_340_000_000 + minute * 60_000));
@@ -107,6 +124,66 @@ fn the_agents_match_the_published_phone_fixture() {
     assert_eq!(
         agents(&board(), Some(1))["agents"].as_array().map(Vec::len),
         Some(1)
+    );
+}
+
+#[test]
+fn a_phone_sends_only_the_waiting_message_it_showed() {
+    let board = board();
+    let send = |agent: &str, message: u64| {
+        AgentOperation::SendWaiting {
+            agent: agent.into(),
+            message,
+        }
+        .command(&board)
+    };
+    // The row shows the held message first, in full, before it can be sent.
+    let shown = agents(&board, None);
+    let row = &shown["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "search")
+        .unwrap()["next"];
+    assert_eq!(
+        row,
+        &json!({ "id": 7, "held": true, "text": "From agent 1: the login box moved" })
+    );
+    assert_eq!(
+        send("search", 7),
+        Ok(CodeCommand::SendQueued {
+            session_id: "search".into(),
+            id: 7,
+        })
+    );
+    // Any other message, even one that is waiting, is not what the phone showed.
+    assert_eq!(
+        send("search", 4),
+        Err("The messages waiting for that agent changed. Look at them again, then send.")
+    );
+    assert_eq!(
+        send("login", 7),
+        Err("Nothing is waiting to be sent to that agent.")
+    );
+    assert!(send("ghost", 7).is_err());
+    let act: AgentOperation =
+        serde_json::from_value(json!({ "act": "send_waiting", "agent": "search", "message": 7 }))
+            .unwrap();
+    assert_eq!(act.validate(), Ok(()));
+    assert!(
+        serde_json::from_value::<AgentOperation>(
+            json!({ "act": "send_waiting", "agent": "search" })
+        )
+        .is_err(),
+        "the message it showed is named"
+    );
+    assert!(
+        AgentOperation::SendWaiting {
+            agent: String::new(),
+            message: 7,
+        }
+        .validate()
+        .is_err()
     );
 }
 

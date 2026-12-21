@@ -424,6 +424,9 @@ pub(crate) struct CodeView {
     opening: Option<String>,
     /// The news last reported as read: the agent, and when it happened.
     seen: Option<(String, sovra_core::Timestamp)>,
+    /// The agent whose **Save these changes** question is open: the project files
+    /// it lists are saved only after the person answers it.
+    confirm_save: Option<String>,
     new_agent: new_agent::NewAgent,
     /// One message for several agents.
     several: several::Several,
@@ -801,6 +804,7 @@ impl CodeView {
             rail_open: None,
             opening: None,
             seen: None,
+            confirm_save: None,
             new_agent,
             several,
             box_lines: None,
@@ -1386,6 +1390,9 @@ impl CodeView {
             | CodeEvent::Unfinished { .. }
             | CodeEvent::Leftovers { .. }
             | CodeEvent::BroughtIn { .. }
+            | CodeEvent::NotBroughtIn { .. }
+            | CodeEvent::CopyBehind { .. }
+            | CodeEvent::ProjectChangesSaved { .. }
             | CodeEvent::CopyChanges { .. }
             | CodeEvent::Undone { .. } => {}
             CodeEvent::AgentsTold { message, reached } => self.agents_told(message, reached, cx),

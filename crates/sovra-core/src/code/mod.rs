@@ -11,6 +11,7 @@ mod agents;
 pub mod attach;
 pub mod board;
 pub mod board_access;
+pub mod bring_in;
 pub mod builtin;
 mod checkpoints;
 mod commands;
@@ -365,6 +366,26 @@ pub enum CodeCommand {
     /// [`CodeEvent::BroughtIn`] or [`CodeEvent::GitFailed`].
     BringIn {
         session_id: String,
+    },
+    /// Asks an agent in its own copy to update that copy from the project: to take
+    /// in the work brought into the project since the copy was made and, when
+    /// [`CodeEvent::NotBroughtIn`] said its work clashes, to fit its work to the
+    /// project. Sovra writes the request ([`bring_in::fit_request`],
+    /// [`bring_in::update_request`]) and starts it as [`CodeCommand::Send`] would;
+    /// refused while the agent works ([`bring_in::may_ask`]). Nothing in the project
+    /// folder changes.
+    FitToProject {
+        session_id: String,
+    },
+    /// Saves the project folder's unsaved changes to exactly `files` (paths from the
+    /// top of the project, as [`bring_in::Blocked::Unsaved`] named them), after the
+    /// person confirmed [`bring_in::save_question`], so this agent's work can be
+    /// brought in after them. Refused while an agent works in the project folder
+    /// itself ([`bring_in::may_save`]) or when the unsaved files are different now.
+    /// Answers with [`CodeEvent::ProjectChangesSaved`] or [`CodeEvent::GitFailed`].
+    SaveProjectChanges {
+        session_id: String,
+        files: Vec<String>,
     },
     Resume {
         session_id: String,
@@ -836,6 +857,22 @@ pub enum CodeEvent {
         session_id: String,
         into: String,
     },
+    /// [`CodeCommand::BringIn`] stopped on something the person can settle. Nothing
+    /// in the project changed.
+    NotBroughtIn {
+        session_id: String,
+        blocked: bring_in::Blocked,
+    },
+    /// Whether a session's own copy was made before work the project has now.
+    CopyBehind {
+        session_id: String,
+        behind: bool,
+    },
+    /// [`CodeCommand::SaveProjectChanges`] saved this many files in the project.
+    ProjectChangesSaved {
+        session_id: String,
+        files: usize,
+    },
     /// The answer to [`CodeCommand::SuggestFolder`]: a full path, not on disk yet,
     /// where the new project `name` could be saved.
     FolderSuggested {
@@ -1278,6 +1315,19 @@ impl CodeState {
                     .notice(&format!("The changes are in the project now, on {into}."));
                 self.error = None;
             }
+            // The card says why, with what to do; an older failure would only
+            // repeat it in other words.
+            CodeEvent::NotBroughtIn { session_id, .. } => {
+                self.git.entry(session_id.clone()).or_default().error = None;
+            }
+            CodeEvent::ProjectChangesSaved { session_id, files } => {
+                self.git.entry(session_id.clone()).or_default().error = None;
+                self.transcript(session_id).notice(&if *files == 1 {
+                    "The project's change in 1 file is saved. This agent's work can be brought in now.".to_owned()
+                } else {
+                    format!("The project's changes in {files} files are saved. This agent's work can be brought in now.")
+                });
+            }
             CodeEvent::GoalChanged { session_id, goal } => {
                 if self
                     .sessions
@@ -1598,6 +1648,7 @@ impl CodeState {
             | CodeEvent::StartingPointSaved { .. }
             // The board has already taken these in.
             | CodeEvent::CopyChanges { .. }
+            | CodeEvent::CopyBehind { .. }
             | CodeEvent::Seen { .. }
             | CodeEvent::Unfinished { .. }
             | CodeEvent::Leftovers { .. } => {}

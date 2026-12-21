@@ -13,9 +13,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
+use super::bring_in::Blocked;
 use super::feature::Feature;
 use super::goal::GoalStatus;
-use super::inbox::Delivery;
+use super::inbox::{Delivery, QueuedMessage};
 use super::question::QuestionPrompt;
 use super::unfinished::{Interrupted, Leftovers};
 use super::visible::visible;
@@ -223,6 +224,22 @@ pub struct AgentCard {
     /// Its own copy may hold work the project does not have. Not read from `files`: a
     /// command can change files without Sovra seeing which.
     pub to_bring_in: bool,
+    /// Why its work was not brought in the last time **Bring into project** was
+    /// pressed, when the person can do something about it. Gone once it works again,
+    /// its work is in, or the project's changes were saved.
+    pub blocked: Option<Blocked>,
+    /// Its own copy was made before work the project has now: **Update this copy
+    /// from the project** is offered. As last looked up; `false` until then.
+    pub behind: bool,
+    /// Messages waiting for it that go out by themselves: steered ones at its next
+    /// step, queued ones when its turn ends.
+    pub waiting: usize,
+    /// Messages from other agents held for the person to pass on.
+    pub held: usize,
+    /// The message a phone's **Send now** sends: the oldest held one, else the oldest
+    /// that waits for its turn to end. Never one already going in at its next step
+    /// (steered), which sending again would not change.
+    pub next_waiting: Option<QueuedMessage>,
     /// The end of its last reply.
     pub last_words: String,
     /// The first request it was given, as far as Sovra knows, bounded and cleaned
@@ -379,6 +396,8 @@ impl AgentCard {
 
     fn started(&mut self, now: Timestamp) {
         self.to_bring_in = self.own_copy;
+        // It is at work on it: what stopped its work last time may be settled now.
+        self.blocked = None;
         self.turn = true;
         self.active = true;
         self.last_active = Some(now);
@@ -1015,9 +1034,20 @@ impl AgentBoard {
                 session_id,
                 messages,
             } => {
-                self.card(session_id)?.queued = messages
+                let card = self.card(session_id)?;
+                let held = |message: &&QueuedMessage| message.delivery == Delivery::Held;
+                card.held = messages.iter().filter(held).count();
+                card.waiting = messages.len() - card.held;
+                card.queued = card.waiting > 0;
+                card.next_waiting = messages
                     .iter()
-                    .any(|message| message.delivery != Delivery::Held);
+                    .find(held)
+                    .or_else(|| {
+                        messages
+                            .iter()
+                            .find(|message| message.delivery == Delivery::Queue)
+                    })
+                    .cloned();
                 Some(session_id)
             }
             CodeEvent::GoalChanged { session_id, goal } => {
@@ -1103,6 +1133,26 @@ impl AgentBoard {
                 let card = self.card(session_id)?;
                 card.files.clear();
                 card.to_bring_in = false;
+                card.blocked = None;
+                Some(session_id)
+            }
+            CodeEvent::NotBroughtIn {
+                session_id,
+                blocked,
+            } => {
+                self.card(session_id)?.blocked = Some(blocked.clone());
+                Some(session_id)
+            }
+            CodeEvent::CopyBehind { session_id, behind } => {
+                self.card(session_id)?.behind = *behind;
+                Some(session_id)
+            }
+            // What stood in the way is saved now: it can be brought in.
+            CodeEvent::ProjectChangesSaved { session_id, .. } => {
+                let card = self.card(session_id)?;
+                if matches!(card.blocked, Some(Blocked::Unsaved { .. })) {
+                    card.blocked = None;
+                }
                 Some(session_id)
             }
             // Everything it made is in the project already: stop offering it.
@@ -1110,7 +1160,9 @@ impl AgentBoard {
                 session_id,
                 message,
             } if message == NOTHING_TO_BRING_IN => {
-                self.card(session_id)?.to_bring_in = false;
+                let card = self.card(session_id)?;
+                card.to_bring_in = false;
+                card.blocked = None;
                 Some(session_id)
             }
             CodeEvent::EnginesFound { engines } => {

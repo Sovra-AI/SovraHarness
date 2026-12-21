@@ -388,3 +388,115 @@ async fn a_start_nobody_can_be_asked_about_says_why_and_saves_nothing() {
     assert!(!inner.join(".git").exists());
     stop(client).await;
 }
+
+#[tokio::test]
+async fn work_that_clashes_is_named_and_its_agent_is_asked_to_fit_it() {
+    use sovra_core::code::bring_in::{self, Blocked};
+    let root = tempfile::tempdir().unwrap();
+    let project = super::super::super::git::tests::repository();
+    let folder = project.path().canonicalize().unwrap();
+    let server = office();
+    let client = model_client(root.path(), &server).await;
+    let mut agents = Vec::new();
+    for title in ["Write the header", "Write the footer"] {
+        send(&client, start(&folder, title, PermissionMode::Manual));
+        let agent = started(&client).await;
+        ended(&client, &agent.id).await;
+        agents.push(agent);
+    }
+    let (header, footer) = (&agents[0], &agents[1]);
+    // Each changed the same line of the same file in its own copy.
+    std::fs::write(Path::new(&header.folder).join("README.md"), "header\n").unwrap();
+    std::fs::write(Path::new(&footer.folder).join("README.md"), "footer\n").unwrap();
+
+    send(
+        &client,
+        CodeCommand::BringIn {
+            session_id: header.id.clone(),
+        },
+    );
+    event(&client, |event| {
+        matches!(event, CodeEvent::BroughtIn { session_id, .. } if *session_id == header.id)
+    })
+    .await;
+    // The project has moved on from the other copy, and its card is told.
+    event(&client, |event| {
+        matches!(event, CodeEvent::CopyBehind { session_id, behind: true } if *session_id == footer.id)
+    })
+    .await;
+
+    send(
+        &client,
+        CodeCommand::BringIn {
+            session_id: footer.id.clone(),
+        },
+    );
+    let blocked = event(&client, |event| {
+        matches!(event, CodeEvent::NotBroughtIn { session_id, .. } if *session_id == footer.id)
+            || matches!(event, CodeEvent::GitFailed { session_id, .. } if *session_id == footer.id)
+    })
+    .await;
+    assert_eq!(
+        blocked,
+        CodeEvent::NotBroughtIn {
+            session_id: footer.id.clone(),
+            blocked: Blocked::Clash {
+                files: vec!["README.md".into()],
+                agents: vec!["Write the header".into()],
+            },
+        }
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join("README.md")).unwrap(),
+        "header\n",
+        "the project is as it was"
+    );
+
+    // Saving the project's own changes: only what is unsaved there, and only once
+    // the person has seen it.
+    send(
+        &client,
+        CodeCommand::SaveProjectChanges {
+            session_id: footer.id.clone(),
+            files: vec!["nothing.txt".into()],
+        },
+    );
+    let refused = event(&client, |event| {
+        matches!(event, CodeEvent::GitFailed { session_id, .. } if *session_id == footer.id)
+    })
+    .await;
+    assert!(
+        matches!(&refused, CodeEvent::GitFailed { message, .. } if message.contains("different now")),
+        "{refused:?}"
+    );
+    std::fs::write(folder.join("notes.txt"), "mine\n").unwrap();
+    send(
+        &client,
+        CodeCommand::SaveProjectChanges {
+            session_id: footer.id.clone(),
+            files: vec!["notes.txt".into()],
+        },
+    );
+    event(&client, |event| {
+        matches!(event, CodeEvent::ProjectChangesSaved { session_id, files: 1 } if *session_id == footer.id)
+    })
+    .await;
+
+    // The button: Sovra's own request, shown as one plain line.
+    send(
+        &client,
+        CodeCommand::FitToProject {
+            session_id: footer.id.clone(),
+        },
+    );
+    let asked = event(&client, |event| {
+        matches!(event, CodeEvent::TurnStarted { session_id, .. } if *session_id == footer.id)
+    })
+    .await;
+    assert!(
+        matches!(&asked, CodeEvent::TurnStarted { prompt, .. } if prompt == bring_in::FIT_SHOWN || prompt.contains("README.md")),
+        "{asked:?}"
+    );
+    ended(&client, &footer.id).await;
+    stop(client).await;
+}

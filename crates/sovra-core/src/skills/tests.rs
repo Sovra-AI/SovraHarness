@@ -774,3 +774,42 @@ fn carry_on_is_one_action_by_its_shortcut_its_aliases_and_its_card() {
         assert!(copy.summary.contains(words), "{words}: {}", copy.summary);
     }
 }
+
+#[test]
+fn bringing_work_in_and_updating_a_copy_are_skills_with_shortcuts_and_cards() {
+    let catalog = SkillCatalog::default();
+    for (shortcut, name, action) in [
+        ("/bring-in 2", "bring-in", SkillAction::CodeBringIn),
+        ("/bring-into-project", "bring-in", SkillAction::CodeBringIn),
+        ("/add-to-project 2", "bring-in", SkillAction::CodeBringIn),
+        ("/update-copy 2", "update-copy", SkillAction::CodeUpdateCopy),
+        ("/catch-up", "update-copy", SkillAction::CodeUpdateCopy),
+        (
+            "/fit-to-project 1",
+            "update-copy",
+            SkillAction::CodeUpdateCopy,
+        ),
+    ] {
+        let found = catalog.resolve(shortcut).unwrap().unwrap();
+        assert_eq!(found.skill.name, name, "{shortcut}");
+        assert_eq!(found.skill.kind, SkillKind::Action(action), "{shortcut}");
+    }
+    let bring = catalog.find("bring-in").unwrap().friendly_card_copy();
+    assert_eq!(bring.sample_draft, "/bring-in 2");
+    let update = catalog.find("update-copy").unwrap().friendly_card_copy();
+    assert_eq!(update.sample_draft, "/update-copy 2");
+    // The card says what stops it and that nothing changes without the person.
+    for words in ["nothing is changed", "exactly which files"] {
+        assert!(bring.summary.contains(words), "{words}: {}", bring.summary);
+    }
+    for words in [
+        "not sent while the agent is working",
+        "nothing in the project itself changes",
+    ] {
+        assert!(
+            update.summary.contains(words),
+            "{words}: {}",
+            update.summary
+        );
+    }
+}

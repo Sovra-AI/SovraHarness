@@ -63,6 +63,12 @@ pub enum SkillAction {
     /// Carries on the coding agents Sovra stopped in the middle of their work, those
     /// with no unfinished step; opens the others so the person can look first.
     CodeCarryOn,
+    /// `/bring-in 2`: brings that agent's work from its own copy into the project.
+    /// What stands in the way is said on its card, with the way forward there.
+    CodeBringIn,
+    /// `/update-copy 2`: asks that agent to update its own copy from the project
+    /// (and fit its work to it when the two clashed). Refused while it works.
+    CodeUpdateCopy,
     /// Opens Code with `/export json` ready: the conversation saved as a file
     /// `/import` opens again.
     CodeSave,

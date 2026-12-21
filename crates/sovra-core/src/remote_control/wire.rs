@@ -268,6 +268,7 @@ mod tests {
             include_str!("fixtures/workspace-request.json"),
             include_str!("fixtures/agents-request.json"),
             include_str!("fixtures/agent-answer-request.json"),
+            include_str!("fixtures/agent-send-waiting-request.json"),
             include_str!("fixtures/agent-start-request.json"),
             include_str!("fixtures/agent-open-project-request.json"),
             include_str!("fixtures/folders-request.json"),

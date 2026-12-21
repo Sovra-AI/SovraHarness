@@ -90,10 +90,16 @@ name. On a wide window it stands beside the conversation; on a narrow one, above
 request. Under **Git** there, **Commit…** stages every change and commits it, **Branch…**
 creates a branch or switches to one, and **New worktree…** creates the branch in its own
 folder (under `.sovra/worktrees`, or `worktree.directory` in `opencode.json`) and opens
-a session there, leaving this session's files alone. **Remove worktree…** appears only
-in that session, and git refuses while the worktree still has uncommitted changes.
+a session there, leaving this session's files alone. **Remove its own copy…** appears
+only for an agent working in its own copy (a worktree Sovra made). It asks first ("Remove
+this agent's own copy of the project and archive the agent?"), keeps the work it already
+saved in the project's history, and is refused while the copy still has changes that are
+not saved. An agent's own copy is brought into the project, fitted to it or updated from
+it on its card: see [When work can't go in yet](coding-agents.md#when-work-cant-go-in-yet).
 The list on the left shows every agent, the ones that need you first, and the archive
-button there shows the ones you put away. It stays open where there is room.
+button there shows the ones you put away; its box (**Find an agent or project**) finds
+one by name or folder. It stays open where there is room. Sovra keeps up to 512 agents,
+archived ones included; once it holds that many, no new agent starts and it says so.
 
 A paired phone shows Code as a screen of its own and can do the same things from it:
 start in a project, follow the helper as it works, allow or decline a step, answer its

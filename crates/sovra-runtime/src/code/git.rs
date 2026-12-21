@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use sovra_core::code::bring_in;
 use sovra_core::code::starting_point::{self, NoCopy};
 use sovra_core::code::{
     FileChange, FileState, GitStatus, GitWorktree, MAX_REVIEW_FILES, alternative_worktree_folder,
@@ -1082,32 +1083,72 @@ pub(super) async fn new_agent_copy(
     )))
 }
 
-/// Commits what is left in the copy at `folder`, then merges its branch into the one
-/// checked out in `project`. Returns that branch. Whether the two join cleanly is
-/// worked out first, without touching the project, so a conflict leaves it as it was.
-pub(super) async fn bring_in(folder: &Path, project: &Path, title: &str) -> Result<String, String> {
-    let copy = status(folder)
-        .await?
-        .ok_or("This copy isn't a git folder any more.")?;
-    let branch = copy
-        .branch
-        .clone()
-        .ok_or("This copy has no branch checked out, so there is nothing to bring in.")?;
-    let into = status(project)
-        .await?
-        .ok_or("The project isn't a git folder any more.")?
-        .branch
-        .ok_or("The project has no branch checked out. Switch to one first.")?;
-    if into == branch {
-        return Err("The project has this same branch checked out.".to_owned());
+/// Why [`bring_in`] did not bring a copy's work in. The project was left as it was.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum NotBroughtIn {
+    /// The project changed the same lines of these files (from the top of the
+    /// project's repository) since the copy was made. `branches` are those of the
+    /// work in the project that did so, for naming its agents.
+    Clash {
+        files: Vec<String>,
+        branches: Vec<String>,
+    },
+    /// The project folder has unsaved changes in these files, which this work
+    /// changes too (from the top of the project's repository).
+    Unsaved { files: Vec<String> },
+    /// Anything else, in words for the person.
+    Said(String),
+}
+
+impl From<String> for NotBroughtIn {
+    fn from(said: String) -> Self {
+        Self::Said(said)
     }
-    // A merge already open in the project is the person's own. Starting another would
-    // fail, and undoing "ours" afterwards would throw away what they had settled.
-    if merging(project).await? {
-        return Err(
-            "The project has a merge that isn't finished. Finish it or cancel it there, then bring this in."
-                .to_owned(),
-        );
+}
+
+/// Files named in a [`NotBroughtIn`]; the card names a few and counts the rest.
+const MAX_NAMED_FILES: usize = 200;
+/// Commits looked through to find whose work a clash is with.
+const MAX_CLASH_COMMITS: &str = "20";
+
+/// Commits what is left in the copy at `folder`, then merges its branch into the one
+/// checked out in `project`. Returns that branch. Whether the two join cleanly, and
+/// whether files in the project are in the way, is worked out first without touching
+/// the project, so a clash leaves it as it was. A merge that stops part way all the
+/// same, now or in an earlier try that Sovra was closed during, is undone.
+pub(super) async fn bring_in(
+    folder: &Path,
+    project: &Path,
+    title: &str,
+) -> Result<String, NotBroughtIn> {
+    let copy = status(folder)
+        .await
+        .map_err(unread)?
+        .ok_or("This agent's own copy is not there any more.".to_owned())?;
+    let branch = copy.branch.clone().ok_or(
+        "This agent's own copy is not on its own line of work any more, so there is nothing to bring in."
+            .to_owned(),
+    )?;
+    let project_status = status(project)
+        .await
+        .map_err(unread)?
+        .ok_or("The project folder can't be read as a project any more.".to_owned())?;
+    let into = project_status.branch.clone().ok_or(
+        "The project folder is not on a line of work Sovra can add to. Open it in a terminal and choose one first."
+            .to_owned(),
+    )?;
+    if into == branch {
+        return Err(NotBroughtIn::Said(
+            "The project folder shows this agent's own work already.".to_owned(),
+        ));
+    }
+    let reference = format!("refs/heads/{branch}");
+    let note = try_note(project).await.map_err(unread)?;
+    // A merge already open in the project is the person's own, unless it is this very
+    // work from an earlier try Sovra was closed during. Starting another would fail,
+    // and undoing "ours" afterwards would throw away what they had settled.
+    if merging(project).await.map_err(unread)? {
+        return Err(undo_earlier_try(project, &note, &reference, &project_status).await);
     }
     // Committing would mark these settled and carry the conflict marks into the project.
     if copy.conflicted() {
@@ -1118,27 +1159,29 @@ pub(super) async fn bring_in(folder: &Path, project: &Path, title: &str) -> Resu
             .map(|file| file.path.as_str())
             .take(5)
             .collect();
-        return Err(format!(
-            "This copy has files still in conflict: {}. Ask its agent to settle them, then bring it in.",
+        return Err(NotBroughtIn::Said(format!(
+            "This agent's copy still has files it was part way through fitting together: {}. Ask it to finish that, then bring its work in.",
             files.join(", ")
-        ));
+        )));
     }
     if !copy.files.is_empty() {
-        commit_work(folder, title).await?;
+        commit_work(folder, title).await.map_err(unread)?;
     }
     let new = git(
         project,
-        &["rev-list", "--count", &format!("HEAD..refs/heads/{branch}")],
+        &["rev-list", "--count", &format!("HEAD..{reference}")],
         QUICK,
     )
-    .await?;
+    .await
+    .map_err(unread)?;
     if !new.success {
-        return Err(failure(&new));
+        return Err(unread(failure(&new)));
     }
     if new.stdout.trim() == "0" {
-        return Err(sovra_core::code::board::NOTHING_TO_BRING_IN.to_owned());
+        return Err(sovra_core::code::board::NOTHING_TO_BRING_IN
+            .to_owned()
+            .into());
     }
-    let reference = format!("refs/heads/{branch}");
     let tried = git(
         project,
         &[
@@ -1150,31 +1193,198 @@ pub(super) async fn bring_in(folder: &Path, project: &Path, title: &str) -> Resu
         ],
         SLOW,
     )
-    .await?;
+    .await
+    .map_err(unread)?;
     if !tried.success {
-        return Err(conflict_message(&tried, &into));
+        let files = clashing_files(&tried);
+        if files.is_empty() {
+            return Err(unread(failure(&tried)));
+        }
+        let branches = clash_branches(project, &reference, &files, &[&into, &branch]).await;
+        return Err(NotBroughtIn::Clash { files, branches });
     }
+    let tree = tried.stdout.lines().next().unwrap_or("").trim().to_owned();
+    let tip = git(
+        project,
+        &["rev-parse", "--verify", "--quiet", &reference],
+        QUICK,
+    )
+    .await
+    .map_err(unread)?;
+    if !tip.success || tree.is_empty() {
+        return Err(unread(failure(&tried)));
+    }
+    let tip = tip.stdout.trim().to_owned();
+    let fast_forward = git(
+        project,
+        &["merge-base", "--is-ancestor", "HEAD", &tip],
+        QUICK,
+    )
+    .await
+    .map_err(unread)?;
+    if !fast_forward.success && !fast_forward.stderr.trim().is_empty() {
+        return Err(unread(failure(&fast_forward)));
+    }
+    let way = in_the_way(project, &tree, fast_forward.success)
+        .await
+        .map_err(unread)?;
+    if !way.private.is_empty() {
+        return Err(NotBroughtIn::Said(bring_in::private_in_the_way(
+            title,
+            &way.private,
+        )));
+    }
+    if !way.unsaved.is_empty() {
+        return Err(NotBroughtIn::Unsaved { files: way.unsaved });
+    }
+    // Only a merge Sovra itself began is ever undone by a later try (see
+    // `undo_earlier_try`), so it is noted first.
+    tokio::fs::write(&note, format!("{tip}\n{tree}\n"))
+        .await
+        .map_err(|error| unread(error.to_string()))?;
     let merged = git(
         project,
         &["merge", "--no-edit", "--no-autostash", &reference],
         SLOW,
     )
-    .await?;
-    if !merged.success {
-        let why = failure(&merged);
-        // A hook or a file changed this instant can still stop it half way.
-        if merging(project).await? {
-            let undone = git(project, &["merge", "--abort"], SLOW).await?;
-            if !undone.success {
-                return Err(format!(
-                    "{why}\nThe merge is unfinished in the project: {}",
-                    failure(&undone)
-                ));
-            }
+    .await;
+    let merged = match merged {
+        Ok(merged) => merged,
+        Err(said) => {
+            // Stopped (too slow) or never started: undo whatever it began.
+            tracing::warn!(git = %said, "bringing an agent's work in did not finish");
+            return Err(undo_part_way(project, &note).await);
         }
-        return Err(format!("The project was left as it was. {why}"));
+    };
+    if !merged.success {
+        // A hook or a file changed this instant can still stop it half way.
+        tracing::warn!(git = %failure(&merged), "bringing an agent's work in stopped part way");
+        return Err(undo_part_way(project, &note).await);
     }
+    let _ = tokio::fs::remove_file(&note).await;
     Ok(into)
+}
+
+/// Git's own words for why the project or the copy could not be read go to the log;
+/// the card gets a plain sentence. A Git too old for this is said as such.
+fn unread(said: String) -> NotBroughtIn {
+    if said == OLD_GIT {
+        return NotBroughtIn::Said(said);
+    }
+    tracing::warn!(git = %said, "an agent's work could not be brought in");
+    NotBroughtIn::Said(bring_in::NOT_READ.to_owned())
+}
+
+/// Undoes a merge Sovra began just now that did not finish. When none was begun
+/// (git refused before starting), nothing was changed and that is what is said.
+async fn undo_part_way(project: &Path, note: &Path) -> NotBroughtIn {
+    let outcome = match merging(project).await {
+        Ok(false) => NotBroughtIn::Said(bring_in::NOT_STARTED.to_owned()),
+        Ok(true) => match git(project, &["merge", "--abort"], SLOW).await {
+            Ok(undone) if undone.success => NotBroughtIn::Said(bring_in::UNDONE.to_owned()),
+            Ok(undone) => {
+                tracing::warn!(git = %failure(&undone), "a half-done bring-in could not be undone");
+                return NotBroughtIn::Said(bring_in::NOT_UNDONE.to_owned());
+            }
+            Err(said) => {
+                tracing::warn!(git = %said, "a half-done bring-in could not be undone");
+                return NotBroughtIn::Said(bring_in::NOT_UNDONE.to_owned());
+            }
+        },
+        Err(said) => {
+            tracing::warn!(git = %said, "whether a bring-in began could not be read");
+            return NotBroughtIn::Said(bring_in::NOT_UNDONE.to_owned());
+        }
+    };
+    // Kept while a half-done merge is still open, so the next try can undo it.
+    let _ = tokio::fs::remove_file(note).await;
+    outcome
+}
+
+/// Where Sovra notes the merge it is about to begin in `project`: the tip it brings in
+/// and the joined result, one per line. In the project's own git folder (one per
+/// worktree), so it is never part of the project's files.
+async fn try_note(project: &Path) -> Result<PathBuf, String> {
+    let dir = git(project, &["rev-parse", "--absolute-git-dir"], QUICK).await?;
+    if !dir.success {
+        return Err(failure(&dir));
+    }
+    Ok(PathBuf::from(dir.stdout.trim()).join("sovra-bring-in"))
+}
+
+/// Notes a merge as Sovra's own, as [`bring_in`] does before it begins one.
+#[cfg(test)]
+pub(super) async fn note_try(project: &Path, tip: &str, tree: &str) {
+    let note = try_note(project).await.expect("a repository");
+    tokio::fs::write(note, format!("{tip}\n{tree}\n"))
+        .await
+        .expect("written");
+}
+
+/// The project has a merge open. It is undone only when it is Sovra's own earlier try
+/// at this very work (noted at `note` before it began), still exactly as Sovra left it:
+/// nothing unsettled, and the staged result the clean join Sovra worked out. Anything
+/// else is the person's and stays, with whatever they staged.
+async fn undo_earlier_try(
+    project: &Path,
+    note: &Path,
+    reference: &str,
+    now: &GitStatus,
+) -> NotBroughtIn {
+    const THEIRS: &str = "Other work is part way into the project folder and isn't finished. Finish or cancel that there first, then bring this in.";
+    if now.conflicted() {
+        return NotBroughtIn::Said(THEIRS.to_owned());
+    }
+    let Ok(noted) = tokio::fs::read_to_string(note).await else {
+        return NotBroughtIn::Said(THEIRS.to_owned());
+    };
+    let mut lines = noted.lines().map(str::trim);
+    let (Some(noted_tip), Some(noted_tree)) = (lines.next(), lines.next()) else {
+        return NotBroughtIn::Said(THEIRS.to_owned());
+    };
+    let ours = async {
+        let open = git(
+            project,
+            &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"],
+            QUICK,
+        )
+        .await?;
+        let tip = git(
+            project,
+            &["rev-parse", "--verify", "--quiet", reference],
+            QUICK,
+        )
+        .await?;
+        // Writes the staged result as a tree, to compare; it changes no file.
+        let staged = git(project, &["write-tree"], QUICK).await?;
+        Ok::<_, String>(
+            open.success
+                && tip.success
+                && staged.success
+                && open.stdout.trim() == noted_tip
+                && tip.stdout.trim() == noted_tip
+                && staged.stdout.trim() == noted_tree,
+        )
+    };
+    match ours.await {
+        Ok(true) => {}
+        Ok(false) => return NotBroughtIn::Said(THEIRS.to_owned()),
+        Err(said) => return unread(said),
+    }
+    match git(project, &["merge", "--abort"], SLOW).await {
+        Ok(undone) if undone.success => {
+            let _ = tokio::fs::remove_file(note).await;
+            NotBroughtIn::Said(bring_in::EARLIER_UNDONE.to_owned())
+        }
+        Ok(undone) => {
+            tracing::warn!(git = %failure(&undone), "an earlier bring-in could not be undone");
+            NotBroughtIn::Said(bring_in::NOT_UNDONE.to_owned())
+        }
+        Err(said) => {
+            tracing::warn!(git = %said, "an earlier bring-in could not be undone");
+            NotBroughtIn::Said(bring_in::NOT_UNDONE.to_owned())
+        }
+    }
 }
 
 /// Whether a merge is open in `dir`: begun and neither finished nor cancelled.
@@ -1189,21 +1399,289 @@ async fn merging(dir: &Path) -> Result<bool, String> {
 }
 
 /// `merge-tree` prints the tree, then the files that conflict, then a blank line.
-fn conflict_message(tried: &Output, into: &str) -> String {
-    let files: Vec<&str> = tried
+fn clashing_files(tried: &Output) -> Vec<String> {
+    let mut files: Vec<String> = tried
         .stdout
         .lines()
         .skip(1)
         .take_while(|line| !line.is_empty())
-        .take(5)
+        .map(str::to_owned)
         .collect();
-    if files.is_empty() {
-        return failure(tried);
+    files.dedup();
+    files.truncate(MAX_NAMED_FILES);
+    files
+}
+
+/// `:(top,literal)path`: a path from the top of the repository, taken as written.
+fn top_literal(path: &str) -> String {
+    format!(":(top,literal){path}")
+}
+
+/// The other branches on which the project's own changes to `files` since `reference`
+/// left it were made: whose work, already in the project, the clash is with. A
+/// branch that only took that work in (an agent that updated its copy from the
+/// project) holds it too, but not on its own line, and is not named. Best effort: an
+/// empty list only means nobody is named.
+async fn clash_branches(
+    project: &Path,
+    reference: &str,
+    files: &[String],
+    leave_out: &[&str],
+) -> Vec<String> {
+    let Ok(base) = git(project, &["merge-base", "HEAD", reference], QUICK).await else {
+        return Vec::new();
+    };
+    if !base.success {
+        return Vec::new();
     }
-    format!(
-        "This work and {into} changed the same lines in {}. Nothing was changed. Ask this agent to merge {into} into its branch and settle it, then bring it in.",
-        files.join(", ")
+    let base = base.stdout.trim().to_owned();
+    let range = format!("{base}..HEAD");
+    let paths: Vec<String> = files.iter().map(|path| top_literal(path)).collect();
+    let mut args = vec![
+        "log",
+        "--format=%H",
+        "--no-merges",
+        "-n",
+        MAX_CLASH_COMMITS,
+        &range,
+        "--",
+    ];
+    args.extend(paths.iter().map(String::as_str));
+    let Ok(log) = git(project, &args, QUICK).await else {
+        return Vec::new();
+    };
+    let not_base = format!("^{base}");
+    // Each branch's own line since `base`: the commits made on it, not merged into it.
+    let mut own_lines: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
+    let mut branches: Vec<String> = Vec::new();
+    for commit in log.stdout.lines().filter(|line| !line.is_empty()) {
+        let Ok(holding) = git(
+            project,
+            &[
+                "for-each-ref",
+                "--format=%(refname:short)",
+                "--contains",
+                commit,
+                "refs/heads/",
+            ],
+            QUICK,
+        )
+        .await
+        else {
+            continue;
+        };
+        for name in holding.stdout.lines().map(str::trim) {
+            if name.is_empty()
+                || leave_out.contains(&name)
+                || branches.iter().any(|known| known == name)
+            {
+                continue;
+            }
+            if !own_lines.contains_key(name) {
+                let full = format!("refs/heads/{name}");
+                let line = match git(
+                    project,
+                    &["rev-list", "--first-parent", &full, &not_base],
+                    QUICK,
+                )
+                .await
+                {
+                    Ok(line) if line.success => line
+                        .stdout
+                        .lines()
+                        .map(str::trim)
+                        .map(str::to_owned)
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                own_lines.insert(name.to_owned(), line);
+            }
+            if own_lines
+                .get(name)
+                .is_some_and(|line| line.iter().any(|own| own == commit))
+            {
+                branches.push(name.to_owned());
+            }
+        }
+    }
+    branches
+}
+
+/// The project folder's unsaved files, each named from the top of its repository,
+/// with every new file named on its own.
+pub(super) async fn unsaved_files(project: &Path) -> Result<Vec<String>, String> {
+    let output = git(
+        project,
+        &["status", "--porcelain=v2", "-z", "--untracked-files=all"],
+        QUICK,
     )
+    .await?;
+    if !output.success {
+        return Err(failure(&output));
+    }
+    let mut files: Vec<String> = GitStatus::parse(&output.stdout)
+        .files
+        .into_iter()
+        .flat_map(|file| std::iter::once(file.path).chain(file.original))
+        .collect();
+    files.sort();
+    files.dedup();
+    Ok(files)
+}
+
+/// What in the project folder stops the work whose joined result is `tree` going in.
+#[derive(Debug, Default)]
+struct InTheWay {
+    /// Unsaved files git would refuse to overwrite, or (when the work does not simply
+    /// follow on from the project) anything staged, which stops git joining at all.
+    /// **Save these changes** can save them.
+    unsaved: Vec<String>,
+    /// Files the project leaves out of its history (kept only on this computer) where
+    /// the work adds files of the same names: git would replace them without asking.
+    private: Vec<String>,
+}
+
+/// Finds what is [`InTheWay`] of bringing in the work whose joined result is `tree`.
+/// `fast_forward` is whether the work simply follows on from the project.
+async fn in_the_way(project: &Path, tree: &str, fast_forward: bool) -> Result<InTheWay, String> {
+    let unsaved = unsaved_files(project).await?;
+    let changed = git(
+        project,
+        &["diff", "--name-status", "--no-renames", "-z", "HEAD", tree],
+        SLOW,
+    )
+    .await?;
+    if !changed.success {
+        return Err(failure(&changed));
+    }
+    let top = root(project).await?;
+    let mut way = InTheWay::default();
+    let mut fields = changed.stdout.split('\0');
+    while let (Some(state), Some(path)) = (fields.next(), fields.next()) {
+        if path.is_empty() {
+            continue;
+        }
+        if unsaved.iter().any(|unsaved| unsaved == path) {
+            way.unsaved.push(path.to_owned());
+        } else if state == "A" && tokio::fs::symlink_metadata(top.join(path)).await.is_ok() {
+            // New to the project's history yet already in its folder, and not listed
+            // as unsaved: a file the project is set to leave out.
+            way.private.push(path.to_owned());
+        }
+    }
+    if !fast_forward {
+        let staged = git(
+            project,
+            &[
+                "diff",
+                "--cached",
+                "--name-only",
+                "--no-renames",
+                "-z",
+                "HEAD",
+            ],
+            SLOW,
+        )
+        .await?;
+        if !staged.success {
+            return Err(failure(&staged));
+        }
+        for path in staged.stdout.split('\0').filter(|path| !path.is_empty()) {
+            if !way.unsaved.iter().any(|known| known == path) {
+                way.unsaved.push(path.to_owned());
+            }
+        }
+        way.unsaved.sort();
+    }
+    way.unsaved.truncate(MAX_NAMED_FILES);
+    way.private.truncate(MAX_NAMED_FILES);
+    Ok(way)
+}
+
+/// Whether the copy at `folder` was made before saved work its project at `project`
+/// has now. `None` when that cannot be told (nothing saved in the project, or the
+/// copy is not of it).
+pub(super) async fn copy_behind(folder: &Path, project: &Path) -> Result<Option<bool>, String> {
+    let head = git(
+        project,
+        &["rev-parse", "--verify", "--quiet", "HEAD"],
+        QUICK,
+    )
+    .await?;
+    if !head.success || head.stdout.trim().is_empty() {
+        return Ok(None);
+    }
+    let check = git(
+        folder,
+        &["merge-base", "--is-ancestor", head.stdout.trim(), "HEAD"],
+        QUICK,
+    )
+    .await?;
+    Ok(if check.success {
+        Some(false)
+    } else if check.stderr.trim().is_empty() {
+        // Answered "no" without an error: the project has what the copy has not.
+        Some(true)
+    } else {
+        None
+    })
+}
+
+/// Saves exactly `files` (from the top of the project's repository, each checked to
+/// be unsaved by the caller) as one step of the project's own history, as
+/// **Save these changes** promised. Whatever else is unsaved or already staged there
+/// stays as it was. Returns how many files were saved.
+pub(super) async fn save_project_changes(
+    project: &Path,
+    files: &[String],
+) -> Result<usize, String> {
+    let top = root(project).await?;
+    let paths: Vec<String> = files.iter().map(|path| top_literal(path)).collect();
+    let mut add = vec!["add", "--all", "--"];
+    add.extend(paths.iter().map(String::as_str));
+    let added = git(&top, &add, SLOW).await?;
+    if !added.success {
+        return Err(failure(&added));
+    }
+    let named = unknown_names(&top).await?;
+    // The person's checks and signing key are for their own saves; this one is
+    // Sovra's, of files the person chose by name.
+    let mut commit = vec!["-c", "commit.gpgsign=false", "-c", NO_HOOKS];
+    for name in &named {
+        commit.extend(["-c", name.as_str()]);
+    }
+    commit.extend([
+        "commit",
+        "--quiet",
+        "--no-verify",
+        "-m",
+        bring_in::SAVE_NOTE,
+        "--only",
+        "--",
+    ]);
+    commit.extend(paths.iter().map(String::as_str));
+    let committed = git(&top, &commit, SLOW).await?;
+    if !committed.success {
+        return Err(failure(&committed));
+    }
+    Ok(files.len())
+}
+
+/// `user.name=…` and `user.email=…` for whichever of the two this repository
+/// has no value for: git saves nothing without them.
+async fn unknown_names(dir: &Path) -> Result<Vec<String>, String> {
+    let mut unknown = Vec::new();
+    for (key, value) in [
+        ("user.name", starting_point::SAVED_BY.0),
+        ("user.email", starting_point::SAVED_BY.1),
+    ] {
+        let known = git(dir, &["config", key], QUICK).await?;
+        if !known.success || known.stdout.trim().is_empty() {
+            unknown.push(format!("{key}={value}"));
+        }
+    }
+    Ok(unknown)
 }
 
 /// Removes the Sovra-made worktree holding `folder`. Never forced: git refuses while

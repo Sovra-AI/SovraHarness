@@ -13,11 +13,13 @@
       "changing_now": 0,
       "doing": "Run npm install",
       "files_changed": 0,
+      "held": 0,
       "helper": "Claude",
       "id": "login",
       "label": "Needs you",
       "last_active_ms": 1765340540000,
       "last_words": "",
+      "next": null,
       "number": 1,
       "own_copy": true,
       "plan": null,
@@ -26,7 +28,8 @@
       "since_ms": 1765340540000,
       "state": "needs_you",
       "steps": 0,
-      "title": "Fix the login page"
+      "title": "Fix the login page",
+      "waiting": 0
     },
     {
       "asks": [
@@ -56,11 +59,13 @@
       "changing_now": 0,
       "doing": "Which currency should prices use?",
       "files_changed": 0,
+      "held": 0,
       "helper": "Codex",
       "id": "prices",
       "label": "Needs you",
       "last_active_ms": 1765340600000,
       "last_words": "",
+      "next": null,
       "number": 2,
       "own_copy": true,
       "plan": null,
@@ -69,7 +74,8 @@
       "since_ms": 1765340600000,
       "state": "needs_you",
       "steps": 0,
-      "title": "Add prices"
+      "title": "Add prices",
+      "waiting": 0
     },
     {
       "asks": [],
@@ -77,11 +83,13 @@
       "changing_now": 0,
       "doing": "All 12 tests pass.",
       "files_changed": 0,
+      "held": 0,
       "helper": "Sovra",
       "id": "tests",
       "label": "Finished",
       "last_active_ms": 1765340720000,
       "last_words": "All 12 tests pass.",
+      "next": null,
       "number": 4,
       "own_copy": false,
       "plan": null,
@@ -90,7 +98,8 @@
       "since_ms": 1765340720000,
       "state": "finished",
       "steps": 0,
-      "title": "Write the tests"
+      "title": "Write the tests",
+      "waiting": 0
     },
     {
       "asks": [],
@@ -102,11 +111,17 @@
         "id": "shop-search"
       },
       "files_changed": 1,
+      "held": 1,
       "helper": "Sovra",
       "id": "search",
       "label": "Working",
       "last_active_ms": 1765340480000,
       "last_words": "",
+      "next": {
+        "held": true,
+        "id": 7,
+        "text": "From agent 1: the login box moved"
+      },
       "number": 3,
       "own_copy": true,
       "plan": {
@@ -118,7 +133,8 @@
       "since_ms": 1765340240000,
       "state": "working",
       "steps": 1,
-      "title": "Search box"
+      "title": "Search box",
+      "waiting": 1
     }
   ],
   "helpers": [

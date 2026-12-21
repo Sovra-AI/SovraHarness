@@ -253,6 +253,19 @@ not permission. That is the same kind of label as on a message, not an enforced
 barrier. The note never crosses projects and grants nothing: each agent's own
 permission mode still decides every step.
 An agent's own copy (a Git worktree) keeps edits apart. It is not a sandbox.
+When an agent's work can't be brought into the project because the project folder has
+unsaved changes in the same files, **Save these changes** saves exactly the files the
+person was shown by name, and only after they agreed: one local step in the project's
+own history, without the person's hooks or signing, and never from a phone. It is
+refused while an agent works in the project folder itself, or when the unsaved files
+are no longer the ones shown. **Ask the agent to fit its work** and **Update this copy
+from the project** send a fixed request written by Sovra, labelled as from Sovra and not
+the person; the agent's own permission mode still decides each step it takes.
+**Bring into project** never replaces a file the project leaves out of its history
+(such as a settings file with keys) with one an agent's work adds, and never offers to
+save such a file. It undoes only a half-finished step Sovra itself began and noted in
+the project's own git folder, and only while that step is still exactly as Sovra left
+it, so what a person staged in a step of their own stays.
 
 To make copies of a folder that has no saved history, Sovra can save a starting
 point of it: it runs `git init` there when needed and saves the folder's files as one
@@ -292,8 +305,10 @@ can be stopped by the person, which ends the helper's program, and one press wai
 at most five minutes. A phone cannot start a sign-in.
 
 A paired phone can read the list of agents (titles, project folders, file names and the
-start of each reply) and allow or decline one waiting step, answer, message, stop or
-start an agent. It can read the names of this computer's folders, never of files, to
+start of each reply, how many messages wait for each, and the full words of the next
+one) and allow or decline one waiting step, answer, message, stop or start an agent, or
+send that next waiting message now. It sends only the message it was shown: if another
+is next by then, nothing is sent. It can read the names of this computer's folders, never of files, to
 choose where a project is, make one new folder for a new project, and start an agent in
 any folder you can open. It cannot choose "always allow", change a permission mode, or
 start an agent that acts without asking first. Anyone holding an unlocked paired phone can

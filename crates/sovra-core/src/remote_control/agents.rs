@@ -8,8 +8,10 @@ use serde_json::{Value, json};
 
 use super::{WireError, folders};
 use crate::code::board::{AgentAsk, AgentBoard, AgentCard, AgentState, ChangedFile};
+use crate::code::inbox::{Delivery, QueuedMessage};
 use crate::code::question::QuestionReply;
 use crate::code::starting_point::StartingPoint;
+use crate::code::visible::visible_start;
 use crate::code::{AgentStart, CodeAnswer, CodeCommand, MAX_REQUEST_BYTES, PermissionMode, engine};
 
 const MAX_ID_BYTES: usize = 256;
@@ -51,6 +53,14 @@ pub enum AgentOperation {
     Stop {
         agent: String,
     },
+    /// Sends the message waiting for it that the phone showed (its row's `next`) now,
+    /// as **Send now** beside that message does on the computer. Refused unless that
+    /// exact message is still the next one waiting, so a phone never sends words its
+    /// person did not see. A phone that shipped before this act never sends it.
+    SendWaiting {
+        agent: String,
+        message: u64,
+    },
     /// Opens a folder as a project on the computer without giving it a task yet.
     OpenProject {
         folder: String,
@@ -79,7 +89,10 @@ impl AgentOperation {
         };
         let text = |value: &str| !value.trim().is_empty() && value.len() <= MAX_TEXT_BYTES;
         let valid = match self {
-            Self::Open { agent } | Self::Seen { agent } | Self::Stop { agent } => id(agent),
+            Self::Open { agent }
+            | Self::Seen { agent }
+            | Self::Stop { agent }
+            | Self::SendWaiting { agent, .. } => id(agent),
             Self::Answer { agent, call, .. } => id(agent) && id(call),
             Self::Reply {
                 agent,
@@ -133,7 +146,8 @@ impl AgentOperation {
             | Self::Answer { .. }
             | Self::Reply { .. }
             | Self::Send { .. }
-            | Self::Stop { .. } => None,
+            | Self::Stop { .. }
+            | Self::SendWaiting { .. } => None,
         }
     }
 
@@ -208,6 +222,21 @@ impl AgentOperation {
                 known(agent)?;
                 CodeCommand::Stop {
                     session_id: agent.clone(),
+                }
+            }
+            Self::SendWaiting { agent, message } => {
+                let next = known(agent)?
+                    .next_waiting
+                    .as_ref()
+                    .ok_or("Nothing is waiting to be sent to that agent.")?;
+                if next.id != *message {
+                    return Err(
+                        "The messages waiting for that agent changed. Look at them again, then send.",
+                    );
+                }
+                CodeCommand::SendQueued {
+                    session_id: agent.clone(),
+                    id: next.id,
                 }
             }
             Self::OpenProject { folder, new_folder } => CodeCommand::Open {
@@ -334,8 +363,31 @@ fn agent_row(board: &AgentBoard, card: &AgentCard, room: usize) -> Value {
         "files_changed": card.files.len(),
         "changing_now": card.changing().len(),
         "shared_files": board.overlaps(&card.id).len(),
+        // Messages for it that go out by themselves, and those held for the person
+        // to pass on. `next` is the one `send_waiting` sends, shown in full first.
+        "waiting": card.waiting,
+        "held": card.held,
+        "next": card.next_waiting.as_ref().map(next_waiting),
         "last_words": card.said_last(),
         "asks": card.asks.iter().map(|waiting| ask(waiting, room)).collect::<Vec<_>>(),
+    })
+}
+
+/// The message a phone may send now with `send_waiting`: what it says, made safe to
+/// show, so the person reads it before sending.
+fn next_waiting(message: &QueuedMessage) -> Value {
+    let (shown, missing) = visible_start(&message.text, MAX_TEXT_BYTES);
+    let text = if missing > 0 {
+        format!(
+            "{shown}\n\n({missing} more characters are not shown here. Open the agent to read them.)"
+        )
+    } else {
+        shown
+    };
+    json!({
+        "id": message.id,
+        "held": message.delivery == Delivery::Held,
+        "text": text,
     })
 }
 

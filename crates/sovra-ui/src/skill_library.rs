@@ -1643,6 +1643,8 @@ fn code_action(name: &str) -> Option<sovra_core::skills::SkillAction> {
         "code-fork" => Some(SkillAction::CodeFork),
         "code-save" => Some(SkillAction::CodeSave),
         "carry-on" => Some(SkillAction::CodeCarryOn),
+        "bring-in" => Some(SkillAction::CodeBringIn),
+        "update-copy" => Some(SkillAction::CodeUpdateCopy),
         _ => None,
     }
 }

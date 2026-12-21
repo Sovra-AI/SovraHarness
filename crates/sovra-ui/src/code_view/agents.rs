@@ -8,6 +8,7 @@
 
 use super::*;
 use sovra_core::code::board::{AgentAsk, AgentCard, AgentState};
+use sovra_core::code::bring_in::{self, Blocked};
 use sovra_core::code::{CodeAnswer, inbox::QueuedMessage};
 
 /// Shared files named on a card before "and N more".
@@ -59,6 +60,12 @@ pub(super) struct SessionRow {
     /// `my-app · feat/login · Claude`.
     pub(super) place: String,
     pub(super) copy: OwnCopy,
+    /// The project its own copy belongs to.
+    pub(super) project: String,
+    /// Why its work was not brought in last time, when the person can settle it.
+    pub(super) blocked: Option<Blocked>,
+    /// The project has saved work its own copy was made before.
+    pub(super) behind: bool,
     pub(super) plan: Option<(usize, usize)>,
     pub(super) files: usize,
 }
@@ -90,6 +97,9 @@ impl SessionRow {
                 (true, false) => OwnCopy::BroughtIn,
                 (true, true) => OwnCopy::ToBringIn,
             },
+            project: card.project.clone(),
+            blocked: card.blocked.clone(),
+            behind: card.behind,
             plan: card.plan,
             files: card.files.len(),
         }
@@ -541,7 +551,7 @@ impl CodeView {
                     div().flex_1().min_w_0().child(
                         Input::new(&self.search)
                             .id("code-session-search")
-                            .aria_label("Find a Code session")
+                            .aria_label("Find an agent or project")
                             .w_full(),
                     ),
                 ),
@@ -853,6 +863,26 @@ impl CodeView {
         actions.into_any_element()
     }
 
+    /// `/bring-in` and `/update-copy`: opens the agent, so its card shows what
+    /// happened and what to do next, and does what the card's own button does.
+    pub(crate) fn copy_from_skill(
+        &mut self,
+        session_id: &str,
+        bring: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_agent(session_id, cx);
+        let session_id = session_id.to_owned();
+        self.dispatch(
+            if bring {
+                CodeCommand::BringIn { session_id }
+            } else {
+                CodeCommand::FitToProject { session_id }
+            },
+            cx,
+        );
+    }
+
     /// Puts a copy's work into the project it was copied from.
     pub(super) fn bring_in_button(
         place: &'static str,
@@ -897,7 +927,8 @@ impl CodeView {
         };
         let shared = self.shared_files(session_id, cx);
         let ready = row.copy == OwnCopy::ToBringIn && !row.running;
-        if !ready && shared.is_none() {
+        let actions = self.copy_actions("open", &row, cx);
+        if !ready && shared.is_none() && actions.is_none() {
             return None;
         }
         Some(
@@ -921,9 +952,241 @@ impl CodeView {
                     )
                 }))
                 .children(ready.then(|| self.copy_problem("open", session_id, cx)).flatten())
+                .children(actions)
                 .children(ready.then(|| Self::bring_in_button("open", session_id, &row.title, cx)))
                 .into_any_element(),
         )
+    }
+
+    /// What can be done about an agent's own copy besides bringing its work in: why
+    /// its work did not go in last time with the way forward (ask it to fit its work
+    /// to the project, or save the project's own changes first), or that the project
+    /// has moved on since its copy was made. `None` when there is nothing to say.
+    pub(super) fn copy_actions(
+        &self,
+        place: &'static str,
+        row: &SessionRow,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if row.copy == OwnCopy::No || row.archived {
+            return None;
+        }
+        let t = design::tokens(cx);
+        let at_work =
+            row.running || matches!(row.state, AgentState::Working | AgentState::NeedsYou);
+        let block = v_flex()
+            .id(gpui_kit::SharedString::from(format!(
+                "code-copy-actions-{place}-{}",
+                row.id
+            )))
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .items_start()
+            .gap(t.space.compact);
+        let block = match &row.blocked {
+            Some(blocked) => {
+                let words = blocked.words(&row.title);
+                let said = caption(words.clone(), cx)
+                    .id(gpui_kit::SharedString::from(format!(
+                        "code-not-brought-in-{place}-{}",
+                        row.id
+                    )))
+                    .test_support()
+                    .role(Role::Alert)
+                    .aria_label(words)
+                    .text_color(cx.theme().warning);
+                let block = block.child(said);
+                match blocked {
+                    Blocked::Clash { .. } => {
+                        block.children((!at_work).then(|| Self::fit_button(place, row, true, cx)))
+                    }
+                    Blocked::Unsaved { files } => {
+                        block.child(self.save_changes(place, row, files, cx))
+                    }
+                }
+            }
+            None if row.behind && !at_work => block
+                .child(
+                    caption(
+                        "The project has new work in it since this agent's copy was made.",
+                        cx,
+                    )
+                    .id(gpui_kit::SharedString::from(format!(
+                        "code-copy-behind-{place}-{}",
+                        row.id
+                    )))
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label("The project has new work in it since this agent's copy was made."),
+                )
+                .child(Self::fit_button(place, row, false, cx)),
+            None => return None,
+        };
+        Some(block.into_any_element())
+    }
+
+    /// "Ask agent 2 to fit its work to the project", or "Update this copy from the
+    /// project": Sovra's own request to the agent, sent at once.
+    fn fit_button(
+        place: &'static str,
+        row: &SessionRow,
+        clash: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let who = row.number.map_or_else(
+            || "this agent".to_owned(),
+            |number| format!("agent {number}"),
+        );
+        let (id, label, name, tip) = if clash {
+            (
+                format!("code-fit-{place}-{}", row.id),
+                format!("Ask {who} to fit its work to the project"),
+                format!("Ask {} to fit its work to the project", row.title),
+                "It takes the project's latest work into its own copy and keeps both changes, then says when it is done. Bring into project is offered again after.",
+            )
+        } else {
+            (
+                format!("code-update-copy-{place}-{}", row.id),
+                "Update this copy from the project".to_owned(),
+                format!("Update the copy of {} from the project", row.title),
+                "The agent takes the work brought into the project since its copy was made, so it works with the latest version.",
+            )
+        };
+        let session_id = row.id.clone();
+        design::button(id, label, cx)
+            .small()
+            .icon(IconName::RefreshCw)
+            .accessibility_label(name)
+            .tooltip(tip)
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.dispatch(
+                    CodeCommand::FitToProject {
+                        session_id: session_id.clone(),
+                    },
+                    cx,
+                );
+            }))
+            .into_any_element()
+    }
+
+    /// **Save these changes…** and, once pressed, the question that lists every
+    /// file it would save. Not while an agent works in the project folder itself.
+    fn save_changes(
+        &self,
+        place: &'static str,
+        row: &SessionRow,
+        files: &[String],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let busy = self.shell.upgrade().is_some_and(|shell| {
+            bring_in::may_save(&shell.read(cx).state.code.board, &row.project).is_err()
+        });
+        if busy {
+            return caption(bring_in::WORKING_IN_PROJECT, cx)
+                .id(gpui_kit::SharedString::from(format!(
+                    "code-save-project-busy-{place}-{}",
+                    row.id
+                )))
+                .test_support()
+                .role(Role::Note)
+                .aria_label(bring_in::WORKING_IN_PROJECT)
+                .into_any_element();
+        }
+        let id = row.id.clone();
+        if self.confirm_save.as_deref() != Some(row.id.as_str()) {
+            return design::button(
+                format!("code-save-project-{place}-{}", row.id),
+                "Save these changes…",
+                cx,
+            )
+            .small()
+            .accessibility_label(format!(
+                "Save the project's unsaved changes so the work of {} can be brought in",
+                row.title
+            ))
+            .tooltip("Shows exactly which files would be saved, and saves only after you say yes.")
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.confirm_save = Some(id.clone());
+                cx.notify();
+            }))
+            .into_any_element();
+        }
+        let question = bring_in::save_question(&row.project, files);
+        let saved: Vec<String> = files.to_vec();
+        let cancel_id = row.id.clone();
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.compact)
+            .p(t.space.small)
+            .rounded(t.radius.card)
+            .border_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .id(gpui_kit::SharedString::from(format!(
+                        "code-save-project-question-{place}-{}",
+                        row.id
+                    )))
+                    .test_support()
+                    .role(Role::Alert)
+                    .aria_label(question.clone())
+                    .w_full()
+                    .min_w_0()
+                    .max_h(t.chat.thinking_max_height)
+                    .overflow_y_scroll()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Caption, cx)
+                    .child(question),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap(t.space.compact)
+                    .child(
+                        design::primary_button(
+                            format!("code-save-project-confirm-{place}-{}", row.id),
+                            "Save these changes",
+                            cx,
+                        )
+                        .small()
+                        .accessibility_label(format!(
+                            "Save these changes in the project, for {}",
+                            row.title
+                        ))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.confirm_save = None;
+                            view.dispatch(
+                                CodeCommand::SaveProjectChanges {
+                                    session_id: id.clone(),
+                                    files: saved.clone(),
+                                },
+                                cx,
+                            );
+                        })),
+                    )
+                    .child(
+                        design::button(
+                            format!("code-save-project-cancel-{place}-{}", row.id),
+                            "Cancel",
+                            cx,
+                        )
+                        .small()
+                        .ghost()
+                        .accessibility_label("Don't save the project's changes")
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            if view.confirm_save.as_deref() == Some(cancel_id.as_str()) {
+                                view.confirm_save = None;
+                            }
+                            cx.notify();
+                        })),
+                    ),
+            )
+            .into_any_element()
     }
 
     /// What git last refused for this copy, such as "the project has a merge that
@@ -1042,6 +1305,9 @@ mod tests {
             brief: None,
             place: "garden · main · Grok".into(),
             copy: OwnCopy::No,
+            project: "/projects/garden".into(),
+            blocked: None,
+            behind: false,
             plan: None,
             files: 0,
         }

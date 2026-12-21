@@ -405,6 +405,7 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::Resume { session_id }
         | CodeCommand::NewWorktree { session_id, .. }
         | CodeCommand::BringIn { session_id }
+        | CodeCommand::FitToProject { session_id }
         | CodeCommand::RemoveWorktree { session_id } => Some(session_id),
         CodeCommand::Load
         | CodeCommand::StartAgent(_)
@@ -436,6 +437,8 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::SetDevice { .. }
         | CodeCommand::NewBoardProject { .. }
         | CodeCommand::GitRefresh { .. }
+        // A git action of its own, which refuses while an agent works in the folder.
+        | CodeCommand::SaveProjectChanges { .. }
         | CodeCommand::GitCommit { .. }
         | CodeCommand::GitSwitch { .. }
         | CodeCommand::ForgetApprovals { .. }
@@ -1856,6 +1859,10 @@ impl Actor {
             } => self.tell_agents(&session_ids, message).await?,
             CodeCommand::Seen { session_id } => self.emit(CodeEvent::Seen { session_id }).await,
             CodeCommand::BringIn { session_id } => self.bring_in(session_id).await?,
+            CodeCommand::FitToProject { session_id } => self.fit_to_project(session_id).await?,
+            CodeCommand::SaveProjectChanges { session_id, files } => {
+                self.save_project_changes(session_id, files).await?;
+            }
             CodeCommand::SuggestFolder { name } => self.suggest_folder(name).await,
             CodeCommand::NewBoardProject {
                 model,
@@ -2782,10 +2789,17 @@ impl Actor {
             return false;
         };
         let folder = PathBuf::from(&session.folder);
+        // An agent in its own copy: whether the project has moved on since, so its
+        // card can offer to update the copy.
+        let project = sovra_core::code::board::project_of(session);
+        let project = (project != session.folder).then(|| PathBuf::from(project));
         let session_id = session_id.to_owned();
         let events = self.events.clone();
         let id = session_id.clone();
         let task = self.spawner.spawn(async move {
+            if let Some(project) = &project {
+                agents::tell_behind(&events, vec![(id.clone(), folder.clone())], project).await;
+            }
             let outcome = match action {
                 GitAction::Refresh => Ok(None),
                 GitAction::Commit(message) => git::commit(&folder, &message).await.map(Some),
@@ -2834,9 +2848,7 @@ impl Actor {
     /// this session's mode and model.
     async fn new_worktree(&mut self, session_id: String, branch: String) -> Result<(), String> {
         if self.book.sessions.len() >= store::MAX_SESSIONS {
-            return Err(
-                "The saved session limit has been reached. No worktree was created.".into(),
-            );
+            return Err(store::FULL.into());
         }
         let source = self.book.sessions[self.index(&session_id)?].clone();
         if self.git_busy(&session_id) {
@@ -6103,7 +6115,7 @@ impl Actor {
         like: Option<Template>,
     ) -> Result<(), String> {
         if self.book.sessions.len() >= store::MAX_SESSIONS {
-            return Err("The saved session limit has been reached. Your existing sessions are still available.".into());
+            return Err(store::FULL.into());
         }
         let mut project = instructions::load(folder, self.globals()).await?;
         let folder_path = PathBuf::from(&project.folder);

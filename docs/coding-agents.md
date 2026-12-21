@@ -51,17 +51,82 @@ what was decided and what is still open. The rest of the Code tab is in
    phone say when an agent needs your OK, has a question, finished or got stuck.
    Clicking one opens that agent. Looking at an agent clears its news.
 5. **Bring into project.** Offered each time an agent in its own copy finishes, on
-   its pane and under its conversation, this adds its changes to the project. If it
-   changed nothing, Sovra says there is nothing new to bring in and stops offering it. Uncommitted work is committed first, without what
-   tools leave behind and make again (`__pycache__`, `node_modules`, test caches). If the changes do not fit
-   together, the project is left exactly as it was and Sovra says why. Sovra also
-   refuses, and changes nothing, when the project has a merge of your own that isn't
-   finished, or when the copy still has files in conflict. The reason is shown beside
-   the button, on the pane and under the conversation. Own copies need Git 2.38 or newer. A pane warns
-   early when two agents changed the same file.
+   its pane and under its conversation (or `/bring-in 2` for agent 2), this adds its
+   changes to the project. If it changed nothing, Sovra says there is nothing new to
+   bring in and stops offering it. Uncommitted work is committed first, without what
+   tools leave behind and make again (`__pycache__`, `node_modules`, test caches).
+   When something stands in the way, the project is left exactly as it was and the
+   card says what to do next: see
+   [When work can't go in yet](#when-work-cant-go-in-yet). Own copies need Git 2.38
+   or newer. A pane warns early when two agents changed the same file.
 
 The two shortcuts work anywhere in Code, including straight after Code opens and
 after a panel such as **Terminal** is closed.
+
+### When work can't go in yet
+
+**Bring into project** never leaves the project half changed. It works out first,
+without touching the project, whether the work fits; when it does not, nothing in
+the project changes and the agent's card (its pane and the note under its
+conversation) says why in plain words, with one button for the way forward.
+
+- **Two agents changed the same lines.** The card names the files and, when Sovra
+  can tell, the agent whose work, already in the project, changed them: the one that
+  made those changes, not an agent that only updated its copy from the project ("“Fix the
+  footer” and “Fix the header”'s work, already in the project, changed the same
+  lines in page.html"). **Ask agent 2 to fit its work to the project** sends that
+  agent a fixed request written by Sovra: take the project's latest work into its
+  own copy, keep both sides' changes, check the project still works, save the
+  result in its copy, never touch the project folder, and say in one sentence when
+  it is done. The conversation shows it as "Sovra asked this agent to fit its work
+  to the project." When the agent has finished, **Bring into project** is offered
+  again. The button is not there while the agent works; the same request is refused
+  then too.
+- **The project folder has changes that are not saved yet** in files this work
+  changes too (an edit you made yourself, or a new file with the same name). The
+  card names those files. **Save these changes…** first shows every file it would
+  save, by name, and saves only after **Save these changes** is pressed: exactly
+  those files, as one step of the project's own history called "Saved by Sovra
+  before bringing an agent's work into the project". The files themselves do not
+  change, nothing else is saved, and anything you had staged yourself stays staged.
+  Your own checks before a save (hooks) and signing are not applied to this step.
+  If Git has no name or email set, Sovra uses "Sovra" and `sovra@localhost` for
+  this one step. It is refused while an agent works in the project folder itself,
+  since its half-written files could be saved too, and when the unsaved files are
+  no longer the ones you were shown. Unsaved files the work does not touch never
+  stop it and are left alone, with one exception: when the project has moved on
+  since the agent's copy was made, files you have staged yourself are named too,
+  because the work cannot be joined to the project's latest work while they are.
+- **The project folder has files kept only on this computer** (ones the project is
+  set to leave out of its saved history, such as a settings file with your own keys)
+  where the agent's work adds files with the same names. Bringing it in would
+  replace them for good, so nothing changes and the card names them. Move or rename
+  them in the project folder, or ask the agent to leave them out, then bring its
+  work in again. **Save these changes…** is never offered for them, so private files
+  never go into the project's history.
+- **It stopped part way.** A check of your own, or a file changed at that very
+  moment, can still stop it in the middle. Sovra undoes it at once and says so:
+  the project is exactly as it was. If Sovra was closed in the middle of bringing
+  work in, the next **Bring into project** for that agent finds the half-finished
+  step, undoes it and says so. Only a step Sovra itself began, and still exactly as
+  Sovra left it, is undone. Anything else, even your own joining of this agent's
+  work with fixes you staged on top, is never undone: Sovra asks you to finish or
+  cancel it first. When something stopped it before anything was joined, Sovra says
+  that nothing in the project was changed. When Sovra cannot read the project or the
+  agent's copy just then, it says so in plain words and keeps Git's own message for
+  the log.
+- **The agent's copy is still fitting things together** (it was stopped half way
+  through): Sovra names the files and asks you to let the agent finish first.
+
+**Update this copy from the project.** Once other work has been brought into a
+project, the agents still in their own copies have the older version. Their cards
+say "The project has new work in it since this agent's copy was made." and offer
+**Update this copy from the project** (or `/update-copy 2`). It sends the same kind
+of fixed request: take the project's latest work into the copy, keep both sides'
+changes, and say when it is done, so agent B sees agent A's work once it is in.
+Sovra checks this when Sovra starts, after each agent's turn, and for the other
+copies each time work is brought in. It is not offered, and is refused, while the
+agent works. Nothing in the project folder changes.
 
 ### A starting point for a new project
 
@@ -737,7 +802,12 @@ agent and the next time Sovra opens.
 ### On a phone
 
 A paired phone reads the same list and can answer, message, stop, open or start an
-agent. It can choose any folder of the computer, like in a file explorer, to open a
+agent. Each agent on it says how many messages wait for it (`waiting`: they go out by
+themselves) and how many are held for you to pass on (`held`), and shows the next one in
+full: the oldest held one, else the oldest that waits for its turn to end. The phone can
+send that message now, as **Send now** beside it does on the computer. Only the message
+the phone showed is sent; if another is next by then, nothing is sent and the phone
+reads the list again. It can choose any folder of the computer, like in a file explorer, to open a
 project or to start a new one there. An agent started from a phone always begins in
 **Ask first** mode, and there is no "always allow". What arrives while the app is
 closed depends on the phone; see [Notifications](notifications.md#phones).

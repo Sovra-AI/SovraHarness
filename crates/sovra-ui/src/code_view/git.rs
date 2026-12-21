@@ -124,14 +124,14 @@ impl GitPanel {
                     .test_support()
                     .whitespace_normal()
                     .sovra_text(TextRole::Body, cx)
-                    .child("Remove this worktree folder and archive the session? The branch and its commits stay. git refuses if anything is uncommitted."),
+                    .child("Remove this agent's own copy of the project and archive the agent? Work it already saved stays in the project's history, and Sovra won't remove the copy while it holds changes that are not saved yet."),
             )
             .child(
                 h_flex()
                     .flex_wrap()
                     .gap(t.space.small)
                     .child(
-                        design::button("code-git-remove-confirm", "Remove worktree", cx)
+                        design::button("code-git-remove-confirm", "Remove its own copy", cx)
                             .danger()
                             .on_click(cx.listener(|panel, _, _, cx| {
                                 panel.confirm_remove = false;
@@ -332,7 +332,7 @@ impl GitPanel {
                     })),
             )
             .children(removable.then(|| {
-                design::button("code-git-remove", "Remove worktree…", cx)
+                design::button("code-git-remove", "Remove its own copy…", cx)
                     .ghost()
                     .icon(IconName::Trash)
                     .selected(self.confirm_remove)

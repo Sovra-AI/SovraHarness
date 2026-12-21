@@ -662,6 +662,171 @@ fn a_finished_copy_is_brought_in_from_its_conversation(cx: &mut TestAppContext) 
     }
 }
 
+/// The pane of agent `id` on the Agents page, opened in place where panes fold.
+fn open_pane(window: &mut gpui_kit::Window, id: &str, cx: &mut gpui_kit::App) {
+    show_panes(window, cx);
+    let row = format!("code-agent-row-{id}");
+    if window.try_find(row.clone()).is_some() {
+        reveal(window, "code-agents", row.clone(), cx);
+        window.click(row, cx);
+        window.render_frame(cx);
+    }
+}
+
+#[gpui_kit::test]
+fn work_that_clashes_or_meets_unsaved_changes_says_what_to_do_at_every_size(
+    cx: &mut TestAppContext,
+) {
+    use sovra_core::code::bring_in::{self, Blocked};
+    for at in SIZES {
+        let desk = desk(cx, at);
+        let copy = CodeSessionSummary {
+            folder: "/projects/garden-copy".into(),
+            worktree_root: Some("/projects/garden-copy".into()),
+            project: Some(PROJECT.into()),
+            ..numbered(3, "three", "Add a photo page", Some("codex"))
+        };
+        desk.deliver(CodeEvent::Opened(copy), cx);
+        let clash = Blocked::Clash {
+            files: vec!["src/page.rs".into()],
+            agents: vec!["Write the tests".into()],
+        };
+        desk.deliver(
+            CodeEvent::NotBroughtIn {
+                session_id: "three".into(),
+                blocked: clash.clone(),
+            },
+            cx,
+        );
+        desk.drain();
+        let words = clash.words("Add a photo page");
+        // In its open conversation: which files, with whose work, and the button.
+        desk.draw(cx, |window, cx| {
+            assert_eq!(
+                window.find("code-not-brought-in-open-three").label(),
+                Some(words.as_str()),
+                "at {at:?}"
+            );
+            reveal(window, "code-workspace-scroll", "code-fit-open-three", cx);
+            assert_eq!(
+                window.find("code-fit-open-three").label(),
+                Some("Ask Add a photo page to fit its work to the project")
+            );
+            window.click("code-fit-open-three", cx);
+        });
+        assert!(
+            desk.drain()
+                .contains(&Command::Code(CodeCommand::FitToProject {
+                    session_id: "three".into()
+                })),
+            "at {at:?}"
+        );
+        // The same on its pane.
+        desk.draw(cx, |window, cx| {
+            open_pane(window, "three", cx);
+            assert_eq!(
+                window.find("code-not-brought-in-card-three").label(),
+                Some(words.as_str()),
+                "at {at:?}"
+            );
+            reveal(window, "code-agents", "code-fit-card-three", cx);
+        });
+
+        // Unsaved project files: named, and saved only after a question listing them.
+        let files = vec!["README.md".to_owned(), "notes.txt".to_owned()];
+        desk.deliver(
+            CodeEvent::NotBroughtIn {
+                session_id: "three".into(),
+                blocked: Blocked::Unsaved {
+                    files: files.clone(),
+                },
+            },
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-fit-card-three").is_none());
+            reveal(window, "code-agents", "code-save-project-card-three", cx);
+            window.click("code-save-project-card-three", cx);
+            window.render_frame(cx);
+            let question = bring_in::save_question(PROJECT, &files);
+            assert_eq!(
+                window.find("code-save-project-question-card-three").label(),
+                Some(question.as_str())
+            );
+            assert!(question.contains("• README.md") && question.contains("• notes.txt"));
+        });
+        assert!(
+            !desk.drain().iter().any(|command| matches!(
+                command,
+                Command::Code(CodeCommand::SaveProjectChanges { .. })
+            )),
+            "nothing is saved before the yes at {at:?}"
+        );
+        desk.draw(cx, |window, cx| {
+            reveal(
+                window,
+                "code-agents",
+                "code-save-project-confirm-card-three",
+                cx,
+            );
+            window.click("code-save-project-confirm-card-three", cx);
+        });
+        assert!(
+            desk.drain()
+                .contains(&Command::Code(CodeCommand::SaveProjectChanges {
+                    session_id: "three".into(),
+                    files: files.clone(),
+                })),
+            "at {at:?}"
+        );
+        // Not while an agent works in the project folder itself.
+        desk.starts("one", cx);
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-save-project-card-three").is_none());
+            assert_eq!(
+                window.find("code-save-project-busy-card-three").label(),
+                Some(bring_in::WORKING_IN_PROJECT)
+            );
+        });
+        desk.deliver(
+            CodeEvent::ProjectChangesSaved {
+                session_id: "three".into(),
+                files: 2,
+            },
+            cx,
+        );
+        // The project moved on: its copy can be updated from it.
+        desk.deliver(
+            CodeEvent::CopyBehind {
+                session_id: "three".into(),
+                behind: true,
+            },
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-not-brought-in-card-three").is_none());
+            reveal(window, "code-agents", "code-update-copy-card-three", cx);
+            window.click("code-update-copy-card-three", cx);
+        });
+        assert!(
+            desk.drain()
+                .contains(&Command::Code(CodeCommand::FitToProject {
+                    session_id: "three".into()
+                })),
+            "at {at:?}"
+        );
+        // Never while it works.
+        desk.starts("three", cx);
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-update-copy-card-three").is_none());
+        });
+    }
+}
+
 /// The Agents page with its panes laid out: the page measures itself on the first
 /// frame and takes its columns on the next.
 fn show_panes(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
@@ -3068,4 +3233,59 @@ fn each_agents_conversation_keeps_its_own_reading_place(cx: &mut TestAppContext)
             "a place in the middle is kept"
         );
     });
+}
+
+#[gpui_kit::test]
+fn bring_in_and_update_copy_shortcuts_reach_the_agent_they_name(cx: &mut TestAppContext) {
+    let desk = desk(cx, SIZES[1]);
+    let copy = CodeSessionSummary {
+        folder: "/projects/garden-copy".into(),
+        worktree_root: Some("/projects/garden-copy".into()),
+        project: Some(PROJECT.into()),
+        ..numbered(3, "three", "Add a photo page", Some("codex"))
+    };
+    desk.deliver(CodeEvent::Opened(copy), cx);
+    desk.drain();
+    // An agent that works in the project itself has no copy to update: said where
+    // the shortcut was typed, and nothing is sent.
+    desk.draw(cx, |window, cx| type_and_send(window, "/update-copy 1", cx));
+    assert!(
+        !desk
+            .drain()
+            .iter()
+            .any(|command| matches!(command, Command::Code(CodeCommand::FitToProject { .. }))),
+    );
+    desk.draw(cx, |window, _| {
+        let said = window
+            .find("code-error")
+            .label()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(
+            said.starts_with("No agent number 1 works in its own copy."),
+            "{said}"
+        );
+    });
+    desk.draw(cx, |window, cx| type_and_send(window, "/bring-in 3", cx));
+    let sent = desk.drain();
+    assert!(
+        sent.contains(&Command::Code(CodeCommand::BringIn {
+            session_id: "three".into()
+        })),
+        "{sent:?}"
+    );
+    assert!(
+        !sent
+            .iter()
+            .any(|command| matches!(command, Command::Code(CodeCommand::Send { .. }))),
+        "the shortcut is not sent to the agent: {sent:?}"
+    );
+    // With no number, the agent that is open.
+    desk.draw(cx, |window, cx| type_and_send(window, "/update-copy", cx));
+    assert!(
+        desk.drain()
+            .contains(&Command::Code(CodeCommand::FitToProject {
+                session_id: "three".into()
+            }))
+    );
 }

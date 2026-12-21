@@ -35,6 +35,8 @@ impl Skill {
             "code-fork" => "Try another idea in a copy",
             "code-save" => "Save or open a coding conversation",
             "carry-on" => "Carry on interrupted work",
+            "bring-in" => "Put a helper's finished work into my project",
+            "update-copy" => "Give a helper the project's latest work",
             "coding-helper" => "Choose who does the coding",
             "training" => "Teach your own AI model with your group",
             "train-on-marked" => "Teach an AI only from what you marked",
@@ -164,6 +166,8 @@ impl Skill {
             "tell-agents" => ("Tell all the helpers working on my garden club website that the opening times moved to their own page, so none of them changes the old one.".into(), "/tell-agents The opening times moved to their own page. Please don't change the old one.".into()),
             "code-fork" => ("Copy this conversation so I can try a bolder design for my garden club website without losing the first one.".into(), "/code-fork".into()),
             "carry-on" => ("Sovra closed while my helper was changing my garden club website. Let it carry on from where it stopped.".into(), "/carry-on".into()),
+            "bring-in" => ("Helper 2 finished the photo page of my garden club website in its own copy. Put its work into the website itself.".into(), "/bring-in 2".into()),
+            "update-copy" => ("Helper 1's new menu is in my garden club website now. Let helper 2 catch up, so it works with the latest version.".into(), "/update-copy 2".into()),
             "code-save" => ("Save the conversation about my garden club website so I can carry on with it on my other computer.".into(), "/code-save".into()),
             "coding-helper" => ("Let Claude do the coding in the project I have open.".into(), "/coding-helper Claude".into()),
             "code" => ("Make the opening times on my garden club website easier to read and show me the result on my paired phone.".into(), "/code Make the opening times on my garden club website easier to read.".into()),
@@ -648,6 +652,20 @@ pub fn builtin_skills() -> Vec<Skill> {
             "When Sovra closed or stopped while a coding agent was working, the agent's conversation is kept and Code shows what it was doing. Carry on lets it go on from there: it checks what its last steps did first, and when a step may already have happened it asks before every change, so nothing is repeated without you. Leave it keeps the conversation and stops the offer.",
             SkillAction::CodeCarryOn,
             &["pick-up-where-i-left-off", "interrupted-work"],
+        ),
+        action(
+            "bring-in",
+            "Bring an agent's work into the project",
+            "An agent that works in its own copy of a project changes nothing in the project itself until you say so. Type the agent's number after the shortcut, or nothing for the agent you have open, and Sovra puts its work into the project. If another agent changed the same lines, or the project folder has changes you have not saved yet, nothing is changed: the agent's card names the files and offers the way forward. Ask the agent to fit its work to the project, or save those changes after Sovra has shown you exactly which files they are.",
+            SkillAction::CodeBringIn,
+            &["bring-into-project", "add-to-project"],
+        ),
+        action(
+            "update-copy",
+            "Update an agent's copy from the project",
+            "When other work has gone into a project, an agent in its own copy still has the older version. Type the agent's number after the shortcut, or nothing for the agent you have open, and Sovra asks it to take in the project's latest work, keep both its own changes and the project's, and say when it is done. It is not sent while the agent is working, and nothing in the project itself changes.",
+            SkillAction::CodeUpdateCopy,
+            &["catch-up", "fit-to-project"],
         ),
         action(
             "code-save",
@@ -1388,6 +1406,9 @@ fn action(
         "find-patterns" => "Optional words, like research",
         "install-plugin" => "A GitHub address (https or SSH) or a folder's full path",
         "tell-agents" => "What the agents should know",
+        "bring-in" | "update-copy" => {
+            "The agent's number, like 2 (blank for the one you have open)"
+        }
         _ => "",
     }
     .to_owned();

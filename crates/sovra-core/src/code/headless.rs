@@ -381,6 +381,9 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::Unfinished { session_id, .. }
         | CodeEvent::Leftovers { session_id, .. }
         | CodeEvent::BroughtIn { session_id, .. }
+        | CodeEvent::NotBroughtIn { session_id, .. }
+        | CodeEvent::CopyBehind { session_id, .. }
+        | CodeEvent::ProjectChangesSaved { session_id, .. }
         | CodeEvent::CopyChanges { session_id, .. }
         | CodeEvent::ConversationRestored { session_id, .. }
         | CodeEvent::Peeked { session_id, .. }

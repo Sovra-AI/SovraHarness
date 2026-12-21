@@ -254,7 +254,7 @@
     },
     {
       "target": "33e71fe61ba6f7d9",
-      "label": "Find a Code session",
+      "label": "Find an agent or project",
       "role": "TextInput",
       "visible": true,
       "bounds": {

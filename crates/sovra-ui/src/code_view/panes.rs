@@ -994,9 +994,15 @@ impl CodeView {
         let problem = (row.copy == OwnCopy::ToBringIn)
             .then(|| self.copy_problem("card", &row.id, cx))
             .flatten();
+        // What to do about its copy: fit its work, save the project's changes first,
+        // or catch up with the project.
+        let actions = self.copy_actions("card", row, cx);
         card = card
             .children(
                 problem.map(|problem| div().w_full().min_w_0().flex_shrink_0().child(problem)),
+            )
+            .children(
+                actions.map(|actions| div().w_full().min_w_0().flex_shrink_0().child(actions)),
             )
             .child(self.pane_foot(row, cx));
         let mut pane = div()

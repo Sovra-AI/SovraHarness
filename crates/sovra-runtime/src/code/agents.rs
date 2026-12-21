@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use sovra_core::code::agent_talk;
 use sovra_core::code::board::{self, AgentState};
+use sovra_core::code::bring_in::{self, Blocked};
 use sovra_core::code::feature::{self, Feature, Reach, Reached};
 use sovra_core::code::starting_point::{NoCopy, StartingPoint};
 use sovra_core::code::{AgentStart, CodeSessionSummary, inbox::Delivery};
@@ -61,10 +62,7 @@ impl Actor {
             return Err("Choose the project it should work on.".into());
         }
         if self.book.sessions.len() >= store::MAX_SESSIONS {
-            return Err(
-                "Sovra keeps as many agents as it can hold already. Archive one you have finished with, then start this one."
-                    .into(),
-            );
+            return Err(store::FULL.into());
         }
         if let Some(id) = &start.engine {
             sovra_core::code::engine::engine(id).ok_or("Choose a helper from the list.")?;
@@ -390,12 +388,16 @@ impl Actor {
                 match git::copy_changes(&folder, &project, MAX_COPY_FILES).await {
                     Ok(Some(files)) => {
                         let _ = events
-                            .send(Event::Code(CodeEvent::CopyChanges { session_id, files }))
+                            .send(Event::Code(CodeEvent::CopyChanges {
+                                session_id: session_id.clone(),
+                                files,
+                            }))
                             .await;
                     }
                     Ok(None) => {}
                     Err(error) => tracing::debug!(%error, "an agent's copy could not be read"),
                 }
+                tell_behind(&events, vec![(session_id, folder)], &project).await;
             }
         });
     }
@@ -486,6 +488,121 @@ impl Actor {
         })
     }
 
+    /// One at a time in a project: two merges into the same folder would trip over
+    /// each other, and the second could not tell whose half-done merge it met.
+    fn project_git_busy(&self, session_id: &str, project: &str) -> bool {
+        self.book.sessions.iter().any(|other| {
+            other.id != session_id
+                && board::project_of(other) == project
+                && self
+                    .git
+                    .get(&other.id)
+                    .is_some_and(|running| !running.task.is_finished() && !running.refresh)
+        })
+    }
+
+    /// Sends an agent in its own copy Sovra's fixed request to update that copy from
+    /// the project, and to fit its work to it when its work clashed. Started as the
+    /// person's own message is ([`CodeCommand::Send`]), shown as one plain line.
+    pub(super) async fn fit_to_project(&mut self, session_id: String) -> Result<(), String> {
+        let session = self.book.sessions[self.index(&session_id)?].clone();
+        let busy = self.busy(&session_id) || self.slash_runs.contains_key(&session_id);
+        let clash = self.events.with_board(|board| {
+            let card = board.get(&session_id);
+            bring_in::may_ask(card, busy).map(|()| {
+                card.and_then(|card| match &card.blocked {
+                    Some(Blocked::Clash { files, .. }) => Some(files.clone()),
+                    Some(Blocked::Unsaved { .. }) | None => None,
+                })
+            })
+        })?;
+        let project = board::project_of(&session);
+        let (prompt, shown) = match clash {
+            Some(files) => (
+                bring_in::fit_request(&project, &session.folder, &files),
+                bring_in::FIT_SHOWN,
+            ),
+            None => (
+                bring_in::update_request(&project, &session.folder),
+                bring_in::UPDATE_SHOWN,
+            ),
+        };
+        self.talk_budget.person_spoke(&session_id);
+        self.send_shown(session_id, prompt, Some(shown.to_owned()))
+            .await
+    }
+
+    /// Saves exactly the project files the person was shown and agreed to, so this
+    /// agent's work can be brought in after them. Never while an agent works in the
+    /// project folder itself.
+    pub(super) async fn save_project_changes(
+        &mut self,
+        session_id: String,
+        files: Vec<String>,
+    ) -> Result<(), String> {
+        let session = self.book.sessions[self.index(&session_id)?].clone();
+        let project = board::project_of(&session);
+        if project == session.folder {
+            return Err("This agent works in the project itself, so its changes are there.".into());
+        }
+        self.events
+            .with_board(|board| bring_in::may_save(board, &project))?;
+        let working_there = self
+            .book
+            .sessions
+            .iter()
+            .any(|other| other.folder == project && self.busy(&other.id));
+        if working_there {
+            return Err(bring_in::WORKING_IN_PROJECT.into());
+        }
+        if self.git_busy(&session_id) || self.project_git_busy(&session_id, &project) {
+            self.emit(CodeEvent::GitFailed {
+                session_id,
+                message: PROJECT_BUSY.into(),
+            })
+            .await;
+            return Ok(());
+        }
+        let events = self.events.clone();
+        let id = session_id.clone();
+        let task = self.spawner.spawn(async move {
+            let project = PathBuf::from(&project);
+            let saved = async {
+                let unsaved = git::unsaved_files(&project).await.map_err(|said| {
+                    tracing::warn!(git = %said, "the project's unsaved files could not be read");
+                    SAVE_FAILED.to_owned()
+                })?;
+                let files = bring_in::files_to_save(&files, &unsaved)?;
+                git::save_project_changes(&project, &files)
+                    .await
+                    .map_err(|said| {
+                        tracing::warn!(git = %said, "the project's changes could not be saved");
+                        SAVE_FAILED.to_owned()
+                    })
+            };
+            let event = match saved.await {
+                Ok(files) => CodeEvent::ProjectChangesSaved {
+                    session_id: id,
+                    files,
+                },
+                Err(message) => CodeEvent::GitFailed {
+                    session_id: id,
+                    message,
+                },
+            };
+            let _ = events.send(Event::Code(event)).await;
+        });
+        self.git.insert(
+            session_id,
+            GitTask {
+                task,
+                refresh: false,
+                removing: false,
+            },
+        );
+        Ok(())
+    }
+
     /// Puts the work of a session's own copy into the project it came from.
     pub(super) async fn bring_in(&mut self, session_id: String) -> Result<(), String> {
         let session = self.book.sessions[self.index(&session_id)?].clone();
@@ -506,29 +623,34 @@ impl Actor {
             .await;
             return Ok(());
         }
-        // One at a time in a project: two merges into the same folder would trip over
-        // each other, and the second could not tell whose half-done merge it met.
-        let others_at_work = self.book.sessions.iter().any(|other| {
-            other.id != session_id
-                && board::project_of(other) == project
-                && self
-                    .git
-                    .get(&other.id)
-                    .is_some_and(|running| !running.task.is_finished() && !running.refresh)
-        });
-        if others_at_work {
+        if self.project_git_busy(&session_id, &project) {
             self.emit(CodeEvent::GitFailed {
                 session_id,
-                message: "Another git action is still running in this project. Try again when it has finished.".into(),
+                message: PROJECT_BUSY.into(),
             })
             .await;
             return Ok(());
         }
+        // The others in their own copy of this project: once this work is in, the
+        // project has moved on from them.
+        let others: Vec<(String, PathBuf)> = self
+            .book
+            .sessions
+            .iter()
+            .filter(|other| {
+                other.id != session_id
+                    && !other.archived
+                    && other.folder != project
+                    && board::project_of(other) == project
+            })
+            .map(|other| (other.id.clone(), PathBuf::from(&other.folder)))
+            .collect();
         let events = self.events.clone();
         let id = session_id.clone();
         let task = self.spawner.spawn(async move {
             let folder = PathBuf::from(&session.folder);
-            let outcome = git::bring_in(&folder, Path::new(&project), &session.title).await;
+            let project = PathBuf::from(&project);
+            let outcome = git::bring_in(&folder, &project, &session.title).await;
             // The fresh status first, as every git action reports (see `start_git`).
             if let Ok(status) = git::status(&folder).await {
                 let _ = events
@@ -538,17 +660,34 @@ impl Actor {
                     }))
                     .await;
             }
+            let brought = outcome.is_ok();
             let event = match outcome {
                 Ok(into) => CodeEvent::BroughtIn {
                     session_id: id,
                     into,
                 },
-                Err(message) => CodeEvent::GitFailed {
+                Err(git::NotBroughtIn::Said(message)) => CodeEvent::GitFailed {
                     session_id: id,
                     message,
                 },
+                Err(git::NotBroughtIn::Unsaved { files }) => CodeEvent::NotBroughtIn {
+                    session_id: id,
+                    blocked: Blocked::Unsaved { files },
+                },
+                Err(git::NotBroughtIn::Clash { files, branches }) => {
+                    let agents = events.with_board(|board| {
+                        bring_in::agents_on(board, &project.to_string_lossy(), &branches)
+                    });
+                    CodeEvent::NotBroughtIn {
+                        session_id: id,
+                        blocked: Blocked::Clash { files, agents },
+                    }
+                }
             };
             let _ = events.send(Event::Code(event)).await;
+            if brought {
+                tell_behind(&events, others, &project).await;
+            }
         });
         self.git.insert(
             session_id,
@@ -561,6 +700,28 @@ impl Actor {
         Ok(())
     }
 }
+
+/// Looks up, for each agent's own copy, whether the project at `project` has saved
+/// work the copy was made before, and says so for its card.
+pub(super) async fn tell_behind(events: &Events, copies: Vec<(String, PathBuf)>, project: &Path) {
+    for (session_id, folder) in copies {
+        match git::copy_behind(&folder, project).await {
+            Ok(Some(behind)) => {
+                let _ = events
+                    .send(Event::Code(CodeEvent::CopyBehind { session_id, behind }))
+                    .await;
+            }
+            Ok(None) => {}
+            Err(error) => tracing::debug!(%error, "an agent's copy could not be compared"),
+        }
+    }
+}
+
+/// Said when the project's own files are being worked on by another git action.
+const PROJECT_BUSY: &str =
+    "Sovra is still busy with this project's files. Try again when that has finished.";
+/// Said when **Save these changes** failed; git's own words go to the log.
+const SAVE_FAILED: &str = "Sovra could not save those changes, so nothing was saved. The files themselves are as they were.";
 
 /// Files looked up per copy when Sovra starts; a card keeps no more.
 const MAX_COPY_FILES: usize = 200;

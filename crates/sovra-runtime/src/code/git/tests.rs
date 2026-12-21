@@ -218,7 +218,9 @@ async fn a_copys_work_is_brought_in_and_the_projects_own_edits_stay() {
     assert_ne!(copy.root, second.root);
     assert_eq!(
         bring_in(&copy.folder, repo.path(), "Nothing").await,
-        Err("There is nothing new to bring in.".to_owned())
+        Err(NotBroughtIn::Said(
+            "There is nothing new to bring in.".to_owned()
+        ))
     );
     // Uncommitted work in the copy is committed on the way; an unrelated unsaved
     // file in the project is left alone.
@@ -289,7 +291,9 @@ async fn a_copy_with_only_leftovers_has_nothing_to_bring_in() {
     std::fs::write(copy.folder.join("__pycache__/a.pyc"), "a").unwrap();
     assert_eq!(
         bring_in(&copy.folder, repo.path(), "Ran it").await,
-        Err(sovra_core::code::board::NOTHING_TO_BRING_IN.to_owned())
+        Err(NotBroughtIn::Said(
+            sovra_core::code::board::NOTHING_TO_BRING_IN.to_owned()
+        ))
     );
 }
 
@@ -306,23 +310,279 @@ async fn work_that_conflicts_leaves_the_project_exactly_as_it_was() {
     let error = bring_in(&copy.folder, repo.path(), "Theirs")
         .await
         .unwrap_err();
-    assert!(
-        error.contains("README.md") && error.contains("Nothing was changed"),
-        "{error}"
+    assert_eq!(
+        error,
+        NotBroughtIn::Clash {
+            files: vec!["README.md".into()],
+            branches: Vec::new(),
+        },
+        "the person's own change on main is nobody's agent"
     );
     assert_eq!(shell(repo.path(), &["rev-parse", "HEAD"]), before);
     assert_eq!(
         std::fs::read_to_string(repo.path().join("README.md")).unwrap(),
         "ours\n"
     );
-    // The same file edited but not committed in the project stops it too.
+    // The same file edited but not saved in the project stops it too, and says so.
     shell(repo.path(), &["reset", "--quiet", "--hard", "HEAD~1"]);
     std::fs::write(repo.path().join("README.md"), "unsaved\n").unwrap();
-    assert!(bring_in(&copy.folder, repo.path(), "Theirs").await.is_err());
+    assert_eq!(
+        bring_in(&copy.folder, repo.path(), "Theirs").await,
+        Err(NotBroughtIn::Unsaved {
+            files: vec!["README.md".into()]
+        })
+    );
     assert_eq!(
         std::fs::read_to_string(repo.path().join("README.md")).unwrap(),
         "unsaved\n"
     );
+}
+
+/// `first\nsecond\n…` with line `at` replaced by `with`.
+fn lines(at: usize, with: &str) -> String {
+    (1..=6)
+        .map(|line| {
+            if line == at {
+                format!("{with}\n")
+            } else {
+                format!("line {line}\n")
+            }
+        })
+        .collect()
+}
+
+/// A project with a six-line page saved in it.
+fn project_with_page() -> tempfile::TempDir {
+    let repo = repository();
+    std::fs::write(repo.path().join("page.txt"), lines(0, "")).unwrap();
+    shell(repo.path(), &["add", "page.txt"]);
+    shell(repo.path(), &["commit", "--quiet", "-m", "Page"]);
+    repo
+}
+
+#[tokio::test]
+async fn two_agents_that_changed_the_same_lines_name_each_other_and_fit_by_catching_up() {
+    let repo = project_with_page();
+    let header = new_agent_copy(repo.path(), "sovra/fix-the-header", None, None)
+        .await
+        .unwrap();
+    let footer = new_agent_copy(repo.path(), "sovra/fix-the-footer", None, None)
+        .await
+        .unwrap();
+    std::fs::write(header.folder.join("page.txt"), lines(1, "header")).unwrap();
+    std::fs::write(footer.folder.join("page.txt"), lines(1, "footer")).unwrap();
+    assert_eq!(
+        copy_behind(&footer.folder, repo.path()).await,
+        Ok(Some(false))
+    );
+    assert_eq!(
+        bring_in(&header.folder, repo.path(), "Fix the header").await,
+        Ok("main".to_owned())
+    );
+    // The project has moved on from the second copy.
+    assert_eq!(
+        copy_behind(&footer.folder, repo.path()).await,
+        Ok(Some(true))
+    );
+    let before = shell(repo.path(), &["rev-parse", "HEAD"]);
+    let error = bring_in(&footer.folder, repo.path(), "Fix the footer")
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        NotBroughtIn::Clash {
+            files: vec!["page.txt".into()],
+            branches: vec!["sovra/fix-the-header".into()],
+        }
+    );
+    assert_eq!(shell(repo.path(), &["rev-parse", "HEAD"]), before);
+    assert!(!shell(repo.path(), &["status", "--porcelain"]).contains("page.txt"));
+    // What the fixed request asks the agent to do: take the project's work into its
+    // copy and keep both changes. Then it goes in.
+    let merged = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&footer.folder)
+        .args(["merge", "--quiet", "main"])
+        .output()
+        .unwrap();
+    assert!(
+        !merged.status.success(),
+        "the agent meets the overlap in its copy"
+    );
+    std::fs::write(
+        footer.folder.join("page.txt"),
+        lines(1, "header and footer"),
+    )
+    .unwrap();
+    shell(&footer.folder, &["commit", "--quiet", "-am", "Both"]);
+    assert_eq!(
+        copy_behind(&footer.folder, repo.path()).await,
+        Ok(Some(false))
+    );
+    assert_eq!(
+        bring_in(&footer.folder, repo.path(), "Fix the footer").await,
+        Ok("main".to_owned())
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.path().join("page.txt")).unwrap(),
+        lines(1, "header and footer")
+    );
+}
+
+#[tokio::test]
+async fn unsaved_project_files_in_the_way_are_named_and_saved_only_when_listed() {
+    let repo = project_with_page();
+    let copy = new_agent_copy(repo.path(), "sovra/notes", None, None)
+        .await
+        .unwrap();
+    std::fs::write(copy.folder.join("page.txt"), lines(6, "agent")).unwrap();
+    std::fs::write(copy.folder.join("new.txt"), "agent\n").unwrap();
+    // In the way: an unsaved edit to a file the work changes, and a new file of the
+    // same name as one it adds. Not in the way: an unrelated new file.
+    std::fs::write(repo.path().join("page.txt"), lines(1, "person")).unwrap();
+    std::fs::create_dir(repo.path().join("drafts")).unwrap();
+    std::fs::write(repo.path().join("drafts/mine.txt"), "mine\n").unwrap();
+    std::fs::write(repo.path().join("new.txt"), "person\n").unwrap();
+    let before = shell(repo.path(), &["rev-parse", "HEAD"]);
+    assert_eq!(
+        bring_in(&copy.folder, repo.path(), "Notes").await,
+        Err(NotBroughtIn::Unsaved {
+            files: vec!["new.txt".into(), "page.txt".into()]
+        })
+    );
+    assert_eq!(shell(repo.path(), &["rev-parse", "HEAD"]), before);
+    let unsaved = unsaved_files(repo.path()).await.unwrap();
+    assert_eq!(unsaved, ["drafts/mine.txt", "new.txt", "page.txt"]);
+    // Only what the person was shown is saved; the files themselves do not change.
+    assert_eq!(
+        save_project_changes(repo.path(), &["page.txt".into()]).await,
+        Ok(1)
+    );
+    assert_eq!(
+        shell(repo.path(), &["log", "-1", "--format=%s"]),
+        bring_in::SAVE_NOTE
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.path().join("page.txt")).unwrap(),
+        lines(1, "person")
+    );
+    assert_eq!(
+        unsaved_files(repo.path()).await.unwrap(),
+        ["drafts/mine.txt", "new.txt"]
+    );
+    assert_eq!(
+        bring_in(&copy.folder, repo.path(), "Notes").await,
+        Err(NotBroughtIn::Unsaved {
+            files: vec!["new.txt".into()]
+        })
+    );
+    save_project_changes(repo.path(), &["new.txt".into()])
+        .await
+        .unwrap();
+    // Both files were saved with different words, so they clash now: said as such.
+    assert!(matches!(
+        bring_in(&copy.folder, repo.path(), "Notes").await,
+        Err(NotBroughtIn::Clash { .. })
+    ));
+    assert!(repo.path().join("drafts/mine.txt").exists());
+    assert_eq!(
+        unsaved_files(repo.path()).await.unwrap(),
+        ["drafts/mine.txt"]
+    );
+}
+
+#[tokio::test]
+async fn saving_the_projects_changes_leaves_what_the_person_staged_alone() {
+    let repo = project_with_page();
+    std::fs::write(repo.path().join("page.txt"), lines(2, "two")).unwrap();
+    std::fs::write(repo.path().join("README.md"), "staged\n").unwrap();
+    shell(repo.path(), &["add", "README.md"]);
+    assert_eq!(
+        save_project_changes(repo.path(), &["page.txt".into()]).await,
+        Ok(1)
+    );
+    assert_eq!(
+        shell(repo.path(), &["show", "--name-only", "--format=", "HEAD"]),
+        "page.txt"
+    );
+    assert_eq!(
+        shell(repo.path(), &["diff", "--cached", "--name-only"]),
+        "README.md"
+    );
+}
+
+#[tokio::test]
+async fn a_bring_in_that_stops_part_way_is_undone_and_said_so() {
+    let repo = project_with_page();
+    let copy = new_agent_copy(repo.path(), "sovra/api", None, None)
+        .await
+        .unwrap();
+    std::fs::write(copy.folder.join("api.txt"), "api\n").unwrap();
+    // The project moved on too, so joining them makes a step of its own.
+    std::fs::write(repo.path().join("README.md"), "moved on\n").unwrap();
+    shell(repo.path(), &["commit", "--quiet", "-am", "Moved on"]);
+    // A check of the person's own refuses the joining step half way.
+    let hooks = repo.path().join(".git/test-hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("pre-merge-commit");
+    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    shell(
+        repo.path(),
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+    let before = shell(repo.path(), &["rev-parse", "HEAD"]);
+    assert_eq!(
+        bring_in(&copy.folder, repo.path(), "Write the API").await,
+        Err(NotBroughtIn::Said(bring_in::UNDONE.to_owned()))
+    );
+    assert_eq!(shell(repo.path(), &["rev-parse", "HEAD"]), before);
+    assert!(!repo.path().join("api.txt").exists());
+    assert!(
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo.path())
+            .args(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"])
+            .status()
+            .is_ok_and(|status| !status.success()),
+        "nothing half done is left"
+    );
+    assert_eq!(shell(repo.path(), &["status", "--porcelain"]), "");
+}
+
+#[tokio::test]
+async fn an_earlier_bring_in_sovra_was_closed_during_is_undone_and_said_so() {
+    let repo = project_with_page();
+    let copy = new_agent_copy(repo.path(), "sovra/api", None, None)
+        .await
+        .unwrap();
+    std::fs::write(copy.folder.join("api.txt"), "api\n").unwrap();
+    shell(&copy.folder, &["add", "api.txt"]);
+    shell(&copy.folder, &["commit", "--quiet", "-m", "API"]);
+    // Sovra was closed half way through joining this copy's work, which it had noted.
+    shell(
+        repo.path(),
+        &["merge", "--quiet", "--no-commit", "--no-ff", "sovra/api"],
+    );
+    let tip = shell(repo.path(), &["rev-parse", "sovra/api"]);
+    let tree = shell(repo.path(), &["write-tree"]);
+    note_try(repo.path(), &tip, &tree).await;
+    let before = shell(repo.path(), &["rev-parse", "HEAD"]);
+    assert_eq!(
+        bring_in(&copy.folder, repo.path(), "Write the API").await,
+        Err(NotBroughtIn::Said(bring_in::EARLIER_UNDONE.to_owned()))
+    );
+    assert_eq!(shell(repo.path(), &["rev-parse", "HEAD"]), before);
+    assert_eq!(shell(repo.path(), &["status", "--porcelain"]), "");
+    assert_eq!(
+        bring_in(&copy.folder, repo.path(), "Write the API").await,
+        Ok("main".to_owned())
+    );
+    assert!(repo.path().join("api.txt").exists());
 }
 
 #[tokio::test]
@@ -350,7 +610,10 @@ async fn a_merge_the_person_has_not_finished_is_never_undone() {
     let error = bring_in(&copy.folder, repo.path(), "Write the API")
         .await
         .unwrap_err();
-    assert!(error.contains("merge that isn't finished"), "{error}");
+    assert!(
+        matches!(&error, NotBroughtIn::Said(words) if words.contains("isn't finished")),
+        "{error:?}"
+    );
     assert!(
         !shell(repo.path(), &["rev-parse", "--verify", "MERGE_HEAD"]).is_empty(),
         "their merge is still in progress"
@@ -358,6 +621,189 @@ async fn a_merge_the_person_has_not_finished_is_never_undone() {
     assert_eq!(
         std::fs::read_to_string(repo.path().join("README.md")).unwrap(),
         "half settled\n"
+    );
+}
+
+#[tokio::test]
+async fn a_merge_of_the_agents_work_the_person_began_keeps_what_they_staged() {
+    let repo = project_with_page();
+    let copy = new_agent_copy(repo.path(), "sovra/api", None, None)
+        .await
+        .unwrap();
+    std::fs::write(copy.folder.join("api.txt"), "api\n").unwrap();
+    shell(&copy.folder, &["add", "api.txt"]);
+    shell(&copy.folder, &["commit", "--quiet", "-m", "API"]);
+    // The person began joining the agent's work themselves, to look it over, and
+    // staged a fix of their own on top. Sovra noted nothing.
+    shell(
+        repo.path(),
+        &["merge", "--quiet", "--no-commit", "--no-ff", "sovra/api"],
+    );
+    std::fs::write(repo.path().join("api.txt"), "api, fixed\n").unwrap();
+    shell(repo.path(), &["add", "api.txt"]);
+    let error = bring_in(&copy.folder, repo.path(), "Write the API")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, NotBroughtIn::Said(words) if words.contains("isn't finished")),
+        "{error:?}"
+    );
+    assert_ne!(
+        shell(repo.path(), &["rev-parse", "--verify", "MERGE_HEAD"]),
+        "",
+        "their merge is still open"
+    );
+    assert_eq!(
+        shell(repo.path(), &["show", ":api.txt"]),
+        "api, fixed",
+        "what they staged is still staged"
+    );
+    // A note Sovra left from its own try does not make it undo a merge whose staged
+    // result is not the one Sovra worked out.
+    let tip = shell(repo.path(), &["rev-parse", "sovra/api"]);
+    note_try(
+        repo.path(),
+        &tip,
+        "0000000000000000000000000000000000000000",
+    )
+    .await;
+    let error = bring_in(&copy.folder, repo.path(), "Write the API")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, NotBroughtIn::Said(words) if words.contains("isn't finished")),
+        "{error:?}"
+    );
+    assert_eq!(shell(repo.path(), &["show", ":api.txt"]), "api, fixed");
+}
+
+#[tokio::test]
+async fn a_file_kept_only_on_this_computer_is_never_replaced_or_offered_for_saving() {
+    let repo = repository();
+    std::fs::write(repo.path().join(".gitignore"), "secret.json\n").unwrap();
+    shell(repo.path(), &["add", ".gitignore"]);
+    shell(
+        repo.path(),
+        &["commit", "--quiet", "-m", "Keep secrets out"],
+    );
+    std::fs::write(repo.path().join("secret.json"), "my keys\n").unwrap();
+    let copy = new_agent_copy(repo.path(), "sovra/settings", None, None)
+        .await
+        .unwrap();
+    // The agent stops leaving the file out and saves its own.
+    std::fs::write(copy.folder.join(".gitignore"), "").unwrap();
+    std::fs::write(copy.folder.join("secret.json"), "the agent's\n").unwrap();
+    let before = shell(repo.path(), &["rev-parse", "HEAD"]);
+    let error = bring_in(&copy.folder, repo.path(), "Add settings")
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        NotBroughtIn::Said(bring_in::private_in_the_way(
+            "Add settings",
+            &["secret.json".into()]
+        ))
+    );
+    assert_eq!(shell(repo.path(), &["rev-parse", "HEAD"]), before);
+    assert_eq!(
+        std::fs::read_to_string(repo.path().join("secret.json")).unwrap(),
+        "my keys\n"
+    );
+    // Once the person moves theirs, the work goes in.
+    std::fs::rename(
+        repo.path().join("secret.json"),
+        repo.path().join("secret.mine.json"),
+    )
+    .unwrap();
+    assert_eq!(
+        bring_in(&copy.folder, repo.path(), "Add settings").await,
+        Ok("main".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn something_staged_in_a_project_that_moved_on_is_named_and_can_be_saved() {
+    let repo = project_with_page();
+    let copy = new_agent_copy(repo.path(), "sovra/api", None, None)
+        .await
+        .unwrap();
+    std::fs::write(copy.folder.join("api.txt"), "api\n").unwrap();
+    // The project moved on, so joining makes a step of its own, and the person has
+    // staged a file the work does not touch.
+    std::fs::write(repo.path().join("README.md"), "moved on\n").unwrap();
+    shell(repo.path(), &["commit", "--quiet", "-am", "Moved on"]);
+    std::fs::write(repo.path().join("notes.txt"), "notes\n").unwrap();
+    shell(repo.path(), &["add", "notes.txt"]);
+    let before = shell(repo.path(), &["rev-parse", "HEAD"]);
+    assert_eq!(
+        bring_in(&copy.folder, repo.path(), "Write the API").await,
+        Err(NotBroughtIn::Unsaved {
+            files: vec!["notes.txt".into()]
+        })
+    );
+    assert_eq!(shell(repo.path(), &["rev-parse", "HEAD"]), before);
+    assert_eq!(
+        save_project_changes(repo.path(), &["notes.txt".into()]).await,
+        Ok(1)
+    );
+    assert_eq!(
+        bring_in(&copy.folder, repo.path(), "Write the API").await,
+        Ok("main".to_owned())
+    );
+    assert!(repo.path().join("api.txt").exists());
+}
+
+#[tokio::test]
+async fn git_refusing_to_join_unrelated_work_is_said_without_its_own_words() {
+    let repo = project_with_page();
+    let copy = new_agent_copy(repo.path(), "sovra/api", None, None)
+        .await
+        .unwrap();
+    // The copy's line of work no longer shares anything with the project.
+    shell(
+        &copy.folder,
+        &["switch", "--quiet", "--orphan", "sovra/elsewhere"],
+    );
+    std::fs::write(copy.folder.join("api.txt"), "api\n").unwrap();
+    shell(&copy.folder, &["add", "api.txt"]);
+    shell(&copy.folder, &["commit", "--quiet", "-m", "API"]);
+    let before = shell(repo.path(), &["rev-parse", "HEAD"]);
+    assert_eq!(
+        bring_in(&copy.folder, repo.path(), "Write the API").await,
+        Err(NotBroughtIn::Said(bring_in::NOT_READ.to_owned()))
+    );
+    assert_eq!(shell(repo.path(), &["rev-parse", "HEAD"]), before);
+}
+
+#[tokio::test]
+async fn a_copy_that_only_caught_up_with_the_project_is_not_blamed_for_a_clash() {
+    let repo = project_with_page();
+    let header = new_agent_copy(repo.path(), "sovra/fix-the-header", None, None)
+        .await
+        .unwrap();
+    let footer = new_agent_copy(repo.path(), "sovra/fix-the-footer", None, None)
+        .await
+        .unwrap();
+    let menu = new_agent_copy(repo.path(), "sovra/fix-the-menu", None, None)
+        .await
+        .unwrap();
+    std::fs::write(header.folder.join("page.txt"), lines(1, "header")).unwrap();
+    std::fs::write(footer.folder.join("page.txt"), lines(1, "footer")).unwrap();
+    std::fs::write(menu.folder.join("menu.txt"), "menu\n").unwrap();
+    shell(&menu.folder, &["add", "menu.txt"]);
+    shell(&menu.folder, &["commit", "--quiet", "-m", "Menu"]);
+    assert_eq!(
+        bring_in(&header.folder, repo.path(), "Fix the header").await,
+        Ok("main".to_owned())
+    );
+    // The menu agent updates its copy from the project, as Sovra asks it to.
+    shell(&menu.folder, &["merge", "--quiet", "--no-edit", "main"]);
+    assert_eq!(
+        bring_in(&footer.folder, repo.path(), "Fix the footer").await,
+        Err(NotBroughtIn::Clash {
+            files: vec!["page.txt".into()],
+            branches: vec!["sovra/fix-the-header".into()],
+        })
     );
 }
 
@@ -384,8 +830,8 @@ async fn a_copy_with_files_still_in_conflict_is_not_brought_in() {
         .await
         .unwrap_err();
     assert!(
-        error.contains("README.md") && error.contains("conflict"),
-        "{error}"
+        matches!(&error, NotBroughtIn::Said(words) if words.contains("README.md") && words.contains("part way through")),
+        "{error:?}"
     );
     assert_eq!(shell(repo.path(), &["rev-parse", "HEAD"]), before);
     assert!(

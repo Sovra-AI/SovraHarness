@@ -283,6 +283,8 @@ impl Shell {
                 | SkillAction::CodeTellAgents
                 | SkillAction::CodeFork
                 | SkillAction::CodeCarryOn
+                | SkillAction::CodeBringIn
+                | SkillAction::CodeUpdateCopy
                 | SkillAction::CodeSave
                 | SkillAction::BrowseWeb
                 | SkillAction::InstallChromePlugin
@@ -422,6 +424,29 @@ impl Shell {
                         self.select_tab(NavTab::Code, cx);
                         self.code_view
                             .update(cx, |view, cx| view.carry_on_from_skill(&plan, cx));
+                    }
+                }
+            }
+            SkillAction::CodeBringIn | SkillAction::CodeUpdateCopy => {
+                self.clear_composer(window, cx);
+                let open = self.state.code.active.clone();
+                // The agent is named by number or words; nothing else changes when
+                // none matches, and the shortcut says so where it was typed.
+                match sovra_core::code::bring_in::pick_agent(
+                    &self.state.code.board,
+                    arguments,
+                    open.as_deref(),
+                ) {
+                    Err(words) => {
+                        self.skill_menu.notice = Some(words);
+                        cx.notify();
+                    }
+                    Ok(card) => {
+                        let id = card.id.clone();
+                        let bring = action == SkillAction::CodeBringIn;
+                        self.select_tab(NavTab::Code, cx);
+                        self.code_view
+                            .update(cx, |view, cx| view.copy_from_skill(&id, bring, cx));
                     }
                 }
             }
