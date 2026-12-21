@@ -538,6 +538,22 @@ cannot reach the provider at all, waits are capped at 30 seconds and retrying st
 an hour after the first such failure. A bad key, a bad request or a used-up quota is
 not retried.
 
+Sovra stops waiting on a model only when the service has really gone quiet. A service
+on the internet that sends nothing at all for 2 minutes, not even the small
+keep-alive signals OpenRouter sends while it waits, is given up (Ollama and other
+servers on this computer get 10 minutes, room to load a large model). Such a call is
+not retried, because asking again would only make you wait as long a second time; the
+conversation says **The AI service sent nothing for 2 minutes, so Sovra stopped
+waiting. Send the request again; if it keeps happening, pick another model under
+More.** A model that keeps sending while it writes out a long file or command is
+never cut off by that limit, however long each piece takes; the status keeps saying
+the next step is being prepared. Only a single step still unfinished after
+15 minutes is given up, with **The model has been writing for 15 minutes without
+finishing a step, so Sovra stopped waiting.** and the same advice. These limits apply
+to the Code helper only. Chat, reading documents and other requests keep a
+10-minute limit, because a model that thinks before it answers can be silent that
+long while it is still working.
+
 ## Long results
 
 When a command or search prints more than 2,000 lines or 50 KiB, the helper sees the
