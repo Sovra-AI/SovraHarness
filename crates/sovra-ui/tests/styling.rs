@@ -784,3 +784,80 @@ fn sidebar_navigation_survives_resizing_and_the_tour(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn ctrl_wheel_zooms_over_scrollable_content_without_scrolling_it(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent as _, Modifiers, ScrollDelta, ScrollEvent, point};
+    use sovra_core::{Command, models::ModelCommand};
+    for (width, height) in [(640., 420.), (2560., 1440.)] {
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| sovra_ui::init(client, cx));
+        let handle = cx.open_window(size(px(width), px(height)), |window, cx| {
+            Root::new(cx.new(|cx| Shell::new(0, window, cx)), window, cx)
+        });
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            nav::click_in_sidebar(window, "nav-settings", cx);
+            window.render_frame(cx);
+            let initial = window.find("settings-text-reset").bounds().top();
+            let mut wheel = |delta, modifiers| {
+                let position = window.find("sovra-settings-view").bounds().center();
+                window.dispatch_event(
+                    ScrollEvent {
+                        position,
+                        delta,
+                        modifiers,
+                        ..Default::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.render_frame(cx);
+                design::interface_scale(cx).percent()
+            };
+            let ctrl = Modifiers::control();
+            let lines = |y| ScrollDelta::Lines(point(0., y));
+            assert_eq!(wheel(lines(-3.), ctrl), 90);
+            assert_eq!(wheel(lines(3.), ctrl), 100);
+            assert_eq!(wheel(ScrollDelta::Lines(point(1., 0.)), ctrl), 100);
+            for expected in [110, 125, 150, 175, 200, 200] {
+                assert_eq!(wheel(lines(1.), ctrl), expected);
+            }
+            for expected in [175, 150, 125, 110, 100, 90, 80, 75, 75] {
+                assert_eq!(wheel(lines(-1.), ctrl), expected);
+            }
+            let pixels = |y| ScrollDelta::Pixels(point(px(0.), px(y)));
+            assert_eq!(wheel(pixels(1.), ctrl), 75);
+            assert_eq!(wheel(pixels(100.), ctrl), 80);
+            assert_eq!(wheel(lines(1.), ctrl), 90);
+            assert_eq!(wheel(lines(1.), ctrl), 100);
+            assert_eq!(window.find("settings-text-reset").bounds().top(), initial);
+            let saved: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
+                .filter_map(|command| match command {
+                    Command::Models(ModelCommand::SetInterfaceScale { scale }) => {
+                        Some(scale.percent())
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                saved,
+                [
+                    90, 100, 110, 125, 150, 175, 200, 175, 150, 125, 110, 100, 90, 80, 75, 80, 90,
+                    100
+                ]
+            );
+            window.dispatch_event(
+                gpui_kit::ModifiersChangedEvent::default().to_platform_input(),
+                cx,
+            );
+            window.scroll("sovra-settings-view", lines(-3.), cx);
+            window.render_frame(cx);
+            assert_eq!(design::interface_scale(cx).percent(), 100);
+            if height < 500. {
+                assert!(window.find("settings-text-reset").bounds().top() < initial);
+            }
+        })
+        .unwrap();
+    }
+}

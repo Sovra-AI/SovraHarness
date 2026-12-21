@@ -3540,6 +3540,7 @@ impl Render for Shell {
             .size_full()
             .sovra_surface(Surface::Canvas, cx)
             .sovra_text(TextRole::Body, cx)
+            .child(crate::app_menu::wheel_zoom())
             .children(title_bar)
             .children(crash_notice)
             .child(body_view)

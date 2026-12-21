@@ -2,7 +2,7 @@
 //!
 //! Hover a detail to light up what it is linked to, click to read it and walk to its
 //! neighbours, drag a detail to move it, drag the background to pan, and pinch or
-//! Ctrl/⌘ + scroll to zoom. The legend doubles as a filter. Links are only the ones
+//! Alt/⌘ + scroll to zoom. The legend doubles as a filter. Links are only the ones
 //! the domain stored or the person confirmed. Words stay in the inspector and in an
 //! optional list; clickable labels also keep the map reachable by keyboard.
 
@@ -781,7 +781,7 @@ impl MemoryView {
             )
             .on_scroll(
                 cx.listener(|view, event: &gpui_kit::ScrollEvent, window, cx| {
-                    if !(event.modifiers.control || event.modifiers.platform) {
+                    if !(event.modifiers.alt || event.modifiers.platform) {
                         return;
                     }
                     // Trackpads report pixels; treat one interface line of travel as one notch.
@@ -1181,7 +1181,7 @@ impl MemoryView {
                         .whitespace_normal()
                         .sovra_text(TextRole::Caption, cx)
                         .text_color(t.text_secondary)
-                        .child("Point at a detail to see what it links to. Click to read it here and follow its links. Drag to move around; pinch or hold Ctrl and scroll to zoom."),
+                        .child("Point at a detail to see what it links to. Click to read it here and follow its links. Drag to move around; pinch or hold Alt and scroll to zoom."),
                 );
         };
         if !self.graph.focused {

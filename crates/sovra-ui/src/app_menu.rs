@@ -70,3 +70,66 @@ pub(crate) fn zoom(scale: InterfaceScale, cx: &mut App) {
         tracing::warn!(%error, "could not save the interface size");
     }
 }
+
+/// Capture before a scrollable child (including the terminal) consumes the wheel.
+/// The listener belongs to this frame, and fractional motion to this window.
+pub(crate) fn wheel_zoom() -> impl gpui_kit::IntoElement {
+    use gpui_kit::{
+        Modifiers, ScrollDelta, ScrollEvent, ScrollSource, Styled as _, TouchPhase, canvas,
+    };
+    canvas(
+        |_, window, cx| window.use_state(cx, |_, _| 0_f32),
+        |_, travel, window, _| {
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                if !phase.capture() || event.source != ScrollSource::Pointer {
+                    return;
+                }
+                let ctrl = event.modifiers == Modifiers::control();
+                if !ctrl || event.touch_phase == TouchPhase::Cancelled {
+                    travel.update(cx, |sum, _| *sum = 0.);
+                    return;
+                }
+                let lines = match event.delta {
+                    ScrollDelta::Lines(delta) => delta.y,
+                    ScrollDelta::Pixels(delta) => delta.y / window.line_height(),
+                };
+                if lines != 0. {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                }
+                // A wheel notch can span several lines. For smooth scrolling,
+                // accumulate one line of motion before changing the size.
+                let step = travel.update(cx, |sum, _| {
+                    if !event.delta.precise() {
+                        *sum = 0.;
+                        return lines;
+                    }
+                    if event.touch_phase == TouchPhase::Started || *sum * lines < 0. {
+                        *sum = 0.;
+                    }
+                    let total = *sum + lines;
+                    *sum = if event.touch_phase == TouchPhase::Ended {
+                        0.
+                    } else {
+                        total.fract()
+                    };
+                    total.trunc()
+                });
+                if step == 0. {
+                    return;
+                }
+                let current = design::interface_scale(cx);
+                let next = if step > 0. {
+                    current.larger()
+                } else {
+                    current.smaller()
+                };
+                if next != current {
+                    zoom(next, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+}
