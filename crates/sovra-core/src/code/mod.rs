@@ -13,6 +13,7 @@ pub mod board;
 pub mod board_access;
 pub mod bring_in;
 pub mod builtin;
+mod catastrophe;
 mod checkpoints;
 mod commands;
 pub mod compaction;
@@ -56,6 +57,7 @@ pub mod visible;
 pub mod webfetch;
 
 pub use agents::{CodeAgent, default_rules, session_rules};
+pub use catastrophe::{Catastrophe, catastrophe};
 pub use checkpoints::{Before, Checkpoint, CheckpointLog, RestoreFile};
 pub use commands::{
     MAX_COMMAND_FILE_BYTES, MAX_COMMAND_NAME_CHARS, MAX_SHELL_BLOCKS, SlashCommand,

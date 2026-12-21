@@ -10,7 +10,7 @@ use sovra_core::code::board::{self, AgentState};
 use sovra_core::code::bring_in::{self, Blocked};
 use sovra_core::code::feature::{self, Feature, Reach, Reached};
 use sovra_core::code::starting_point::{NoCopy, StartingPoint};
-use sovra_core::code::{AgentStart, CodeSessionSummary, inbox::Delivery};
+use sovra_core::code::{AgentStart, CodeSessionSummary, PermissionMode, inbox::Delivery};
 
 use super::{
     Actor, CodeEvent, Event, Events, GitTask, MAX_PROMPT_BYTES, Report, Sender, Template, git,
@@ -439,12 +439,17 @@ impl Actor {
                 .map(|index| self.book.sessions[index].mode.freedom())
         };
         // An agent asking before every change after an interruption may not get one
-        // made without asking either.
-        let hold = mode(from)? < mode(&target.id)?
-            || self
-                .live
-                .get(from)
-                .is_some_and(|live| live.shared.careful());
+        // made without asking either. An Auto agent never waits on the person: they
+        // chose to have it run every step without asking.
+        let from_auto = self
+            .index(from)
+            .is_ok_and(|index| self.book.sessions[index].mode == PermissionMode::Auto);
+        let hold = !from_auto
+            && (mode(from)? < mode(&target.id)?
+                || self
+                    .live
+                    .get(from)
+                    .is_some_and(|live| live.shared.careful()));
         if self.paused_background.contains(&target.id) {
             return Err(
                 "The person stopped that agent. Only they can start it again; tell them instead."

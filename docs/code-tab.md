@@ -73,15 +73,31 @@ goal is one line above the box. Drag the top edge of the box to make it taller o
 shorter, or focus the edge and use the arrow keys; double-click the edge to let the box
 follow its text again. Sovra remembers the size.
 
-**Auto** is the mode for not being asked about every step. Edits and commands run
-without asking, and the helper may look at your other folders (another project, a
-download) with the read, list and search tools and with commands that only read. It
-still asks before a risky command (deleting, admin rights, force pushes), before
-anything that holds passwords, keys or settings (`.ssh`, `.env`, the hidden folders in
-your home folder, app data), before the whole home folder or anything broader, before a
-path it cannot place (`$DIR/x`), and before a command that changes something and names a
-place outside the project. Your own ask and deny rules always win. The other modes ask
-before anything outside the project, as before.
+**Auto: runs every step without asking you. Only your own Never-allow rules and steps
+that could wipe your computer or expose passwords are refused.** No approval card ever
+appears in Auto, for Sovra's own helper or for Claude, Codex, Grok or OpenCode: edits,
+commands (risky ones and ones Sovra cannot read included), work in other folders,
+network use, changes through connected services and tool servers, and steps your ask
+rules would stop all run. Only these are refused, at once and without asking:
+
+- a step one of your own Never-allow (deny) rules covers;
+- deleting or overwriting your home folder, the disk root or a whole system folder
+  (`rm -rf ~`, `rm -rf /`, `rm -rf /etc`, `Remove-Item C:\`,
+  `Remove-Item $env:USERPROFILE`), also when Claude, Codex, Grok or OpenCode deletes
+  or moves it with its own file tool;
+- reading or sending the places that hold passwords and keys: `.ssh`, `.gnupg`,
+  `.aws`, `.env` files, `*.pem` and `*.key` files and key chains anywhere, and
+  `.docker`, `.kube`, `.npmrc`, `credentials` and `secrets` outside the project (in
+  your project these are ordinary files). Shared examples such as `.env.example` stay
+  readable. Downloading a certificate or connecting with a key (`curl -o ca.pem`,
+  `curl --cacert`, `scp -i ~/.ssh/key`) is not sending it, so it runs;
+- erasing a disk (`mkfs`, `wipefs`, `diskutil eraseDisk`, `format D:`, `dd` onto a disk).
+
+The helper is told why (for example "Not allowed: this would erase a disk."), and the
+step shows that reason in the conversation. If you pick Auto while an approval card
+is open, Sovra answers it for you and the step runs (or is refused for one of the
+reasons above). Auto runs commands without a sandbox. The
+other modes ask before anything outside the project, as before.
 
 Everything else (who does the coding, model, thinking, agent, language, instructions,
 the project's name, git) sits behind **More** at the top right, each choice under its
@@ -274,7 +290,8 @@ What stays the same whoever codes:
 - **Ask first**, **Edits allowed**, **Plan only** and **Auto** decide what may happen
   without asking. The other helper is told to ask before each change and Sovra's rules
   answer for you, so the same approval cards appear and the same saved "Always allow
-  this" rules apply.
+  this" rules apply. In **Auto**, Sovra answers each of its questions at once with no
+  card, and refuses only what Auto refuses for its own helper.
 - **Stop** stops it. **Undo** puts the files back as the request found them, from the
   snapshot Sovra takes around every request.
 - It can search what Sovra remembers, shown as a **Search memory** step.
@@ -608,9 +625,9 @@ change appears as a `+N −M` diff.
 - **Ask first** (manual): every edit and command waits for **Allow** or **Decline**
   on its card. **Allow all edits** switches the session to **Edits allowed**.
 - **Plan only**: the helper explores and proposes, and changes nothing.
-- **Auto**: edits and commands run without asking and the helper may look at your
-  other folders; it still asks before risky commands, passwords and keys, and changes
-  outside the project.
+- **Auto**: runs every step without asking you. Only your own Never-allow rules and
+  steps that could wipe your computer or expose passwords are refused
+  ([the list](#four-steps)).
 
 **Undo** puts back every file the last request changed, and **Stop** ends a request at
 once. Each session keeps its own model, mode and unsent draft, and follows
@@ -665,7 +682,9 @@ and **Stop it**. The next
 request, whether it comes from Carry on or from a message you write, is told what was
 going on and to check each such step before repeating it. When a step may already have
 happened, every change in it asks first, even one saved with **Always allow** (Claude
-or OpenCode whose own settings allow steps unasked is not sent the request). `/carry-on`
+or OpenCode whose own settings allow steps unasked is not sent the request). In
+**Auto** nothing asks, so this request runs as any other Auto request does: the helper
+is still told to check its last steps first. `/carry-on`
 carries on every interrupted agent that stopped between steps
 ([details](coding-agents.md#carry-on-after-sovra-stopped)).
 
@@ -703,6 +722,8 @@ shape `opencode run --format json` uses: `text`, `reasoning`, `tool_use`,
 `timestamp` and `sessionID` (plus a first `session` line). Sovra also prints `goal`,
 `preparing`, `retry`, `notice` and `session_idle`. Nobody can answer an
 approval card, so cards are declined unless `--auto` allows whatever no rule refuses.
+With `--mode auto` no card appears at all: every step runs except what
+[Auto](#four-steps) refuses.
 `--continue` (or `-c`) picks up the folder's latest session; `--session` (or `-s`)
 names one, and `--fork` runs in a copy of that session. `-m` and `--agent` choose the
 model and agent for this request; `--title` names the session. `--file` may be repeated

@@ -5171,7 +5171,8 @@ fn mode_description(mode: PermissionMode) -> &'static str {
         }
         PermissionMode::Plan => "Reads and plans only; nothing is changed until you say so.",
         PermissionMode::Auto => {
-            "Edits and commands run without asking, and it can look at your other folders. It still stops for risky commands (deleting, admin rights, force pushes), passwords and keys, changes outside this project, and your ask rules."
+            // Read out after the mode's name: "Auto: Runs every step …".
+            "Runs every step without asking you. Only your own Never-allow rules and steps that could wipe your computer or expose passwords are refused."
         }
         PermissionMode::Bypass => {
             "Nothing asks, inside the OS sandbox only. Your ask and deny rules still apply."
@@ -5185,7 +5186,7 @@ fn mode_hint(mode: PermissionMode) -> &'static str {
         PermissionMode::Manual => "asks before every change",
         PermissionMode::AcceptEdits => "edits freely, asks before commands",
         PermissionMode::Plan => "reads and plans, changes nothing",
-        PermissionMode::Auto => "works without asking, stops for risky steps",
+        PermissionMode::Auto => "runs every step without asking",
         PermissionMode::Bypass => "nothing asks, inside the sandbox",
     }
 }
@@ -5305,5 +5306,29 @@ fn acknowledges(command: &CodeCommand, event: &CodeEvent) -> bool {
             CodeEvent::DeviceChanged { session_id: b, .. },
         ) => a == b,
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod mode_label_tests {
+    use super::*;
+
+    /// The mode's name is added before its description once: "Auto: Runs every
+    /// step …", never "Auto: Auto: …".
+    #[test]
+    fn a_mode_choice_names_the_mode_once() {
+        for mode in PermissionMode::ALL {
+            let label = readout::mode_choice_label(mode.label(), mode_description(mode));
+            let name = format!("{}:", mode.label());
+            assert_eq!(label.matches(name.as_str()).count(), 1, "{label}");
+            assert!(!mode_description(mode).starts_with(mode.label()), "{label}");
+        }
+        assert!(
+            readout::mode_choice_label(
+                PermissionMode::Auto.label(),
+                mode_description(PermissionMode::Auto)
+            )
+            .starts_with("Auto: Runs every step without asking you.")
+        );
     }
 }

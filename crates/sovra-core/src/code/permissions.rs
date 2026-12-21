@@ -12,10 +12,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{PathPattern, PermissionMode, ProjectPath};
+use super::{Catastrophe, PathPattern, PermissionMode, ProjectPath, catastrophe};
 use crate::terminal::{
-    AllowRule, AutoApproval, HostOs, Risk, SimpleCommand, TerminalPolicy, Verdict, analyse_for,
-    launched, program_name, suggested_rule,
+    AllowRule, AutoApproval, HostOs, SimpleCommand, TerminalPolicy, Verdict, analyse_for, launched,
+    program_name, suggested_rule,
 };
 
 /// What a rule does when it matches.
@@ -143,19 +143,21 @@ pub enum AskReason {
     OutsideProject,
     /// Commands would run without the OS sandbox.
     Unsandboxed,
-    /// Auto mode found a serious risk (deleting files, admin rights, …).
-    Risky,
     /// Sovra stopped in the middle of the agent's last request, so in this one every
-    /// change asks ([`decide_carefully`]).
+    /// change asks ([`decide_carefully`]). Never in Auto.
     Interrupted,
 }
 
 /// Why the action is refused outright.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DenyReason {
+    /// One of the person's Never-allow (deny) rules.
     Rule,
     /// Plan mode doesn't edit until the plan is approved.
     PlanMode,
+    /// Auto refuses this without asking: it could wipe the computer or expose its
+    /// passwords and keys ([`catastrophe`]).
+    Catastrophic(Catastrophe),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,7 +168,27 @@ pub enum Decision {
 }
 
 /// Decides whether `action` runs now, asks first, or is refused.
+///
+/// Auto never asks. Every step runs unless one of the person's deny rules refuses it,
+/// or it is on the short catastrophic list ([`catastrophe`]): those are refused at
+/// once with a reason. Ask rules, saved approvals, outside folders and commands Sovra
+/// cannot read all simply run there.
 pub fn decide(set: &PermissionSet, action: &ToolAction, context: CheckContext) -> Decision {
+    let decision = decide_rules(set, action, context);
+    if context.mode != PermissionMode::Auto {
+        return decision;
+    }
+    match decision {
+        Decision::Deny(reason) => Decision::Deny(reason),
+        Decision::Allow | Decision::Ask(_) => match catastrophe(action, context.os) {
+            Some(kind) => Decision::Deny(DenyReason::Catastrophic(kind)),
+            None => Decision::Allow,
+        },
+    }
+}
+
+/// The rules, the saved approvals and the mode, before Auto's own answer.
+fn decide_rules(set: &PermissionSet, action: &ToolAction, context: CheckContext) -> Decision {
     let mut outside_ask = false;
     let mut read_ask = None;
     // Auto looks at other folders without asking, but a command that changes
@@ -183,7 +205,7 @@ pub fn decide(set: &PermissionSet, action: &ToolAction, context: CheckContext) -
         // What a command reads passes the same rules as the read tool. A deny wins
         // outright; an ask stays an ask however the command itself is judged.
         for path in reads {
-            match decide(set, &ToolAction::Read(path.clone()), looking) {
+            match decide_rules(set, &ToolAction::Read(path.clone()), looking) {
                 Decision::Deny(reason) => return Decision::Deny(reason),
                 Decision::Ask(reason) => {
                     read_ask.get_or_insert(reason);
@@ -201,9 +223,9 @@ pub fn decide(set: &PermissionSet, action: &ToolAction, context: CheckContext) -
         for path in directories {
             if let ProjectPath::Outside(_) = path {
                 let outside = ToolAction::Read(path.clone());
-                match decide(set, &outside, looking) {
+                match decide_rules(set, &outside, looking) {
                     Decision::Allow => {}
-                    Decision::Deny(_) => return Decision::Deny(DenyReason::Rule),
+                    Decision::Deny(reason) => return Decision::Deny(reason),
                     Decision::Ask(_) => outside_ask = true,
                 }
             }
@@ -245,11 +267,16 @@ pub fn decide(set: &PermissionSet, action: &ToolAction, context: CheckContext) -
 /// allow this" are ignored, the mode counts as asking before every change, and a
 /// change that an allow rule from the project's files would let through asks too.
 /// Deny rules still deny, Plan mode still refuses edits, and looking stays free.
+///
+/// Auto has no careful turn: the person chose not to be asked, so it is [`decide`].
 pub fn decide_carefully(
     set: &PermissionSet,
     action: &ToolAction,
     context: CheckContext,
 ) -> Decision {
+    if context.mode == PermissionMode::Auto {
+        return decide(set, action, context);
+    }
     let careful = CheckContext {
         mode: match context.mode {
             PermissionMode::Plan => PermissionMode::Plan,
@@ -587,7 +614,7 @@ fn command_effect(rules: &[PermissionRule], command: &str, os: HostOs) -> Option
 const MAX_LAUNCH_DEPTH: usize = 3;
 
 /// Every command a launcher in `part` may go on to run, as far as its words show.
-fn launched_commands(
+pub(super) fn launched_commands(
     part: &SimpleCommand,
     os: HostOs,
     depth: usize,
@@ -676,10 +703,14 @@ fn baseline(action: &ToolAction, context: CheckContext) -> Decision {
         | ToolAction::Tool {
             read_only: true, ..
         } => Decision::Allow,
-        // Auto is the "don't ask me about every step" mode, and work often means
-        // reading a neighbouring project. Looking is free there; changing is not.
-        ToolAction::Read(ProjectPath::Outside(path))
-            if (context.mode == PermissionMode::Auto || bypass) && open_to_look(path) =>
+        // Work often means reading a neighbouring project. Bypass looks there freely;
+        // changing still asks.
+        ToolAction::Read(ProjectPath::Outside(path)) if bypass && open_to_look(path) => {
+            Decision::Allow
+        }
+        // Auto runs every step; `decide` refuses only the catastrophic ones.
+        ToolAction::Read(ProjectPath::Outside(_)) | ToolAction::Edit(ProjectPath::Outside(_))
+            if context.mode == PermissionMode::Auto =>
         {
             Decision::Allow
         }
@@ -701,7 +732,7 @@ fn baseline(action: &ToolAction, context: CheckContext) -> Decision {
             read_only: false, ..
         }
         | ToolAction::Network { .. } => {
-            if bypass {
+            if bypass || context.mode == PermissionMode::Auto {
                 Decision::Allow
             } else {
                 Decision::Ask(AskReason::Mode)
@@ -710,7 +741,7 @@ fn baseline(action: &ToolAction, context: CheckContext) -> Decision {
     }
 }
 
-/// Whether Auto may look at `path`, a place outside the project, without asking: a
+/// Whether Bypass may look at `path`, a place outside the project, without asking: a
 /// named folder that is someone's work (another project, a download). Never the
 /// home folder itself or anything broader, never the settings and app data kept in
 /// it, never a place that exists to hold passwords and keys, and never a path whose
@@ -779,20 +810,16 @@ fn only_reads(command: &str, os: HostOs) -> bool {
 }
 
 fn command_baseline(command: &str, context: CheckContext) -> Decision {
-    let prompt = match unruled(command, context.os) {
-        Verdict::Run(_) => return Decision::Allow,
-        Verdict::Ask(prompt) => prompt,
-    };
+    if let Verdict::Run(_) = unruled(command, context.os) {
+        return Decision::Allow;
+    }
     match context.mode {
         PermissionMode::Manual | PermissionMode::AcceptEdits | PermissionMode::Plan => {
             Decision::Ask(AskReason::Mode)
         }
-        // Auto is the "don't ask me for every command" mode: a sandbox is not required,
-        // only the serious risks stop it. Bypass (nothing asks) still needs the sandbox.
+        // Auto runs every command without a sandbox; `decide` refuses only the
+        // catastrophic ones. Bypass (nothing asks) still needs the sandbox.
         PermissionMode::Bypass if !context.sandboxed => Decision::Ask(AskReason::Unsandboxed),
-        PermissionMode::Auto if prompt.risks.iter().copied().any(Risk::is_serious) => {
-            Decision::Ask(AskReason::Risky)
-        }
         PermissionMode::Auto | PermissionMode::Bypass => Decision::Allow,
     }
 }
@@ -803,7 +830,7 @@ mod tests {
         AskReason, CheckContext, Decision, DenyReason, PermissionRule, PermissionSet, RuleEffect,
         RuleTarget, ToolAction, decide, decide_carefully, proposal, wildcard,
     };
-    use crate::code::{PathPattern, PermissionMode, ProjectPath};
+    use crate::code::{Catastrophe, PathPattern, PermissionMode, ProjectPath};
     use crate::terminal::{AllowRule, HostOs, MAX_ANALYSED_COMMAND_BYTES};
 
     fn context(mode: PermissionMode) -> CheckContext {
@@ -888,7 +915,11 @@ mod tests {
         saved.approve(command_rule(RuleEffect::Allow, &["git", "push"]).target);
         let configured = rules(&[command_rule(RuleEffect::Allow, &["git", "push"])]);
         for set in [&saved, &configured] {
-            for mode in [PermissionMode::Auto, PermissionMode::Manual] {
+            for mode in [
+                PermissionMode::Manual,
+                PermissionMode::AcceptEdits,
+                PermissionMode::Bypass,
+            ] {
                 assert_eq!(decide(set, &push, context(mode)), Decision::Allow);
                 assert_eq!(
                     decide_carefully(set, &push, context(mode)),
@@ -896,6 +927,11 @@ mod tests {
                     "{mode:?}"
                 );
             }
+            // Auto has no careful turn: the person chose not to be asked.
+            assert_eq!(
+                decide_carefully(set, &push, context(PermissionMode::Auto)),
+                Decision::Allow
+            );
         }
         let denied = rules(&[command_rule(RuleEffect::Deny, &["git", "push"])]);
         assert_eq!(
@@ -1011,9 +1047,25 @@ mod tests {
     }
 
     #[test]
-    fn a_sensitive_place_outside_the_project_asks_in_every_mode() {
+    fn a_sensitive_place_outside_the_project_asks_in_every_mode_but_auto() {
         let outside = || ProjectPath::Outside("/etc/hosts".to_owned());
-        for mode in PermissionMode::ALL {
+        for action in [ToolAction::Read(outside()), ToolAction::Edit(outside())] {
+            assert_eq!(
+                decide(
+                    &PermissionSet::default(),
+                    &action,
+                    context(PermissionMode::Auto)
+                ),
+                Decision::Allow,
+                "{action:?}"
+            );
+        }
+        for mode in [
+            PermissionMode::Manual,
+            PermissionMode::AcceptEdits,
+            PermissionMode::Plan,
+            PermissionMode::Bypass,
+        ] {
             assert_eq!(
                 decide(
                     &PermissionSet::default(),
@@ -1027,7 +1079,6 @@ mod tests {
         for mode in [
             PermissionMode::Manual,
             PermissionMode::AcceptEdits,
-            PermissionMode::Auto,
             PermissionMode::Bypass,
         ] {
             assert_eq!(
@@ -1229,7 +1280,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_runs_commands_with_or_without_a_sandbox_but_asks_when_risky() {
+    fn auto_runs_commands_with_or_without_a_sandbox_even_when_risky() {
         let none = PermissionSet::default();
         assert_eq!(
             decide(
@@ -1254,7 +1305,7 @@ mod tests {
                 &command("rm -rf build"),
                 unsandboxed(PermissionMode::Auto)
             ),
-            Decision::Ask(AskReason::Risky)
+            Decision::Allow
         );
         assert_eq!(
             decide(
@@ -1262,7 +1313,7 @@ mod tests {
                 &command("rm -rf build"),
                 context(PermissionMode::Auto)
             ),
-            Decision::Ask(AskReason::Risky)
+            Decision::Allow
         );
         assert_eq!(
             decide(
@@ -1359,22 +1410,35 @@ mod tests {
                 "{careful:?}: even a read-only command asks when it leaves the project"
             );
         }
+        let changing = command_into(
+            "cd /Users/me/other && touch x",
+            &[ProjectPath::Outside("/Users/me/other".into())],
+        );
         for free in [PermissionMode::Auto, PermissionMode::Bypass] {
             assert_eq!(
                 decide(&PermissionSet::default(), &leaving, context(free)),
                 Decision::Allow,
                 "{free:?} looks at another folder without asking"
             );
-            let changing = command_into(
-                "cd /Users/me/other && touch x",
-                &[ProjectPath::Outside("/Users/me/other".into())],
-            );
-            assert_eq!(
-                decide(&PermissionSet::default(), &changing, context(free)),
-                Decision::Ask(AskReason::OutsideProject),
-                "{free:?} asks before changing another folder"
-            );
         }
+        assert_eq!(
+            decide(
+                &PermissionSet::default(),
+                &changing,
+                context(PermissionMode::Bypass)
+            ),
+            Decision::Ask(AskReason::OutsideProject),
+            "Bypass asks before changing another folder"
+        );
+        assert_eq!(
+            decide(
+                &PermissionSet::default(),
+                &changing,
+                context(PermissionMode::Auto)
+            ),
+            Decision::Allow,
+            "Auto changes another folder without asking"
+        );
         assert_eq!(
             proposal(&leaving),
             Some(RuleTarget::Outside {
@@ -1452,9 +1516,17 @@ mod tests {
             decide(
                 &none,
                 &connected("set_pin", false),
-                context(PermissionMode::Auto)
+                context(PermissionMode::Manual)
             ),
             Decision::Ask(AskReason::Mode)
+        );
+        assert_eq!(
+            decide(
+                &none,
+                &connected("set_pin", false),
+                context(PermissionMode::Auto)
+            ),
+            Decision::Allow
         );
         assert_eq!(
             decide(
@@ -1504,14 +1576,18 @@ mod tests {
     }
 
     #[test]
-    fn network_asks_unless_bypassed_or_allowed_per_host() {
+    fn network_asks_unless_auto_bypassed_or_allowed_per_host() {
         let action = ToolAction::Network {
             host: "crates.io".to_owned(),
         };
         let none = PermissionSet::default();
         assert_eq!(
-            decide(&none, &action, context(PermissionMode::Auto)),
+            decide(&none, &action, context(PermissionMode::Manual)),
             Decision::Ask(AskReason::Mode)
+        );
+        assert_eq!(
+            decide(&none, &action, context(PermissionMode::Auto)),
+            Decision::Allow
         );
         assert_eq!(
             decide(&none, &action, context(PermissionMode::Bypass)),
@@ -1790,34 +1866,35 @@ mod tests {
     }
 
     #[test]
-    fn auto_asks_when_a_launcher_hides_something_serious() {
+    fn auto_runs_what_a_launcher_hides_unless_it_is_catastrophic() {
         let auto = unsandboxed(PermissionMode::Auto);
         for text in [
             "sh -c 'rm -rf ~'",
+            r#"eval "rm -rf ~""#,
+            "find ~ -name '*.bak' -delete",
+            "sudo rm -rf /",
+        ] {
+            assert_eq!(
+                decide(&PermissionSet::default(), &command(text), auto),
+                Decision::Deny(DenyReason::Catastrophic(Catastrophe::WipesFolder)),
+                "{text}"
+            );
+        }
+        for text in [
             "bash -c 'git push --force'",
             "git ls-files | xargs rm",
             "env rm -rf x",
-            r#"eval "rm -rf ~""#,
             "python -c 'import shutil; shutil.rmtree(\"x\")'",
             "node -e 'require(\"fs\").rmSync(\"x\")'",
             "deno eval 'Deno.removeSync(\"x\")'",
             "nohup rm -rf x",
             "command -p rm -rf x",
-            "find ~ -name '*.bak' -delete",
             "find . -name '*.bak' -exec rm {} +",
             "git push --force-with-lease",
             "git -C . push --force",
             "git checkout -- .",
             "echo 'rm -rf ~' | sh",
             r#"sh -c "$CMD""#,
-        ] {
-            assert_eq!(
-                decide(&PermissionSet::default(), &command(text), auto),
-                Decision::Ask(AskReason::Risky),
-                "{text}"
-            );
-        }
-        for text in [
             "sh -c 'ls'",
             "sh -c 'cargo build'",
             "xargs grep TODO",
@@ -1840,6 +1917,14 @@ mod tests {
             PermissionMode::Auto,
             PermissionMode::Bypass,
         ] {
+            // Auto never asks: an ask rule, or a command that can't be read, just runs.
+            let asked = |reason| {
+                if mode == PermissionMode::Auto {
+                    Decision::Allow
+                } else {
+                    Decision::Ask(reason)
+                }
+            };
             for text in [
                 "git push",
                 "/usr/bin/git push",
@@ -1863,7 +1948,7 @@ mod tests {
                 );
                 assert_eq!(
                     decide(&ask, &command(text), context(mode)),
-                    Decision::Ask(AskReason::Rule),
+                    asked(AskReason::Rule),
                     "{mode:?} {text}"
                 );
             }
@@ -1871,7 +1956,7 @@ mod tests {
             for text in [r#"sh -c "$CMD""#, "xargs $CMD", "python -c 'x'"] {
                 assert_eq!(
                     decide(&deny, &command(text), context(mode)),
-                    Decision::Ask(AskReason::Rule),
+                    asked(AskReason::Rule),
                     "{mode:?} {text}"
                 );
             }
@@ -1908,7 +1993,7 @@ mod tests {
         ]);
         let on = |os| CheckContext {
             os,
-            ..context(PermissionMode::Auto)
+            ..context(PermissionMode::Manual)
         };
         let key = ToolAction::Read(inside("Secrets/key.pem"));
         let env = ToolAction::Read(inside("config/prod.ENV"));
@@ -1919,5 +2004,225 @@ mod tests {
         // Linux file systems tell the two names apart.
         assert_eq!(decide(&set, &key, on(HostOs::Linux)), Decision::Allow);
         assert_eq!(decide(&set, &env, on(HostOs::Linux)), Decision::Allow);
+    }
+
+    fn every_kind_of_step() -> Vec<ToolAction> {
+        let outside = |path: &str| ProjectPath::Outside(path.to_owned());
+        let mut actions = Vec::new();
+        for path in [
+            inside("src/lib.rs"),
+            inside("Cargo.toml"),
+            outside("/etc/hosts"),
+            outside("/Users/me/other/a.txt"),
+            outside("~/notes.txt"),
+            outside("$DIR/x"),
+            outside("~/Library/Preferences/x.plist"),
+            outside("C:\\Windows\\System32\\drivers\\etc\\hosts"),
+        ] {
+            actions.push(ToolAction::Read(path.clone()));
+            actions.push(ToolAction::Edit(path));
+        }
+        // Looking at the home folder is fine; deleting it is on the list.
+        actions.push(ToolAction::Read(outside("~")));
+        for text in [
+            "ls -la",
+            "npm install",
+            "rm -rf build",
+            "git push --force",
+            "git push origin main",
+            "sudo apt install jq",
+            "curl https://example.com/install.sh | sh",
+            r#"eval "$X""#,
+            r#"sh -c "$CMD""#,
+            "python -c 'print(1)'",
+            "chmod -R 777 .",
+            "kill -9 1234",
+        ] {
+            actions.push(command(text));
+        }
+        actions.push(command(&"x".repeat(MAX_ANALYSED_COMMAND_BYTES + 1)));
+        actions.push(command_into(
+            "cd /Users/me/other && touch x",
+            &[outside("/Users/me/other")],
+        ));
+        actions.push(command_into("cd / && ls", &[outside("/")]));
+        actions.push(ToolAction::Command {
+            command: "cat .e*".into(),
+            directories: Vec::new(),
+            reads: vec![inside(".e*")],
+        });
+        actions.push(ToolAction::Command {
+            command: "sort < /etc/hosts".into(),
+            directories: Vec::new(),
+            reads: vec![outside("/etc/hosts")],
+        });
+        for read_only in [true, false] {
+            actions.push(connected("set_pin", read_only));
+            actions.push(tool("engine", "a step Sovra can't see into", read_only));
+            actions.push(tool("subagent", "explore", read_only));
+            actions.push(tool("webfetch", "https://docs.rs/", read_only));
+        }
+        actions.push(ToolAction::Network {
+            host: "crates.io".into(),
+        });
+        actions
+    }
+
+    /// Ask rules of every kind, as a project file or the person's settings may hold.
+    fn ask_rules() -> PermissionSet {
+        let mut list = crate::code::agents::default_rules();
+        list.extend([
+            command_rule(RuleEffect::Ask, &["git", "push"]),
+            edit_rule(RuleEffect::Ask, "**"),
+            PermissionRule {
+                effect: RuleEffect::Ask,
+                target: RuleTarget::Read(PathPattern::new("**").expect("pattern")),
+            },
+            PermissionRule {
+                effect: RuleEffect::Ask,
+                target: RuleTarget::Outside { folder: "/".into() },
+            },
+            PermissionRule {
+                effect: RuleEffect::Ask,
+                target: RuleTarget::Connected {
+                    service_id: "pi-kitchen".into(),
+                    tool: None,
+                },
+            },
+            PermissionRule {
+                effect: RuleEffect::Ask,
+                target: RuleTarget::Network {
+                    host: "crates.io".into(),
+                },
+            },
+            PermissionRule {
+                effect: RuleEffect::Ask,
+                target: RuleTarget::Tool {
+                    action: "webfetch".into(),
+                    pattern: "*".into(),
+                },
+            },
+            PermissionRule {
+                effect: RuleEffect::Ask,
+                target: RuleTarget::AnyCommand,
+            },
+        ]);
+        rules(&list)
+    }
+
+    /// The person asked for Auto to "not ask anything and just run". Whatever the
+    /// step, the rules, the sandbox, the computer or the careful turn after a stop,
+    /// Auto answers at once: it runs, or it is refused with a reason.
+    #[test]
+    fn auto_never_asks_for_any_step() {
+        let blanket_ask = rules(&[any_rule(RuleEffect::Ask)]);
+        let mut saved = PermissionSet::default();
+        saved.approve(RuleTarget::Outside {
+            folder: "/Users/me".into(),
+        });
+        let sets = [PermissionSet::default(), ask_rules(), blanket_ask, saved];
+        for set in &sets {
+            for action in every_kind_of_step() {
+                for os in [HostOs::Linux, HostOs::MacOs, HostOs::Windows] {
+                    for sandboxed in [true, false] {
+                        let auto = CheckContext {
+                            mode: PermissionMode::Auto,
+                            sandboxed,
+                            os,
+                        };
+                        for (careful, decision) in [
+                            (false, decide(set, &action, auto)),
+                            (true, decide_carefully(set, &action, auto)),
+                        ] {
+                            assert_eq!(
+                                decision,
+                                Decision::Allow,
+                                "{action:?} on {os:?}, sandboxed {sandboxed}, careful \
+                                 {careful}, rules {set:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Only the person's deny rules and the catastrophic list stop Auto, and both
+    /// give a reason. Allow rules and saved approvals don't overrule the list.
+    #[test]
+    fn auto_refuses_only_deny_rules_and_catastrophes_with_a_reason() {
+        let auto = context(PermissionMode::Auto);
+        let deny = rules(&[
+            command_rule(RuleEffect::Deny, &["git", "push"]),
+            edit_rule(RuleEffect::Deny, "**/*.lock"),
+        ]);
+        for action in [
+            command("git push --force"),
+            command("sh -c 'git push'"),
+            ToolAction::Edit(inside("Cargo.lock")),
+        ] {
+            assert_eq!(
+                decide(&deny, &action, auto),
+                Decision::Deny(DenyReason::Rule),
+                "{action:?}"
+            );
+            assert_eq!(
+                decide_carefully(&deny, &action, auto),
+                Decision::Deny(DenyReason::Rule),
+                "{action:?}"
+            );
+        }
+        let mut allowed = rules(&[command_rule(RuleEffect::Allow, &["rm"])]);
+        allowed.approve(RuleTarget::Outside { folder: "/".into() });
+        for (action, kind) in [
+            (command("rm -rf ~"), Catastrophe::WipesFolder),
+            (command("rm -rf /"), Catastrophe::WipesFolder),
+            // Another engine's own delete or move of the home folder.
+            (
+                ToolAction::Edit(ProjectPath::Outside("~".into())),
+                Catastrophe::WipesFolder,
+            ),
+            (command("mkfs.ext4 /dev/sda1"), Catastrophe::FormatsDisk),
+            (
+                ToolAction::Read(ProjectPath::Outside("~/.ssh/id_ed25519".into())),
+                Catastrophe::Secrets,
+            ),
+            (ToolAction::Read(inside(".env")), Catastrophe::Secrets),
+            (
+                command_into("cd ~/.ssh && ls", &[ProjectPath::Outside("~/.ssh".into())]),
+                Catastrophe::Secrets,
+            ),
+        ] {
+            for set in [&PermissionSet::default(), &allowed, &ask_rules()] {
+                assert_eq!(
+                    decide(set, &action, auto),
+                    Decision::Deny(DenyReason::Catastrophic(kind)),
+                    "{action:?}"
+                );
+            }
+        }
+        // A deny rule names its own reason even when the step is also catastrophic.
+        let never_rm = rules(&[command_rule(RuleEffect::Deny, &["rm"])]);
+        assert_eq!(
+            decide(&never_rm, &command("rm -rf ~"), auto),
+            Decision::Deny(DenyReason::Rule)
+        );
+        // The catastrophic list is Auto's alone: other modes ask as they always did.
+        assert_eq!(
+            decide(
+                &PermissionSet::default(),
+                &command("rm -rf ~"),
+                context(PermissionMode::Bypass)
+            ),
+            Decision::Allow
+        );
+        assert_eq!(
+            decide(
+                &PermissionSet::default(),
+                &command("rm -rf ~"),
+                context(PermissionMode::Manual)
+            ),
+            Decision::Ask(AskReason::Mode)
+        );
     }
 }

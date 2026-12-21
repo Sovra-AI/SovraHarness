@@ -19,12 +19,12 @@ use sovra_core::code::subagent::{self, SubagentRequest};
 use sovra_core::code::unfinished::can_change;
 use sovra_core::code::webfetch::WebFetchRequest;
 use sovra_core::code::{
-    AskReason, CallKind, CallState, CheckContext, CheckpointLog, CodeAgent, CodeAnswer, CodeCall,
-    CodeEvent, CodeToolOutcome, CodeToolRequest, DEFAULT_READ_LINES, Decision, DenyReason,
-    FileChange, PermissionMode, PermissionRule, PermissionSet, ProjectAccess, ProjectFileError,
-    ProjectFiles, RuleTarget, ToolAction, alternate_name, apply_edit, did_you_mean, format_glob,
-    format_grep, format_listing, glob_patterns, not_found_message, number_lines, output_tail,
-    readable, session_rules, validate_todos,
+    AskReason, CallKind, CallState, Catastrophe, CheckContext, CheckpointLog, CodeAgent,
+    CodeAnswer, CodeCall, CodeEvent, CodeToolOutcome, CodeToolRequest, DEFAULT_READ_LINES,
+    Decision, DenyReason, FileChange, PermissionMode, PermissionRule, PermissionSet, ProjectAccess,
+    ProjectFileError, ProjectFiles, RuleTarget, ToolAction, alternate_name, apply_edit,
+    did_you_mean, format_glob, format_grep, format_listing, glob_patterns, not_found_message,
+    number_lines, output_tail, readable, session_rules, validate_todos,
 };
 use sovra_core::terminal::{CallStatus, HostOs, TerminalEvent};
 use tokio::sync::oneshot;
@@ -290,6 +290,14 @@ impl Shared {
     pub(super) fn set_mode(&self, mode: PermissionMode) {
         *lock(&self.mode) = mode;
         self.rebuild_rules();
+        // Auto never asks, so a card left open from the earlier mode is answered
+        // now. Both Sovra's own helper and other engines check the step again after
+        // an answer, so a Never-allow rule or the catastrophic list still refuses it.
+        if mode == PermissionMode::Auto {
+            for (_, waiting) in lock(&self.waiting).drain() {
+                let _ = waiting.reply.send(CodeAnswer::Allow);
+            }
+        }
     }
 
     /// The agent this session runs as: Plan mode's `plan`, else the developer's
@@ -776,18 +784,27 @@ pub(super) fn ask_note(reason: AskReason) -> &'static str {
         AskReason::Rule => "One of your rules asks before this.",
         AskReason::OutsideProject => "This reaches outside the project folder.",
         AskReason::Unsandboxed => "Commands run on this computer without a sandbox.",
-        AskReason::Risky => "This looks risky (it may delete files or need admin rights).",
         AskReason::Interrupted => {
             "Sovra stopped in the middle of this agent's last request, so for now every change asks."
         }
     }
 }
 
+/// Why a step was refused, in the words both the pane and the agent see.
 pub(super) fn deny_note(reason: DenyReason) -> &'static str {
     match reason {
-        DenyReason::Rule => "One of your rules blocks this.",
+        DenyReason::Rule => "Not allowed: one of your Never-allow rules blocks this.",
         DenyReason::PlanMode => {
             "Plan mode doesn't change files. Approve the plan by switching to another mode."
+        }
+        DenyReason::Catastrophic(Catastrophe::Secrets) => {
+            "Not allowed: this would read or send where passwords and keys are kept."
+        }
+        DenyReason::Catastrophic(Catastrophe::WipesFolder) => {
+            "Not allowed: this could delete or overwrite your home folder, the whole disk or a system folder."
+        }
+        DenyReason::Catastrophic(Catastrophe::FormatsDisk) => {
+            "Not allowed: this would erase a disk."
         }
     }
 }

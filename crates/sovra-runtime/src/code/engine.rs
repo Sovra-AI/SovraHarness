@@ -929,7 +929,9 @@ impl EngineSession {
     /// Puts the engine in the working mode that matches Sovra's permission setting.
     /// After an interruption (`careful`) the engine must ask before every change: it
     /// is put in its asking mode, and when that cannot be done the request is refused.
+    /// Auto has no careful turn: the person chose not to be asked.
     async fn match_mode(&self, mode: PermissionMode, careful: bool) -> Result<(), String> {
+        let careful = careful && mode != PermissionMode::Auto;
         let wanted = if careful {
             let asked = self.engine.ask_first(&self.modes, mode, self.asks_first);
             if asked != AskFirst::Unavailable && self.own_rules_allow().await {
@@ -1164,8 +1166,8 @@ impl EngineSession {
             sandboxed: false,
             os: turn.os,
         };
-        // A step Sovra cannot judge always asks.
-        let mut verdict = if ask.actions.is_empty() {
+        // A step Sovra cannot judge asks, except in Auto, which never asks.
+        let mut verdict = if ask.actions.is_empty() && context.mode != PermissionMode::Auto {
             Decision::Ask(sovra_core::code::AskReason::Mode)
         } else {
             Decision::Allow
@@ -1242,14 +1244,34 @@ impl EngineSession {
         answer: &CodeAnswer,
     ) {
         let call_id = &ask.call.call_id;
-        let call = match answer {
+        // The rules or the mode may have changed while the card was open (switching
+        // to Auto answers open cards): an approval never overrides a refusal.
+        let refused = match answer {
             CodeAnswer::Allow | CodeAnswer::AllowEdits | CodeAnswer::AllowAlways => {
+                Self::refusal(turn, ask)
+            }
+            CodeAnswer::Decline | CodeAnswer::Instead(_) => None,
+        };
+        let call = match (answer, refused) {
+            (_, Some(reason)) => lock(&self.fold).refuse(
+                call_id,
+                CallState::Refused,
+                Some(deny_note(reason).to_owned()),
+            ),
+            (CodeAnswer::Allow | CodeAnswer::AllowEdits | CodeAnswer::AllowAlways, None) => {
                 lock(&self.fold).asking(call_id, None)
             }
-            CodeAnswer::Decline => lock(&self.fold).refuse(call_id, CallState::Declined, None),
-            CodeAnswer::Instead(message) => {
+            (CodeAnswer::Decline, None) => {
+                lock(&self.fold).refuse(call_id, CallState::Declined, None)
+            }
+            (CodeAnswer::Instead(message), None) => {
                 lock(&self.fold).refuse(call_id, CallState::Declined, Some(message.clone()))
             }
+        };
+        let answer = if refused.is_some() {
+            &CodeAnswer::Decline
+        } else {
+            answer
         };
         let runs = call.as_ref().is_some_and(|call| !call.state.settled());
         if let Some(call) = call {
@@ -1262,6 +1284,21 @@ impl EngineSession {
         }
         lock(&self.asking).retain(|waiting| waiting != request);
         self.reply(request, ask, answer);
+    }
+
+    /// Why the session's rules, as they are now, refuse a step, if they do.
+    fn refusal(turn: &Turn, ask: &PermissionAsk) -> Option<sovra_core::code::DenyReason> {
+        let context = CheckContext {
+            mode: *lock(&turn.shared.mode),
+            sandboxed: false,
+            os: turn.os,
+        };
+        ask.actions
+            .iter()
+            .find_map(|action| match turn.shared.decision(action, context) {
+                Decision::Deny(reason) => Some(reason),
+                Decision::Ask(_) | Decision::Allow => None,
+            })
     }
 
     fn reply(&self, request: &Value, ask: &PermissionAsk, answer: &CodeAnswer) {

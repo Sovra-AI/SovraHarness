@@ -633,7 +633,10 @@ pub const MAX_ENGINE_CHOICES: usize = 40;
 /// may do. So an engine is put in its most careful mode, where it asks before each
 /// change, and Sovra's rules answer for it ([`super::acp::Fold::permission`]).
 /// Planning is the exception: an engine with a plan mode plans better in it.
-/// `None` leaves the engine as it is.
+/// Auto stays in the asking mode too: each step then still comes to Sovra, which
+/// applies the person's deny rules and the catastrophic list and answers the rest
+/// at once, without showing a card. The engine's own auto or bypass mode would skip
+/// both for the steps it does not ask about. `None` leaves the engine as it is.
 pub fn engine_mode(offered: &[String], mode: PermissionMode) -> Option<&str> {
     let wanted: &[&str] = match mode {
         PermissionMode::Plan => &["plan", "read-only"],
@@ -666,7 +669,8 @@ pub enum AskFirst {
 
 impl CodeEngine {
     /// See [`AskFirst`]. `offered` are the working modes the engine offers and
-    /// `command_taken` whether it took its [`Self::ask_first_command`].
+    /// `command_taken` whether it took its [`Self::ask_first_command`]. Auto has no
+    /// careful turn, so the runtime never calls this for it.
     pub fn ask_first(
         &self,
         offered: &[String],

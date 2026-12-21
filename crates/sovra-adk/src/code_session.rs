@@ -1057,10 +1057,10 @@ fn mode_note(mode: PermissionMode) -> &'static str {
              change, steps, how to verify) and wait for the developer to approve it."
         }
         PermissionMode::Auto => {
-            "Permission mode: Auto. Edits inside the project, commands, and reading other \
-             folders run without asking. Risky commands (deleting, admin rights), passwords \
-             and keys, and changing anything outside the project still ask, so read other \
-             folders with read-only commands and keep changes inside the project."
+            "Permission mode: Auto. Every step runs without asking the developer. Only their \
+             Never-allow rules and steps that could wipe the computer (deleting the home \
+             folder, the disk root or a system folder, formatting a disk) or read or send \
+             passwords and keys are refused, with a reason; do not retry those."
         }
         PermissionMode::Bypass => {
             "Permission mode: Bypass permissions, inside the OS sandbox. Only the developer's \
