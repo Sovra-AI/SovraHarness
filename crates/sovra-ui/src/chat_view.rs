@@ -20,7 +20,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Entity, FollowMode, InteractiveElement as _,
-    IntoElement, ListAlignment, ListState, ParentElement as _, Rems, Render, Role, ScrollHandle,
+    IntoElement, ListAlignment, ListState, ParentElement as _, Rems, Render, Role,
     StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription,
     TestSupportExt as _, WeakEntity, Window, div, list, px, relative,
 };
@@ -72,7 +72,7 @@ struct MarkdownMessage {
 struct ThinkingView {
     text: SegmentedText,
     /// Keeps the capped reasoning panel pinned to its newest line while it streams.
-    scroll: ScrollHandle,
+    scroll: crate::follow_end::EndScroll,
 }
 
 /// One virtualized list row: a user message, one segment of a reply, or the
@@ -111,7 +111,7 @@ pub(crate) struct ChatPresentation {
     pub(crate) terminal_expanded: HashSet<String>,
     /// Where each expanded card's output is scrolled to, so a running command
     /// can keep its newest lines in view.
-    pub(crate) terminal_scroll: HashMap<String, ScrollHandle>,
+    pub(crate) terminal_scroll: HashMap<String, crate::follow_end::EndScroll>,
     session_id: String,
     /// When each conversation's running turn started, for the "Thinking… 12s"
     /// timer. By conversation: a turn keeps running while another chat is open.
@@ -238,7 +238,7 @@ impl ThinkingView {
     fn new() -> Self {
         Self {
             text: SegmentedText::new(),
-            scroll: ScrollHandle::new(),
+            scroll: crate::follow_end::EndScroll::default(),
         }
     }
 }
@@ -1264,16 +1264,14 @@ fn render_thinking(
             ),
         );
     if open {
-        if live {
-            thinking.scroll.scroll_to_bottom();
-        }
+        // Stays on the newest thought while it is being written, unless the
+        // reader scrolled up in the box; the wheel moves the box, not the chat.
         block = block.child(
-            div()
-                .id(("thinking-body", index))
-                .test_support()
+            thinking
+                .scroll
+                .attach(div().id(("thinking-body", index)).test_support(), cx)
                 .max_h(t.chat.thinking_max_height)
                 .overflow_y_scroll()
-                .track_scroll(&thinking.scroll)
                 .pl(t.space.small)
                 .border_l_2()
                 .border_color(t.chat.thinking_rule)

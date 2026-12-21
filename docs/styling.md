@@ -137,6 +137,19 @@ the reading position during further updates, and resumes at the bottom or via
 Jump to latest. Sending a new message also resumes following. This uses the
 native list's layout/scroll state rather than estimated text heights or timers.
 
+In Code, More and the terminal take at most half the room left above the message box.
+
+Code remembers a separate reading position for each agent. Other logs follow the same rule through
+`crates/sovra-ui/src/follow_end.rs`: a command's output,
+the Code terminal, a thinking box, an expanded terminal card and the training
+talk transcript. Only the reader's own scrolling leaves the end or comes back
+to it. Text that arrives, a box whose height lands a frame late, or less room
+for the same text is not the reader leaving, so the view returns to the end on
+every frame. Scrolling up stops it; reaching the very end starts it again; the
+reader's own message and another conversation start at the end. Turning the
+wheel inside one of these boxes moves the box, not the page around it. A new
+log uses `FollowEnd` or `EndScroll` instead of its own scroll check.
+
 
 ## Workspace composition
 
