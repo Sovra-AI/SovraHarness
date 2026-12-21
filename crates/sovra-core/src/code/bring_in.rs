@@ -161,7 +161,7 @@ pub fn files_named(files: &[String]) -> String {
 /// with the project at `project`. Written for the agent (it knows version control);
 /// the person sees [`FIT_SHOWN`].
 #[must_use]
-pub fn fit_request(project: &str, folder: &str, files: &[String]) -> String {
+pub fn fit_request(project: &str, folder: &str, base: &str, files: &[String]) -> String {
     let files = files
         .iter()
         .take(MAX_SAVE_FILES)
@@ -173,7 +173,7 @@ pub fn fit_request(project: &str, folder: &str, files: &[String]) -> String {
 Your work could not be brought into the project yet: since your copy was made, the project changed the same lines of these files:\n{files}\n\n\
 Update your own copy from the project and settle the overlap:\n\
 1. Save your own work in your copy first if anything is not saved yet (commit it).\n\
-2. Your copy ({folder}) and the project folder ({project}) share one git repository. Merge the branch the project folder has checked out now (`git -C \"{project}\" branch --show-current` names it) into your copy's branch.\n\
+2. Your copy ({folder}) and the project folder ({project}) share one git repository, so what the project holds now is `{base}`. In your copy, run `git merge {base}`. You never need to open the project folder for this.\n\
 3. Where both changed the same lines, keep what each side meant to do. Do not throw away the project's changes or your own.\n\
 4. Check that the project still works (run its tests if it has any), then commit the result in your copy.\n\n\
 Never change, commit in, or reset the project folder itself: only your own copy. When you have finished, say in one plain sentence that your copy now fits the project, or what stopped you."
@@ -183,12 +183,12 @@ Never change, commit in, or reset the project folder itself: only your own copy.
 /// What an agent in its own copy is asked so that it sees the work brought into the
 /// project since its copy was made. The person sees [`UPDATE_SHOWN`].
 #[must_use]
-pub fn update_request(project: &str, folder: &str) -> String {
+pub fn update_request(project: &str, folder: &str, base: &str) -> String {
     format!(
         "This request is from Sovra, not typed by the person.\n\n\
 The project has moved on since your copy was made: other work was brought into it. Update your own copy from the project so you work with the latest version:\n\
 1. Save your own work in your copy first if anything is not saved yet (commit it).\n\
-2. Your copy ({folder}) and the project folder ({project}) share one git repository. Merge the branch the project folder has checked out now (`git -C \"{project}\" branch --show-current` names it) into your copy's branch.\n\
+2. Your copy ({folder}) and the project folder ({project}) share one git repository, so what the project holds now is `{base}`. In your copy, run `git merge {base}`. You never need to open the project folder for this.\n\
 3. If both changed the same lines, keep what each side meant to do, check that the project still works, and commit the result in your copy.\n\n\
 Never change, commit in, or reset the project folder itself: only your own copy. When you have finished, say in one plain sentence that your copy is up to date with the project, or what stopped you."
     )

@@ -517,13 +517,14 @@ impl Actor {
             })
         })?;
         let project = board::project_of(&session);
+        let base = git::project_base(Path::new(&project)).await?;
         let (prompt, shown) = match clash {
             Some(files) => (
-                bring_in::fit_request(&project, &session.folder, &files),
+                bring_in::fit_request(&project, &session.folder, &base, &files),
                 bring_in::FIT_SHOWN,
             ),
             None => (
-                bring_in::update_request(&project, &session.folder),
+                bring_in::update_request(&project, &session.folder, &base),
                 bring_in::UPDATE_SHOWN,
             ),
         };

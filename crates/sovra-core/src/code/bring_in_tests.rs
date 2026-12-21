@@ -120,12 +120,20 @@ fn what_the_conversation_shows_and_the_fixed_messages_are_plain() {
         plain(line);
     }
     // The agent itself is told exactly what to do, and never to touch the project.
-    let fit = fit_request("/p", "/trees/b", &["index.html".into()]);
+    let fit = fit_request("/p", "/trees/b", "main", &["index.html".into()]);
+    // Sovra names what to merge, so the agent never has to look in the project
+    // folder, which would ask the person in the careful modes.
+    assert!(fit.contains("`git merge main`"), "{fit}");
+    assert!(!fit.contains("git -C"), "{fit}");
     assert!(fit.contains("- index.html"), "{fit}");
     assert!(fit.contains("/trees/b") && fit.contains("/p"), "{fit}");
     assert!(fit.contains("Never change, commit in, or reset the project folder itself"));
     assert!(fit.starts_with("This request is from Sovra"));
-    let update = update_request("/p", "/trees/b");
+    let update = update_request("/p", "/trees/b", "main");
+    assert!(
+        update.contains("`git merge main`") && !update.contains("git -C"),
+        "{update}"
+    );
     assert!(update.contains("up to date with the project"), "{update}");
 }
 

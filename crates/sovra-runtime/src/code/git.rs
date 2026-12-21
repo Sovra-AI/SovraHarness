@@ -1599,6 +1599,34 @@ async fn in_the_way(project: &Path, tree: &str, fast_forward: bool) -> Result<In
     Ok(way)
 }
 
+/// What an agent in a copy should merge to have what the project folder holds now:
+/// the branch it has checked out, or the commit itself when none is.
+pub(super) async fn project_base(project: &Path) -> Result<String, String> {
+    let branch = git(
+        project,
+        &["symbolic-ref", "--quiet", "--short", "HEAD"],
+        QUICK,
+    )
+    .await?;
+    if branch.success && !branch.stdout.trim().is_empty() {
+        return Ok(branch.stdout.trim().to_owned());
+    }
+    let head = git(
+        project,
+        &["rev-parse", "--verify", "--quiet", "HEAD"],
+        QUICK,
+    )
+    .await?;
+    if head.success && !head.stdout.trim().is_empty() {
+        Ok(head.stdout.trim().to_owned())
+    } else {
+        Err(
+            "The project has nothing saved yet, so there is nothing to bring into this copy."
+                .to_owned(),
+        )
+    }
+}
+
 /// Whether the copy at `folder` was made before saved work its project at `project`
 /// has now. `None` when that cannot be told (nothing saved in the project, or the
 /// copy is not of it).
