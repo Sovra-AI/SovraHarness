@@ -13,6 +13,12 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.51.1] — 2026-12-21
+
+- **Hold Ctrl and roll the mouse wheel** up to make Sovra larger or down
+  to make it smaller. Sovra remembers the size. To zoom just the memory
+  graph, use Alt and the wheel or its + and − buttons.
+
 ## [0.51.0] — 2026-12-21
 
 - **Explore skills in Chat.** Type `group` to see your Sovra groups and what
@@ -5552,7 +5558,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.51.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.51.1...HEAD
+[0.51.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.51.0...v0.51.1
 [0.51.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.50.2...v0.51.0
 [0.50.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.50.1...v0.50.2
 [0.50.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.50.0...v0.50.1
