@@ -396,6 +396,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::LanguageChanged { session_id, .. }
         | CodeEvent::ThinkingChanged { session_id, .. }
         | CodeEvent::ModelChanged { session_id, .. }
+        | CodeEvent::ModelInUse { session_id, .. }
         | CodeEvent::EngineChanged { session_id, .. }
         | CodeEvent::AgentChanged { session_id, .. }
         | CodeEvent::Redone { session_id, .. }

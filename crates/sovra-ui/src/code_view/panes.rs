@@ -806,7 +806,7 @@ impl CodeView {
             .map_or_else(|| "Agent".to_owned(), |number| format!("Agent {number}"));
         format!(
             "{number}, {}, {}: {}",
-            row.helper,
+            row.helper_spoken,
             row.title,
             row.state.label()
         )
@@ -831,7 +831,7 @@ impl CodeView {
             .id(SharedString::from(format!("code-agent-helper-{}", row.id)))
             .test_support()
             .role(Role::Note)
-            .aria_label(format!("Done by {}", row.helper))
+            .aria_label(format!("Done by {}", row.helper_spoken))
             .flex_shrink_0()
             .max_w(t.layout.card_min_width)
             .min_w_0()
@@ -899,7 +899,9 @@ impl CodeView {
                                     .min_w_0()
                                     .truncate()
                                     .sovra_text(TextRole::Body, cx)
-                                    .child(format!("{} · {}", row.helper, row.title)),
+                                    // Who alone: the model would push the title out of a
+                                    // narrow line. It is in the label and in the pane.
+                                    .child(format!("{} · {}", row.who, row.title)),
                             )
                             .child(
                                 div()

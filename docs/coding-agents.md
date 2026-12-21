@@ -341,14 +341,20 @@ The page fills the Code pane with one pane per agent.
   fewer than twenty, so a tall window shows more of a log at once. Where the
   panes are folded into a list, the open agent's terminals come under it. A terminal
   opened from an agent's own conversation is the same terminal and shows here too.
-- **What a pane shows.** Its number, title, who does the work (Claude, Codex, Grok,
-  OpenCode, or for Sovra's own helper the model it uses once one is set), the
-  project and branch, and its state in words: **Needs you**, **Couldn't finish**,
+- **What a pane shows.** Its number, title, who does the work and on which AI
+  model (*Sovra · Claude Haiku 5.5*, *Grok · Grok 4*; the list at the left says the
+  same), the project and branch, and its state in words: **Needs you**, **Couldn't finish**,
   **Finished**, **Working** or **Earlier**. Below that is what the agent wrote and
   did, newest last. It is plain text: you can scroll it, select it and copy it. It
   scrolls inside the pane, so a long conversation never makes a pane taller. It
   follows the newest line unless you scrolled up to read. A pane holds the newest
   40 entries and says how many earlier ones there are; long ones are shortened.
+  Sovra's own helper names the model its request really runs on: the one chosen
+  for it, the project's or the chat model in Models. A model chosen while it works
+  is named once it takes hold at the next step. Another helper's model is named
+  once that helper reports it, and nothing is said until then. The note about
+  project settings that Code ignores stays in the conversation and is not shown
+  here.
   Open the agent for the whole conversation with its formatting and changes.
   Its foot says when the agent last did something. Restarting Sovra or looking at
   the agent does not change that, and an agent that last worked before Sovra kept

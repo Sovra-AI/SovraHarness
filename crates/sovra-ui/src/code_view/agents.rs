@@ -11,6 +11,7 @@ use sovra_core::code::board::{AgentAsk, AgentCard, AgentState};
 use sovra_core::code::bring_in::{self, Blocked};
 use sovra_core::code::projects::{self, ProjectEntry};
 use sovra_core::code::{CodeAnswer, inbox::QueuedMessage};
+use sovra_core::models::ModelsState;
 
 /// Shared files named on a card before "and N more".
 const MAX_SHARED: usize = 3;
@@ -55,9 +56,15 @@ pub(super) struct SessionRow {
     pub(super) state: AgentState,
     /// Its own number, which it keeps while it is on the list.
     pub(super) number: Option<u32>,
-    /// Who does the work, in a word: `Claude`, `Codex`, or the model Sovra's own
-    /// helper uses.
+    /// Who does the work and on which model, when that is known: `Sovra · Claude
+    /// Haiku 5.5`, `Codex · GPT 5 Codex`, `Claude`.
     pub(super) helper: String,
+    /// The same, said aloud: `Sovra, using Claude Haiku 5.5`.
+    pub(super) helper_spoken: String,
+    /// The model alone, when known: `Claude Haiku 5.5`.
+    pub(super) model: Option<String>,
+    /// Who alone: `Sovra`, `Claude`.
+    pub(super) who: String,
     pub(super) since: sovra_core::Timestamp,
     /// When the agent itself last did something; nothing is said when nobody knows.
     pub(super) last_active: Option<sovra_core::Timestamp>,
@@ -87,8 +94,10 @@ impl SessionRow {
         card: &AgentCard,
         session: Option<&CodeSessionSummary>,
         transcript: Option<&CodeTranscript>,
+        model: Option<&str>,
     ) -> Self {
         let brief = card.asks.first().and_then(AgentAsk::brief);
+        let helper = sovra_core::code::helper_on(card.helper(), model);
         Self {
             id: card.id.clone(),
             title: card.title.clone(),
@@ -97,13 +106,16 @@ impl SessionRow {
             running: transcript.is_some_and(|transcript| transcript.running),
             state: card.state,
             number: card.number,
-            helper: helper_word(card, session),
+            helper_spoken: sovra_core::code::helper_on_spoken(card.helper(), model),
+            model: model.map(str::to_owned),
+            who: card.helper().to_owned(),
             since: card.since,
             last_active: card.last_active,
             doing: card.doing.clone(),
             asks: card.asks.clone(),
             brief,
-            place: card.place(),
+            place: card.place_with(&helper),
+            helper,
             copy: match (card.own_copy, card.to_bring_in) {
                 (false, _) => OwnCopy::No,
                 (true, false) => OwnCopy::BroughtIn,
@@ -152,7 +164,7 @@ impl SessionRow {
 
 /// Every session of the project in front: the ones on the board in its order, then
 /// the archived ones. Other projects' agents are not drawn at all.
-pub(super) fn rows(state: &CodeState) -> Vec<SessionRow> {
+pub(super) fn rows(state: &CodeState, models: &ModelsState) -> Vec<SessionRow> {
     let board = state.project_board();
     let shown = board.cards();
     let archived = state
@@ -165,25 +177,32 @@ pub(super) fn rows(state: &CodeState) -> Vec<SessionRow> {
         .chain(archived)
         .map(|card| {
             let session = state.sessions.iter().find(|session| session.id == card.id);
-            SessionRow::new(card, session, state.transcripts.get(&card.id))
+            let model = model_words(card, state.engine_options.get(&card.id), models);
+            SessionRow::new(
+                card,
+                session,
+                state.transcripts.get(&card.id),
+                model.as_deref(),
+            )
         })
         .collect()
 }
 
-/// Who does an agent's work, in a word. Another helper is named as itself. Sovra's
-/// own helper is named by the model it uses once one is chosen for the project, so
-/// two of them on different models can be told apart.
-fn helper_word(card: &AgentCard, session: Option<&CodeSessionSummary>) -> String {
+/// The model an agent runs on now, in plain words: what Sovra's own helper's
+/// request runs on, or the model another helper says it uses. `None` when that is
+/// not known, rather than a guess.
+fn model_words(
+    card: &AgentCard,
+    options: Option<&Vec<EngineOption>>,
+    models: &ModelsState,
+) -> Option<String> {
     if card.engine.is_some() {
-        return card.helper().to_owned();
+        return options
+            .and_then(|options| sovra_core::code::engine_model(options))
+            .map(str::to_owned);
     }
-    session
-        .and_then(|session| session.model.as_ref())
-        // `maker/model-name` is known by its last part.
-        .and_then(|key| key.model_id.rsplit('/').next())
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map_or_else(|| card.helper().to_owned(), str::to_owned)
+    card.runs_on()
+        .and_then(|on| sovra_core::code::ran_on_words(&on, models))
 }
 
 /// `2 need you · 1 working`, or `None` when nothing is going on.
@@ -917,9 +936,15 @@ impl CodeView {
             .px(t.space.small)
             .py(t.space.compact)
             .accessibility_label(format!(
-                "{} {}{}",
+                "{} {}{}{}",
                 if row.archived { "Restore" } else { "Resume" },
                 row.title,
+                // Only when known: paired phones read this label, and one without a
+                // model reads as it always did.
+                row.model
+                    .as_ref()
+                    .map(|model| format!(", using {model}"))
+                    .unwrap_or_default(),
                 if row.running { ", working" } else { "" }
             ))
             .tooltip(format!("{} · {}", row.state.label(), row.place))
@@ -1213,6 +1238,8 @@ impl CodeView {
                 code.board.get(session_id)?,
                 None,
                 code.transcripts.get(session_id),
+                // Copy actions do not name the model.
+                None,
             )
         };
         let shared = self.shared_files(session_id, cx);
@@ -1611,13 +1638,16 @@ mod tests {
             running: state == AgentState::Working,
             state,
             number: Some(3),
-            helper: "Grok".into(),
+            helper: "Grok · Grok 4".into(),
+            helper_spoken: "Grok, using Grok 4".into(),
+            model: Some("Grok 4".into()),
+            who: "Grok".into(),
             since: sovra_core::Timestamp::default(),
             last_active: None,
             doing: "Editing 2 files".into(),
             asks: Vec::new(),
             brief: None,
-            place: "garden · main · Grok".into(),
+            place: "garden · main · Grok · Grok 4".into(),
             copy: OwnCopy::No,
             project: "/projects/garden".into(),
             blocked: None,
@@ -1636,9 +1666,17 @@ mod tests {
             AgentState::Finished,
             AgentState::Working,
         ] {
-            assert_eq!(row(state).line(), "Grok · Editing 2 files", "{state:?}");
+            assert_eq!(
+                row(state).line(),
+                "Grok · Grok 4 · Editing 2 files",
+                "{state:?}"
+            );
         }
-        // With nothing happening the row says where it works, which names it too.
-        assert_eq!(row(AgentState::Quiet).line(), "garden · main · Grok");
+        // With nothing happening the row says where it works, which names it and
+        // its model too.
+        assert_eq!(
+            row(AgentState::Quiet).line(),
+            "garden · main · Grok · Grok 4"
+        );
     }
 }

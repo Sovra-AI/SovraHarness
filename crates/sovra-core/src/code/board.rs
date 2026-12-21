@@ -242,6 +242,12 @@ pub struct AgentCard {
     pub model: Option<String>,
     /// How much it thinks before each step.
     pub thinking: crate::ai_tiers::ThinkingLevel,
+    /// The model chosen for it; `None` follows the project, then the app.
+    chosen: Option<crate::models::ModelKey>,
+    /// What its last request ran on, as Sovra's own helper reported it.
+    ran_on: Option<super::RanOn>,
+    /// Its model was chosen again since that request started.
+    rechosen: bool,
     /// Messages waiting for it that go out by themselves: steered ones at its next
     /// step, queued ones when its turn ends.
     pub waiting: usize,
@@ -356,6 +362,7 @@ impl AgentCard {
         };
         self.engine.clone_from(&session.engine);
         self.model = session.model.as_ref().map(|key| key.model_id.clone());
+        self.chosen.clone_from(&session.model);
         self.thinking = session.thinking;
         self.feature.clone_from(&session.feature);
         self.archived = session.archived;
@@ -377,10 +384,38 @@ impl AgentCard {
 
     /// `my-app · feat/login · Claude`: where and who, for the line under the title.
     pub fn place(&self) -> String {
+        self.place_with(self.helper())
+    }
+
+    /// Where it works, then `who`: `my-app · main · Sovra · Claude Haiku 5.5`.
+    pub fn place_with(&self, who: &str) -> String {
         let mut parts = vec![self.project_name().to_owned()];
         parts.extend(self.branch.clone());
-        parts.push(self.helper().to_owned());
+        parts.push(who.to_owned());
         parts.join(" · ")
+    }
+
+    /// What Sovra's own helper runs on now: while it works, what the running
+    /// request was started on, even when another model was chosen meanwhile (that
+    /// one takes hold from its next step). Otherwise what its next request will
+    /// use: the chosen model, else what it last ran on when it follows the project
+    /// or the app. `None` for another helper, and when Sovra cannot tell.
+    pub fn runs_on(&self) -> Option<super::RanOn> {
+        if self.engine.is_some() {
+            return None;
+        }
+        if self.turn {
+            return self
+                .ran_on
+                .clone()
+                .or_else(|| self.chosen.clone().map(super::RanOn::Model));
+        }
+        match &self.chosen {
+            Some(key) => Some(super::RanOn::Model(key.clone())),
+            // Chosen back to "follow the project" since: what that is shows once it runs.
+            None if self.rechosen => None,
+            None => self.ran_on.clone(),
+        }
     }
 
     fn enter(&mut self, state: AgentState, now: Timestamp) {
@@ -1236,7 +1271,16 @@ impl AgentBoard {
                 Some(session_id)
             }
             CodeEvent::ModelChanged { session_id, model } => {
-                self.card(session_id)?.model = model.as_ref().map(|key| key.model_id.clone());
+                let card = self.card(session_id)?;
+                card.model = model.as_ref().map(|key| key.model_id.clone());
+                card.chosen.clone_from(model);
+                card.rechosen = true;
+                Some(session_id)
+            }
+            CodeEvent::ModelInUse { session_id, on } => {
+                let card = self.card(session_id)?;
+                card.ran_on = Some(on.clone());
+                card.rechosen = false;
                 Some(session_id)
             }
             CodeEvent::ThinkingChanged { session_id, level } => {

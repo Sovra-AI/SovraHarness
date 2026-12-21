@@ -1,7 +1,7 @@
 use super::*;
 use crate::code::goal::GoalState;
 use crate::code::inbox::QueuedMessage;
-use crate::code::{CallKind, FileChange, PermissionMode};
+use crate::code::{CallKind, FileChange, PermissionMode, RanOn};
 
 pub(crate) fn session(id: &str, folder: &str) -> CodeSessionSummary {
     CodeSessionSummary {
@@ -1011,4 +1011,84 @@ fn a_card_carries_the_feature_its_agent_was_started_under() {
         Some("Photo page")
     );
     assert_eq!(desk.board.get("b").expect("card").feature, None);
+}
+
+fn model(id: &str) -> crate::models::ModelKey {
+    crate::models::ModelKey {
+        connection_id: "or".into(),
+        model_id: id.into(),
+    }
+}
+
+fn runs_on(desk: &Desk) -> Option<RanOn> {
+    desk.board.get("a").and_then(AgentCard::runs_on)
+}
+
+#[test]
+fn an_agent_names_the_model_its_requests_really_run_on() {
+    let mut desk = one();
+    // Following the project or the app, nothing is known until a request starts.
+    assert_eq!(runs_on(&desk), None);
+    desk.see(&CodeEvent::ModelInUse {
+        session_id: "a".into(),
+        on: RanOn::Model(model("x-ai/grok-4")),
+    });
+    desk.see(&started("a"));
+    assert_eq!(runs_on(&desk), Some(RanOn::Model(model("x-ai/grok-4"))));
+    desk.see(&ended("a", None));
+    // It still follows the project, which ran on that model.
+    assert_eq!(runs_on(&desk), Some(RanOn::Model(model("x-ai/grok-4"))));
+    // Another helper is named by its own choices, never by Sovra's.
+    let mut other = session("a", "/p");
+    other.engine = Some("claude".into());
+    let desk = Desk::with(&[other]);
+    assert_eq!(runs_on(&desk), None);
+}
+
+#[test]
+fn a_model_chosen_while_it_works_shows_once_it_takes_hold() {
+    let mut desk = one();
+    desk.see(&CodeEvent::ModelInUse {
+        session_id: "a".into(),
+        on: RanOn::ChatModel,
+    });
+    desk.see(&started("a"));
+    desk.see(&CodeEvent::ModelChanged {
+        session_id: "a".into(),
+        model: Some(model("anthropic/claude-haiku-5.5")),
+    });
+    // Held "from its next step": the running request still uses the chat model.
+    assert_eq!(runs_on(&desk), Some(RanOn::ChatModel));
+    desk.see(&ended("a", None));
+    assert_eq!(
+        runs_on(&desk),
+        Some(RanOn::Model(model("anthropic/claude-haiku-5.5")))
+    );
+    // Chosen back to follow the project: what that is is said once it runs.
+    desk.see(&CodeEvent::ModelChanged {
+        session_id: "a".into(),
+        model: None,
+    });
+    assert_eq!(runs_on(&desk), None);
+    desk.see(&CodeEvent::ModelInUse {
+        session_id: "a".into(),
+        on: RanOn::ChatModel,
+    });
+    assert_eq!(runs_on(&desk), Some(RanOn::ChatModel));
+}
+
+#[test]
+fn a_chosen_model_is_named_before_it_has_run() {
+    let mut chosen = session("a", "/p");
+    chosen.model = Some(model("google/gemini-3-flash"));
+    let desk = Desk::with(&[chosen]);
+    assert_eq!(
+        runs_on(&desk),
+        Some(RanOn::Model(model("google/gemini-3-flash")))
+    );
+    let card = desk.board.get("a").expect("card");
+    assert_eq!(
+        card.place_with("Sovra · Gemini 3 Flash"),
+        "p · Sovra · Gemini 3 Flash"
+    );
 }

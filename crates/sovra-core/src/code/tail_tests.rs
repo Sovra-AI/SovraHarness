@@ -225,6 +225,38 @@ fn a_notice_sovra_repeats_is_shown_once() {
 }
 
 #[test]
+fn the_unused_project_settings_note_is_not_an_agents_latest_words() {
+    let mut state = desk();
+    state.apply(&started("a"));
+    state.apply(&says("a", "Done."));
+    let text = format!(
+        "{}: autoupdate, enabled_providers.",
+        crate::code::UNUSED_SETTINGS
+    );
+    state.apply(&CodeEvent::Notice {
+        session_id: "a".into(),
+        text: text.clone(),
+    });
+    let tail = &state.tails["a"];
+    assert_eq!(
+        tail.entries().next_back().map(|entry| entry.text.as_str()),
+        Some("Done.")
+    );
+    // A saved conversation that holds it opens without it in the tail too.
+    let saved = CodeTranscript {
+        entries: vec![
+            CodeEntry::Prompt("Go".into()),
+            CodeEntry::Notice { text, error: false },
+        ],
+        ..CodeTranscript::default()
+    };
+    assert_eq!(
+        kinds(&LiveTail::from_transcript(&saved)),
+        [(TailKind::Message, "Go")]
+    );
+}
+
+#[test]
 fn a_tail_keeps_the_last_entries_only() {
     let mut state = desk();
     for n in 0..MAX_TAIL_ENTRIES + 25 {

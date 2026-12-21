@@ -33,6 +33,7 @@ pub mod held;
 pub mod inbox;
 pub mod mention;
 mod mode;
+mod model_shown;
 mod models;
 pub mod more;
 mod output;
@@ -92,6 +93,9 @@ pub use headless::{
     attach_files, continue_session, event_session, headless_line, headless_step,
 };
 pub use mode::PermissionMode;
+pub use model_shown::{
+    RanOn, engine_model, friendly_model_name, helper_on, helper_on_spoken, key_words, ran_on_words,
+};
 pub use models::{
     CodeModelChoice, code_model_choices, configured_model_key, valid_model_key, variant_thinking,
 };
@@ -949,6 +953,12 @@ pub enum CodeEvent {
         session_id: String,
         model: Option<crate::models::ModelKey>,
     },
+    /// What Sovra's own helper's request runs on, as it starts; also told for each
+    /// agent when Code opens, from what its last request ran on.
+    ModelInUse {
+        session_id: String,
+        on: RanOn,
+    },
     AgentChanged {
         session_id: String,
         agent: Option<String>,
@@ -1725,6 +1735,8 @@ impl CodeState {
             | CodeEvent::CopyBehind { .. }
             | CodeEvent::Seen { .. }
             | CodeEvent::Unfinished { .. }
+            // Only the board keeps what a request runs on.
+            | CodeEvent::ModelInUse { .. }
             | CodeEvent::Leftovers { .. } => {}
             CodeEvent::Inbox {
                 session_id,

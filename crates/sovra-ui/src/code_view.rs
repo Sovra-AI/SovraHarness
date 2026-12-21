@@ -1058,7 +1058,7 @@ impl CodeView {
                 .as_ref()
                 .is_none_or(|session| state.is_here(&session.id)),
             active,
-            rows: agents::rows(state),
+            rows: agents::rows(state, shell.read(cx).models_state(cx)),
             projects: state.project_entries(),
             sandboxed: state.sandboxed,
             loaded: state.loaded,
@@ -1433,6 +1433,7 @@ impl CodeView {
             }
             CodeEvent::ModeChanged { .. }
             | CodeEvent::ModelChanged { .. }
+            | CodeEvent::ModelInUse { .. }
             | CodeEvent::LanguageChanged { .. }
             | CodeEvent::ThinkingChanged { .. }
             | CodeEvent::EngineChanged { .. }
