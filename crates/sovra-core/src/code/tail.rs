@@ -315,6 +315,12 @@ impl LiveTail {
     pub(super) fn note(&mut self, text: &str, error: bool) {
         // Sovra repeats some notices on every turn; a pane has room to say each once.
         let text = text.trim();
+        // Which project settings Code ignores is about the project, not the agent's
+        // work. A card would show it as the agent's latest words; the conversation
+        // still says it.
+        if text.starts_with(super::UNUSED_SETTINGS) {
+            return;
+        }
         if !error
             && self
                 .entries

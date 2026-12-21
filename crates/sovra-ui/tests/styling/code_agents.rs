@@ -1738,13 +1738,12 @@ fn sovras_own_helper_is_named_by_the_model_it_uses(cx: &mut TestAppContext) {
         show_panes(window, cx);
         assert_eq!(
             window.find("code-agent-helper-two").label(),
-            Some("Done by qwen3-coder")
+            Some("Done by Sovra, using Qwen3 Coder")
         );
         assert!(
-            window
-                .find(pane("two"))
-                .label()
-                .is_some_and(|name| name.starts_with("Agent 2, qwen3-coder, Write the tests")),
+            window.find(pane("two")).label().is_some_and(
+                |name| name.starts_with("Agent 2, Sovra, using Qwen3 Coder, Write the tests")
+            ),
             "{:?}",
             window.find(pane("two")).label()
         );
@@ -3307,4 +3306,134 @@ fn bring_in_and_update_copy_shortcuts_reach_the_agent_they_name(cx: &mut TestApp
                 session_id: "three".into()
             }))
     );
+}
+
+fn model_key(id: &str) -> sovra_core::models::ModelKey {
+    sovra_core::models::ModelKey {
+        connection_id: "openrouter".into(),
+        model_id: id.into(),
+    }
+}
+
+/// Five agents: Sovra's own helper runs on Claude Haiku 5.5 and works, Grok names
+/// Grok 4 among its own choices, and Claude and Codex have not said.
+fn five_on_models(cx: &mut TestAppContext, at: (f32, f32, u16)) -> Desk {
+    let desk = five(cx, at);
+    desk.deliver(
+        CodeEvent::ModelInUse {
+            session_id: "five".into(),
+            on: sovra_core::code::RanOn::Model(model_key("anthropic/claude-haiku-5.5")),
+        },
+        cx,
+    );
+    desk.deliver(
+        CodeEvent::EngineOptions {
+            session_id: "three".into(),
+            options: vec![sovra_core::code::engine::EngineOption {
+                id: "model".into(),
+                name: "Model".into(),
+                current: "grok-4".into(),
+                choices: vec![sovra_core::code::engine::EngineChoice {
+                    value: "grok-4".into(),
+                    name: "Grok 4".into(),
+                    description: String::new(),
+                }],
+            }],
+        },
+        cx,
+    );
+    desk.starts("five", cx);
+    // Another model chosen while it works takes hold from its next step: until
+    // then the one in use is named.
+    desk.deliver(
+        CodeEvent::ModelChanged {
+            session_id: "five".into(),
+            model: Some(model_key("google/gemini-3-flash")),
+        },
+        cx,
+    );
+    desk
+}
+
+#[gpui_kit::test]
+fn every_agent_names_the_model_it_runs_on_at_every_size(cx: &mut TestAppContext) {
+    for at in SIZES {
+        let desk = five_on_models(cx, at);
+        desk.draw(cx, |window, cx| {
+            open_list(window, cx);
+            reveal(window, "code-session-list", "code-session-five", cx);
+            assert_eq!(
+                window.find("code-session-five").label(),
+                Some("Resume Update the guide, using Claude Haiku 5.5, working"),
+                "at {at:?}"
+            );
+            reveal(window, "code-session-list", "code-session-three", cx);
+            assert_eq!(
+                window.find("code-session-three").label(),
+                Some("Resume Tidy the styles, using Grok 4"),
+                "at {at:?}"
+            );
+            reveal(window, "code-session-list", "code-session-one", cx);
+            assert_eq!(
+                window.find("code-session-one").label(),
+                Some("Resume Fix the login page"),
+                "nothing is guessed for a helper that has not said, at {at:?}"
+            );
+        });
+        desk.deliver(
+            CodeEvent::TurnEnded {
+                session_id: "five".into(),
+                error: None,
+                undoable: false,
+            },
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            open_list(window, cx);
+            // Back to the top: the agent that finished moved up the list.
+            window.scroll(
+                "code-session-list",
+                gpui_kit::ScrollDelta::Pixels(point(px(0.), px(100_000.))),
+                cx,
+            );
+            reveal(window, "code-session-list", "code-session-five", cx);
+            assert_eq!(
+                window.find("code-session-five").label(),
+                Some("Resume Update the guide, using Gemini 3 Flash"),
+                "the chosen model is named once it takes hold, at {at:?}"
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn every_agents_card_names_its_model_at_every_size(cx: &mut TestAppContext) {
+    for at in SIZES {
+        let desk = five_on_models(cx, at);
+        desk.draw(cx, |window, cx| {
+            show_panes(window, cx);
+            if window.try_find(pane("five")).is_some() {
+                assert_eq!(
+                    window.find("code-agent-helper-five").label(),
+                    Some("Done by Sovra, using Claude Haiku 5.5"),
+                    "at {at:?}"
+                );
+                let card = window.find(pane("five")).bounds();
+                let chip = window.find("code-agent-helper-five").bounds();
+                assert!(
+                    chip.right() <= card.right() + px(1.),
+                    "the model's chip stays in its card at {at:?}: {chip:?} vs {card:?}"
+                );
+            } else {
+                assert_eq!(
+                    window.find("code-agent-row-five").label(),
+                    Some(
+                        "Agent 5, Sovra, using Claude Haiku 5.5, Update the guide: Working. \
+                         Show it here"
+                    ),
+                    "at {at:?}"
+                );
+            }
+        });
+    }
 }

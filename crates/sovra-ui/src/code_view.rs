@@ -1007,7 +1007,7 @@ impl CodeView {
                 .cloned()
                 .unwrap_or_default(),
             active,
-            rows: agents::rows(state),
+            rows: agents::rows(state, shell.read(cx).models_state(cx)),
             sandboxed: state.sandboxed,
             loaded: state.loaded,
             error: state.error.clone(),
@@ -1373,6 +1373,7 @@ impl CodeView {
             }
             CodeEvent::ModeChanged { .. }
             | CodeEvent::ModelChanged { .. }
+            | CodeEvent::ModelInUse { .. }
             | CodeEvent::LanguageChanged { .. }
             | CodeEvent::ThinkingChanged { .. }
             | CodeEvent::EngineChanged { .. }

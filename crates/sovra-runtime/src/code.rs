@@ -1335,6 +1335,13 @@ impl Actor {
         for session in self.book.goals.keys() {
             self.emit_goal(session).await;
         }
+        for (session_id, on) in &self.book.ran_on {
+            self.emit(CodeEvent::ModelInUse {
+                session_id: session_id.clone(),
+                on: on.clone(),
+            })
+            .await;
+        }
         for session in self.book.sessions.iter().filter(|known| !known.archived) {
             self.tell_unfinished(&session.id).await;
         }
@@ -3540,6 +3547,20 @@ impl Actor {
         ))
     }
 
+    /// Notes which model this request runs on, kept with the sessions (written
+    /// with the next save) so its card can name it after a restart. The event
+    /// that tells the window goes out once the turn has started.
+    fn note_model_in_use(&mut self, session_id: &str, model: Option<&ModelKey>) -> CodeEvent {
+        let on = sovra_core::code::RanOn::from_request(model);
+        if self.book.ran_on.get(session_id) != Some(&on) {
+            self.book.ran_on.insert(session_id.to_owned(), on.clone());
+        }
+        CodeEvent::ModelInUse {
+            session_id: session_id.to_owned(),
+            on,
+        }
+    }
+
     async fn session_model(
         &self,
         session: &CodeSessionSummary,
@@ -3665,6 +3686,7 @@ impl Actor {
             .await?;
         // A `#variant` on the chosen model sets how much it thinks for this request.
         let thinking = variant.unwrap_or(session.thinking);
+        let in_use = self.note_model_in_use(&session_id, model.as_ref());
         let compaction = loaded.config.compaction;
         if let Some(text) = passed_over {
             self.emit(CodeEvent::Notice {
@@ -3927,6 +3949,8 @@ impl Actor {
             },
         );
         let _ = events.send(Event::Code(started)).await;
+        // After it started: a request that never starts ran on nothing.
+        let _ = events.send(Event::Code(in_use)).await;
         let task_session = session_id.clone();
         let task = spawner.spawn(async move {
             // On disk before the helper can do anything.
