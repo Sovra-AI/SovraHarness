@@ -696,7 +696,7 @@
       }
     },
     {
-      "target": "fe8a6e45a0a8d930",
+      "target": "a47c1d0017e73a1d",
       "label": "Folder for the new project",
       "role": "TextInput",
       "visible": true,
@@ -1060,6 +1060,6 @@
   "interface_scale_percent": 100,
   "chat_session": "chat-00000000000000000000000000000000-0",
   "code_session": "garden",
-  "revision": "857ea6e34901a73f",
-  "view": "46ca2e54fd6b56bc"
+  "revision": "d03f66d7fcfe9dec",
+  "view": "ecc91d1cad5545a0"
 }

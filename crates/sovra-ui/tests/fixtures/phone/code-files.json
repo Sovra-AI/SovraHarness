@@ -336,7 +336,7 @@
       }
     },
     {
-      "target": "2d1a8ab98d238555",
+      "target": "5d668821bee5cf52",
       "label": "Find a file by name",
       "role": "TextInput",
       "visible": true,
@@ -994,7 +994,7 @@
       }
     },
     {
-      "target": "fbbd0e4df0f38e16",
+      "target": "27b431af89ecc9b7",
       "label": "Describe your next code change",
       "role": "MultilineTextInput",
       "visible": true,
@@ -1006,7 +1006,7 @@
       }
     },
     {
-      "target": "239bd710b6e82d6f",
+      "target": "469d653765bc6104",
       "visible": true,
       "bounds": {
         "x": 561.0,
@@ -1417,6 +1417,6 @@
   "interface_scale_percent": 100,
   "chat_session": "chat-00000000000000000000000000000000-0",
   "code_session": "garden",
-  "revision": "572ad252c32502e2",
-  "view": "3644f4f62f9ee32d"
+  "revision": "9171734f6f02eb01",
+  "view": "d0da124a069973be"
 }
