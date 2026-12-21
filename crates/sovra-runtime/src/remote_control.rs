@@ -96,17 +96,17 @@ impl std::fmt::Debug for RemoteConfig {
 }
 
 pub(super) const IO_TIMEOUT: Duration = Duration::from_secs(5);
-/// Extra time a reply gets for each mebibyte it carries. A snapshot of a busy window is
-/// around a hundred kilobytes, and a phone on a slow relay (tens of kilobytes a second)
-/// must still receive it; a phone that has stopped reading is not held for long.
-const REPLY_PER_MIB_MS: u64 = 20_000;
-
-/// How long sending `bytes` of reply may take: the base deadline plus a pro-rata share
-/// of the per-mebibyte allowance.
-pub(super) fn reply_deadline(bytes: usize) -> Duration {
+/// The QUIC sender learns when the entire reply was acknowledged, not how much
+/// reached the phone in between. Allow about 10 KiB/s and a short interruption,
+/// but bound the time a stalled reader can hold a connection.
+pub(super) fn reply_deadline(response: &RemoteResponse) -> Duration {
+    if matches!(response, RemoteResponse::Error { .. }) {
+        return IO_TIMEOUT;
+    }
+    let bytes = serde_json::to_vec(response).map_or(0, |bytes| bytes.len());
     let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
-    let extra_ms = bytes.saturating_mul(REPLY_PER_MIB_MS) / (1024 * 1024);
-    IO_TIMEOUT + Duration::from_millis(extra_ms)
+    let extra_ms = bytes.saturating_mul(100_000) / (1024 * 1024);
+    (Duration::from_secs(15) + Duration::from_millis(extra_ms)).min(Duration::from_mins(3))
 }
 /// How long a connected phone may stay silent before its place is given up. Long
 /// enough for a pause in use; the transport's keep-alives hold the path through
@@ -119,6 +119,7 @@ const UI_TIMEOUT: Duration = Duration::from_secs(3);
 /// read on a busy disk, not the UI thread, so it gets a little longer.
 const MAX_QUERIES: usize = 8;
 const DATA_TIMEOUT: Duration = Duration::from_secs(10);
+const WORKSPACE_TIMEOUT: Duration = Duration::from_secs(65);
 
 /// An admitted agent request: what to do, the folder it needs, and where it goes.
 type AgentRequest = (
@@ -1355,7 +1356,7 @@ impl Actor {
             return;
         };
         self.queries.spawn(async move {
-            let response = match tokio::time::timeout(Duration::from_secs(65), workspace.call(request)).await {
+            let response = match tokio::time::timeout(WORKSPACE_TIMEOUT, workspace.call(request)).await {
                 Ok(Ok(value)) => RemoteResponse::Result { value },
                 Ok(Err((code, message))) => failure(code, &message),
                 Err(_) => {

@@ -22,6 +22,20 @@ pub(crate) struct Reply {
     pub(crate) tail: Option<(Arc<Mutex<std::sync::mpsc::Receiver<()>>>, String)>,
 }
 impl Reply {
+    /// Close the socket before sending any response headers.
+    #[allow(
+        dead_code,
+        reason = "only transport recovery tests drop the connection"
+    )]
+    pub(crate) fn disconnect() -> Self {
+        Self {
+            status: 0,
+            content_type: "",
+            body: String::new(),
+            tail: None,
+        }
+    }
+
     pub(crate) fn json(value: &Value) -> Self {
         Self {
             status: 200,
@@ -136,6 +150,9 @@ fn serve(mut socket: TcpStream, handler: &Handler, observed: &Mutex<Vec<Request>
     };
     let reply = (*handler.lock().unwrap())(&request);
     observed.lock().unwrap().push(request);
+    if reply.status == 0 {
+        return;
+    }
     let status = if reply.status == 200 { "OK" } else { "Error" };
     let response = format!(
         "HTTP/1.1 {} {status}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",

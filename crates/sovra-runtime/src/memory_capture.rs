@@ -191,6 +191,7 @@ pub(crate) fn tap(
                     | Event::Pong
                     | Event::RouteEvaluated { .. }
                     | Event::AgentThinkingChunk { .. }
+                    | Event::AgentReconnecting { .. }
                     | Event::AgentResponseStarted { .. }
                     | Event::AgUiSurface { .. }
                     | Event::AgentError { .. }

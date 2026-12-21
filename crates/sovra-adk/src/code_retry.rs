@@ -1,10 +1,10 @@
-//! Retries the Code helper's model calls on `OpenCode`'s schedule
+//! Retries interactive model calls on `OpenCode`'s schedule
 //! (`sovra_core::code::retry`), with a status line for each wait.
 //!
 //! Only a call that fails before any output reaches the helper is retried: either
 //! the request itself fails, or the reply's first item is an error. A reply that
-//! fails halfway is reported, never replayed, so nothing is said twice. The model
-//! crates' own quick retries still run inside each attempt. This crate has no async
+//! fails halfway is reported, never replayed, so nothing is said twice. The interactive client
+//! has its own internal retries disabled. This crate has no async
 //! runtime, so the runtime supplies how to wait.
 
 use std::sync::Arc;
@@ -20,7 +20,7 @@ pub type RetrySleep = Arc<dyn Fn(Duration) -> BoxFuture<'static, ()> + Send + Sy
 /// Told before each wait, with the provider's reason.
 pub type RetryNotice = Arc<dyn Fn(Retry, &str) + Send + Sync>;
 
-/// How a Code helper waits between attempts and reports them.
+/// How an interactive turn waits between attempts and reports them.
 #[derive(Clone)]
 pub struct RetryHooks {
     pub sleep: RetrySleep,
@@ -33,11 +33,43 @@ impl std::fmt::Debug for RetryHooks {
     }
 }
 
+/// A transport may receive keep-alives or buffered tool arguments for minutes
+/// without producing an event. Still bound an attempt that never produces output.
+pub(crate) const STEP_BACKSTOP: Duration = Duration::from_mins(15);
+
+/// Scoped to one turn, including parallel helpers. The transport owns the idle
+/// timer until the first item. After that the ordinary progress timer applies.
+#[derive(Clone, Debug)]
+pub struct TurnRecovery {
+    hooks: RetryHooks,
+    waiting: crate::code_session::OtherWaits,
+}
+
+impl TurnRecovery {
+    pub fn new(hooks: RetryHooks) -> Self {
+        Self {
+            hooks,
+            waiting: crate::code_session::OtherWaits::default(),
+        }
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.waiting.any()
+    }
+
+    pub(crate) fn wrap(&self, inner: Arc<dyn Llm>) -> RetryingLlm {
+        let mut llm = RetryingLlm::new(inner, self.hooks.clone());
+        llm.before_output = Some(self.waiting.clone());
+        llm
+    }
+}
+
 pub(crate) struct RetryingLlm {
     inner: Arc<dyn Llm>,
     hooks: RetryHooks,
     /// Told while a retry waits, so the pause is not read as a silent model.
     waits: Option<crate::code_session::OtherWaits>,
+    before_output: Option<crate::code_session::OtherWaits>,
 }
 
 impl RetryingLlm {
@@ -46,6 +78,7 @@ impl RetryingLlm {
             inner,
             hooks,
             waits: None,
+            before_output: None,
         }
     }
 
@@ -56,10 +89,18 @@ impl RetryingLlm {
 
     /// Waits and returns `true` when `error` is worth another attempt.
     async fn retry(&self, policy: &mut RetryPolicy, error: &AdkError) -> bool {
-        let Some(retry) = policy.next(classify(error), now_ms(), jitter()) else {
+        let failure = classify(error);
+        let Some(retry) = policy.next(failure, now_ms(), jitter()) else {
             return false;
         };
-        (self.hooks.on_retry)(retry, &error.message);
+        // A busy but reachable provider is still thinking from the user's
+        // perspective. Code has a separate attempt counter for all retries.
+        if self.before_output.is_none()
+            || matches!(failure, Failure::Unreachable | Failure::Timeout)
+            || error.code == "model.openrouter.request_failed"
+        {
+            (self.hooks.on_retry)(retry, &error.message);
+        }
         let _wait = self
             .waits
             .as_ref()
@@ -80,22 +121,36 @@ impl Llm for RetryingLlm {
         request: LlmRequest,
         stream: bool,
     ) -> adk_core::Result<LlmResponseStream> {
+        let _waiting = self
+            .before_output
+            .as_ref()
+            .map(crate::code_session::OtherWaits::begin);
         let mut policy = RetryPolicy::default();
         loop {
-            match self.inner.generate_content(request.clone(), stream).await {
-                Err(error) => {
-                    if !self.retry(&mut policy, &error).await {
-                        return Err(error);
+            let first = async {
+                let mut replies = self.inner.generate_content(request.clone(), stream).await?;
+                let item = replies.next().await.transpose()?;
+                Ok(Box::pin(futures::stream::iter(item.map(Ok)).chain(replies))
+                    as LlmResponseStream)
+            };
+            // Code already has its own backstop, which also covers later chunks.
+            let outcome = if self.before_output.is_some() {
+                match futures::future::select(Box::pin(first), (self.hooks.sleep)(STEP_BACKSTOP))
+                    .await
+                {
+                    futures::future::Either::Left((result, _)) => result,
+                    futures::future::Either::Right(_) => {
+                        return Err(AdkError::model(
+                            "The AI took too long to start replying. Try again or choose another model.",
+                        ));
                     }
                 }
-                Ok(mut replies) => match replies.next().await {
-                    Some(Err(error)) => {
-                        if !self.retry(&mut policy, &error).await {
-                            return Ok(Box::pin(futures::stream::once(async { Err(error) })));
-                        }
-                    }
-                    first => return Ok(Box::pin(futures::stream::iter(first).chain(replies))),
-                },
+            } else {
+                first.await
+            };
+            match outcome {
+                Err(error) if self.retry(&mut policy, &error).await => {}
+                result => return result,
             }
         }
     }
@@ -115,7 +170,7 @@ pub(crate) fn classify(error: &AdkError) -> Failure {
     match error.category {
         ErrorCategory::RateLimited => Failure::RateLimit { retry_after_ms },
         ErrorCategory::Timeout => Failure::Timeout,
-        ErrorCategory::Unavailable | ErrorCategory::Internal if unreachable(&error.message) => {
+        ErrorCategory::Unavailable | ErrorCategory::Internal if network_unreachable(error) => {
             Failure::Unreachable
         }
         ErrorCategory::Unavailable => Failure::ProviderInternal { retry_after_ms },
@@ -130,6 +185,45 @@ pub(crate) fn classify(error: &AdkError) -> Failure {
         | ErrorCategory::ResourceExhausted
         | ErrorCategory::Conflict => Failure::Fatal,
     }
+}
+
+/// `OpenRouter` gives the same public message for every failure before headers.
+/// Inspect the cause chain locally. URLs and raw transport errors stay out of logs.
+fn network_unreachable(error: &AdkError) -> bool {
+    use std::error::Error as _;
+    use std::io::ErrorKind;
+    let before_headers = error.code == "model.openrouter.request_failed";
+    let mut cause = error.source();
+    while let Some(source) = cause {
+        if let Some(io) = source.downcast_ref::<std::io::Error>()
+            && matches!(
+                io.kind(),
+                ErrorKind::NetworkUnreachable | ErrorKind::HostUnreachable | ErrorKind::NetworkDown
+            )
+        {
+            return true;
+        }
+        // Hyper reports an incomplete HTTP message without a public IO
+        // error kind. Only treat that as offline while awaiting headers.
+        if before_headers
+            && (source.downcast_ref::<std::io::Error>().is_some_and(|io| {
+                matches!(
+                    io.kind(),
+                    ErrorKind::ConnectionReset
+                        | ErrorKind::ConnectionAborted
+                        | ErrorKind::BrokenPipe
+                        | ErrorKind::UnexpectedEof
+                )
+            }) || source.to_string() == "connection closed before message completed")
+        {
+            return true;
+        }
+        if unreachable(&source.to_string()) {
+            return true;
+        }
+        cause = source.source();
+    }
+    unreachable(&error.message)
 }
 
 /// Whether the message says this machine couldn't reach the provider at all (the

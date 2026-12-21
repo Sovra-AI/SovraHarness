@@ -769,17 +769,79 @@ async fn phone_access_cut_off_from_every_relay_is_opened_afresh() {
     assert!(endpoints.try_recv().is_err());
 }
 
-#[test]
+#[tokio::test(start_paused = true)]
+async fn a_slow_record_read_or_folder_check_can_finish_before_the_worker_replies() {
+    let generation = DeviceId([1; 32]);
+    let session = DeviceId([2; 32]);
+    let (sender, requests) = async_channel::bounded(1);
+    let phone = Phone(sender);
+    let handshake = Handshake(Arc::new(Connection {
+        peer: DeviceId([3; 32]),
+        requests,
+    }));
+    let (messages, actor) = async_channel::bounded(2);
+    let worker = tokio::runtime::Handle::current().spawn(worker::serve(
+        1,
+        generation,
+        Box::new(handshake),
+        messages,
+    ));
+    assert!(matches!(
+        actor.recv().await.unwrap(),
+        WorkerMessage::Connected { .. }
+    ));
+    for operation in [
+        RemoteOperation::Data {
+            generation,
+            session,
+            sequence: 1,
+            query: DataQuery::Agents { limit: None },
+        },
+        RemoteOperation::Agent {
+            generation,
+            session,
+            sequence: 2,
+            request: sovra_core::remote_control::AgentOperation::OpenProject {
+                folder: "/garden".into(),
+                new_folder: None,
+            },
+        },
+    ] {
+        let success = RemoteResponse::Result {
+            value: serde_json::json!({}),
+        };
+        let answer = async {
+            let WorkerMessage::Request { reply, .. } = actor.recv().await.unwrap() else {
+                panic!("expected one request");
+            };
+            tokio::time::sleep(Duration::from_secs(9)).await;
+            reply
+                .send(success.clone())
+                .expect("the worker must wait for the actor");
+        };
+        let (response, ()) = tokio::join!(phone.call(operation), answer);
+        assert_eq!(response, success);
+    }
+    drop(phone);
+    worker.await.unwrap();
+}
 
-fn a_reply_deadline_grows_with_the_reply() {
-    assert_eq!(reply_deadline(0), Duration::from_secs(5));
-    assert_eq!(reply_deadline(1024 * 1024), Duration::from_secs(25));
-    // A snapshot of a busy window (~100 KB) gets about two extra seconds.
+#[test]
+fn a_reply_allows_a_slow_link_but_bounds_stalled_writes() {
+    let result = |size| RemoteResponse::Result {
+        value: serde_json::Value::String("a".repeat(size)),
+    };
+    // A busy window on a 10 KiB/s link takes 10 s even without any interruption.
+    assert!(reply_deadline(&result(100 * 1024)) > Duration::from_secs(20));
+    assert!(reply_deadline(&result(1024 * 1024)) > Duration::from_secs(100));
     assert_eq!(
-        reply_deadline(100 * 1024),
-        Duration::from_millis(5000 + 1953)
+        reply_deadline(&result(2 * 1024 * 1024)),
+        Duration::from_secs(180)
     );
-    assert_eq!(reply_deadline(8 * 1024 * 1024), Duration::from_secs(165));
+    assert_eq!(
+        reply_deadline(&failure(ErrorCode::NotPaired, "Pair this phone first.")),
+        IO_TIMEOUT,
+    );
 }
 
 #[tokio::test]

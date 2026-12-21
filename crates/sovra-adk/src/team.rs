@@ -5,7 +5,6 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use adk_agent::LlmAgentBuilder;
 use adk_core::{Content, EventTextDeltas, Part};
@@ -79,16 +78,6 @@ struct TeamRunState<'a> {
 }
 
 impl AdkHarness {
-    /// Leave room for four 30-second connection attempts to `OpenRouter` and
-    /// exponential backoff before the team's progress watchdog gives up.
-    pub fn team_quiet_timeout(&self, configured: Duration) -> Duration {
-        if self.provider_kind == sovra_core::models::ProviderKind::OpenRouter {
-            configured.max(Duration::from_secs(130))
-        } else {
-            configured
-        }
-    }
-
     /// Streams a whole team turn. Returns when the run finished or the UI went away.
     ///
     /// Within a round, members answer **side by side**: each sees the conversation

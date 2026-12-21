@@ -3,7 +3,7 @@
 //! collapsible view of the model's reasoning. Rendering stays cheap while streaming:
 //! rows are virtualized, Markdown is fed only appended bytes (parsed off the UI
 //! thread), collapsed reasoning is never built, and the only continuous animation is
-//! the shimmer shown before the first answer token.
+//! the shimmer shown while waiting for an answer.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
@@ -116,7 +116,8 @@ pub(crate) struct ChatPresentation {
     /// When each conversation's running turn started, for the "Thinking… 12s"
     /// timer. By conversation: a turn keeps running while another chat is open.
     pub(crate) turn_started: HashMap<String, Instant>,
-    was_generating: bool,
+    /// Last rendered (generating, reconnecting) pair for the live row's height.
+    last_status: (bool, bool),
     pub(crate) composer_focused: bool,
     pub(crate) composer_options_open: bool,
     /// "Share with group" on messages.
@@ -308,7 +309,7 @@ impl ChatPresentation {
             pi: crate::raspberry_pi_gpio_view::PiChatPresentation::default(),
             session_id: String::new(),
             turn_started: HashMap::new(),
-            was_generating: false,
+            last_status: (false, false),
             composer_focused: false,
             composer_options_open: false,
             share: crate::chat_share::ChatShare::default(),
@@ -353,8 +354,9 @@ impl ChatPresentation {
         } else {
             self.turn_started.remove(&state.session_id);
         }
-        if state.is_generating != self.was_generating {
-            self.was_generating = state.is_generating;
+        let status = (state.is_generating, state.is_reconnecting);
+        if status != self.last_status {
+            self.last_status = status;
             // The streaming row gains/loses its live line and action row.
             let last = self.list.item_count();
             self.list.remeasure_items(last.saturating_sub(1)..last);
@@ -925,7 +927,7 @@ fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl Into
                 .items_start()
                 .gap(design::tokens(cx).chat.row_gap)
                 .child(assistant_avatar(true, cx))
-                .child(waiting_pill("Sovra is thinking…", chat, cx))
+                .child(waiting_pill(state, chat, cx))
                 .into_any_element(),
             message_gap,
             message_gap,
@@ -1139,10 +1141,15 @@ fn turn_elapsed(chat: &ChatPresentation) -> String {
 
 /// `SovraSRX`'s pre-answer pill: shimmering label plus a once-a-second timer.
 fn waiting_pill(
-    label: &'static str,
+    state: &WorkspaceState,
     chat: &ChatPresentation,
     cx: &Context<Shell>,
 ) -> impl IntoElement + use<> {
+    let label = if state.is_reconnecting {
+        "Reconnecting…"
+    } else {
+        "Sovra is thinking…"
+    };
     let t = design::tokens(cx);
     h_flex()
         .id("chat-response-status")
@@ -1340,14 +1347,12 @@ fn render_assistant_segment(
                 msg,
                 thinking,
                 index,
-                streaming && !answering,
+                streaming && !answering && !state.is_reconnecting,
                 chat,
                 cx,
             ));
-        } else if streaming && !answering && msg.widgets.is_empty() && msg.speaker.is_none() {
-            content = content.child(waiting_pill("Sovra is thinking…", chat, cx));
         }
-        // The work log replaces the waiting pill: it says what is happening.
+        // The work log replaces the initial thinking pill.
         for widget in &msg.widgets {
             if let AgUiWidget::WorkLog(work) = widget {
                 content = content.child(crate::work_log::render(
@@ -1512,8 +1517,16 @@ fn render_assistant_segment(
                     .into_any_element()
                 }),
         );
-        if streaming && answering {
-            content = content.child(live_line(chat, cx));
+        if streaming {
+            let empty = !answering
+                && markdown.thinking.is_none()
+                && msg.widgets.is_empty()
+                && msg.speaker.is_none();
+            if state.is_reconnecting || empty {
+                content = content.child(waiting_pill(state, chat, cx));
+            } else if answering {
+                content = content.child(live_line(chat, cx));
+            }
         }
         if !streaming && (answering || msg.model.is_some()) {
             let citations = sovra_core::memory_citation_refs(&msg.text);
@@ -2308,6 +2321,71 @@ mod tests {
             );
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn thinking_changes_to_reconnecting_only_after_a_work_step(cx: &mut TestAppContext) {
+        let (client, _commands, events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut shell = None;
+        let window = cx.open_window(size(px(1100.), px(720.)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.unwrap();
+        let session = shell.read_with(cx, |shell, _| shell.state.session_id.clone());
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.send_prompt_text("Check this", window, cx);
+            });
+        })
+        .unwrap();
+        let retry = || Event::AgentReconnecting {
+            session_id: session.clone(),
+        };
+        let step = Event::AgUi {
+            session_id: session.clone(),
+            event: sovra_core::AgUiEvent::ActivitySnapshot {
+                message_id: "work".into(),
+                activity: sovra_core::LiveActivity::Work(sovra_core::work::WorkActivity {
+                    status: "Checked the file".into(),
+                    ..Default::default()
+                }),
+            },
+        };
+        let answer = Event::AgentChunk {
+            session_id: session.clone(),
+            text: "All good.".into(),
+        };
+        for (event, expected) in [
+            (retry(), Some("Sovra is thinking…")),
+            (step, None),
+            (retry(), Some("Reconnecting…")),
+            (answer, Some("Sovra is writing")),
+            (
+                Event::AgentCompleted {
+                    session_id: session,
+                },
+                None,
+            ),
+        ] {
+            events.send_blocking(event).unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                if let Some(label) = expected {
+                    let status = window.find("chat-response-status");
+                    assert!(status.visible());
+                    assert_eq!(status.label(), Some(label));
+                } else {
+                    assert!(window.try_find("chat-response-status").is_none());
+                }
+            })
+            .unwrap();
+        }
     }
 
     #[gpui_kit::test]

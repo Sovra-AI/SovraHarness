@@ -1722,6 +1722,7 @@ impl Actor {
                 }
             }
             Event::AgUi { .. }
+            | Event::AgentReconnecting { .. }
             | Event::AgentResponseStarted { .. }
             | Event::AgentThinkingChunk { .. }
             | Event::AgUiSurface { .. }
