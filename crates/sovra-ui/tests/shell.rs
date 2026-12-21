@@ -778,6 +778,9 @@ fn my_ais_tier_controls_save_routing_download_laya_and_sort_a_sample(cx: &mut Te
         settle(cx);
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
+            let tester = window.find("tier-tester").bounds();
+            let field = window.find("tier-question-field").bounds();
+            assert!(field.left() >= tester.left() && field.right() <= tester.right() + px(1.));
             reveal_my_ai_action(window, "tier-sorter-laya", cx);
             window.click("tier-sorter-laya", cx);
             reveal_my_ai_action(window, "laya-install-btn", cx);

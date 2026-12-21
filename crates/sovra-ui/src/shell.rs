@@ -1675,7 +1675,11 @@ impl Shell {
 
     /// The docked sidebar's content, built for its cached view
     /// ([`crate::sidebar::Sidebar`]).
-    pub(crate) fn render_docked_sidebar(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    pub(crate) fn render_docked_sidebar(
+        &mut self,
+        short: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         let connections_summary = self.models.read(cx).connection_nav_summary();
         render_sidebar(
             &self.state,
@@ -1683,10 +1687,7 @@ impl Shell {
             connections_summary.as_deref(),
             &self.history_search_input,
             &self.rename_thread_input,
-            SidebarChrome::from_flags(
-                self.history_compact || self.state.history_collapsed,
-                self.short_window,
-            ),
+            SidebarChrome::from_flags(self.history_compact || self.state.history_collapsed, short),
             cx,
         )
         .into_any_element()

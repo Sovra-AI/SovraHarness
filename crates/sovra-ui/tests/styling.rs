@@ -90,7 +90,7 @@ mod whatsapp_link;
 mod workspace_fit;
 
 use gpui_kit::component::{ActiveTheme as _, Root, Theme, ThemeMode};
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, Hsla, Rgba, TestAppContext, px, size};
 use sovra_runtime::Client;
 use sovra_ui::{Shell, design};
@@ -686,6 +686,10 @@ fn workspace_pages_fit_at_double_interface_size(cx: &mut TestAppContext) {
         window.render_frame(cx);
         for (tab, page) in [
             ("nav-chat", "sovra-chat-main"),
+            ("nav-code", "code-workspace"),
+            ("nav-team", "sovra-team-view"),
+            ("nav-artifacts", "sovra-artifacts-view"),
+            ("nav-training", "training-page"),
             ("nav-my-ais", "sovra-my-ais-view"),
             ("nav-knowledge", "sovra-knowledge-view"),
             ("nav-schedules", "sovra-schedules-view"),
@@ -710,6 +714,73 @@ fn workspace_pages_fit_at_double_interface_size(cx: &mut TestAppContext) {
         assert!(larger.bounds().right() <= dimensions.width);
         window.click("settings-text-reset", cx);
         assert_eq!(design::interface_scale(cx).percent(), 100);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn sidebar_navigation_survives_resizing_and_the_tour(cx: &mut TestAppContext) {
+    use sovra_core::models::InterfaceScale;
+    let (client, _commands, _events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut view = None;
+    let handle = cx.open_window(size(px(2560.), px(1440.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        view = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    let shell = view.unwrap();
+    let draft = "Help me plan a garden";
+    cx.update_window(handle.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.fill_composer_draft(draft, window, cx));
+        window.render_frame(cx);
+    })
+    .unwrap();
+    for (width, height, scale, tab, page) in [
+        (2560., 1440., 100, "nav-skills", "sovra-skills-view"),
+        (1040., 420., 100, "nav-settings", "sovra-settings-view"),
+        (1400., 540., 150, "nav-skills", "sovra-skills-view"),
+        (640., 420., 200, "nav-settings", "sovra-settings-view"),
+        (2560., 1440., 100, "nav-skills", "sovra-skills-view"),
+    ] {
+        cx.simulate_window_scale_factor_change(handle.into(), if scale == 150 { 1.5 } else { 1. });
+        cx.simulate_window_resize(handle.into(), size(px(width), px(height)));
+        cx.update_window(handle.into(), |_, window, cx| {
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+            for _ in 0..4 {
+                window.render_frame(cx);
+            }
+            if width > 640. {
+                let list = window.find("sidebar-nav-scroll").bounds();
+                let row = window.find(tab).bounds();
+                assert!(
+                    list.size.height >= row.size.height * 2.,
+                    "{list:?} at {width}"
+                );
+            }
+            nav::click_in_sidebar(window, tab, cx);
+            window.render_frame(cx);
+            assert!(window.find(page).visible());
+            nav::click_in_sidebar(window, "nav-chat", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find_by_label("Message Sovra").value(), Some(draft));
+        })
+        .unwrap();
+    }
+    cx.simulate_window_resize(handle.into(), size(px(1100.), px(560.)));
+    cx.update_window(handle.into(), |_, window, cx| {
+        shell.update(cx, Shell::start_system_tour);
+        for _ in 0..4 {
+            window.render_frame(cx);
+        }
+        let list = window.find("sidebar-nav-scroll").bounds();
+        let sidebar = window.find("sovra-sidebar").bounds();
+        assert!(list.size.height > sidebar.size.height * 0.8);
+        window.click("tour-skip-btn", cx);
+        for _ in 0..4 {
+            window.render_frame(cx);
+        }
+        assert!(window.find("chat-history-rail").visible());
     })
     .unwrap();
 }
