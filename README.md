@@ -152,7 +152,7 @@ Train a small model or teach a downloaded chat model with your text.
     <td width="33%" valign="top"><b>Schedules</b><br>Headlines every Monday at 9.</td>
   </tr>
   <tr>
-    <td width="33%" valign="top"><b>Connections</b><br><a href="docs/communications.md">Review messages</a> or <a href="docs/remote-control.md#install-the-phone-app">install the phone app</a>. GitHub changes need Allow.</td>
+    <td width="33%" valign="top"><b>Connections</b><br><a href="docs/communications.md">Review messages</a> or <a href="docs/remote-control.md#install-the-phone-app">phone setup</a>. GitHub changes need Allow.</td>
   </tr>
 </table>
 
