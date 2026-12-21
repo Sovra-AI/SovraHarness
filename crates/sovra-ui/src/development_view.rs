@@ -232,6 +232,11 @@ pub(crate) fn execute(
                         gpui_kit::ElementId::NamedInteger(name, index) if matches!(name.as_ref(), "user-text" | "assistant-answer") => Some(*index),
                         _ => None,
                     }),
+                    // A long reply is drawn in parts; a later part names its message too.
+                    "chat_segment_index": element.path().last().and_then(|id| match id {
+                        gpui_kit::ElementId::NamedInteger(name, index) if name.as_ref() == "assistant-segment" => Some(*index / 100_000),
+                        _ => None,
+                    }),
                     "composer_action": composer_action,
                     "target": target_id(&element, generation), "label": element.label().map(|label| labels.bound(role.as_deref(), label)),
                     "role": role,

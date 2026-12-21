@@ -34,7 +34,7 @@ pub(crate) fn render(
     view: &CallView,
     index: usize,
     expanded: bool,
-    scroll: Option<&gpui_kit::ScrollHandle>,
+    scroll: Option<&crate::follow_end::EndScroll>,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
@@ -178,7 +178,7 @@ fn terminal_pane(
     view: &CallView,
     index: usize,
     expanded: bool,
-    scroll: Option<&gpui_kit::ScrollHandle>,
+    scroll: Option<&crate::follow_end::EndScroll>,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
@@ -269,18 +269,9 @@ fn terminal_pane(
                 .max_h(t.chat.terminal_output_max_height)
                 .overflow_y_scroll();
             match scroll {
-                Some(scroll) => {
-                    // "Show all output" on a running command keeps showing its
-                    // newest lines, as the collapsed card does, unless the reader
-                    // scrolled up inside the box. (The offsets are last frame's,
-                    // so "at the end" means before this update arrived.)
-                    if call.status == CallStatus::Running
-                        && scroll.offset().y <= -scroll.max_offset().y
-                    {
-                        scroll.scroll_to_bottom();
-                    }
-                    body.track_scroll(scroll).into_any_element()
-                }
+                // "Show all output" keeps showing the newest lines, as the
+                // collapsed card does, unless the reader scrolled up in the box.
+                Some(scroll) => scroll.attach(body, cx).into_any_element(),
                 None => body.into_any_element(),
             }
         } else {
@@ -316,7 +307,7 @@ fn terminal_pane(
                     shell
                         .chat
                         .terminal_scroll
-                        .insert(call_id.clone(), gpui_kit::ScrollHandle::new());
+                        .insert(call_id.clone(), crate::follow_end::EndScroll::default());
                 }
                 shell.chat.remeasure_terminal();
                 shell.refresh_transcript(cx);

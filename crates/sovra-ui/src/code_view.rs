@@ -496,6 +496,8 @@ pub(crate) struct CodeView {
     typed: BTreeMap<(String, usize), String>,
     show_thinking: bool,
     scroll: gpui_kit::ScrollHandle,
+    /// Output boxes in the current session.
+    logs: crate::follow_end::EndScrolls,
     /// Transcript length and last entry size last rendered, to follow new output.
     follow: (usize, usize),
     pin: Pin,
@@ -866,6 +868,7 @@ impl CodeView {
             picks: BTreeMap::new(),
             typed: BTreeMap::new(),
             show_thinking: false,
+            logs: crate::follow_end::EndScrolls::default(),
             scroll: gpui_kit::ScrollHandle::new(),
             follow: (0, 0),
             written_address: None,
@@ -2598,6 +2601,7 @@ impl CodeView {
         if self.reading.as_deref() == Some(session_id) {
             return;
         }
+        self.logs.clear();
         let arriving = self.places.remove(session_id).unwrap_or(ReadingPlace {
             scroll: gpui_kit::ScrollHandle::new(),
             follow: (0, 0),
@@ -2716,9 +2720,13 @@ impl CodeView {
             Strip::None => None,
         };
         let strip = strip.map(|panel| {
-            div()
-                .id("code-strip-scroll")
-                .test_support()
+            let strip = div().id("code-strip-scroll").test_support();
+            let strip = if self.panels.strip == Strip::Console {
+                self.logs.of("console-strip").attach(strip, cx)
+            } else {
+                strip
+            };
+            strip
                 .w_full()
                 .min_w_0()
                 .flex_shrink_0()

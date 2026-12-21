@@ -2831,6 +2831,206 @@ fn the_status_bar_names_the_model_that_is_coding(cx: &mut TestAppContext) {
     .unwrap();
 }
 
+/// A step the helper finished, for a long conversation.
+fn read_step(n: usize) -> CodeEvent {
+    CodeEvent::Call {
+        session_id: "long".into(),
+        call: CodeCall {
+            more_changes: Vec::new(),
+            call_id: format!("r-{n}"),
+            kind: CallKind::Look,
+            summary: format!("Read src/file{n}.ts"),
+            state: CallState::Done,
+            note: None,
+            output: "1 | export {}\n".into(),
+            change: None,
+        },
+    }
+}
+
+/// Whether the row that says the helper is working, the last line of the
+/// conversation, is inside the conversation's window.
+fn newest_line_shows(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) -> bool {
+    window.render_frame(cx);
+    window.render_frame(cx);
+    let pane = window.find("code-workspace-scroll").bounds();
+    window
+        .try_find("code-working")
+        .is_some_and(|row| row.visible() && row.bounds().bottom() <= pane.bottom() + px(1.))
+}
+
+#[gpui_kit::test]
+fn the_conversation_stays_on_its_newest_line_until_the_reader_scrolls_up(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (1280., 800., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        let s = session("long");
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: vec![s.clone()],
+                sandboxed: false,
+            },
+            cx,
+        );
+        assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+        deliver(&events, CodeEvent::Opened(s.clone()), cx);
+        let _ = take_files(&commands);
+        deliver(
+            &events,
+            CodeEvent::TurnStarted {
+                session_id: "long".into(),
+                prompt: "Build it all".into(),
+            },
+            cx,
+        );
+        for n in 0..80 {
+            deliver(&events, read_step(n), cx);
+        }
+        cx.update_window(window.into(), |_, window, cx| {
+            assert!(
+                newest_line_shows(window, cx),
+                "{width}x{height} at {scale}%"
+            );
+            // Less room for the same text is not the reader leaving the end.
+            window.click("code-more", cx);
+            assert!(newest_line_shows(window, cx), "More open, {width}x{height}");
+            window.click("code-more", cx);
+            assert!(newest_line_shows(window, cx));
+            // The reader scrolls up to read an earlier step.
+            window.scroll(
+                "code-workspace-scroll",
+                ScrollDelta::Pixels(point(px(0.), px(400.))),
+                cx,
+            );
+            assert!(
+                !newest_line_shows(window, cx),
+                "scrolled up, {width}x{height}"
+            );
+        })
+        .unwrap();
+        // More arrives: they are left where they are reading.
+        for n in 80..90 {
+            deliver(&events, read_step(n), cx);
+        }
+        cx.update_window(window.into(), |_, window, cx| {
+            assert!(
+                !newest_line_shows(window, cx),
+                "pulled down, {width}x{height}"
+            );
+            // Back at the very end, it follows again.
+            for _ in 0..40 {
+                window.scroll(
+                    "code-workspace-scroll",
+                    ScrollDelta::Pixels(point(px(0.), px(-600.))),
+                    cx,
+                );
+                window.render_frame(cx);
+            }
+            assert!(
+                newest_line_shows(window, cx),
+                "back at the end, {width}x{height}"
+            );
+        })
+        .unwrap();
+        for n in 90..100 {
+            deliver(&events, read_step(n), cx);
+        }
+        cx.update_window(window.into(), |_, window, cx| {
+            assert!(
+                newest_line_shows(window, cx),
+                "follows again, {width}x{height}"
+            );
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn the_terminal_shows_its_last_rows_where_the_prompt_is(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        let s = session("long");
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: vec![s.clone()],
+                sandboxed: false,
+            },
+            cx,
+        );
+        assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+        deliver(&events, CodeEvent::Opened(s.clone()), cx);
+        let _ = take_files(&commands);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            // A narrow bar keeps Terminal under More.
+            if window.try_find("code-console-open").is_some() {
+                window.click("code-console-open", cx);
+            } else {
+                open_more(window, cx);
+                reveal(window, "code-strip-scroll", "code-more-console", cx);
+                window.click("code-more-console", cx);
+            }
+            window.render_frame(cx);
+        })
+        .unwrap();
+        // A full screen of output with the prompt on the last row.
+        let mut rows: Vec<String> = (1..20).map(|n| n.to_string()).collect();
+        rows.push("> ".into());
+        deliver(
+            &events,
+            CodeEvent::Console {
+                session_id: "long".into(),
+                screen: Some(sovra_core::code::console::ConsoleScreen {
+                    rows,
+                    cursor: Some((19, 2)),
+                    cols: 80,
+                    title: String::new(),
+                    ended: None,
+                }),
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let strip = window.find("code-strip-scroll").bounds();
+            let terminal = window.find("code-console").bounds();
+            assert!(
+                terminal.bottom() <= strip.bottom() + px(1.),
+                "the prompt row is cut off at {width}x{height}, {scale}%: {terminal:?} in {strip:?}"
+            );
+        })
+        .unwrap();
+    }
+}
+
 #[gpui_kit::test]
 fn more_opens_in_view_however_long_the_conversation_is(cx: &mut TestAppContext) {
     for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (1280., 800., 200)] {
