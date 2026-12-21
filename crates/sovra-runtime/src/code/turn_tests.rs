@@ -44,7 +44,7 @@ impl Memory {
             .insert(path.to_owned(), text.to_owned());
     }
 
-    fn get(&self, path: &str) -> Option<String> {
+    pub(in crate::code) fn get(&self, path: &str) -> Option<String> {
         self.files
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

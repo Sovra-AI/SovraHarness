@@ -470,7 +470,7 @@ mod agents {
         assert_eq!(bell.see(started("a")).len(), 0);
         assert_eq!(
             bell.see(call("a", "1", CallState::Asking, None)),
-            ["Agent a needs your OK"]
+            ["Agent a in p: needs your OK"]
         );
         let item = &bell.inbox.items()[0];
         assert_eq!(item.priority, Priority::High);
@@ -491,7 +491,7 @@ mod agents {
     fn finishing_and_failing_ring_but_the_persons_own_stop_does_not() {
         let mut bell = Bell::new();
         bell.see(started("a"));
-        assert_eq!(bell.see(ended("a", None)), ["Agent a finished"]);
+        assert_eq!(bell.see(ended("a", None)), ["Agent a in p: finished"]);
         bell.see(CodeEvent::Seen {
             session_id: "a".into(),
         });
@@ -500,11 +500,89 @@ mod agents {
         bell.see(started("a"));
         assert_eq!(
             bell.see(ended("a", Some("No connection."))),
-            ["Agent a couldn’t finish"]
+            ["Agent a in p: couldn’t finish"]
         );
         bell.see(started("a"));
         assert_eq!(bell.see(ended("a", Some(STOPPED))).len(), 0);
         assert_eq!(bell.inbox.items(), []);
+    }
+
+    /// The live test: an agent that had finished got a new request while the
+    /// person was in another project. Its new question replaced the old item and
+    /// the bell's number stayed the same, so nothing said news had arrived.
+    #[test]
+    fn a_new_request_from_an_agent_with_an_unread_item_raises_the_number() {
+        let mut bell = Bell::new();
+        bell.see(started("a"));
+        bell.see(ended("a", None));
+        assert_eq!(bell.inbox.unread(), 1);
+        bell.see(started("a"));
+        assert_eq!(
+            bell.inbox.unread(),
+            1,
+            "working again does not hide the news"
+        );
+        bell.see(call("a", "2", CallState::Asking, None));
+        assert_eq!(bell.inbox.unread(), 2);
+        assert_eq!(bell.inbox.items().len(), 1, "still one item for the agent");
+        assert_eq!(bell.inbox.items()[0].title, "Agent a in p: needs your OK");
+        bell.inbox
+            .apply(&NotificationCommand::MarkAllRead, Timestamp(bell.now));
+        assert_eq!(bell.inbox.unread(), 0);
+        bell.see(call("a", "2", CallState::Running, None));
+        bell.see(call("a", "3", CallState::Asking, None));
+        assert_eq!(
+            bell.inbox.unread(),
+            1,
+            "after reading, the count starts again"
+        );
+    }
+
+    #[test]
+    fn each_item_names_the_agent_and_its_project() {
+        let mut bell = Bell::new();
+        bell.see(CodeEvent::Loaded {
+            sessions: vec![
+                {
+                    let mut named = session("cakes", "/home/me/ux-bakery-site");
+                    named.title = "Cakes section in index.html".into();
+                    named
+                },
+                {
+                    let mut unnamed = session("notes", "/home/me/ux-notes-app");
+                    unnamed.title = "ux-notes-app".into();
+                    unnamed.number = Some(5);
+                    unnamed
+                },
+            ],
+            sandboxed: false,
+        });
+        bell.see(started("cakes"));
+        assert_eq!(
+            bell.see(call("cakes", "1", CallState::Asking, None)),
+            ["Cakes section in index.html in ux-bakery-site: needs your OK"]
+        );
+        bell.see(started("notes"));
+        assert_eq!(
+            bell.see(call("notes", "1", CallState::Asking, None)),
+            ["Agent 5 in ux-notes-app: needs your OK"]
+        );
+    }
+
+    #[test]
+    fn a_finished_item_says_one_line_not_the_whole_reply() {
+        assert_eq!(
+            summary(
+                "I changed the h1 colour from brown to dark green: style.css:2 now reads h1 { color: darkgreen; }. A screenshot of the page shows it. The picture is saved at /tmp/x."
+            ),
+            "I changed the h1 colour from brown to dark green: style.css:2 now reads h1 { color…"
+        );
+        assert_eq!(summary("Done. Added a count command."), "Done.");
+        assert_eq!(
+            summary("\n  Added the Cakes list\nmore"),
+            "Added the Cakes list"
+        );
+        assert_eq!(summary(""), "");
     }
 
     #[test]

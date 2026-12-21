@@ -574,10 +574,11 @@ No test pass, live security validation or release-status verdict is claimed.
 ### Code progress pictures
 
 The paired phone can read previews for its authorized Code session through the existing
-authenticated result transfer. The helper can place a picture in a private,
-turn-specific temporary directory. Its path is included in the coding helper’s instructions. Sovra accepts a bounded regular file, reads it
-through its confined media reader, and stores decoded and re-encoded pixels.
-Static previews use visible project files recorded by Code’s successful writes.
+authenticated result transfer. Sovra builds each preview itself from visible
+project files recorded by Code’s successful writes, read through its confined
+file reader. The coding helper is not told about previews and is never asked to
+capture one, so a preview runs no command, writes no file and adds no approval.
+Each agent keeps one preview entry that later frames replace.
 The phone can display these offline from the development server. Each update
 requires the result ID, session and current version to fetch its contents.
 

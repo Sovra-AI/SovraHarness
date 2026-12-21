@@ -3873,12 +3873,6 @@ impl Actor {
         let after = self.after_interruption(&session_id).await;
         let others = neighbours::for_helper(self.briefed.next(&self.events, &session_id).as_ref());
         let mut preview = self.turn_preview().await;
-        if let Some(preview) = &preview {
-            instructions.push(sovra_core::code::ProjectInstruction {
-                path: "Sending visual progress".into(),
-                text: preview.instruction(),
-            });
-        }
         let live = self.live(&session, &loaded.config).await?;
         // The turn whose "before" picture the task takes; a continuation after
         // background work belongs to the turn already open.
@@ -6163,16 +6157,12 @@ impl Actor {
                         .then(|| sovra_core::code::acp::recap(&earlier))
                         .flatten(),
                 );
-                let context = context.into_iter()
-                    .chain(preview.as_ref().map(preview::Preview::instruction))
-                    .collect::<Vec<_>>()
-                    .join("\n\n");
                 let run = engine.run(engine::Turn {
                         shared: Arc::clone(&shared),
                         events: events.clone(),
                         mode: session.mode,
                         os,
-                        context: (!context.is_empty()).then_some(context),
+                        context,
                         prompt: turn::with_notices(&task_notices, told),
                         named: named.clone(),
                     });

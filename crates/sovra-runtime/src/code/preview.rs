@@ -1,10 +1,11 @@
-//! One private screenshot destination for one running turn. Only the producer
-//! chooses when a visual milestone is worth capturing. Sampling coalesces saves.
+//! One replaceable preview per agent, built by Sovra from the visible files the
+//! agent saved. Nothing here asks the agent to run a command or edit a file, so a
+//! preview never adds an approval question. Sampling coalesces saves.
 use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use base64::Engine as _;
 use sha2::{Digest as _, Sha256};
@@ -16,56 +17,39 @@ use super::{Actor, Events, turn::Shared};
 use crate::artifacts::ArtifactRuntime;
 
 pub(super) struct Preview {
-    dir: tempfile::TempDir,
     files: Arc<dyn ProjectFiles>,
     library: ArtifactRuntime,
-    stamp: Option<(SystemTime, u64)>,
     digest: Option<[u8; 32]>,
     saved: Option<(String, sovra_core::Timestamp)>,
-    caption: Option<String>,
     revision: u64,
-    problem: Option<&'static str>,
 }
 
+/// The one name every agent's preview carries. It has no step number: a preview
+/// is replaced as the work goes on, so a number would only describe one moment.
+pub(super) const PREVIEW_TITLE: &str = "Preview of the result";
+
 impl Actor {
+    /// Sovra builds the preview itself from the files the agent saved. The agent
+    /// is never told to capture one: asking it to would make it run extra
+    /// commands (some of them touching project files) and ask extra questions.
     pub(super) async fn turn_preview(&self) -> Option<Preview> {
         let library = self.services.results.clone()?;
         let files = self.config.as_ref()?.files.clone()?;
-        let dir = tokio::task::spawn_blocking(|| {
-            tempfile::Builder::new().prefix("sovra-preview-").tempdir()
-        })
-        .await
-        .ok()?
-        .ok()?;
         Some(Preview {
-            dir,
             files,
             library,
-            stamp: None,
             digest: None,
             saved: None,
-            caption: None,
             revision: 0,
-            problem: None,
         })
     }
 }
 
 impl Preview {
-    pub(super) fn instruction(&self) -> String {
-        format!(
-            "For work with a visible result, send the person a picture while you work. Capture the actual project page after it renders with the browser or test tools available, or use the generated image itself. Save a PNG at {} as soon as there is a useful first view. Replace it after meaningful visible changes and at the end. Aim for a legible viewport around 960 pixels wide. Use the existing tool permissions. Capture only the requested output, never the desktop or unrelated tabs. Skip captures for work without a visual result. If capture fails, explain why. A localhost address alone cannot show the result on a paired phone.",
-            self.dir.path().join("preview.png").display()
-        )
-    }
-
     /// An external engine can write its output through a shell command. The
     /// completed shadow snapshot identifies those files without scanning a LAN
     /// address or guessing which application the person wants to show.
     pub(super) async fn after_commands(&mut self, shared: &Shared, events: &Events, data: &Path) {
-        if self.stamp.is_some() {
-            return;
-        }
         let paths = changed_paths(shared, data).await;
         if !paths.iter().any(|path| visual_path(path)) {
             return;
@@ -76,76 +60,35 @@ impl Preview {
         self.publish(shared, events).await;
     }
 
-    async fn pixels(&mut self) -> Option<(ArtifactKind, String, String)> {
-        let root = self.dir.path().to_owned();
-        let Ok(meta) = tokio::fs::symlink_metadata(root.join("preview.png")).await else {
-            return None;
-        };
-        let stamp = (meta.modified().ok()?, meta.len());
-        if self.stamp == Some(stamp) {
-            return None;
-        }
-        if !meta.is_file() || meta.len() > 8 * 1024 * 1024 {
-            self.problem = Some("The preview needs a PNG file smaller than 8 MB.");
-            return None;
-        }
-        let files = self.files.clone();
-        let Some(content) =
-            tokio::task::spawn_blocking(move || picture(files.as_ref(), &root, "preview.png"))
-                .await
-                .ok()
-                .flatten()
-        else {
-            self.problem =
-                Some("Sovra couldn't read the preview picture. Try saving a smaller PNG.");
-            return None;
-        };
-        self.problem = None;
-        self.stamp = Some(stamp);
-        Some((ArtifactKind::Picture, "svg".into(), content))
-    }
-
     async fn publish(&mut self, shared: &Shared, events: &Events) {
         let revision = shared.visual_revision.load(Ordering::Acquire);
-        let update = if let Some(pixels) = self.pixels().await {
-            Some(pixels)
-        } else if self.stamp.is_none() && revision != self.revision {
-            let files = self.files.clone();
-            let root = shared.root.clone();
-            let mut paths = shared.result_paths();
-            let previous = self.library.site_paths(&shared.session_id).await;
-            if paths.iter().any(|path| previous.contains(path)) {
-                paths.extend(previous);
-                paths.sort();
-                paths.dedup();
-            }
-            self.revision = revision;
+        if revision == self.revision {
+            return;
+        }
+        let files = self.files.clone();
+        let root = shared.root.clone();
+        let mut paths = shared.result_paths();
+        let previous = self.library.site_paths(&shared.session_id).await;
+        if paths.iter().any(|path| previous.contains(path)) {
+            paths.extend(previous);
+            paths.sort();
+            paths.dedup();
+        }
+        self.revision = revision;
+        let Some((kind, language, content)) =
             tokio::task::spawn_blocking(move || static_result(files.as_ref(), &root, &paths))
                 .await
                 .ok()
                 .flatten()
-        } else {
-            None
-        };
-        let Some((kind, language, content)) = update else {
+        else {
             return;
         };
         let digest = Sha256::digest(content.as_bytes()).into();
         if self.digest == Some(digest) {
             return;
         }
-        let title = self
-            .caption
-            .get_or_insert_with(|| {
-                let transcript = events.transcript(&shared.session_id, None);
-                format!(
-                    "Visual preview · step {}",
-                    transcript.removed_entries + transcript.entries.len() + 1
-                )
-            })
-            .clone();
         let draft = ArtifactDraft {
-            title: title.clone(),
+            title: PREVIEW_TITLE.into(),
             kind,
             language,
             content,
@@ -163,21 +106,18 @@ impl Preview {
         {
             Ok(saved) => saved,
             Err(error) => {
-                self.stamp = None;
                 self.revision = 0;
-                self.problem = Some("Sovra couldn't save the preview to this conversation.");
                 tracing::warn!(%error, "could not save visual progress");
                 return;
             }
         };
-        if self.saved.is_none() {
+        if saved.created {
             let _ = events.try_send(Event::Code(CodeEvent::Notice {
                 session_id: shared.session_id.clone(),
-                text: title,
+                text: "Sovra made a preview of the result from the saved files. It's in Artifacts and updates as the work goes on.".into(),
             }));
         }
-        self.saved = Some(saved);
-        self.problem = None;
+        self.saved = Some((saved.id, saved.version));
         self.digest = Some(digest);
     }
 }
@@ -316,12 +256,6 @@ pub(super) async fn during<T>(
             }
         }
         preview.publish(shared, events).await;
-        if let Some(problem) = preview.problem {
-            let _ = events.try_send(Event::Code(CodeEvent::Notice {
-                session_id: shared.session_id.clone(),
-                text: problem.into(),
-            }));
-        }
     };
     let (result, ()) = tokio::join!(work, observe);
     result
@@ -341,15 +275,11 @@ mod tests {
         let events = Events::from(sender);
         let shared = Shared::new("live", "/project", sovra_core::code::PermissionMode::Manual);
         let mut preview = Some(Preview {
-            dir,
             files: mem.clone(),
             library: library.clone(),
-            stamp: None,
             digest: None,
             saved: None,
-            caption: None,
             revision: 0,
-            problem: None,
         });
         let run = async {
             mem.seed("index.html", "<h1>Under construction</h1>");
@@ -396,15 +326,11 @@ mod tests {
         let events = Events::from(sender);
         let shared = Shared::new("mine", "/project", sovra_core::code::PermissionMode::Manual);
         let mut preview = Preview {
-            dir,
             files: mem.clone(),
             library: library.clone(),
-            stamp: None,
             digest: None,
             saved: None,
-            caption: None,
             revision: 0,
-            problem: None,
         };
         shared.wrote_result("backend.rs");
         preview.publish(&shared, &events).await;
@@ -447,5 +373,89 @@ mod tests {
         assert_eq!(rows["previews"].as_array().unwrap().len(), 1);
         assert_eq!(rows["previews"][0]["kind"], "preview_html");
         assert_eq!(events.transcript("mine", None).entries.len(), 1);
+    }
+
+    fn preview(mem: &Arc<Memory>, library: &ArtifactRuntime) -> Preview {
+        Preview {
+            files: mem.clone(),
+            library: library.clone(),
+            digest: None,
+            saved: None,
+            revision: 0,
+        }
+    }
+
+    /// The live test saw agents told to "capture a picture" run extra commands,
+    /// one of them deleting a project data file, and ask for each. Sovra now
+    /// makes the preview itself: it reads saved files and nothing else.
+    #[tokio::test]
+    async fn a_preview_never_runs_a_command_edits_a_file_or_asks() {
+        let mem = Arc::new(Memory::default());
+        let written = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = written.clone();
+        mem.while_writing(move |path| seen.lock().unwrap().push(path.to_owned()));
+        let dir = tempfile::tempdir().unwrap();
+        let (sender, receiver) = async_channel::unbounded();
+        let library = ArtifactRuntime::new(None, sender.clone(), dir.path().into(), None);
+        let events = Events::from(sender);
+        let shared = Shared::new(
+            "quiet",
+            "/project",
+            sovra_core::code::PermissionMode::Manual,
+        );
+        mem.seed("notes.json", "[]");
+        let mut first = preview(&mem, &library);
+        for page in ["<h1>One</h1>", "<h1>Two</h1>"] {
+            mem.seed("index.html", page);
+            shared.wrote_result("index.html");
+            first.publish(&shared, &events).await;
+        }
+        mem.seed("style.css", "h1 { color: green }");
+        shared.wrote_result("style.css");
+        first.publish(&shared, &events).await;
+
+        assert!(
+            written.lock().unwrap().is_empty(),
+            "a preview wrote a project file"
+        );
+        assert!(
+            shared.waiting.lock().unwrap().is_empty(),
+            "a preview asked for approval"
+        );
+        assert_eq!(mem.get("notes.json").as_deref(), Some("[]"));
+        let mut notices = 0;
+        while let Ok(event) = receiver.try_recv() {
+            match event {
+                Event::Code(CodeEvent::Notice { .. }) => notices += 1,
+                Event::Code(other) => panic!("a preview produced agent work: {other:?}"),
+                _ => {}
+            }
+        }
+        assert_eq!(notices, 1, "one plain note when the preview is first made");
+    }
+
+    /// Each request used to add another preview to Artifacts (the badge reached 8).
+    /// The agent keeps one, replaced as its work goes on.
+    #[tokio::test]
+    async fn every_request_of_one_agent_updates_the_same_preview() {
+        let mem = Arc::new(Memory::default());
+        let dir = tempfile::tempdir().unwrap();
+        let (sender, receiver) = async_channel::unbounded();
+        let library = ArtifactRuntime::new(None, sender.clone(), dir.path().into(), None);
+        let events = Events::from(sender);
+        let shared = Shared::new("one", "/project", sovra_core::code::PermissionMode::Manual);
+        for page in ["<h1>First request</h1>", "<h1>Second request</h1>"] {
+            let mut turn = preview(&mem, &library);
+            mem.seed("index.html", page);
+            shared.wrote_result("index.html");
+            turn.publish(&shared, &events).await;
+        }
+        let rows = library.phone_outputs("one").await.unwrap();
+        assert_eq!(rows["previews"].as_array().unwrap().len(), 1);
+        assert_eq!(rows["previews"][0]["title"], PREVIEW_TITLE);
+        let notices = std::iter::from_fn(|| receiver.try_recv().ok())
+            .filter(|event| matches!(event, Event::Code(CodeEvent::Notice { .. })))
+            .count();
+        assert_eq!(notices, 1);
     }
 }
