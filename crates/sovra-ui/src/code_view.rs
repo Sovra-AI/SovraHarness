@@ -21,6 +21,7 @@ mod waiting;
 
 use sovra_core::code::engine::EngineInstall;
 use sovra_core::code::held::{HeldChoices, HeldSetting};
+use sovra_core::code::more::{self, MoreSection, mode_hint, mode_slug};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use gpui_kit::assets::IconName;
@@ -354,6 +355,8 @@ enum Page {
 struct OpenPanels {
     instructions: bool,
     rename: bool,
+    /// More's Advanced part; closed for every agent until opened.
+    advanced: bool,
     /// The list of permission modes above the message box.
     modes: ModeList,
     /// The Code project's model choices.
@@ -542,6 +545,8 @@ pub(crate) struct CodeView {
     /// only while it still holds this, so the person's own typing is kept.
     suggested_folder: Option<String>,
     git: Entity<git::GitPanel>,
+    /// The branch and the rest of git, under More's Advanced.
+    git_more: Entity<git::GitPanel>,
     /// The Files pane: `None` follows the pane width (shown where a side pane fits),
     /// `Some` is the person's own choice.
     files_open: Option<bool>,
@@ -557,6 +562,10 @@ pub(crate) struct CodeView {
     language: Entity<Selector>,
     /// How much the helper thinks in this project.
     thinking: Entity<Selector>,
+    /// How much the helper asks, the same choices as the chip under the message box.
+    mode: Entity<Selector>,
+    /// The chat's own model by name, for "Same as chat (…)".
+    chat_model: Option<String>,
     /// The agent the helper runs as in this project (`OpenCode`'s agent picker).
     agent: Entity<Selector>,
     /// Who does the coding in this project: Sovra's own helper or another one.
@@ -600,13 +609,16 @@ impl CodeView {
         let model = selector(Vec::new(), window, cx);
         let device = selector(Vec::new(), window, cx);
         let address = cx.new(|cx| InputState::new(window, cx).placeholder("Board address"));
-        let git = cx.new(|cx| git::GitPanel::new(shell.clone(), window, cx));
+        let git = cx.new(|cx| git::GitPanel::new(shell.clone(), git::Part::Everyday, window, cx));
+        let git_more =
+            cx.new(|cx| git::GitPanel::new(shell.clone(), git::Part::Advanced, window, cx));
         let find = cx.new(|cx| InputState::new(window, cx).placeholder("Find a file…"));
         let folder_path = cx.new(|cx| {
             InputState::new(window, cx).placeholder("…or type a folder path and press Enter")
         });
         let language = selector(Vec::new(), window, cx);
         let thinking = selector(Vec::new(), window, cx);
+        let mode = selector(Vec::new(), window, cx);
         let agent = selector(Vec::new(), window, cx);
         let reply =
             cx.new(|cx| InputState::new(window, cx).placeholder("Type here and press Enter"));
@@ -677,6 +689,22 @@ impl CodeView {
                         CodeCommand::SetThinking {
                             session_id: session.id,
                             level,
+                        },
+                        cx,
+                    );
+                }
+            }),
+            cx.subscribe(&mode, |view, _, event, cx| {
+                let SelectEvent::Confirm(Some(value)) = event else {
+                    return;
+                };
+                if let (Some(session), Some(mode)) = (view.active(cx), more::mode_from_slug(value))
+                    && session.mode != mode
+                {
+                    view.send(
+                        CodeCommand::SetMode {
+                            session_id: session.id,
+                            mode,
                         },
                         cx,
                     );
@@ -895,6 +923,7 @@ impl CodeView {
             folder_fill: None,
             suggested_folder: None,
             git,
+            git_more,
             files_open: None,
             front: Front::Chat,
             expanded_folders: BTreeSet::new(),
@@ -902,6 +931,8 @@ impl CodeView {
             folder_path,
             language,
             thinking,
+            mode,
+            chat_model: None,
             agent,
             helper,
             engine_choices,
@@ -2082,6 +2113,8 @@ impl CodeView {
             Builtin::Agents => {
                 self.dispatch(CodeCommand::ListAgents { session_id: id }, cx);
                 self.panels.strip = Strip::More;
+                // The helper style picker is under Advanced.
+                self.panels.advanced = true;
             }
             Builtin::Copy => {
                 let text =
@@ -2388,10 +2421,28 @@ impl CodeView {
                 .map(|s| s.read(cx).code_model_choices(cx))
                 .unwrap_or_default();
             self.refresh.models = false;
+            // The chat's model by the name the Model picker shows for "Same as chat".
+            let chat_model = self.shell.upgrade().and_then(|shell| {
+                let key = shell
+                    .read(cx)
+                    .models()
+                    .read(cx)
+                    .state
+                    .preferences
+                    .active
+                    .clone()?;
+                Some(
+                    code_model_rows(&choices)
+                        .into_iter()
+                        .find(|(choice, _)| choice.as_ref() == Some(&key))
+                        .map_or(key.model_id, |(_, name)| name),
+                )
+            });
             // Download progress and status events arrive constantly; the pickers
             // are only rebuilt when the list of models really changed.
-            if choices != self.choices {
+            if choices != self.choices || chat_model != self.chat_model {
                 self.choices = choices;
+                self.chat_model = chat_model;
                 self.refresh.selection = true;
             }
         }
@@ -2400,6 +2451,7 @@ impl CodeView {
             self.selected = selected;
             self.refresh.selection = true;
             self.panels.rename = false;
+            self.panels.advanced = false;
             // A fresh session starts with the conversation, not a strip.
             self.panels.strip = Strip::None;
             self.panels.modes = ModeList::Closed;
@@ -2468,7 +2520,10 @@ impl CodeView {
                 select.set_selected_value(&shown, window, cx);
             });
         }
-        let mut choices = vec![Choice::new("default", readout::CHAT_MODEL)];
+        let mut choices = vec![Choice::new(
+            "default",
+            &more::same_as_chat(self.chat_model.as_deref()),
+        )];
         choices.extend(self.choices.iter().map(|choice| {
             Choice::new(
                 &model_value(&choice.key),
@@ -2530,6 +2585,25 @@ impl CodeView {
         self.thinking.update(cx, |select, cx| {
             select.set_items(SearchableVec::new(levels), window, cx);
             select.set_selected_value(&session_thinking, window, cx);
+        });
+        let sandboxed = snapshot.sandboxed;
+        let modes: Vec<Choice> = PermissionMode::ALL
+            .into_iter()
+            .filter(|mode| mode.available(sandboxed))
+            .map(|mode| {
+                Choice::new(
+                    mode_slug(mode),
+                    &format!("{} · {}", mode.label(), mode_hint(mode)),
+                )
+            })
+            .collect();
+        let session_mode = snapshot
+            .active
+            .as_ref()
+            .map_or(PermissionMode::Manual, |s| s.mode.effective(sandboxed));
+        self.mode.update(cx, |select, cx| {
+            select.set_items(SearchableVec::new(modes), window, cx);
+            select.set_selected_value(&mode_slug(session_mode).to_owned(), window, cx);
         });
         let (agents, chosen_agent) = agent_choices(snapshot);
         self.agent.update(cx, |select, cx| {
@@ -2980,12 +3054,11 @@ impl CodeView {
             .into_any_element()
     }
 
-    /// Everything a beginner never needs to see: permissions, model, instructions,
-    /// the session's name and git. One button opens it.
-    /// What rarely changes about a project, behind the More button: its name, which
-    /// model works on it and how hard it thinks, the helper's instructions, and git.
-    /// Every choice carries the words that say what it chooses. How much the helper
-    /// asks is chosen beside the message box, where the request is written.
+    /// What rarely changes about an agent, behind the More button, in the order a
+    /// person needs it (`sovra_core::code::more`): **How it works** (who does the
+    /// coding, its model, how much it thinks and asks), **Saving your work**
+    /// (checkpoints in plain words), **Advanced** (closed until opened) and, apart at
+    /// the bottom, archiving it. Every choice is a picker that names what it is set to.
     fn more_strip(
         &mut self,
         session: &CodeSessionSummary,
@@ -2994,6 +3067,7 @@ impl CodeView {
     ) -> AnyElement {
         let t = design::tokens(cx);
         let id = session.id.clone();
+        let pending = self.pending.is_some();
         let mut panel = v_flex()
             .id("code-more-panel")
             .test_support()
@@ -3004,64 +3078,46 @@ impl CodeView {
             .gap(t.space.medium)
             .p(t.space.medium)
             .sovra_surface(Surface::Subtle, cx)
-            .child(
-                h_flex()
+            .child(self.more_header(session, cx));
+        if self.panels.rename {
+            panel = panel.child(
+                v_flex()
                     .min_w_0()
-                    .flex_wrap()
-                    .items_center()
                     .gap(t.space.small)
                     .child(
-                        v_flex()
-                            // A zero basis lets the buttons squeeze a long title to a
-                            // sliver; a real basis wraps them onto their own line instead.
-                            .flex_1()
-                            .flex_basis(t.layout.card_min_width)
-                            .min_w_0()
+                        Input::new(&self.title)
+                            .id("code-session-name")
+                            .aria_label("Session name")
+                            .w_full(),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap(t.space.small)
                             .child(
-                                div()
-                                    .id("code-session-title")
-                                    .test_support()
-                                    .w_full()
-                                    .min_w_0()
-                                    .whitespace_normal()
-                                    .sovra_text(TextRole::SectionTitle, cx)
-                                    .child(session.title.clone()),
+                                design::primary_button("code-save-name", "Save name", cx)
+                                    .disabled(pending)
+                                    .on_click(cx.listener(|view, _, _, cx| view.rename(cx))),
                             )
                             .child(
-                                div()
-                                    .w_full()
-                                    .min_w_0()
-                                    .truncate()
-                                    .sovra_text(TextRole::Caption, cx)
-                                    .text_color(t.text_secondary)
-                                    .child(session.folder.clone()),
+                                design::button("code-cancel-name", "Cancel", cx)
+                                    .ghost()
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.panels.rename = false;
+                                        cx.notify();
+                                    })),
                             ),
-                    )
-                    .child(
-                        design::button("code-more-close", "", cx)
-                            .ghost()
-                            .icon(IconName::Close)
-                            .accessibility_label("Close More")
-                            .tooltip("Back to the conversation (Esc)")
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.panels.strip = Strip::None;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        design::button("code-rename", "Rename", cx)
-                            .ghost()
-                            .disabled(self.pending.is_some())
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                if let Some(session) = view.active(cx) {
-                                    view.title.update(cx, |input, cx| {
-                                        input.set_value(session.title, window, cx);
-                                    });
-                                    view.panels.rename = true;
-                                    cx.notify();
-                                }
-                            })),
-                    )
+                    ),
+            );
+        }
+        // A narrow top bar has no room for these; everywhere else they are there.
+        if self.width_class == design::WidthClass::Compact {
+            panel = panel.child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap(t.space.small)
                     .child({
                         let id = id.clone();
                         design::button("code-more-console", "Terminal", cx)
@@ -3084,50 +3140,7 @@ impl CodeView {
                                 view.open_review(&id, window, cx);
                                 cx.notify();
                             }))
-                    })
-                    .child(
-                        design::button("code-archive", "Archive", cx)
-                            .ghost()
-                            .disabled(self.pending.is_some())
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                view.send(
-                                    CodeCommand::Archive {
-                                        session_id: id.clone(),
-                                    },
-                                    cx,
-                                );
-                            })),
-                    ),
-            );
-        if self.panels.rename {
-            panel = panel.child(
-                v_flex()
-                    .min_w_0()
-                    .gap(t.space.small)
-                    .child(
-                        Input::new(&self.title)
-                            .id("code-session-name")
-                            .aria_label("Session name")
-                            .w_full(),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap(t.space.small)
-                            .child(
-                                design::primary_button("code-save-name", "Save name", cx)
-                                    .disabled(self.pending.is_some())
-                                    .on_click(cx.listener(|view, _, _, cx| view.rename(cx))),
-                            )
-                            .child(
-                                design::button("code-cancel-name", "Cancel", cx)
-                                    .ghost()
-                                    .on_click(cx.listener(|view, _, _, cx| {
-                                        view.panels.rename = false;
-                                        cx.notify();
-                                    })),
-                            ),
-                    ),
+                    }),
             );
         }
         let suggested = self
@@ -3146,21 +3159,9 @@ impl CodeView {
         if !suggested.is_empty() {
             panel = panel.child(Self::suggested_services(&suggested, cx));
         }
-        // Who does the coding comes first; what follows belongs to that helper.
-        // Side by side when there is room; under each other when narrow.
-        // The model's names sit above that row. More only shows its top half, and
-        // the rest scrolls inside it: a button under the row is clipped before a
-        // phone can press it.
-        let engine = session
-            .engine
-            .as_deref()
-            .and_then(sovra_core::code::engine::engine);
-        let abilities = EngineAbilities::of(session.engine.as_deref());
-        let running = snapshot_running(snapshot, &session.id);
-        let helper_name = engine.map_or(BUILT_IN_NAME, |engine| engine.name);
         // Every control here that cannot be used now says why, in words a screen
         // reader reads: a change still being saved, or a helper at work.
-        if self.pending.is_some() {
+        if pending {
             panel = panel.child(
                 agents::caption(SAVING_CHANGE, cx)
                     .id("code-more-saving")
@@ -3169,17 +3170,158 @@ impl CodeView {
                     .aria_label(SAVING_CHANGE),
             );
         }
-        panel = panel.child(section("code-more-helper", "Helper", cx));
-        if abilities.sovra_models {
-            panel = panel.child(self.code_model_list(session, cx));
+        panel = panel
+            .child(section(MoreSection::HowItWorks, cx))
+            .child(self.how_it_works(session, snapshot, cx))
+            .child(section(MoreSection::Saving, cx));
+        self.git.update(cx, |git, _| git.show(&session.id));
+        self.git_more.update(cx, |git, _| git.show(&session.id));
+        panel = panel
+            .child(self.git.clone())
+            .child(self.advanced_toggle(cx));
+        if self.panels.advanced {
+            panel = panel.child(self.advanced(session, snapshot, cx));
         }
-        let mut row = h_flex()
+        panel
+            .child(
+                v_flex()
+                    .id(MoreSection::Archive.id())
+                    .test_support()
+                    .role(Role::Group)
+                    .aria_label(MoreSection::Archive.title())
+                    .w_full()
+                    .min_w_0()
+                    .gap(t.space.small)
+                    .pt(t.space.medium)
+                    .border_t_1()
+                    .border_color(t.material_border)
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .sovra_text(TextRole::Caption, cx)
+                            .text_color(t.text_secondary)
+                            .child(more::ARCHIVE_HINT),
+                    )
+                    .child(
+                        h_flex().child(
+                            design::button("code-archive", more::ARCHIVE, cx)
+                                .ghost()
+                                .icon(IconName::Archive)
+                                .tooltip(more::ARCHIVE_HINT)
+                                .disabled(pending)
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.send(
+                                        CodeCommand::Archive {
+                                            session_id: id.clone(),
+                                        },
+                                        cx,
+                                    );
+                                })),
+                        ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// The agent's name (click to rename), its folder, and the close button.
+    fn more_header(&self, session: &CodeSessionSummary, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let pending = self.pending.is_some();
+        let start_rename = |view: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            if view.pending.is_none()
+                && let Some(session) = view.active(cx)
+            {
+                view.title.update(cx, |input, cx| {
+                    input.set_value(session.title, window, cx);
+                });
+                view.panels.rename = true;
+                cx.notify();
+            }
+        };
+        h_flex()
             .w_full()
             .min_w_0()
-            .flex_wrap()
             .items_start()
             .gap(t.space.small)
-            .child(labelled(
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .id("code-session-title")
+                            .test_support()
+                            .w_full()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .cursor_pointer()
+                            .sovra_text(TextRole::SectionTitle, cx)
+                            .child(session.title.clone())
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                start_rename(view, window, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .truncate()
+                            .sovra_text(TextRole::Caption, cx)
+                            .text_color(t.text_secondary)
+                            .child(session.folder.clone()),
+                    ),
+            )
+            .child(
+                design::button("code-rename", "", cx)
+                    .ghost()
+                    .flex_shrink_0()
+                    .icon(IconName::Pencil)
+                    .accessibility_label("Rename")
+                    .tooltip("Rename this agent")
+                    .disabled(pending)
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        start_rename(view, window, cx);
+                    })),
+            )
+            .child(
+                design::button("code-more-close", "", cx)
+                    .ghost()
+                    .flex_shrink_0()
+                    .icon(IconName::Close)
+                    .accessibility_label("Close More")
+                    .tooltip("Back to the conversation (Esc)")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.panels.strip = Strip::None;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// Who does the coding, its model, how much it thinks and how much it asks: one
+    /// labelled picker per row, a held change under its own row.
+    fn how_it_works(
+        &mut self,
+        session: &CodeSessionSummary,
+        snapshot: &Snapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let pending = self.pending.is_some();
+        let engine = session
+            .engine
+            .as_deref()
+            .and_then(sovra_core::code::engine::engine);
+        let abilities = EngineAbilities::of(session.engine.as_deref());
+        let running = snapshot_running(snapshot, &session.id);
+        let helper_name = engine.map_or(BUILT_IN_NAME, |engine| engine.name);
+        let mut rows = v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.medium)
+            .child(setting_row(
                 "code-helper-field",
                 "Who does the coding",
                 Select::new(&self.helper)
@@ -3195,131 +3337,16 @@ impl CodeView {
                     } else {
                         format!("Who does the coding: {helper_name}")
                     })
-                    .disabled(self.pending.is_some() || running)
+                    .disabled(pending || running)
                     .size_full(),
+                None,
+                None,
                 cx,
             ));
-        if abilities.sovra_models {
-            row = row
-                .child(held_below(
-                    "code-model-held",
-                    snapshot
-                        .held
-                        .get(&HeldSetting::Model)
-                        .map(sovra_core::code::held::HeldChoice::caption),
-                    labelled(
-                        "code-model-field",
-                        "Model",
-                        Select::new(&self.model)
-                            .cursor_pointer()
-                            .id("code-model")
-                            // A picker shows its choice only as text inside it, which is
-                            // never reported: its name says what it is set to.
-                            .accessibility_label(readout::setting_label(
-                                readout::SETTING_MODEL,
-                                &code_model_setting_value(session.model.as_ref(), &self.choices),
-                            ))
-                            .disabled(self.pending.is_some())
-                            .size_full(),
-                        cx,
-                    ),
-                    cx,
-                ))
-                .child(held_below(
-                    "code-thinking-held",
-                    snapshot
-                        .held
-                        .get(&HeldSetting::Thinking)
-                        .map(sovra_core::code::held::HeldChoice::caption),
-                    labelled(
-                        "code-thinking-field",
-                        "How much it thinks",
-                        Select::new(&self.thinking)
-                            .cursor_pointer()
-                            .id("code-thinking-level")
-                            .accessibility_label(readout::setting_label(
-                                readout::SETTING_THINKING,
-                                sovra_core::code::code_thinking_label(session.thinking),
-                            ))
-                            .disabled(self.pending.is_some())
-                            .size_full(),
-                        cx,
-                    ),
-                    cx,
-                ))
-                .child(labelled(
-                    "code-agent-field",
-                    "Agent",
-                    Select::new(&self.agent)
-                        .cursor_pointer()
-                        .id("code-agent")
-                        .accessibility_label(format!(
-                            "Agent: {}",
-                            agent_name(snapshot, session.agent.as_deref())
-                        ))
-                        .disabled(self.pending.is_some())
-                        .size_full(),
-                    cx,
-                ));
-        } else {
-            for ((field, id), (select, option)) in ENGINE_CHOICE_FIELDS
-                .into_iter()
-                .zip(self.engine_choices.iter().zip(&self.engine_options))
-            {
-                // Chosen while it works: the list keeps it, and the line under it
-                // says when it takes hold.
-                let held = snapshot
-                    .held
-                    .get(&HeldSetting::Engine(option.id.clone()))
-                    .map(|held| {
-                        let name = option
-                            .choices
-                            .iter()
-                            .find(|choice| choice.value == held.value)
-                            .map_or(held.shown.as_str(), |choice| choice.name.as_str());
-                        sovra_core::code::held::held_caption(name)
-                    });
-                row = row.child(held_below(
-                    held_id(id),
-                    held,
-                    labelled(
-                        field,
-                        option.name.clone(),
-                        Select::new(select)
-                            .cursor_pointer()
-                            .id(id)
-                            .accessibility_label(format!(
-                                "{}: {}",
-                                option.name,
-                                option.current_name()
-                            ))
-                            .size_full(),
-                        cx,
-                    ),
-                    cx,
-                ));
-            }
-        }
-        panel = panel.child(
-            row.child(labelled(
-                "code-language-field",
-                "Language for new code",
-                Select::new(&self.language)
-                    .cursor_pointer()
-                    .id("code-language")
-                    .accessibility_label(readout::setting_label(
-                        readout::SETTING_LANGUAGE,
-                        session.language.as_deref().unwrap_or(readout::ANY_LANGUAGE),
-                    ))
-                    .disabled(self.pending.is_some())
-                    .size_full(),
-                cx,
-            )),
-        );
         if running {
             let words = sovra_core::code::held::switch_waits(helper_name);
             let stop_id = session.id.clone();
-            panel = panel.child(
+            rows = rows.child(
                 h_flex()
                     .id("code-helper-busy")
                     .test_support()
@@ -3360,93 +3387,201 @@ impl CodeView {
                     ),
             );
         }
-        // How much it asks is chosen under the message box; it is named here too,
-        // so every place that shows the agent says the same.
-        let asks = format!("How much it asks: {}", session.mode.label());
-        panel = panel.child(
-            agents::caption(asks.clone(), cx)
-                .id("code-more-mode")
-                .test_support()
-                .role(Role::Note)
-                .aria_label(asks),
-        );
         if let Some(engine) = engine {
-            let missing = snapshot
-                .engines_found
-                .as_ref()
-                .is_some_and(|found| !found.iter().any(|id| id == engine.id));
-            // One plain sentence on where this helper stands, and the one thing
-            // to press when it is not ready. A helper that installs itself is
-            // installed by Sovra with one press; no chat model is involved.
-            let installer = engine.installer_for(cfg!(windows));
-            let installing = matches!(snapshot.engine_install, Some(EngineInstall::Installing));
-            let words = match (&snapshot.engine_install, missing) {
-                (Some(EngineInstall::Installing), _) => format!(
-                    "Installing {} with its own installer. This takes about a minute.",
-                    engine.name
-                ),
-                (Some(EngineInstall::Failed(why)), true) => {
-                    format!("{} couldn't be installed: {why}", engine.name)
-                }
-                (_, true) if installer.is_some() => format!(
-                    "{0} isn't on this computer yet. Sovra can install it with {0}'s own installer.",
-                    engine.name
-                ),
-                (_, true) => format!("{} isn't set up on this computer yet.", engine.name),
-                (_, false) if self.engine_options.is_empty() => format!(
-                    "{} brings its own model. Its choices appear here after your first request.",
-                    engine.name
-                ),
-                (_, false) => format!(
-                    "{} uses the sign-in you set up in it. Sovra's permission setting still decides what it may do.",
-                    engine.name
-                ),
+            rows = rows.child(self.helper_hint(engine, snapshot, cx));
+        }
+        if abilities.sovra_models {
+            let opener = self.code_model_opener(cx);
+            rows = rows.child(setting_row(
+                "code-model-field",
+                "Model",
+                Select::new(&self.model)
+                    .cursor_pointer()
+                    .id("code-model")
+                    // A picker shows its choice only as text inside it, which is
+                    // never reported: its name says what it is set to.
+                    .accessibility_label(readout::setting_label(
+                        readout::SETTING_MODEL,
+                        &code_model_setting_value(
+                            session.model.as_ref(),
+                            &self.choices,
+                            self.chat_model.as_deref(),
+                        ),
+                    ))
+                    .disabled(pending)
+                    .size_full(),
+                opener,
+                snapshot
+                    .held
+                    .get(&HeldSetting::Model)
+                    .map(|held| ("code-model-held", held.caption())),
+                cx,
+            ));
+            if self.choices.is_empty() {
+                rows = rows.child(
+                    h_flex().child(
+                        design::button("code-manage-models", "Set up a model", cx)
+                            .ghost()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                let _ = view
+                                    .shell
+                                    .update(cx, |shell, cx| shell.select_tab(NavTab::Models, cx));
+                            })),
+                    ),
+                );
+            }
+            // Only when it holds something: an empty part would add a gap.
+            if self.panels.models == ModeList::Open || self.missing_model_key(session, cx).is_some()
+            {
+                rows = rows.child(self.code_model_list(session, cx));
+            }
+            rows = rows.child(setting_row(
+                "code-thinking-field",
+                "How much it thinks",
+                Select::new(&self.thinking)
+                    .cursor_pointer()
+                    .id("code-thinking-level")
+                    .accessibility_label(readout::setting_label(
+                        readout::SETTING_THINKING,
+                        sovra_core::code::code_thinking_label(session.thinking),
+                    ))
+                    .disabled(pending)
+                    .size_full(),
+                None,
+                snapshot
+                    .held
+                    .get(&HeldSetting::Thinking)
+                    .map(|held| ("code-thinking-held", held.caption())),
+                cx,
+            ));
+        } else {
+            for ((field, id), (select, option)) in ENGINE_CHOICE_FIELDS
+                .into_iter()
+                .zip(self.engine_choices.iter().zip(&self.engine_options))
+            {
+                // Chosen while it works: the list keeps it, and the line under it
+                // says when it takes hold.
+                let held = snapshot
+                    .held
+                    .get(&HeldSetting::Engine(option.id.clone()))
+                    .map(|held| {
+                        let name = option
+                            .choices
+                            .iter()
+                            .find(|choice| choice.value == held.value)
+                            .map_or(held.shown.as_str(), |choice| choice.name.as_str());
+                        (held_id(id), sovra_core::code::held::held_caption(name))
+                    });
+                rows = rows.child(setting_row(
+                    field,
+                    option.name.clone(),
+                    Select::new(select)
+                        .cursor_pointer()
+                        .id(id)
+                        .accessibility_label(format!("{}: {}", option.name, option.current_name()))
+                        .size_full(),
+                    None,
+                    held,
+                    cx,
+                ));
+            }
+        }
+        let asks = readout::setting_label(more::SETTING_ASKS, session.mode.label());
+        rows.child(setting_row(
+            "code-mode-field",
+            more::SETTING_ASKS,
+            Select::new(&self.mode)
+                .cursor_pointer()
+                .id("code-more-mode")
+                .accessibility_label(asks)
+                .disabled(pending)
+                .size_full(),
+            None,
+            None,
+            cx,
+        ))
+        .into_any_element()
+    }
+
+    /// One plain sentence on where another helper stands, and the one thing to
+    /// press when it is not ready. A helper that installs itself is installed by
+    /// Sovra with one press; no chat model is involved.
+    fn helper_hint(
+        &self,
+        engine: &'static sovra_core::code::engine::CodeEngine,
+        snapshot: &Snapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let missing = snapshot
+            .engines_found
+            .as_ref()
+            .is_some_and(|found| !found.iter().any(|id| id == engine.id));
+        let installer = engine.installer_for(cfg!(windows));
+        let installing = matches!(snapshot.engine_install, Some(EngineInstall::Installing));
+        let words = match (&snapshot.engine_install, missing) {
+            (Some(EngineInstall::Installing), _) => format!(
+                "Installing {} with its own installer. This takes about a minute.",
+                engine.name
+            ),
+            (Some(EngineInstall::Failed(why)), true) => {
+                format!("{} couldn't be installed: {why}", engine.name)
+            }
+            (_, true) if installer.is_some() => format!(
+                "{0} isn't on this computer yet. Sovra can install it with {0}'s own installer.",
+                engine.name
+            ),
+            (_, true) => format!("{} isn't set up on this computer yet.", engine.name),
+            (_, false) if self.engine_options.is_empty() => format!(
+                "{} brings its own model. Its choices appear here after your first request.",
+                engine.name
+            ),
+            (_, false) => format!(
+                "{} uses the sign-in you set up in it. Sovra's permission setting still decides what it may do.",
+                engine.name
+            ),
+        };
+        let mut hint = h_flex()
+            .id("code-helper-hint")
+            .test_support()
+            .role(Role::Status)
+            .aria_label(words.clone())
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .items_center()
+            .gap(t.space.small)
+            .child(
+                div()
+                    .flex_1()
+                    .flex_basis(t.layout.card_min_width)
+                    .min_w_0()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child(words),
+            );
+        if missing && let Some(command) = installer {
+            let failed = matches!(snapshot.engine_install, Some(EngineInstall::Failed(_)));
+            let label = if installing {
+                "Installing…".to_owned()
+            } else if failed {
+                "Try again".to_owned()
+            } else {
+                format!("Install {}", engine.name)
             };
-            let mut hint = h_flex()
-                .id("code-helper-hint")
-                .test_support()
-                .role(Role::Status)
-                .aria_label(words.clone())
-                .w_full()
-                .min_w_0()
-                .flex_wrap()
-                .items_center()
-                .gap(t.space.small)
-                .child(
-                    div()
-                        .flex_1()
-                        .flex_basis(t.layout.card_min_width)
-                        .min_w_0()
-                        .whitespace_normal()
-                        .sovra_text(TextRole::Caption, cx)
-                        .text_color(t.text_secondary)
-                        .child(words),
-                );
-            if missing && let Some(command) = installer {
-                let failed = matches!(snapshot.engine_install, Some(EngineInstall::Failed(_)));
-                let label = if installing {
-                    "Installing…".to_owned()
-                } else if failed {
-                    "Try again".to_owned()
-                } else {
-                    format!("Install {}", engine.name)
-                };
-                hint = hint.child(
-                    design::primary_button("code-helper-install", label, cx)
-                        // The press is the yes: the button says exactly what runs.
-                        .tooltip(format!("Runs {}'s own installer: {command}", engine.name))
-                        .disabled(installing)
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.install_helper(engine.id, cx);
-                        })),
-                );
-            } else if missing {
-                hint = hint.child(
-                    design::primary_button(
-                        "code-helper-setup",
-                        format!("Set up {}", engine.name),
-                        cx,
-                    )
+            hint = hint.child(
+                design::primary_button("code-helper-install", label, cx)
+                    // The press is the yes: the button says exactly what runs.
+                    .tooltip(format!("Runs {}'s own installer: {command}", engine.name))
+                    .disabled(installing)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.install_helper(engine.id, cx);
+                    })),
+            );
+        } else if missing {
+            hint = hint.child(
+                design::primary_button("code-helper-setup", format!("Set up {}", engine.name), cx)
                     .tooltip(
                         "Sovra adds its plugin and sets it up in chat, asking before each step",
                     )
@@ -3455,28 +3590,122 @@ impl CodeView {
                             .shell
                             .update(cx, |shell, cx| shell.set_up_helper(engine.id, cx));
                     })),
-                );
-            }
-            panel = panel.child(hint);
+            );
         }
+        hint.into_any_element()
+    }
+
+    /// The Advanced heading: one press opens or closes it, and it says what is inside.
+    fn advanced_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let open = self.panels.advanced;
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.hair)
+            .pt(t.space.small)
+            .border_t_1()
+            .border_color(t.material_border)
+            .child(
+                h_flex().child(
+                    design::button(MoreSection::Advanced.id(), more::ADVANCED_BUTTON, cx)
+                        .ghost()
+                        .icon(if open {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .accessibility_label(more::ADVANCED_BUTTON)
+                        // Reported as checked while open: GPUI buttons have no
+                        // expanded state of their own.
+                        .selected(open)
+                        .toggled(open)
+                        .tooltip(more::ADVANCED_HINT)
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.panels.advanced = !view.panels.advanced;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .children((!open).then(|| {
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child(more::ADVANCED_HINT)
+            }))
+            .into_any_element()
+    }
+
+    /// Helper style, language, instructions, show thinking, copy draft and the
+    /// branch: what a beginner never needs, shown once Advanced is opened.
+    fn advanced(
+        &mut self,
+        session: &CodeSessionSummary,
+        snapshot: &Snapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let pending = self.pending.is_some();
+        let abilities = EngineAbilities::of(session.engine.as_deref());
+        let mut part = v_flex()
+            .id("code-more-advanced-part")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.medium);
+        if abilities.sovra_models {
+            part = part
+                .child(setting_row(
+                    "code-agent-field",
+                    more::SETTING_STYLE,
+                    Select::new(&self.agent)
+                        .cursor_pointer()
+                        .id("code-agent")
+                        .accessibility_label(readout::setting_label(
+                            more::SETTING_STYLE,
+                            &agent_name(snapshot, session.agent.as_deref()),
+                        ))
+                        .disabled(pending)
+                        .size_full(),
+                    None,
+                    None,
+                    cx,
+                ))
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(more::STYLE_HINT),
+                );
+        }
+        part = part.child(setting_row(
+            "code-language-field",
+            "Language for new code",
+            Select::new(&self.language)
+                .cursor_pointer()
+                .id("code-language")
+                .accessibility_label(readout::setting_label(
+                    readout::SETTING_LANGUAGE,
+                    session.language.as_deref().unwrap_or(readout::ANY_LANGUAGE),
+                ))
+                .disabled(pending)
+                .size_full(),
+            None,
+            None,
+            cx,
+        ));
         let mut extras = h_flex()
             .w_full()
             .min_w_0()
             .flex_wrap()
             .items_center()
-            .gap(t.space.small);
-        if self.choices.is_empty() && abilities.sovra_models {
-            extras = extras.child(
-                design::button("code-manage-models", "Set up a model", cx)
-                    .ghost()
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        let _ = view
-                            .shell
-                            .update(cx, |shell, cx| shell.select_tab(NavTab::Models, cx));
-                    })),
-            );
-        }
-        extras = extras
+            .gap(t.space.small)
             .child(
                 design::button(
                     "code-instructions",
@@ -3495,6 +3724,7 @@ impl CodeView {
                 design::button("code-thinking", "Show thinking", cx)
                     .ghost()
                     .selected(self.show_thinking)
+                    .toggled(self.show_thinking)
                     .tooltip("Show the helper's reasoning in the conversation")
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.show_thinking = !view.show_thinking;
@@ -3515,18 +3745,16 @@ impl CodeView {
                     }),
             );
         }
-        panel = panel
-            .child(section("code-more-conversation", "Conversation", cx))
-            .child(extras);
+        part = part.child(extras);
         if self.panels.instructions {
-            panel = panel.child(
+            part = part.child(
                 div()
                     .whitespace_normal()
                     .sovra_text(TextRole::Caption, cx)
                     .child("Instructions apply from the project root to this folder. Permission controls still apply."),
             );
             for file in &snapshot.files {
-                panel = panel.child(
+                part = part.child(
                     div()
                         .min_w_0()
                         .whitespace_normal()
@@ -3535,7 +3763,7 @@ impl CodeView {
                 );
             }
             if snapshot.files.is_empty() {
-                panel = panel.child(
+                part = part.child(
                     div()
                         .whitespace_normal()
                         .sovra_text(TextRole::Caption, cx)
@@ -3543,17 +3771,7 @@ impl CodeView {
                 );
             }
         }
-        self.git.update(cx, |git, _| git.show(&session.id));
-        panel
-            .child(
-                v_flex()
-                    .w_full()
-                    .min_w_0()
-                    .gap(t.space.hair)
-                    .child(section("code-more-git", "Git", cx))
-                    .child(self.git.clone()),
-            )
-            .into_any_element()
+        part.child(self.git_more.clone()).into_any_element()
     }
 
     fn composer(
@@ -4973,31 +5191,11 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let open = self.panels.models == ModeList::Open;
-        let label = if open {
-            readout::CANCEL_MODEL_CHANGE
-        } else {
-            readout::CHANGE_CODE_MODEL
-        };
         let t = design::tokens(cx);
         let session_id = session.id.clone();
         let current = session.model.clone();
         let pending = self.pending.is_some();
         let rows = code_model_rows(&self.choices);
-        let opener = design::button("code-model-change", label, cx)
-            .ghost()
-            .flex_shrink_0()
-            .selected(open)
-            .accessibility_label(label)
-            .disabled(pending)
-            .on_click(cx.listener(|view, _, _, cx| {
-                if view.panels.models == ModeList::Open {
-                    view.panels.models = ModeList::Closed;
-                } else {
-                    view.panels.models = ModeList::Open;
-                    view.panels.model_shown = readout::MODEL_PAGE;
-                }
-                cx.notify();
-            }));
         let list = open.then(|| {
             let model_rows = &rows[1..];
             let current_index = current.as_ref().and_then(|key| {
@@ -5034,7 +5232,7 @@ impl CodeView {
             let chat_current = current.is_none();
             menu = menu.child(code_model_choice_button(
                 "code-session-model-chat",
-                readout::CHAT_MODEL,
+                more::same_as_chat(self.chat_model.as_deref()),
                 chat_current,
                 pending,
                 session_id.clone(),
@@ -5084,8 +5282,52 @@ impl CodeView {
                     view.open_provider_key(connection.clone(), window, cx);
                 }))
             }))
-            .child(opener)
             .children(list)
+    }
+
+    /// Opens the Code model's choices as a list of names. A picker never reports its
+    /// choices, so a paired phone changes the model by pressing a name here; on the
+    /// computer the Model picker does the same, so this shows only while phone
+    /// control is on, as a small button at the end of the Model row.
+    fn code_model_opener(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let phone = self
+            .shell
+            .upgrade()
+            .is_some_and(|shell| shell.read(cx).state.remote_control.generation.is_some());
+        let open = self.panels.models == ModeList::Open;
+        (phone || open).then(|| {
+            let label = if open {
+                readout::CANCEL_MODEL_CHANGE
+            } else {
+                readout::CHANGE_CODE_MODEL
+            };
+            design::button("code-model-change", "", cx)
+                .ghost()
+                .flex_shrink_0()
+                .icon(if open {
+                    IconName::Close
+                } else {
+                    IconName::ListChecks
+                })
+                .selected(open)
+                .accessibility_label(label)
+                .tooltip(if open {
+                    "Close the list of models"
+                } else {
+                    "Show every model as a list of names"
+                })
+                .disabled(self.pending.is_some())
+                .on_click(cx.listener(|view, _, _, cx| {
+                    if view.panels.models == ModeList::Open {
+                        view.panels.models = ModeList::Closed;
+                    } else {
+                        view.panels.models = ModeList::Open;
+                        view.panels.model_shown = readout::MODEL_PAGE;
+                    }
+                    cx.notify();
+                }))
+                .into_any_element()
+        })
     }
 }
 
@@ -5137,9 +5379,13 @@ fn code_model_rows(choices: &[CodeModelChoice]) -> Vec<(Option<ModelKey>, String
 }
 
 /// What `Code session model:` says. A known choice uses its recognizable name.
-fn code_model_setting_value(model: Option<&ModelKey>, choices: &[CodeModelChoice]) -> String {
+fn code_model_setting_value(
+    model: Option<&ModelKey>,
+    choices: &[CodeModelChoice],
+    chat_model: Option<&str>,
+) -> String {
     match model {
-        None => readout::CHAT_MODEL.to_owned(),
+        None => more::same_as_chat(chat_model),
         Some(key) => code_model_rows(choices)
             .into_iter()
             .find(|(choice, _)| choice.as_ref() == Some(key))
@@ -5341,26 +5587,14 @@ fn mode_description(mode: PermissionMode) -> &'static str {
     }
 }
 
-/// A mode in a few words, beside its name in the list.
-fn mode_hint(mode: PermissionMode) -> &'static str {
-    match mode {
-        PermissionMode::Manual => "asks before every change",
-        PermissionMode::AcceptEdits => "edits freely, asks before commands",
-        PermissionMode::Plan => "reads and plans, changes nothing",
-        PermissionMode::Auto => "runs every step without asking",
-        PermissionMode::Bypass => "nothing asks, inside the sandbox",
-    }
-}
-
-/// A choice in More under the words that say what it chooses.
 /// The heading of one part of More, with a line above it.
-fn section(id: &'static str, title: &'static str, cx: &App) -> AnyElement {
+fn section(part: MoreSection, cx: &App) -> AnyElement {
     let t = design::tokens(cx);
     div()
-        .id(id)
+        .id(part.id())
         .test_support()
         .role(Role::Heading)
-        .aria_label(title)
+        .aria_label(part.title())
         .w_full()
         .min_w_0()
         .pt(t.space.small)
@@ -5368,7 +5602,73 @@ fn section(id: &'static str, title: &'static str, cx: &App) -> AnyElement {
         .border_color(t.material_border)
         .sovra_text(TextRole::Caption, cx)
         .text_color(t.text_secondary)
-        .child(title)
+        .child(part.title())
+        .into_any_element()
+}
+
+/// One setting in More: its name, then its picker, side by side where they fit
+/// and the picker under the name where they don't. `trailing` sits after the
+/// picker; `held` is the one muted line under the row while a change waits.
+///
+/// Every part has a height of its own. The old layout nested a column with a
+/// `flex_basis` meant as a width inside another column, where a basis is a height,
+/// which left a picker-width gap under Model and How much it thinks.
+fn setting_row(
+    id: &'static str,
+    label: impl Into<gpui_kit::SharedString>,
+    control: impl IntoElement,
+    trailing: Option<AnyElement>,
+    held: Option<(&'static str, String)>,
+    cx: &App,
+) -> AnyElement {
+    let t = design::tokens(cx);
+    v_flex()
+        .id(id)
+        .test_support()
+        .w_full()
+        .min_w_0()
+        .gap(t.space.hair)
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .items_center()
+                .gap_x(t.space.medium)
+                .gap_y(t.space.hair)
+                .child(
+                    div()
+                        .flex_grow(1.)
+                        .flex_basis(t.layout.filter_width)
+                        .min_w_0()
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Body, cx)
+                        .child(label.into()),
+                )
+                .child(
+                    h_flex()
+                        .flex_grow(1.)
+                        .flex_basis(t.diff.picker_width)
+                        .min_w_0()
+                        .items_center()
+                        .gap(t.space.compact)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .h(t.layout.control_height)
+                                .child(control),
+                        )
+                        .children(trailing),
+                ),
+        )
+        .children(held.map(|(id, held)| {
+            agents::caption(held.clone(), cx)
+                .id(id)
+                .test_support()
+                .role(Role::Status)
+                .aria_label(held)
+        }))
         .into_any_element()
 }
 
@@ -5412,29 +5712,6 @@ fn held_id(select: &'static str) -> &'static str {
     }
 }
 
-/// A labelled control with, under it, when its new choice takes hold.
-fn held_below(
-    id: &'static str,
-    held: Option<String>,
-    field: impl IntoElement,
-    cx: &App,
-) -> impl IntoElement {
-    let t = design::tokens(cx);
-    v_flex()
-        .flex_1()
-        .flex_basis(t.diff.picker_width)
-        .min_w_0()
-        .gap(t.space.hair)
-        .child(field)
-        .children(held.map(|held| {
-            agents::caption(held.clone(), cx)
-                .id(id)
-                .test_support()
-                .role(Role::Status)
-                .aria_label(held)
-        }))
-}
-
 /// Whether Sovra can install this helper itself on this computer, with its
 /// maker's own installer.
 pub(crate) fn installs_itself(engine: &str) -> bool {
@@ -5449,17 +5726,6 @@ fn snapshot_running(snapshot: &Snapshot, session_id: &str) -> bool {
         .rows
         .iter()
         .any(|row| row.id == session_id && row.running)
-}
-
-/// A short, stable id for a mode's button.
-fn mode_slug(mode: PermissionMode) -> &'static str {
-    match mode {
-        PermissionMode::Manual => "manual",
-        PermissionMode::AcceptEdits => "edits",
-        PermissionMode::Plan => "plan",
-        PermissionMode::Auto => "auto",
-        PermissionMode::Bypass => "bypass",
-    }
 }
 
 fn acknowledges(command: &CodeCommand, event: &CodeEvent) -> bool {

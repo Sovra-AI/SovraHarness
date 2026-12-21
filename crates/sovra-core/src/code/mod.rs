@@ -34,6 +34,7 @@ pub mod inbox;
 pub mod mention;
 mod mode;
 mod models;
+pub mod more;
 mod output;
 pub mod patch;
 mod path;

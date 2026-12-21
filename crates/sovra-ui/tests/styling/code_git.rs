@@ -95,10 +95,11 @@ fn git_strip_commits_and_starts_worktrees_at_every_size(cx: &mut TestAppContext)
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
                 super::code_workspace::open_more(window, cx);
-                reveal(window, pane, "code-git-branch", cx);
-                assert!(
-                    window.try_find("code-git-remove").is_none(),
-                    "only Sovra-made worktrees can be removed"
+                // The branch waits under Advanced, which starts closed.
+                assert!(window.try_find("code-git-branch").is_none());
+                assert_eq!(
+                    window.find("code-git-files").label(),
+                    Some("60 files changed since the last save. Show which")
                 );
                 reveal(window, pane, "code-git-files", cx);
                 window.click("code-git-files", cx);
@@ -133,6 +134,31 @@ fn git_strip_commits_and_starts_worktrees_at_every_size(cx: &mut TestAppContext)
             );
             cx.update_window(window.into(), |_, window, cx| {
                 reveal(window, pane, "code-git-error", cx);
+                // Trying something separately names the try in plain words.
+                reveal(window, pane, "code-git-try", cx);
+                window.click("code-git-try", cx);
+                reveal(window, pane, "code-git-try-name", cx);
+                window.click("code-git-try-name", cx);
+                window.input("New colours!", cx);
+                reveal(window, pane, "code-git-try-submit", cx);
+                window.click("code-git-try-submit", cx);
+            })
+            .unwrap();
+            assert_eq!(
+                take(&commands),
+                CodeCommand::GitSwitch {
+                    session_id: "g".into(),
+                    branch: "new-colours".into(),
+                    create: true,
+                }
+            );
+            cx.update_window(window.into(), |_, window, cx| {
+                super::code_workspace::open_advanced(window, pane, cx);
+                reveal(window, pane, "code-git-branch", cx);
+                assert!(
+                    window.try_find("code-git-remove").is_none(),
+                    "only Sovra-made worktrees can be removed"
+                );
                 reveal(window, pane, "code-git-worktree", cx);
                 window.click("code-git-worktree", cx);
                 reveal(window, pane, "code-git-worktree-name", cx);
@@ -203,7 +229,7 @@ fn removing_a_worktree_asks_first(cx: &mut TestAppContext) {
     let pane = "code-strip-scroll";
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        super::code_workspace::open_more(window, cx);
+        super::code_workspace::open_advanced(window, pane, cx);
         reveal(window, pane, "code-git-remove", cx);
         window.click("code-git-remove", cx);
         reveal(window, pane, "code-git-remove-cancel", cx);

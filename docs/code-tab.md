@@ -99,19 +99,39 @@ is open, Sovra answers it for you and the step runs (or is refused for one of th
 reasons above). Auto runs commands without a sandbox. The
 other modes ask before anything outside the project, as before.
 
-Everything else (who does the coding, model, thinking, agent, language, instructions,
-the project's name, git) sits behind **More** at the top right, each choice under its
-name. On a wide window it stands beside the conversation; on a narrow one, above it. **Show thinking** shows or hides the helper's reasoning in the conversation, and
-**Archive** puts the project away. The cross closes **More**, and so does sending a
-request. Under **Git** there, **Commit…** stages every change and commits it, **Branch…**
-creates a branch or switches to one, and **New worktree…** creates the branch in its own
-folder (under `.sovra/worktrees`, or `worktree.directory` in `opencode.json`) and opens
-a session there, leaving this session's files alone. **Remove its own copy…** appears
-only for an agent working in its own copy (a worktree Sovra made). It asks first ("Remove
-this agent's own copy of the project and archive the agent?"), keeps the work it already
-saved in the project's history, and is refused while the copy still has changes that are
-not saved. An agent's own copy is brought into the project, fitted to it or updated from
-it on its card: see [When work can't go in yet](coding-agents.md#when-work-cant-go-in-yet).
+Everything else sits behind **More** at the top right. On a wide window it stands beside
+the conversation; on a narrow one, above it. At the top are the agent's name (click it, or
+the pencil, to rename it), its folder and the cross that closes **More**; sending a request
+closes it too. Then, in this order:
+
+- **How it works**: one row each for **Who does the coding**, **Model** (the first choice,
+  **Same as chat (…)**, names the chat's model), **How much it thinks** and **How much it
+  asks** (the same four choices as the button under the message box, each with what it
+  means). A change made while the helper works shows one quiet line under its row ("… from
+  its next step"); only while it works does a line say so, with **Stop and switch**.
+- **Saving your work**: one line says **All saved** or how many files changed since the
+  last save (click it to see which). **Save a checkpoint…** saves every change (a git
+  commit of the whole project) with a few words about it. **Try something separately…**
+  keeps what is saved as it is and keeps this agent's next changes apart under a name you
+  give (a new git branch; `New colours` becomes `new-colours`).
+- **Advanced**, closed until you press it: **Helper style** (OpenCode's agents such as
+  Build or Plan), **Language for new code**, **Instructions** (the AGENTS.md and CLAUDE.md
+  files the helper follows), **Show thinking** (the helper's reasoning in the
+  conversation), **Copy draft**, and the branch with **Change branch…** (create a branch
+  or switch to one), **New worktree…** (the branch in its own folder under
+  `.sovra/worktrees`, or `worktree.directory` in `opencode.json`, with a session there,
+  leaving this session's files alone) and **Check again**. **Remove its own copy…**
+  appears there only for an agent working in its own copy (a worktree Sovra made). It
+  asks first ("Remove this agent's own copy of the project and archive the agent?"),
+  keeps the work it already saved in the project's history, and is refused while the copy
+  still has changes that are not saved. An agent's own copy is brought into the project,
+  fitted to it or updated from it on its card: see
+  [When work can't go in yet](coding-agents.md#when-work-cant-go-in-yet).
+- **Archive this agent**, last and apart: it leaves the list of agents, and its
+  conversation and work are kept under Archived.
+
+In a narrow window, where the top bar has no room for them, **Terminal** and **Review
+changes** are under the name in **More** as well.
 The list on the left shows every agent, the ones that need you first, and the archive
 button there shows the ones you put away; its box (**Find an agent or project**) finds
 one by name or folder. It stays open where there is room. Sovra keeps up to 512 agents,
