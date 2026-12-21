@@ -676,6 +676,10 @@ change the model you are working with. The chat-based builder (see
 [Build or change something](skills-and-file-knowledge.md#build-or-change-something))
 remains available.
 
+Each folder you open is a project. Code shows one project at a time: the list at the
+left names your projects, and pressing one shows only its agents while the others keep
+working. See [Projects](coding-agents.md#projects).
+
 Press **Choose a folder…**; if the system picker does not appear, enter the folder's
 path in the fallback form. The workspace opens with file previews, the coding helper
 and command output. Board setup remains available through

@@ -220,11 +220,13 @@ impl CodeView {
                 projects.push(card.project.clone());
             }
         }
-        let open = code
-            .active
-            .as_ref()
-            .and_then(|id| code.board.get(id))
-            .map(|card| card.project.clone());
+        // The project in front: the page shows no other project's agents.
+        let open = code.current_project().and_then(|here| {
+            projects
+                .iter()
+                .find(|project| sovra_core::code::projects::same(project, &here))
+                .cloned()
+        });
         let project = [self.several.project.clone(), open]
             .into_iter()
             .flatten()

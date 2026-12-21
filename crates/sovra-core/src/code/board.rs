@@ -583,6 +583,26 @@ impl AgentBoard {
         self.cards.get(id)
     }
 
+    /// The same board with only the agents of `project`; all of them for `None`.
+    /// The Code page shows one project at a time ([`super::projects`]).
+    #[must_use]
+    pub fn in_project(&self, project: Option<&str>) -> Self {
+        let Some(project) = project else {
+            return self.clone();
+        };
+        Self {
+            cards: self
+                .cards
+                .iter()
+                .filter(|(_, card)| same_folder(&card.project, project))
+                .map(|(id, card)| (id.clone(), card.clone()))
+                .collect(),
+            loaded: self.loaded,
+            helpers: self.helpers.clone(),
+            signed_out: self.signed_out.clone(),
+        }
+    }
+
     /// The cards a person sees: what needs them first, then newest first.
     pub fn cards(&self) -> Vec<&AgentCard> {
         let mut cards: Vec<&AgentCard> =
@@ -1228,6 +1248,7 @@ impl AgentBoard {
                 None
             }
             CodeEvent::GoalAccepted { .. }
+            | CodeEvent::Projects(_)
             | CodeEvent::Peeked { .. }
             | CodeEvent::AgentNotStarted { .. }
             | CodeEvent::AgentsTold { .. }

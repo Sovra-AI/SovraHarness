@@ -611,6 +611,7 @@ mod tests {
             installed: async_channel::unbounded().0,
             store: None,
             approvals: None,
+            projects: None,
             book: Book::default(),
             worked_save: None,
             records: tokio::runtime::Handle::current().spawn(async {}),

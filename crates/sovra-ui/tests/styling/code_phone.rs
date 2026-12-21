@@ -738,13 +738,20 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
     assert!(!has(&start, "Log", readout::CONVERSATION));
     keep("code-start-request", &start);
 
-    // Projects: every project by name, the one open marked.
+    // Projects: every project by name, the one open marked, and only its agents.
     let projects = desk.press(cx, "Button", "Projects");
     assert!(has(&projects, "List", readout::PROJECTS));
+    assert!(has(&projects, "Button", "Project garden-site, showing"));
+    assert!(has(&projects, "Button", "Show project recipe-box"));
+    assert!(has(&projects, "Button", "Show project old-blog"));
     assert!(has(&projects, "Button", "Resume Garden site"));
-    assert!(has(&projects, "Button", "Resume Recipe box"));
+    assert!(
+        !has(&projects, "Button", "Resume Recipe box"),
+        "another project's agent"
+    );
     assert!(!has(&projects, "Button", "Restore Old blog"));
-    assert!(has(&projects, "Button", "Recent") && has(&projects, "Button", "Archived"));
+    // Recent and Archived come with this project's own archived agents.
+    assert!(!has(&projects, "Button", "Archived"));
     keep("code-projects", &projects);
     desk.press(cx, "Button", "Projects");
 

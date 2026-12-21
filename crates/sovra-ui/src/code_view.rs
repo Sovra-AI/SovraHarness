@@ -291,7 +291,12 @@ struct Snapshot {
     /// Messages typed while the helper works, oldest first.
     inbox: Vec<sovra_core::code::inbox::QueuedMessage>,
     active: Option<CodeSessionSummary>,
+    /// The open agent is one of the project in front.
+    active_here: bool,
+    /// The agents of the project in front only.
     rows: Vec<SessionRow>,
+    /// Every project, the one in front marked.
+    projects: Vec<sovra_core::code::projects::ProjectEntry>,
     files: Vec<String>,
     sandboxed: bool,
     loaded: bool,
@@ -349,6 +354,14 @@ enum Page {
     Agents,
     /// Say what a new agent should do.
     New,
+}
+
+/// How much of the list of projects shows: the first few, or all after
+/// **Show all projects**.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProjectList {
+    Few,
+    All,
 }
 
 #[derive(Default)]
@@ -452,6 +465,9 @@ pub(crate) struct CodeView {
     /// `None` when Code has just been opened from another page.
     drawn: Option<(Page, Strip, Option<bool>)>,
     archived: bool,
+    /// **Show all projects** was pressed: the list shows every project, not only
+    /// the first few.
+    all_projects: ProjectList,
     pending: Option<CodeCommand>,
     retry: Option<CodeCommand>,
     notice: Option<String>,
@@ -894,6 +910,7 @@ impl CodeView {
                     .to_pixels(window.rem_size()),
             ),
             shown_sessions: Vec::new(),
+            all_projects: ProjectList::Few,
             expanded: BTreeSet::new(),
             reply_box: None,
             reply,
@@ -1037,8 +1054,12 @@ impl CodeView {
                 .and_then(|s| state.held.get(&s.id))
                 .cloned()
                 .unwrap_or_default(),
+            active_here: active
+                .as_ref()
+                .is_none_or(|session| state.is_here(&session.id)),
             active,
             rows: agents::rows(state),
+            projects: state.project_entries(),
             sandboxed: state.sandboxed,
             loaded: state.loaded,
             error: state.error.clone(),
@@ -1271,12 +1292,20 @@ impl CodeView {
                     .retain(|_, submitted| submitted.accepted);
                 self.refresh.selection = true;
             }
+            // The page follows on its next frame: another project's agent is
+            // never left on screen (see `render`).
+            CodeEvent::Projects(_) => self.shown_sessions.clear(),
             CodeEvent::Loaded { .. } => {
                 self.refresh.selection = true;
                 self.new_agent.refresh = true;
                 // An agent the person just asked for (from the bell, say) is not
                 // swapped for the one that was open last.
-                if let Some(id) = self.opening.as_ref().or(state.active.as_ref()) {
+                // Only an agent of the project in front reopens on its own.
+                if let Some(id) = self
+                    .opening
+                    .as_ref()
+                    .or(state.active.as_ref().filter(|id| state.is_here(id)))
+                {
                     self.resume_quietly(id.clone(), cx);
                 }
             }
@@ -1387,7 +1416,7 @@ impl CodeView {
                 }
             }
             CodeEvent::Archived { .. } => {
-                if let Some(id) = &state.active {
+                if let Some(id) = state.active.as_ref().filter(|id| state.is_here(id)) {
                     self.resume_quietly(id.clone(), cx);
                 }
             }
@@ -4553,6 +4582,8 @@ impl CodeView {
                         .toggled(self.page == Page::Agents)
                         .children(badge(cx))
                         .on_click(cx.listener(|view, _, _, cx| {
+                            // Back to the open agent only when it is one of this
+                            // project's; render keeps another project's off screen.
                             if view.page == Page::Agents {
                                 view.page = Page::Session;
                                 cx.notify();
@@ -4768,7 +4799,7 @@ impl CodeView {
             self.rail_fits()
                 // Choosing where a project lives is one question at a time.
                 && self.page != Page::Start
-                && snapshot.rows.iter().any(|row| !row.archived)
+                && !snapshot.projects.is_empty()
                 && match self.width_class {
                     design::WidthClass::Compact | design::WidthClass::Medium => false,
                     // On the Agents page two panes side by side come before the
@@ -4812,6 +4843,11 @@ impl Render for CodeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = design::tokens(cx);
         let snapshot = self.snapshot(cx);
+        // Another project's agent is never on screen: the page shows this
+        // project's agents instead.
+        if self.page == Page::Session && !snapshot.active_here {
+            self.page = Page::Agents;
+        }
         self.sync_controls(&snapshot, window, cx);
         self.fit_boxes(cx);
         self.sync_new_agent(&snapshot, window, cx);

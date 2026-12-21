@@ -298,29 +298,15 @@
       }
     },
     {
-      "target": "7ac5cf7def029346",
-      "label": "Recent",
-      "role": "Button",
+      "target": "f89f1eebaf0f1505",
+      "label": "Projects",
+      "role": "Heading",
       "visible": true,
-      "checked": true,
       "bounds": {
-        "x": 264.0,
+        "x": 256.0,
         "y": 179.0,
-        "width": 83.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "6b83e8919324bb72",
-      "label": "Archived",
-      "role": "Button",
-      "visible": true,
-      "checked": false,
-      "bounds": {
-        "x": 351.0,
-        "y": 179.0,
-        "width": 100.0,
-        "height": 36.0
+        "width": 255.0,
+        "height": 26.0
       }
     },
     {
@@ -369,6 +355,19 @@
       }
     },
     {
+      "target": "cac4a3ec0c4888f0",
+      "label": "Project garden-site, showing",
+      "role": "Button",
+      "visible": true,
+      "checked": true,
+      "bounds": {
+        "x": 260.0,
+        "y": 205.0,
+        "width": 247.0,
+        "height": 47.0
+      }
+    },
+    {
       "target": "c8c966cffcea70b8",
       "label": "Plugins",
       "role": "Button",
@@ -399,31 +398,6 @@
         "y": 219.0,
         "width": 14.0,
         "height": 14.0
-      }
-    },
-    {
-      "target": "1dbc2db0bfde6fc5",
-      "label": "Resume Garden site",
-      "role": "Button",
-      "visible": true,
-      "checked": false,
-      "bounds": {
-        "x": 260.0,
-        "y": 223.0,
-        "width": 223.0,
-        "height": 47.0
-      }
-    },
-    {
-      "target": "7f4bad3d9bbd7cf9",
-      "label": "Remove Garden site from the list",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 483.0,
-        "y": 228.5,
-        "width": 24.0,
-        "height": 36.0
       }
     },
     {
@@ -460,6 +434,31 @@
       }
     },
     {
+      "target": "75c9479b42d548b7",
+      "label": "Show project old-blog",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 260.0,
+        "y": 254.0,
+        "width": 223.0,
+        "height": 47.0
+      }
+    },
+    {
+      "target": "ae159e4cfed7ec8d",
+      "label": "Remove old-blog from the projects list",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 483.0,
+        "y": 259.5,
+        "width": 24.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "503aeb879d52d71c",
       "label": "Your new project gets a folder of its own. Keep the one below, type another place, or choose a folder. Nothing is made until you start.",
       "visible": true,
@@ -484,19 +483,6 @@
       }
     },
     {
-      "target": "398308fcbf89aca6",
-      "label": "Resume Recipe box",
-      "role": "Button",
-      "visible": true,
-      "checked": false,
-      "bounds": {
-        "x": 260.0,
-        "y": 272.0,
-        "width": 223.0,
-        "height": 47.0
-      }
-    },
-    {
       "target": "3a061b0508262ed4",
       "visible": true,
       "bounds": {
@@ -504,18 +490,6 @@
         "y": 277.0,
         "width": 201.0,
         "height": 17.5
-      }
-    },
-    {
-      "target": "1c0ca0f9cd1fd4c7",
-      "label": "Remove Recipe box from the list",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 483.0,
-        "y": 277.5,
-        "width": 24.0,
-        "height": 36.0
       }
     },
     {
@@ -539,6 +513,19 @@
         "y": 302.0,
         "width": 239.0,
         "height": 28.0
+      }
+    },
+    {
+      "target": "9fdc2ecabeee6bd7",
+      "label": "Show project recipe-box",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 260.0,
+        "y": 303.0,
+        "width": 247.0,
+        "height": 47.0
       }
     },
     {
@@ -607,6 +594,18 @@
       }
     },
     {
+      "target": "ca6653e5affe7023",
+      "label": "Agents in garden-site",
+      "role": "Heading",
+      "visible": true,
+      "bounds": {
+        "x": 256.0,
+        "y": 353.0,
+        "width": 255.0,
+        "height": 26.0
+      }
+    },
+    {
       "target": "8bfd651b341a5c87",
       "visible": true,
       "bounds": {
@@ -626,6 +625,31 @@
         "y": 378.0,
         "width": 432.0,
         "height": 18.0
+      }
+    },
+    {
+      "target": "1dbc2db0bfde6fc5",
+      "label": "Resume Garden site",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 260.0,
+        "y": 383.0,
+        "width": 223.0,
+        "height": 47.0
+      }
+    },
+    {
+      "target": "7f4bad3d9bbd7cf9",
+      "label": "Remove Garden site from the list",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 483.0,
+        "y": 388.5,
+        "width": 24.0,
+        "height": 36.0
       }
     },
     {
@@ -672,7 +696,7 @@
       }
     },
     {
-      "target": "a47c1d0017e73a1d",
+      "target": "fe8a6e45a0a8d930",
       "label": "Folder for the new project",
       "role": "TextInput",
       "visible": true,
@@ -1029,13 +1053,13 @@
       }
     }
   ],
-  "total": 91,
+  "total": 93,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
   "chat_session": "chat-00000000000000000000000000000000-0",
   "code_session": "garden",
-  "revision": "2af5f398b42ad00a",
-  "view": "b544ffed4a25f434"
+  "revision": "857ea6e34901a73f",
+  "view": "46ca2e54fd6b56bc"
 }

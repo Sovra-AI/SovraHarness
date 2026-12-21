@@ -43,13 +43,14 @@ what was decided and what is still open. The rest of the Code tab is in
    Each question takes the keyboard when it opens: Tab reaches its answers, Enter
    presses the one in focus, and Esc starts nothing. Enter alone does not answer,
    so a second press of Enter after **Start** saves nothing.
-3. **Agents** (⌘⇧A, or Ctrl+Shift+A, or `/coding-agents`) shows every agent side
-   by side, each in its own live pane: what it is writing and doing, what it waits
+3. **Agents** (⌘⇧A, or Ctrl+Shift+A, or `/coding-agents`) shows every agent of
+   the project in front side by side, each in its own live pane: what it is writing and doing, what it waits
    for, and a box to write to it. You need not open an agent to follow it, answer
    it or steer it. See [The Agents page](#the-agents-page).
 4. **Notifications.** The bell, the computer's own notification and a connected
    phone say when an agent needs your OK, has a question, finished or got stuck.
-   Clicking one opens that agent. Looking at an agent clears its news.
+   Clicking one opens that agent, and switches to its project when it is another
+   one. Looking at an agent clears its news.
 5. **Bring into project.** Offered each time an agent in its own copy finishes, on
    its pane and under its conversation (or `/bring-in 2` for agent 2), this adds its
    changes to the project. If it changed nothing, Sovra says there is nothing new to
@@ -258,6 +259,44 @@ Not yet checked against the real tools: whether each one refuses an empty
 conversation when nobody is signed in, and which sign-in each offers by itself. A
 helper that accepts the empty conversation while signed out reads *Ready* until its
 first request fails, and then shows **Sign in**.
+
+## Projects
+
+A project is a folder your agents work in. Code shows one project at a time, so
+agents of different projects never mix.
+
+- **Choose a project.** The list at the left starts with **Projects**: every folder
+  an agent has worked in, by name, with how many agents it has. Press one to show its
+  agents. The list's agents and the Agents page then hold only that project's agents,
+  under **Agents in** and its name. The agents of the other projects keep working; they
+  are only out of sight.
+- **Something waiting elsewhere.** A project where an agent needs you, could not
+  finish or finished shows a bell mark and a few words beside its name, such as
+  *1 needs you*. The bell in the top bar and the computer's own notification say what
+  it is; clicking one switches to that project and opens that agent. Opening an agent
+  in any other way (a phone, `/coding-agents`, a skill) switches too.
+- **Several agents in one project.** **New agent** starts in the project in front;
+  its project picker can still choose another, which then comes to the front.
+- **Add a project.** The folder-with-a-plus button at the top of the list opens the
+  Start page. The folder you choose there joins the list and comes to the front.
+- **Remembered.** Code opens on the project you chose last, also after Sovra
+  restarts. It reopens an agent only of that project.
+- **When there is nothing yet.** With no project, the list says so and offers
+  **Open a project**. A project with no agents says *No agents in this project yet*
+  with **Start an agent** in the list, and the Agents page says to press
+  **New agent**.
+- **A long list.** With more than six projects the list shows the one in front, every
+  one where something waits, and others up to six, then **Show all projects**. The
+  search box above finds any project or agent by name or folder.
+- **Tidy the list.** A project with no agent on the list (only archived ones, or none)
+  has an **×** that takes it off. Nothing in its folder changes, and its archived
+  agents stay. Opening an agent there again brings it back.
+- **Which project is in front** shows under **Agents** on the Agents page; pressing
+  it opens the list of projects, also in a narrow window where the list is folded away.
+
+The rules (which projects are listed, which one is in front, what a mark says) are in
+`sovra-core/src/code/projects.rs`. The choice is saved in `code/projects.json` in
+Sovra's data folder.
 
 ## The Agents page
 

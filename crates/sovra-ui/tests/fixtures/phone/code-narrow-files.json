@@ -351,7 +351,7 @@
       }
     },
     {
-      "target": "5d668821bee5cf52",
+      "target": "2d1a8ab98d238555",
       "label": "Find a file by name",
       "role": "TextInput",
       "visible": true,
@@ -706,6 +706,6 @@
   "interface_scale_percent": 100,
   "chat_session": "chat-00000000000000000000000000000000-0",
   "code_session": "garden",
-  "revision": "5b5a178e4d451a5e",
-  "view": "4c57a341c4b87be4"
+  "revision": "294b448041602ff7",
+  "view": "388a5207242ce7bb"
 }
