@@ -13,6 +13,13 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.50.2] — 2026-12-21
+
+- **Chat retries when the connection drops.** If the AI service disconnects before
+  replying, Sovra retries that step with the results it already has. You’ll see
+  **Reconnecting…** if the interruption comes after work has appeared. You can still press **Stop**. A slow phone link also gets more
+  time to receive the desktop’s reply.
+
 ## [0.50.1] — 2026-12-21
 
 - **Find pages in short windows.** When the tour or larger text leaves little
@@ -5536,7 +5543,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.50.1...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.50.2...HEAD
+[0.50.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.50.1...v0.50.2
 [0.50.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.50.0...v0.50.1
 [0.50.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.49.0...v0.50.0
 [0.49.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.48.0...v0.49.0
