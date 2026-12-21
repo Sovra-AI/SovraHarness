@@ -160,6 +160,7 @@ pub(crate) struct RemoteData {
     pub(crate) workspaces: Option<crate::plugins::workspace::WorkspaceHost>,
     /// The person's own folder, where choosing a project's folder begins.
     pub(crate) home: Option<PathBuf>,
+    pub(crate) messaging: Option<crate::connections::ConnectionsRuntime>,
     /// Waiting terminal cards. `None` when this session has no terminal.
     pub(crate) approvals: Option<crate::terminal::PhoneBridge>,
 }
@@ -182,6 +183,7 @@ impl RemoteData {
             workspaces: None,
             home: None,
             approvals: None,
+            messaging: None,
         }
     }
 
@@ -219,7 +221,13 @@ impl RemoteData {
                             .as_ref()
                             .map(crate::terminal::PhoneBridge::waiting)
                             .unwrap_or_default();
-                        Ok(data::messages(thread, before, limit, &calls))
+                        let mut page = data::messages(thread, before, limit, &calls);
+                        if let Some(messaging) = self.messaging
+                            && let Some(cards) = page["approvals"].as_array_mut()
+                        {
+                            cards.extend(messaging.phone_reviews(chat).await);
+                        }
+                        Ok(page)
                     }
                     None => {
                         return failure(
@@ -323,10 +331,16 @@ impl RemoteData {
                 None => Err("Schedules are not running in this session.".to_owned()),
             },
             DataQuery::Approval { chat, id, choice } => {
-                let applied = self
-                    .approvals
-                    .as_ref()
-                    .is_some_and(|approvals| approvals.decide(&chat, &id, &choice));
+                let applied = if id.starts_with("send:") || id.starts_with("renew:") {
+                    match self.messaging {
+                        Some(messaging) => messaging.phone_decision(chat, id, choice).await,
+                        None => false,
+                    }
+                } else {
+                    self.approvals
+                        .as_ref()
+                        .is_some_and(|approvals| approvals.decide(&chat, &id, &choice))
+                };
                 Ok(serde_json::json!({ "applied": applied }))
             }
             DataQuery::Groups {} => match &self.groups {

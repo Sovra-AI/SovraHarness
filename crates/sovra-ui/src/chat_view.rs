@@ -394,7 +394,25 @@ impl ChatPresentation {
             .filter(|(_, view)| view.call.session_id == state.session_id)
             .collect();
         let mut placed = vec![false; terminal.len()];
+        // Reviews are stored separately in creation order. Anchor each one
+        // before the next user turn so later replies remain at the bottom.
+        let mut outbound = state
+            .connections
+            .outbound_messages
+            .iter()
+            .enumerate()
+            .filter(|(_, draft)| draft.session_id == state.session_id)
+            .peekable();
         for (index, message) in state.messages.iter().enumerate() {
+            if message.role == MessageRole::User
+                && let Some(at) = message.occurred_at
+            {
+                while let Some((index, _)) =
+                    outbound.next_if(|(_, draft)| draft.created_at.0 < at.0)
+                {
+                    rows.push(Row::Outbound { index });
+                }
+            }
             let segments = match message.role {
                 MessageRole::User => 1,
                 MessageRole::Assistant => self
@@ -415,15 +433,7 @@ impl ChatPresentation {
                 }
             }
         }
-        rows.extend(
-            state
-                .connections
-                .outbound_messages
-                .iter()
-                .enumerate()
-                .filter(|(_, message)| message.session_id == state.session_id)
-                .map(|(index, _)| Row::Outbound { index }),
-        );
+        rows.extend(outbound.map(|(index, _)| Row::Outbound { index }));
         // Cards whose turn is not in this conversation's messages keep the old place.
         rows.extend(
             terminal
@@ -1792,6 +1802,50 @@ mod tests {
     use sovra_core::Event;
     use sovra_core::models::{UiLanguage, chrome};
     use sovra_runtime::Client;
+
+    #[gpui_kit::test]
+    fn old_reviews_do_not_cover_the_next_report(cx: &mut TestAppContext) {
+        use sovra_core::communications::{MessageDelivery, OutboundMessage};
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut shell = None;
+        let window = cx.open_window(size(px(640.), px(420.)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.unwrap();
+        cx.update_window(window.into(), |_, _, cx| {
+            shell.update(cx, |shell, cx| {
+                let state = &mut shell.state;
+                state.connections.outbound_messages.push(OutboundMessage {
+                    id: "old".into(),
+                    session_id: state.session_id.clone(),
+                    channel: sovra_core::connections::ChannelKind::WhatsApp,
+                    sender: "Me".into(),
+                    recipient: "123".into(),
+                    recipient_label: "Test".into(),
+                    text: "Earlier draft".into(),
+                    delivery: MessageDelivery::Expired,
+                    created_at: sovra_core::Timestamp(1),
+                    expires_at: sovra_core::Timestamp(2),
+                });
+                let mut question = ChatMessage::user("ask", "Research", "Now");
+                question.occurred_at = Some(sovra_core::Timestamp(3));
+                state.messages = vec![
+                    question,
+                    ChatMessage::assistant("report", "Findings", "Now", vec![]),
+                ];
+                shell.chat.sync(state, cx);
+                assert_eq!(shell.chat.rows.first(), Some(&Row::Outbound { index: 0 }));
+                assert!(matches!(
+                    shell.chat.rows.last(),
+                    Some(Row::Message { message: 1, .. })
+                ));
+            });
+        })
+        .unwrap();
+    }
 
     #[gpui_kit::test]
     fn empty_chat_welcomes_and_starters_only_fill_the_composer(cx: &mut TestAppContext) {

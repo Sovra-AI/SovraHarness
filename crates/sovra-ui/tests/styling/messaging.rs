@@ -133,6 +133,28 @@ fn messaging_review_and_settings_work_at_minimum_wide_and_double_size(cx: &mut T
                     session_id: session.clone(),
                     send: true
                 })));
+            let mut expired = draft.clone();
+            expired.delivery = MessageDelivery::Expired;
+            events
+                .send_blocking(Event::Connections(ConnectionEvent::OutboundChanged(
+                    expired,
+                )))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                let id = ("message-review-renew", 0usize);
+                assert!(scroll_into_view(window, &id, "chat-scroll-area", cx));
+                assert!(window.try_find(("message-review-send", 0usize)).is_none());
+                window.click(id, cx);
+            })
+            .unwrap();
+            assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|c| c
+                == Command::Connections(ConnectionCommand::RenewReview {
+                    id: draft.id.clone(),
+                    session_id: session.clone()
+                })));
             let mut receipt = draft.clone();
             receipt.delivery = MessageDelivery::Accepted {
                 message_id: "sent-1".into(),

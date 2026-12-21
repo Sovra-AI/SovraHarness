@@ -56,6 +56,11 @@ pub(crate) fn render(
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
+    let status = if message.delivery == MessageDelivery::Expired {
+        "Review expired. Reconnect in Settings if offline, then review again."
+    } else {
+        message.delivery.label()
+    };
     // A second action row is taller than the conversation on a short window.
     // Tail-follow then clips Send, and a 30px scroll step cannot land on a
     // control that is only a few pixels shorter than the pane.
@@ -103,6 +108,23 @@ pub(crate) fn render(
                 ));
             }));
         }
+    }
+    if message.delivery == MessageDelivery::Expired {
+        let id = message.id.clone();
+        let session_id = message.session_id.clone();
+        let mut renew = design::button(("message-review-renew", index), "Review again", cx)
+            .accessibility_label("Review this draft again without sending it");
+        if short {
+            renew = renew.flex_1().min_w_0();
+        }
+        actions = actions.child(renew.on_click(move |_, _, cx| {
+            let _ = cx.global::<RuntimeClient>().0.send(Command::Connections(
+                ConnectionCommand::RenewReview {
+                    id: id.clone(),
+                    session_id: session_id.clone(),
+                },
+            ));
+        }));
     }
     let trust = trust_prompt(message, trusted).map(|(question, label)| {
         let channel = message.channel;
@@ -216,9 +238,9 @@ pub(crate) fn render(
             div()
                 .id(("message-review-status", index))
                 .test_support()
-                .aria_label(message.delivery.label())
+                .aria_label(status)
                 .sovra_text(TextRole::Caption, cx)
-                .child(message.delivery.label()),
+                .child(status),
         )
         .child(actions)
         .children(trust)

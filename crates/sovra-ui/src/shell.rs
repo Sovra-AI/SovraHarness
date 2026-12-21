@@ -2259,7 +2259,7 @@ impl Shell {
         if self.accept_skill_suggestion(window, cx) {
             return;
         }
-        let text = self.composer_input.read(cx).value().to_string();
+        let mut text = self.composer_input.read(cx).value().to_string();
         if let Some(skill) = self.skills.help_for(&text) {
             let name = skill.name.clone();
             self.clear_composer(window, cx);
@@ -2277,6 +2277,14 @@ impl Shell {
                 if let sovra_core::skills::SkillKind::Action(action) = invocation.skill.kind {
                     self.run_skill_action(action, invocation.arguments, window, cx);
                     return;
+                }
+                // The phone transcript has no desktop clarification buttons.
+                if crate::remote_control_view::is_remote_input(cx)
+                    && sovra_core::is_deep_research_skill(&invocation.skill.name)
+                    && let Some(prompt) =
+                        sovra_core::research::phone_research_prompt(invocation.arguments)
+                {
+                    text = prompt;
                 }
                 // An explicit procedure uses the skill-aware orchestrator even
                 // when this chat was with helpers.

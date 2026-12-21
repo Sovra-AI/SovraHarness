@@ -352,9 +352,34 @@ impl SkillCatalog {
         matches.into_iter().map(|(_, skill)| skill).collect()
     }
 
-    /// Only a leading command is executable; paths, URLs, prose and code stay literal.
+    /// Resolve a leading shortcut or an explicit request to do deep research.
     pub fn resolve<'a>(&self, text: &'a str) -> Result<Option<SkillInvocation<'a>>, SkillError> {
-        let Some(tail) = text.trim_start().strip_prefix('/') else {
+        let text = text.trim_start();
+        let Some(tail) = text.strip_prefix('/') else {
+            // Only a direct request starts the research team. Mentioning the
+            // feature in a question or in pasted text stays ordinary chat.
+            for prefix in [
+                "deep research on ",
+                "deep research: ",
+                "do deep research on ",
+                "please do deep research on ",
+                "can you do deep research on ",
+            ] {
+                if let Some(head) = text.get(..prefix.len())
+                    && head.eq_ignore_ascii_case(prefix)
+                    && let Some(skill) = self.find(crate::DEEP_RESEARCH_SKILL)
+                    && skill.enabled
+                    && skill.builtin
+                {
+                    let arguments = text[prefix.len()..].trim();
+                    if !arguments.is_empty() {
+                        return Ok(Some(SkillInvocation {
+                            skill: skill.clone(),
+                            arguments,
+                        }));
+                    }
+                }
+            }
             return Ok(None);
         };
         let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
