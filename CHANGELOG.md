@@ -13,6 +13,8 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.53.2] — 2026-12-21
+
 ## [0.53.1] — 2026-12-21
 
 - **Short windows keep the newest Code message in view.** Opening More shares the space above the message box with the conversation.
@@ -5628,7 +5630,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.53.1...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.53.2...HEAD
+[0.53.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.53.1...v0.53.2
 [0.53.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.53.0...v0.53.1
 [0.53.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.51.1...v0.52.0
