@@ -431,6 +431,11 @@ async fn work_that_clashes_is_named_and_its_agent_is_asked_to_fit_it() {
             session_id: footer.id.clone(),
         },
     );
+    // The card forgets how the last try went as soon as this one starts.
+    event(&client, |event| {
+        matches!(event, CodeEvent::CopyWorkStarted { session_id } if *session_id == footer.id)
+    })
+    .await;
     let blocked = event(&client, |event| {
         matches!(event, CodeEvent::NotBroughtIn { session_id, .. } if *session_id == footer.id)
             || matches!(event, CodeEvent::GitFailed { session_id, .. } if *session_id == footer.id)

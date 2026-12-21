@@ -873,6 +873,12 @@ pub enum CodeEvent {
         session_id: String,
         files: usize,
     },
+    /// [`CodeCommand::BringIn`] or [`CodeCommand::SaveProjectChanges`] was accepted
+    /// and runs now: what the card said about the last try is old news. Its outcome
+    /// follows as another event.
+    CopyWorkStarted {
+        session_id: String,
+    },
     /// The answer to [`CodeCommand::SuggestFolder`]: a full path, not on disk yet,
     /// where the new project `name` could be saved.
     FolderSuggested {
@@ -1317,7 +1323,8 @@ impl CodeState {
             }
             // The card says why, with what to do; an older failure would only
             // repeat it in other words.
-            CodeEvent::NotBroughtIn { session_id, .. } => {
+            CodeEvent::NotBroughtIn { session_id, .. }
+            | CodeEvent::CopyWorkStarted { session_id } => {
                 self.git.entry(session_id.clone()).or_default().error = None;
             }
             CodeEvent::ProjectChangesSaved { session_id, files } => {

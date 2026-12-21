@@ -29,6 +29,12 @@ pub const UPDATE_SHOWN: &str = "Sovra asked this agent to update its copy from t
 /// changes**.
 pub const SAVE_NOTE: &str = "Saved by Sovra before bringing an agent's work into the project";
 
+/// What a card's note says once the work is in the project.
+pub const BROUGHT_IN: &str = "Its work is in the project.";
+/// What a card's note says once **Save these changes** has saved the project's
+/// changes, so the work can be brought in.
+pub const CHANGES_SAVED: &str = "The project's changes are saved. Bring this work in now.";
+
 /// Bringing work in stopped part way just now and was undone.
 pub const UNDONE: &str = "Bringing this work in stopped part way, so Sovra undid it. The project is exactly as it was. Try Bring into project again.";
 /// An earlier try (Sovra was closed in the middle of it) was found and undone.
@@ -251,12 +257,7 @@ pub fn files_to_save(listed: &[String], dirty: &[String]) -> Result<Vec<String>,
     }
     let mut files = Vec::with_capacity(listed.len());
     for path in listed {
-        let safe = !path.is_empty()
-            && !path.starts_with('/')
-            && !path.starts_with('-')
-            && !path.chars().any(char::is_control)
-            && !path.split(['/', '\\']).any(|part| part == "..");
-        if !safe || !dirty.iter().any(|dirty| dirty == path) {
+        if !safe_to_save(path) || !dirty.iter().any(|dirty| dirty == path) {
             return Err(CHANGED);
         }
         if !files.contains(path) {
@@ -264,6 +265,31 @@ pub fn files_to_save(listed: &[String], dirty: &[String]) -> Result<Vec<String>,
         }
     }
     Ok(files)
+}
+
+/// Whether `path` may be named to **Save these changes**: a path inside the project,
+/// from its top, that git cannot take for an option and that shows as it is.
+#[must_use]
+pub fn safe_to_save(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.starts_with('-')
+        && !path.chars().any(char::is_control)
+        && !path.split(['/', '\\']).any(|part| part == "..")
+}
+
+/// [`save_question`] for a screen that cannot ask the person again with other words
+/// (a paired phone): only when every file shows exactly as it is named and may be
+/// saved, so what the person agrees to is exactly what is saved. `None` means the
+/// changes are saved at the computer.
+#[must_use]
+pub fn save_question_shown_exactly(project: &str, files: &[String]) -> Option<String> {
+    let exact = !files.is_empty()
+        && files.len() <= MAX_SAVE_FILES
+        && files
+            .iter()
+            .all(|path| safe_to_save(path) && visible(path) == path.as_str());
+    exact.then(|| save_question(project, files))
 }
 
 /// The titles of the agents of `project` working in their own copy on one of

@@ -556,6 +556,10 @@ impl Actor {
         if working_there {
             return Err(bring_in::WORKING_IN_PROJECT.into());
         }
+        self.emit(CodeEvent::CopyWorkStarted {
+            session_id: session_id.clone(),
+        })
+        .await;
         if self.git_busy(&session_id) || self.project_git_busy(&session_id, &project) {
             self.emit(CodeEvent::GitFailed {
                 session_id,
@@ -616,6 +620,10 @@ impl Actor {
                 "Wait for this agent to finish, or stop it, then bring its work in.".into(),
             );
         }
+        self.emit(CodeEvent::CopyWorkStarted {
+            session_id: session_id.clone(),
+        })
+        .await;
         if self.git_busy(&session_id) {
             self.emit(CodeEvent::GitFailed {
                 session_id,
