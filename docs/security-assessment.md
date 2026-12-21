@@ -677,6 +677,11 @@ In desktop chat, dropping files or pasting copied files or pictures stages them
 for local preparation. Sending the message shares the prepared content with the
 selected model. Paired phone input cannot paste the desktop clipboard into chat.
 
+A paired phone can read help and suggested drafts for enabled skills. The
+separate Groups help request returns up to 20 group names from the paired
+computer. It carries no member names, notes, invitation codes or keys. Opening
+help does not consult messaging accounts or submit a prompt.
+
 A paired phone can stage a user-selected JPEG in the currently observed chat. The desktop checks the session, revision, chat identity and size, decodes the image using the normal attachment reader, and chooses its own storage ID. Sending the draft uses the saved picture model, or the active chat model when it supports image input and no picture model was assigned. Phone dictation uses the phone’s speech service and supplies editable text.
 
 A paired phone can fetch a sent attachment by its chat and attachment IDs. Each chunk requires a live authenticated session and a matching attachment on a message in an active chat. The phone cannot supply a filesystem path. iPhone previews a temporary private copy. Android grants read access to the selected viewer for that file.

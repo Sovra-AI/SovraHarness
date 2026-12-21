@@ -2292,6 +2292,12 @@ impl Shell {
             return;
         }
         let text = self.composer_input.read(cx).value().to_string();
+        if let Some(skill) = self.skills.help_for(&text) {
+            let name = skill.name.clone();
+            self.clear_composer(window, cx);
+            self.show_skill_help(name, cx);
+            return;
+        }
         match self.skills.resolve(&text) {
             Ok(Some(invocation)) => {
                 if let sovra_core::skills::SkillKind::Workspace { plugin_id } =

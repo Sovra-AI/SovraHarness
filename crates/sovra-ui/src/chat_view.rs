@@ -604,11 +604,17 @@ pub(crate) fn render_chat_column(
         state, transcript, ..
     } = shell;
     let t = design::tokens(cx);
-    let welcome = !state
-        .connections
-        .outbound_messages
-        .iter()
-        .any(|m| m.session_id == state.session_id)
+    let help = shell
+        .skill_menu
+        .help
+        .as_deref()
+        .and_then(|name| shell.skills.find(name));
+    let welcome = help.is_none()
+        && !state
+            .connections
+            .outbound_messages
+            .iter()
+            .any(|m| m.session_id == state.session_id)
         && state.terminal.calls_for(&state.session_id).next().is_none()
         && state.messages.is_empty()
         && shell.composer_input.read(cx).value().is_empty()
@@ -639,7 +645,8 @@ pub(crate) fn render_chat_column(
             }),
         )
         .children(welcome.then(|| render_welcome(state, cx)))
-        .child(transcript.clone().cached(area))
+        .children(help.is_none().then(|| transcript.clone().cached(area)))
+        .children(help.map(|skill| crate::skill_help::render(shell, skill, cx)))
         .children(crate::skill_menu::render(shell, cx).map(|menu| {
             // The menu yields to the message box. A fixed menu plus the thinking
             // row pushed the box below a short window at large text size. One row

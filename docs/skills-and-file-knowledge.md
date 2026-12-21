@@ -6,6 +6,17 @@ Neither an imported skill nor a model's request grants access to new files or to
 
 ## Find and use a skill
 
+Choose **Help & examples** on a skill to see what it does in Chat. You can
+also type its name, such as `table`, or use `/help table` or `/table help`.
+Choose **Use example** to fill the message box. You can change the words
+before pressing Enter. A skill that opens just one page also offers a related
+next step. **Close** returns to the conversation and keeps an existing draft.
+**Replace draft** changes the words in the box. Undo restores them.
+
+Try `group` or “Can you see the group I created?” to see the [Groups](groups.md)
+on this computer. The guide stays out of conversation history and works
+without connecting an AI. If you want to search a WhatsApp group, say WhatsApp.
+
 1. Open **Skills** and search or browse the capability cards.
 2. Choose **Try in chat** to put most skills in your draft as a pill with the skill's
    title and icon. **Try the example** also fills a sample request when the card shows

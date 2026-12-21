@@ -327,6 +327,7 @@ impl sovra_core::MemoryReader for GroupReader {
 }
 
 pub(crate) struct GroupRuntime {
+    pub(crate) summary: tokio::sync::watch::Receiver<String>,
     commands: Sender<GroupCommand>,
     pub(crate) knowledge: GroupKnowledge,
     /// Owns every group task; dropping the runtime cancels them all.
@@ -356,6 +357,7 @@ fn spawner(
 /// The host starts them, hands each incoming request to the group it is about,
 /// and decides which group the Groups page is showing.
 struct Host {
+    summary: tokio::sync::watch::Sender<String>,
     shared: Shared,
     /// Where the network choices are saved, and what they are now.
     network_file: Option<std::path::PathBuf>,
@@ -544,6 +546,12 @@ impl Host {
                 shown: groups.slot == state.shown,
             });
         }
+        self.summary
+            .send_replace(if state.groups.iter().any(|group| group.is_unreadable()) {
+                "Some groups could not be read. Open Groups on your computer to try again.".into()
+            } else {
+                sovra_core::group::group_summary(list.iter().map(|g| g.name.as_str()))
+            });
         let _ = self
             .shared
             .events
@@ -873,6 +881,9 @@ impl GroupRuntime {
         handle: &tokio::runtime::Handle,
     ) -> Self {
         let (commands, receiver) = async_channel::bounded::<GroupCommand>(32);
+        let (summary_tx, summary) = tokio::sync::watch::channel(
+            "Checking this computer’s Sovra groups… Try again in a moment.".to_owned(),
+        );
         let knowledge = GroupKnowledge::default();
         if let Some(model) = services
             .as_ref()
@@ -892,7 +903,9 @@ impl GroupRuntime {
         let readers = knowledge.clone();
         let launch = spawn.clone();
         launch(Box::pin(async move {
+            let unavailable_summary = "I couldn’t check this computer’s groups. Open Groups on the computer to try again.";
             let Some(services) = services else {
+                summary_tx.send_replace(unavailable_summary.into());
                 while let Ok(command) = receiver.recv().await {
                     if matches!(command, GroupCommand::Load) {
                         // Say so instead of leaving "Getting your group ready…".
@@ -916,6 +929,7 @@ impl GroupRuntime {
                 match (services.transport)(network.relay.clone()).await {
                     Ok(transport) => break transport,
                     Err(why) => {
+                        summary_tx.send_replace(unavailable_summary.into());
                         tracing::warn!(problem = why.message(), "groups could not start");
                         // Loads that queued while starting were answered by this try;
                         // anything else is told why it can't be done.
@@ -940,6 +954,7 @@ impl GroupRuntime {
             };
             let (changed, changes) = async_channel::bounded::<()>(1);
             let host = Arc::new(Host {
+                summary: summary_tx,
                 network_file: services.network.clone(),
                 network: Mutex::new(network),
                 shared: Shared {
@@ -990,6 +1005,7 @@ impl GroupRuntime {
             host.shared.transport.close().await;
         }));
         Self {
+            summary,
             commands,
             knowledge,
             _tasks: tasks,
@@ -5243,6 +5259,7 @@ mod tests {
     fn a_full_or_stopped_group_worker_reports_failure_instead_of_dropping_requests() {
         let (commands, receiver) = async_channel::bounded(1);
         let worker = GroupRuntime {
+            summary: tokio::sync::watch::channel(String::new()).1,
             commands,
             knowledge: GroupKnowledge::default(),
             _tasks: Arc::new(std::sync::Mutex::new(tokio::task::JoinSet::new())),

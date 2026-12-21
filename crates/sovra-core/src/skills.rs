@@ -3,6 +3,7 @@
 //! executing agent.
 
 mod builtin;
+mod help;
 #[cfg(test)]
 mod tests;
 
@@ -389,10 +390,18 @@ impl SkillCatalog {
                 skill.name, skill.argument_hint
             )));
         }
-        Ok(Some(SkillInvocation {
-            skill: skill.clone(),
-            arguments,
-        }))
+        let mut skill = skill.clone();
+        let mut arguments = arguments;
+        if skill.name == "groups"
+            && matches!(skill.kind, SkillKind::Action(SkillAction::Groups(_)))
+            && let Some(page) = crate::group::GroupPage::ALL
+                .into_iter()
+                .find(|page| page.id().eq_ignore_ascii_case(arguments))
+        {
+            skill.kind = SkillKind::Action(SkillAction::Groups(page));
+            arguments = "";
+        }
+        Ok(Some(SkillInvocation { skill, arguments }))
     }
 
     /// Standing instruction naming the procedures the model may apply without a `/` command.
@@ -604,7 +613,10 @@ pub fn slash_query(text: &str, caret: usize) -> Option<&str> {
 
 fn score(skill: &Skill, query: &str) -> Option<u8> {
     let title = skill.title.to_lowercase();
-    if query.is_empty() || skill.name == query {
+    if query.is_empty()
+        || skill.name == query
+        || (skill.name == "groups" && help::group_discovery(query))
+    {
         Some(0)
     } else if skill.name.starts_with(query) {
         Some(1)
