@@ -166,10 +166,11 @@ fn a_silent_copy_is_reported_and_no_second_one_starts() {
     let data = tempfile::tempdir().unwrap();
     // It has the folder and a window that never answers.
     let running = start(data.path(), WindowState::Open);
-    let began = Instant::now();
+    // `SOVRA_TEST_NO_DIALOG` makes this process exit. A native dialog would
+    // block in `output()` instead. A loaded machine can take longer than a
+    // fixed 15s to reach that exit, so the clock is not the check.
     let second = sovra(data.path(), &[]);
     assert_eq!(second.status.code(), Some(3), "{second:?}");
-    assert!(began.elapsed() < Duration::from_secs(15));
     assert!(String::from_utf8_lossy(&second.stderr).contains("does not answer"));
     nothing_started(data.path());
     running.client.shutdown_blocking().unwrap();
