@@ -54,6 +54,20 @@ pub(super) fn open_more(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
     }
 }
 
+/// Opens More's Advanced part, which starts closed, when it isn't open yet.
+pub(super) fn open_advanced(
+    window: &mut gpui_kit::Window,
+    pane: &'static str,
+    cx: &mut gpui_kit::App,
+) {
+    open_more(window, cx);
+    if window.try_find("code-more-advanced-part").is_none() {
+        reveal(window, pane, "code-more-advanced", cx);
+        window.click("code-more-advanced", cx);
+        window.render_frame(cx);
+    }
+}
+
 /// Shows the list of agents when it isn't docked already.
 pub(super) fn open_list(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
     if window.try_find("code-session-list").is_none() {
@@ -308,6 +322,7 @@ fn code_folder_picker_rename_and_sessions_work_at_every_size(cx: &mut TestAppCon
                     "the mode is chosen beside the message box, not twice"
                 );
                 reveal(window, "code-composer", "code-mode-chip", cx);
+                open_advanced(window, "code-strip-scroll", cx);
                 reveal(window, "code-strip-scroll", "code-copy-draft", cx);
             })
             .unwrap();
@@ -389,6 +404,7 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
             Some("Saving draft")
         );
         open_more(window, cx);
+        open_advanced(window, "code-strip-scroll", cx);
         reveal(window, "code-strip-scroll", "code-copy-draft", cx);
         window.click("code-copy-draft", cx);
         assert_eq!(
@@ -425,6 +441,7 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
     deliver(&events, CodeEvent::Opened(b), cx);
     cx.update_window(window.into(), |_, window, cx| {
         open_more(window, cx);
+        open_advanced(window, "code-strip-scroll", cx);
         reveal(window, "code-strip-scroll", "code-copy-draft", cx);
         window.click("code-copy-draft", cx);
         assert_eq!(
@@ -446,6 +463,7 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
     deliver(&events, CodeEvent::Opened(a), cx);
     cx.update_window(window.into(), |_, window, cx| {
         open_more(window, cx);
+        open_advanced(window, "code-strip-scroll", cx);
         reveal(window, "code-strip-scroll", "code-copy-draft", cx);
         window.click("code-copy-draft", cx);
         assert_eq!(
@@ -4025,13 +4043,21 @@ fn the_composer_is_one_box_and_the_conversation_keeps_its_room(cx: &mut TestAppC
             for (field, choice) in [
                 ("code-model-field", "code-model"),
                 ("code-thinking-field", "code-thinking-level"),
+                ("code-mode-field", "code-more-mode"),
                 ("code-language-field", "code-language"),
             ] {
+                if choice == "code-language" {
+                    open_advanced(window, "code-strip-scroll", cx);
+                }
                 reveal(window, "code-strip-scroll", choice, cx);
                 let (field, choice) = (window.find(field).bounds(), window.find(choice).bounds());
+                // Beside its name where they fit, under it where they don't.
                 assert!(
-                    field.top() + px(8.) < choice.top(),
-                    "each choice in More sits under its name at {at}: {field:?} vs {choice:?}"
+                    field.top() <= choice.top()
+                        && choice.bottom() <= field.bottom() + px(1.)
+                        && field.left() <= choice.left()
+                        && choice.right() <= field.right() + px(1.),
+                    "each choice in More sits in its own row at {at}: {field:?} vs {choice:?}"
                 );
             }
             reveal(window, "code-strip-scroll", "code-more-close", cx);
@@ -4125,6 +4151,7 @@ fn another_helper_is_chosen_under_more_and_says_where_it_stands_at_every_size(
             assert!(window.try_find("code-model").is_none());
             assert!(window.try_find("code-thinking-level").is_none());
             assert!(window.try_find("code-manage-models").is_none());
+            open_advanced(window, "code-strip-scroll", cx);
             reveal(window, "code-strip-scroll", "code-language", cx);
         })
         .unwrap();
@@ -4397,3 +4424,5 @@ fn a_missing_helper_is_installed_with_one_press_at_every_size(cx: &mut TestAppCo
 
 #[path = "code_change_while_running.rs"]
 mod code_change_while_running;
+#[path = "code_more.rs"]
+mod code_more;

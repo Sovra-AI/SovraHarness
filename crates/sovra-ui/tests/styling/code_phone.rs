@@ -1117,12 +1117,29 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
     let more = desk.press(cx, "Button", &more_name);
     assert!(has(&more, "Group", readout::MORE), "{}", names(&more));
     assert!(has(&more, "Button", "Rename"));
-    assert!(has(&more, "Button", "Archive"));
+    assert!(has(&more, "Button", sovra_core::code::more::ARCHIVE));
+    // The parts come in a fixed order: the everyday ones first, Advanced closed.
+    let headings = named(&more, "Heading");
+    assert_eq!(
+        headings,
+        [
+            sovra_core::code::more::MoreSection::HowItWorks.title(),
+            sovra_core::code::more::MoreSection::Saving.title(),
+        ],
+        "{}",
+        names(&more)
+    );
+    assert_eq!(
+        anywhere(&more, "Button", sovra_core::code::more::ADVANCED_BUTTON)
+            .expect("the Advanced button")["checked"],
+        false
+    );
     // Each setting says what it is set to: a picker's own text is never reported.
     for setting in [
-        "Code session model: Use the chat model",
-        "Language for new code: Let the helper decide",
+        "Who does the coding: Sovra",
+        "Code session model: Same as chat",
         "How much the helper thinks: Think a little",
+        "How much it asks: Edits allowed",
     ] {
         assert!(
             has(&more, "ComboBox", setting),
@@ -1130,7 +1147,38 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
             names(&more)
         );
     }
+    assert!(!has(
+        &more,
+        "ComboBox",
+        "Language for new code: Let the helper decide"
+    ));
     keep("code-more", &more);
+    // Advanced opens with one press and holds the rest.
+    let advanced = desk.press(cx, "Button", sovra_core::code::more::ADVANCED_BUTTON);
+    assert_eq!(
+        anywhere(&advanced, "Button", sovra_core::code::more::ADVANCED_BUTTON)
+            .expect("the Advanced button")["checked"],
+        true
+    );
+    for setting in [
+        "Helper style: Project default",
+        "Language for new code: Let the helper decide",
+    ] {
+        assert!(
+            has(&advanced, "ComboBox", setting),
+            "{setting}: {}",
+            names(&advanced)
+        );
+    }
+    for button in ["Show thinking", "Copy draft", "Instructions · 0"] {
+        assert!(
+            has(&advanced, "Button", button),
+            "{button}: {}",
+            names(&advanced)
+        );
+    }
+    keep("code-more-advanced", &advanced);
+    desk.press(cx, "Button", sovra_core::code::more::ADVANCED_BUTTON);
     // A setting opens its choices, each one something to press.
     let choices = desk.press(cx, "ComboBox", "How much the helper thinks: Think a little");
     keep("code-more-choices", &choices);
@@ -1580,7 +1628,10 @@ fn a_phone_changes_the_chat_and_code_model_by_pressing_its_name(cx: &mut TestApp
         has(
             &more,
             "ComboBox",
-            &readout::setting_label(readout::SETTING_MODEL, readout::CHAT_MODEL)
+            &readout::setting_label(
+                readout::SETTING_MODEL,
+                &sovra_core::code::more::same_as_chat(Some("Field notes"))
+            )
         ),
         "{}",
         names(&more)
@@ -1592,7 +1643,7 @@ fn a_phone_changes_the_chat_and_code_model_by_pressing_its_name(cx: &mut TestApp
         names(&code_choices)
     );
     for name in [
-        readout::CHAT_MODEL,
+        "Same as chat (Field notes)",
         "Garden writer",
         "Field notes",
         "Kitchen helper",
