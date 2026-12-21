@@ -13,6 +13,12 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.50.1] — 2026-12-21
+
+- **Find pages in short windows.** When the tour or larger text leaves little
+  room, scroll the sidebar to reach pages, conversations and your profile.
+  Team cards and the question field in My AIs now fit narrower columns.
+
 ## [0.50.0] — 2026-12-21
 
 - **Work that can't go into the project yet says why, and what to do.** When two
@@ -5530,7 +5536,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.50.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.50.1...HEAD
+[0.50.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.50.0...v0.50.1
 [0.50.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.49.0...v0.50.0
 [0.49.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.48.0...v0.49.0
 [0.48.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.47.0...v0.48.0
