@@ -292,7 +292,8 @@ impl GitPanel {
                 )
                 .into_any_element();
         }
-        design::button("code-git-files", words.clone(), cx)
+        // At its own width, at the start of the line, like the status it replaces.
+        let button = design::button("code-git-files", words.clone(), cx)
             .ghost()
             .icon(if self.files_open {
                 IconName::ChevronDown
@@ -308,8 +309,8 @@ impl GitPanel {
             .on_click(cx.listener(|panel, _, _, cx| {
                 panel.files_open = !panel.files_open;
                 cx.notify();
-            }))
-            .into_any_element()
+            }));
+        h_flex().min_w_0().child(button).into_any_element()
     }
 
     /// The branch, and how far it is ahead of or behind the one it follows.
