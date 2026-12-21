@@ -981,6 +981,7 @@ async fn serve(
         events.clone(),
         &handle,
         remote_control::RemoteData {
+            groups: Some(groups.summary.clone()),
             artifacts: Some(artifact_library.clone()),
             files: files.clone(),
             memory: memory.clone(),

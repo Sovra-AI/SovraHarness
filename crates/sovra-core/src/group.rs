@@ -36,6 +36,7 @@ pub use fold::{
 };
 pub use guide::{
     BENEFITS, Benefit, FirstStep, GroupPage, HOW_IT_WORKS, PRIVACY_PROMISE, WHAT_IS_A_GROUP,
+    group_summary,
 };
 pub use keys::{
     ContentHash, DeviceId, GroupId, KeyParseError, OpHash, PersonId, Signature, SignatureVerifier,

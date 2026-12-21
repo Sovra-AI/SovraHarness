@@ -2856,6 +2856,12 @@ fn every_role_reads_its_own_plain_words_and_the_picker_offers_all_four() {
         });
         assert_eq!(view.role_notice().is_some(), notice, "computer {n}");
         assert_eq!(view.can_add(), adds, "computer {n}");
+        assert_eq!(
+            view.first_steps()
+                .iter()
+                .any(|s| s.page == Some(GroupPage::Notes)),
+            adds
+        );
     }
     let invite = PendingInvite {
         id: InviteId([0; 32]),

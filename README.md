@@ -142,7 +142,7 @@ Train a small model or teach a downloaded chat model with your text.
 
 <table>
   <tr>
-    <td width="33%" valign="top"><b>Skills</b><br>Ready-made tasks. Try one in chat.</td>
+    <td width="33%" valign="top"><b>Skills</b><br>Try Help &amp; examples. Type <code>group</code> in Chat.</td>
     <td width="33%" valign="top"><b>Code</b><br><a href="docs/coding-agents.md">Run coding agents side by side</a>, also from your phone.</td>
     <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed. See patterns.</td>
   </tr>

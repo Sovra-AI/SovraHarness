@@ -40,6 +40,7 @@ fn helper_setup(
 
 #[derive(Debug, Default)]
 pub(crate) struct MenuState {
+    pub(crate) help: Option<String>,
     pub(crate) selected: usize,
     pub(crate) dismissed: bool,
     pub(crate) notice: Option<String>,
@@ -52,7 +53,7 @@ impl Shell {
     /// The skills the slash menu offers, borrowed from the catalogue: this runs on
     /// every key press and every frame, so nothing is copied.
     pub(crate) fn skill_matches(&self, cx: &gpui_kit::App) -> Option<Vec<&Skill>> {
-        if self.skill_menu.dismissed {
+        if self.skill_menu.dismissed || self.skill_menu.help.is_some() {
             return None;
         }
         let input = self.composer_input.read(cx);
@@ -162,6 +163,11 @@ impl Shell {
 
     pub(crate) fn composer_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.skill_menu = MenuState {
+            help: if self.composer_input.read(cx).value().is_empty() {
+                self.skill_menu.help.take()
+            } else {
+                None
+            },
             annotated_draft: self.skill_menu.annotated_draft.take(),
             ..MenuState::default()
         };
@@ -692,6 +698,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if key == "escape" && self.skill_menu.help.take().is_some() {
+            cx.stop_propagation();
+            window.prevent_default();
+            cx.notify();
+            return;
+        }
         let Some(matches) = self.skill_matches(cx) else {
             cx.propagate();
             return;
@@ -804,6 +816,112 @@ mod tests {
                 .focus(window, cx);
         });
         window.render_frame(cx);
+    }
+
+    #[gpui_kit::test]
+    fn group_questions_and_typo_open_local_help_then_stage_the_chosen_page(
+        cx: &mut TestAppContext,
+    ) {
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.read(cx).models().update(cx, |models, cx| {
+                models.apply_group_event(
+                    sovra_core::group::GroupEvent::Memberships(vec![
+                        sovra_core::group::GroupSummary {
+                            group: sovra_core::group::GroupId([1; 32]),
+                            name: "Garden club".into(),
+                            people: 2,
+                            you: "private name".into(),
+                            shown: true,
+                            new: 0,
+                        },
+                    ]),
+                    cx,
+                );
+            });
+            for query in ["groujp", "can you see the group I created?", "/help groups"] {
+                draft(&shell, query, window, cx);
+                shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+                window.render_frame(cx);
+                let names = window.find("chat-group-names").label().unwrap().to_string();
+                assert!(names.contains("Garden club"));
+                assert!(!names.contains("private name"));
+                assert_eq!(shell.read(cx).state.messages.len(), 0);
+                assert_eq!(shell.read(cx).state.active_tab, NavTab::Chat);
+            }
+            reveal_inside(
+                window,
+                "chat-skill-help",
+                &("skill-help-example", 2usize),
+                1280.,
+                820.,
+                cx,
+            );
+            window.click(("skill-help-example", 2usize), cx);
+            assert_eq!(
+                shell.read(cx).composer_input.read(cx).value().as_ref(),
+                "/groups ask"
+            );
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Chat);
+            shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Groups);
+            assert!(shell.read(cx).composer_input.read(cx).value().is_empty());
+        })
+        .unwrap();
+        assert!(
+            !sent(&commands)
+                .iter()
+                .any(|cmd| matches!(cmd, Command::RunPrompt { .. } | Command::Connections(_)))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn help_from_skills_keeps_the_draft_and_chat_help_fits_both_themes(cx: &mut TestAppContext) {
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            draft(&shell, "keep these words", window, cx);
+            shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
+            window.render_frame(cx);
+            click_visible(window, "skill-search", cx);
+            window.input("groujp", cx);
+            window.render_frame(cx);
+            let index = card_with_title(window, "Sovra Groups for family or work");
+            click_visible(window, ("skill-help", index), cx);
+            window.render_frame(cx);
+            assert!(window.find("chat-skill-help").visible());
+            window.click("close-skill-help", cx);
+            assert_eq!(
+                shell.read(cx).composer_input.read(cx).value().as_ref(),
+                "keep these words"
+            );
+        })
+        .unwrap();
+        for (w, h, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+            let (shell, window) = open(cx, size(px(w), px(h)));
+            cx.update_window(window.into(), |_, window, cx| {
+                design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+                for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                    Theme::change(mode, Some(window), cx);
+                    draft(&shell, "group", window, cx);
+                    shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+                    window.render_frame(cx);
+                    let bounds = window.find("chat-skill-help").bounds();
+                    assert!(
+                        bounds.left() >= px(0.)
+                            && bounds.right() <= px(w)
+                            && bounds.size.height > px(0.)
+                            && bounds.bottom() <= px(h),
+                        "{bounds:?}"
+                    );
+                    assert!(window.find("chat-composer-input").visible());
+                }
+            })
+            .unwrap();
+        }
     }
 
     #[gpui_kit::test]

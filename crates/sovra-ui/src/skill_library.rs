@@ -1201,6 +1201,7 @@ fn card(
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let name = skill.name.clone();
+    let help_name = name.clone();
     let run_name = name.clone();
     let example_name = name.clone();
     let toggle_name = name.clone();
@@ -1256,6 +1257,7 @@ fn card(
     } else {
         "Try in chat"
     };
+    let help_label = format!("Help and examples for {}", copy.friendly_title);
     let primary_accessible_label = format!("{primary_cta_label}: {}", copy.friendly_title);
 
     let mut card = v_flex()
@@ -1423,6 +1425,14 @@ fn card(
                     } else {
                         shell.stage_skill(&run_name, arguments, window, cx);
                     }
+                })),
+        )
+        .child(
+            design::button(("skill-help", index), "Help & examples", cx)
+                .small()
+                .accessibility_label(help_label)
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.show_skill_help(help_name.clone(), cx);
                 })),
         )
         .children(show_example.then(|| {

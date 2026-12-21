@@ -122,8 +122,9 @@ into the box.
    then **Use this model**. If the model still needs a key, press **Add your key**.
 3. Ask a simple question in Chat. A successful connection check alone does not
    prove that the provider allows inference or has available credit.
-4. Open **Skills** to find capabilities in plain words. **Try in chat** or
-   **Try the example** starts one.
+4. Open **Skills** and choose **Help & examples**. Pick a suggestion, edit
+   the words and press Send. You can also type `group` in Chat to see what you
+   can do with [Groups](groups.md), even before connecting an AI.
 
 The [Models guide](models.md) explains keys, discovery, costs and capabilities.
 Install Ollama once; Sovra starts its local server when you test, refresh,

@@ -210,7 +210,45 @@ pub struct FirstStep {
     pub page: Option<GroupPage>,
 }
 
+/// Names only, rendered as plain text. Keep phone responses small even with
+/// many memberships, and never include people, invitations or group content.
+pub fn group_summary<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
+    use std::fmt::Write as _;
+    let mut names = names.into_iter().peekable();
+    if names.peek().is_none() {
+        return "I can’t see any Sovra groups on this computer. Open Groups to start one or join with an invitation.".into();
+    }
+    let mut summary = String::from("Sovra groups on this computer");
+    for name in names.by_ref().take(20) {
+        let _ = write!(summary, "\n• {name}");
+    }
+    if names.next().is_some() {
+        summary.push_str("\nOpen Groups to see the full list.");
+    }
+    summary
+}
+
 impl GroupsView {
+    /// A live answer in chat, kept out of saved messages and model context.
+    pub fn chat_summary(&self) -> String {
+        if self.unavailable.is_some() {
+            return "I couldn’t check this computer’s groups. Open Groups to try again.".into();
+        }
+        if !self.loaded && self.memberships.is_empty() {
+            return "Checking this computer’s Sovra groups…".into();
+        }
+        let active = self
+            .group
+            .iter()
+            .filter(|group| !self.memberships.iter().any(|m| m.group == group.group));
+        group_summary(
+            self.memberships
+                .iter()
+                .map(|m| m.name.as_str())
+                .chain(active.map(|g| g.name.as_str())),
+        )
+    }
+
     /// The page shown first: an admin alone in a new group invites someone,
     /// everyone else lands on the shared notes.
     pub fn starting_page(&self) -> GroupPage {
@@ -240,7 +278,9 @@ impl GroupsView {
         if manage {
             steps.push(step("Invite someone", invited, GroupPage::Invite));
         }
-        steps.push(step("Share your first note", shared, GroupPage::Notes));
+        if self.can_add() {
+            steps.push(step("Share your first note", shared, GroupPage::Notes));
+        }
         if manage && invited {
             steps.push(step(
                 "Make a second admin",
@@ -266,6 +306,19 @@ fn step(title: &'static str, done: bool, page: GroupPage) -> FirstStep {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_help_distinguishes_startup_empty_failure_and_a_long_list() {
+        let mut view = GroupsView::default();
+        assert!(view.chat_summary().contains("Checking"));
+        view.loaded = true;
+        assert!(view.chat_summary().contains("start one"));
+        view.unavailable = Some(crate::group::GroupProblem::Other("private".into()));
+        assert!(view.chat_summary().contains("try again"));
+        let many = group_summary(["Garden"; 21]);
+        assert_eq!(many.matches("Garden").count(), 20);
+        assert!(many.contains("full list"));
+    }
 
     #[test]
     fn every_page_says_what_it_is_and_how_to_use_it() {

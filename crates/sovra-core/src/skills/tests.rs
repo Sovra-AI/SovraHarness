@@ -813,3 +813,92 @@ fn bringing_work_in_and_updating_a_copy_are_skills_with_shortcuts_and_cards() {
         );
     }
 }
+
+#[test]
+fn group_discovery_stays_here_without_swallowing_other_tasks() {
+    let catalog = SkillCatalog::default();
+    assert_eq!(catalog.search("groujp")[0].name, "groups");
+    for text in [
+        "group",
+        "Groups!",
+        "groujp",
+        "gropS",
+        "my groups",
+        "Help with Groups",
+        "Can you see a group I creat?",
+        "Can you see the group I just created called Family?",
+        "List my Sovra groups",
+        "What groups am I in?",
+        "Show me my groups",
+        "/help groups",
+        "/groups help",
+        "groups help",
+        "what can I do with groups?",
+    ] {
+        assert_eq!(
+            catalog.help_for(text).map(|s| s.name.as_str()),
+            Some("groups"),
+            "{text}"
+        );
+    }
+    for text in [
+        "Can you see the group I made on WhatsApp?",
+        "Show my Telegram groups",
+        "What groups of animals live in Africa?",
+        "group these receipts by month",
+        "List my groups of files",
+        "show my group messages",
+        "send my group a note",
+        "/groups",
+        "/groups invite",
+        "/web groups",
+        "please explain group theory",
+        "/tmp/groups",
+    ] {
+        assert!(catalog.help_for(text).is_none(), "{text}");
+    }
+}
+
+#[test]
+fn every_skill_offers_help_and_distinct_resolvable_drafts() {
+    let mut skills = builtin_skills();
+    skills.push(installed("my-recipe", "Write a recipe.", &[]));
+    let catalog = SkillCatalog::new(skills).unwrap();
+    for skill in catalog.skills() {
+        for text in [
+            skill.name.clone(),
+            format!("/help {}", skill.name),
+            format!("/{} help", skill.name),
+        ] {
+            assert_eq!(catalog.help_for(&text), Some(skill), "{text}");
+        }
+        let help = skill.help();
+        assert_ne!(help, "");
+        let drafts = skill.examples();
+        assert!(drafts.len() >= 2, "{}", skill.name);
+        for (i, draft) in drafts.iter().enumerate() {
+            assert!(!drafts[..i].contains(draft), "{draft}");
+            assert!(
+                catalog
+                    .resolve(draft)
+                    .unwrap_or_else(|e| panic!("{draft}: {e}"))
+                    .is_some(),
+                "{draft}"
+            );
+        }
+    }
+    for page in crate::group::GroupPage::ALL {
+        let command = format!("/groups {}", page.id());
+        assert!(
+            catalog
+                .find("groups")
+                .unwrap()
+                .examples()
+                .contains(&command)
+        );
+        assert_eq!(
+            catalog.resolve(&command).unwrap().unwrap().skill.kind,
+            SkillKind::Action(SkillAction::Groups(page))
+        );
+    }
+}

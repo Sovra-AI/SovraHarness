@@ -142,6 +142,7 @@ pub(crate) type OpenChat = Arc<std::sync::Mutex<Option<String>>>;
 /// the composition root. Missing pieces answer with empty lists, not errors.
 #[derive(Clone)]
 pub(crate) struct RemoteData {
+    pub(crate) groups: Option<tokio::sync::watch::Receiver<String>>,
     pub(crate) files: Option<Arc<dyn sovra_core::files::FileStore>>,
     pub(crate) artifacts: Option<crate::artifacts::ArtifactRuntime>,
     pub(crate) memory: Option<Arc<dyn MemoryStore>>,
@@ -168,6 +169,7 @@ impl RemoteData {
     #[cfg(test)]
     pub(crate) fn none() -> Self {
         Self {
+            groups: None,
             memory: None,
             files: None,
             artifacts: None,
@@ -327,6 +329,10 @@ impl RemoteData {
                     .is_some_and(|approvals| approvals.decide(&chat, &id, &choice));
                 Ok(serde_json::json!({ "applied": applied }))
             }
+            DataQuery::Groups {} => match &self.groups {
+                Some(summary) => Ok(serde_json::json!({ "summary": &*summary.borrow() })),
+                None => Err("Groups are unavailable on this computer.".into()),
+            },
             DataQuery::Skills {} => Ok(data::skills(self.skills.read().await.skills())),
             DataQuery::Agents { limit } => match &self.agents {
                 Some((board, commands)) => {

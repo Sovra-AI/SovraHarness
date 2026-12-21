@@ -18,7 +18,7 @@ use gpui_kit::{
 };
 use sovra_core::group::{
     BENEFITS, DetailStatus, FIND_NOTES_FROM, FIND_PEOPLE_FROM, FederatedSettings, GroupCommand,
-    GroupEvent, GroupPage, HOW_IT_WORKS, InviteKind, InvitePreview, NOTES_PAGE, OpHash,
+    GroupEvent, GroupId, GroupPage, HOW_IT_WORKS, InviteKind, InvitePreview, NOTES_PAGE, OpHash,
     PRIVACY_PROMISE, PairingStage, ROLE_CHOICES, Reachability, Role, SharedDetail, WHAT_IS_A_GROUP,
     check_relay, check_share, correction_targets, relay_summary, removal_warning, role_explained,
     role_name, time_left_label,
@@ -27,7 +27,7 @@ use sovra_core::models::ChromeKey;
 use sovra_core::{Command, Timestamp};
 
 use crate::RuntimeClient;
-use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
 use crate::model_connection_editor::field;
 use crate::models_view::{ModelsView, caption, pill};
 
@@ -58,7 +58,21 @@ enum Picker {
     Circle,
 }
 
+/// Keep in-progress work in memory with its original audience while switching
+/// groups. Never let a private note reappear under another group's Everyone.
+struct GroupDrafts {
+    note: String,
+    with: Option<sovra_core::group::PersonId>,
+    department: Option<OpHash>,
+    shared: Option<NoteDraft>,
+    question: String,
+    invitee: String,
+    role: Role,
+}
+
 pub(crate) struct GroupsForm {
+    draft_group: Option<GroupId>,
+    drafts: std::collections::BTreeMap<GroupId, GroupDrafts>,
     group_name: Entity<InputState>,
     your_name: Entity<InputState>,
     computer_name: Entity<InputState>,
@@ -81,7 +95,7 @@ pub(crate) struct GroupsForm {
     correction_sent: Option<OpHash>,
     /// "Use my own relay": the address being typed.
     relay: Entity<InputState>,
-    _edit_changes: [gpui_kit::Subscription; 2],
+    _edit_changes: [gpui_kit::Subscription; 3],
     /// "Try again" was pressed while Groups could not start.
     retrying: bool,
     share: Entity<InputState>,
@@ -145,14 +159,15 @@ struct NoteDraft {
 /// Parts of the page that stay folded until someone asks for them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Panel {
-    /// "How do groups work?" opened again from inside a group.
+    Switcher,
+    Connection,
+    /// Overview and the current group’s getting started checklist.
     Explain,
     /// "More…" shows the rarely used pages beside the everyday four.
     MorePages,
     /// "More ways to invite": an admin link and adding your own computers.
     MoreInvite,
-    /// "How do I use this page?": the numbered steps of the open page. Open by
-    /// itself while a new group is still getting started.
+    /// Numbered steps for the open page.
     HowTo,
     /// "Relay settings…" under the connection card.
     Relay,
@@ -164,8 +179,6 @@ const PEOPLE_PAGE: usize = 20;
 const PICKER_NAMES: usize = 12;
 
 impl GroupsForm {
-    /// Another group came on screen: nothing half-done in the last one (a leave
-    /// question, a chosen person, ticked circle members) is about this one.
     /// Ends the wait for `which`, leaving the other kind of start alone.
     fn stop(&mut self, which: Starting) {
         if self.starting == Some(which) {
@@ -173,24 +186,24 @@ impl GroupsForm {
         }
     }
 
+    /// Pending actions belong to the previous group. Drafts and their
+    /// recipients switch together before the next draw in `settle_group_inputs`.
     fn reset_for_another_group(&mut self) {
         self.confirm_leave = false;
         self.confirm_remove = None;
-        self.share_with = None;
-        self.share_department = None;
         self.department_members.clear();
         self.correcting = None;
         self.correction_sent = None;
         self.unsettled_correction = None;
         self.pending_note = None;
         self.unsettled_note = None;
-        self.shared_note = None;
         self.asking = None;
         self.circle_sent = None;
         self.circle_problem = None;
         self.notes_shown = NOTES_PAGE;
         self.people_shown = PEOPLE_PAGE;
         self.whole_lists.clear();
+        self.open.clear();
         self.page = None;
     }
 
@@ -251,8 +264,15 @@ impl GroupsForm {
                     }
                 })
             };
-        let edit_changes = [notify(&correction, window, cx), notify(&relay, window, cx)];
+        let ask = input("For example: Who is our dentist?", window, cx);
+        let edit_changes = [
+            notify(&correction, window, cx),
+            notify(&relay, window, cx),
+            notify(&ask, window, cx),
+        ];
         Self {
+            draft_group: None,
+            drafts: std::collections::BTreeMap::new(),
             invite_role: Role::Member,
             correcting: None,
             correction,
@@ -284,7 +304,7 @@ impl GroupsForm {
             clear: Vec::new(),
             people_shown: PEOPLE_PAGE,
             whole_lists: std::collections::BTreeSet::new(),
-            ask: input("For example: Who is our dentist?", window, cx),
+            ask,
             join_code: input("For example: 123 456", window, cx),
             share_with: None,
             share_department: None,
@@ -353,6 +373,43 @@ fn heading(text: impl Into<SharedString>, cx: &gpui_kit::App) -> gpui_kit::Div {
 /// Plain sentences that should wrap, not truncate.
 fn words(text: impl Into<SharedString>, cx: &gpui_kit::App) -> gpui_kit::Div {
     caption(text, cx).w_full().min_w_0().whitespace_normal()
+}
+
+/// An example is an editable, undoable starting point. Never replace a
+/// draft, even if text arrived since the button was drawn.
+fn draft_examples(
+    input: &Entity<InputState>,
+    examples: [(&'static str, &'static str, &'static str); 2],
+    cx: &mut Context<ModelsView>,
+) -> Option<AnyElement> {
+    if !input.read(cx).value().is_empty() {
+        return None;
+    }
+    let t = design::tokens(cx);
+    let mut row = h_flex()
+        .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .gap(t.space.compact)
+        .child(caption("Try an example", cx));
+    for (id, label, example) in examples {
+        let input = input.clone();
+        row = row.child(
+            design::button(id, label, cx)
+                .small()
+                .accessibility_label(format!("{label}. Fill in an example. {example}"))
+                .on_click(cx.listener(move |_, _, window, cx| {
+                    input.update(cx, |state, cx| {
+                        if state.value().is_empty() {
+                            state.replace_all(example, window, cx);
+                        }
+                        state.focus(window, cx);
+                    });
+                    cx.notify();
+                })),
+        );
+    }
+    Some(row.into_any_element())
 }
 
 /// "1  Do this", "2  Then this": numbered steps anyone can follow.
@@ -654,23 +711,71 @@ impl ModelsView {
     /// has typed something else there since.
     pub(crate) fn settle_group_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let form = &mut self.groups_form;
-        if form.clear.is_empty() {
-            return;
-        }
         for (input, kept) in std::mem::take(&mut form.clear) {
             if input.read(cx).value().trim() != kept {
                 continue;
             }
             input.update(cx, |input, cx| input.set_value("", window, cx));
-            if input == self.groups_form.department_name {
-                self.groups_form.department_members.clear();
+            if input == form.department_name {
+                form.department_members.clear();
             }
         }
+
+        let current = self.groups.group.as_ref().map(|group| group.group);
+        if current == form.draft_group {
+            return;
+        }
+        if let Some(previous) = form.draft_group {
+            form.drafts.insert(
+                previous,
+                GroupDrafts {
+                    note: form.share.read(cx).value().to_string(),
+                    with: form.share_with.take(),
+                    department: form.share_department.take(),
+                    shared: form.shared_note.take(),
+                    question: form.ask.read(cx).value().to_string(),
+                    invitee: form.invite_name.read(cx).value().to_string(),
+                    role: form.invite_role,
+                },
+            );
+        }
+        form.draft_group = current;
+        let saved = current.and_then(|group| form.drafts.remove(&group));
+        form.share_with = saved.as_ref().and_then(|draft| draft.with);
+        form.share_department = saved.as_ref().and_then(|draft| draft.department);
+        form.invite_role = saved.as_ref().map_or(Role::Member, |draft| draft.role);
+        // Reset undo history with the form, so Undo can't recover words from
+        // a different group. Programmatic set_value does not emit Change.
+        for (input, text) in [
+            (&form.share, saved.as_ref().map(|draft| draft.note.as_str())),
+            (
+                &form.ask,
+                saved.as_ref().map(|draft| draft.question.as_str()),
+            ),
+            (
+                &form.invite_name,
+                saved.as_ref().map(|draft| draft.invitee.as_str()),
+            ),
+        ] {
+            input.update(cx, |input, cx| {
+                input.set_value(text.unwrap_or_default().to_owned(), window, cx);
+            });
+        }
+        form.shared_note = saved.and_then(|draft| draft.shared);
+        form.drafts.retain(|id, _| {
+            self.groups
+                .memberships
+                .iter()
+                .any(|group| group.group == *id)
+        });
     }
 
-    /// Opens one page inside the group (from the Skills page or a "Do this" step).
+    /// Opens a group task directly, including from Skills and Getting started.
     pub(crate) fn open_group_page(&mut self, page: GroupPage, cx: &mut Context<Self>) {
         self.groups_form.page = Some(page);
+        for panel in [Panel::Explain, Panel::HowTo, Panel::Switcher] {
+            self.groups_form.open.remove(&panel);
+        }
         cx.notify();
     }
 
@@ -704,16 +809,18 @@ impl ModelsView {
             .mx_auto()
             .flex_shrink_0()
             .gap(t.space.medium)
-            .child(
-                design::page_header(
-                    title,
-                    "Share with your family or team, simply and privately.",
-                    cx,
+            .when(self.groups.group.is_none(), |column| {
+                column.child(
+                    design::page_header(
+                        title,
+                        "Share notes, lists and questions with people you trust in Sovra. Your WhatsApp chats stay separate.",
+                        cx,
+                    )
+                    .id("groups-page-title")
+                    .test_support()
+                    .aria_label(title),
                 )
-                .id("groups-page-title")
-                .test_support()
-                .aria_label(title),
-            )
+            })
             .child(self.render_groups_body(cx));
         v_flex()
             .id("sovra-groups-view")
@@ -802,52 +909,28 @@ impl ModelsView {
         if let Some(check) = self.render_picture_check(cx) {
             body = body.child(check);
         }
-        if let Some(switcher) = self.render_switcher(cx) {
-            body = body.child(switcher);
-        }
-        if view.group.is_none() && !view.memberships.is_empty() {
-            // One more group: the choice, without the first-time explanation.
-            return body.child(self.render_setup(cx)).into_any_element();
-        }
         if view.group.is_none() {
-            // The choice comes first; the longer explanation follows for anyone unsure.
-            return body
-                .child(
-                    v_flex()
-                        .id("groups-what")
-                        .test_support()
-                        .w_full()
-                        .gap(t.space.small)
-                        .child(
-                            div()
-                                .sovra_text(TextRole::SectionTitle, cx)
-                                .child("What is a group?"),
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .whitespace_normal()
-                                .sovra_text(TextRole::Body, cx)
-                                .child(WHAT_IS_A_GROUP),
-                        ),
-                )
-                .child(self.render_setup(cx))
-                .child(Self::render_explainer("groups-intro", false, cx))
-                .into_any_element();
+            body = body.child(self.render_setup(cx));
+            if !view.memberships.is_empty() {
+                body = body.child(self.render_switcher(cx));
+            }
+            if self.groups_form.setup == Setup::Choose {
+                body = body.child(h_flex().child(self.groups_help_button(cx)));
+                if self.groups_form.is_open(Panel::Explain) {
+                    body = body.child(Self::render_explainer(cx));
+                }
+            }
+            return body.into_any_element();
         }
         body = body.child(self.render_group_header(cx));
         if self.groups_form.is_open(Panel::Explain) {
-            body = body.child(Self::render_explainer("groups-intro", true, cx));
-        }
-        // Worked out once for this draw: the list at the top and the open page
-        // both go by it.
-        let first_steps = self.groups.first_steps();
-        let new_group = !first_steps.is_empty();
-        if let Some(steps) = Self::render_first_steps(first_steps, cx) {
-            body = body.child(steps);
+            if let Some(steps) = Self::render_first_steps(self.groups.first_steps(), cx) {
+                body = body.child(steps);
+            }
+            body = body.child(Self::render_explainer(cx));
         }
         body.child(self.render_page_tabs(cx))
-            .child(self.render_group_page(self.current_page(), new_group, cx))
+            .child(self.render_group_page(self.current_page(), cx))
             .into_any_element()
     }
 
@@ -908,16 +991,30 @@ impl ModelsView {
             .into_any_element()
     }
 
-    /// Your groups, to move between them, and the way to be in one more. `None`
-    /// before this computer is in any group: there is nothing to choose between.
-    fn render_switcher(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn groups_help_button(&self, cx: &mut Context<Self>) -> Button {
+        let open = self.groups_form.is_open(Panel::Explain);
+        design::button(
+            "groups-explain",
+            if open { "Hide help" } else { "Groups help" },
+            cx,
+        )
+        .small()
+        .ghost()
+        .toggled(open)
+        .on_click(cx.listener(|view, _, _, cx| {
+            view.groups_form.toggle(Panel::Explain);
+            cx.notify();
+        }))
+    }
+
+    /// Show the current group once. Even a long list of other groups shouldn't
+    /// push the active group's tools out of reach.
+    fn render_switcher(&self, cx: &mut Context<Self>) -> AnyElement {
         let view = &self.groups;
-        if view.memberships.is_empty() {
-            return None;
-        }
         let t = design::tokens(cx);
         let setting_up = view.group.is_none();
-        let row = h_flex()
+        let expanded = setting_up || self.groups_form.is_open(Panel::Switcher);
+        let mut row = h_flex()
             .id("groups-switcher")
             .role(gpui_kit::Role::Group)
             .aria_label("Your groups")
@@ -925,61 +1022,83 @@ impl ModelsView {
             .w_full()
             .min_w_0()
             .flex_wrap()
-            .items_center()
-            .gap(t.space.small)
-            .child(caption(
-                if view.memberships.len() == 1 {
-                    "Your group:"
+            .gap(t.space.compact);
+        if setting_up {
+            row = row.child(words("Back to your groups", cx));
+        } else {
+            if view.memberships.len() > 1 {
+                let unread: usize = view
+                    .memberships
+                    .iter()
+                    .filter(|group| !group.shown)
+                    .map(|group| group.new)
+                    .sum();
+                let label = if expanded {
+                    "Hide groups".to_owned()
+                } else if unread > 0 {
+                    format!("Switch group · {unread} new")
                 } else {
-                    "Your groups:"
-                },
-                cx,
-            ))
-            .children(view.memberships.iter().enumerate().map(|(index, group)| {
-                let id = group.group;
-                design::button(
-                    ("groups-switch", index),
-                    format!("🏠 {}", group.label()),
-                    cx,
+                    "Switch group".to_owned()
+                };
+                row = row.child(
+                    design::button("groups-switch-toggle", label, cx)
+                        .small()
+                        .toggled(expanded)
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.groups_form.toggle(Panel::Switcher);
+                            cx.notify();
+                        })),
+                );
+            }
+            row = row
+                .child(
+                    design::button("groups-start-another", "Start or join", cx)
+                        .small()
+                        .accessibility_label("Start or join another group")
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.groups_form.setup = Setup::Choose;
+                            send(GroupCommand::StartAnother, cx);
+                        })),
                 )
-                .small()
-                .selected(group.shown)
-                .accessibility_label(group.spoken())
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    if view
-                        .groups
-                        .memberships
-                        .iter()
-                        .any(|g| g.group == id && !g.shown)
-                    {
-                        send(GroupCommand::Switch { group: id }, cx);
-                    }
-                }))
-            }))
-            .children((!setting_up).then(|| {
-                design::button("groups-start-another", "＋ Start or join another group", cx)
-                    .small()
-                    .ghost()
-                    .accessibility_label("Start or join another group")
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.groups_form.setup = Setup::Choose;
-                        send(GroupCommand::StartAnother, cx);
-                    }))
-            }));
-        Some(row.into_any_element())
+                .child(self.groups_help_button(cx));
+        }
+        if expanded {
+            row = row.child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .children(view.memberships.iter().enumerate().map(|(index, group)| {
+                        let id = group.group;
+                        design::button(("groups-switch", index), "", cx)
+                            .small()
+                            .h_auto()
+                            .py(t.space.compact)
+                            .prefer_width(t.layout.content_min_width / 2.)
+                            .child(div().min_w_0().whitespace_normal().child(group.label()))
+                            .selected(group.shown)
+                            .accessibility_label(group.spoken())
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                if view
+                                    .groups
+                                    .memberships
+                                    .iter()
+                                    .any(|g| g.group == id && !g.shown)
+                                {
+                                    send(GroupCommand::Switch { group: id }, cx);
+                                }
+                            }))
+                    })),
+            );
+        }
+        row.into_any_element()
     }
 
-    /// "What is a group?": what it is, what you can do, how it works, why it's safe.
-    /// `intro` repeats the one-sentence answer; outside a group that sentence already
-    /// sits above the two choices.
-    fn render_explainer(
-        id: &'static str,
-        intro: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    fn render_explainer(cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
         v_flex()
-            .id(id)
+            .id("groups-intro")
             .test_support()
             .w_full()
             .min_w_0()
@@ -989,20 +1108,9 @@ impl ModelsView {
             .child(
                 div()
                     .sovra_text(TextRole::SectionTitle, cx)
-                    .child(if intro {
-                        "What is a group?"
-                    } else {
-                        "More about groups"
-                    }),
+                    .child("How groups work"),
             )
-            .children(intro.then(|| {
-                div()
-                    .w_full()
-                    .whitespace_normal()
-                    .sovra_text(TextRole::Body, cx)
-                    .child(WHAT_IS_A_GROUP)
-            }))
-            .child(heading("In a group you can:", cx))
+            .child(words(WHAT_IS_A_GROUP, cx))
             .child(
                 v_flex()
                     .id("groups-benefits")
@@ -1033,7 +1141,6 @@ impl ModelsView {
                             )
                     })),
             )
-            .child(heading("How it works", cx))
             .child(numbered("groups-how-it-works", &HOW_IT_WORKS, cx))
             .child(
                 div()
@@ -1059,61 +1166,58 @@ impl ModelsView {
 
     fn render_choose(cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
-        let choice = |id: &'static str,
-                      title: &'static str,
-                      detail: &'static str,
-                      button: Button,
-                      cx: &mut Context<Self>| {
-            v_flex()
-                .id(id)
-                .test_support()
-                .flex_1()
-                .min_w(t.layout.content_min_width / 2.)
-                .gap(t.space.small)
-                .p(t.space.medium)
-                .sovra_surface(Surface::Matte, cx)
-                .child(div().sovra_text(TextRole::SectionTitle, cx).child(title))
-                .child(words(detail, cx))
-                .child(h_flex().child(button))
-        };
         v_flex()
             .id("groups-choose")
             .test_support()
             .w_full()
+            .min_w_0()
             .gap(t.space.small)
-            .child(
-                div()
-                    .sovra_text(TextRole::SectionTitle, cx)
-                    .child("What would you like to do?"),
-            )
+            .p(t.space.medium)
+            .sovra_surface(Surface::Matte, cx)
             .child(
                 h_flex()
                     .w_full()
                     .flex_wrap()
                     .gap(t.space.small)
-                    .child(choice(
-                        "groups-start",
-                        "Start a new group",
-                        "You're the first one. You'll give the group a name, then invite the others.",
-                        design::primary_button("groups-choose-start", "Start a new group", cx)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.groups_form.setup = Setup::Start;
-                                cx.notify();
-                            })),
-                        cx,
-                    ))
-                    .child(choice(
-                        "groups-join",
-                        "Join a group",
-                        "Someone already started a group and invited you, with a link or six numbers.",
-                        design::primary_button("groups-choose-join", "Join a group", cx).on_click(
-                            cx.listener(|view, _, _, cx| {
-                                view.groups_form.setup = Setup::JoinLink;
-                                cx.notify();
-                            }),
-                        ),
-                        cx,
-                    )),
+                    .child(
+                        v_flex()
+                            .id("groups-start")
+                            .test_support()
+                            .prefer_width(t.layout.content_min_width / 2.)
+                            .gap(t.space.small)
+                            .child(
+                                design::primary_button(
+                                    "groups-choose-start",
+                                    "Start a new group",
+                                    cx,
+                                )
+                                .on_click(cx.listener(
+                                    |view, _, _, cx| {
+                                        view.groups_form.setup = Setup::Start;
+                                        view.groups_form.open.remove(&Panel::Explain);
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(words("Give your group a name, then invite people.", cx)),
+                    )
+                    .child(
+                        v_flex()
+                            .id("groups-join")
+                            .test_support()
+                            .prefer_width(t.layout.content_min_width / 2.)
+                            .gap(t.space.small)
+                            .child(
+                                design::button("groups-choose-join", "Join a group", cx).on_click(
+                                    cx.listener(|view, _, _, cx| {
+                                        view.groups_form.setup = Setup::JoinLink;
+                                        view.groups_form.open.remove(&Panel::Explain);
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                            .child(words("Use an invite link or a six-digit code.", cx)),
+                    ),
             )
     }
 
@@ -1145,7 +1249,7 @@ impl ModelsView {
                     .child("Start a new group"),
             )
             .child(words(
-                "Answer three short questions. You can invite people straight after.",
+                "You can invite people after you create the group.",
                 cx,
             ))
             .child(field(
@@ -1246,7 +1350,7 @@ impl ModelsView {
                     .gap(t.space.small)
                     .child(way(
                         "groups-join-way-link",
-                        "They sent me a link (works from anywhere)",
+                        "Invite link",
                         Setup::JoinLink,
                         cx,
                     ))
@@ -1476,7 +1580,7 @@ impl ModelsView {
         Some(check)
     }
 
-    /// The group's name, its size, who you are in it, and "How do groups work?".
+    /// Show which group will receive a share, including your role there.
     fn render_group_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let view = &self.groups;
@@ -1485,75 +1589,36 @@ impl ModelsView {
         };
         let computers: usize = group.people.values().map(|m| m.devices.len()).sum();
         let people = group.people.len();
-        let me = view
+        let identity = view
             .my_person()
             .and_then(|person| group.people.get(&person))
-            .map(|member| member.name.clone());
-        let you = match (me, view.my_role()) {
-            (Some(name), Some(Role::Admin)) => {
-                format!(
-                    "You're in this group as {name}, an admin: you can invite and remove people."
-                )
-            }
-            (Some(name), _) => format!("You're in this group as {name}."),
-            (None, _) => "This computer is in this group.".to_owned(),
-        };
-        let open = self.groups_form.is_open(Panel::Explain);
+            .map(|member| format!("{} ({}) · ", member.name, role_name(member.role)))
+            .unwrap_or_default();
+        let summary = format!(
+            "{identity}{people} {} · {computers} {}",
+            if people == 1 { "person" } else { "people" },
+            if computers == 1 {
+                "computer"
+            } else {
+                "computers"
+            },
+        );
         v_flex()
             .id("groups-header")
+            .role(gpui_kit::Role::Group)
+            .aria_label(group.name.clone())
             .test_support()
             .w_full()
             .min_w_0()
             .gap(t.space.small)
-            .p(t.space.medium)
-            .sovra_surface(Surface::Matte, cx)
             .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(t.space.small)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .sovra_text(TextRole::SectionTitle, cx)
-                            .child(format!("🏠 {}", group.name)),
-                    )
-                    .child(pill(
-                        format!(
-                            "{people} {} · {computers} {}",
-                            if people == 1 { "person" } else { "people" },
-                            if computers == 1 {
-                                "computer"
-                            } else {
-                                "computers"
-                            },
-                        ),
-                        cx,
-                    )),
+                design::page_header(group.name.clone(), summary, cx)
+                    .id("groups-page-title")
+                    .test_support()
+                    .aria_label(design::chrome(cx, ChromeKey::NavGroups)),
             )
-            .child(words(you, cx))
+            .child(self.render_switcher(cx))
             .child(self.render_connection(cx))
-            .child(
-                h_flex().child(
-                    design::button(
-                        "groups-explain",
-                        if open {
-                            "Hide the explanation"
-                        } else {
-                            "How do groups work?"
-                        },
-                        cx,
-                    )
-                    .small()
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.groups_form.toggle(Panel::Explain);
-                        cx.notify();
-                    })),
-                ),
-            )
             .into_any_element()
     }
 
@@ -1564,6 +1629,7 @@ impl ModelsView {
         let network = &self.groups.network;
         let now = Timestamp(now_millis());
         let summary = self.groups.connection_summary(now);
+        let expanded = self.groups_form.is_open(Panel::Connection);
         let color = match network.reach {
             Reachability::Anywhere => cx.theme().success,
             Reachability::Connecting => t.text_secondary,
@@ -1587,13 +1653,45 @@ impl ModelsView {
                     .flex_wrap()
                     .items_center()
                     .gap(t.space.small)
-                    .child(status_dot(color, cx))
                     .child(
-                        heading(network.reach.title(), cx)
-                            .id("groups-reach")
-                            .test_support()
-                            .flex_1()
-                            .min_w_0(),
+                        h_flex()
+                            .min_w_0()
+                            .prefer_width(t.layout.content_min_width / 2.)
+                            .gap(t.space.small)
+                            .child(status_dot(color, cx))
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        heading(network.reach.title(), cx)
+                                            .id("groups-reach")
+                                            .test_support(),
+                                    )
+                                    .child(
+                                        words(summary, cx)
+                                            .id("groups-connection-summary")
+                                            .test_support(),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        design::button(
+                            "groups-network-details",
+                            if expanded {
+                                "Hide details"
+                            } else {
+                                "Connection details"
+                            },
+                            cx,
+                        )
+                        .small()
+                        .ghost()
+                        .toggled(expanded)
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.groups_form.toggle(Panel::Connection);
+                            cx.notify();
+                        })),
                     )
                     .child(
                         design::button(
@@ -1613,20 +1711,20 @@ impl ModelsView {
                         })),
                     ),
             )
-            .child(
-                words(summary, cx)
-                    .id("groups-connection-summary")
-                    .test_support(),
+            .children(
+                (expanded
+                    || matches!(
+                        network.reach,
+                        Reachability::Offline | Reachability::SameNetworkOnly
+                    ))
+                .then(|| {
+                    words(
+                        format!("{} {}", network.reach.detail(), network.checked_label(now)),
+                        cx,
+                    )
+                }),
             )
-            .child(
-                caption(
-                    format!("{} {}", network.reach.detail(), network.checked_label(now)),
-                    cx,
-                )
-                .w_full()
-                .whitespace_normal(),
-            )
-            .child(
+            .children(expanded.then(|| {
                 h_flex().child(
                     design::button(
                         "groups-relay-toggle",
@@ -1644,12 +1742,10 @@ impl ModelsView {
                         view.groups_form.toggle(Panel::Relay);
                         cx.notify();
                     })),
-                ),
-            )
+                )
+            }))
             .children(
-                self.groups_form
-                    .is_open(Panel::Relay)
-                    .then(|| self.render_relay(cx)),
+                (expanded && self.groups_form.is_open(Panel::Relay)).then(|| self.render_relay(cx)),
             )
             .into_any_element()
     }
@@ -1788,9 +1884,13 @@ impl ModelsView {
                 .child(heading(step.title, cx).flex_1().min_w_0());
             if let Some(page) = step.page {
                 row = row.child(
-                    design::button(("groups-step-do", index), "Do this", cx)
+                    design::button(("groups-step-do", index), page.title(), cx)
                         .small()
-                        .accessibility_label(format!("Do this: {}", step.title))
+                        .accessibility_label(format!(
+                            "Open {} to {}",
+                            page.title(),
+                            step.title.to_lowercase()
+                        ))
                         .on_click(cx.listener(move |view, _, _, cx| {
                             view.open_group_page(page, cx);
                         })),
@@ -1810,7 +1910,6 @@ impl ModelsView {
         v_flex()
             .w_full()
             .gap(t.space.compact)
-            .child(heading("What would you like to do?", cx))
             .child(
                 h_flex()
                     .id("groups-pages")
@@ -1826,11 +1925,12 @@ impl ModelsView {
                             .map(|page| {
                                 design::button(
                                     SharedString::from(format!("groups-page-{}", page.id())),
-                                    format!("{} {}", page.icon(), page.title()),
+                                    page.title(),
                                     cx,
                                 )
                                 .small()
                                 .selected(page == current)
+                                .toggled(page == current)
                                 .accessibility_label(format!("Open {}", page.title()))
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     view.open_group_page(page, cx);
@@ -1862,7 +1962,6 @@ impl ModelsView {
     fn render_group_page(
         &self,
         page: GroupPage,
-        new_group: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
@@ -1878,9 +1977,31 @@ impl ModelsView {
         };
         let result_showing = page == GroupPage::Invite
             && (self.groups.invite.is_some() || self.groups.short_code.is_some());
-        // A group still getting started sees the steps; once it is going, the
-        // page leads with what is in it and keeps the steps one press away.
-        let steps_open = new_group != self.groups_form.is_open(Panel::HowTo);
+        let steps_open = self.groups_form.is_open(Panel::HowTo);
+        let (description, steps): (&str, &[&str]) = match page {
+            GroupPage::Notes if !self.groups.can_add() => (
+                "Read notes people have shared with you.",
+                &[
+                    "Look below for notes and who shared them.",
+                    "To add notes, ask an admin to change your role on People.",
+                ],
+            ),
+            GroupPage::Invite if !self.groups.can_manage() => (
+                "Add another computer of your own.",
+                &[
+                    "Choose a link or six numbers below.",
+                    "On your other computer, open Groups and choose Join a group.",
+                ],
+            ),
+            GroupPage::Departments if !self.groups.can_manage() => (
+                page.what(),
+                &[
+                    "Look below for the people in each circle.",
+                    "Ask an admin to add a circle or change who belongs.",
+                ],
+            ),
+            _ => (page.what(), page.how()),
+        };
         v_flex()
             .id(SharedString::from(format!("groups-pane-{}", page.id())))
             .test_support()
@@ -1889,18 +2010,42 @@ impl ModelsView {
             .gap(t.space.medium)
             .p(t.space.medium)
             .sovra_surface(Surface::Matte, cx)
-            .child(div().sovra_text(TextRole::SectionTitle, cx).child(format!(
-                "{} {}",
-                page.icon(),
-                page.title()
-            )))
             .child(
-                div()
+                h_flex()
                     .w_full()
-                    .whitespace_normal()
-                    .sovra_text(TextRole::Body, cx)
-                    .child(page.what()),
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .child(
+                        div()
+                            .sovra_text(TextRole::SectionTitle, cx)
+                            .child(page.title()),
+                    )
+                    .children((!result_showing).then(|| {
+                        design::button(
+                            "groups-how-toggle",
+                            if steps_open {
+                                "Hide steps"
+                            } else {
+                                "Show steps"
+                            },
+                            cx,
+                        )
+                        .small()
+                        .ghost()
+                        .toggled(steps_open)
+                        .accessibility_label(format!(
+                            "{} steps for {}",
+                            if steps_open { "Hide" } else { "Show" },
+                            page.title()
+                        ))
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.groups_form.toggle(Panel::HowTo);
+                            cx.notify();
+                        }))
+                    })),
             )
+            .children((!result_showing).then(|| words(description, cx)))
             // A fresh link or code carries its own steps and must not sit below
             // the general ones.
             .children((!result_showing && steps_open).then(|| {
@@ -1910,28 +2055,9 @@ impl ModelsView {
                     .p(t.space.compact)
                     .sovra_surface(Surface::Subtle, cx)
                     .child(heading("How to use it", cx))
-                    .child(numbered("groups-pane-how", page.how(), cx))
+                    .child(numbered("groups-pane-how", steps, cx))
             }))
             .child(content)
-            .children((!result_showing).then(|| {
-                h_flex().child(
-                    design::button(
-                        "groups-how-toggle",
-                        if steps_open {
-                            "Hide the steps"
-                        } else {
-                            "How do I use this page?"
-                        },
-                        cx,
-                    )
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.groups_form.toggle(Panel::HowTo);
-                        cx.notify();
-                    })),
-                )
-            }))
     }
 
     fn render_people(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -2369,7 +2495,6 @@ impl ModelsView {
                     .gap(t.space.small)
                     .p(t.space.compact)
                     .sovra_surface(Surface::Subtle, cx)
-                    .child(heading("Invite a person", cx))
                     .child(field(
                         "groups-invite-name",
                         "What's their name?",
@@ -2432,10 +2557,8 @@ impl ModelsView {
                             .test_support()
                             .w_full()
                             .whitespace_normal()
-                            .p(t.space.compact)
-                            .sovra_surface(Surface::Matte, cx)
                             .sovra_text(TextRole::Body, cx)
-                            .child("💡 Good to know: the link works once, for 7 days, from anywhere with internet. Send it privately: whoever has it can join."),
+                            .child("Send the link privately. Anyone with it can join. It works once and expires after 7 days."),
                     ),
             );
             invites = invites.child(
@@ -2750,6 +2873,10 @@ impl ModelsView {
                             .id("groups-share-input")
                             .aria_label("What do you want to share with your group?"),
                     )
+                    .children(draft_examples(&self.groups_form.share, [
+                        ("groups-note-meeting", "Meeting", "Our next meeting is on Friday at 10 am."),
+                        ("groups-note-list", "Shopping list", "Please pick up "),
+                    ], cx))
                     .child(caption("Who should see it?", cx))
                     .child(audience)
                     .child(
@@ -2809,7 +2936,11 @@ impl ModelsView {
         section = section.child(heading("Notes shared so far", cx));
         if self.groups.knowledge.is_empty() {
             section = section.child(words(
-                "Nothing shared yet. Be the first: type a note above and press Share.",
+                if can_add {
+                    "No notes yet. Write one above and choose who can see it."
+                } else {
+                    "No notes yet. Notes people share with you will appear here."
+                },
                 cx,
             ));
         }
@@ -3075,17 +3206,22 @@ impl ModelsView {
                     .gap(t.space.small)
                     .p(t.space.compact)
                     .sovra_surface(Surface::Subtle, cx)
-                    .child(heading("Ask a question", cx))
                     .child(
                         Input::new(&self.groups_form.ask)
                             .id("groups-ask-input")
                             .aria_label("Ask your group's memories"),
                     )
+                    .children(draft_examples(&self.groups_form.ask, [
+                        ("groups-ask-date", "Meeting time", "When is our next meeting?"),
+                        ("groups-ask-contact", "Contact", "Who is our plumber?"),
+                    ], cx))
                     .child(h_flex().child(
-                        design::primary_button("groups-ask", "Ask my group", cx).on_click(
+                        design::primary_button("groups-ask", if self.groups_form.asking.is_some() { "Asking…" } else { "Ask my group" }, cx)
+                        .disabled(self.groups_form.asking.is_some() || value(&self.groups_form.ask, cx).is_empty())
+                        .on_click(
                             cx.listener(|view, _, _, cx| {
                                 let question = value(&view.groups_form.ask, cx);
-                                if question.is_empty() {
+                                if question.is_empty() || view.groups_form.asking.is_some() {
                                     return;
                                 }
                                 // The question stays typed until its answers arrive.

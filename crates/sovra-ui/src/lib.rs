@@ -62,6 +62,7 @@ mod settings_view;
 mod shell;
 mod sidebar;
 mod silent_copy;
+mod skill_help;
 mod skill_library;
 mod skill_menu;
 mod storage_view;

@@ -71,7 +71,7 @@ impl Skill {
             "plugins" => "Add extra tools, charts and planning boards",
             "install-plugin" => "Add a plugin from GitHub or your computer",
             "connections" => "Link the things Sovra can use",
-            "groups" => "Share with your family or team",
+            "groups" => "Sovra Groups for family or work",
             "share-artifact" => "Share a document or list with your group",
             "share-memory" => "Share something Sovra remembers with your group",
             "ask-group" => "Ask your family or team's memories",
@@ -347,7 +347,7 @@ impl Skill {
                 "/correct-note ".to_owned(),
             ),
             "own-relay" => (
-                "Opens Groups. Under how this computer is connected, press Relay settings…, paste your relay's address, like https://relay.example.com, and press Use this relay. Use the standard relays again goes back at any time.".to_owned(),
+                "Opens Groups. Open Connection details, press Relay settings…, paste your relay's address, like https://relay.example.com, and press Use this relay. Use the standard relays again goes back at any time.".to_owned(),
                 "/own-relay ".to_owned(),
             ),
             "ask-group" => (
