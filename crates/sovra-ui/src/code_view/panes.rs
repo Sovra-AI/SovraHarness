@@ -18,7 +18,7 @@ use super::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{FocusHandle, ScrollHandle, SharedString};
 use sovra_core::code::board::{AgentAsk, AgentState};
-use sovra_core::code::tail::{StepState, TailKind, plain_markdown};
+use sovra_core::code::tail::{StepState, TailKind, pane_markdown};
 use sovra_core::code::visible::visible;
 
 /// Panes side by side at most, however wide the page: more would be too narrow to
@@ -431,7 +431,7 @@ impl CodeView {
                         .map(|(index, entry)| TailLine {
                             key: tail.dropped() + index,
                             kind: entry.kind,
-                            text: plain_markdown(&entry.words()).into(),
+                            text: pane_markdown(entry.kind, &entry.words()).into(),
                         })
                         .collect();
                     (lines, older + tail.dropped())
@@ -1064,8 +1064,8 @@ impl CodeView {
         pane.into_any_element()
     }
 
-    /// What the agent wrote and did, newest last, as plain text that can be
-    /// scrolled and selected.
+    /// What the agent wrote and did, newest last, as text that can be scrolled
+    /// and selected: its writing as Markdown, its steps exactly as they are.
     fn pane_tail(&mut self, row: &SessionRow, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let view = self.pane_view(&row.id, cx);

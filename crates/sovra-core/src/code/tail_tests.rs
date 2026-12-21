@@ -1,6 +1,6 @@
 use super::{
     LiveTail, MAX_TAIL_ENTRIES, MAX_TAIL_ENTRY_BYTES, MAX_TAIL_LINE_BYTES, StepState, TailKind,
-    plain_markdown,
+    pane_markdown, plain_markdown,
 };
 use crate::code::board::tests::{call, ended, session, started};
 use crate::code::question::QuestionPrompt;
@@ -502,4 +502,44 @@ fn plain_text_survives_a_markdown_renderer() {
         "fn a\\(\\) \\{  \n\u{a0}\u{a0}\u{a0}\u{a0}b\\(\\)\\;  \n\\}"
     );
     assert_eq!(plain_markdown(""), "");
+}
+
+#[test]
+fn what_agents_write_is_shown_as_markdown_and_steps_stay_plain() {
+    let reply = "### Verified\n- **Build** succeeds\n| a | b |\n|---|---|\n| 1 | 2 |";
+    assert_eq!(pane_markdown(TailKind::Reply, reply), reply);
+    assert_eq!(
+        pane_markdown(TailKind::Message, "**From A:** hi"),
+        "**From A:** hi"
+    );
+    assert_eq!(
+        pane_markdown(TailKind::Question { waiting: true }, "Use `vite`?"),
+        "Use `vite`?"
+    );
+    assert_eq!(
+        pane_markdown(
+            TailKind::Step(StepState::Running),
+            "python3 -m http.server *"
+        ),
+        plain_markdown("python3 -m http.server *")
+    );
+    assert_eq!(
+        pane_markdown(TailKind::Note { error: true }, "# not a heading"),
+        "\\# not a heading"
+    );
+}
+
+#[test]
+fn a_reply_cut_inside_a_code_block_does_not_turn_the_rest_into_code() {
+    // The start was cut: the fence that opened the block is put back first.
+    assert_eq!(
+        pane_markdown(TailKind::Reply, "… b();\n```\nDone."),
+        "… \n```\nb();\n```\nDone."
+    );
+    // The end was cut: the block is closed.
+    assert_eq!(
+        pane_markdown(TailKind::Reply, "Here:\n```rust\nfn a() {"),
+        "Here:\n```rust\nfn a() {\n```"
+    );
+    assert_eq!(pane_markdown(TailKind::Reply, "```\nx\n```"), "```\nx\n```");
 }

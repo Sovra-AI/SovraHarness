@@ -180,6 +180,35 @@ impl TailEntry {
     }
 }
 
+/// What a pane's text view is given for one entry. What people and agents write
+/// (a reply, a message, a question) is shown as the Markdown it is written in, as
+/// the conversation shows it: headings, lists, bold, tables and code. Steps and
+/// Sovra's own notes are names and commands, so they stay exactly as written.
+pub fn pane_markdown(kind: TailKind, words: &str) -> String {
+    match kind {
+        TailKind::Message | TailKind::Reply | TailKind::Question { .. } => balanced_fences(words),
+        TailKind::Step(_) | TailKind::Note { .. } => plain_markdown(words),
+    }
+}
+
+/// A tail keeps only part of a long reply, and the cut can fall inside a code
+/// block. An unclosed fence would turn everything after it into code, so the
+/// missing fence is put back: before the text when its start was cut (`… `),
+/// otherwise after it.
+fn balanced_fences(words: &str) -> String {
+    let fences = words
+        .lines()
+        .filter(|line| line.trim_start().starts_with("```"))
+        .count();
+    if fences % 2 == 0 {
+        words.to_owned()
+    } else if let Some(rest) = words.strip_prefix("… ") {
+        format!("… \n```\n{rest}")
+    } else {
+        format!("{words}\n```")
+    }
+}
+
 /// `text` written so that a Markdown renderer shows it exactly as it is: no word
 /// turns bold, no line becomes a heading or a list, and every line break and
 /// indent stays. Panes draw their plain tail through the same selectable text
