@@ -1,2 +1,0 @@
-- **Read the full Deep Research report in chat**, including on a paired phone. Earlier drafts stay with their turn. A chat with previous attachments can start a new web report.
-- **Review WhatsApp and Telegram drafts on the computer or a paired phone.** Choose **Review again** after a review expires, then check the details before pressing **Send**.
