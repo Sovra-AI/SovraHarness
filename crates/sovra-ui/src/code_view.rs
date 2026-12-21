@@ -20,6 +20,7 @@ pub(crate) mod unfinished;
 mod waiting;
 
 use sovra_core::code::engine::EngineInstall;
+use sovra_core::code::held::{HeldChoices, HeldSetting};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use gpui_kit::assets::IconName;
@@ -226,6 +227,9 @@ struct SubmittedGoal {
     input: String,
     prompt: String,
     accepted: bool,
+    /// Started as the goal of a new agent beside this one: its acceptance there
+    /// empties this agent's box.
+    separate: bool,
 }
 
 /// Who asked for the project a command opens.
@@ -300,6 +304,8 @@ struct Snapshot {
     engine_install: Option<EngineInstall>,
     /// The agents the active project offers, the default first.
     agents: Vec<sovra_core::code::agent_registry::AgentSummary>,
+    /// Choices for the active project waiting for its current step to end.
+    held: HeldChoices,
 }
 
 /// What a narrow pane shows while a file is open: the file, the board's pins or the
@@ -474,6 +480,9 @@ pub(crate) struct CodeView {
     panes: panes::Panes,
     drafts: BTreeMap<String, Draft>,
     submitted_goals: BTreeMap<String, SubmittedGoal>,
+    /// New goal words for an agent that already has a goal, waiting for the person
+    /// to add them to that goal or start them apart.
+    goal_choice: Option<goal::GoalChoice>,
     goal_details: BTreeSet<String>,
     session_list: ListState,
     shown_sessions: Vec<String>,
@@ -575,6 +584,9 @@ pub(crate) struct CodeView {
     _subscriptions: Vec<Subscription>,
     /// Kept by the window that shows Code, so made again for each one.
     focus_lost: Option<Subscription>,
+    /// The project whose step **Stop and switch** stopped: once it has stopped, the
+    /// keyboard goes to "Who does the coding".
+    switch_after_stop: Option<String>,
 }
 
 impl CodeView {
@@ -840,6 +852,7 @@ impl CodeView {
             panes: panes::Panes::default(),
             drafts: BTreeMap::new(),
             submitted_goals: BTreeMap::new(),
+            goal_choice: None,
             goal_details: BTreeSet::new(),
             // The list only measures rows inside its overdraw and cannot scroll past
             // measured rows: with none, a header that exactly fills a short pane hides
@@ -903,6 +916,7 @@ impl CodeView {
             pin_selection: None,
             _subscriptions: subscriptions,
             focus_lost: None,
+            switch_after_stop: None,
         };
         view.attached(window, cx);
         view
@@ -985,6 +999,11 @@ impl CodeView {
             agents: active
                 .as_ref()
                 .and_then(|s| state.agents.get(&s.id))
+                .cloned()
+                .unwrap_or_default(),
+            held: active
+                .as_ref()
+                .and_then(|s| state.held.get(&s.id))
                 .cloned()
                 .unwrap_or_default(),
             active,
@@ -1203,8 +1222,15 @@ impl CodeView {
             CodeEvent::GoalAccepted { session_id, input } => {
                 if let Some(submitted) = self.submitted_goals.get_mut(session_id)
                     && submitted.input == *input
+                    && !submitted.separate
                 {
                     submitted.accepted = true;
+                }
+                // A separate goal is accepted by the new agent it started.
+                for submitted in self.submitted_goals.values_mut() {
+                    if submitted.separate && submitted.input == *input {
+                        submitted.accepted = true;
+                    }
                 }
             }
             CodeEvent::Error(_) => {
@@ -1225,6 +1251,7 @@ impl CodeView {
             }
             CodeEvent::AgentNotStarted { title, message } => {
                 self.agent_not_started(title, message);
+                self.separate_goal_failed(message);
             }
             CodeEvent::Opened(session) => {
                 if !self.rail_fits() {
@@ -1355,6 +1382,7 @@ impl CodeView {
             | CodeEvent::Redone { .. }
             | CodeEvent::Attached { .. }
             | CodeEvent::EngineOptions { .. }
+            | CodeEvent::ChoicesHeld { .. }
             | CodeEvent::EngineInstall { .. }
             | CodeEvent::DeviceChanged { .. } => self.refresh.selection = true,
             CodeEvent::EngineSignIn { engine, sign_in } => {
@@ -1459,7 +1487,18 @@ impl CodeView {
         else {
             return;
         };
-        if option.current == value {
+        let held = self.shell.upgrade().and_then(|shell| {
+            shell
+                .read(cx)
+                .state
+                .code
+                .held
+                .get(&session.id)
+                .and_then(|held| held.get(&HeldSetting::Engine(option.id.clone())).cloned())
+        });
+        // Picking what it uses already is a change only when another choice waits.
+        if option.current == value && held.is_none() || held.is_some_and(|held| held.value == value)
+        {
             return;
         }
         let option = option.id.clone();
@@ -1579,26 +1618,26 @@ impl CodeView {
             {
                 return;
             }
-            let input = input.to_owned();
-            let command = CodeCommand::Goal {
-                session_id: session_id.to_owned(),
-                input: input.clone(),
-            };
-            match cx.global::<RuntimeClient>().0.send(Command::Code(command)) {
-                Ok(()) => {
-                    self.notice = None;
-                    self.submitted_goals.insert(
-                        session_id.to_owned(),
-                        SubmittedGoal {
-                            input,
-                            prompt,
-                            accepted: false,
-                        },
-                    );
-                }
-                Err(error) => self.notice = Some(error.to_string()),
+            let has = self
+                .shell
+                .upgrade()
+                .and_then(|shell| shell.read(cx).state.code.goals.get(session_id).cloned());
+            // An agent working toward a goal is asked whether these words join it.
+            if let Ok(sovra_core::code::goal::GoalInput::Set(objective)) =
+                sovra_core::code::goal::parse_input(input)
+                && sovra_core::code::goal::new_objective(has.as_ref())
+                    == sovra_core::code::goal::NewObjective::Choose
+            {
+                self.notice = None;
+                self.goal_choice = Some(goal::GoalChoice {
+                    session_id: session_id.to_owned(),
+                    objective,
+                    prompt,
+                });
+                cx.notify();
+                return;
             }
-            cx.notify();
+            self.send_goal(session_id.to_owned(), input.to_owned(), false, prompt, cx);
             return;
         }
         // `!command` runs it yourself, as OpenCode's shell mode does.
@@ -2312,6 +2351,21 @@ impl CodeView {
     }
 
     fn sync_controls(&mut self, snapshot: &Snapshot, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.switch_after_stop.clone()
+            && !snapshot_running(snapshot, &id)
+        {
+            self.switch_after_stop = None;
+            if snapshot
+                .active
+                .as_ref()
+                .is_some_and(|active| active.id == id)
+            {
+                // Stopped: the choice is free now, and the keyboard is on it.
+                self.panels.strip = Strip::More;
+                self.helper
+                    .update(cx, |select, cx| select.focus(window, cx));
+            }
+        }
         if let Some(folder) = self.folder_fill.take() {
             let shown = self.folder_path.read(cx).value().to_string();
             // Only an empty box or an earlier suggestion is replaced, never typing.
@@ -2404,9 +2458,14 @@ impl CodeView {
                     }
                 })
                 .collect();
+            // A choice waiting for the current step stays chosen in its list.
+            let shown = snapshot
+                .held
+                .get(&HeldSetting::Engine(option.id.clone()))
+                .map_or_else(|| option.current.clone(), |held| held.value.clone());
             select.update(cx, |select, cx| {
                 select.set_items(SearchableVec::new(items), window, cx);
-                select.set_selected_value(&option.current, window, cx);
+                select.set_selected_value(&shown, window, cx);
             });
         }
         let mut choices = vec![Choice::new("default", readout::CHAT_MODEL)];
@@ -3097,6 +3156,19 @@ impl CodeView {
             .as_deref()
             .and_then(sovra_core::code::engine::engine);
         let abilities = EngineAbilities::of(session.engine.as_deref());
+        let running = snapshot_running(snapshot, &session.id);
+        let helper_name = engine.map_or(BUILT_IN_NAME, |engine| engine.name);
+        // Every control here that cannot be used now says why, in words a screen
+        // reader reads: a change still being saved, or a helper at work.
+        if self.pending.is_some() {
+            panel = panel.child(
+                agents::caption(SAVING_CHANGE, cx)
+                    .id("code-more-saving")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(SAVING_CHANGE),
+            );
+        }
         panel = panel.child(section("code-more-helper", "Helper", cx));
         if abilities.sovra_models {
             panel = panel.child(self.code_model_list(session, cx));
@@ -3115,44 +3187,64 @@ impl CodeView {
                     .id("code-helper")
                     // Named with its current choice, as a paired phone and a screen
                     // reader read every setting here: `Who does the coding: Grok`.
-                    .accessibility_label(format!(
-                        "Who does the coding: {}",
-                        engine.map_or(BUILT_IN_NAME, |engine| engine.name)
-                    ))
-                    .disabled(self.pending.is_some() || snapshot_running(snapshot, &session.id))
+                    .accessibility_label(if running {
+                        format!(
+                            "Who does the coding: {helper_name}. {}",
+                            sovra_core::code::held::switch_waits(helper_name)
+                        )
+                    } else {
+                        format!("Who does the coding: {helper_name}")
+                    })
+                    .disabled(self.pending.is_some() || running)
                     .size_full(),
                 cx,
             ));
         if abilities.sovra_models {
             row = row
-                .child(labelled(
-                    "code-model-field",
-                    "Model",
-                    Select::new(&self.model)
-                        .cursor_pointer()
-                        .id("code-model")
-                        // A picker shows its choice only as text inside it, which is
-                        // never reported: its name says what it is set to.
-                        .accessibility_label(readout::setting_label(
-                            readout::SETTING_MODEL,
-                            &code_model_setting_value(session.model.as_ref(), &self.choices),
-                        ))
-                        .disabled(self.pending.is_some())
-                        .size_full(),
+                .child(held_below(
+                    "code-model-held",
+                    snapshot
+                        .held
+                        .get(&HeldSetting::Model)
+                        .map(sovra_core::code::held::HeldChoice::caption),
+                    labelled(
+                        "code-model-field",
+                        "Model",
+                        Select::new(&self.model)
+                            .cursor_pointer()
+                            .id("code-model")
+                            // A picker shows its choice only as text inside it, which is
+                            // never reported: its name says what it is set to.
+                            .accessibility_label(readout::setting_label(
+                                readout::SETTING_MODEL,
+                                &code_model_setting_value(session.model.as_ref(), &self.choices),
+                            ))
+                            .disabled(self.pending.is_some())
+                            .size_full(),
+                        cx,
+                    ),
                     cx,
                 ))
-                .child(labelled(
-                    "code-thinking-field",
-                    "How much it thinks",
-                    Select::new(&self.thinking)
-                        .cursor_pointer()
-                        .id("code-thinking-level")
-                        .accessibility_label(readout::setting_label(
-                            readout::SETTING_THINKING,
-                            sovra_core::code::code_thinking_label(session.thinking),
-                        ))
-                        .disabled(self.pending.is_some())
-                        .size_full(),
+                .child(held_below(
+                    "code-thinking-held",
+                    snapshot
+                        .held
+                        .get(&HeldSetting::Thinking)
+                        .map(sovra_core::code::held::HeldChoice::caption),
+                    labelled(
+                        "code-thinking-field",
+                        "How much it thinks",
+                        Select::new(&self.thinking)
+                            .cursor_pointer()
+                            .id("code-thinking-level")
+                            .accessibility_label(readout::setting_label(
+                                readout::SETTING_THINKING,
+                                sovra_core::code::code_thinking_label(session.thinking),
+                            ))
+                            .disabled(self.pending.is_some())
+                            .size_full(),
+                        cx,
+                    ),
                     cx,
                 ))
                 .child(labelled(
@@ -3174,15 +3266,36 @@ impl CodeView {
                 .into_iter()
                 .zip(self.engine_choices.iter().zip(&self.engine_options))
             {
-                row = row.child(labelled(
-                    field,
-                    option.name.clone(),
-                    Select::new(select)
-                        .cursor_pointer()
-                        .id(id)
-                        .accessibility_label(format!("{}: {}", option.name, option.current_name()))
-                        .disabled(snapshot_running(snapshot, &session.id))
-                        .size_full(),
+                // Chosen while it works: the list keeps it, and the line under it
+                // says when it takes hold.
+                let held = snapshot
+                    .held
+                    .get(&HeldSetting::Engine(option.id.clone()))
+                    .map(|held| {
+                        let name = option
+                            .choices
+                            .iter()
+                            .find(|choice| choice.value == held.value)
+                            .map_or(held.shown.as_str(), |choice| choice.name.as_str());
+                        sovra_core::code::held::held_caption(name)
+                    });
+                row = row.child(held_below(
+                    held_id(id),
+                    held,
+                    labelled(
+                        field,
+                        option.name.clone(),
+                        Select::new(select)
+                            .cursor_pointer()
+                            .id(id)
+                            .accessibility_label(format!(
+                                "{}: {}",
+                                option.name,
+                                option.current_name()
+                            ))
+                            .size_full(),
+                        cx,
+                    ),
                     cx,
                 ));
             }
@@ -3202,6 +3315,60 @@ impl CodeView {
                     .size_full(),
                 cx,
             )),
+        );
+        if running {
+            let words = sovra_core::code::held::switch_waits(helper_name);
+            let stop_id = session.id.clone();
+            panel = panel.child(
+                h_flex()
+                    .id("code-helper-busy")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(words.clone())
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(t.space.small)
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex_basis(t.layout.card_min_width)
+                            .min_w_0()
+                            .whitespace_normal()
+                            .sovra_text(TextRole::Caption, cx)
+                            .text_color(t.text_secondary)
+                            .child(words),
+                    )
+                    .child(
+                        design::button("code-helper-stop-switch", "Stop and switch", cx)
+                            .small()
+                            .icon(IconName::Square)
+                            .accessibility_label(format!(
+                                "Stop {helper_name} now and choose who does the coding"
+                            ))
+                            .tooltip("Stops this step, as Stop does, then opens the choice")
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.switch_after_stop = Some(stop_id.clone());
+                                view.dispatch(
+                                    CodeCommand::Stop {
+                                        session_id: stop_id.clone(),
+                                    },
+                                    cx,
+                                );
+                            })),
+                    ),
+            );
+        }
+        // How much it asks is chosen under the message box; it is named here too,
+        // so every place that shows the agent says the same.
+        let asks = format!("How much it asks: {}", session.mode.label());
+        panel = panel.child(
+            agents::caption(asks.clone(), cx)
+                .id("code-more-mode")
+                .test_support()
+                .role(Role::Note)
+                .aria_label(asks),
         );
         if let Some(engine) = engine {
             let missing = snapshot
@@ -3422,15 +3589,7 @@ impl CodeView {
                 }
             }
         }
-        if self
-            .submitted_goals
-            .get(&session.id)
-            .is_some_and(|submitted| submitted.accepted)
-            && let Some(submitted) = self.submitted_goals.remove(&session.id)
-            && draft.read(cx).value().as_ref() == submitted.prompt
-        {
-            draft.update(cx, |input, cx| input.set_value("", window, cx));
-        }
+        self.settle_goal_draft(&session.id, &draft, window, cx);
         let text = draft.read(cx).value().to_string();
         let saved = text == session.draft;
         let running = transcript.is_some_and(|t| t.running);
@@ -3664,6 +3823,7 @@ impl CodeView {
             } else {
                 "Saving draft"
             });
+        let goal_choice = self.goal_choice_panel("chat", &session.id, cx);
         let draft_error = snapshot.draft_error.clone().map(|error| {
             div()
                 .w_full()
@@ -3906,7 +4066,8 @@ impl CodeView {
                         .children(mention_menu)
                         .children(modes)
                         .children(draft_error)
-                        .child(field),
+                        .child(field)
+                        .children(goal_choice),
                 ),
             )
             .into_any_element()
@@ -5238,6 +5399,40 @@ fn labelled(
                 .h(t.layout.control_height)
                 .child(control),
         )
+}
+
+/// Said under More while a change is being saved, for each control that waits.
+const SAVING_CHANGE: &str = "Saving your last change. These choices are back in a moment.";
+
+/// The id of the line under one of a helper's own choices.
+fn held_id(select: &'static str) -> &'static str {
+    match select {
+        "code-helper-choice-1" => "code-helper-choice-1-held",
+        _ => "code-helper-choice-2-held",
+    }
+}
+
+/// A labelled control with, under it, when its new choice takes hold.
+fn held_below(
+    id: &'static str,
+    held: Option<String>,
+    field: impl IntoElement,
+    cx: &App,
+) -> impl IntoElement {
+    let t = design::tokens(cx);
+    v_flex()
+        .flex_1()
+        .flex_basis(t.diff.picker_width)
+        .min_w_0()
+        .gap(t.space.hair)
+        .child(field)
+        .children(held.map(|held| {
+            agents::caption(held.clone(), cx)
+                .id(id)
+                .test_support()
+                .role(Role::Status)
+                .aria_label(held)
+        }))
 }
 
 /// Whether Sovra can install this helper itself on this computer, with its

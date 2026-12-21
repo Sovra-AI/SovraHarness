@@ -2278,3 +2278,16 @@ async fn switching_to_auto_answers_the_cards_already_open() {
         "{outcome:?}"
     );
 }
+
+/// A card Sovra cannot judge keeps waiting when another ask-first mode is picked,
+/// because that mode would still ask. Auto never asks, so picking it answers the
+/// card Allow; the step is checked once more before it runs.
+#[test]
+fn switching_to_auto_answers_a_card_sovra_cannot_judge() {
+    let shared = Shared::new("s1", "/work/app", PermissionMode::Manual);
+    let mut answer = shared.wait_for("unseen", None, None);
+    shared.set_mode(PermissionMode::AcceptEdits);
+    assert!(answer.try_recv().is_err(), "still waits for the person");
+    shared.set_mode(PermissionMode::Auto);
+    assert_eq!(answer.try_recv(), Ok(CodeAnswer::Allow));
+}

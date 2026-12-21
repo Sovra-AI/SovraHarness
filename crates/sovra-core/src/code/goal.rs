@@ -94,6 +94,105 @@ pub fn parse_input(input: &str) -> Result<GoalInput, String> {
     })
 }
 
+/// What `/goal <words>` does with the goal an agent already has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewObjective {
+    /// No goal, or one that is met: the words become its goal and work starts now.
+    StartNow,
+    /// A goal that is active or paused: the person chooses between adding the words
+    /// to it and starting them as a separate goal ([`Placement`]). Where nobody can
+    /// be asked (a phone, a typed message), they are added, and the agent says so.
+    Choose,
+}
+
+pub fn new_objective(current: Option<&GoalState>) -> NewObjective {
+    match current.map(|goal| goal.status) {
+        None | Some(GoalStatus::Complete) => NewObjective::StartNow,
+        Some(GoalStatus::Active | GoalStatus::Paused) => NewObjective::Choose,
+    }
+}
+
+/// The person's answer when an agent with a goal is given another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    /// One more point of the goal it has ([`GoalState::add`]).
+    AddToCurrent,
+    /// A new agent on the same project works on it ([`separate_start`]); this one
+    /// keeps its goal.
+    Separate,
+}
+
+/// What an agent that has a goal says when words were added to it.
+pub fn added_notice(words: &str) -> String {
+    format!("Added to its current goal: {}", words.trim())
+}
+
+/// What the agent is told when the person added to its goal between turns.
+pub fn added_feedback(words: &str) -> String {
+    format!("The person added to this goal: {}", words.trim())
+}
+
+/// A new agent for `objective` beside `session`: on the same project, with the same
+/// helper, asking mode, own-copy choice and overall goal, so it can start at once
+/// (its model, thinking and language come with [`Alike`]).
+/// Its request is the `/goal` itself, which the runtime starts as that agent's goal.
+pub fn separate_start(session: &super::CodeSessionSummary, objective: &str) -> super::AgentStart {
+    let own_copy = session.worktree_root.is_some();
+    super::AgentStart {
+        folder: if own_copy {
+            super::board::project_of(session)
+        } else {
+            session.folder.clone()
+        },
+        prompt: format!("/goal {}", objective.trim()),
+        engine: session.engine.clone(),
+        mode: session.mode,
+        own_copy,
+        // The person is not asked about a starting point from here: the copy this
+        // agent works in was made from one.
+        starting_point: super::starting_point::StartingPoint::Never,
+        feature: session.feature.clone(),
+    }
+}
+
+/// What a separate goal's new agent also takes from the agent it was asked from,
+/// beyond its [`separate_start`]: the model it runs on, how much it thinks and the
+/// language it writes, so it works the same way. An agent that follows the project's
+/// choices passes that on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Alike {
+    pub model: Option<crate::models::ModelKey>,
+    pub thinking: crate::ai_tiers::ThinkingLevel,
+    pub language: Option<String>,
+}
+
+impl Alike {
+    pub fn of(session: &super::CodeSessionSummary) -> Self {
+        Self {
+            model: session.model.clone(),
+            thinking: session.thinking,
+            language: session.language.clone(),
+        }
+    }
+}
+
+/// The objective of a new agent's first request when that request is `/goal
+/// <objective>`; `None` for any other request, and for the goal's controls.
+pub fn start_objective(prompt: &str) -> Option<String> {
+    match parse_input(slash_input(prompt)?) {
+        Ok(GoalInput::Set(objective)) => Some(objective),
+        Ok(GoalInput::Show | GoalInput::Pause | GoalInput::Resume | GoalInput::Clear) | Err(_) => {
+            None
+        }
+    }
+}
+
+/// The name a new agent is shown under while it starts: its goal's words when its
+/// request is `/goal <objective>`, otherwise its request's.
+pub fn start_title(prompt: &str) -> String {
+    super::board::title_for(&start_objective(prompt).unwrap_or_else(|| prompt.to_owned()))
+}
+
 /// A tool-free reviewer's answer. A blocked objective is paused for the user.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "verdict", rename_all = "snake_case", deny_unknown_fields)]
@@ -184,6 +283,35 @@ impl GoalState {
         next.reason = None;
         next.rounds = 1;
         next.stalls = 0;
+        Ok(next)
+    }
+
+    /// The person's further words, added to the goal as one more point. The revision
+    /// moves on, so a review of the shorter goal can no longer settle it, and the
+    /// goal is active again with a fresh continuation and stall budget, as after
+    /// [`Self::resume`]. A goal that is met is replaced instead, never added to.
+    pub fn add(&self, words: &str) -> Result<Self, String> {
+        if self.status == GoalStatus::Complete {
+            return Err("This goal is already met. Use /goal <objective> to start another.".into());
+        }
+        let words = words.trim();
+        if words.is_empty() || words.contains('\0') {
+            return Err("Say what to add to the goal.".into());
+        }
+        let objective = format!("{}\n\nAlso: {words}", self.objective);
+        if objective.chars().count() > MAX_OBJECTIVE_CHARS {
+            return Err(format!(
+                "Together they would be longer than {MAX_OBJECTIVE_CHARS} characters. Start it as a separate goal instead."
+            ));
+        }
+        let mut next = self.clone();
+        next.objective = objective;
+        next.revision = next.revision.saturating_add(1);
+        next.status = GoalStatus::Active;
+        next.reason = None;
+        next.rounds = 1;
+        next.stalls = 0;
+        next.validate()?;
         Ok(next)
     }
 

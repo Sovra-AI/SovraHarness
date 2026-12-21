@@ -303,7 +303,8 @@ What differs:
 
 - The helper brings its own model. Its choices (model, how hard it thinks) appear
   under **More** after your first request, in its own words, in place of Sovra's
-  **Model** and **How much it thinks**.
+  **Model** and **How much it thinks**. One changed while it works takes hold before
+  its next request ([change how it works while it works](#change-how-it-works-while-it-works)).
 - It reads its own instruction files (`CLAUDE.md`, `AGENTS.md`) and uses its own tools
   and the connections set up in its own program.
 - Pictures and files attached in the box go only to Sovra's own helper. A message for
@@ -363,6 +364,32 @@ To try a real helper from a checkout, with it installed and signed in:
 ```sh
 SOVRA_LIVE_ENGINE=grok cargo test -p sovra-runtime --lib live_engine -- --ignored
 ```
+
+## Change how it works while it works
+
+You don't have to wait for a step to end to change how the helper works:
+
+- **How much it asks** (the first button under the box) applies at once. The next
+  step is judged by the new mode, and a step already waiting on its card runs straight
+  away when the new mode allows it (picking **Edits allowed** while an edit waits lets
+  that edit through). A step the new mode still asks about keeps waiting for you;
+  nothing is refused for you. Picking **Auto** answers every waiting card, so each
+  step runs unless your Never-allow rules or Auto's short refusal list stop it
+  ([Auto](#four-steps)). The mode is saved with the agent, kept after a restart,
+  and another helper with modes of its own is told at once. **More** names it as
+  *How much it asks: …*, and so does the agent's card on **Agents**.
+- **Model** and **How much it thinks** (or another helper's own choices, such as
+  *Model* and *Reasoning Effort*) can be changed while it works. A model is not
+  swapped under a step that is running, so the new choice is saved at once and takes
+  hold when the current step ends, before its next request. Until then the line under
+  it says *Grok 4 Fast from its next step*.
+- **Who does the coding** can only change between steps. While it works, **More**
+  says *Grok is working. You can switch when it finishes this step.* with a
+  **Stop and switch** button: it stops the step as **Stop** does, then puts you on
+  the choice.
+
+Every control under **More** that cannot be used at the moment says why, in words a
+screen reader reads too.
 
 ## Keep typing while it works
 
@@ -509,11 +536,31 @@ is open, because they are about its goal.
   objective; a completed goal stays complete. These commands never replace the
   objective with the word “continue”.
 - `/goal clear` removes the saved goal without deleting files or conversation.
-- A new objective replaces the old one. If a turn is running, it starts when that
-  turn finishes. Pause, clear and replacement cancel any pending review.
+- `/goal <objective>` for a helper whose goal is active or paused asks, under the
+  box you typed in (the conversation's box or the helper's pane on **Agents**):
+  - **Add to its current goal** adds your words to the goal as one more point
+    (“Also: …”). A helper at work reads them at its next step and the whole goal is
+    reviewed when its turn ends; one that is not working goes on with them now.
+  - **Start it as a separate goal** starts a new helper on the same project, with
+    the same helper, model, thinking, language, asking mode, own-copy choice and
+    overall goal, working on your words at once. The first helper keeps its goal.
+    If the new helper cannot start working (no model connection, say), it keeps
+    the goal paused with the reason, and **Resume** starts it.
+  - **Cancel** keeps your words in the box.
+
+  Where Sovra cannot ask (a message from the phone, or a headless run), the words
+  are added to the current goal, and the conversation says “Added to its current
+  goal”. When a helper at work already has 20 messages waiting, nothing is added:
+  remove one, then send the words again. A goal together with what is added must stay within 4,000 characters;
+  otherwise start it as a separate goal.
+- `/goal <objective>` after a goal is met replaces it and starts at once. If a turn
+  is running, it starts when that turn finishes. Pause, clear, adding and
+  replacement cancel any pending review.
 
 Objectives allow up to 4,000 characters, optionally wrapped in matching quotes.
 Each session owns its goal; another session, worktree or helper does not inherit it.
+Goals need Sovra's own helper: `/goal` for an agent run by Claude, Codex, Grok or
+OpenCode, typed or from the phone, is refused with that reason and nothing is saved.
 Normal permissions and approval cards still apply. The Skills page's **Keep working
 toward a coding goal** opens Code with an editable example.
 

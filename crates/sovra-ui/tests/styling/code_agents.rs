@@ -36,6 +36,10 @@ mod start;
 #[path = "code_several.rs"]
 mod several;
 
+/// `/goal` for an agent that already has a goal: added to it or started apart.
+#[path = "code_goal_choice.rs"]
+mod goal_choice;
+
 /// The next Code command, looking past what the page asks for on its own: the
 /// project's folder, the saved conversation of an agent whose pane shows, and which
 /// helpers are here when New agent opens.
@@ -2636,6 +2640,21 @@ fn a_pane_says_when_its_agent_last_worked_or_nothing_at_all(cx: &mut TestAppCont
         assert!(
             window.try_find("code-agent-facts-two").is_none(),
             "nobody knows when it last worked, so nothing is said"
+        );
+    });
+    // A mode other than Ask first is named on its card, as under its box.
+    desk.deliver(
+        CodeEvent::ModeChanged {
+            session_id: "two".into(),
+            mode: PermissionMode::AcceptEdits,
+        },
+        cx,
+    );
+    desk.draw(cx, |window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("code-agent-facts-two").label(),
+            Some("Edits allowed")
         );
     });
 }

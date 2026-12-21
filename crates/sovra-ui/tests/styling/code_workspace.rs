@@ -4394,3 +4394,6 @@ fn a_missing_helper_is_installed_with_one_press_at_every_size(cx: &mut TestAppCo
         .unwrap();
     }
 }
+
+#[path = "code_change_while_running.rs"]
+mod code_change_while_running;

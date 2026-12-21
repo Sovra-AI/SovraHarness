@@ -357,6 +357,12 @@ The page fills the Code pane with one pane per agent.
   Commands that act on the open conversation, such as `/undo` or `/compact`, ask
   you to open the agent first and keep what you typed. `/coding-helper` with a
   name chooses who does the coding for that pane's agent.
+- **The facts line** at the foot of a pane says how far its plan is, how many
+  files it changed, whether it works in its own copy, how much it asks when that
+  is not *Ask first* (*Edits allowed*, *Plan only*, *Auto*, the same words as under
+  its message box), and when it last did something. A mode changed while it works applies to its next step and to a
+  step already waiting, see
+  [change how it works while it works](code-tab.md#change-how-it-works-while-it-works).
 - **The rest.** **Stop** while it works or waits; **Archive** and **Bring into
   project** when it does not. The title opens the agent's whole conversation. It
   opens at its newest line the first time; after that each agent's conversation is
@@ -662,7 +668,10 @@ This is not the same as a [goal the helper keeps working toward](code-tab.md#kee
 (`/goal`). That one belongs to a single agent: Sovra checks the result after each
 request and sends the agent on again. It is never copied to another agent, because
 two agents would then loop over the same work. The overall goal starts nothing: it
-is only told, and each agent does just what it was asked.
+is only told, and each agent does just what it was asked. Typing `/goal <words>` in
+the pane of an agent that already has such a goal asks whether to add the words to
+it or start them as a separate goal in a new agent beside it, which joins the same
+overall goal.
 
 ### One message to several agents
 

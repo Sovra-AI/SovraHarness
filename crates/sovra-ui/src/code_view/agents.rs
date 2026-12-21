@@ -68,6 +68,9 @@ pub(super) struct SessionRow {
     pub(super) behind: bool,
     pub(super) plan: Option<(usize, usize)>,
     pub(super) files: usize,
+    /// How much it asks, as its conversation and More show it; `None` when its
+    /// project is not known here.
+    pub(super) mode: Option<PermissionMode>,
 }
 
 impl SessionRow {
@@ -102,6 +105,7 @@ impl SessionRow {
             behind: card.behind,
             plan: card.plan,
             files: card.files.len(),
+            mode: session.map(|session| session.mode),
         }
     }
 
@@ -1310,6 +1314,7 @@ mod tests {
             behind: false,
             plan: None,
             files: 0,
+            mode: None,
         }
     }
 

@@ -988,6 +988,8 @@ impl CodeView {
             self.pane_view(&row.id, cx).asked = None;
         }
         if let Some(draft) = draft {
+            // A goal typed here and accepted leaves the box, as in the conversation.
+            self.settle_goal_draft(&row.id, &draft, window, cx);
             card = card.child(self.pane_box(row, &draft, cx));
         }
         // Why its work could not be brought in, beside the button that was pressed.
@@ -1482,6 +1484,7 @@ impl CodeView {
                             })),
                     ),
             )
+            .children(self.goal_choice_panel("card", &row.id, cx))
             .children(note.map(|note| {
                 caption(note.clone(), cx)
                     .id(SharedString::from(format!("code-agent-waiting-{}", row.id)))
@@ -1506,6 +1509,11 @@ impl CodeView {
         }
         if row.copy != OwnCopy::No {
             facts.push("In its own copy".to_owned());
+        }
+        // How much it asks, the same words as under its message box and in More.
+        // Asking first is how every agent starts, so only another mode is said.
+        if let Some(mode) = row.mode.filter(|mode| *mode != PermissionMode::Manual) {
+            facts.push(mode.label().to_owned());
         }
         facts.extend(
             row.last_active

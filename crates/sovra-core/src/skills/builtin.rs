@@ -579,7 +579,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "goal",
             "Keep working toward a coding goal",
-            "Set a goal in Code. The helper checks its progress and keeps working until it is done or needs you. Pause, resume or clear the goal at any time.",
+            "Set a goal in Code. The helper checks its progress and keeps working until it is done or needs you. Pause, resume or clear the goal at any time. Give a helper that already has a goal another one and Sovra asks: add it to the current goal, or start it as a separate goal with a new helper beside it. Either way it starts straight away.",
             SkillAction::CodeGoal,
             &[],
         ),
