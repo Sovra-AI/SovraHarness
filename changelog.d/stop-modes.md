@@ -1,1 +1,0 @@
-- **Desktop builds pass the unused-field check on macOS.** The Code page uses named stop modes so the Linux process controls also compile cleanly on other systems.
