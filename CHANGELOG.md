@@ -13,6 +13,15 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.51.0] — 2026-12-21
+
+- **Explore skills in Chat.** Type `group` to see your Sovra groups and what
+  you can do with them, or choose **Help & examples** on any skill. Pick an
+  example to edit before sending. Paired phones can show the same guide.
+- **Find everyday tasks faster in Groups.** Open instructions when you need
+  them and try a note or question from an example. Each group keeps its own
+  unfinished note, recipient, question and invitation while you switch.
+
 ## [0.50.2] — 2026-12-21
 
 - **Chat retries when the connection drops.** If the AI service disconnects before
@@ -5543,7 +5552,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.50.2...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.51.0...HEAD
+[0.51.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.50.2...v0.51.0
 [0.50.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.50.1...v0.50.2
 [0.50.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.50.0...v0.50.1
 [0.50.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.49.0...v0.50.0
