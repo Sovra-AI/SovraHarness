@@ -1,10 +1,10 @@
 //! Who does the coding in a Code project: Sovra's own helper, or another coding
-//! helper installed on this computer (Claude, Codex, Grok) that Sovra starts and
+//! helper installed on this computer (Claude, Codex, Grok, `OpenCode`, Antigravity) that Sovra starts and
 //! talks to over the Agent Client Protocol ([`super::acp`]).
 //!
-//! An engine is data: a name, the official plugin that explains it, and the
+//! An engine is data: a name, an optional plugin for setup, and the
 //! commands that start it. One client serves every engine, so adding one is a row
-//! here plus a plugin of plain-English skills. The commands live in Sovra, not in
+//! here plus setup guidance. The commands live in Sovra, not in
 //! the plugin, so a changed repository can never make Sovra start another program.
 
 use std::path::{Path, PathBuf};
@@ -33,10 +33,10 @@ pub struct CodeEngine {
     pub maker: &'static str,
     /// One plain sentence for the picker.
     pub summary: &'static str,
-    /// The official plugin (`owner/name`) that sets it up and signs it in.
-    pub plugin: &'static str,
+    /// The official setup plugin (`owner/name`), when one exists.
+    pub plugin: Option<&'static str>,
     pub launches: &'static [EngineLaunch],
-    /// The plugin skill that installs it and signs it in, and the request that
+    /// Its setup skill, or the shared coding helper picker, and the request that
     /// starts that skill in chat.
     pub setup_skill: &'static str,
     pub setup_prompt: &'static str,
@@ -62,7 +62,7 @@ pub struct CodeEngine {
     /// single program that installs itself into the person's home folder. Sovra runs
     /// it when the person presses **Install**, so setting up never depends on how
     /// capable the chat model is. `None` for an engine that needs something else
-    /// first (Node.js); its plugin's set-up skill covers that.
+    /// first, or has a separate setup guide.
     pub installer: Option<&'static str>,
 }
 
@@ -73,6 +73,11 @@ impl CodeEngine {
         if self.installer_for(windows).is_some() {
             format!(
                 "{0} isn't on this computer yet. Open More and press Install {0}.",
+                self.name
+            )
+        } else if self.plugin.is_none() {
+            format!(
+                "{0} isn't on this computer yet. Open More and press Set up {0}.",
                 self.name
             )
         } else {
@@ -117,8 +122,7 @@ impl HelperState {
 pub enum HelperAction {
     /// Sovra runs the maker's installer: [`super::CodeCommand::InstallEngine`].
     Install,
-    /// Sovra cannot install it alone (it needs Node.js first): the helper's plugin
-    /// walks the person through it ([`CodeEngine::setup_prompt`]).
+    /// The helper’s plugin or its maker’s setup guide walks the person through it.
     SetUp,
     /// [`super::CodeCommand::SignInEngine`].
     SignIn,
@@ -293,6 +297,9 @@ pub const BUILT_IN_NAME: &str = "Sovra";
 /// One plain sentence for the built-in helper's row in the picker.
 pub const BUILT_IN_SUMMARY: &str = "Built in. Works with any AI model you connected in Models.";
 
+/// Google's official setup instructions for the Antigravity CLI.
+pub const ANTIGRAVITY_SETUP: &str = "https://antigravity.google/docs/getting-started/?tab=cli";
+
 /// Every engine Sovra can start, in the order the picker shows them. The adapter
 /// versions are pinned: a newer one is taken with a Sovra release, after it was
 /// tried, never picked up unseen from the network.
@@ -302,7 +309,7 @@ pub const ENGINES: &[CodeEngine] = &[
         name: "Claude",
         maker: "Anthropic",
         summary: "Anthropic's coding helper, the one inside Claude Code. Uses your own Claude sign-in.",
-        plugin: "Sovra-AI/sovra-claude",
+        plugin: Some("Sovra-AI/sovra-claude"),
         launches: &[
             EngineLaunch {
                 program: "claude-agent-acp",
@@ -330,7 +337,7 @@ pub const ENGINES: &[CodeEngine] = &[
         name: "Codex",
         maker: "OpenAI",
         summary: "OpenAI's coding helper. Uses your own ChatGPT or OpenAI sign-in.",
-        plugin: "Sovra-AI/sovra-codex",
+        plugin: Some("Sovra-AI/sovra-codex"),
         launches: &[
             EngineLaunch {
                 program: "codex-acp",
@@ -358,7 +365,7 @@ pub const ENGINES: &[CodeEngine] = &[
         name: "Grok",
         maker: "xAI",
         summary: "xAI's coding helper, Grok Build. Uses your own Grok sign-in.",
-        plugin: "Sovra-AI/sovra-grok",
+        plugin: Some("Sovra-AI/sovra-grok"),
         launches: &[EngineLaunch {
             program: "grok",
             args: &["agent", "stdio"],
@@ -382,7 +389,7 @@ pub const ENGINES: &[CodeEngine] = &[
         name: "OpenCode",
         maker: "Anomaly",
         summary: "An open coding helper that works with many AI services. Uses the ones you connect in it.",
-        plugin: "Sovra-AI/sovra-opencode",
+        plugin: Some("Sovra-AI/sovra-opencode"),
         launches: &[EngineLaunch {
             program: "opencode",
             args: &["acp"],
@@ -405,6 +412,28 @@ pub const ENGINES: &[CodeEngine] = &[
         // Sovra was tried with. The older address installs OpenCode 1, which cannot
         // open the data of an OpenCode 2 that was on the computer before.
         installer: Some("curl -fsSL https://opencode.ai/v2/install | bash -s -- --version 2.4.3"),
+    },
+    CodeEngine {
+        id: "antigravity",
+        name: "Antigravity",
+        maker: "Google",
+        summary: "Google's coding helper. Uses your Antigravity sign-in and its own permissions.",
+        plugin: None,
+        launches: &[EngineLaunch {
+            program: "agy",
+            args: &["acp", "--process-per-session", "--disable-telemetry"],
+        }],
+        setup_skill: HELPER_SKILL,
+        setup_prompt: "Set up Antigravity as my coding helper on this computer.",
+        sign_in_hint: "Antigravity isn't signed in on this computer yet. Press Sign in to Antigravity.",
+        login: Some(EngineLaunch {
+            program: "agy",
+            args: &["login"],
+        }),
+        ask_first_command: None,
+        environment: &[],
+        key_variable: None,
+        installer: None,
     },
 ];
 
@@ -503,11 +532,23 @@ pub fn helper_choice(arguments: &str) -> HelperChoice {
     ]) {
         return HelperChoice::Choose(None);
     }
-    let known: [(&str, &[&str]); 4] = [
+    let known: [(&str, &[&str]); 5] = [
         ("claude", &["claude", "claude code", "anthropic"]),
         ("codex", &["codex", "openai", "chatgpt"]),
         ("grok", &["grok", "grok build", "xai"]),
         ("opencode", &["opencode", "open code", "open-code"]),
+        (
+            "antigravity",
+            &[
+                "antigravity",
+                "anti gravity",
+                "anti-gravity",
+                "google",
+                "google antigravity",
+                "google anti gravity",
+                "agy",
+            ],
+        ),
     ];
     for (id, names) in known {
         if named(names)
@@ -557,9 +598,11 @@ pub fn engine(id: &str) -> Option<&'static CodeEngine> {
 
 /// The engine an official plugin sets up, by the plugin's repository.
 pub fn engine_for_plugin(repository: &str) -> Option<&'static CodeEngine> {
-    ENGINES
-        .iter()
-        .find(|engine| engine.plugin.eq_ignore_ascii_case(repository))
+    ENGINES.iter().find(|engine| {
+        engine
+            .plugin
+            .is_some_and(|name| name.eq_ignore_ascii_case(repository))
+    })
 }
 
 /// The helper's name for a project's saved choice. A choice Sovra no longer knows
@@ -668,6 +711,23 @@ pub enum AskFirst {
 }
 
 impl CodeEngine {
+    /// Antigravity can start in Auto, even when no legacy mode list is
+    /// advertised. Require a successful switch before sending each prompt.
+    pub fn required_mode(&self, mode: PermissionMode) -> Option<&'static str> {
+        (self.id == "antigravity").then_some(match mode {
+            PermissionMode::Plan => "plan",
+            PermissionMode::Manual
+            | PermissionMode::AcceptEdits
+            | PermissionMode::Auto
+            | PermissionMode::Bypass => "default",
+        })
+    }
+
+    /// Keep the helper's independent permission switch out of the model picker.
+    pub fn offers_option(&self, option: &str) -> bool {
+        self.id != "antigravity" || option != "mode"
+    }
+
     /// See [`AskFirst`]. `offered` are the working modes the engine offers and
     /// `command_taken` whether it took its [`Self::ask_first_command`]. Auto has no
     /// careful turn, so the runtime never calls this for it.
@@ -677,7 +737,9 @@ impl CodeEngine {
         mode: PermissionMode,
         command_taken: bool,
     ) -> AskFirst {
-        if self.ask_first_command.is_some() && !command_taken {
+        // Even in default mode, Antigravity can act under its own workspace
+        // and sandbox rules. An interrupted change could be repeated silently.
+        if self.id == "antigravity" || (self.ask_first_command.is_some() && !command_taken) {
             return AskFirst::Unavailable;
         }
         let careful = match mode {
@@ -906,21 +968,27 @@ mod tests {
     }
 
     #[test]
-    fn every_engine_is_set_up_by_an_official_plugin() {
+    fn every_engine_has_an_official_setup_path() {
         for engine in ENGINES {
-            let plugin = crate::plugins::OFFICIAL_PLUGINS
-                .iter()
-                .find(|plugin| plugin.repository == engine.plugin)
-                .unwrap_or_else(|| panic!("{} names no official plugin", engine.id));
-            assert_eq!(plugin.engine, Some(engine.id), "{}", engine.id);
-            assert!(
-                plugin
-                    .actions
+            if let Some(repository) = engine.plugin {
+                let plugin = crate::plugins::OFFICIAL_PLUGINS
                     .iter()
-                    .any(|action| action.skill == engine.setup_skill),
-                "{} needs its set-up action on the plugin card",
-                engine.id
-            );
+                    .find(|plugin| plugin.repository == repository)
+                    .unwrap_or_else(|| panic!("{} names no official plugin", engine.id));
+                assert_eq!(plugin.engine, Some(engine.id), "{}", engine.id);
+                assert!(
+                    plugin
+                        .actions
+                        .iter()
+                        .any(|action| action.skill == engine.setup_skill),
+                    "{} needs its set-up action on the plugin card",
+                    engine.id
+                );
+            } else {
+                assert_eq!(engine.id, "antigravity");
+                assert_eq!(engine.setup_skill, HELPER_SKILL);
+                assert!(ANTIGRAVITY_SETUP.starts_with("https://antigravity.google/"));
+            }
             assert_ne!(engine.launches, []);
             for launch in engine.launches {
                 assert!(
@@ -959,6 +1027,47 @@ mod tests {
                 "{} is chosen by its own name",
                 engine.name
             );
+        }
+    }
+
+    #[test]
+    fn antigravity_uses_the_local_google_cli_and_respects_its_permission_limits() {
+        let agy = engine("antigravity").expect("registered helper");
+        assert_eq!(
+            agy.launches,
+            &[EngineLaunch {
+                program: "agy",
+                args: &["acp", "--process-per-session", "--disable-telemetry"]
+            }]
+        );
+        assert_eq!(agy.installer, None);
+        assert!(agy.offers_option("model") && agy.offers_option("thought_level"));
+        assert!(!agy.offers_option("mode"));
+        assert_eq!(agy.required_mode(PermissionMode::Auto), Some("default"));
+        assert_eq!(agy.required_mode(PermissionMode::Plan), Some("plan"));
+        assert_eq!(engine_for_plugin(""), None);
+        for alias in [
+            "anti gravity",
+            "Google Antigravity",
+            "agy",
+            "google",
+            "Antigravity",
+        ] {
+            assert_eq!(helper_choice(alias), HelperChoice::Choose(Some(agy.id)));
+        }
+        assert_eq!(helper_sign_in("sign in agy"), Some(agy));
+        assert_eq!(
+            agy.ask_first(&["default".into()], PermissionMode::Manual, false),
+            AskFirst::Unavailable
+        );
+        for windows in [true, false] {
+            let rows = helper_rows(&[], |_| false, windows);
+            let row = rows
+                .iter()
+                .find(|row| row.id == Some(agy.id))
+                .expect("listed helper");
+            assert_eq!(row.action, Some(HelperAction::SetUp));
+            assert!(agy.missing_words(windows).contains("Set up Antigravity"));
         }
     }
 
@@ -1025,6 +1134,7 @@ mod tests {
                 ("codex", Some("codex login".to_owned())),
                 ("grok", Some("grok login".to_owned())),
                 ("opencode", Some("opencode auth login".to_owned())),
+                ("antigravity", Some("agy login".to_owned())),
             ]
         );
         for engine in ENGINES {

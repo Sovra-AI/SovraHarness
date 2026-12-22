@@ -1,4 +1,4 @@
-//! Runs a Code project on another coding engine (Claude, Codex, Grok): starts its
+//! Runs a Code project on an external coding engine. Starts its
 //! program, speaks the Agent Client Protocol to it over its pipes, and turns what it
 //! says into the same events Sovra's own helper produces. The protocol and every
 //! decision live in `sovra_core::code::acp`; this file owns the process and the IO.
@@ -187,12 +187,17 @@ async fn greet(engine: &'static CodeEngine, reach: &Reach, fetch: bool) -> Optio
         &reach.spawner,
     )
     .ok()?;
-    let hello = Hello::read(
+    let mut hello = Hello::read(
         &connection
             .request(|id| acp::initialize(id, reach.version), START_TIMEOUT)
             .await
             .ok()?,
     );
+    if engine.id == "antigravity" {
+        // Google's unified browser handles personal and enterprise accounts.
+        // Never fall through to unrelated API keys or cloud credentials.
+        hello.sign_in_methods.retain(|id| id == "oauth-personal");
+    }
     (hello.protocol == acp::PROTOCOL_VERSION).then_some(Greeted {
         connection,
         hello,
@@ -851,7 +856,7 @@ impl EngineSession {
             None => None,
         };
         let resumed = reopened.is_some();
-        let (session, opened) = if let Some(reopened) = reopened {
+        let (session, mut opened) = if let Some(reopened) = reopened {
             reopened
         } else {
             {
@@ -870,6 +875,9 @@ impl EngineSession {
         if session.is_empty() {
             return Err(format!("{} didn't open a conversation.", engine.name));
         }
+        opened
+            .options
+            .retain(|option| engine.offers_option(&option.id));
         // An engine set to act without asking is told to ask in this conversation.
         // Nobody listens yet, so whatever it says in reply is not shown.
         let mut asks_first = false;
@@ -915,6 +923,11 @@ impl EngineSession {
         option: &str,
         value: &str,
     ) -> Result<Vec<sovra_core::code::engine::EngineOption>, String> {
+        if !self.engine.offers_option(option) {
+            return Err(
+                "Use the project's permission setting to change how this helper works.".to_owned(),
+            );
+        }
         let result = self
             .connection
             .request(
@@ -923,7 +936,9 @@ impl EngineSession {
             )
             .await
             .map_err(|failure| failure.message(self.engine, "change that"))?;
-        Ok(acp::options(&result))
+        let mut options = acp::options(&result);
+        options.retain(|option| self.engine.offers_option(&option.id));
+        Ok(options)
     }
 
     /// Tells the engine about a mode the person picked while it works. The protocol
@@ -941,6 +956,7 @@ impl EngineSession {
     /// Auto has no careful turn: the person chose not to be asked.
     async fn match_mode(&self, mode: PermissionMode, careful: bool) -> Result<(), String> {
         let careful = careful && mode != PermissionMode::Auto;
+        let required = self.engine.required_mode(mode);
         let wanted = if careful {
             let asked = self.engine.ask_first(&self.modes, mode, self.asks_first);
             if asked != AskFirst::Unavailable && self.own_rules_allow().await {
@@ -951,6 +967,8 @@ impl EngineSession {
                 AskFirst::Settled => return Ok(()),
                 AskFirst::Unavailable => return Err(self.engine.not_careful_words()),
             }
+        } else if let Some(required) = required {
+            required.to_owned()
         } else {
             let Some(wanted) = engine_mode(&self.modes, mode).map(str::to_owned) else {
                 return Ok(());
@@ -975,6 +993,11 @@ impl EngineSession {
         } else if careful {
             tracing::warn!(engine = self.engine.id, "engine would not ask first");
             return Err(self.engine.not_careful_words());
+        } else if required.is_some() {
+            return Err(format!(
+                "{} couldn't switch to the requested permission mode. Update the helper and try again.",
+                self.engine.name
+            ));
         } else {
             tracing::warn!(engine = self.engine.id, "engine kept its own working mode");
         }
@@ -1136,13 +1159,16 @@ impl EngineSession {
                         Step::Title(title) => {
                             let _ = turn.named.try_send(title);
                         }
-                        Step::Options(options) => Self::emit(
-                            turn,
-                            CodeEvent::EngineOptions {
-                                session_id: session_id.clone(),
-                                options,
-                            },
-                        ),
+                        Step::Options(mut options) => {
+                            options.retain(|option| self.engine.offers_option(&option.id));
+                            Self::emit(
+                                turn,
+                                CodeEvent::EngineOptions {
+                                    session_id: session_id.clone(),
+                                    options,
+                                },
+                            );
+                        }
                     }
                 }
                 None

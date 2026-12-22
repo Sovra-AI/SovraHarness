@@ -673,10 +673,21 @@ an existing empty history gets its index put back. When Git has no name or email
 configured, Sovra sets "Sovra" and `sovra@localhost` in that project's own Git
 settings after a save that worked.
 
-Signing in to Claude, Codex, Grok or OpenCode from Code runs that tool's own sign-in:
-the sign-in the tool offers over the Agent Client Protocol (`authenticate`), or its
+Google Antigravity runs the locally installed `agy acp --process-per-session --disable-telemetry`
+in the selected checkout. Its CLI manages authentication. Prompts, code, tool
+results and related context may go to Google and tools configured in that CLI.
+The telemetry flag does not make the service offline. **Set up** opens Google’s
+guide. Sovra does not install Antigravity or modify its permission rules.
+[Antigravity’s own settings](https://antigravity.google/docs/permissions/?tab=cli)
+can permit workspace edits, sandboxed commands and project hooks without
+a request reaching Sovra. Sovra applies its controls only to requests the CLI
+sends. It requests `plan` for planning and `default` otherwise. It blocks work if
+mode selection fails, and refuses a recovery turn requiring guaranteed review.
+
+Signing in to Claude, Codex, Grok, OpenCode or Antigravity uses the tool’s own sign-in.
+Sovra uses the sign-in the tool offers over the Agent Client Protocol (`authenticate`), or its
 own login command (`claude auth login`, `codex login`, `grok login`,
-`opencode auth login`) in a terminal inside Sovra. The program is found by name on the
+`opencode auth login` or `agy login`) in a terminal inside Sovra. The program is found by name on the
 person's `PATH` and in the folders these tools install into; the command and its
 arguments are fixed in Sovra and cannot be changed by a plugin, a project or a phone.
 It runs unsandboxed as the person, like their own terminal. What is typed goes to that

@@ -356,6 +356,30 @@ fn agents_started_from_a_phone_ask_first() {
 }
 
 #[test]
+fn antigravity_can_be_started_only_when_the_desktop_offers_it() {
+    let mut board = board();
+    let start = AgentOperation::Start {
+        project: "/home/me/shop".into(),
+        new_folder: None,
+        text: "Check the layout".into(),
+        helper: Some("antigravity".into()),
+        own_copy: false,
+    };
+    assert!(start.command(&board).is_err());
+    board.apply(
+        &CodeEvent::EnginesFound {
+            engines: vec!["antigravity".into()],
+        },
+        Timestamp(1),
+    );
+    let Ok(CodeCommand::StartAgent(asked)) = start.command(&board) else {
+        panic!("ready helper");
+    };
+    assert_eq!(asked.engine.as_deref(), Some("antigravity"));
+    assert_eq!(asked.mode, PermissionMode::Manual);
+}
+
+#[test]
 fn helpers_that_are_not_ready_are_listed_apart_and_cannot_be_started() {
     let mut board = board();
     let shown = agents(&board, None);
@@ -372,6 +396,7 @@ fn helpers_that_are_not_ready_are_listed_apart_and_cannot_be_started() {
         json!([
             { "id": "grok", "name": "Grok", "state": "not_installed", "label": "Not on this computer" },
             { "id": "opencode", "name": "OpenCode", "state": "not_installed", "label": "Not on this computer" },
+            { "id": "antigravity", "name": "Antigravity", "state": "not_installed", "label": "Not on this computer" },
         ])
     );
     // Codex says nobody is signed in: an app that shipped before the new field

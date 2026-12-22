@@ -1,7 +1,7 @@
 # Many coding agents at once
 
 Code is one place to run as many coding agents as you like. Each can be a
-different program (Claude, Codex, Grok, OpenCode or Sovra's own helper), in the
+different program (Claude, Codex, Grok, OpenCode, Antigravity or Sovra's own helper), in the
 same project or in different ones. This guide says how it works for the person
 using it, then records the plan behind it: what was wrong, what was researched,
 what was decided and what is still open. The rest of the Code tab is in
@@ -218,7 +218,12 @@ starting point every copy is made from.
 
 ## Signing in to a helper
 
-Sovra, Claude, Codex, Grok and OpenCode each stand in one of three states: ready,
+For **Google Antigravity**, open **Code → New agent → Who does the work**
+and choose **Antigravity**. For an existing agent, use **More → Who does the
+coding** or type `/coding-helper antigravity`. The [setup guide](code-tab.md#google-antigravity)
+explains how to install it and what its own permissions allow.
+
+Sovra, Claude, Codex, Grok, OpenCode and Antigravity each stand in one of three states: ready,
 needs sign-in, or not on this computer. Sovra learns that a helper needs sign-in
 from the helper itself: when the list of helpers is checked it starts each helper's
 program that is already on this computer and asks it to open an empty conversation
@@ -234,7 +239,8 @@ time that page opens. Each helper that is not ready has one button:
 | The helper is | Button | What it does |
 | ------------- | ------ | ------------ |
 | Not on this computer, and its maker has an installer (Grok, OpenCode; not on Windows) | **Install** | Runs the maker's own installer. No open agent and no AI model is needed. |
-| Not on this computer otherwise (Claude and Codex without Node.js; every helper on Windows) | **Set up** | Adds the helper's plugin and walks you through it in chat. This needs a capable chat model. |
+| Antigravity is missing | **Set up** | Opens [Google’s installation guide](https://antigravity.google/docs/getting-started/?tab=cli). Choose the CLI, then reopen **New agent**. |
+| Claude or Codex without Node.js, or Grok or OpenCode on Windows | **Set up** | Adds the helper's plugin and walks you through it in chat. This needs a capable chat model. |
 | Needs sign-in | **Sign in** | Opens the helper's own sign-in, described below. |
 
 A helper that is not ready can still be chosen; **Start** then stays unavailable
@@ -266,6 +272,7 @@ from a connected phone:
 | Codex | `codex login` |
 | Grok | `grok login` |
 | OpenCode | `opencode auth login` |
+| Google Antigravity | `agy login` |
 
 What you type goes to that program only. Sovra never sees or stores a password or
 key. When the command is not on this computer (Claude or Codex started through
@@ -520,11 +527,11 @@ terminal:
 - **Programs an interrupted agent left going** are covered in
   [Carry on after Sovra stopped](#carry-on-after-sovra-stopped).
 - **Sessions started outside Sovra cannot be brought in.** An agent already running
-  in Claude Code, Codex or Grok in a terminal stays there. Start it from **New
+  in a separate coding helper in a terminal stays there. Start it from **New
   agent** to see it on the page.
 - **Careful reading.** A pane is plain text without formatting or the changes to
   each file. Open the agent to review its work.
-- **You cannot yet pick the model when starting** Claude, Codex or Grok; they start
+- **You cannot yet pick the model when starting** an external helper; they start
   on their usual one.
 
 ### Close the window and agents carry on
@@ -570,8 +577,7 @@ by itself after a crash or a restart of the computer.
 - **Restart to update** asks too, when agents or other work would stop.
 
 Some things do not keep Sovra running by themselves: schedules, messaging channels,
-groups and websites you are showing. Neither does a program that Claude, Codex or
-Grok left running after its turn, because Sovra cannot see it. Keep such a program in
+groups and websites you are showing. Neither does a program that another helper left running after its turn, because Sovra cannot see it. Keep such a program in
 a terminal outside Sovra.
 
 On a Mac, quitting from the Dock or when the computer shuts down does not ask. If
@@ -596,7 +602,8 @@ at once when a step that can change something begins. When you open Sovra again:
   steps may already have happened and which did not run, and to check what each did
   before doing it again. When a step may already have happened, every step in that
   request that changes something asks you first, even one you chose **Always allow**
-  for; deny rules still refuse. Claude, Codex, Grok and OpenCode are then put in their
+  for. Deny rules still refuse. Antigravity cannot guarantee a prompt for every
+  action, so Sovra blocks this recovery request. Claude, Codex, Grok and OpenCode are then put in their
   mode that asks first. When that cannot be done, Sovra does not send the request and
   says why. Claude and OpenCode keep "always allow" settings of their own, which would
   let a step run without asking even then: when Claude's settings files
@@ -662,7 +669,7 @@ What is still lost:
 With every request, each agent is told who else is working on the same project.
 You do not have to ask for it, and it does not matter which agent started first:
 an agent that began alone learns about the others at its next request. This is
-the same for Claude, Codex, Grok, OpenCode and Sovra's own helper (OpenRouter and
+the same for Claude, Codex, Grok, OpenCode, Antigravity and Sovra's own helper (OpenRouter and
 local models).
 
 For each other agent the note says:
@@ -715,7 +722,7 @@ agent starting on the project while Sovra's own helper (OpenRouter or a local
 model) is in the middle of a long request: that helper is told with the result of
 its next step, in a note that says it comes from Sovra and is not an instruction,
 not from you and not permission. It is told once for each new agent, and at most
-6 times before you next write to it. Claude, Codex, Grok and OpenCode are not
+6 times before you next write to it. Claude, Codex, Grok, OpenCode and Antigravity are not
 interrupted: they learn of a new agent with their next request, like any other
 change.
 
@@ -822,11 +829,11 @@ agent's box:
 | --- | --- |
 | Working, on Sovra's own helper | It reads the message before its next step |
 | Sovra's own helper, waiting for your answer | It reads the message when the step it is on ends |
-| Working on Claude, Codex, Grok or OpenCode | The message waits above that agent's message box and is sent as its next request, once everything it is doing now has ended |
+| Working on Claude, Codex, Grok, OpenCode or Antigravity | The message waits above that agent's message box and is sent as its next request, once everything it is doing now has ended |
 | Not working: finished, stopped by you, or could not finish | The message starts it again |
 | Being stopped at that moment | The message starts it again once the stop has ended |
 
-A Claude, Codex, Grok or OpenCode agent takes nothing in between its steps, so it
+A Claude, Codex, Grok, OpenCode or Antigravity agent takes nothing in between its steps, so it
 finishes its whole current request first, however long that takes. If you stop it
 or it fails before then, the message stays above its message box, unsent, until
 you press **Send now** there or remove it. To reach such an agent sooner, stop it
@@ -871,12 +878,12 @@ be made, and again after you allowed it.
 
 On the Agents page each pane says what its agent is changing (**Changing now:**),
 and names the other agent when one is changing one of its files right now in the
-same folder. That second line is the only warning for a Claude, Codex, Grok or
-OpenCode agent, which Sovra cannot refuse.
+same folder. That second line is the only warning for a Claude, Codex, Grok, OpenCode or
+Antigravity agent, which Sovra cannot refuse.
 
 What this does not do:
 
-- **Claude, Codex, Grok and OpenCode cannot be refused.** They write files
+- **Claude, Codex, Grok, OpenCode and Antigravity cannot be refused.** They write files
   themselves, and Sovra learns of a change only when such a program asks first or
   reports it. A file one of them changes by running a command is not seen at all.
   They are warned, in the note and in `list_agents`, and nothing more.
@@ -1030,7 +1037,7 @@ To finish the iPhone check, on a Mac with Xcode and a paired iPhone:
   that start the same server may want the same port.
 - Copies use disk space until they are removed under **More → Advanced**.
 - A picture or file can be sent only to an agent on Sovra's own helper. A message
-  with something attached for a Claude, Codex, Grok or OpenCode agent is not sent;
+  with something attached for a Claude, Codex, Grok, OpenCode or Antigravity agent is not sent;
   Sovra says why. The words stay in the box and the attachment stays above it.
 - When a helper's program ends on its own, the agent's request ends with a message
   saying so. Send the agent another message and Sovra starts the program again with

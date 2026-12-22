@@ -1724,6 +1724,9 @@ impl CodeView {
                     // Naming the helper is the yes: Sovra installs it now, and More
                     // is open on how that is going.
                     self.install_helper(engine, cx);
+                } else if engine == "antigravity" {
+                    self.panels.strip = Strip::More;
+                    self.page = Page::Session;
                 } else {
                     // One that needs more than its own installer is set up in chat.
                     let _ = self
@@ -2386,7 +2389,13 @@ impl CodeView {
             1,
             (
                 HELPER_SKILL.into(),
-                "Choose who does the coding · Sovra, Claude, Codex, Grok or OpenCode".into(),
+                format!(
+                    "Choose who does the coding · {}",
+                    std::iter::once(BUILT_IN_NAME)
+                        .chain(ENGINES.iter().map(|engine| engine.name))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
             ),
         );
         let mut seen = BTreeSet::new();
@@ -3761,7 +3770,9 @@ impl CodeView {
                 "{0} isn't on this computer yet. Sovra can install it with {0}'s own installer.",
                 engine.name
             ),
+            (_, true) if engine.id == "antigravity" => "Set up opens Google’s installation guide. Install Antigravity CLI, then reopen New agent to check again.".to_owned(),
             (_, true) => format!("{} isn't set up on this computer yet.", engine.name),
+            (_, false) if engine.id == "antigravity" => helpers::ANTIGRAVITY_PERMISSIONS.to_owned(),
             (_, false) if self.engine_options.is_empty() => format!(
                 "{} brings its own model. Its choices appear here after your first request.",
                 engine.name
@@ -3812,9 +3823,11 @@ impl CodeView {
         } else if missing {
             hint = hint.child(
                 design::primary_button("code-helper-setup", format!("Set up {}", engine.name), cx)
-                    .tooltip(
-                        "Sovra adds its plugin and sets it up in chat, asking before each step",
-                    )
+                    .tooltip(if engine.id == "antigravity" {
+                        "Open Google’s Antigravity CLI setup guide in your browser"
+                    } else {
+                        "Sovra adds its plugin and sets it up in chat, asking before each step"
+                    })
                     .on_click(cx.listener(move |view, _, _, cx| {
                         let _ = view
                             .shell

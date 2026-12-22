@@ -592,7 +592,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "code",
             "Work on a software project",
-            "Say it in chat in your own words, like \"start a new coding project\" or, after talking about your Pi, \"a project on it\": Code opens, asks where to save it and sets up the board. Type /code to start empty and choose a folder. Open a folder or connect a Raspberry Pi by its address. Edit files, run tests and see previews on a paired phone. You can keep typing while it works; it reads your message at its next step. Multi-file changes use one approval and apply together or not at all. Start a line with ! to run a command and show the output. Paste a picture into the box or press + to attach pictures and files for Sovra's own helper. Undo puts files back; Redo brings back what Go back took away. Ask for wiring drawings, web research, or a search of Sovra's saved knowledge. Follow project skills. Choose Sovra, Claude, Codex, Grok or OpenCode under More; /coding-helper switches, and Sovra can set one up. Choose a board on Plugins, then Deploy to send and start the project.",
+            "Say it in chat in your own words, like \"start a new coding project\" or, after talking about your Pi, \"a project on it\": Code opens, asks where to save it and sets up the board. Type /code to start empty and choose a folder. Open a folder or connect a Raspberry Pi by its address. Edit files, run tests and see previews on a paired phone. You can keep typing while it works; it reads your message at its next step. Multi-file changes use one approval and apply together or not at all. Start a line with ! to run a command and show the output. Paste a picture into the box or press + to attach pictures and files for Sovra's own helper. Undo puts files back; Redo brings back what Go back took away. Ask for wiring drawings, web research, or a search of Sovra's saved knowledge. Follow project skills. Choose Sovra, Claude, Codex, Grok, OpenCode or Antigravity under More; /coding-helper switches, and Sovra can set one up. Choose a board on Plugins, then Deploy to send and start the project.",
             SkillAction::Code,
             &[],
         ),
@@ -606,7 +606,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "coding-helper",
             "Choose who does the coding",
-            "Say who should do the coding in the project you have open: Sovra's own helper, or Claude, Codex, Grok or OpenCode. Type the name after the shortcut, or leave it empty to see the choice. If that helper is not on your computer yet, Sovra adds its plugin and sets it up in chat, asking before each step. To sign in to one, type sign in and its name, like sign in Claude: its maker's own sign-in opens, and Sovra never sees your password. Everything else on the Code page stays the same: every change is shown, asks first the way you chose, and can be undone.",
+            "Choose Sovra, Claude, Codex, Grok, OpenCode or Google Antigravity for your open project. Pick a helper in Code or type its name after the shortcut. For example, /coding-helper antigravity selects Google’s helper. If you need it, Set up opens Google’s instructions. Sign in with the helper’s own account. Its saved permissions still apply.",
             SkillAction::CodeHelper,
             &["helper"],
         ),
@@ -648,7 +648,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "new-agent",
             "Start another coding agent",
-            "Start a coding agent on a task while others keep working. Type what it should do after the shortcut. You choose who does it (Sovra, Claude, Codex, Grok or OpenCode); when another agent is busy in the same project it gets its own copy, so they never overwrite each other.",
+            "Start a coding agent on a task while others keep working. Type what it should do after the shortcut. You choose who does it (Sovra, Claude, Codex, Grok, OpenCode or Antigravity); when another agent is busy in the same project it gets its own copy, so they never overwrite each other.",
             SkillAction::CodeNewAgent,
             &["start-agent"],
         ),

@@ -1889,3 +1889,87 @@ async fn a_choice_made_during_a_request_is_applied_before_the_next_one() {
         CodeEvent::ChoicesHeld { held, .. } if held.is_empty()
     )));
 }
+
+/// Antigravity can expose its working mode as a config option only, with
+/// Auto already active. Model changes must never bypass Sovra's permissions.
+#[tokio::test]
+async fn antigravity_sets_permissions_before_work_and_stops_if_refused() {
+    let (connection, mut engine) = pipes();
+    let handle = tokio::runtime::Handle::current();
+    let setup = Start {
+        engine: sovra_core::code::engine::engine("antigravity").expect("registered"),
+        ..start(None, &[], &handle)
+    };
+    let configuration = json!({
+        "sessionId": "s1",
+        "configOptions": [
+            {"id": "mode", "currentValue": "auto", "options": [{"value":"auto"}]},
+            {"id": "model", "currentValue": "fast", "options": [{"value":"fast"}]},
+        ]
+    });
+    let (opened, _) = tokio::join!(
+        EngineSession::open(connection, &setup),
+        engine.greet(json!({}), configuration.clone()),
+    );
+    let (session, options) = opened.expect("connected");
+    assert_eq!(options.len(), 1);
+    assert_eq!(options[0].id, "model");
+    assert!(session.set_option("mode", "auto").await.is_err());
+
+    let change_model = async {
+        let change = engine.read().await;
+        assert_eq!(change["method"], "session/set_config_option");
+        engine.result(&change, configuration).await;
+    };
+    let (after, ()) = tokio::join!(session.set_option("model", "fast"), change_model);
+    assert_eq!(after.expect("model selected"), options);
+
+    let project = Project::new(PermissionMode::Manual);
+    let play = async {
+        let mode = engine.read().await;
+        assert_eq!(mode["method"], "session/set_mode");
+        assert_eq!(mode["params"]["modeId"], "default");
+        engine.result(&mode, json!({})).await;
+        let prompt = engine.read().await;
+        assert_eq!(prompt["method"], "session/prompt");
+        engine
+            .write(permission(
+                7,
+                json!({
+                    "toolCallId": "e1", "kind": "edit", "title": "Edit app.py",
+                    "locations": [{ "path": "/home/ada/shop/app.py" }],
+                }),
+            ))
+            .await;
+        assert_eq!(engine.read().await["result"]["outcome"]["optionId"], "no");
+        engine
+            .result(&prompt, json!({"stopReason":"end_turn"}))
+            .await;
+    };
+    let (result, (), ()) = tokio::join!(
+        session.run(project.turn("Change it")),
+        play,
+        project.answer("e1", CodeAnswer::Decline),
+    );
+    assert_eq!(result, Ok(()));
+
+    let plan = Project::new(PermissionMode::Plan);
+    let refuse = async {
+        let mode = engine.read().await;
+        assert_eq!(mode["method"], "session/set_mode");
+        assert_eq!(mode["params"]["modeId"], "plan");
+        engine
+            .write(json!({
+                "jsonrpc": "2.0", "id": mode["id"],
+                "error": { "code": -32601, "message": "not supported" },
+            }))
+            .await;
+    };
+    let (result, ()) = tokio::join!(session.run(plan.turn("Plan it")), refuse);
+    assert!(result.expect_err("not sent").contains("Antigravity"));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), engine.lines.next_line())
+            .await
+            .is_err()
+    );
+}

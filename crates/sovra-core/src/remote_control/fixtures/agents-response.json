@@ -342,6 +342,12 @@
       "label": "Not on this computer",
       "name": "OpenCode",
       "state": "not_installed"
+    },
+    {
+      "id": "antigravity",
+      "label": "Not on this computer",
+      "name": "Antigravity",
+      "state": "not_installed"
     }
   ],
   "loading": false,

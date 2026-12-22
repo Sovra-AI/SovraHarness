@@ -427,6 +427,11 @@ and the reply [`notifications-response.json`](../crates/sovra-core/src/remote_co
 
 ### Coding agents
 
+Both phone apps show helpers reported by the paired computer. In **New agent**
+or **Code → More → Who does the coding**, choose **Antigravity** when it is ready.
+Installation and sign-in happen on the computer. The helper ID is `antigravity`.
+[Google’s permission rules](code-tab.md#google-antigravity) also apply when starting from a phone.
+
 `agent` acts on one coding agent without it being open in the window. It carries
 `generation`, `session` and `sequence` like a read. `request.act` is one of:
 

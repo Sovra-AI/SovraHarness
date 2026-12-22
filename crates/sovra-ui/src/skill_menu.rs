@@ -180,6 +180,10 @@ impl Shell {
     /// approval card. The skill is started from the next frame once it exists
     /// ([`Self::continue_helper_setup`]), since adding a plugin takes a moment.
     pub(crate) fn set_up_helper(&mut self, engine: &'static str, cx: &mut Context<Self>) {
+        if engine == "antigravity" {
+            cx.open_url(sovra_core::code::engine::ANTIGRAVITY_SETUP);
+            return;
+        }
         let Some((plugin, command, _)) = helper_setup(engine) else {
             return;
         };
@@ -379,9 +383,9 @@ impl Shell {
                             .update(cx, |view, cx| view.install_helper(engine, cx));
                         self.select_tab(NavTab::Code, cx);
                     }
-                    // Needs more than one installer: set up in chat.
+                    // Google's setup guide opens only after the person presses Set up.
+                    None | Some("antigravity") => self.select_tab(NavTab::Code, cx),
                     Some(engine) => self.set_up_helper(engine, cx),
-                    None => self.select_tab(NavTab::Code, cx),
                 }
             }
             SkillAction::CodeInit => {
@@ -1269,6 +1273,39 @@ mod tests {
                 .any(|command| matches!(command, Command::Plugins(_))),
             "nothing is installed for a helper that is already here: {sent:?}"
         );
+    }
+
+    #[gpui_kit::test]
+    fn the_helper_skill_selects_antigravity_without_installing_an_unrelated_plugin(
+        cx: &mut TestAppContext,
+    ) {
+        use sovra_core::code::CodeCommand;
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            open_project(&shell, &["antigravity"], cx);
+            let _ = sent(&commands);
+            shell.update(cx, |shell, cx| {
+                shell.run_skill_action(SkillAction::CodeHelper, "Anti Gravity", window, cx);
+            });
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Code);
+            assert!(shell.read(cx).pending_helper_setup.is_none());
+        })
+        .unwrap();
+        let sent = sent(&commands);
+        assert!(
+            sent.iter().any(|command| matches!(
+                command, Command::Code(CodeCommand::SetEngine { session_id, engine })
+                    if session_id == "p1" && engine.as_deref() == Some("antigravity")
+            )),
+            "{sent:?}"
+        );
+        assert!(!sent.iter().any(|command| matches!(
+            command,
+            Command::Plugins(_) | Command::Code(CodeCommand::InstallEngine { .. })
+        )));
     }
 
     #[gpui_kit::test]

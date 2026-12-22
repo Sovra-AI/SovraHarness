@@ -73,18 +73,19 @@ goal is one line above the box. Drag the top edge of the box to make it taller o
 shorter, or focus the edge and use the arrow keys; double-click the edge to let the box
 follow its text again. Sovra remembers the size.
 
-**Auto: runs every step without asking you. Only your own Never-allow rules and steps
-that could wipe your computer or expose passwords are refused.** No approval card ever
-appears in Auto, for Sovra's own helper or for Claude, Codex, Grok or OpenCode: edits,
-commands (risky ones and ones Sovra cannot read included), work in other folders,
+**Auto answers approval requests without asking you.** This covers Sovra's own
+helper and steps that other helpers send to Sovra. External helpers such as
+[Antigravity](#google-antigravity) can also run steps under their own permissions,
+outside these checks. Auto allows edits, commands (including risky commands and
+ones Sovra cannot read), work in other folders,
 network use, changes through connected services and tool servers, and steps your ask
-rules would stop all run. Only these are refused, at once and without asking:
+rules would stop. Only these are refused, at once and without asking:
 
 - a step one of your own Never-allow (deny) rules covers;
 - deleting or overwriting your home folder, the disk root or a whole system folder
   (`rm -rf ~`, `rm -rf /`, `rm -rf /etc`, `Remove-Item C:\`,
-  `Remove-Item $env:USERPROFILE`), also when Claude, Codex, Grok or OpenCode deletes
-  or moves it with its own file tool;
+  `Remove-Item $env:USERPROFILE`), also when a helper requests permission to delete
+  or move it with its own file tool;
 - reading or sending the places that hold passwords and keys: `.ssh`, `.gnupg`,
   `.aws`, `.env` files, `*.pem` and `*.key` files and key chains anywhere, and
   `.docker`, `.kube`, `.npmrc`, `credentials` and `secrets` outside the project (in
@@ -266,7 +267,7 @@ and page reads off.
 
 Sovra's own helper does the coding unless you choose another. Under **More**, **Who
 does the coding** lists it beside **Claude** (Anthropic), **Codex** (OpenAI),
-**Grok** (xAI) and **OpenCode**.
+**Grok** (xAI), **OpenCode** and [**Antigravity** (Google)](#google-antigravity).
 
 The quickest way is to type it: `/coding-helper Claude` in chat or in Code's own
 message box chooses Claude for the open project (`/coding-helper` on its own shows
@@ -286,7 +287,10 @@ If that helper is not on this computer yet, what happens depends on the helper:
   Node.js, Sovra adds their plugin and starts their set-up in chat by itself; each
   install step shows its approval card, and it needs a capable chat model.
 
-By hand, the set-up steps are:
+- **Antigravity** uses Google’s own command-line program. **Set up** opens
+  [Google’s instructions](https://antigravity.google/docs/getting-started/?tab=cli).
+
+To set up a helper that has a Sovra plugin, follow these steps.
 
 1. Open **Plugins → Made by Sovra** and install the one you want.
 2. Press **Set up**. Sovra installs the helper's own program, asking first.
@@ -303,7 +307,7 @@ computer yet. Press Sign in to Claude." and that button stands above the
 conversation.
 
 A helper that is not on this computer yet is marked *not set up yet* in the list, and
-choosing it shows one **Set up** button that does all of the above for you in chat.
+choosing it offers **Install** or **Set up** as described above.
 Sovra also looks in the folders these helpers install themselves into, so one set up
 a moment ago is found without restarting Sovra.
 
@@ -311,7 +315,8 @@ What stays the same whoever codes:
 
 - Every step, change and plan shows in the conversation, and your files sit beside it.
 - **Ask first**, **Edits allowed**, **Plan only** and **Auto** decide what may happen
-  without asking. The other helper is told to ask before each change and Sovra's rules
+  without asking when Sovra receives a permission request. The helper’s own rules
+  can allow some actions without a prompt. Sovra’s rules
   answer for you, so the same approval cards appear and the same saved "Always allow
   this" rules apply. In **Auto**, Sovra answers each of its questions at once with no
   card, and refuses only what Auto refuses for its own helper.
@@ -388,6 +393,28 @@ To try a real helper from a checkout, with it installed and signed in:
 SOVRA_LIVE_ENGINE=grok cargo test -p sovra-runtime --lib live_engine -- --ignored
 ```
 
+### Google Antigravity
+
+1. Select **Antigravity** under **New agent → Who does the work**. For an open
+   conversation choose **More → Who does the coding**. The shortcut is
+   `/coding-helper antigravity`.
+2. If it is missing, choose **Set up** and follow Google’s CLI instructions.
+   Install a version that supports [the Antigravity connection](https://antigravity.google/docs/cli/acp/).
+   The command `agy acp --help` should list `--process-per-session`. Reopen
+   **New agent** to check again.
+3. Choose **Sign in** on the computer if prompted. Once it says **Ready**,
+   check the project and describe what you want done. Each agent uses the
+   folder or separate Git worktree you chose.
+
+Antigravity uses your Google account, quota, tools and
+[permission settings](https://antigravity.google/docs/ide/extensions/acp/).
+Sovra requests Plan mode for planning and Default mode for other work.
+Sovra can only ask about steps that Antigravity sends for permission.
+[Google’s own defaults](https://antigravity.google/docs/permissions/?tab=cli)
+can allow project edits and sandboxed commands without prompting. Review
+those settings before you start. Sovra will stop if it cannot select the
+required mode or guarantee review after an uncertain interruption.
+
 ## Change how it works while it works
 
 You don't have to wait for a step to end to change how the helper works:
@@ -433,7 +460,7 @@ request to it instead.
 Paste a picture into the box, or press **+** to choose pictures and text files. They wait
 above the box (each with a **×** to take it off) and go with your next request: pictures
 to a model that can see them, text files as OpenCode attaches them. This works with
-Sovra's own helper. Claude, Codex, Grok and OpenCode cannot be sent pictures or files
+Sovra's own helper. Claude, Codex, Grok, OpenCode and Antigravity cannot be sent pictures or files
 from Sovra yet: a message with something attached is not sent to them and Sovra says
 why. Your words stay in the box and what you attached stays above it, so you can take
 it off and send again. A message that was already waiting for the helper when you
@@ -581,8 +608,8 @@ is open, because they are about its goal.
 
 Objectives allow up to 4,000 characters, optionally wrapped in matching quotes.
 Each session owns its goal; another session, worktree or helper does not inherit it.
-Goals need Sovra's own helper: `/goal` for an agent run by Claude, Codex, Grok or
-OpenCode, typed or from the phone, is refused with that reason and nothing is saved.
+Goals need Sovra's own helper: `/goal` for an agent run by Claude, Codex, Grok, OpenCode or
+Antigravity, typed or from the phone, is refused with that reason and nothing is saved.
 Normal permissions and approval cards still apply. The Skills page's **Keep working
 toward a coding goal** opens Code with an editable example.
 

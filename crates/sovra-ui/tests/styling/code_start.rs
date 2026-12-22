@@ -95,6 +95,7 @@ fn every_helper_is_listed_with_how_it_stands_and_its_one_button(cx: &mut TestApp
                 ("codex", "Codex: Needs sign-in"),
                 ("grok", "Grok: Not on this computer"),
                 ("opencode", "OpenCode: Not on this computer"),
+                ("antigravity", "Antigravity: Not on this computer"),
             ] {
                 shown(window, &format!("code-new-agent-who-{id}"), cx);
                 assert_eq!(
@@ -103,7 +104,7 @@ fn every_helper_is_listed_with_how_it_stands_and_its_one_button(cx: &mut TestApp
                     "at {at:?}"
                 );
             }
-            assert_eq!(ENGINES.len(), 4, "a new helper needs its row checked here");
+            assert_eq!(ENGINES.len(), 5, "a new helper needs its row checked here");
             for ready in ["sovra", "claude"] {
                 assert!(
                     window
@@ -114,6 +115,11 @@ fn every_helper_is_listed_with_how_it_stands_and_its_one_button(cx: &mut TestApp
                     "a ready helper needs no button at {at:?}"
                 );
             }
+            shown(window, "code-new-agent-helper-action-antigravity", cx);
+            assert_eq!(
+                label(window, "code-new-agent-helper-action-antigravity"),
+                "Set up Antigravity"
+            );
             shown(window, "code-new-agent-helper-action-opencode", cx);
             assert_eq!(
                 label(window, "code-new-agent-helper-action-opencode"),
