@@ -6,11 +6,13 @@
 //! What is offered comes from the board (`sovra_core::code::board`) and the words
 //! about each step from `sovra_core::code::unfinished`. Carrying on is the runtime's:
 //! it checks what happened first and, when a step may already have happened, asks
-//! before every change. This file only draws the offer and sends the person's choice.
+//! before every change, except in Auto, which never asks. This file only draws the
+//! offer and sends the person's choice.
 
 use super::agents::caption;
 use super::*;
 use gpui_kit::SharedString;
+use sovra_core::code::PermissionMode;
 use sovra_core::code::board::AgentBoard;
 use sovra_core::code::unfinished::{EarlierProgram, Interrupted, Leftovers, Risk};
 
@@ -24,9 +26,15 @@ const PROMISE: &str = "Carry on lets it first check what its last steps did. It 
 const USUAL: &str =
     "Carry on lets it first check what its last steps did, then go on with its request.";
 
+/// What carrying on does in Auto, which never asks, even after an interruption.
+const AUTO: &str =
+    "Carry on lets it first check what its last steps did, then it carries on without asking.";
+
 /// What the card says beside Carry on: only what the next request will really do.
-fn promise(interrupted: &Interrupted) -> &'static str {
-    if interrupted.risk() == Risk::NothingSeen {
+fn promise(interrupted: &Interrupted, mode: PermissionMode) -> &'static str {
+    if mode == PermissionMode::Auto {
+        AUTO
+    } else if interrupted.risk() == Risk::NothingSeen {
         USUAL
     } else {
         PROMISE
@@ -99,11 +107,22 @@ impl CodeView {
         session_id: &str,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (interrupted, leftovers, title) = {
+        let (interrupted, leftovers, title, mode) = {
             let shell = self.shell.upgrade()?;
-            let card = shell.read(cx).state.code.board.get(session_id)?;
+            let code = &shell.read(cx).state.code;
+            let card = code.board.get(session_id)?;
             let interrupted = card.unfinished.clone().filter(|it| !it.dismissed())?;
-            (interrupted, card.leftovers.clone(), card.title.clone())
+            let mode = code
+                .sessions
+                .iter()
+                .find(|session| session.id == session_id)
+                .map_or(PermissionMode::Manual, |session| session.mode);
+            (
+                interrupted,
+                card.leftovers.clone(),
+                card.title.clone(),
+                mode,
+            )
         };
         let t = design::tokens(cx);
         let key = format!("{place}-{session_id}");
@@ -242,7 +261,7 @@ impl CodeView {
                     .child(said),
             );
         }
-        note = note.child(caption(promise(&interrupted), cx));
+        note = note.child(caption(promise(&interrupted, mode), cx));
         let mut actions = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.compact);
         if !programs.is_empty() {
             let one = programs.len() == 1;
@@ -327,7 +346,7 @@ impl CodeView {
     pub(super) fn carry_on_all(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let plan = {
             let shell = self.shell.upgrade()?;
-            CarryOnPlan::from_board(&shell.read(cx).state.code.board)?
+            CarryOnPlan::from_board(&shell.read(cx).state.code.project_board())?
         };
         let all = plan.together.len() + plan.to_look_at.len();
         if plan.together.is_empty() || all < 2 {
@@ -403,7 +422,8 @@ impl CodeView {
 
 #[cfg(test)]
 mod tests {
-    use super::{CarryOnPlan, PROMISE, USUAL, promise};
+    use super::{AUTO, CarryOnPlan, PROMISE, USUAL, promise};
+    use sovra_core::code::PermissionMode;
     use sovra_core::code::unfinished::{History, Interrupted, RunId, Unfinished};
 
     /// Carry on promises every change will ask only when it will: when a step may
@@ -421,12 +441,22 @@ mod tests {
             )
         };
         let between = Interrupted::Known(Box::new(record(History::Complete)));
-        assert_eq!(promise(&between), USUAL);
+        let damaged = Interrupted::Unreadable("It is damaged.".into());
+        for mode in [
+            PermissionMode::Manual,
+            PermissionMode::AcceptEdits,
+            PermissionMode::Plan,
+            PermissionMode::Bypass,
+        ] {
+            assert_eq!(promise(&between, mode), USUAL);
+            assert_eq!(promise(&damaged, mode), PROMISE);
+        }
         assert!(!USUAL.contains("asks before every change"));
-        assert_eq!(
-            promise(&Interrupted::Unreadable("It is damaged.".into())),
-            PROMISE
-        );
+        // Auto never asks, so carrying on promises no asking, whatever happened.
+        for interrupted in [&between, &damaged] {
+            assert_eq!(promise(interrupted, PermissionMode::Auto), AUTO);
+        }
+        assert!(!AUTO.contains("asks before"));
     }
 
     #[test]

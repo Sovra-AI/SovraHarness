@@ -141,6 +141,7 @@ async fn begin(
     send(
         client,
         CodeCommand::StartAgent(AgentStart {
+            create_folder: false,
             folder: project.to_string_lossy().into_owned(),
             prompt: prompt.into(),
             engine: None,

@@ -19,6 +19,7 @@ mod neighbours;
 mod patch;
 mod preview;
 mod project_config;
+mod projects;
 mod saving;
 mod shadow;
 mod sign_ins;
@@ -40,7 +41,8 @@ use sovra_core::{
     Event,
     code::{
         CodeAnswer, CodeCommand, CodeEvent, CodeSessionSummary, MAX_PROMPT_BYTES, PermissionMode,
-        ProjectFiles, RuleTarget, default_session_title, inbox::Delivery, normalize_session_title,
+        ProjectFiles, RuleTarget, default_session_title, held::HeldSetting, inbox::Delivery,
+        normalize_session_title,
     },
     models::ModelKey,
 };
@@ -195,6 +197,9 @@ struct Template {
     title: String,
     mode: PermissionMode,
     model: Option<ModelKey>,
+    /// How much it thinks; `None` starts at the default.
+    thinking: Option<sovra_core::ai_tiers::ThinkingLevel>,
+    language: Option<String>,
     worktree_root: Option<String>,
     project: Option<String>,
     engine: Option<String>,
@@ -244,6 +249,7 @@ enum Report {
     /// The copy of the project for a new agent is ready, or couldn't be made.
     AgentCopyMade {
         start: Box<sovra_core::code::AgentStart>,
+        alike: Option<sovra_core::code::goal::Alike>,
         result: Result<git::CreatedWorktree, git::CopyError>,
     },
     /// A helper offers no sign-in of its own: its login command runs in a terminal.
@@ -408,7 +414,13 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::FitToProject { session_id }
         | CodeCommand::RemoveWorktree { session_id } => Some(session_id),
         CodeCommand::Load
+        | CodeCommand::ChooseProject { .. }
+        | CodeCommand::HideProject { .. }
+        | CodeCommand::ShowAllProjects
+        | CodeCommand::OpenTyped { .. }
         | CodeCommand::StartAgent(_)
+        // A new agent of its own: the one it was asked from may go on working.
+        | CodeCommand::SeparateGoal { .. }
         // Each agent it names takes it as it stands. One being stopped has no turn
         // to read it in: `tell_agent` keeps its share until the stop has ended and
         // starts it again then, like any agent that is not working.
@@ -465,6 +477,38 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::Unqueue { .. }
         | CodeCommand::FindFiles { .. } => None,
     }
+}
+
+/// A model key as one word, to tell whether a held choice is the one in use.
+fn model_words(key: &ModelKey) -> String {
+    format!("{}/{}", key.connection_id, key.model_id)
+}
+
+/// Tells another helper the choices made for it while it worked, oldest first,
+/// and shows its list as it stands afterwards.
+async fn tell_held(engine: &engine::EngineSession, shared: &turn::Shared, events: &Events) {
+    let choices = shared.take_held_engine();
+    if choices.is_empty() {
+        return;
+    }
+    let session_id = shared.session_id.clone();
+    for (option, value) in choices {
+        let event = match engine.set_option(&option, &value).await {
+            // An engine that confirms without repeating its choices keeps the list
+            // already shown.
+            Ok(options) if options.is_empty() => continue,
+            Ok(options) => CodeEvent::EngineOptions {
+                session_id: session_id.clone(),
+                options,
+            },
+            Err(message) => CodeEvent::Error(message),
+        };
+        let _ = events.try_send(Event::Code(event));
+    }
+    let _ = events.try_send(Event::Code(CodeEvent::ChoicesHeld {
+        session_id,
+        held: shared.held(),
+    }));
 }
 
 /// Records the folder as the turn left it, for "Revert to here". Only a turn that
@@ -524,12 +568,14 @@ struct AfterInterruption {
 
 impl AfterInterruption {
     /// What the agent is sent. `remembers` is whether it still has its own memory of
-    /// the interrupted request.
-    fn prompt(&self, remembers: bool, request: &str) -> String {
+    /// the interrupted request. In Auto nothing asks, so the agent is not told it will.
+    fn prompt(&self, remembers: bool, mode: PermissionMode, request: &str) -> String {
+        let asks = mode != PermissionMode::Auto;
         if self.carry_on {
-            self.doubt.carry_on_prompt(remembers, &self.leftovers)
+            self.doubt.carry_on_prompt(remembers, asks, &self.leftovers)
         } else {
-            self.doubt.with_request(remembers, &self.leftovers, request)
+            self.doubt
+                .with_request(remembers, asks, &self.leftovers, request)
         }
     }
 
@@ -631,6 +677,7 @@ impl CodeRuntime {
                 installed,
                 store: None,
                 approvals: None,
+                projects: None,
                 book: Book::default(),
                 worked_save: None,
                 records: spawner_records,
@@ -659,6 +706,7 @@ impl CodeRuntime {
                 paused_background: HashSet::new(),
                 titled,
                 named: HashSet::new(),
+                told_unused_settings: false,
                 generation: 0,
                 serial: Arc::new(AtomicU64::new(1)),
                 goals: goal::Work::new(reviewed),
@@ -839,6 +887,8 @@ struct Actor {
     installed: Sender<&'static str>,
     store: Option<Store>,
     approvals: Option<approvals::Approvals>,
+    /// Which project Code shows, saved across restarts.
+    projects: Option<projects::SavedProjects>,
     book: Book,
     /// Writes when agents last worked, away from the actor.
     worked_save: Option<tokio::task::JoinHandle<Result<(), String>>>,
@@ -893,6 +943,8 @@ struct Actor {
     /// Sessions already named from a request this run, so a failed attempt isn't
     /// repeated every turn.
     named: HashSet<String>,
+    /// Whether the person's own `OpenCode` file's unused settings were said this run.
+    told_unused_settings: bool,
     generation: u64,
     serial: Arc<AtomicU64>,
     goals: goal::Work,
@@ -1060,9 +1112,13 @@ impl Actor {
                     self.emit(CodeEvent::Error(message)).await;
                 }
             }
-            Report::AgentCopyMade { start, result } => {
-                let title = sovra_core::code::board::title_for(&start.prompt);
-                if let Err(message) = self.agent_copy_made(*start, result).await {
+            Report::AgentCopyMade {
+                start,
+                alike,
+                result,
+            } => {
+                let title = sovra_core::code::goal::start_title(&start.prompt);
+                if let Err(message) = self.agent_copy_made(*start, alike, result).await {
                     self.emit(CodeEvent::AgentNotStarted { title, message })
                         .await;
                 }
@@ -1157,6 +1213,7 @@ impl Actor {
             .directory
             .clone();
         let approvals_directory = directory.clone();
+        let projects_directory = directory.clone();
         let (store, mut book) = tokio::task::spawn_blocking(move || Store::open(directory))
             .await
             .map_err(|_| "Could not start Code session storage.")??;
@@ -1186,6 +1243,18 @@ impl Actor {
         match approvals {
             Ok(approvals) => self.approvals = Some(approvals),
             Err(message) => tracing::warn!(%message, "saved approvals unavailable"),
+        }
+        // So is the project Code opens on: without it Code opens on the latest one.
+        let projects =
+            tokio::task::spawn_blocking(move || projects::SavedProjects::load(&projects_directory))
+                .await
+                .map_err(|_| "Could not read saved projects.".to_owned())?;
+        match projects {
+            Ok(projects) => self.projects = Some(projects),
+            Err(message) => {
+                tracing::warn!(%message, "saved projects unavailable");
+                self.projects = Some(projects::SavedProjects::temporary());
+            }
         }
         self.load_unfinished().await;
         Ok(())
@@ -1281,7 +1350,36 @@ impl Actor {
         }
     }
 
+    /// Changes which project Code shows, saves it and says so. Without saved
+    /// projects (a broken file) the choice is only the window's, until a restart.
+    async fn change_projects(
+        &mut self,
+        change: impl FnOnce(&mut sovra_core::code::projects::ProjectChoice) -> bool,
+    ) -> Result<(), String> {
+        let Some(saved) = self.projects.as_mut() else {
+            return Ok(());
+        };
+        if saved.update(change)? {
+            let choice = saved.choice.clone();
+            self.emit(CodeEvent::Projects(choice)).await;
+        }
+        Ok(())
+    }
+
+    /// An agent opened: its project is the one in front from now on. Failing to
+    /// save that is not a reason to fail opening it.
+    async fn follow_project(&mut self, session: &CodeSessionSummary) {
+        if let Err(message) = self.change_projects(|choice| choice.follow(session)).await {
+            tracing::warn!(%message, "the project in front was not saved");
+        }
+    }
+
     async fn tell_sessions(&self) {
+        // First, so the agent Code reopens is one of the project in front.
+        if let Some(projects) = &self.projects {
+            self.emit(CodeEvent::Projects(projects.choice.clone()))
+                .await;
+        }
         self.emit(CodeEvent::Loaded {
             sessions: self.book.sessions.clone(),
             sandboxed: false,
@@ -1289,6 +1387,13 @@ impl Actor {
         .await;
         for session in self.book.goals.keys() {
             self.emit_goal(session).await;
+        }
+        for (session_id, on) in &self.book.ran_on {
+            self.emit(CodeEvent::ModelInUse {
+                session_id: session_id.clone(),
+                on: on.clone(),
+            })
+            .await;
         }
         for session in self.book.sessions.iter().filter(|known| !known.archived) {
             self.tell_unfinished(&session.id).await;
@@ -1831,6 +1936,18 @@ impl Actor {
                 self.find_engines();
                 self.look_at_copies();
             }
+            CodeCommand::ChooseProject { folder } => {
+                self.change_projects(|choice| choice.choose(&folder))
+                    .await?;
+            }
+            CodeCommand::HideProject { folder } => {
+                self.change_projects(|choice| choice.hide(&folder)).await?;
+            }
+            CodeCommand::ShowAllProjects => {
+                self.change_projects(sovra_core::code::projects::ProjectChoice::show_everything)
+                    .await?;
+            }
+            CodeCommand::OpenTyped { folder } => self.open_typed(folder).await?,
             CodeCommand::CarryOn { session_id } => self.carry_on(&session_id).await?,
             CodeCommand::StopLeftovers {
                 session_id,
@@ -1847,12 +1964,16 @@ impl Actor {
                 self.open(folder, None).await?;
             }
             CodeCommand::StartAgent(start) => {
-                let title = sovra_core::code::board::title_for(&start.prompt);
-                if let Err(message) = self.start_agent(start).await {
+                let title = sovra_core::code::goal::start_title(&start.prompt);
+                if let Err(message) = self.start_agent(start, None).await {
                     self.emit(CodeEvent::AgentNotStarted { title, message })
                         .await;
                 }
             }
+            CodeCommand::SeparateGoal {
+                session_id,
+                objective,
+            } => self.separate_goal(&session_id, &objective).await?,
             CodeCommand::TellAgents {
                 session_ids,
                 message,
@@ -1915,9 +2036,18 @@ impl Actor {
             }
             CodeCommand::SetThinking { session_id, level } => {
                 let index = self.index(&session_id)?;
+                let before = self.book.sessions[index].thinking;
                 let mut next = self.book.clone();
                 next.sessions[index].thinking = level;
                 self.save(next).await?;
+                self.hold_while_working(
+                    &session_id,
+                    HeldSetting::Thinking,
+                    format!("{level:?}"),
+                    sovra_core::code::code_thinking_label(level).to_owned(),
+                    Some(format!("{before:?}")),
+                )
+                .await;
                 self.emit(CodeEvent::ThinkingChanged { session_id, level })
                     .await;
             }
@@ -1933,9 +2063,23 @@ impl Actor {
                 if self.book.sessions[index].archived {
                     return Err("Resume this session before changing its model.".into());
                 }
+                let before = self.book.sessions[index].model.as_ref().map(model_words);
                 let mut next = self.book.clone();
                 next.sessions[index].model.clone_from(&model);
                 self.save(next).await?;
+                // Words, never an id; the window names it from the catalog.
+                let shown = model.as_ref().map_or_else(
+                    || "Same as chat".to_owned(),
+                    |key| sovra_core::code::friendly_model_name("", &key.model_id),
+                );
+                self.hold_while_working(
+                    &session_id,
+                    HeldSetting::Model,
+                    model.as_ref().map(model_words).unwrap_or_default(),
+                    shown,
+                    Some(before.unwrap_or_default()),
+                )
+                .await;
                 self.emit(CodeEvent::ModelChanged { session_id, model })
                     .await;
             }
@@ -1974,6 +2118,9 @@ impl Actor {
                 self.can_carry_attachments(&session_id, &prompt)?;
                 self.talk_budget.person_spoke(&session_id);
                 if let Some(input) = sovra_core::code::goal::slash_input(&prompt) {
+                    // The same rule as the goal's own controls: a phone or a typed
+                    // message gets the reason, never a goal another tool ignores.
+                    self.own_helper_only(&session_id, "Goals work")?;
                     self.goal_command(session_id, input.to_owned()).await?;
                 } else if self.busy(&session_id) {
                     self.enqueue(&session_id, &prompt, Delivery::Steer).await?;
@@ -2042,14 +2189,10 @@ impl Actor {
                 call_id,
                 answer,
             } => {
-                if answer == CodeAnswer::AllowEdits {
-                    let current = self.book.sessions[self.index(&session_id)?].mode;
-                    if matches!(current, PermissionMode::Manual | PermissionMode::Plan) {
-                        self.set_mode(session_id.clone(), PermissionMode::AcceptEdits)
-                            .await?;
-                    }
-                }
+                let edits = answer == CodeAnswer::AllowEdits;
                 let always = answer == CodeAnswer::AllowAlways;
+                // Answered before the mode changes: the new mode lets other waiting
+                // steps run at once, and would take this one from its card too.
                 let Some(proposal) = self
                     .live
                     .get(&session_id)
@@ -2058,6 +2201,13 @@ impl Actor {
                 else {
                     return Err("That request is no longer waiting for an answer.".into());
                 };
+                if edits {
+                    let current = self.book.sessions[self.index(&session_id)?].mode;
+                    if matches!(current, PermissionMode::Manual | PermissionMode::Plan) {
+                        self.set_mode(session_id.clone(), PermissionMode::AcceptEdits)
+                            .await?;
+                    }
+                }
                 if always && let Some(target) = proposal {
                     self.save_approval(&session_id, target).await?;
                 }
@@ -2808,7 +2958,7 @@ impl Actor {
                 }
             };
             // Status first: it clears an old failure, which the outcome may then replace.
-            let mut report = vec![match git::status(&folder).await {
+            let mut report = vec![match git::checkout_status(&folder).await {
                 Ok(status) => CodeEvent::Git {
                     session_id: id.clone(),
                     status,
@@ -2925,6 +3075,8 @@ impl Actor {
                     title,
                     mode: source.mode,
                     model: source.model,
+                    thinking: None,
+                    language: None,
                     worktree_root: Some(created.root.to_string_lossy().into_owned()),
                     project,
                     engine: source.engine,
@@ -2960,14 +3112,64 @@ impl Actor {
         let mut next = self.book.clone();
         next.sessions[index].mode = mode;
         self.save(next).await?;
+        let mut answered = 0;
         if let Some(live) = self.live.get(&session_id) {
-            live.shared.set_mode(mode);
+            answered = live.shared.set_mode(mode);
+            // Another helper at work hears of it now: its own mode decides whether
+            // it asks Sovra at all. One that is not working hears it with its next
+            // request.
+            if live.run.is_some()
+                && let Some(engine) = live.engine_session()
+            {
+                let careful = live.shared.careful();
+                self.spawner.spawn(async move {
+                    engine.follow_mode(mode, careful).await;
+                });
+            }
+        }
+        if answered > 0 {
+            // A waiting question never just vanishes: the conversation says why it went.
+            self.emit(CodeEvent::Notice {
+                session_id: session_id.clone(),
+                text: sovra_core::code::plain::allowed_by_mode(mode),
+            })
+            .await;
         }
         self.emit(CodeEvent::ModeChanged { session_id, mode }).await;
         Ok(())
     }
 
     /// A typed path may start with `~`; the home folder comes from the composition root.
+    /// A folder path the person typed: one full path, and an existing folder. A
+    /// missing one is not made here; the page asks first and then sends `Open`.
+    async fn open_typed(&mut self, folder: String) -> Result<(), String> {
+        let home = self
+            .config
+            .as_ref()
+            .and_then(|config| config.home.as_deref())
+            .map(|home| home.to_string_lossy().into_owned());
+        if let Some(problem) =
+            sovra_core::code::projects::typed_folder_problem(&folder, home.as_deref())
+        {
+            return Err(problem.to_owned());
+        }
+        let folder = self.expand_home(folder.trim().to_owned());
+        if !Path::new(&folder).is_absolute() {
+            return Err("Choose a folder on this computer.".into());
+        }
+        match tokio::fs::metadata(&folder).await {
+            Ok(metadata) if metadata.is_dir() => self.open(folder, None).await,
+            Ok(_) => Err(format!(
+                "{folder} is a file, not a folder. Type the path of a folder."
+            )),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                self.emit(CodeEvent::FolderMissing { folder }).await;
+                Ok(())
+            }
+            Err(error) => Err(format!("Couldn't open the folder {folder}: {error}")),
+        }
+    }
+
     fn expand_home(&self, folder: String) -> String {
         let home = self
             .config
@@ -3135,7 +3337,8 @@ impl Actor {
         if self.busy(&session_id) {
             return Err("The helper is still working. Stop it or wait for it to finish.".into());
         }
-        // Typing it is the approval; a deny rule still holds.
+        // Typing it is the approval; a deny rule still holds. Auto's catastrophic list
+        // guards against an agent's mistakes, not the person's own command.
         let request = sovra_core::code::CodeToolRequest::Command {
             command: command.clone(),
             description: String::new(),
@@ -3152,7 +3355,9 @@ impl Actor {
             && request.actions(&session.folder).iter().any(|action| {
                 matches!(
                     live.shared.decision(action, context),
-                    sovra_core::code::Decision::Deny(_)
+                    sovra_core::code::Decision::Deny(
+                        sovra_core::code::DenyReason::Rule | sovra_core::code::DenyReason::PlanMode
+                    )
                 )
             })
         {
@@ -3266,14 +3471,35 @@ impl Actor {
             .with_inbox(|inbox| inbox.push(prompt, delivery))
             .is_none()
         {
-            return Err(format!(
-                "{} messages are already waiting. Remove one or wait for the helper.",
-                sovra_core::code::inbox::MAX_WAITING
-            ));
+            return Err(Self::box_full());
         }
         let event = live.shared.inbox_event();
         self.emit(event).await;
         Ok(())
+    }
+
+    /// Whether [`Self::enqueue`] can take one more message for this session. Only the
+    /// actor adds to a box, so the answer holds until it adds the next one; changes
+    /// that go with a message check this first and make none of them when it cannot.
+    fn room_to_wait(&self, session_id: &str) -> Result<(), String> {
+        let live = self
+            .live
+            .get(session_id)
+            .ok_or("Open this session first.")?;
+        if live
+            .shared
+            .with_inbox(|inbox| inbox.messages().len() >= sovra_core::code::inbox::MAX_WAITING)
+        {
+            return Err(Self::box_full());
+        }
+        Ok(())
+    }
+
+    fn box_full() -> String {
+        format!(
+            "{} messages are already waiting. Remove one or wait for the helper.",
+            sovra_core::code::inbox::MAX_WAITING
+        )
     }
 
     /// A turn that was stopped or failed keeps what was typed meanwhile, but a
@@ -3427,6 +3653,20 @@ impl Actor {
         ))
     }
 
+    /// Notes which model this request runs on, kept with the sessions (written
+    /// with the next save) so its card can name it after a restart. The event
+    /// that tells the window goes out once the turn has started.
+    fn note_model_in_use(&mut self, session_id: &str, model: Option<&ModelKey>) -> CodeEvent {
+        let on = sovra_core::code::RanOn::from_request(model);
+        if self.book.ran_on.get(session_id) != Some(&on) {
+            self.book.ran_on.insert(session_id.to_owned(), on.clone());
+        }
+        CodeEvent::ModelInUse {
+            session_id: session_id.to_owned(),
+            on,
+        }
+    }
+
     async fn session_model(
         &self,
         session: &CodeSessionSummary,
@@ -3486,6 +3726,11 @@ impl Actor {
         {
             return Err("The helper is still working. Stop it or wait for it to finish.".into());
         }
+        // Every helper's agent is named from its first request the same way, at
+        // once; the name it shows is what Sovra's own helper may better.
+        let naming_from = self
+            .name_from_request(&session_id, &prompt, shown.as_deref(), automatic)
+            .await;
         self.goals.cancel_review(&session_id).await;
         let folder = PathBuf::from(&session.folder);
         let root = {
@@ -3531,7 +3776,15 @@ impl Actor {
         {
             // Another engine reads the project's own instruction files itself.
             return self
-                .send_engine(session, &loaded.config, chosen, prompt, shown, automatic)
+                .send_engine(
+                    session,
+                    &loaded.config,
+                    chosen,
+                    prompt,
+                    shown,
+                    automatic,
+                    naming_from,
+                )
                 .await;
         }
         let registry = sovra_core::code::agent_registry::AgentRegistry::resolve(agents.clone());
@@ -3552,6 +3805,7 @@ impl Actor {
             .await?;
         // A `#variant` on the chosen model sets how much it thinks for this request.
         let thinking = variant.unwrap_or(session.thinking);
+        let in_use = self.note_model_in_use(&session_id, model.as_ref());
         let compaction = loaded.config.compaction;
         if let Some(text) = passed_over {
             self.emit(CodeEvent::Notice {
@@ -3560,13 +3814,7 @@ impl Actor {
             })
             .await;
         }
-        if let Some(text) = loaded.warning() {
-            self.emit(CodeEvent::Notice {
-                session_id: session_id.clone(),
-                text,
-            })
-            .await;
-        }
+        self.tell_unused_settings(&session_id, &loaded).await;
         let mut instructions = standing?.files;
         instructions.extend(extra);
         let harnesses = self.services.harnesses.clone();
@@ -3685,13 +3933,7 @@ impl Actor {
         };
         let after = self.after_interruption(&session_id).await;
         let others = neighbours::for_helper(self.briefed.next(&self.events, &session_id).as_ref());
-        let mut preview = self.turn_preview().await;
-        if let Some(preview) = &preview {
-            instructions.push(sovra_core::code::ProjectInstruction {
-                path: "Sending visual progress".into(),
-                text: preview.instruction(),
-            });
-        }
+        let mut preview = self.turn_preview();
         let live = self.live(&session, &loaded.config).await?;
         // The turn whose "before" picture the task takes; a continuation after
         // background work belongs to the turn already open.
@@ -3750,7 +3992,7 @@ impl Actor {
             Some(after) => {
                 let remembers = after.own_helper_remembers();
                 live.shared.set_careful(after.careful(remembers));
-                after.prompt(remembers, &prompt)
+                after.prompt(remembers, session.mode, &prompt)
             }
             None => prompt.clone(),
         };
@@ -3814,6 +4056,8 @@ impl Actor {
             },
         );
         let _ = events.send(Event::Code(started)).await;
+        // After it started: a request that never starts ran on nothing.
+        let _ = events.send(Event::Code(in_use)).await;
         let task_session = session_id.clone();
         let task = spawner.spawn(async move {
             // On disk before the helper can do anything.
@@ -3937,15 +4181,10 @@ impl Actor {
         live.idle_reported = false;
         live.saves.last = None;
         self.events.save_later(&session_id, true);
-        // A session still called after its folder is named from this request, as
+        // A session Sovra named from this request is named better by the model, as
         // OpenCode names sessions, while the helper works.
-        if !automatic
-            && shown.is_none()
-            && sovra_core::code::title::is_untitled(&session.title, &session.folder)
-            && self.named.insert(session_id.clone())
-        {
+        if let Some(from) = naming_from {
             let titled = self.titled.clone();
-            let from = session.title.clone();
             self.spawner.spawn(async move {
                 if let Some(title) = naming.name_session(&title_prompt).await {
                     let _ = titled
@@ -3959,6 +4198,63 @@ impl Actor {
             });
         }
         Ok(())
+    }
+
+    /// Names a session still called what Sovra called it from its first request
+    /// ([`sovra_core::code::board::title_for`]), once this run. Returns the name it
+    /// now has, which a better one may replace; `None` when the person named it, or
+    /// nobody typed this request.
+    async fn name_from_request(
+        &mut self,
+        session_id: &str,
+        prompt: &str,
+        shown: Option<&str>,
+        automatic: bool,
+    ) -> Option<String> {
+        if automatic || shown.is_some() {
+            return None;
+        }
+        let index = self.index(session_id).ok()?;
+        let session = &self.book.sessions[index];
+        if !sovra_core::code::title::named_by_sovra(&session.title, &session.folder, prompt)
+            || !self.named.insert(session_id.to_owned())
+        {
+            return None;
+        }
+        let title = sovra_core::code::board::title_for(prompt);
+        if session.title != title {
+            let from = session.title.clone();
+            self.titled(Titled {
+                session_id: session_id.to_owned(),
+                from,
+                title: title.clone(),
+            })
+            .await;
+        }
+        let index = self.index(session_id).ok()?;
+        (self.book.sessions[index].title == title).then_some(title)
+    }
+
+    /// Says which `OpenCode` settings Sovra does not use. A project's own file is
+    /// about that project, so its conversation says it. The person's own file is the
+    /// same for every project, so it is said once a run, beside the helper's
+    /// settings under More, never as the first thing in each conversation.
+    async fn tell_unused_settings(&mut self, session_id: &str, loaded: &project_config::Loaded) {
+        let home = self.config.as_ref().and_then(|config| config.home.clone());
+        let (own, project) = loaded.unused_notes(home.as_deref());
+        if let Some(text) = project {
+            self.emit(CodeEvent::Notice {
+                session_id: session_id.to_owned(),
+                text,
+            })
+            .await;
+        }
+        if let Some(text) = own
+            && !self.told_unused_settings
+        {
+            self.told_unused_settings = true;
+            self.emit(CodeEvent::UnusedSettings { text }).await;
+        }
     }
 
     /// Renames a session from its first request, unless it was renamed meanwhile.
@@ -4338,6 +4634,18 @@ impl Actor {
             undoable: ending.undoable,
         })
         .await;
+        // Sovra's own helper reads its model and thinking at its next request.
+        let applied = self
+            .live
+            .get(&done.session_id)
+            .and_then(|live| live.shared.own_helper_held_applied());
+        if let Some(held) = applied {
+            self.emit(CodeEvent::ChoicesHeld {
+                session_id: done.session_id.clone(),
+                held,
+            })
+            .await;
+        }
         if ending.error.is_some() || ending.halted {
             self.hold_inbox(&done.session_id).await;
         }
@@ -4968,6 +5276,8 @@ impl Actor {
                 title,
                 mode: session.mode,
                 model: session.model.clone(),
+                thinking: None,
+                language: None,
                 worktree_root: session.worktree_root.clone(),
                 project: session.project.clone(),
                 engine: None,
@@ -5139,6 +5449,8 @@ impl Actor {
                 title,
                 mode: session.mode,
                 model: session.model.clone(),
+                thinking: None,
+                language: None,
                 worktree_root: session.worktree_root.clone(),
                 project: session.project.clone(),
                 engine: None,
@@ -5634,6 +5946,34 @@ impl Actor {
         Ok(())
     }
 
+    /// Notes a choice for Sovra's own helper made while it works: saved already,
+    /// it takes hold at the next request, and until then its control says so.
+    async fn hold_while_working(
+        &mut self,
+        session_id: &str,
+        setting: HeldSetting,
+        value: String,
+        shown: String,
+        in_use: Option<String>,
+    ) {
+        let Some(live) = self.live.get(session_id) else {
+            return;
+        };
+        let held = if live.run.is_some() {
+            live.shared.hold(setting, value, shown, in_use)
+        } else {
+            match live.shared.forget_held(&setting) {
+                Some(held) => held,
+                None => return,
+            }
+        };
+        self.emit(CodeEvent::ChoicesHeld {
+            session_id: session_id.to_owned(),
+            held,
+        })
+        .await;
+    }
+
     /// Changes one of the engine's own choices off the actor.
     fn set_engine_option(
         &mut self,
@@ -5645,8 +5985,22 @@ impl Actor {
             .live
             .get(session_id)
             .ok_or("Send a first request, then this helper's choices appear.")?;
+        let setting = HeldSetting::Engine(option.clone());
         if live.run.is_some() {
-            return Err("Wait for the helper to finish, then change this.".into());
+            // Not changed under a request that is running: it takes hold when the
+            // current step ends, before the next request. Its list names it.
+            let held = live.shared.hold(setting, value.clone(), value, None);
+            let _ = self.events.try_send(Event::Code(CodeEvent::ChoicesHeld {
+                session_id: session_id.to_owned(),
+                held,
+            }));
+            return Ok(());
+        }
+        if let Some(held) = live.shared.forget_held(&setting) {
+            let _ = self.events.try_send(Event::Code(CodeEvent::ChoicesHeld {
+                session_id: session_id.to_owned(),
+                held,
+            }));
         }
         let engine = live
             .engine_session()
@@ -5702,6 +6056,10 @@ impl Actor {
     /// Starts a request on another coding engine. Everything the Code page shows
     /// comes from the same events as Sovra's own helper; the request's task starts
     /// the engine's program on first use and keeps it for the next request.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is a distinct part of one request: where, who, what and how it was named"
+    )]
     async fn send_engine(
         &mut self,
         session: CodeSessionSummary,
@@ -5710,6 +6068,7 @@ impl Actor {
         prompt: String,
         shown: Option<String>,
         automatic: bool,
+        naming_from: Option<String>,
     ) -> Result<(), String> {
         let session_id = session.id.clone();
         if self
@@ -5741,10 +6100,7 @@ impl Actor {
         }
         self.generation += 1;
         let generation = self.generation;
-        let untitled = !automatic
-            && shown.is_none()
-            && sovra_core::code::title::is_untitled(&session.title, &session.folder)
-            && self.named.insert(session_id.clone());
+        let first_request = naming_from.as_ref().map(|_| prompt.clone());
         let (events, finished, titled, spawner) = (
             self.events.clone(),
             self.finished.clone(),
@@ -5754,7 +6110,7 @@ impl Actor {
         let reports = self.reports.clone();
         let after = self.after_interruption(&session_id).await;
         let mark = leftovers::mark(self.events.records.run().as_ref(), &session_id);
-        let mut preview = self.turn_preview().await;
+        let mut preview = self.turn_preview();
         let live = self.live(&session, config).await?;
         live.shared.set_mode(session.mode);
         let before_turn = if automatic {
@@ -5896,10 +6252,12 @@ impl Actor {
                                 .records
                                 .doubt_more(&session.id, record.may_have_happened(false));
                         }
-                        after.prompt(remembers, &request)
+                        after.prompt(remembers, session.mode, &request)
                     }
                     None => request.clone(),
                 };
+                // What was chosen for it while its last request ran.
+                tell_held(&engine, &shared, &events).await;
                 let context = engine::context(
                     session.language.as_deref(),
                     session
@@ -5914,16 +6272,12 @@ impl Actor {
                         .then(|| sovra_core::code::acp::recap(&earlier))
                         .flatten(),
                 );
-                let context = context.into_iter()
-                    .chain(preview.as_ref().map(preview::Preview::instruction))
-                    .collect::<Vec<_>>()
-                    .join("\n\n");
                 let run = engine.run(engine::Turn {
                         shared: Arc::clone(&shared),
                         events: events.clone(),
                         mode: session.mode,
                         os,
-                        context: (!context.is_empty()).then_some(context),
+                        context,
                         prompt: turn::with_notices(&task_notices, told),
                         named: named.clone(),
                     });
@@ -5952,15 +6306,24 @@ impl Actor {
                     _ => break result,
                 }
             };
+            // What was chosen while this request ran takes hold now, before the
+            // next one.
+            if let Some(engine) = engine::running(&slot, chosen) {
+                tell_held(&engine, &shared, &events).await;
+            }
             let mut title = None;
             while let Ok(name) = names.try_recv() {
                 title = Some(name);
             }
-            if untitled && let Some(title) = title {
+            // Its own name for the session is taken only when it says more than
+            // Sovra's short title; some helpers just repeat the request, cut off.
+            if let (Some(from), Some(request), Some(title)) = (naming_from, first_request, title)
+                && let Some(title) = sovra_core::code::title::better_helper_title(&title, &request)
+            {
                 let _ = titled
                     .send(Titled {
                         session_id: session.id.clone(),
-                        from: session.title.clone(),
+                        from,
                         title,
                     })
                     .await;
@@ -6121,12 +6484,8 @@ impl Actor {
         let folder_path = PathBuf::from(&project.folder);
         let (extra, loaded) = self.configured_instructions(&folder_path).await?;
         project.files.extend(extra);
-        let title = default_session_title(
-            folder_path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("Project"),
-        );
+        // Named from its first request; until then it is a new agent, not its project.
+        let title = sovra_core::code::NEW_AGENT_TITLE.to_owned();
         let mut session = CodeSessionSummary {
             last_active: None,
             number: None,
@@ -6156,6 +6515,10 @@ impl Actor {
             session.title = like.title;
             session.mode = like.mode.effective(false);
             session.model = like.model;
+            if let Some(thinking) = like.thinking {
+                session.thinking = thinking;
+            }
+            session.language = like.language;
             session.worktree_root = like.worktree_root;
             session.project = like.project;
             session.engine = like.engine;
@@ -6167,17 +6530,22 @@ impl Actor {
         let session = next.sessions[0].clone();
         self.save(next).await?;
         self.emit(CodeEvent::Opened(session.clone())).await;
+        self.follow_project(&session).await;
         self.emit(CodeEvent::InstructionsLoaded {
             session_id: session.id.clone(),
             files: project.files,
         })
         .await;
-        if let Some(text) = loaded.warning() {
-            self.emit(CodeEvent::Notice {
-                session_id: session.id.clone(),
-                text,
-            })
-            .await;
+        self.tell_unused_settings(&session.id, &loaded).await;
+        // When the project's settings choose the model, its chip names it before the
+        // first request rather than "Same as chat".
+        if session.engine.is_none()
+            && session.model.is_none()
+            && loaded.config.model.is_some()
+            && let Ok(Some(key)) = self.session_model(&session, &loaded.config).await
+        {
+            let event = self.note_model_in_use(&session.id, Some(&key));
+            self.emit(event).await;
         }
         self.start_git(&session.id, GitAction::Refresh);
         self.load_slash(&session).await;
@@ -6290,18 +6658,13 @@ impl Actor {
         let session = next.sessions[0].clone();
         self.save(next).await?;
         self.emit(CodeEvent::Opened(session.clone())).await;
+        self.follow_project(&session).await;
         self.emit(CodeEvent::InstructionsLoaded {
             session_id: id.to_owned(),
             files: project.files,
         })
         .await;
-        if let Some(text) = loaded.warning() {
-            self.emit(CodeEvent::Notice {
-                session_id: id.to_owned(),
-                text,
-            })
-            .await;
-        }
+        self.tell_unused_settings(id, &loaded).await;
         if self
             .config
             .as_ref()

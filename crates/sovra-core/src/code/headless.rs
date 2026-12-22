@@ -383,6 +383,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::BroughtIn { session_id, .. }
         | CodeEvent::NotBroughtIn { session_id, .. }
         | CodeEvent::CopyBehind { session_id, .. }
+        | CodeEvent::CopyWorkStarted { session_id }
         | CodeEvent::ProjectChangesSaved { session_id, .. }
         | CodeEvent::CopyChanges { session_id, .. }
         | CodeEvent::ConversationRestored { session_id, .. }
@@ -395,6 +396,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::LanguageChanged { session_id, .. }
         | CodeEvent::ThinkingChanged { session_id, .. }
         | CodeEvent::ModelChanged { session_id, .. }
+        | CodeEvent::ModelInUse { session_id, .. }
         | CodeEvent::EngineChanged { session_id, .. }
         | CodeEvent::AgentChanged { session_id, .. }
         | CodeEvent::Redone { session_id, .. }
@@ -405,6 +407,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::RedoAvailable { session_id, .. }
         | CodeEvent::AgentsListed { session_id, .. }
         | CodeEvent::EngineOptions { session_id, .. }
+        | CodeEvent::ChoicesHeld { session_id, .. }
         | CodeEvent::DraftSaved { session_id, .. }
         | CodeEvent::DraftFailed { session_id, .. }
         | CodeEvent::Archived { session_id }
@@ -437,11 +440,15 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::FileFailed { session_id, .. }
         | CodeEvent::Notice { session_id, .. } => Some(session_id),
         CodeEvent::Loaded { .. }
+        | CodeEvent::Projects(_)
+        | CodeEvent::FolderMissing { .. }
         | CodeEvent::FolderSuggested { .. }
         | CodeEvent::BoardAccess { .. }
         | CodeEvent::EnginesFound { .. }
+        | CodeEvent::UnusedSettings { .. }
         | CodeEvent::EngineInstall { .. }
         | CodeEvent::EngineSignIn { .. }
+        | CodeEvent::AgentFolderMissing { .. }
         | CodeEvent::StartingPointNeeded { .. }
         | CodeEvent::CopyNotPossible { .. }
         | CodeEvent::StartingPointSaved { .. }

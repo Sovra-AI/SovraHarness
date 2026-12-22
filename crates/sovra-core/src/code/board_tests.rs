@@ -1,7 +1,7 @@
 use super::*;
 use crate::code::goal::GoalState;
 use crate::code::inbox::QueuedMessage;
-use crate::code::{CallKind, FileChange, PermissionMode};
+use crate::code::{CallKind, FileChange, PermissionMode, RanOn};
 
 pub(crate) fn session(id: &str, folder: &str) -> CodeSessionSummary {
     CodeSessionSummary {
@@ -272,8 +272,26 @@ fn names_come_from_the_request() {
         "Fix the login page"
     );
     let long = title_for(&"word ".repeat(40));
-    assert!(long.chars().count() <= MAX_TITLE + 1 && long.ends_with('…'));
+    assert!(long.chars().count() <= MAX_TITLE && !long.ends_with('…'));
     assert_eq!(title_for("  \n "), "New agent");
+    // Short and whole: no politeness, no word cut in half, no dangling "the".
+    assert_eq!(
+        title_for(
+            "Could you please change the colour of the h1 heading to dark green and save a picture?"
+        ),
+        "Change the colour of the h1"
+    );
+    assert_eq!(
+        title_for("hey, add a count command to notes.py. Then test it."),
+        "Add a count command to notes.py"
+    );
+    assert_eq!(title_for("fix the footer"), "Fix the footer");
+    assert_eq!(
+        title_for("I would like you to make the sign-up page work on phones"),
+        "Make the sign-up page work"
+    );
+    let unbroken = title_for(&"x".repeat(90));
+    assert!(unbroken.chars().count() <= MAX_TITLE + 1);
     assert_eq!(
         branch_for("Fix the login page!"),
         "sovra/fix-the-login-page"
@@ -470,6 +488,10 @@ fn the_whole_waiting_request_is_kept_however_long_it_is() {
     assert!(ask.line().chars().count() <= MAX_LINE + 1);
     assert_eq!(ask.whole(), command);
     assert_eq!(ask.why(), Some("It sends your work to the internet."));
+    // It leads with one plain sentence that says where, never the whole of it.
+    let headline = ask.headline();
+    assert!(headline.starts_with("Run a command in "), "{headline}");
+    assert!(headline.ends_with('…'), "{headline}");
 
     let long = "Why? ".repeat(300);
     let question = |text: &str| QuestionPrompt {
@@ -537,6 +559,7 @@ fn a_list_only_gets_a_request_it_can_show_whole() {
     let ask = |request: &str, why: Option<&str>| AgentAsk::Step {
         call_id: "1".into(),
         summary: "Run".into(),
+        headline: "Run a command in app: Run".into(),
         request: Request::new(request),
         changes: Vec::new(),
         why: why.map(Into::into),
@@ -1011,4 +1034,195 @@ fn a_card_carries_the_feature_its_agent_was_started_under() {
         Some("Photo page")
     );
     assert_eq!(desk.board.get("b").expect("card").feature, None);
+}
+
+fn model(id: &str) -> crate::models::ModelKey {
+    crate::models::ModelKey {
+        connection_id: "or".into(),
+        model_id: id.into(),
+    }
+}
+
+fn runs_on(desk: &Desk) -> Option<RanOn> {
+    desk.board.get("a").and_then(AgentCard::runs_on)
+}
+
+#[test]
+fn an_agent_names_the_model_its_requests_really_run_on() {
+    let mut desk = one();
+    // Following the project or the app, nothing is known until a request starts.
+    assert_eq!(runs_on(&desk), None);
+    desk.see(&CodeEvent::ModelInUse {
+        session_id: "a".into(),
+        on: RanOn::Model(model("x-ai/grok-4")),
+    });
+    desk.see(&started("a"));
+    assert_eq!(runs_on(&desk), Some(RanOn::Model(model("x-ai/grok-4"))));
+    desk.see(&ended("a", None));
+    // It still follows the project, which ran on that model.
+    assert_eq!(runs_on(&desk), Some(RanOn::Model(model("x-ai/grok-4"))));
+    // Another helper is named by its own choices, never by Sovra's.
+    let mut other = session("a", "/p");
+    other.engine = Some("claude".into());
+    let desk = Desk::with(&[other]);
+    assert_eq!(runs_on(&desk), None);
+}
+
+#[test]
+fn a_model_chosen_while_it_works_shows_once_it_takes_hold() {
+    let mut desk = one();
+    desk.see(&CodeEvent::ModelInUse {
+        session_id: "a".into(),
+        on: RanOn::ChatModel,
+    });
+    desk.see(&started("a"));
+    desk.see(&CodeEvent::ModelChanged {
+        session_id: "a".into(),
+        model: Some(model("anthropic/claude-haiku-5.5")),
+    });
+    // Held "from its next step": the running request still uses the chat model.
+    assert_eq!(runs_on(&desk), Some(RanOn::ChatModel));
+    desk.see(&ended("a", None));
+    assert_eq!(
+        runs_on(&desk),
+        Some(RanOn::Model(model("anthropic/claude-haiku-5.5")))
+    );
+    // Chosen back to follow the project: what that is is said once it runs.
+    desk.see(&CodeEvent::ModelChanged {
+        session_id: "a".into(),
+        model: None,
+    });
+    assert_eq!(runs_on(&desk), None);
+    desk.see(&CodeEvent::ModelInUse {
+        session_id: "a".into(),
+        on: RanOn::ChatModel,
+    });
+    assert_eq!(runs_on(&desk), Some(RanOn::ChatModel));
+}
+
+#[test]
+fn a_chosen_model_is_named_before_it_has_run() {
+    let mut chosen = session("a", "/p");
+    chosen.model = Some(model("google/gemini-3-flash"));
+    let desk = Desk::with(&[chosen]);
+    assert_eq!(
+        runs_on(&desk),
+        Some(RanOn::Model(model("google/gemini-3-flash")))
+    );
+    let card = desk.board.get("a").expect("card");
+    assert_eq!(
+        card.place_with("Sovra · Gemini 3 Flash"),
+        "p · Sovra · Gemini 3 Flash"
+    );
+}
+
+#[test]
+fn a_branch_change_follows_the_folder_including_the_other_agents_using_it() {
+    let mut desk = Desk::with(&[
+        session("a", "/p"),
+        session("b", "/p/"),
+        CodeSessionSummary {
+            worktree_root: Some("/copies/test".into()),
+            project: Some("/p".into()),
+            ..session("c", "/copies/test")
+        },
+    ]);
+    desk.see(&CodeEvent::Git {
+        session_id: "a".into(),
+        status: Some(crate::code::GitStatus::parse(
+            "# branch.head feature/maps\0? map.rs\0",
+        )),
+    });
+    let b = desk.board.get("b").unwrap();
+    assert_eq!(b.branch.as_deref(), Some("feature/maps"));
+    assert_eq!(
+        b.workspace_label(),
+        "Project · feature/maps · 1 unsaved file"
+    );
+    assert!(
+        b.files.is_empty(),
+        "a shared folder says nothing about who wrote a file"
+    );
+    assert_eq!(desk.board.get("c").unwrap().workspace_label(), "Own copy");
+    desk.see(&CodeEvent::Git {
+        session_id: "c".into(),
+        status: Some(crate::code::GitStatus::parse(
+            "# branch.head (detached)\0# branch.oid abc12345678\0",
+        )),
+    });
+    let copy = desk.board.get("c").unwrap();
+    assert_eq!(copy.workspace_label(), "Own copy · Detached at abc12345");
+    assert!(copy.workspace_details().contains("/copies/test"));
+    desk.see(&CodeEvent::Git {
+        session_id: "b".into(),
+        status: None,
+    });
+    assert_eq!(
+        desk.board.get("a").unwrap().workspace_label(),
+        "Project folder"
+    );
+    assert_eq!(
+        desk.board.get("c").unwrap().workspace_label(),
+        "Own copy · Detached at abc12345"
+    );
+}
+
+#[test]
+fn checkpoints_use_the_full_request_only_when_the_title_came_from_it() {
+    assert_eq!(
+        checkpoint_name("Build a…", Some("Build a map\nthen test it")),
+        "Build a map"
+    );
+    assert_eq!(checkpoint_name("Build a…", Some("Hidden words")), "Build a");
+    assert_eq!(checkpoint_name("Custom", Some("Custom request")), "Custom");
+}
+
+#[test]
+fn a_linked_checkout_is_visible_without_claiming_it_as_a_managed_copy() {
+    let root = if cfg!(windows) {
+        "C:/links/garden"
+    } else {
+        "/links/garden"
+    };
+    let folder = format!("{root}/web");
+    let mut state = crate::code::CodeState::default();
+    state.apply(&CodeEvent::Loaded {
+        sessions: vec![session("a", &folder), session("b", &folder)],
+        sandboxed: false,
+    });
+    state.apply(&CodeEvent::Git {
+        session_id: "b".into(),
+        status: None,
+    });
+    let mut status = crate::code::GitStatus::parse("# branch.head garden/map\0");
+    status.identify_worktree(&format!(
+        "{root}\n/root/.git/worktrees/garden\n/root/.git\n"
+    ));
+    state.apply(&CodeEvent::Git {
+        session_id: "a".into(),
+        status: Some(status.clone()),
+    });
+    assert_eq!(state.git["b"].status, Some(status.clone()));
+    let card = state.board.get("b").unwrap();
+    assert!(!card.own_copy);
+    assert_eq!(card.linked_root(), Some(root));
+    assert_eq!(card.workspace_label(), "Worktree · garden/map");
+    assert_eq!(
+        card.workspace_details(),
+        format!("Worktree · garden/map\nWorktree · {root}\nFolder · {folder}")
+    );
+
+    // A session moving to a new folder forgets the old checkout, even if
+    // delayed status data later names a directory belonging to someone else.
+    state.apply(&CodeEvent::Opened(session("b", "/elsewhere")));
+    let moved = state.board.get("b").unwrap();
+    assert_eq!(moved.branch, None);
+    assert_eq!(moved.linked_root(), None);
+    state.apply(&CodeEvent::Git {
+        session_id: "b".into(),
+        status: Some(status),
+    });
+    let moved = state.board.get("b").unwrap();
+    assert_eq!(moved.linked_root(), None);
+    assert!(!moved.workspace_details().contains(root));
 }

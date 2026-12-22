@@ -599,7 +599,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "goal",
             "Keep working toward a coding goal",
-            "Set a goal in Code. The helper checks its progress and keeps working until it is done or needs you. Pause, resume or clear the goal at any time.",
+            "Set a goal in Code. The helper checks its progress and keeps working until it is done or needs you. Pause, resume or clear the goal at any time. Give a helper that already has a goal another one and Sovra asks: add it to the current goal, or start it as a separate goal with a new helper beside it. Either way it starts straight away.",
             SkillAction::CodeGoal,
             &[],
         ),
@@ -634,7 +634,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "coding-agents",
             "See all your coding agents",
-            "Open Code's Agents page: every coding agent side by side, each with its own number, showing what it writes and does as it happens. Allow a step, answer a question or type a message to any of them right there, stop one, or bring finished work into the project.",
+            "See the helpers working in each project side by side. Choose Projects to switch folders or add a new one. See who is working on which task, which changes are in a separate copy and what needs your approval.",
             SkillAction::CodeAgents,
             &["all-agents", "my-agents"],
         ),

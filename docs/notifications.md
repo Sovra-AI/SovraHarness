@@ -38,10 +38,15 @@ settings live outside the folder the installer replaces.
   that failed), a new version and coding agents, only once per item, and only while
   Sovra's window is not the one in front. Clicking it brings Sovra forward with the
   list open, or on the agent it is about.
-- **Coding agents.** One item per agent, replaced as its news changes: "needs your OK"
-  and "has a question", "couldn't finish", "finished". Looking at the agent marks it
-  read, and answering it anywhere takes the request away. The **Code** page in the
-  sidebar shows how many are waiting. See [Many coding agents at once](coding-agents.md).
+- **Coding agents.** One item per agent, replaced as its news changes. Each says which
+  agent and which project, then what happened: "Cakes section in ux-bakery-site: needs
+  your OK", "…: has a question", "…: couldn't finish", "…: finished". An agent still
+  named after its project goes by its number ("Agent 5 in ux-notes-app"). A finished
+  item shows the first sentence of the reply; the whole reply is one click away in
+  **Open**. News that replaces an item you have not read yet adds one to the bell's
+  number, so the number always goes up when something new arrives. Looking at the
+  agent marks it read, and answering it anywhere takes the request away. The **Code**
+  page in the sidebar shows how many are waiting. See [Many coding agents at once](coding-agents.md).
 
 ## Rules, and why
 

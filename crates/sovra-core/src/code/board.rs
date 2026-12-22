@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use super::bring_in::Blocked;
+use super::bring_in::{self, Blocked};
 use super::feature::Feature;
 use super::goal::GoalStatus;
 use super::inbox::{Delivery, QueuedMessage};
@@ -39,7 +39,31 @@ const MAX_FILES: usize = 200;
 /// How much of the agent's last reply a card keeps.
 const MAX_WORDS: usize = 280;
 /// The longest session name made from a request, and the longest branch name.
-const MAX_TITLE: usize = 56;
+const MAX_TITLE: usize = 40;
+/// Openings that ask nicely but name nothing, longest first.
+const POLITE_LEADS: &[&[&str]] = &[
+    &["i", "would", "like", "you", "to"],
+    &["i", "want", "you", "to"],
+    &["i'd", "like", "you", "to"],
+    &["can", "you", "please"],
+    &["could", "you", "please"],
+    &["can", "you"],
+    &["could", "you"],
+    &["would", "you"],
+    &["will", "you"],
+    &["help", "me"],
+    &["please"],
+    &["pls"],
+    &["hey"],
+    &["hi"],
+    &["hello"],
+    &["ok"],
+    &["okay"],
+    &["so"],
+    &["now"],
+];
+/// A name is a few words, not a sentence.
+const MAX_TITLE_WORDS: usize = 6;
 const MAX_SLUG: usize = 40;
 /// How much of a step or question a card shows.
 const MAX_LINE: usize = 200;
@@ -105,6 +129,9 @@ pub enum AgentAsk {
         call_id: String,
         /// The step in one line.
         summary: String,
+        /// What it will do and where, in one plain sentence to lead with
+        /// ([`super::plain::headline`]). The exact step is `request`.
+        headline: String,
         /// Everything it asks to do, with its line breaks ([`CodeCall::asks`]).
         request: Request,
         /// The files it would change.
@@ -161,6 +188,14 @@ impl AgentAsk {
         (whole.chars().count() <= MAX_CHARS && whole.lines().count() <= MAX_LINES).then_some(whole)
     }
 
+    /// What is asked, in one plain sentence to lead with.
+    pub fn headline(&self) -> String {
+        match self {
+            Self::Step { headline, .. } => headline.clone(),
+            Self::Question { .. } => self.line(),
+        }
+    }
+
     /// One line on what is asked.
     pub fn line(&self) -> String {
         match self {
@@ -193,6 +228,9 @@ pub struct AgentCard {
     /// It works in its own copy (a worktree), so its edits touch nobody else's files.
     pub own_copy: bool,
     pub branch: Option<String>,
+    /// Git's last report for this folder, independent of the agent's own file history.
+    checkout: Option<String>,
+    linked_root: Option<String>,
     /// `None` is Sovra's own helper.
     pub engine: Option<String>,
     pub archived: bool,
@@ -231,6 +269,23 @@ pub struct AgentCard {
     /// Its own copy was made before work the project has now: **Update this copy
     /// from the project** is offered. As last looked up; `false` until then.
     pub behind: bool,
+    /// How the last bring-in, save or request to update its copy went, in the
+    /// words the window shows, and whether it went well. A paired phone reads it,
+    /// since its request is answered before the work is done. Gone when the agent
+    /// starts other work or the next try starts.
+    pub copy_note: Option<(String, bool)>,
+    /// A bring-in or save runs now: the git failure that ends it is its outcome.
+    copy_work: bool,
+    /// The model it uses, by its id; `None` follows the project, then the app.
+    pub model: Option<String>,
+    /// How much it thinks before each step.
+    pub thinking: crate::ai_tiers::ThinkingLevel,
+    /// The model chosen for it; `None` follows the project, then the app.
+    chosen: Option<crate::models::ModelKey>,
+    /// What its last request ran on, as Sovra's own helper reported it.
+    ran_on: Option<super::RanOn>,
+    /// Its model was chosen again since that request started.
+    rechosen: bool,
     /// Messages waiting for it that go out by themselves: steered ones at its next
     /// step, queued ones when its turn ends.
     pub waiting: usize,
@@ -331,8 +386,15 @@ impl AgentCard {
 
     fn describe(&mut self, session: &CodeSessionSummary) {
         self.title.clone_from(&session.title);
+        let project = project_of(session);
+        if self.folder != session.folder || self.project != project {
+            self.linked_root = None;
+            self.checkout = None;
+            self.branch = None;
+            self.saved_point = None;
+        }
         self.folder.clone_from(&session.folder);
-        self.project = project_of(session);
+        self.project = project;
         let made = sovra_worktree(std::path::Path::new(&session.folder));
         self.own_copy = session.worktree_root.is_some() || made.is_some();
         let top = session
@@ -344,6 +406,9 @@ impl AgentCard {
             Some(ProjectPath::Outside(_)) | None => String::new(),
         };
         self.engine.clone_from(&session.engine);
+        self.model = session.model.as_ref().map(|key| key.model_id.clone());
+        self.chosen.clone_from(&session.model);
+        self.thinking = session.thinking;
         self.feature.clone_from(&session.feature);
         self.archived = session.archived;
         self.number = session.number.filter(|_| !session.archived);
@@ -355,6 +420,47 @@ impl AgentCard {
         folder_name(&self.project)
     }
 
+    /// A display hint only. Even a stale or malformed Git reply can name
+    /// only a directory in the current agent's already-known folder path.
+    pub(crate) fn linked_root(&self) -> Option<&str> {
+        self.linked_root.as_deref().filter(|root| {
+            super::valid_worktree_root(&self.folder, root)
+                && matches!(resolve(root, &self.folder), ProjectPath::Inside(_))
+        })
+    }
+
+    /// A short line that identifies the working folder even while the agent is busy.
+    pub fn workspace_label(&self) -> String {
+        match (self.own_copy, self.checkout.as_deref()) {
+            (true, Some(name)) => format!("Own copy · {name}"),
+            (true, None) => "Own copy".to_owned(),
+            (false, Some(name)) if self.linked_root().is_some() => format!("Worktree · {name}"),
+            (false, Some(name)) => format!("Project · {name}"),
+            (false, None) => "Project folder".to_owned(),
+        }
+    }
+
+    /// The complete working location, including the feature the agent belongs to.
+    pub fn workspace_details(&self) -> String {
+        let mut words = self.workspace_label();
+        if let Some(feature) = &self.feature {
+            words.push_str("\nGoal · ");
+            words.push_str(&feature.heading());
+        }
+        words.push('\n');
+        if let Some(root) = self.linked_root() {
+            words.push_str("Worktree · ");
+            words.push_str(&visible(root));
+            if !same_folder(root, &self.folder) {
+                words.push_str("\nFolder · ");
+                words.push_str(&visible(&self.folder));
+            }
+        } else {
+            words.push_str(&visible(&self.folder));
+        }
+        words
+    }
+
     /// Who does the work here: `Claude`, `Codex`, `Sovra`.
     pub fn helper(&self) -> &str {
         self.engine.as_deref().map_or(engine::BUILT_IN_NAME, |id| {
@@ -364,10 +470,38 @@ impl AgentCard {
 
     /// `my-app · feat/login · Claude`: where and who, for the line under the title.
     pub fn place(&self) -> String {
+        self.place_with(self.helper())
+    }
+
+    /// Where it works, then `who`: `my-app · main · Sovra · Claude Haiku 5.5`.
+    pub fn place_with(&self, who: &str) -> String {
         let mut parts = vec![self.project_name().to_owned()];
         parts.extend(self.branch.clone());
-        parts.push(self.helper().to_owned());
+        parts.push(who.to_owned());
         parts.join(" · ")
+    }
+
+    /// What Sovra's own helper runs on now: while it works, what the running
+    /// request was started on, even when another model was chosen meanwhile (that
+    /// one takes hold from its next step). Otherwise what its next request will
+    /// use: the chosen model, else what it last ran on when it follows the project
+    /// or the app. `None` for another helper, and when Sovra cannot tell.
+    pub fn runs_on(&self) -> Option<super::RanOn> {
+        if self.engine.is_some() {
+            return None;
+        }
+        if self.turn {
+            return self
+                .ran_on
+                .clone()
+                .or_else(|| self.chosen.clone().map(super::RanOn::Model));
+        }
+        match &self.chosen {
+            Some(key) => Some(super::RanOn::Model(key.clone())),
+            // Chosen back to "follow the project" since: what that is shows once it runs.
+            None if self.rechosen => None,
+            None => self.ran_on.clone(),
+        }
     }
 
     fn enter(&mut self, state: AgentState, now: Timestamp) {
@@ -398,6 +532,7 @@ impl AgentCard {
         self.to_bring_in = self.own_copy;
         // It is at work on it: what stopped its work last time may be settled now.
         self.blocked = None;
+        self.copy_note = None;
         self.turn = true;
         self.active = true;
         self.last_active = Some(now);
@@ -430,6 +565,7 @@ impl AgentCard {
             CallState::Asking => self.asks.push(AgentAsk::Step {
                 call_id: call.call_id.clone(),
                 summary: visible(&call.summary).into_owned(),
+                headline: visible(&super::plain::headline(call, self.project_name())).into_owned(),
                 request: call.asks(),
                 changes: call
                     .changes()
@@ -505,7 +641,11 @@ impl AgentCard {
         self.running.clear();
         self.claimed.clear();
         match error {
-            Some(STOPPED | STOPPED_BY_CLOSING) => {
+            Some(STOPPED) => {
+                "Stopped by you".clone_into(&mut self.doing);
+                self.enter(AgentState::Quiet, now);
+            }
+            Some(STOPPED_BY_CLOSING) => {
                 "Stopped".clone_into(&mut self.doing);
                 self.enter(AgentState::Quiet, now);
             }
@@ -567,6 +707,26 @@ pub struct AgentBoard {
 impl AgentBoard {
     pub fn get(&self, id: &str) -> Option<&AgentCard> {
         self.cards.get(id)
+    }
+
+    /// The same board with only the agents of `project`; all of them for `None`.
+    /// The Code page shows one project at a time ([`super::projects`]).
+    #[must_use]
+    pub fn in_project(&self, project: Option<&str>) -> Self {
+        let Some(project) = project else {
+            return self.clone();
+        };
+        Self {
+            cards: self
+                .cards
+                .iter()
+                .filter(|(_, card)| same_folder(&card.project, project))
+                .map(|(id, card)| (id.clone(), card.clone()))
+                .collect(),
+            loaded: self.loaded,
+            helpers: self.helpers.clone(),
+            signed_out: self.signed_out.clone(),
+        }
     }
 
     /// The cards a person sees: what needs them first, then newest first.
@@ -907,13 +1067,24 @@ impl AgentBoard {
                 Some(session_id)
             }
             CodeEvent::Git { session_id, status } => {
+                // A switch changes the checkout for every agent sharing that
+                // folder. Other worktrees of the project keep their own status.
+                let folder = self.get(session_id)?.folder.clone();
+                let checkout = status.as_ref().map(super::GitStatus::checkout_label);
+                let branch = status.as_ref().and_then(|git| git.branch.clone());
+                let linked_root = status.as_ref().and_then(|git| git.linked_root.clone());
+                for other in self
+                    .cards
+                    .values_mut()
+                    .filter(|c| same_folder(&c.folder, &folder))
+                {
+                    other.branch.clone_from(&branch);
+                    other.checkout.clone_from(&checkout);
+                    other.linked_root.clone_from(&linked_root);
+                    other.saved_point =
+                        Some(status.as_ref().is_some_and(|git| git.commit.is_some()));
+                }
                 let card = self.card(session_id)?;
-                card.branch = status.as_ref().and_then(|status| status.branch.clone());
-                card.saved_point = Some(
-                    status
-                        .as_ref()
-                        .is_some_and(|status| status.commit.is_some()),
-                );
                 // What is changed in its own copy is its own work. In a folder
                 // agents share, nothing says whose a changed file is.
                 if card.own_copy {
@@ -977,6 +1148,11 @@ impl AgentBoard {
                     card.asked = super::agent_talk::first_request(prompt);
                 }
                 card.started(now);
+                // Sovra's own request about its copy: the conversation shows this
+                // line for it, and so does the card until the agent answers.
+                if [bring_in::FIT_SHOWN, bring_in::UPDATE_SHOWN].contains(&prompt.as_str()) {
+                    card.copy_note = Some((prompt.clone(), true));
+                }
                 Some(session_id)
             }
             CodeEvent::CompactionStarted { session_id }
@@ -1134,13 +1310,24 @@ impl AgentBoard {
                 card.files.clear();
                 card.to_bring_in = false;
                 card.blocked = None;
+                card.copy_work = false;
+                card.copy_note = Some((bring_in::BROUGHT_IN.to_owned(), true));
                 Some(session_id)
             }
             CodeEvent::NotBroughtIn {
                 session_id,
                 blocked,
             } => {
-                self.card(session_id)?.blocked = Some(blocked.clone());
+                let card = self.card(session_id)?;
+                card.copy_work = false;
+                card.copy_note = Some((blocked.words(&card.title), false));
+                card.blocked = Some(blocked.clone());
+                Some(session_id)
+            }
+            CodeEvent::CopyWorkStarted { session_id } => {
+                let card = self.card(session_id)?;
+                card.copy_work = true;
+                card.copy_note = None;
                 Some(session_id)
             }
             CodeEvent::CopyBehind { session_id, behind } => {
@@ -1153,6 +1340,8 @@ impl AgentBoard {
                 if matches!(card.blocked, Some(Blocked::Unsaved { .. })) {
                     card.blocked = None;
                 }
+                card.copy_work = false;
+                card.copy_note = Some((bring_in::CHANGES_SAVED.to_owned(), true));
                 Some(session_id)
             }
             // Everything it made is in the project already: stop offering it.
@@ -1163,6 +1352,41 @@ impl AgentBoard {
                 let card = self.card(session_id)?;
                 card.to_bring_in = false;
                 card.blocked = None;
+                card.copy_work = false;
+                card.copy_note = Some((NOTHING_TO_BRING_IN.to_owned(), true));
+                Some(session_id)
+            }
+            // How a bring-in or save ended: the words the window shows for it, which
+            // are Sovra's own (git's own output goes to the log). Other git actions
+            // are not about its copy.
+            CodeEvent::GitFailed {
+                session_id,
+                message,
+            } if self
+                .cards
+                .get(session_id)
+                .is_some_and(|card| card.copy_work) =>
+            {
+                let card = self.card(session_id)?;
+                card.copy_work = false;
+                card.copy_note = Some((message.clone(), false));
+                Some(session_id)
+            }
+            CodeEvent::ModelChanged { session_id, model } => {
+                let card = self.card(session_id)?;
+                card.model = model.as_ref().map(|key| key.model_id.clone());
+                card.chosen.clone_from(model);
+                card.rechosen = true;
+                Some(session_id)
+            }
+            CodeEvent::ModelInUse { session_id, on } => {
+                let card = self.card(session_id)?;
+                card.ran_on = Some(on.clone());
+                card.rechosen = false;
+                Some(session_id)
+            }
+            CodeEvent::ThinkingChanged { session_id, level } => {
+                self.card(session_id)?.thinking = *level;
                 Some(session_id)
             }
             CodeEvent::EnginesFound { engines } => {
@@ -1170,17 +1394,18 @@ impl AgentBoard {
                 None
             }
             CodeEvent::GoalAccepted { .. }
+            | CodeEvent::Projects(_)
+            | CodeEvent::FolderMissing { .. }
             | CodeEvent::Peeked { .. }
             | CodeEvent::AgentNotStarted { .. }
             | CodeEvent::AgentsTold { .. }
+            | CodeEvent::AgentFolderMissing { .. }
             | CodeEvent::StartingPointNeeded { .. }
             | CodeEvent::CopyNotPossible { .. }
             | CodeEvent::FolderSuggested { .. }
             | CodeEvent::InstructionsLoaded { .. }
             | CodeEvent::ModeChanged { .. }
             | CodeEvent::LanguageChanged { .. }
-            | CodeEvent::ThinkingChanged { .. }
-            | CodeEvent::ModelChanged { .. }
             | CodeEvent::AgentChanged { .. }
             | CodeEvent::Console { .. }
             | CodeEvent::SuggestedServices { .. }
@@ -1190,6 +1415,7 @@ impl AgentBoard {
             | CodeEvent::RedoAvailable { .. }
             | CodeEvent::AgentsListed { .. }
             | CodeEvent::EngineOptions { .. }
+            | CodeEvent::ChoicesHeld { .. }
             | CodeEvent::EngineInstall { .. }
             | CodeEvent::DraftSaved { .. }
             | CodeEvent::DraftFailed { .. }
@@ -1205,6 +1431,7 @@ impl AgentBoard {
             | CodeEvent::ApprovalsCleared { .. }
             | CodeEvent::SlashCommandsLoaded { .. }
             | CodeEvent::Notice { .. }
+            | CodeEvent::UnusedSettings { .. }
             | CodeEvent::Error(_)
             | CodeEvent::BoardAccess { .. }
             | CodeEvent::Folder { .. }
@@ -1350,19 +1577,121 @@ pub fn project_of(session: &CodeSessionSummary) -> String {
     })
 }
 
-/// A session name from its first request: the request's first words.
+/// A session name from its first request: a few of its own words, whole, without
+/// the politeness around them. `Could you please change the colour of the h1
+/// heading to green?` becomes `Change the colour of the h1`. Every helper's agent
+/// is named this way; Sovra's own helper may later name it better
+/// ([`super::title`]).
 pub fn title_for(prompt: &str) -> String {
     let line = first_line(prompt).unwrap_or_default();
-    let title = if line.chars().count() <= MAX_TITLE {
-        line
+    // The first sentence or clause says what the work is.
+    let mut text = line.as_str();
+    for stop in [
+        ". ", "? ", "! ", "; ", " — ", " - ", ": ", ", and ", ", then ",
+    ] {
+        if let Some((head, _)) = text.split_once(stop)
+            && !head.trim().is_empty()
+        {
+            text = head;
+        }
+    }
+    let mut words: Vec<&str> = text.split_whitespace().collect();
+    // Politeness and filler at the start name nothing.
+    while let Some(skip) = POLITE_LEADS.iter().find_map(|lead| {
+        let said = words.len() > lead.len()
+            && words.iter().zip(lead.iter()).all(|(word, polite)| {
+                word.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
+                    .eq_ignore_ascii_case(polite)
+            });
+        said.then_some(lead.len())
+    }) {
+        words.drain(..skip);
+    }
+    // A few whole words, never one cut in half.
+    let mut kept: Vec<&str> = Vec::new();
+    let mut length = 0;
+    for word in words {
+        let added = word.chars().count() + usize::from(!kept.is_empty());
+        if kept.len() == MAX_TITLE_WORDS || (length + added > MAX_TITLE && !kept.is_empty()) {
+            break;
+        }
+        kept.push(word);
+        length += added;
+    }
+    // Ending on "the" or "to" reads as cut off.
+    while kept.len() > 1
+        && kept.last().is_some_and(|word| {
+            matches!(
+                word.to_lowercase().as_str(),
+                "a" | "an"
+                    | "the"
+                    | "to"
+                    | "of"
+                    | "and"
+                    | "or"
+                    | "in"
+                    | "on"
+                    | "at"
+                    | "for"
+                    | "with"
+                    | "from"
+                    | "by"
+                    | "my"
+                    | "our"
+                    | "your"
+                    | "its"
+                    | "into"
+                    | "so"
+                    | "that"
+                    | "this"
+                    | "it"
+                    | "please"
+            )
+        })
+    {
+        kept.pop();
+    }
+    let joined = kept.join(" ");
+    let joined = joined.trim_end_matches(|c: char| {
+        matches!(
+            c,
+            '.' | ',' | ';' | ':' | '!' | '?' | '…' | '-' | '—' | '(' | '"' | '\''
+        )
+    });
+    let mut chars = joined.chars();
+    let title: String = chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default();
+    let title = if title.chars().count() > MAX_TITLE {
+        short(&title, MAX_TITLE)
     } else {
-        let cut: String = line.chars().take(MAX_TITLE).collect();
-        let whole = cut
-            .rsplit_once(' ')
-            .map_or(cut.as_str(), |(words, _)| words);
-        format!("{}…", whole.trim_end_matches([',', ';', ':', ' ']))
+        title
     };
-    super::normalize_session_title(&title).unwrap_or_else(|| "New agent".to_owned())
+    super::normalize_session_title(&title).unwrap_or_else(|| super::NEW_AGENT_TITLE.to_owned())
+}
+
+/// The name a checkpoint is saved under for an agent's work: its title, or, when
+/// that title was shortened with "…", the whole first line of the request it
+/// came from, so the saved name is never cut off.
+pub fn checkpoint_name(title: &str, first_request: Option<&str>) -> String {
+    const MAX_NAME: usize = 200;
+    let Some(start) = title.strip_suffix('…') else {
+        return title.to_owned();
+    };
+    let whole = first_request
+        .and_then(|request| {
+            request
+                .lines()
+                .map(|line| line.trim().trim_start_matches(['#', '*', '-', '>', ' ']))
+                .find(|line| !line.is_empty())
+        })
+        .map(|line| line.replace(['*', '`'], ""))
+        .filter(|line| line.starts_with(start.trim_end()));
+    match whole {
+        Some(line) if line.chars().count() <= MAX_NAME => line,
+        _ => start.trim_end().to_owned(),
+    }
 }
 
 /// A branch name from a request: `Fix the login page` becomes

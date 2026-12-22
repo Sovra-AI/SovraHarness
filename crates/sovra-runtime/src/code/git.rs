@@ -226,18 +226,44 @@ pub(super) async fn status(dir: &Path) -> Result<Option<GitStatus>, String> {
     }
 }
 
+/// Read the checkout root for display only. The ownership checks used when
+/// removing a copy always remain separate. Read the branch and files last so
+/// that a concurrent switch is reflected after the metadata lookup.
+pub(super) async fn checkout_status(dir: &Path) -> Result<Option<GitStatus>, String> {
+    let paths = git(
+        dir,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--git-dir",
+            "--git-common-dir",
+        ],
+        QUICK,
+    )
+    .await?;
+    if not_a_repository(&paths) {
+        return Ok(None);
+    }
+    let mut checkout = status(dir).await?;
+    if paths.success
+        && let Some(status) = &mut checkout
+    {
+        status.identify_worktree(&paths.stdout);
+    }
+    Ok(checkout)
+}
+
 /// The files in the copy at `folder` that the project it was copied from does not
 /// have: what is changed and not saved there, and what its branch holds since it
-/// left the project's. Relative to `folder`, at most `max`. `None` when the copy
-/// is not a git folder any more.
+/// left the project's. Reuses the checkout status already read for the board.
+/// Relative to `folder`, at most `max`.
 pub(super) async fn copy_changes(
     folder: &Path,
     project: &Path,
     max: usize,
-) -> Result<Option<Vec<String>>, String> {
-    let Some(copy) = status(folder).await? else {
-        return Ok(None);
-    };
+    copy: &GitStatus,
+) -> Result<Vec<String>, String> {
     // Git names files from the top of the copy. A project that is one folder of a
     // larger repository has its agent in that folder of the copy, and the agent's
     // steps name files from there: so does this, leaving out the rest of the copy.
@@ -249,7 +275,7 @@ pub(super) async fn copy_changes(
     };
     let mut files: Vec<String> = copy
         .files
-        .into_iter()
+        .iter()
         .filter_map(|file| file.path.strip_prefix(place.as_str()).map(str::to_owned))
         .collect();
     // The project's commit is in the copy's store too: they are one repository.
@@ -282,7 +308,7 @@ pub(super) async fn copy_changes(
     files.sort();
     files.dedup();
     files.truncate(max);
-    Ok(Some(files))
+    Ok(files)
 }
 
 /// Largest file a review shows line by line.

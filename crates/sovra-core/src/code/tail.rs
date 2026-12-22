@@ -130,7 +130,14 @@ impl TailEntry {
 
     /// Takes the step's words and state from `call`.
     fn show(&mut self, call: &CodeCall) {
-        let (text, clipped) = one_line(&call.summary);
+        // A waiting step is said exactly, since the person answers it; any other in a
+        // few plain words. The conversation keeps the exact step.
+        let words = if call.state == CallState::Asking {
+            call.summary.clone()
+        } else {
+            super::plain::step_words(call)
+        };
+        let (text, clipped) = one_line(&words);
         self.text = text;
         self.clipped = clipped;
         self.kind = TailKind::Step(call.state.into());
@@ -195,7 +202,7 @@ pub fn pane_markdown(kind: TailKind, words: &str) -> String {
 /// block. An unclosed fence would turn everything after it into code, so the
 /// missing fence is put back: before the text when its start was cut (`… `),
 /// otherwise after it.
-fn balanced_fences(words: &str) -> String {
+pub(crate) fn balanced_fences(words: &str) -> String {
     let fences = words
         .lines()
         .filter(|line| line.trim_start().starts_with("```"))
@@ -271,7 +278,12 @@ impl LiveTail {
                     }
                 }
                 CodeEntry::Call(call) => tail.call(call),
-                CodeEntry::Notice { text, error } => tail.note(text, *error),
+                // A conversation saved before stops were said plainly still reads so.
+                CodeEntry::Notice { text, error: true } => {
+                    let (text, error) = super::plain::turn_end(text);
+                    tail.note(&text, error);
+                }
+                CodeEntry::Notice { text, error: false } => tail.note(text, false),
             }
         }
         tail
@@ -315,6 +327,12 @@ impl LiveTail {
     pub(super) fn note(&mut self, text: &str, error: bool) {
         // Sovra repeats some notices on every turn; a pane has room to say each once.
         let text = text.trim();
+        // Which project settings Code ignores is about the project, not the agent's
+        // work. A card would show it as the agent's latest words; the conversation
+        // still says it.
+        if super::is_unused_settings_note(text) {
+            return;
+        }
         if !error
             && self
                 .entries
@@ -403,6 +421,8 @@ impl LiveTail {
                 entry.background |= background;
                 self.revision += 1;
             }
+            // The helper getting itself ready is not news on a card.
+            None if super::plain::housekeeping(call) => {}
             None => self.push(TailEntry::step(call)),
         }
     }
@@ -460,7 +480,13 @@ impl LiveTail {
         self.close_reply();
         self.revision += 1;
         if let Some(error) = error {
-            self.note(error, true);
+            // Said each time, even when an earlier turn ended the same way.
+            let (text, error) = super::plain::turn_end(error);
+            self.push(TailEntry::new(
+                TailKind::Note { error },
+                text.trim(),
+                MAX_TAIL_ENTRY_BYTES,
+            ));
         }
     }
 

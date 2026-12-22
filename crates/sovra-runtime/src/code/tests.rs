@@ -83,8 +83,13 @@ async fn next_matching(client: &crate::Client, want: fn(&CodeEvent) -> bool) -> 
     .expect("Code event deadline")
 }
 
+/// The next event about the agents; the saved project choice that follows an
+/// opened agent is looked at on its own (`projects_tests`).
 async fn next(client: &crate::Client) -> CodeEvent {
-    next_matching(client, |event| !is_git(event)).await
+    next_matching(client, |event| {
+        !is_git(event) && !matches!(event, CodeEvent::Projects(_))
+    })
+    .await
 }
 
 async fn next_git(client: &crate::Client) -> CodeEvent {
@@ -2312,4 +2317,143 @@ async fn the_terminal_shows_colours_and_earlier_output_can_be_looked_back_at() {
     };
     assert!(returned(&next_for(&client, returned).await));
     stop(client).await;
+}
+
+/// The next saved project choice the runtime says.
+async fn next_projects(client: &crate::Client) -> sovra_core::code::projects::ProjectChoice {
+    match next_matching(client, |event| matches!(event, CodeEvent::Projects(_))).await {
+        CodeEvent::Projects(choice) => choice,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn the_project_in_front_is_saved_and_comes_back_after_a_restart() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("code");
+    let garden = temp.path().join("garden");
+    let recipes = temp.path().join("recipes");
+    std::fs::create_dir_all(&garden).unwrap();
+    std::fs::create_dir_all(&recipes).unwrap();
+    let first = client(&root);
+    load(&first).await;
+    let garden_folder = open(&first, &garden).await.folder;
+    let recipes_folder = open(&first, &recipes).await.folder;
+    stop(first).await;
+
+    // Opening an agent brought its project to the front, and that was saved.
+    let second = client(&root);
+    send(&second, CodeCommand::Load);
+    // Said before the agents, so the one reopened is of this project.
+    let choice = next_projects(&second).await;
+    assert_eq!(choice.chosen.as_deref(), Some(recipes_folder.as_str()));
+    send(
+        &second,
+        CodeCommand::ChooseProject {
+            folder: garden_folder.clone(),
+        },
+    );
+    assert_eq!(
+        next_projects(&second).await.chosen.as_deref(),
+        Some(garden_folder.as_str())
+    );
+    stop(second).await;
+
+    let third = client(&root);
+    send(&third, CodeCommand::Load);
+    assert_eq!(
+        next_projects(&third).await.chosen.as_deref(),
+        Some(garden_folder.as_str())
+    );
+    stop(third).await;
+}
+
+#[tokio::test]
+async fn a_typed_folder_is_never_made_without_asking_and_a_bad_path_is_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("code");
+    let client = client(&root);
+    load(&client).await;
+    let missing = temp.path().join("not-yet");
+    send(
+        &client,
+        CodeCommand::OpenTyped {
+            folder: missing.to_str().unwrap().to_owned(),
+        },
+    );
+    let asked = next_matching(&client, |event| {
+        matches!(
+            event,
+            CodeEvent::FolderMissing { .. } | CodeEvent::Opened(_)
+        )
+    })
+    .await;
+    assert_eq!(
+        asked,
+        CodeEvent::FolderMissing {
+            folder: missing.to_str().unwrap().to_owned()
+        }
+    );
+    assert!(
+        !missing.exists(),
+        "nothing is made before the person agrees"
+    );
+    for bad in ["my-app", "/a//b/c"] {
+        send(
+            &client,
+            CodeCommand::OpenTyped {
+                folder: bad.to_owned(),
+            },
+        );
+        let refused = next_matching(&client, |event| {
+            matches!(
+                event,
+                CodeEvent::Error(_) | CodeEvent::FolderMissing { .. } | CodeEvent::Opened(_)
+            )
+        })
+        .await;
+        assert!(matches!(refused, CodeEvent::Error(_)), "{bad}: {refused:?}");
+    }
+    assert!(!root.join("my-app").exists());
+    // An existing folder opens as before.
+    let garden = temp.path().join("garden");
+    std::fs::create_dir_all(&garden).unwrap();
+    send(
+        &client,
+        CodeCommand::OpenTyped {
+            folder: garden.to_str().unwrap().to_owned(),
+        },
+    );
+    let opened = next_matching(&client, |event| matches!(event, CodeEvent::Opened(_))).await;
+    assert!(matches!(opened, CodeEvent::Opened(_)));
+    send(&client, CodeCommand::ShowAllProjects);
+    let choice = next_matching(
+        &client,
+        |event| matches!(event, CodeEvent::Projects(choice) if choice.everything),
+    )
+    .await;
+    let CodeEvent::Projects(choice) = choice else {
+        panic!("{choice:?}");
+    };
+    assert!(choice.known.iter().any(|known| known.ends_with("garden")));
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn restored_agents_report_their_branch_without_reopening_a_conversation() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = super::git::tests::repository();
+    let code = temp.path().join("code");
+    let first = client(&code);
+    let agent = open(&first, repo.path()).await;
+    stop(first).await;
+
+    let restored = client(&code);
+    send(&restored, CodeCommand::Load);
+    let CodeEvent::Git { session_id, status } = next_git(&restored).await else {
+        panic!("expected a restored branch");
+    };
+    assert_eq!(session_id, agent.id);
+    assert_eq!(status.unwrap().branch.as_deref(), Some("main"));
+    stop(restored).await;
 }

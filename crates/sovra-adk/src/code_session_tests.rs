@@ -224,7 +224,10 @@ async fn a_model_that_goes_quiet_is_given_up_with_a_plain_error() {
         .run_turn(&turn("hello", PermissionMode::Auto), &tx)
         .await
         .expect_err("a quiet model is an error, not a hang");
-    assert!(error.contains("stopped answering"), "{error}");
+    assert_eq!(
+        error,
+        sovra_core::models::waiting::step_backstop_message(std::time::Duration::from_millis(50))
+    );
 }
 
 #[derive(Debug, Default)]
@@ -1337,3 +1340,6 @@ async fn a_tool_call_written_as_text_runs_as_that_call() {
         "{deltas:?}"
     );
 }
+
+#[path = "code_stall_tests.rs"]
+mod stall_tests;

@@ -73,29 +73,65 @@ goal is one line above the box. Drag the top edge of the box to make it taller o
 shorter, or focus the edge and use the arrow keys; double-click the edge to let the box
 follow its text again. Sovra remembers the size.
 
-**Auto** is the mode for not being asked about every step. Edits and commands run
-without asking, and the helper may look at your other folders (another project, a
-download) with the read, list and search tools and with commands that only read. It
-still asks before a risky command (deleting, admin rights, force pushes), before
-anything that holds passwords, keys or settings (`.ssh`, `.env`, the hidden folders in
-your home folder, app data), before the whole home folder or anything broader, before a
-path it cannot place (`$DIR/x`), and before a command that changes something and names a
-place outside the project. Your own ask and deny rules always win. The other modes ask
-before anything outside the project, as before.
+**Auto: runs every step without asking you. Only your own Never-allow rules and steps
+that could wipe your computer or expose passwords are refused.** No approval card ever
+appears in Auto, for Sovra's own helper or for Claude, Codex, Grok or OpenCode: edits,
+commands (risky ones and ones Sovra cannot read included), work in other folders,
+network use, changes through connected services and tool servers, and steps your ask
+rules would stop all run. Only these are refused, at once and without asking:
 
-Everything else (who does the coding, model, thinking, agent, language, instructions,
-the project's name, git) sits behind **More** at the top right, each choice under its
-name. On a wide window it stands beside the conversation; on a narrow one, above it. **Show thinking** shows or hides the helper's reasoning in the conversation, and
-**Archive** puts the project away. The cross closes **More**, and so does sending a
-request. Under **Git** there, **Commit…** stages every change and commits it, **Branch…**
-creates a branch or switches to one, and **New worktree…** creates the branch in its own
-folder (under `.sovra/worktrees`, or `worktree.directory` in `opencode.json`) and opens
-a session there, leaving this session's files alone. **Remove its own copy…** appears
-only for an agent working in its own copy (a worktree Sovra made). It asks first ("Remove
-this agent's own copy of the project and archive the agent?"), keeps the work it already
-saved in the project's history, and is refused while the copy still has changes that are
-not saved. An agent's own copy is brought into the project, fitted to it or updated from
-it on its card: see [When work can't go in yet](coding-agents.md#when-work-cant-go-in-yet).
+- a step one of your own Never-allow (deny) rules covers;
+- deleting or overwriting your home folder, the disk root or a whole system folder
+  (`rm -rf ~`, `rm -rf /`, `rm -rf /etc`, `Remove-Item C:\`,
+  `Remove-Item $env:USERPROFILE`), also when Claude, Codex, Grok or OpenCode deletes
+  or moves it with its own file tool;
+- reading or sending the places that hold passwords and keys: `.ssh`, `.gnupg`,
+  `.aws`, `.env` files, `*.pem` and `*.key` files and key chains anywhere, and
+  `.docker`, `.kube`, `.npmrc`, `credentials` and `secrets` outside the project (in
+  your project these are ordinary files). Shared examples such as `.env.example` stay
+  readable. Downloading a certificate or connecting with a key (`curl -o ca.pem`,
+  `curl --cacert`, `scp -i ~/.ssh/key`) is not sending it, so it runs;
+- erasing a disk (`mkfs`, `wipefs`, `diskutil eraseDisk`, `format D:`, `dd` onto a disk).
+
+The helper is told why (for example "Not allowed: this would erase a disk."), and the
+step shows that reason in the conversation. If you pick Auto while an approval card
+is open, Sovra answers it for you and the step runs (or is refused for one of the
+reasons above). Auto runs commands without a sandbox. The
+other modes ask before anything outside the project, as before.
+
+Everything else sits behind **More** at the top right. On a wide window it stands beside
+the conversation; on a narrow one, above it. At the top are the agent's name (click it, or
+the pencil, to rename it), its folder and the cross that closes **More**; sending a request
+closes it too. Then, in this order:
+
+- **How it works**: one row each for **Who does the coding**, **Model** (the first choice,
+  **Same as chat (…)**, names the chat's model), **How much it thinks** and **How much it
+  asks** (the same four choices as the button under the message box, each with what it
+  means). A change made while the helper works shows one quiet line under its row ("… from
+  its next step"); only while it works does a line say so, with **Stop and switch**.
+- **Saving your work**: one line says **All saved** or how many files changed since the
+  last save (click it to see which). **Save a checkpoint…** saves every change (a git
+  commit of the whole project) with a few words about it. **Try an idea on a new branch…**
+  switches this folder to a new Git branch. Everyone working directly in the
+  folder sees that branch. For a separate folder, give the agent its own copy.
+- **Advanced**, closed until you press it: **Helper style** (OpenCode's agents such as
+  Build or Plan), **Language for new code**, **Instructions** (the AGENTS.md and CLAUDE.md
+  files the helper follows), **Show thinking** (the helper's reasoning in the
+  conversation), **Copy draft**, and the branch with **Change branch…** (create a branch
+  or switch to one), **New worktree…** (the branch in its own folder under
+  `.sovra/worktrees`, or `worktree.directory` in `opencode.json`, with a session there,
+  leaving this session's files alone) and **Check again**. **Remove its own copy…**
+  appears there only for an agent working in its own copy (a worktree Sovra made). It
+  asks first ("Remove this agent's own copy of the project and archive the agent?"),
+  keeps the work it already saved in the project's history, and is refused while the copy
+  still has changes that are not saved. An agent's own copy is brought into the project,
+  fitted to it or updated from it on its card: see
+  [When work can't go in yet](coding-agents.md#when-work-cant-go-in-yet).
+- **Archive this agent**, last and apart: it leaves the list of agents, and its
+  conversation and work are kept under Archived.
+
+In a narrow window, where the top bar has no room for them, **Terminal** and **Review
+changes** are under the name in **More** as well.
 The list on the left shows every agent, the ones that need you first, and the archive
 button there shows the ones you put away; its box (**Find an agent or project**) finds
 one by name or folder. It stays open where there is room. Sovra keeps up to 512 agents,
@@ -107,11 +143,14 @@ questions, stop it, undo its changes, and read the files and what it changed. Wh
 phone reads of this page is in [Code on a phone](remote-control.md#code-on-a-phone).
 
 While Code works on a visual task, a compatible paired phone shows the latest
-preview in the conversation. The helper can capture a running page or generated
-picture with its available tools. For HTML and SVG written with Code’s file tools,
-Sovra can also prepare a passive preview directly from the saved files. Changes
-update the same card. You can keep typing, read an earlier step, or reconnect and
-see the last saved preview. A backend-only edit does not create a preview.
+preview in the conversation. Sovra makes the preview itself from the visible files
+the helper saved (HTML, CSS, SVG and pictures). The helper is never asked to take a
+picture, so a preview never runs a command, changes a project file or adds a question
+for you. Each agent keeps one preview, **Preview of the result** in Artifacts, and
+every change updates that same one. Saving the same result again adds a version to
+the saved copy, not another entry. You can keep typing, read an earlier step, or
+reconnect and see the last saved preview. A backend-only edit does not create a
+preview.
 
 After a successful request that creates a static website, tap **Open website** in
 the phone conversation. A single HTML file opens directly. A project with an
@@ -274,7 +313,8 @@ What stays the same whoever codes:
 - **Ask first**, **Edits allowed**, **Plan only** and **Auto** decide what may happen
   without asking. The other helper is told to ask before each change and Sovra's rules
   answer for you, so the same approval cards appear and the same saved "Always allow
-  this" rules apply.
+  this" rules apply. In **Auto**, Sovra answers each of its questions at once with no
+  card, and refuses only what Auto refuses for its own helper.
 - **Stop** stops it. **Undo** puts the files back as the request found them, from the
   snapshot Sovra takes around every request.
 - It can search what Sovra remembers, shown as a **Search memory** step.
@@ -286,7 +326,8 @@ What differs:
 
 - The helper brings its own model. Its choices (model, how hard it thinks) appear
   under **More** after your first request, in its own words, in place of Sovra's
-  **Model** and **How much it thinks**.
+  **Model** and **How much it thinks**. One changed while it works takes hold before
+  its next request ([change how it works while it works](#change-how-it-works-while-it-works)).
 - It reads its own instruction files (`CLAUDE.md`, `AGENTS.md`) and uses its own tools
   and the connections set up in its own program.
 - Pictures and files attached in the box go only to Sovra's own helper. A message for
@@ -347,6 +388,32 @@ To try a real helper from a checkout, with it installed and signed in:
 SOVRA_LIVE_ENGINE=grok cargo test -p sovra-runtime --lib live_engine -- --ignored
 ```
 
+## Change how it works while it works
+
+You don't have to wait for a step to end to change how the helper works:
+
+- **How much it asks** (the first button under the box) applies at once. The next
+  step is judged by the new mode, and a step already waiting on its card runs straight
+  away when the new mode allows it (picking **Edits allowed** while an edit waits lets
+  that edit through). A step the new mode still asks about keeps waiting for you;
+  nothing is refused for you. Picking **Auto** answers every waiting card, so each
+  step runs unless your Never-allow rules or Auto's short refusal list stop it
+  ([Auto](#four-steps)). The mode is saved with the agent, kept after a restart,
+  and another helper with modes of its own is told at once. **More** names it as
+  *How much it asks: …*, and so does the agent's card on **Agents**.
+- **Model** and **How much it thinks** (or another helper's own choices, such as
+  *Model* and *Reasoning Effort*) can be changed while it works. A model is not
+  swapped under a step that is running, so the new choice is saved at once and takes
+  hold when the current step ends, before its next request. Until then the line under
+  it says *Grok 4 Fast from its next step*.
+- **Who does the coding** can only change between steps. While it works, **More**
+  says *Grok is working. You can switch when it finishes this step.* with a
+  **Stop and switch** button: it stops the step as **Stop** does, then puts you on
+  the choice.
+
+Every control under **More** that cannot be used at the moment says why, in words a
+screen reader reads too.
+
 ## Keep typing while it works
 
 You don't have to wait for the helper. Type in the box while it works:
@@ -400,10 +467,9 @@ answer** to write something else, or choose **Skip** to let the helper decide. W
 the helper asks several questions at once, or a question allows more than one answer,
 pick your options and press **Send answers**. Stop also dismisses a waiting question.
 
-When the helper wants to do something your permission mode asks about, its card offers
-**Allow**, **Always allow** (the same kind of step won't ask again in this project),
-**Decline**, and **Tell it what to do instead**: type what you want and press Enter;
-the step is skipped and the helper carries on from your words.
+When a step needs approval, choose **Allow** or **Don't allow**.
+Open **More choices → Tell it what to do instead** to skip the step and
+give the helper a different instruction.
 
 ## Edit files yourself
 
@@ -492,11 +558,31 @@ is open, because they are about its goal.
   objective; a completed goal stays complete. These commands never replace the
   objective with the word “continue”.
 - `/goal clear` removes the saved goal without deleting files or conversation.
-- A new objective replaces the old one. If a turn is running, it starts when that
-  turn finishes. Pause, clear and replacement cancel any pending review.
+- `/goal <objective>` for a helper whose goal is active or paused asks, under the
+  box you typed in (the conversation's box or the helper's pane on **Agents**):
+  - **Add to its current goal** adds your words to the goal as one more point
+    (“Also: …”). A helper at work reads them at its next step and the whole goal is
+    reviewed when its turn ends; one that is not working goes on with them now.
+  - **Start it as a separate goal** starts a new helper on the same project, with
+    the same helper, model, thinking, language, asking mode, own-copy choice and
+    overall goal, working on your words at once. The first helper keeps its goal.
+    If the new helper cannot start working (no model connection, say), it keeps
+    the goal paused with the reason, and **Resume** starts it.
+  - **Cancel** keeps your words in the box.
+
+  Where Sovra cannot ask (a message from the phone, or a headless run), the words
+  are added to the current goal, and the conversation says “Added to its current
+  goal”. When a helper at work already has 20 messages waiting, nothing is added:
+  remove one, then send the words again. A goal together with what is added must stay within 4,000 characters;
+  otherwise start it as a separate goal.
+- `/goal <objective>` after a goal is met replaces it and starts at once. If a turn
+  is running, it starts when that turn finishes. Pause, clear, adding and
+  replacement cancel any pending review.
 
 Objectives allow up to 4,000 characters, optionally wrapped in matching quotes.
 Each session owns its goal; another session, worktree or helper does not inherit it.
+Goals need Sovra's own helper: `/goal` for an agent run by Claude, Codex, Grok or
+OpenCode, typed or from the phone, is refused with that reason and nothing is saved.
 Normal permissions and approval cards still apply. The Skills page's **Keep working
 toward a coding goal** opens Code with an editable example.
 
@@ -546,6 +632,22 @@ headers arrive, waits are capped at 30 seconds and retrying stops
 an hour after the first such failure. A bad key, a bad request or a used-up quota is
 not retried.
 
+Sovra stops waiting on a model only when the service has really gone quiet. A service
+on the internet that sends nothing at all for 2 minutes, not even the small
+keep-alive signals OpenRouter sends while it waits, is given up (Ollama and other
+servers on this computer get 10 minutes, room to load a large model). Such a call is
+not retried, because asking again would only make you wait as long a second time; the
+conversation says **The AI service sent nothing for 2 minutes, so Sovra stopped
+waiting. Send the request again; if it keeps happening, pick another model under
+More.** A model that keeps sending while it writes out a long file or command is
+never cut off by that limit, however long each piece takes; the status keeps saying
+the next step is being prepared. Only a single step still unfinished after
+15 minutes is given up, with **The model has been writing for 15 minutes without
+finishing a step, so Sovra stopped waiting.** and the same advice. These limits apply
+to the Code helper only. Chat, reading documents and other requests keep a
+10-minute limit, because a model that thinks before it answers can be silent that
+long while it is still working.
+
 ## Long results
 
 When a command or search prints more than 2,000 lines or 50 KiB, the helper sees the
@@ -584,8 +686,14 @@ change the model you are working with. The chat-based builder (see
 [Build or change something](skills-and-file-knowledge.md#build-or-change-something))
 remains available.
 
-Press **Choose a folder…**; if the system picker does not appear, enter the folder's
-path in the fallback form. The workspace opens with file previews, the coding helper
+Each folder you open is a project. Press **Projects** and choose a folder to
+see just its agents. Other agents keep working. **All projects** groups them by
+folder. See [Projects](coding-agents.md#projects).
+
+To add one, press **Projects → New project → Choose a folder…** and browse for a
+folder or Git repository. You can also type a full path and press **Open folder**.
+When the folder is missing, check the path and press **Create the folder** or
+**Cancel**. The project you choose becomes the default for **New agent**. The workspace opens with file previews, the coding helper
 and command output. Board setup remains available through
 **Plugins → Made by Sovra**.
 
@@ -597,12 +705,12 @@ button in the message box (**Ask first**, **Edits allowed**, **Plan only** or
 the project, edits files, runs your build and tests, and streams every step: each
 change appears as a `+N −M` diff.
 
-- **Ask first** (manual): every edit and command waits for **Allow** or **Decline**
-  on its card. **Allow all edits** switches the session to **Edits allowed**.
+- **Ask first** (manual): every edit and command waits for **Allow** or **Don't allow**
+  on its card. **More choices → Allow all edits** switches the session to **Edits allowed**.
 - **Plan only**: the helper explores and proposes, and changes nothing.
-- **Auto**: edits and commands run without asking and the helper may look at your
-  other folders; it still asks before risky commands, passwords and keys, and changes
-  outside the project.
+- **Auto**: runs every step without asking you. Only your own Never-allow rules and
+  steps that could wipe your computer or expose passwords are refused
+  ([the list](#four-steps)).
 
 **Undo** puts back every file the last request changed, and **Stop** ends a request at
 once. Each session keeps its own model, mode and unsent draft, and follows
@@ -610,16 +718,16 @@ once. Each session keeps its own model, mode and unsent draft, and follows
 
 ### Approval cards and rules
 
-When Sovra asks before an edit or a command, the card offers **Allow**, **Always
-allow** (saves a rule for this project: a command's first words, a website, an
-outside folder), **Allow all edits** when the step changes a file and the session is
-in **Ask first** (later file edits in this session no longer ask; commands still do),
-**Decline**, and **Tell it what to do instead**. Rules follow
-OpenCode: the last matching rule wins, and a saved approval never overrides a block.
+The card explains the proposed step and where it will happen.
+**Allow** approves one step. **Don't allow** declines it. In the conversation,
+**More choices** includes **Always allow** for similar steps in this project,
+**Tell it what to do instead**, and **Allow all edits** for a file change in
+**Ask first**. That last choice applies to later file edits in this session.
+Commands still ask. A saved approval never overrides a block.
 
-While a step waits, its card shows all of it. A short step wraps in its row; a long
-command, with its line breaks, and any file change scroll together in a box above the
-buttons. Sovra says when there is more below. With the keyboard, press Tab to reach the
+Open **Show details** to check the exact request. Long requests and file
+changes open with their details visible. The details scroll above the buttons.
+With the keyboard, press Tab to reach the
 box, then use the arrow keys, Page Up and Page Down. Past 64 KiB the request
 begins by saying how many characters are missing. Beside the buttons Sovra says when a change
 has more lines, or a longer line, than it shows. Characters that cannot be seen, or that
@@ -657,7 +765,9 @@ and **Stop it**. The next
 request, whether it comes from Carry on or from a message you write, is told what was
 going on and to check each such step before repeating it. When a step may already have
 happened, every change in it asks first, even one saved with **Always allow** (Claude
-or OpenCode whose own settings allow steps unasked is not sent the request). `/carry-on`
+or OpenCode whose own settings allow steps unasked is not sent the request). In
+**Auto** nothing asks, so this request runs as any other Auto request does: the helper
+is still told to check its last steps first. `/carry-on`
 carries on every interrupted agent that stopped between steps
 ([details](coding-agents.md#carry-on-after-sovra-stopped)).
 
@@ -695,6 +805,8 @@ shape `opencode run --format json` uses: `text`, `reasoning`, `tool_use`,
 `timestamp` and `sessionID` (plus a first `session` line). Sovra also prints `goal`,
 `preparing`, `retry`, `notice` and `session_idle`. Nobody can answer an
 approval card, so cards are declined unless `--auto` allows whatever no rule refuses.
+With `--mode auto` no card appears at all: every step runs except what
+[Auto](#four-steps) refuses.
 `--continue` (or `-c`) picks up the folder's latest session; `--session` (or `-s`)
 names one, and `--fork` runs in a copy of that session. `-m` and `--agent` choose the
 model and agent for this request; `--title` names the session. `--file` may be repeated

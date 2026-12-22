@@ -115,7 +115,9 @@ messages, with the same owner-only permissions as the saved conversation; its si
 limited and its text is never logged. Nothing starts again by itself. **Carry on**, a
 message, a queued message, a goal, a phone or the local server can start the agent's
 next request; when a step may already have happened, every change in that request asks
-first, saved **Always allow** approvals are ignored and deny rules still refuse.
+first, saved **Always allow** approvals are ignored and deny rules still refuse. An agent
+in **Auto** is the exception: the person chose not to be asked, so its next request runs
+as any Auto request does (see [Auto mode](#auto-mode-for-coding-agents)).
 Another company's engine must be put in its mode that asks first, or the request is not
 sent; Claude and OpenCode are not sent it either while their own settings files allow
 a step without asking (Codex's and Grok's own allow lists are not checked). On Linux,
@@ -199,10 +201,11 @@ and plugin-deadline checks:
 ### Code progress pictures
 
 The paired phone can read previews for its authorized Code session through the existing
-authenticated result transfer. The helper can place a picture in a private,
-turn-specific temporary directory. Its path is included in the coding helper’s instructions. Sovra accepts a bounded regular file, reads it
-through its confined media reader, and stores decoded and re-encoded pixels.
-Static previews use visible project files recorded by Code’s successful writes.
+authenticated result transfer. Sovra builds each preview itself from visible
+project files recorded by Code’s successful writes, read through its confined
+file reader. The coding helper is not told about previews and is never asked to
+capture one, so a preview runs no command, writes no file and adds no approval.
+Each agent keeps one preview entry that later frames replace.
 The phone can display these offline from the development server. Each update
 requires the result ID, session and current version to fetch its contents.
 
@@ -261,6 +264,32 @@ the project's instructions and switched-on notes, and the saved work and chats t
 ticked. Names of switched-on files and folders are included. Their contents, their locations and remembered details are
 not. It then follows the rules for every document shared with that group.
 
+### Auto mode for coding agents
+
+**Auto** runs every step of a coding agent without asking the person: Sovra's own helper
+and Claude, Codex, Grok and OpenCode alike, in every request, including the first one
+after Sovra stopped mid-step. Edits and commands anywhere on the computer, commands
+Sovra judges risky or cannot read, network use, connected-service and tool-server
+changes, and steps the person's or a project's ask rules name all run without a card,
+and Auto runs commands without an OS sandbox. Only two things are refused, at once and
+with a plain reason the agent and the conversation both get: the person's own
+Never-allow (deny) rules, and a short fixed list of steps that could wipe the computer
+or expose its passwords: deleting or overwriting the home folder, the disk root or a
+whole system folder (also by another engine's own delete or move tool, and by the
+Windows names `$env:USERPROFILE` and `%USERPROFILE%`); reading or sending the places
+that hold passwords and keys (`.ssh`, `.gnupg`, `.aws`, `.env` files, key files, key
+chains anywhere; `.docker`, `.kube`, `.npmrc`, `credentials` and `secrets` only outside
+the project, where they hold sign-ins); and erasing a disk. Sending means a file an
+upload, copy, gist, cloud or mail command takes from the computer; what such a command
+downloads or uses to connect (`-o`, `--cacert`, `scp -i`) is not sent. Switching to
+Auto answers the approval cards already open in that session; each step is checked
+again first, so a refused one is still refused. That list is read from the command's text: a
+command Sovra cannot read (a variable, `eval`, code in another language, a script it
+runs) runs, so the list stops an agent's mistake, not an attacker. Choosing Auto means
+trusting the agent with the person's account. See
+[Auto](docs/code-tab.md#four-steps) and
+[`catastrophe.rs`](crates/sovra-core/src/code/catastrophe.rs).
+
 ### Many coding agents
 
 Coding agents can list the other agents in their project and send them short messages.
@@ -268,7 +297,7 @@ Each agent's connection to Sovra's local tool server has its own secret, so the 
 is known and cannot be claimed. A message is labelled as another agent's words and never
 as the person's approval. It stays inside one project, cannot wake an agent the person
 stopped, and is held for the person when the receiver may do more without asking than
-the sender. Counts limit how many are sent between two of the person's own requests.
+the sender, unless the sender is in **Auto**, which never waits on the person. Counts limit how many are sent between two of the person's own requests.
 The label is a convention the receiving model reads, not an enforced barrier: an agent
 can still be persuaded by what another one writes, within its own permission mode.
 
@@ -289,7 +318,10 @@ An agent's own copy (a Git worktree) keeps edits apart. It is not a sandbox.
 When an agent's work can't be brought into the project because the project folder has
 unsaved changes in the same files, **Save these changes** saves exactly the files the
 person was shown by name, and only after they agreed: one local step in the project's
-own history, without the person's hooks or signing, and never from a phone. It is
+own history, without the person's hooks or signing. A paired phone can do it only after
+its person confirmed the same question, naming the same files, and only when every file
+name shows exactly as it would be saved; the computer refuses any other list, so a phone
+never saves more than the window would. It is
 refused while an agent works in the project folder itself, or when the unsaved files
 are no longer the ones shown. **Ask the agent to fit its work** and **Update this copy
 from the project** send a fixed request written by Sovra, labelled as from Sovra and not
@@ -337,11 +369,14 @@ asks it to open a conversation; no prompt is sent. A sign-in that waits on the h
 can be stopped by the person, which ends the helper's program, and one press waits
 at most five minutes. A phone cannot start a sign-in.
 
-A paired phone can read the list of agents (titles, project folders, file names and the
+A paired phone can read the list of agents (titles, full project and worktree paths, branches, file names and the
 start of each reply, how many messages wait for each, and the full words of the next
 one) and allow or decline one waiting step, answer, message, stop or start an agent, or
 send that next waiting message now. It sends only the message it was shown: if another
-is next by then, nothing is sent. It can read the names of this computer's folders, never of files, to
+is next by then, nothing is sent. For an agent in its own copy it can press **Bring into
+project** (which changes nothing when the work does not fit), ask the agent to fit its
+work to the project or update its copy, and save the project's unsaved changes after
+confirming the list it was shown, as above. It cannot remove an agent's copy. It can read the names of this computer's folders, never of files, to
 choose where a project is, make one new folder for a new project, and start an agent in
 any folder you can open. It cannot choose "always allow", change a permission mode, or
 start an agent that acts without asking first. Anyone holding an unlocked paired phone can

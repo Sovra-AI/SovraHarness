@@ -37,6 +37,10 @@ pub(super) struct Book {
     pub(super) goals: BTreeMap<String, sovra_core::code::goal::GoalState>,
     #[serde(default)]
     pub(super) goal_serial: u64,
+    /// What each agent's last request ran on, so its card can name its model
+    /// after a restart, before it runs again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) ran_on: BTreeMap<String, sovra_core::code::RanOn>,
 }
 
 impl Default for Book {
@@ -46,6 +50,7 @@ impl Default for Book {
             sessions: Vec::new(),
             goals: BTreeMap::new(),
             goal_serial: 0,
+            ran_on: BTreeMap::new(),
         }
     }
 }

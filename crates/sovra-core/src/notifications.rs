@@ -9,7 +9,9 @@
 //! - **Dismissed means dismissed.** A dismissed item does not come back with the
 //!   same words; only something new about it does.
 //! - **The badge counts what matters.** Only unread items of normal or high
-//!   priority count; low-priority items wait quietly in the list.
+//!   priority count; low-priority items wait quietly in the list. Something new
+//!   that replaces an item still unread adds one, so the number always goes up
+//!   when news arrives, even from an agent that already had an item.
 //! - **Bounded.** At most [`MAX_KEPT`] items, read ones fade after
 //!   [`READ_KEPT_MS`], so the list never grows without end.
 //!
@@ -101,6 +103,10 @@ pub struct Notification {
     /// How many times this has happened; shown as "3 times" when above one.
     #[serde(default = "one")]
     pub count: u32,
+    /// New things this item holds since the person last read it: what it adds to
+    /// the bell's number.
+    #[serde(default = "one")]
+    pub news: u32,
 }
 
 fn one() -> u32 {
@@ -127,6 +133,7 @@ impl Notification {
             at,
             read: false,
             count: 1,
+            news: 1,
         }
     }
 
@@ -176,9 +183,13 @@ impl Inbox {
         &self.items
     }
 
-    /// The number on the bell.
+    /// The number on the bell: each new thing not yet read.
     pub fn unread(&self) -> usize {
-        self.items.iter().filter(|item| item.badged()).count()
+        self.items
+            .iter()
+            .filter(|item| item.badged())
+            .map(|item| item.news.max(1) as usize)
+            .sum()
     }
 
     pub fn get(&self, key: &str) -> Option<&Notification> {
@@ -202,6 +213,9 @@ impl Inbox {
                 return Posted::Unchanged;
             }
             notification.count = existing.count.saturating_add(1);
+            if existing.badged() {
+                notification.news = existing.news.max(1).saturating_add(1);
+            }
         }
         self.items.insert(0, notification);
         self.prune(now);
@@ -381,33 +395,34 @@ impl Deriver {
         if before.as_ref() == Some(&after) {
             return Vec::new();
         }
-        let name = truncate_chars(&card.title, 60);
-        let (priority, title, body) = match card.state {
+        let who = agent_who(card);
+        let (priority, status, body) = match card.state {
             AgentState::NeedsYou => (
                 Priority::High,
                 match ask {
-                    Some(AgentAsk::Question { .. }) => format!("{name} has a question"),
-                    _ => format!("{name} needs your OK"),
+                    Some(AgentAsk::Question { .. }) => "has a question",
+                    _ => "needs your OK",
                 },
                 ask.map(AgentAsk::line).unwrap_or_default(),
             ),
-            AgentState::Stuck if card.unfinished.is_some() => (
-                Priority::High,
-                format!("{name} was interrupted"),
-                card.doing.clone(),
-            ),
-            AgentState::Stuck => (
-                Priority::High,
-                format!("{name} couldn’t finish"),
-                card.doing.clone(),
-            ),
-            AgentState::Finished => (
-                Priority::Normal,
-                format!("{name} finished"),
-                card.doing.clone(),
-            ),
+            AgentState::Stuck if card.unfinished.is_some() => {
+                (Priority::High, "was interrupted", card.doing.clone())
+            }
+            AgentState::Stuck => (Priority::High, "couldn’t finish", card.doing.clone()),
+            AgentState::Finished => (Priority::Normal, "finished", summary(&card.doing)),
+            // Working again after it finished or stopped: what it said stays until
+            // something new replaces it, so that news adds to the bell's number. An
+            // answered request is no longer true and goes.
+            AgentState::Working
+                if before.as_ref().is_some_and(|(state, _)| {
+                    matches!(state, AgentState::Finished | AgentState::Stuck)
+                }) =>
+            {
+                return Vec::new();
+            }
             AgentState::Working | AgentState::Quiet => return vec![Derived::Retract(key)],
         };
+        let title = format!("{who}: {status}");
         vec![Derived::Post(
             Notification::new(key, NotificationKind::Agent, priority, title, body, now)
                 .with_action(NotificationAction::OpenAgent {
@@ -507,6 +522,51 @@ impl Deriver {
         self.seen_runs = finished;
         self.seeded = true;
         derived
+    }
+}
+
+/// "Cakes section in ux-bakery-site": which agent, and which project it works
+/// in. An agent still named after its project goes by its number instead, so
+/// the line never reads "ux-notes-app in ux-notes-app".
+fn agent_who(card: &crate::code::board::AgentCard) -> String {
+    let project = crate::code::board::folder_name(&card.project);
+    let title = card.title.trim();
+    let name = if title.is_empty() || title == project {
+        card.number
+            .map_or_else(|| "An agent".to_owned(), |number| format!("Agent {number}"))
+    } else {
+        truncate_chars(title, 60)
+    };
+    if project.is_empty() {
+        name
+    } else {
+        format!("{name} in {}", truncate_chars(project, 40))
+    }
+}
+
+/// The first sentence of what an agent said at the end, short enough for one
+/// line. The whole reply is in the agent's conversation, one click away.
+pub fn summary(text: &str) -> String {
+    const MAX: usize = 90;
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default();
+    let sentence = line
+        .char_indices()
+        .find(|&(at, c)| {
+            matches!(c, '.' | '!' | '?')
+                && line[at + c.len_utf8()..].starts_with(char::is_whitespace)
+        })
+        .map_or(line, |(at, c)| &line[..at + c.len_utf8()]);
+    match sentence.char_indices().nth(MAX) {
+        Some((cut, _)) => {
+            let cut = &sentence[..cut];
+            let cut = cut.rsplit_once(' ').map_or(cut, |(head, _)| head);
+            format!("{}…", cut.trim_end_matches([',', ';', ':', ' ']))
+        }
+        None => sentence.to_owned(),
     }
 }
 

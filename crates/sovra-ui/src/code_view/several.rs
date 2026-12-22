@@ -220,11 +220,13 @@ impl CodeView {
                 projects.push(card.project.clone());
             }
         }
-        let open = code
-            .active
-            .as_ref()
-            .and_then(|id| code.board.get(id))
-            .map(|card| card.project.clone());
+        // The project in front: the page shows no other project's agents.
+        let open = code.current_project().and_then(|here| {
+            projects
+                .iter()
+                .find(|project| sovra_core::code::projects::same(project, &here))
+                .cloned()
+        });
         let project = [self.several.project.clone(), open]
             .into_iter()
             .flatten()
@@ -808,7 +810,27 @@ impl CodeView {
         let mut sections: Vec<GoalSection<'a>> = Vec::new();
         let mut placed: BTreeSet<&str> = BTreeSet::new();
         if let Some(shell) = self.shell.upgrade() {
-            let groups = feature::groups(&shell.read(cx).state.code.board);
+            let code = &shell.read(cx).state.code;
+            if code.all_projects() {
+                for project in code.project_entries() {
+                    let inside: Vec<_> = rows
+                        .iter()
+                        .copied()
+                        .filter(|row| row.project == project.folder)
+                        .collect();
+                    if !inside.is_empty() {
+                        sections.push((
+                            Some(GoalHead {
+                                words: project.heading(),
+                                id: format!("project-{}", project.folder),
+                            }),
+                            inside,
+                        ));
+                    }
+                }
+                return sections;
+            }
+            let groups = feature::groups(&code.board);
             if groups.iter().any(|group| group.feature.is_some()) {
                 for group in &groups {
                     let inside: Vec<&'a SessionRow> = rows

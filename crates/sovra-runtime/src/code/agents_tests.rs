@@ -70,6 +70,7 @@ async fn event(client: &crate::Client, want: impl Fn(&CodeEvent) -> bool) -> Cod
 
 fn start(project: &Path, prompt: &str, mode: PermissionMode) -> CodeCommand {
     CodeCommand::StartAgent(AgentStart {
+        create_folder: false,
         feature: None,
         folder: project.to_string_lossy().into_owned(),
         prompt: prompt.into(),
@@ -243,6 +244,7 @@ fn plain_project(root: &Path) -> std::path::PathBuf {
 
 fn start_with(project: &Path, starting_point: StartingPoint) -> CodeCommand {
     CodeCommand::StartAgent(AgentStart {
+        create_folder: false,
         feature: None,
         folder: project.to_string_lossy().into_owned(),
         prompt: "Plant the beds".into(),
@@ -431,6 +433,11 @@ async fn work_that_clashes_is_named_and_its_agent_is_asked_to_fit_it() {
             session_id: footer.id.clone(),
         },
     );
+    // The card forgets how the last try went as soon as this one starts.
+    event(&client, |event| {
+        matches!(event, CodeEvent::CopyWorkStarted { session_id } if *session_id == footer.id)
+    })
+    .await;
     let blocked = event(&client, |event| {
         matches!(event, CodeEvent::NotBroughtIn { session_id, .. } if *session_id == footer.id)
             || matches!(event, CodeEvent::GitFailed { session_id, .. } if *session_id == footer.id)
@@ -498,5 +505,48 @@ async fn work_that_clashes_is_named_and_its_agent_is_asked_to_fit_it() {
         "{asked:?}"
     );
     ended(&client, &footer.id).await;
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn starting_an_agent_never_creates_a_missing_project_without_consent() {
+    let root = tempfile::tempdir().unwrap();
+    let client = client_without_files(&root.path().join("code"));
+    let folder = root.path().join("garden");
+    send(
+        &client,
+        start(&folder, "Add flowers", PermissionMode::Manual),
+    );
+    let answer = event(&client, |event| {
+        matches!(
+            event,
+            CodeEvent::AgentFolderMissing { .. }
+                | CodeEvent::AgentNotStarted { .. }
+                | CodeEvent::Opened(_)
+        )
+    })
+    .await;
+    let CodeEvent::AgentFolderMissing { start } = answer else {
+        panic!("{answer:?}")
+    };
+    assert_eq!(start.prompt, "Add flowers");
+    assert!(!folder.exists());
+    send(
+        &client,
+        CodeCommand::StartAgent(AgentStart {
+            create_folder: true,
+            ..start
+        }),
+    );
+    event(&client, |event| {
+        matches!(
+            event,
+            CodeEvent::StartingPointNeeded { .. }
+                | CodeEvent::CopyNotPossible { .. }
+                | CodeEvent::AgentNotStarted { .. }
+        )
+    })
+    .await;
+    assert!(folder.is_dir());
     stop(client).await;
 }

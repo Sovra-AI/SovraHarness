@@ -143,7 +143,7 @@ Train a small model or teach a downloaded chat model with your text.
 <table>
   <tr>
     <td width="33%" valign="top"><b>Skills</b><br>Try <code>group</code> or <a href="docs/agent-loop.md">/deep-research</a> in chat.</td>
-    <td width="33%" valign="top"><b>Code</b><br><a href="docs/coding-agents.md">Run coding agents side by side</a>, also from your phone.</td>
+    <td width="33%" valign="top"><b>Code</b><br><a href="docs/coding-agents.md">Switch projects and follow coding agents</a>, also from your phone.</td>
     <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed. See patterns.</td>
   </tr>
   <tr>

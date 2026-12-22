@@ -875,7 +875,24 @@ impl Fold {
         let mut facts = Vec::new();
         for (name, value) in fields {
             match (name.as_str(), value) {
-                ("description", _) | (_, Value::Null) => {}
+                // An engine's own bookkeeping, never what the command does: which of its
+                // tools runs it, how long it waits. Said only when it changes something
+                // a person would care about, in words.
+                ("variant" | "shell" | "tool", Value::String(shell))
+                    if matches!(
+                        shell.to_ascii_lowercase().as_str(),
+                        "bash" | "sh" | "shell" | "zsh" | "exec" | "execute"
+                    ) => {}
+                (_, Value::Null)
+                | (
+                    "description" | "timeout" | "timeout_ms" | "timeoutMs" | "timeout_secs"
+                    | "yield_time_ms",
+                    _,
+                )
+                | ("is_background" | "run_in_background" | "background", Value::Bool(false)) => {}
+                ("is_background" | "run_in_background" | "background", Value::Bool(true)) => {
+                    facts.push("It keeps running in the background.".to_owned());
+                }
                 ("command" | "cmd", Value::String(given)) if given == command => {}
                 ("cwd" | "workdir", Value::String(folder)) => {
                     let here = folder.trim().is_empty()

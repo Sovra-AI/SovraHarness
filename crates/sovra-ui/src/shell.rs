@@ -1719,6 +1719,11 @@ impl Shell {
         sovra_core::code::code_model_choices(&self.models.read(cx).state)
     }
 
+    /// The connections and their models, for naming the model an agent runs on.
+    pub(crate) fn models_state<'a>(&self, cx: &'a App) -> &'a sovra_core::models::ModelsState {
+        &self.models.read(cx).state
+    }
+
     pub fn workspace(&self) -> &WorkspaceState {
         &self.state
     }

@@ -356,3 +356,13 @@ fn a_shortcut_finds_its_agent_by_number_words_or_the_open_one() {
     let empty = Desk::with(&[session("main", "/p")]);
     assert!(pick_agent(&empty.board, "1", None).is_err());
 }
+
+#[test]
+fn confirmation_names_the_destination_without_promising_an_exact_list() {
+    let question = bring_question("Add a map", "/projects/garden", &["map.rs".into()]);
+    assert!(question.contains("Add a map") && question.contains("/projects/garden"));
+    assert!(question.contains("map.rs"));
+    assert!(bring_question("Add a map", "/p", &[]).contains("all"));
+    let done = brought_in("Add a map", "/projects/garden");
+    assert!(done.contains("garden") && done.contains("Add a map"));
+}

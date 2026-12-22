@@ -483,9 +483,9 @@ fn the_closest_lines_are_found_in_one_pass_over_a_huge_file() {
 mod command_reads {
     use super::ROOT;
     use crate::code::{
-        AskReason, CheckContext, CodeAgent, CodeToolRequest, Decision, DenyReason, PathPattern,
-        PermissionMode, PermissionRule, PermissionSet, ProjectPath, RuleEffect, RuleTarget,
-        ToolAction, decide, proposal, session_rules,
+        AskReason, Catastrophe, CheckContext, CodeAgent, CodeToolRequest, Decision, DenyReason,
+        PathPattern, PermissionMode, PermissionRule, PermissionSet, ProjectPath, RuleEffect,
+        RuleTarget, ToolAction, decide, proposal, session_rules,
     };
     use crate::terminal::{AllowRule, HostOs};
 
@@ -582,7 +582,12 @@ mod command_reads {
     #[test]
     fn read_only_commands_obey_the_read_rules() {
         let rules = set(&[]);
-        for mode in PermissionMode::ALL {
+        for mode in [
+            PermissionMode::Manual,
+            PermissionMode::AcceptEdits,
+            PermissionMode::Plan,
+            PermissionMode::Bypass,
+        ] {
             let decision = |command: &str| decide(&rules, &run(command), context(mode));
             assert_eq!(
                 decision("cat .env"),
@@ -627,6 +632,29 @@ mod command_reads {
             ] {
                 assert_eq!(decision(command), Decision::Allow, "{mode:?} {command}");
             }
+        }
+        // Auto never asks: passwords and keys are refused, everything else runs.
+        let auto = |command: &str| decide(&rules, &run(command), context(PermissionMode::Auto));
+        let secrets = Decision::Deny(DenyReason::Catastrophic(Catastrophe::Secrets));
+        for command in [
+            "cat .env",
+            "grep SECRET config/.env.local",
+            "head ~/.ssh/id_rsa",
+            "sort < ~/.netrc",
+            r#"cat "$HOME/.aws/credentials""#,
+        ] {
+            assert_eq!(auto(command), secrets, "{command}");
+        }
+        for command in [
+            "cat /etc/passwd",
+            "grep -r token ~/.config",
+            "cd .. && cat x",
+            "cat .e*",
+            "cat src/main.rs",
+            "cat .env.example",
+            "ls",
+        ] {
+            assert_eq!(auto(command), Decision::Allow, "{command}");
         }
     }
 
@@ -694,25 +722,30 @@ mod command_reads {
     }
 
     #[test]
-    fn auto_still_asks_before_secrets_and_before_changing_another_folder() {
+    fn auto_runs_steps_in_other_folders_and_refuses_only_passwords_and_keys() {
         let rules = set(&[]);
         let auto = context(PermissionMode::Auto);
+        let secrets = Decision::Deny(DenyReason::Catastrophic(Catastrophe::Secrets));
+        // Passwords, keys and sign-in files, wherever they are.
         for command in [
-            // Passwords, keys and sign-in files, wherever they are.
             "cat /Users/me/.ssh/id_rsa",
             "cat /Users/me/Developer/site/.env",
             "cat /Users/me/Developer/site/deploy.pem",
             "cat /Users/me/Developer/site/secrets/token.txt",
+        ] {
+            assert_eq!(decide(&rules, &run(command), auto), secrets, "{command}");
+        }
+        for command in [
             // Settings and app data in the home folder.
             "cat ~/.zshrc",
             "grep -r token /Users/me/Library/Cookies",
             "cat /etc/ssh/sshd_config",
-            // Too broad: everything the person has.
+            // Broad places.
             "ls ~",
             "ls /Users/me",
             "grep -r password /Users",
             "ls /",
-            // Sovra can't tell where these are.
+            // Places Sovra can't tell.
             "cat $FILE",
             "ls $(pwd)",
             // Changing something in a folder that isn't the project.
@@ -722,28 +755,25 @@ mod command_reads {
         ] {
             assert_eq!(
                 decide(&rules, &run(command), auto),
-                Decision::Ask(AskReason::OutsideProject),
+                Decision::Allow,
                 "{command}"
             );
         }
-        for request in [
-            CodeToolRequest::Write {
-                path: "/Users/me/Developer/site/index.html".to_owned(),
-                content: String::new(),
-            },
-            CodeToolRequest::Read {
-                path: "/Users/me/.aws/credentials".to_owned(),
-                offset: 1,
-                limit: 10,
-            },
-        ] {
-            let action = request.action(ROOT).expect("checked");
-            assert_eq!(
-                decide(&rules, &action, auto),
-                Decision::Ask(AskReason::OutsideProject),
-                "{action:?}"
-            );
+        let write = CodeToolRequest::Write {
+            path: "/Users/me/Developer/site/index.html".to_owned(),
+            content: String::new(),
         }
+        .action(ROOT)
+        .expect("checked");
+        assert_eq!(decide(&rules, &write, auto), Decision::Allow);
+        let keys = CodeToolRequest::Read {
+            path: "/Users/me/.aws/credentials".to_owned(),
+            offset: 1,
+            limit: 10,
+        }
+        .action(ROOT)
+        .expect("checked");
+        assert_eq!(decide(&rules, &keys, auto), secrets);
         // A rule the person wrote still wins over the mode.
         let denied = set(&[PermissionRule {
             effect: RuleEffect::Deny,

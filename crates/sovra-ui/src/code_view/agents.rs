@@ -9,7 +9,9 @@
 use super::*;
 use sovra_core::code::board::{AgentAsk, AgentCard, AgentState};
 use sovra_core::code::bring_in::{self, Blocked};
-use sovra_core::code::{CodeAnswer, inbox::QueuedMessage};
+use sovra_core::code::projects::{self, ProjectEntry};
+use sovra_core::code::{CodeAnswer, inbox::QueuedMessage, plain};
+use sovra_core::models::ModelsState;
 
 /// Shared files named on a card before "and N more".
 const MAX_SHARED: usize = 3;
@@ -20,10 +22,52 @@ const MAX_ANSWERS: usize = 4;
 #[derive(Clone)]
 pub(super) enum RailItem {
     Header,
+    /// "Projects", or what to do while there are none.
+    ProjectsHead,
+    /// **All projects**: every agent, each under its project.
+    AllProjects,
+    Project(Box<ProjectEntry>),
+    /// The question before an agent or a project leaves the list.
+    Confirm(Removing),
+    /// **Show all projects** with how many more there are, or **Show fewer**.
+    MoreProjects(usize),
+    /// "Agents in garden", the Recent and Archived choice, and what to do when the
+    /// project has no agents.
+    AgentsHead,
     Group(AgentState, usize),
     /// The goal several agents share, over them.
     Goal(several::GoalHead),
     Row(Box<SessionRow>),
+}
+
+/// What the person pressed × on, while the list asks what that does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Removing {
+    /// An agent, which goes to Archived with its work kept.
+    Agent { id: String, title: String },
+    /// A project without agents, which leaves the list; its folder is untouched.
+    Project { folder: String, name: String },
+}
+
+impl Removing {
+    /// The question, in plain words: what happens and what is kept.
+    pub(super) fn question(&self) -> String {
+        match self {
+            Self::Agent { title, .. } => format!(
+                "Put “{title}” away? It stops and moves to Archived. Its work and conversation are kept, and Restore brings it back."
+            ),
+            Self::Project { name, .. } => format!(
+                "Take {name} off this list? Its folder and files are not touched. New project brings it back."
+            ),
+        }
+    }
+
+    fn act(&self) -> &'static str {
+        match self {
+            Self::Agent { .. } => "Move to Archived",
+            Self::Project { .. } => "Take off the list",
+        }
+    }
 }
 
 /// Whether an agent works in its own copy, and if that holds work to bring in.
@@ -46,9 +90,15 @@ pub(super) struct SessionRow {
     pub(super) state: AgentState,
     /// Its own number, which it keeps while it is on the list.
     pub(super) number: Option<u32>,
-    /// Who does the work, in a word: `Claude`, `Codex`, or the model Sovra's own
-    /// helper uses.
+    /// Who does the work and on which model, when that is known: `Sovra · Claude
+    /// Haiku 5.5`, `Codex · GPT 5 Codex`, `Claude`.
     pub(super) helper: String,
+    /// The same, said aloud: `Sovra, using Claude Haiku 5.5`.
+    pub(super) helper_spoken: String,
+    /// The model alone, when known: `Claude Haiku 5.5`.
+    pub(super) model: Option<String>,
+    /// Who alone: `Sovra`, `Claude`.
+    pub(super) who: String,
     pub(super) since: sovra_core::Timestamp,
     /// When the agent itself last did something; nothing is said when nobody knows.
     pub(super) last_active: Option<sovra_core::Timestamp>,
@@ -59,6 +109,7 @@ pub(super) struct SessionRow {
     pub(super) brief: Option<String>,
     /// `my-app · feat/login · Claude`.
     pub(super) place: String,
+    pub(super) workspace: String,
     pub(super) copy: OwnCopy,
     /// The project its own copy belongs to.
     pub(super) project: String,
@@ -68,6 +119,9 @@ pub(super) struct SessionRow {
     pub(super) behind: bool,
     pub(super) plan: Option<(usize, usize)>,
     pub(super) files: usize,
+    /// How much it asks, as its conversation and More show it; `None` when its
+    /// project is not known here.
+    pub(super) mode: Option<PermissionMode>,
 }
 
 impl SessionRow {
@@ -75,8 +129,10 @@ impl SessionRow {
         card: &AgentCard,
         session: Option<&CodeSessionSummary>,
         transcript: Option<&CodeTranscript>,
+        model: Option<&str>,
     ) -> Self {
         let brief = card.asks.first().and_then(AgentAsk::brief);
+        let helper = sovra_core::code::helper_on(card.helper(), model);
         Self {
             id: card.id.clone(),
             title: card.title.clone(),
@@ -85,13 +141,17 @@ impl SessionRow {
             running: transcript.is_some_and(|transcript| transcript.running),
             state: card.state,
             number: card.number,
-            helper: helper_word(card, session),
+            helper_spoken: sovra_core::code::helper_on_spoken(card.helper(), model),
+            model: model.map(str::to_owned),
+            who: card.helper().to_owned(),
             since: card.since,
             last_active: card.last_active,
             doing: card.doing.clone(),
             asks: card.asks.clone(),
             brief,
-            place: card.place(),
+            place: card.place_with(&helper),
+            workspace: card.workspace_label(),
+            helper,
             copy: match (card.own_copy, card.to_bring_in) {
                 (false, _) => OwnCopy::No,
                 (true, false) => OwnCopy::BroughtIn,
@@ -102,17 +162,15 @@ impl SessionRow {
             behind: card.behind,
             plan: card.plan,
             files: card.files.len(),
+            mode: session.map(|session| session.mode),
         }
     }
 
-    /// The second line of its row in the list: where it works while nothing is
-    /// happening, and otherwise who does the work and what it is doing. Not a
-    /// labelled element of its own: paired phones read the list's labels, and
-    /// their readers are not part of this change.
+    /// The helper and its activity. The location stays on a separate line
+    /// even when the agent is working.
     fn line(&self) -> String {
         match self.state {
-            // The place already ends with who does the work.
-            AgentState::Quiet => self.place.clone(),
+            AgentState::Quiet => self.helper.clone(),
             // What it asks is written out under the row.
             AgentState::NeedsYou if self.brief.is_some() => {
                 format!("{} · {}", self.helper, self.state.label())
@@ -124,60 +182,100 @@ impl SessionRow {
         }
     }
 
+    pub(super) fn workspace_line(&self, at: &str, cx: &App) -> AnyElement {
+        div()
+            .id(gpui_kit::SharedString::from(format!(
+                "code-location-{at}-{}",
+                self.id
+            )))
+            .test_support()
+            .role(Role::Note)
+            .aria_label(self.workspace.clone())
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .whitespace_normal()
+            .sovra_text(TextRole::Caption, cx)
+            .text_color(design::tokens(cx).text_secondary)
+            .child(self.workspace.clone())
+            .into_any_element()
+    }
+
     /// What changes this row's height or place in the list.
-    fn key(&self) -> String {
+    fn key(&self, expanded: &BTreeSet<String>) -> String {
+        let more = self
+            .asks
+            .first()
+            .is_some_and(|ask| expanded.contains(&format!("more:{}", ask.call_id())));
         let asks: Vec<&str> = self.asks.iter().map(AgentAsk::call_id).collect();
         format!(
-            "{}|{:?}|{}|{}",
+            "{}|{:?}|{}|{}|{more}|{}",
             self.id,
             self.state,
             asks.join(","),
-            self.brief.as_deref().unwrap_or_default()
+            self.brief.as_deref().unwrap_or_default(),
+            self.workspace
         )
     }
 }
 
-/// Every session: the ones on the board in its order, then the archived ones.
-pub(super) fn rows(state: &CodeState) -> Vec<SessionRow> {
-    let shown = state.board.cards();
+/// Every session of the project in front: the ones on the board in its order, then
+/// the archived ones. Other projects' agents are not drawn at all.
+pub(super) fn rows(state: &CodeState, models: &ModelsState) -> Vec<SessionRow> {
+    let board = state.project_board();
+    let shown = board.cards();
     let archived = state
         .sessions
         .iter()
-        .filter_map(|session| state.board.get(&session.id))
+        .filter_map(|session| board.get(&session.id))
         .filter(|card| card.archived);
     shown
         .into_iter()
         .chain(archived)
         .map(|card| {
             let session = state.sessions.iter().find(|session| session.id == card.id);
-            SessionRow::new(card, session, state.transcripts.get(&card.id))
+            let model = model_words(card, state.engine_options.get(&card.id), models);
+            SessionRow::new(
+                card,
+                session,
+                state.transcripts.get(&card.id),
+                model.as_deref(),
+            )
         })
         .collect()
 }
 
-/// Who does an agent's work, in a word. Another helper is named as itself. Sovra's
-/// own helper is named by the model it uses once one is chosen for the project, so
-/// two of them on different models can be told apart.
-fn helper_word(card: &AgentCard, session: Option<&CodeSessionSummary>) -> String {
+/// The model an agent runs on now, in plain words: what Sovra's own helper's
+/// request runs on, or the model another helper says it uses. `None` when that is
+/// not known, rather than a guess.
+fn model_words(
+    card: &AgentCard,
+    options: Option<&Vec<EngineOption>>,
+    models: &ModelsState,
+) -> Option<String> {
     if card.engine.is_some() {
-        return card.helper().to_owned();
+        return options
+            .and_then(|options| sovra_core::code::engine_model(options))
+            .map(str::to_owned);
     }
-    session
-        .and_then(|session| session.model.as_ref())
-        // `maker/model-name` is known by its last part.
-        .and_then(|key| key.model_id.rsplit('/').next())
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map_or_else(|| card.helper().to_owned(), str::to_owned)
+    card.runs_on()
+        .and_then(|on| sovra_core::code::ran_on_words(&on, models))
 }
 
 /// `2 need you · 1 working`, or `None` when nothing is going on.
 pub(super) fn summary(rows: &[SessionRow]) -> Option<String> {
-    let count = |state| {
-        rows.iter()
-            .filter(|row| !row.archived && row.state == state)
-            .count()
-    };
+    summary_of(rows.iter().filter(|row| !row.archived).map(|row| row.state))
+}
+
+/// The same words for every project's agents: what the top bar's **Agents** says,
+/// whichever project is shown.
+pub(super) fn summary_everywhere(board: &sovra_core::code::board::AgentBoard) -> Option<String> {
+    summary_of(board.cards().into_iter().map(|card| card.state))
+}
+
+fn summary_of(states: impl Iterator<Item = AgentState>) -> Option<String> {
+    let states: Vec<AgentState> = states.collect();
+    let count = |state| states.iter().filter(|shown| **shown == state).count();
     let parts: Vec<String> = [
         (AgentState::NeedsYou, "needs you", "need you"),
         (AgentState::Stuck, "couldn't finish", "couldn't finish"),
@@ -244,11 +342,13 @@ impl CodeView {
 
     /// Puts the Agents page in front, leaving the pane it attends to as it is.
     pub(super) fn enter_agents(&mut self, cx: &mut Context<Self>) {
+        self.removing = None;
         if let Some(carried) = &mut self.carried {
             carried.send = false;
         }
         self.panes.back = None;
         self.page = Page::Agents;
+        self.confirm_bring = None;
         self.panels.strip = Strip::None;
         if !self.rail_fits() {
             self.rail_open = None;
@@ -340,7 +440,32 @@ impl CodeView {
         let any_archived = snapshot.rows.iter().any(|row| row.archived);
         // Headings appear once something is going on; a plain list needs none.
         let grouped = !self.archived && rows.iter().any(|row| row.state != AgentState::Quiet);
-        let mut items = vec![RailItem::Header];
+        let mut items = vec![RailItem::Header, RailItem::ProjectsHead];
+        let (projects, more) = projects::shown(
+            &snapshot.projects,
+            &query,
+            self.all_projects == ProjectList::All,
+        );
+        if snapshot.projects.len() > 1 || matches!(snapshot.here, Some(Here::All)) {
+            items.push(RailItem::AllProjects);
+        }
+        for project in projects {
+            items.push(RailItem::Project(Box::new(project.clone())));
+            if let Some(removing @ Removing::Project { folder, .. }) = &self.removing
+                && *folder == project.folder
+            {
+                items.push(RailItem::Confirm(removing.clone()));
+            }
+        }
+        if more > 0
+            || (self.all_projects == ProjectList::All
+                && snapshot.projects.len() > projects::MAX_SHOWN)
+        {
+            items.push(RailItem::MoreProjects(more));
+        }
+        if !snapshot.projects.is_empty() {
+            items.push(RailItem::AgentsHead);
+        }
         let mut group = None;
         let counts = AgentState::ALL
             .map(|state| (state, rows.iter().filter(|row| row.state == state).count()));
@@ -352,7 +477,9 @@ impl CodeView {
             Vec::new()
         } else {
             let sections = self.goal_sections(&rows.iter().collect::<Vec<_>>(), cx);
-            if sections.iter().any(|(head, _)| head.is_some()) {
+            if matches!(snapshot.here, Some(Here::All))
+                || sections.iter().any(|(head, _)| head.is_some())
+            {
                 sections
                     .into_iter()
                     .map(|(head, rows)| (head, rows.into_iter().cloned().collect()))
@@ -368,7 +495,18 @@ impl CodeView {
                 .map_or(0, |(_, count)| *count);
             RailItem::Group(state, count)
         };
-        if by_goal.is_empty() {
+        if matches!(snapshot.here, Some(Here::All)) && !self.archived {
+            // Every project's agents, each under its project's name, in the order
+            // the list always has: who needs the person first.
+            for (head, rows) in by_goal {
+                items.extend(head.map(RailItem::Goal));
+                let mut ordered = rows;
+                ordered.sort_by_key(|row| {
+                    AgentState::ALL.iter().position(|state| *state == row.state)
+                });
+                items.extend(ordered.into_iter().map(|row| RailItem::Row(Box::new(row))));
+            }
+        } else if by_goal.is_empty() {
             for row in rows {
                 if grouped && group != Some(row.state) {
                     group = Some(row.state);
@@ -425,13 +563,37 @@ impl CodeView {
                 }
             }
         }
+        if let Some(removing @ Removing::Agent { id, .. }) = &self.removing
+            && let Some(at) = items
+                .iter()
+                .position(|item| matches!(item, RailItem::Row(row) if row.id == *id))
+        {
+            items.insert(at + 1, RailItem::Confirm(removing.clone()));
+        }
+        let all_line = snapshot
+            .summary_all
+            .clone()
+            .unwrap_or_else(|| agents_count(snapshot.agents_all));
         let keys: Vec<_> = items
             .iter()
             .map(|item| match item {
-                RailItem::Header => format!("{any_archived}{}", self.archived),
+                RailItem::Header => format!("header{}{:?}", self.files_dock(), self.width_class),
+                RailItem::ProjectsHead => format!("projects{}", snapshot.projects.is_empty()),
+                RailItem::AllProjects => {
+                    format!("all{}{all_line}", matches!(snapshot.here, Some(Here::All)))
+                }
+                RailItem::Confirm(removing) => format!("confirm{removing:?}"),
+                RailItem::Project(project) => format!("{project:?}"),
+                RailItem::MoreProjects(more) => format!("more{more}"),
+                RailItem::AgentsHead => format!(
+                    "agents{any_archived}{}{empty}{:?}{}",
+                    self.archived,
+                    snapshot.projects.iter().find(|project| project.current),
+                    matches!(snapshot.here, Some(Here::All))
+                ),
                 RailItem::Group(state, count) => format!("{state:?}{count}"),
                 RailItem::Goal(head) => head.key(),
-                RailItem::Row(row) => row.key(),
+                RailItem::Row(row) => row.key(&self.expanded),
             })
             .collect();
         if keys != self.shown_sessions {
@@ -448,6 +610,9 @@ impl CodeView {
             .as_ref()
             .filter(|_| self.page == Page::Session)
             .map(|session| session.id.clone());
+        let here = snapshot.here.clone();
+        let no_projects = snapshot.projects.is_empty();
+        let all_projects = matches!(snapshot.here, Some(Here::All));
         div()
             .id("code-session-list")
             .test_support()
@@ -462,7 +627,19 @@ impl CodeView {
                 list(
                     self.session_list.clone(),
                     cx.processor(move |view, index, _, cx| match items.get(index) {
-                        Some(RailItem::Header) => view.session_header(empty, any_archived, cx),
+                        Some(RailItem::Header) => view.session_header(cx),
+                        Some(RailItem::ProjectsHead) => Self::projects_heading(no_projects, cx),
+                        Some(RailItem::AllProjects) => {
+                            Self::all_projects_row(all_projects, &all_line, cx)
+                        }
+                        Some(RailItem::Project(project)) => {
+                            view.project_row(project, all_projects, cx)
+                        }
+                        Some(RailItem::Confirm(removing)) => view.confirm_removal(removing, cx),
+                        Some(RailItem::MoreProjects(more)) => Self::more_projects(*more, cx),
+                        Some(RailItem::AgentsHead) => {
+                            view.agents_heading(here.as_ref(), empty, any_archived, cx)
+                        }
                         Some(RailItem::Group(state, count)) => group_heading(*state, *count, cx),
                         Some(RailItem::Goal(head)) => several::goal_heading("list", head, cx),
                         Some(RailItem::Row(row)) => {
@@ -476,14 +653,9 @@ impl CodeView {
             .into_any_element()
     }
 
-    fn session_header(
-        &self,
-        empty: bool,
-        any_archived: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn session_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
-        let mut header = v_flex()
+        v_flex()
             .w_full()
             .min_w_0()
             .min_h_0()
@@ -497,22 +669,14 @@ impl CodeView {
                     .flex_wrap()
                     .gap(t.space.compact)
                     .child(
-                        design::button("code-all-agents", "All agents", cx)
+                        design::button("code-new", "New project", cx)
                             .ghost()
                             .flex_1()
                             .justify_start()
-                            .icon(IconName::LayoutGrid)
-                            .tooltip("See what every agent is doing")
-                            .selected(self.page == Page::Agents)
-                            .toggled(self.page == Page::Agents)
-                            .on_click(cx.listener(|view, _, _, cx| view.show_agents(cx))),
-                    )
-                    .child(
-                        design::button("code-new", "", cx)
-                            .ghost()
                             .icon(IconName::FolderPlus)
+                            // The name paired phones look for; the words say what it does.
                             .accessibility_label("Start something new")
-                            .tooltip("Open another folder or connect a board")
+                            .tooltip("Open a folder you already have, make a new one, or connect a board")
                             .selected(self.page == Page::Start)
                             .on_click(cx.listener(|view, _, _, cx| {
                                 if view.page == Page::Start {
@@ -534,17 +698,26 @@ impl CodeView {
                                 cx.notify();
                             })),
                     )
-                    .child(
-                        design::button("code-close-sessions", "", cx)
+                    .children((self.width_class == design::WidthClass::Compact).then(|| {
+                        design::button("code-all-agents", "Agents", cx)
                             .ghost()
-                            .icon(IconName::PanelLeftClose)
+                            .icon(IconName::LayoutGrid)
+                            .tooltip("Watch the agents in this view work side by side")
+                            .on_click(cx.listener(|view, _, _, cx| view.show_agents(cx)))
+                    }))
+                    // Beside the page, the top bar's Projects hides the list. Here only
+                    // where the list covers the page and that button with it.
+                    .children((!self.files_dock()).then(|| {
+                        design::button("code-close-sessions", "Close", cx)
+                            .ghost()
+                            .icon(IconName::Close)
                             .accessibility_label("Close")
-                            .tooltip("Hide this list")
+                            .tooltip("Hide the projects list")
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.rail_open = Some(false);
                                 cx.notify();
-                            })),
-                    ),
+                            }))
+                    })),
             )
             .child(
                 h_flex().w_full().min_w_0().gap(t.space.compact).child(
@@ -555,7 +728,245 @@ impl CodeView {
                             .w_full(),
                     ),
                 ),
-            );
+            )
+            .into_any_element()
+    }
+
+    /// "Projects" over the list of projects, or the first step while there are none.
+    fn projects_heading(none: bool, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let heading = section_heading("code-projects-heading", "Projects", cx);
+        if !none {
+            return heading;
+        }
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.compact)
+            .pb(t.space.small)
+            .child(heading)
+            .child(
+                caption(
+                    "No projects yet. A project is a folder your agents work in.",
+                    cx,
+                )
+                .id("code-projects-empty")
+                .test_support()
+                .role(Role::Note)
+                .aria_label("No projects yet. A project is a folder your agents work in.")
+                .px(t.space.small),
+            )
+            .child(
+                h_flex().w_full().min_w_0().px(t.space.small).child(
+                    design::primary_button("code-projects-open", "Open a project", cx)
+                        .small()
+                        .icon(IconName::FolderPlus)
+                        .accessibility_label("Open a project folder")
+                        .tooltip("Choose a folder, or start something new")
+                        .on_click(cx.listener(|view, _, _, cx| view.start_empty(cx))),
+                ),
+            )
+            .into_any_element()
+    }
+
+    /// One project. Pressing it shows its agents and hides the others'; what waits
+    /// there is said beside its name, with its own mark, never in colour alone.
+    fn project_row(
+        &self,
+        project: &ProjectEntry,
+        all_projects: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let folder = project.folder.clone();
+        let waiting = project.waiting();
+        // Only a question or a problem rings the bell; finished work gets a calm tick.
+        let calls_you = project.calls_you();
+        let line = project.line();
+        let open = design::button(format!("code-project-{}", project.folder), "", cx)
+            .ghost()
+            .selected(project.current)
+            .toggled(project.current)
+            .flex_1()
+            .min_w_0()
+            .h_auto()
+            .min_h(t.layout.control_height)
+            .px(t.space.small)
+            .py(t.space.compact)
+            .accessibility_label(project.label())
+            .tooltip(project.folder.clone())
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_start()
+                    .gap(t.space.small)
+                    .child(
+                        div().pt(t.space.hair).child(
+                            Icon::new(if project.current {
+                                IconName::FolderOpen
+                            } else {
+                                IconName::Folder
+                            })
+                            .small()
+                            .flex_shrink_0()
+                            .text_color(t.text_secondary),
+                        ),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_start()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .truncate()
+                                    .sovra_text(TextRole::Body, cx)
+                                    .child(project.name.clone()),
+                            )
+                            // Two projects with one name: the folder tells them apart.
+                            .children(project.distinct_path.as_ref().map(|path| {
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .truncate()
+                                    .sovra_text(TextRole::Caption, cx)
+                                    .text_color(t.text_secondary)
+                                    .child(path.clone())
+                            }))
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .min_w_0()
+                                    .gap(t.space.hair)
+                                    .items_center()
+                                    .children(waiting.then(|| {
+                                        if calls_you {
+                                            Icon::new(IconName::BellRing)
+                                                .small()
+                                                .flex_shrink_0()
+                                                .text_color(cx.theme().warning)
+                                        } else {
+                                            Icon::new(IconName::CircleCheck)
+                                                .small()
+                                                .flex_shrink_0()
+                                                .text_color(cx.theme().success)
+                                        }
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .sovra_text(TextRole::Caption, cx)
+                                            .text_color(if calls_you {
+                                                cx.theme().warning
+                                            } else {
+                                                t.text_secondary
+                                            })
+                                            .child(line),
+                                    ),
+                            ),
+                    ),
+            )
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.choose_project(&folder, window, cx);
+            }));
+        // Under All projects none is shown alone, so the one last in front may go too.
+        let removable = project.agents == 0 && (all_projects || project.removable());
+        let hide = removable.then(|| {
+            let folder = project.folder.clone();
+            let name = project.heading();
+            design::button(format!("code-project-remove-{}", project.folder), "", cx)
+                .ghost()
+                .small()
+                .flex_shrink_0()
+                .icon(IconName::Close)
+                .accessibility_label(format!("Remove {} from the projects list", project.name))
+                .tooltip(
+                    "Asks first. Takes it off this list; its folder and files are not touched.",
+                )
+                .disabled(self.pending.is_some())
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.ask_removal(
+                        Removing::Project {
+                            folder: folder.clone(),
+                            name: name.clone(),
+                        },
+                        cx,
+                    );
+                }))
+        });
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .px(t.space.compact)
+            .pb(t.space.hair)
+            .child(open)
+            .children(hide)
+            .into_any_element()
+    }
+
+    /// **Show all projects (4 more)**, or **Show fewer projects** once they are all
+    /// shown.
+    fn more_projects(more: usize, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let label = if more > 0 {
+            format!("Show all projects ({more} more)")
+        } else {
+            "Show fewer projects".to_owned()
+        };
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .px(t.space.compact)
+            .pb(t.space.compact)
+            .child(
+                design::button("code-projects-more", label, cx)
+                    .ghost()
+                    .small()
+                    .icon(if more > 0 {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.all_projects = match view.all_projects {
+                            ProjectList::Few => ProjectList::All,
+                            ProjectList::All => ProjectList::Few,
+                        };
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// Over the agents: whose they are, the Recent and Archived choice, and the
+    /// first step when there are none here.
+    fn agents_heading(
+        &self,
+        project: Option<&Here>,
+        empty: bool,
+        any_archived: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let title = match project {
+            None => "Agents".to_owned(),
+            Some(Here::All) => "Agents in all projects".to_owned(),
+            Some(Here::One(name)) => format!("Agents in {name}"),
+        };
+        let mut header = v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .pb(t.space.compact)
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(section_heading("code-agents-in", title, cx));
         // Only once something was put away. Both choices show at the same time, which is
         // also how a paired phone reads them.
         if self.archived || any_archived {
@@ -576,31 +987,232 @@ impl CodeView {
                     .min_w_0()
                     .flex_wrap()
                     .gap(t.space.compact)
+                    .px(t.space.small)
                     .child(choice("code-recent", "Recent", false))
                     .child(choice("code-archived", "Archived", true)),
             );
         }
         if empty {
+            let searching = !self.search.read(cx).value().is_empty();
             header = header.child(
                 div()
+                    .px(t.space.small)
                     .whitespace_normal()
                     .sovra_text(TextRole::Caption, cx)
-                    .child(if !self.search.read(cx).value().is_empty() {
+                    .child(if searching {
                         "No matching agents."
                     } else if self.archived {
                         "Nothing is archived."
+                    } else if matches!(project, Some(Here::All)) {
+                        "No agents yet."
                     } else {
-                        "No agents here yet."
+                        "No agents in this project yet."
                     }),
             );
         }
+        if !self.archived
+            && self.search.read(cx).value().is_empty()
+            && (empty || self.width_class == design::WidthClass::Compact)
+        {
+            header = header.child(
+                h_flex().w_full().min_w_0().px(t.space.small).child(
+                    design::primary_button("code-rail-start-agent", "New agent", cx)
+                        .small()
+                        .icon(IconName::Plus)
+                        .accessibility_label("Start an agent in this project")
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.show_new_agent(window, cx);
+                        })),
+                ),
+            );
+        }
         header.into_any_element()
+    }
+
+    /// Puts `folder` in front: its agents show and the others' are hidden, every
+    /// one of them still working. Saved, so Code opens on it next time.
+    pub(super) fn choose_project(
+        &mut self,
+        folder: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A search that found the project would hide its agents.
+        self.search
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.panes.focus = None;
+        self.archived = false;
+        self.dispatch(
+            CodeCommand::ChooseProject {
+                folder: folder.to_owned(),
+            },
+            cx,
+        );
+        self.enter_agents(cx);
+    }
+
+    /// **All projects**: every agent shows, each under its project's name.
+    pub(super) fn show_all_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.panes.focus = None;
+        self.archived = false;
+        self.dispatch(CodeCommand::ShowAllProjects, cx);
+        self.enter_agents(cx);
+    }
+
+    /// The first row of the projects: every project at once.
+    fn all_projects_row(showing: bool, line: &str, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let line = line.to_owned();
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .px(t.space.compact)
+            .pb(t.space.hair)
+            .child(
+                design::button("code-all-projects", "", cx)
+                    .ghost()
+                    .selected(showing)
+                    .toggled(showing)
+                    .flex_1()
+                    .min_w_0()
+                    .h_auto()
+                    .min_h(t.layout.control_height)
+                    .px(t.space.small)
+                    .py(t.space.compact)
+                    .accessibility_label(if showing {
+                        format!("All projects, showing, {line}")
+                    } else {
+                        format!("Show all projects, {line}")
+                    })
+                    .tooltip("Every agent in every project, each under its project's name")
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .items_start()
+                            .gap(t.space.small)
+                            .child(
+                                div().pt(t.space.hair).child(
+                                    Icon::new(IconName::LayoutGrid)
+                                        .small()
+                                        .flex_shrink_0()
+                                        .text_color(t.text_secondary),
+                                ),
+                            )
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .items_start()
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .min_w_0()
+                                            .truncate()
+                                            .sovra_text(TextRole::Body, cx)
+                                            .child("All projects"),
+                                    )
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .min_w_0()
+                                            .truncate()
+                                            .sovra_text(TextRole::Caption, cx)
+                                            .text_color(t.text_secondary)
+                                            .child(line),
+                                    ),
+                            ),
+                    )
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.show_all_projects(window, cx);
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// × on an agent or a project: the list asks first, saying what happens. A
+    /// press from a paired phone acts at once: the phone shows its own question and
+    /// cannot see this one.
+    fn ask_removal(&mut self, removing: Removing, cx: &mut Context<Self>) {
+        if crate::remote_control_view::is_remote_input(cx) {
+            self.remove_now(removing, cx);
+            return;
+        }
+        self.removing = Some(removing);
+        cx.notify();
+    }
+
+    fn remove_now(&mut self, removing: Removing, cx: &mut Context<Self>) {
+        self.removing = None;
+        match removing {
+            Removing::Agent { id, .. } => self.send(CodeCommand::Archive { session_id: id }, cx),
+            Removing::Project { folder, .. } => {
+                self.dispatch(CodeCommand::HideProject { folder }, cx);
+            }
+        }
+    }
+
+    /// The question under the row whose × was pressed.
+    fn confirm_removal(&self, removing: &Removing, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let question = removing.question();
+        let act = removing.clone();
+        v_flex()
+            .id("code-remove-question")
+            .test_support()
+            .role(Role::Alert)
+            .aria_label(question.clone())
+            .w_full()
+            .min_w_0()
+            .gap(t.space.compact)
+            .mx(t.space.compact)
+            .mb(t.space.compact)
+            .p(t.space.small)
+            .rounded(t.radius.card)
+            .border_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Caption, cx)
+                    .child(question),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap(t.space.compact)
+                    .child(
+                        design::button("code-remove-confirm", removing.act(), cx)
+                            .small()
+                            .disabled(self.pending.is_some())
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.remove_now(act.clone(), cx);
+                            })),
+                    )
+                    .child(
+                        design::button("code-remove-cancel", "Keep it", cx)
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.removing = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .into_any_element()
     }
 
     fn session_row(&self, row: &SessionRow, active: bool, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let id = row.id.clone();
         let remove_id = row.id.clone();
+        let remove_title = row.title.clone();
         let line = row.line();
         let number = row.number.map(|number| {
             div()
@@ -627,12 +1239,23 @@ impl CodeView {
             .px(t.space.small)
             .py(t.space.compact)
             .accessibility_label(format!(
-                "{} {}{}",
+                "{} {}{}{}",
                 if row.archived { "Restore" } else { "Resume" },
                 row.title,
+                // Only when known: paired phones read this label, and one without a
+                // model reads as it always did.
+                row.model
+                    .as_ref()
+                    .map(|model| format!(", using {model}"))
+                    .unwrap_or_default(),
                 if row.running { ", working" } else { "" }
             ))
-            .tooltip(format!("{} · {}", row.state.label(), row.place))
+            .tooltip(format!(
+                "{} · {}\n{}",
+                row.state.label(),
+                row.workspace,
+                sovra_core::code::visible::visible(&row.folder)
+            ))
             .disabled(self.pending.is_some())
             .child(
                 h_flex()
@@ -663,7 +1286,8 @@ impl CodeView {
                                     .sovra_text(TextRole::Caption, cx)
                                     .text_color(t.text_secondary)
                                     .child(line),
-                            ),
+                            )
+                            .child(row.workspace_line("rail", cx)),
                     ),
             )
             .on_click(cx.listener(move |view, _, _, cx| {
@@ -681,12 +1305,13 @@ impl CodeView {
                 .flex_shrink_0()
                 .icon(IconName::Close)
                 .accessibility_label(format!("Remove {} from the list", row.title))
-                .tooltip("Remove from the list (it moves to Archived; the folder stays)")
+                .tooltip("Asks first. It moves to Archived; its work is kept.")
                 .disabled(self.pending.is_some())
                 .on_click(cx.listener(move |view, _, _, cx| {
-                    view.send(
-                        CodeCommand::Archive {
-                            session_id: remove_id.clone(),
+                    view.ask_removal(
+                        Removing::Agent {
+                            id: remove_id.clone(),
+                            title: remove_title.clone(),
                         },
                         cx,
                     );
@@ -705,13 +1330,13 @@ impl CodeView {
                     .child(open)
                     .children(remove),
             )
-            .children(row.asks.first().map(|ask| Self::rail_ask(row, ask, cx)))
+            .children(row.asks.first().map(|ask| self.rail_ask(row, ask, cx)))
             .into_any_element()
     }
 
     /// What an agent asks, under its row. The list answers only what it can show whole;
     /// anything else is read in the agent's pane first.
-    fn rail_ask(row: &SessionRow, ask: &AgentAsk, cx: &mut Context<Self>) -> AnyElement {
+    fn rail_ask(&self, row: &SessionRow, ask: &AgentAsk, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         if let Some(brief) = &row.brief {
             return v_flex()
@@ -739,7 +1364,7 @@ impl CodeView {
                     ask.why()
                         .map(|why| caption(why.to_owned(), cx).px(t.space.small)),
                 )
-                .child(Self::ask_actions("rail", &row.id, &row.title, ask, cx))
+                .child(self.ask_actions("rail", row, ask, cx))
                 .into_any_element();
         }
         let id = row.id.clone();
@@ -771,12 +1396,13 @@ impl CodeView {
     /// The buttons that answer what an agent waits for. A step shows what it would do
     /// first; anything longer than a few words is answered in the agent itself.
     pub(super) fn ask_actions(
+        &self,
         place: &'static str,
-        session_id: &str,
-        title: &str,
+        row: &SessionRow,
         ask: &AgentAsk,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let (session_id, title) = (row.id.as_str(), row.title.as_str());
         let t = design::tokens(cx);
         let mut actions = h_flex()
             .w_full()
@@ -787,23 +1413,32 @@ impl CodeView {
             .pb(t.space.compact);
         match ask {
             AgentAsk::Step {
-                call_id, summary, ..
+                call_id,
+                summary,
+                changes,
+                ..
             } => {
-                for (slug, label, answer) in [
-                    ("allow", "Allow", CodeAnswer::Allow),
-                    ("decline", "Don't allow", CodeAnswer::Decline),
+                // The same two answers as in the agent's own conversation, then More
+                // choices with the rest, each said in a line.
+                for (slug, choice, answer) in [
+                    ("allow", plain::ALLOW, CodeAnswer::Allow),
+                    ("decline", plain::DONT_ALLOW, CodeAnswer::Decline),
                 ] {
                     let (sid, cid) = (session_id.to_owned(), call_id.clone());
                     let id = format!("code-agent-{slug}-{place}-{session_id}");
                     let button = if slug == "allow" {
-                        design::primary_button(id, label, cx)
+                        design::primary_button(id, choice.label, cx)
                     } else {
-                        design::button(id, label, cx).ghost()
+                        design::button(id, choice.label, cx)
                     };
                     actions = actions.child(
                         button
                             .small()
-                            .accessibility_label(format!("{label}: {summary}, for {title}"))
+                            .tooltip(choice.explains)
+                            .accessibility_label(format!(
+                                "{}: {summary}, for {title}",
+                                choice.label
+                            ))
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 view.dispatch(
                                     CodeCommand::Answer {
@@ -815,6 +1450,108 @@ impl CodeView {
                                 );
                             })),
                     );
+                }
+                let key = format!("more:{call_id}");
+                let open = self.expanded.contains(&key);
+                actions = actions.child(
+                    design::button(
+                        format!("code-agent-more-{place}-{session_id}"),
+                        if open {
+                            plain::FEWER_CHOICES
+                        } else {
+                            plain::MORE_CHOICES
+                        },
+                        cx,
+                    )
+                    .small()
+                    .ghost()
+                    .icon(if open {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .accessibility_label(format!(
+                        "{} for {title}",
+                        if open {
+                            plain::FEWER_CHOICES
+                        } else {
+                            plain::MORE_CHOICES
+                        }
+                    ))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if !view.expanded.remove(&key) {
+                            view.expanded.insert(key.clone());
+                        }
+                        cx.notify();
+                    })),
+                );
+                if open {
+                    let edits = !changes.is_empty() && row.mode == Some(PermissionMode::Manual);
+                    let mut more = v_flex()
+                        .w_full()
+                        .min_w_0()
+                        .gap(t.space.compact)
+                        .px(t.space.small)
+                        .pb(t.space.compact);
+                    for (slug, choice, answer) in [
+                        ("always", plain::ALWAYS_ALLOW, Some(CodeAnswer::AllowAlways)),
+                        (
+                            "edits",
+                            plain::ALLOW_ALL_EDITS,
+                            Some(CodeAnswer::AllowEdits),
+                        ),
+                        ("instead", plain::INSTEAD, None),
+                    ] {
+                        if slug == "edits" && !edits {
+                            continue;
+                        }
+                        let (sid, cid) = (session_id.to_owned(), call_id.clone());
+                        more = more.child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(t.space.small)
+                                .child(
+                                    design::button(
+                                        format!("code-agent-{slug}-{place}-{session_id}"),
+                                        choice.label,
+                                        cx,
+                                    )
+                                    .small()
+                                    .accessibility_label(format!(
+                                        "{}: {summary}, for {title}",
+                                        choice.label
+                                    ))
+                                    .on_click(cx.listener(
+                                        move |view, _, window, cx| match &answer {
+                                            Some(answer) => view.dispatch(
+                                                CodeCommand::Answer {
+                                                    session_id: sid.clone(),
+                                                    call_id: cid.clone(),
+                                                    answer: answer.clone(),
+                                                },
+                                                cx,
+                                            ),
+                                            None => view.instead_from_card(&sid, &cid, window, cx),
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    caption(choice.explains, cx)
+                                        .flex_1()
+                                        .min_w_0()
+                                        .whitespace_normal(),
+                                ),
+                        );
+                    }
+                    return v_flex()
+                        .w_full()
+                        .min_w_0()
+                        .child(actions)
+                        .child(more)
+                        .into_any_element();
                 }
             }
             AgentAsk::Question { call_id, questions } => {
@@ -873,14 +1610,91 @@ impl CodeView {
     ) {
         self.open_agent(session_id, cx);
         let session_id = session_id.to_owned();
-        self.dispatch(
-            if bring {
-                CodeCommand::BringIn { session_id }
-            } else {
-                CodeCommand::FitToProject { session_id }
-            },
-            cx,
-        );
+        if bring {
+            self.ask_to_bring(session_id, cx);
+        } else {
+            self.dispatch(CodeCommand::FitToProject { session_id }, cx);
+        }
+    }
+
+    /// The question sits below the transcript. Reveal it even when this agent
+    /// was previously left midway through a long conversation.
+    fn ask_to_bring(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.reading.as_deref() == Some(&id) {
+            self.pin = Pin::default();
+        } else if let Some(place) = self.places.get_mut(&id) {
+            place.pin = Pin::default();
+        }
+        self.confirm_bring = Some(id);
+        cx.notify();
+    }
+
+    fn bring_confirmation(&self, row: &SessionRow, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let id = row.id.clone();
+        let files = self
+            .shell
+            .upgrade()
+            .and_then(|shell| {
+                shell
+                    .read(cx)
+                    .state
+                    .code
+                    .board
+                    .get(&id)
+                    .map(|card| card.files.iter().cloned().collect::<Vec<_>>())
+            })
+            .unwrap_or_default();
+        let question = bring_in::bring_question(&row.title, &row.project, &files);
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .child(
+                div()
+                    .id(gpui_kit::SharedString::from(format!(
+                        "code-bring-question-{id}"
+                    )))
+                    .test_support()
+                    .role(Role::Alert)
+                    .aria_label(question.clone())
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Body, cx)
+                    .child(question),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .child(
+                        design::button(format!("code-bring-cancel-{id}"), "Cancel", cx)
+                            .ghost()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.confirm_bring = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        design::primary_button(
+                            format!("code-bring-confirm-{id}"),
+                            "Bring into project",
+                            cx,
+                        )
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            if let Some(session_id) =
+                                view.confirm_bring.take_if(|pending| *pending == id)
+                            {
+                                view.dispatch(CodeCommand::BringIn { session_id }, cx);
+                                cx.notify();
+                            }
+                        })),
+                    ),
+            )
+            .into_any_element()
     }
 
     /// Puts a copy's work into the project it was copied from.
@@ -899,14 +1713,12 @@ impl CodeView {
         .small()
         .icon(IconName::GitMerge)
         .accessibility_label(format!("Bring the changes of {title} into the project"))
-        .tooltip("Adds this copy's changes to the project itself. If they don't fit together, nothing is changed and you are told.")
+        .tooltip("Review the destination before adding this copy’s work to the project")
         .on_click(cx.listener(move |view, _, _, cx| {
-            view.dispatch(
-                CodeCommand::BringIn {
-                    session_id: id.clone(),
-                },
-                cx,
-            );
+            if place == "card" {
+                view.open_agent(&id, cx);
+            }
+            view.ask_to_bring(id.clone(), cx);
         }))
         .into_any_element()
     }
@@ -923,10 +1735,23 @@ impl CodeView {
                 code.board.get(session_id)?,
                 None,
                 code.transcripts.get(session_id),
+                // Copy actions do not name the model.
+                None,
             )
         };
         let shared = self.shared_files(session_id, cx);
         let ready = row.copy == OwnCopy::ToBringIn && !row.running;
+        if self.confirm_bring.as_deref() == Some(session_id) {
+            if ready {
+                return Some(self.bring_confirmation(&row, cx));
+            }
+            let words = if row.running {
+                "Wait for the agent to finish, then choose Bring into project."
+            } else {
+                "There is no new work to bring into the project."
+            };
+            return Some(caption(words, cx).whitespace_normal().into_any_element());
+        }
         let actions = self.copy_actions("open", &row, cx);
         if !ready && shared.is_none() && actions.is_none() {
             return None;
@@ -1256,6 +2081,30 @@ pub(super) fn caption(text: impl Into<gpui_kit::SharedString>, cx: &App) -> gpui
         .child(text.into())
 }
 
+/// A heading over a part of the list at the left.
+fn section_heading(
+    id: &'static str,
+    label: impl Into<gpui_kit::SharedString>,
+    cx: &App,
+) -> AnyElement {
+    let t = design::tokens(cx);
+    let label = label.into();
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Heading)
+        .aria_label(label.clone())
+        .w_full()
+        .min_w_0()
+        .truncate()
+        .px(t.space.small)
+        .pt(t.space.small)
+        .sovra_text(TextRole::Caption, cx)
+        .text_color(t.text_secondary)
+        .child(label)
+        .into_any_element()
+}
+
 fn group_heading(state: AgentState, count: usize, cx: &App) -> AnyElement {
     let t = design::tokens(cx);
     let label = format!("{} · {count}", state.label());
@@ -1284,6 +2133,22 @@ fn group_heading(state: AgentState, count: usize, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// Whose agents the list shows: one project's, by its name, or every project's.
+#[derive(Clone)]
+pub(super) enum Here {
+    All,
+    One(String),
+}
+
+/// `1 agent`, `3 agents`, or `No agents yet`.
+fn agents_count(count: usize) -> String {
+    match count {
+        0 => "No agents yet".to_owned(),
+        1 => "1 agent".to_owned(),
+        count => format!("{count} agents"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1297,19 +2162,24 @@ mod tests {
             running: state == AgentState::Working,
             state,
             number: Some(3),
-            helper: "Grok".into(),
+            helper: "Grok · Grok 4".into(),
+            helper_spoken: "Grok, using Grok 4".into(),
+            model: Some("Grok 4".into()),
+            who: "Grok".into(),
             since: sovra_core::Timestamp::default(),
             last_active: None,
             doing: "Editing 2 files".into(),
             asks: Vec::new(),
             brief: None,
-            place: "garden · main · Grok".into(),
+            place: "garden · main · Grok · Grok 4".into(),
+            workspace: "Project · main".into(),
             copy: OwnCopy::No,
             project: "/projects/garden".into(),
             blocked: None,
             behind: false,
             plan: None,
             files: 0,
+            mode: None,
         }
     }
 
@@ -1321,9 +2191,13 @@ mod tests {
             AgentState::Finished,
             AgentState::Working,
         ] {
-            assert_eq!(row(state).line(), "Grok · Editing 2 files", "{state:?}");
+            assert_eq!(
+                row(state).line(),
+                "Grok · Grok 4 · Editing 2 files",
+                "{state:?}"
+            );
         }
-        // With nothing happening the row says where it works, which names it too.
-        assert_eq!(row(AgentState::Quiet).line(), "garden · main · Grok");
+        // The location has its own line, even while an agent is working.
+        assert_eq!(row(AgentState::Quiet).line(), "Grok · Grok 4");
     }
 }

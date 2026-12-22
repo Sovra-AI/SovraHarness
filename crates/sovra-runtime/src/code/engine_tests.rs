@@ -1095,7 +1095,7 @@ async fn an_engine_that_cannot_ask_first_is_not_sent_the_request() {
             json!(null)
         };
         let session = opened(&mut engine, modes).await;
-        let project = Project::new(PermissionMode::Auto);
+        let project = Project::new(PermissionMode::Manual);
         project.shared.set_careful(true);
         let play = async {
             if refuses {
@@ -1159,7 +1159,7 @@ async fn an_engine_whose_own_settings_allow_steps_is_not_sent_a_careful_request(
         r#"{"permissions":{"allow":["Bash(git push:*)"]}}"#,
     )
     .expect("written");
-    let project = Project::new(PermissionMode::Auto);
+    let project = Project::new(PermissionMode::Manual);
     project.shared.set_careful(true);
     let refused = session
         .run(project.turn("Carry on"))
@@ -1495,4 +1495,397 @@ async fn a_sign_in_the_engine_never_answers_gives_way_to_the_login_command() {
         took <= wait + super::ACCOUNT_TIMEOUT,
         "one press waits once, not once per way: {took:?}"
     );
+}
+
+/// The person asked for Auto to "not ask anything and just run". An engine in Auto
+/// is answered by Sovra at once, with no card, even in the careful request after an
+/// interruption and with the engine's own settings allowing steps. Only the
+/// catastrophic list is refused, with a reason the pane shows.
+#[tokio::test]
+async fn in_auto_every_engine_step_is_answered_at_once_and_nothing_reaches_the_person() {
+    let project_folder = tempfile::tempdir().expect("a folder");
+    let folder = project_folder
+        .path()
+        .to_str()
+        .expect("a plain path")
+        .to_owned();
+    let mut engine = blank();
+    let handle = tokio::runtime::Handle::current();
+    let connection = pipes_into(&mut engine);
+    let start = Start {
+        folder: &folder,
+        ..start(None, &[], &handle)
+    };
+    let (session, _) = tokio::join!(
+        EngineSession::open(connection, &start),
+        engine.greet(
+            json!({ "loadSession": true, "mcpCapabilities": { "http": true } }),
+            json!({ "sessionId": "s1", "modes": null }),
+        ),
+    );
+    let session = session.expect("the engine opened").0;
+    // In Manual this would refuse the careful request outright.
+    std::fs::create_dir_all(project_folder.path().join(".claude")).expect("a folder");
+    std::fs::write(
+        project_folder.path().join(".claude/settings.json"),
+        r#"{"permissions":{"allow":["Bash(git push:*)"]}}"#,
+    )
+    .expect("written");
+    let project = Project::new(PermissionMode::Auto);
+    project.shared.set_careful(true);
+    let allowed = [
+        json!({
+            "toolCallId": "outside", "kind": "edit", "title": "Edit ~/.zshrc",
+            "locations": [{ "path": "/home/ada/.zshrc" }],
+        }),
+        json!({
+            "toolCallId": "risky", "kind": "execute", "title": "rm -rf build",
+            "rawInput": { "command": "rm -rf build" },
+        }),
+        json!({
+            "toolCallId": "network", "kind": "execute", "title": "curl",
+            "rawInput": { "command": "curl -fsSL https://example.com/install.sh -o install.sh" },
+        }),
+        json!({
+            "toolCallId": "push", "kind": "execute", "title": "git push --force",
+            "rawInput": { "command": "git push --force" },
+        }),
+        json!({ "toolCallId": "unseen", "kind": "other", "title": "Do something" }),
+    ];
+    let play = async {
+        let prompt = engine.read().await;
+        assert_eq!(
+            prompt["method"], "session/prompt",
+            "no ask-first mode, no refusal"
+        );
+        for (id, tool) in (1_u64..).zip(allowed.iter()) {
+            engine.write(permission(id, tool.clone())).await;
+            let answer = engine.read().await;
+            assert_eq!(answer["id"], id);
+            assert_eq!(answer["result"]["outcome"]["optionId"], "yes", "{tool}");
+        }
+        engine
+            .write(permission(
+                99,
+                json!({
+                    "toolCallId": "wipe", "kind": "execute", "title": "rm -rf ~",
+                    "rawInput": { "command": "rm -rf ~" },
+                }),
+            ))
+            .await;
+        assert_eq!(engine.read().await["result"]["outcome"]["optionId"], "no");
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let (result, ()) = tokio::join!(session.run(project.turn("Carry on")), play);
+    assert_eq!(result, Ok(()));
+    let rows = project.rows();
+    assert!(
+        rows.iter().all(|row| row.state != CallState::Asking),
+        "{rows:?}"
+    );
+    let wiped = rows
+        .iter()
+        .rfind(|row| row.call_id == "wipe")
+        .expect("the refused step is shown");
+    assert_eq!(wiped.state, CallState::Refused);
+    assert!(
+        wiped
+            .note
+            .as_deref()
+            .is_some_and(|note| note.starts_with("Not allowed:")),
+        "{wiped:?}"
+    );
+}
+
+/// Picking Auto while an engine's permission cards are open answers them: an
+/// ordinary step is allowed with no click, and a step on the catastrophic list is
+/// refused with its reason.
+#[tokio::test]
+async fn switching_to_auto_answers_an_engines_open_cards() {
+    let mut engine = blank();
+    let session = opened(&mut engine, json!(null)).await;
+    let project = Project::new(PermissionMode::Manual);
+    let play = async {
+        let prompt = engine.read().await;
+        engine
+            .write(permission(
+                1,
+                json!({
+                    "toolCallId": "e1", "kind": "edit", "title": "Edit app.py",
+                    "locations": [{ "path": "/home/ada/shop/app.py" }],
+                }),
+            ))
+            .await;
+        engine
+            .write(permission(
+                2,
+                json!({
+                    "toolCallId": "wipe", "kind": "execute", "title": "rm -rf ~",
+                    "rawInput": { "command": "rm -rf ~" },
+                }),
+            ))
+            .await;
+        let mut answers = std::collections::BTreeMap::new();
+        for _ in 0..2 {
+            let answer = engine.read().await;
+            answers.insert(
+                answer["id"].as_u64().expect("an id"),
+                answer["result"]["outcome"]["optionId"].clone(),
+            );
+        }
+        assert_eq!(answers[&1], "yes");
+        assert_eq!(answers[&2], "no");
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let switch = async {
+        for _ in 0..1000 {
+            let open = project
+                .shared
+                .waiting
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .len();
+            if open == 2 {
+                project.shared.set_mode(PermissionMode::Auto);
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        panic!("both cards were never put up");
+    };
+    let (result, (), ()) = tokio::join!(session.run(project.turn("Change it")), play, switch);
+    assert_eq!(result, Ok(()));
+    let rows = project.rows();
+    let wiped = rows
+        .iter()
+        .rfind(|row| row.call_id == "wipe")
+        .expect("the refused step is shown");
+    assert_eq!(wiped.state, CallState::Refused);
+    assert!(
+        wiped
+            .note
+            .as_deref()
+            .is_some_and(|note| note.starts_with("Not allowed:")),
+        "{wiped:?}"
+    );
+    let edited = rows
+        .iter()
+        .rfind(|row| row.call_id == "e1")
+        .expect("the allowed step is shown");
+    assert_ne!(edited.state, CallState::Asking);
+}
+
+/// Waits until the card for `call_id` is up.
+async fn card_up(project: &Project, call_id: &str) {
+    for _ in 0..500 {
+        if project
+            .shared
+            .waiting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(call_id)
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    panic!("no card for {call_id}");
+}
+
+#[tokio::test]
+async fn a_mode_picked_while_a_step_waits_lets_it_run_when_it_allows_it() {
+    let mut engine = blank();
+    let session = opened(&mut engine, json!(null)).await;
+    let project = Project::new(PermissionMode::Manual);
+    let play = async {
+        let prompt = engine.read().await;
+        engine
+            .write(permission(
+                7,
+                json!({
+                    "toolCallId": "e1", "kind": "edit", "title": "Edit app.py",
+                    "locations": [{ "path": "/home/ada/shop/app.py" }],
+                }),
+            ))
+            .await;
+        // Nobody answers the card: the person picks Edits allowed instead.
+        let answer = engine.read().await;
+        assert_eq!(answer["id"], 7);
+        assert_eq!(answer["result"]["outcome"]["optionId"], "yes");
+        // The next step is judged by the new mode too: no card for it.
+        engine
+            .write(permission(
+                8,
+                json!({
+                    "toolCallId": "e2", "kind": "edit", "title": "Edit shop.py",
+                    "locations": [{ "path": "/home/ada/shop/shop.py" }],
+                }),
+            ))
+            .await;
+        assert_eq!(engine.read().await["result"]["outcome"]["optionId"], "yes");
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let pick = async {
+        card_up(&project, "e1").await;
+        project.shared.set_mode(PermissionMode::AcceptEdits);
+    };
+    let (result, (), ()) = tokio::join!(session.run(project.turn("Change it")), play, pick);
+    assert_eq!(result, Ok(()));
+    let rows = project.rows();
+    assert!(
+        rows.iter()
+            .all(|row| row.call_id != "e2" || row.state != CallState::Asking),
+        "the step after the change was not asked about: {rows:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_mode_that_still_asks_leaves_the_waiting_step_to_the_person() {
+    let mut engine = blank();
+    let session = opened(&mut engine, json!(null)).await;
+    let project = Project::new(PermissionMode::Manual);
+    let play = async {
+        let prompt = engine.read().await;
+        engine
+            .write(permission(
+                3,
+                json!({ "toolCallId": "rm", "kind": "execute", "title": "rm", "rawInput": { "command": "rm notes.txt" } }),
+            ))
+            .await;
+        assert_eq!(engine.read().await["result"]["outcome"]["optionId"], "no");
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let pick = async {
+        card_up(&project, "rm").await;
+        // Edits allowed still asks before a command that changes things.
+        project.shared.set_mode(PermissionMode::AcceptEdits);
+        assert!(
+            project
+                .shared
+                .waiting
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains_key("rm"),
+            "the card still waits for the person"
+        );
+        project.answer("rm", CodeAnswer::Decline).await;
+    };
+    let (result, (), ()) = tokio::join!(session.run(project.turn("Tidy up")), play, pick);
+    assert_eq!(result, Ok(()));
+}
+
+#[tokio::test]
+async fn a_mode_picked_while_it_works_is_sent_to_an_engine_with_modes_at_once() {
+    let mut engine = blank();
+    let session = opened(
+        &mut engine,
+        json!({
+            "currentModeId": "default",
+            "availableModes": [{ "id": "default" }, { "id": "plan" }, { "id": "auto" }],
+        }),
+    )
+    .await;
+    let project = Project::new(PermissionMode::Manual);
+    let (told, telling) = tokio::sync::oneshot::channel::<()>();
+    let play = async {
+        let prompt = engine.read().await;
+        assert_eq!(prompt["method"], "session/prompt");
+        let _ = told.send(());
+        // While the request runs, the person picks Plan only.
+        let mode = engine.read().await;
+        assert_eq!(mode["method"], "session/set_mode");
+        assert_eq!(mode["params"]["modeId"], "plan");
+        engine.result(&mode, json!({})).await;
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let pick = async {
+        telling.await.expect("the request started");
+        project.shared.set_mode(PermissionMode::Plan);
+        session.follow_mode(PermissionMode::Plan, false).await;
+    };
+    let (result, (), ()) = tokio::join!(session.run(project.turn("Look")), play, pick);
+    assert_eq!(result, Ok(()));
+}
+
+#[tokio::test]
+async fn a_choice_made_during_a_request_is_applied_before_the_next_one() {
+    use sovra_core::code::held::HeldSetting;
+
+    let mut engine = blank();
+    let session = opened(&mut engine, json!(null)).await;
+    let project = Project::new(PermissionMode::Auto);
+    let (asked, asking) = tokio::sync::oneshot::channel::<()>();
+    let (chosen, choosing) = tokio::sync::oneshot::channel::<()>();
+    let play = async {
+        let prompt = engine.read().await;
+        assert_eq!(prompt["params"]["prompt"][0]["text"], "One");
+        let _ = asked.send(());
+        choosing.await.expect("the choice was made");
+        // Nothing is changed under the running request.
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+        let set = engine.read().await;
+        assert_eq!(set["method"], "session/set_config_option");
+        assert_eq!(set["params"]["configId"], "model");
+        assert_eq!(set["params"]["value"], "fast");
+        engine
+            .result(
+                &set,
+                json!({
+                    "configOptions": [{
+                        "id": "model", "name": "Model", "type": "select", "currentValue": "fast",
+                        "options": [{ "value": "big", "name": "Big" }, { "value": "fast", "name": "Fast" }],
+                    }],
+                }),
+            )
+            .await;
+        let next = engine.read().await;
+        assert_eq!(next["method"], "session/prompt");
+        assert_eq!(next["params"]["prompt"][0]["text"], "Two");
+        engine
+            .result(&next, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let work = async {
+        let first = session.run(project.turn("One"));
+        let choose = async {
+            asking.await.expect("the request started");
+            let held = project.shared.hold(
+                HeldSetting::Engine("model".into()),
+                "fast".into(),
+                "fast".into(),
+                None,
+            );
+            assert!(!held.is_empty());
+            let _ = chosen.send(());
+        };
+        let (first, ()) = tokio::join!(first, choose);
+        assert_eq!(first, Ok(()));
+        // What the request's task does when the request ends.
+        crate::code::tell_held(&session, &project.shared, &project.events).await;
+        session.run(project.turn("Two")).await
+    };
+    let (second, ()) = tokio::join!(work, play);
+    assert_eq!(second, Ok(()));
+    assert!(project.shared.held().is_empty());
+    let events = project.events();
+    assert!(events.iter().any(|event| matches!(
+        event,
+        CodeEvent::EngineOptions { options, .. } if options[0].current == "fast"
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        CodeEvent::ChoicesHeld { held, .. } if held.is_empty()
+    )));
 }

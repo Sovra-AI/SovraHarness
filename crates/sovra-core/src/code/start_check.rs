@@ -87,6 +87,9 @@ impl NotReady {
 /// A question asked before an agent starts. Nothing starts until it is answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartQuestion {
+    CreateFolder {
+        folder: String,
+    },
     /// Its own copy needs a starting point saved first, holding `files` files.
     /// `busy`: another agent is working in the folder. `private`: how many files
     /// that look private would be left out.
@@ -97,14 +100,19 @@ pub enum StartQuestion {
     },
     /// Another agent is working in the folder and this one would join it there.
     /// `reason` says why it cannot have its own copy, when that was tried.
-    Busy { reason: Option<String> },
+    Busy {
+        reason: Option<String>,
+    },
     /// It cannot have its own copy, and nobody else is working in the folder.
-    NoCopy { reason: String },
+    NoCopy {
+        reason: String,
+    },
 }
 
 /// One answer to a [`StartQuestion`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartAnswer {
+    Create,
     /// Save the starting point, then start the agent in its own copy.
     Save,
     /// Start the agent in the project's own folder.
@@ -117,6 +125,7 @@ impl StartAnswer {
     /// A short name for control ids and tests.
     pub fn slug(self) -> &'static str {
         match self {
+            Self::Create => "create",
             Self::Save => "save",
             Self::WithoutCopy => "without-copy",
             Self::Wait => "wait",
@@ -128,6 +137,7 @@ impl StartQuestion {
     /// The question itself.
     pub fn words(&self) -> String {
         match self {
+            Self::CreateFolder { .. } => "Create this folder and start the agent?".into(),
             Self::SaveStartingPoint { files, .. } => starting_point::question(*files),
             Self::Busy { .. } => BUSY_QUESTION.to_owned(),
             Self::NoCopy { .. } => "Start it without its own copy?".to_owned(),
@@ -137,6 +147,7 @@ impl StartQuestion {
     /// What the person should know before answering, if anything.
     pub fn note(&self) -> Option<String> {
         match self {
+            Self::CreateFolder { folder } => Some(folder.clone()),
             Self::SaveStartingPoint { busy: true, .. } => Some(
                 "Another agent is working in this folder. Without its own copy, the two could change the same files at the same time."
                     .to_owned(),
@@ -161,7 +172,7 @@ impl StartQuestion {
     pub fn left_out(&self) -> Option<String> {
         match self {
             Self::SaveStartingPoint { private, .. } => starting_point::private_note(*private),
-            Self::Busy { .. } | Self::NoCopy { .. } => None,
+            Self::CreateFolder { .. } | Self::Busy { .. } | Self::NoCopy { .. } => None,
         }
     }
 
@@ -169,6 +180,10 @@ impl StartQuestion {
     /// The last one always starts nothing.
     pub fn answers(&self) -> Vec<(StartAnswer, &'static str)> {
         match self {
+            Self::CreateFolder { .. } => vec![
+                (StartAnswer::Create, "Create folder"),
+                (StartAnswer::Wait, "Cancel"),
+            ],
             Self::SaveStartingPoint { .. } => vec![
                 (StartAnswer::Save, "Save a starting point"),
                 (StartAnswer::WithoutCopy, "Start without its own copy"),

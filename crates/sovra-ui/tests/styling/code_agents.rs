@@ -36,6 +36,14 @@ mod start;
 #[path = "code_several.rs"]
 mod several;
 
+/// `/goal` for an agent that already has a goal: added to it or started apart.
+#[path = "code_goal_choice.rs"]
+mod goal_choice;
+
+/// One project's agents at a time, and the way to the others.
+#[path = "code_projects.rs"]
+mod projects;
+
 /// The next Code command, looking past what the page asks for on its own: the
 /// project's folder, the saved conversation of an agent whose pane shows, and which
 /// helpers are here when New agent opens.
@@ -231,6 +239,20 @@ impl Desk {
     }
 }
 
+/// The list renders only nearby rows. Rewind before looking for a recycled row.
+fn earlier_row(
+    window: &mut gpui_kit::Window,
+    id: impl Into<gpui_kit::ElementId>,
+    cx: &mut gpui_kit::App,
+) {
+    window.scroll(
+        "code-session-list",
+        gpui_kit::ScrollDelta::Pixels(point(px(0.), px(100_000.))),
+        cx,
+    );
+    reveal(window, "code-session-list", id, cx);
+}
+
 /// The Agents page, from the bar or, in a narrow window, from the list.
 fn show_all(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
     if window.try_find("code-agents-open").is_some() {
@@ -349,6 +371,7 @@ fn a_new_agent_starts_from_one_box_and_gets_its_own_copy_when_one_is_busy(cx: &m
         assert_eq!(
             take(&desk.commands),
             CodeCommand::StartAgent(AgentStart {
+                create_folder: false,
                 feature: None,
                 folder: PROJECT.into(),
                 prompt: "Add a photo page".into(),
@@ -630,6 +653,23 @@ fn a_finished_copy_is_brought_in_from_its_conversation(cx: &mut TestAppContext) 
             window.click("code-bring-in-open-three", cx);
         });
         assert!(
+            !desk
+                .drain()
+                .iter()
+                .any(|cmd| matches!(cmd, Command::Code(CodeCommand::BringIn { .. })))
+        );
+        desk.draw(cx, |window, cx| {
+            let question = window.find("code-bring-question-three");
+            assert!(question.label().unwrap_or_default().contains("src/page.rs"));
+            reveal(
+                window,
+                "code-workspace-scroll",
+                "code-bring-confirm-three",
+                cx,
+            );
+            window.click("code-bring-confirm-three", cx);
+        });
+        assert!(
             desk.drain().contains(&Command::Code(CodeCommand::BringIn {
                 session_id: "three".into()
             })),
@@ -856,12 +896,16 @@ fn panes_stand_in_as_many_columns_as_fit_and_fold_where_none_do(cx: &mut TestApp
     for (at, columns) in SIZES.into_iter().zip([None, Some(2), Some(4), None]) {
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             let desk = five(cx, at);
+            desk.deliver(git_status("one"), cx);
             cx.update(|cx| Theme::change(mode, None, cx));
             desk.draw(cx, |window, cx| {
                 show_panes(window, cx);
                 let page = window.find("code-agents").bounds();
                 let places = pane_places(window);
                 for (id, place) in &places {
+                    let line = window.find(format!("code-location-pane-{id}"));
+                    assert_eq!(line.label(), Some("Project · main"));
+                    assert!(line.bounds().right() <= place.right() + px(1.));
                     assert!(
                         place.left() >= page.left() - px(1.)
                             && place.right() <= page.right() + px(1.),
@@ -1411,9 +1455,14 @@ fn enter_opens_the_pane_with_the_keyboard_and_escape_comes_back_to_it(cx: &mut T
 #[gpui_kit::test]
 fn the_list_shows_each_agents_number_and_who_does_its_work(cx: &mut TestAppContext) {
     let desk = five(cx, SIZES[2]);
+    desk.deliver(git_status("one"), cx);
     desk.starts("three", cx);
     desk.draw(cx, |window, cx| {
         open_list(window, cx);
+        assert_eq!(
+            window.find("code-location-rail-three").label(),
+            Some("Project · main")
+        );
         assert_eq!(
             window.find("code-session-number-three").label(),
             Some("Agent 3")
@@ -1734,13 +1783,12 @@ fn sovras_own_helper_is_named_by_the_model_it_uses(cx: &mut TestAppContext) {
         show_panes(window, cx);
         assert_eq!(
             window.find("code-agent-helper-two").label(),
-            Some("Done by qwen3-coder")
+            Some("Done by Sovra, using Qwen3 Coder")
         );
         assert!(
-            window
-                .find(pane("two"))
-                .label()
-                .is_some_and(|name| name.starts_with("Agent 2, qwen3-coder, Write the tests")),
+            window.find(pane("two")).label().is_some_and(
+                |name| name.starts_with("Agent 2, Sovra, using Qwen3 Coder, Write the tests")
+            ),
             "{:?}",
             window.find(pane("two")).label()
         );
@@ -2408,8 +2456,12 @@ fn what_an_agent_waits_for_is_said_once_on_its_pane(cx: &mut TestAppContext) {
     let mut running = long_step("c1");
     running.state = CallState::Running;
     running.request = None;
+    let words = sovra_core::code::plain::step_words(&running);
     desk.asks("two", running, cx);
-    assert!(latest(&desk, cx).starts_with("Latest from Write the tests: Running: Run cat"));
+    assert_eq!(
+        latest(&desk, cx),
+        format!("Latest from Write the tests: Running: {words}")
+    );
     // Nothing but the step: the pane does not say that nothing happened.
     desk.deliver(
         CodeEvent::Peeked {
@@ -2636,6 +2688,21 @@ fn a_pane_says_when_its_agent_last_worked_or_nothing_at_all(cx: &mut TestAppCont
         assert!(
             window.try_find("code-agent-facts-two").is_none(),
             "nobody knows when it last worked, so nothing is said"
+        );
+    });
+    // A mode other than Ask first is named on its card, as under its box.
+    desk.deliver(
+        CodeEvent::ModeChanged {
+            session_id: "two".into(),
+            mode: PermissionMode::AcceptEdits,
+        },
+        cx,
+    );
+    desk.draw(cx, |window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("code-agent-facts-two").label(),
+            Some("Edits allowed")
         );
     });
 }
@@ -3269,7 +3336,7 @@ fn bring_in_and_update_copy_shortcuts_reach_the_agent_they_name(cx: &mut TestApp
     desk.draw(cx, |window, cx| type_and_send(window, "/bring-in 3", cx));
     let sent = desk.drain();
     assert!(
-        sent.contains(&Command::Code(CodeCommand::BringIn {
+        !sent.contains(&Command::Code(CodeCommand::BringIn {
             session_id: "three".into()
         })),
         "{sent:?}"
@@ -3280,6 +3347,23 @@ fn bring_in_and_update_copy_shortcuts_reach_the_agent_they_name(cx: &mut TestApp
             .any(|command| matches!(command, Command::Code(CodeCommand::Send { .. }))),
         "the shortcut is not sent to the agent: {sent:?}"
     );
+    desk.draw(cx, |window, cx| {
+        reveal(
+            window,
+            "code-workspace-scroll",
+            "code-bring-cancel-three",
+            cx,
+        );
+        window.click("code-bring-cancel-three", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("code-bring-question-three").is_none());
+    });
+    assert!(
+        !desk
+            .drain()
+            .iter()
+            .any(|cmd| matches!(cmd, Command::Code(CodeCommand::BringIn { .. })))
+    );
     // With no number, the agent that is open.
     desk.draw(cx, |window, cx| type_and_send(window, "/update-copy", cx));
     assert!(
@@ -3288,4 +3372,129 @@ fn bring_in_and_update_copy_shortcuts_reach_the_agent_they_name(cx: &mut TestApp
                 session_id: "three".into()
             }))
     );
+}
+
+fn model_key(id: &str) -> sovra_core::models::ModelKey {
+    sovra_core::models::ModelKey {
+        connection_id: "openrouter".into(),
+        model_id: id.into(),
+    }
+}
+
+/// Five agents: Sovra's own helper runs on Claude Haiku 5.5 and works, Grok names
+/// Grok 4 among its own choices, and Claude and Codex have not said.
+fn five_on_models(cx: &mut TestAppContext, at: (f32, f32, u16)) -> Desk {
+    let desk = five(cx, at);
+    desk.deliver(
+        CodeEvent::ModelInUse {
+            session_id: "five".into(),
+            on: sovra_core::code::RanOn::Model(model_key("anthropic/claude-haiku-5.5")),
+        },
+        cx,
+    );
+    desk.deliver(
+        CodeEvent::EngineOptions {
+            session_id: "three".into(),
+            options: vec![sovra_core::code::engine::EngineOption {
+                id: "model".into(),
+                name: "Model".into(),
+                current: "grok-4".into(),
+                choices: vec![sovra_core::code::engine::EngineChoice {
+                    value: "grok-4".into(),
+                    name: "Grok 4".into(),
+                    description: String::new(),
+                }],
+            }],
+        },
+        cx,
+    );
+    desk.starts("five", cx);
+    // Another model chosen while it works takes hold from its next step: until
+    // then the one in use is named.
+    desk.deliver(
+        CodeEvent::ModelChanged {
+            session_id: "five".into(),
+            model: Some(model_key("google/gemini-3-flash")),
+        },
+        cx,
+    );
+    desk
+}
+
+#[gpui_kit::test]
+fn every_agent_names_the_model_it_runs_on_at_every_size(cx: &mut TestAppContext) {
+    for at in SIZES {
+        let desk = five_on_models(cx, at);
+        desk.draw(cx, |window, cx| {
+            open_list(window, cx);
+            reveal(window, "code-session-list", "code-session-five", cx);
+            assert_eq!(
+                window.find("code-session-five").label(),
+                Some("Resume Update the guide, using Claude Haiku 5.5, working"),
+                "at {at:?}"
+            );
+            earlier_row(window, "code-session-three", cx);
+            assert_eq!(
+                window.find("code-session-three").label(),
+                Some("Resume Tidy the styles, using Grok 4"),
+                "at {at:?}"
+            );
+            earlier_row(window, "code-session-one", cx);
+            assert_eq!(
+                window.find("code-session-one").label(),
+                Some("Resume Fix the login page"),
+                "nothing is guessed for a helper that has not said, at {at:?}"
+            );
+        });
+        desk.deliver(
+            CodeEvent::TurnEnded {
+                session_id: "five".into(),
+                error: None,
+                undoable: false,
+            },
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            open_list(window, cx);
+            // The agent that finished moved up the list.
+            earlier_row(window, "code-session-five", cx);
+            assert_eq!(
+                window.find("code-session-five").label(),
+                Some("Resume Update the guide, using Gemini 3 Flash"),
+                "the chosen model is named once it takes hold, at {at:?}"
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn every_agents_card_names_its_model_at_every_size(cx: &mut TestAppContext) {
+    for at in SIZES {
+        let desk = five_on_models(cx, at);
+        desk.draw(cx, |window, cx| {
+            show_panes(window, cx);
+            if window.try_find(pane("five")).is_some() {
+                assert_eq!(
+                    window.find("code-agent-helper-five").label(),
+                    Some("Done by Sovra, using Claude Haiku 5.5"),
+                    "at {at:?}"
+                );
+                let card = window.find(pane("five")).bounds();
+                let chip = window.find("code-agent-helper-five").bounds();
+                assert!(
+                    chip.right() <= card.right() + px(1.),
+                    "the model's chip stays in its card at {at:?}: {chip:?} vs {card:?}"
+                );
+            } else {
+                assert_eq!(
+                    window.find("code-agent-row-five").label(),
+                    Some(
+                        "Agent 5, Sovra, using Claude Haiku 5.5, Update the guide: Working. \
+                         Show it here"
+                    ),
+                    "at {at:?}"
+                );
+            }
+        });
+    }
 }

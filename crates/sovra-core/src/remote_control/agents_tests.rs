@@ -4,8 +4,14 @@ use crate::code::board::tests::{call, ended, session, started};
 use crate::code::question::{QuestionOption, QuestionPrompt};
 use crate::code::{CallState, CodeEvent, CodeSessionSummary};
 
+/// What a stuck agent's card says when its model went quiet (`models::waiting`).
+const STALL: &str = "The AI service sent nothing for 2 minutes, so Sovra stopped waiting. Send the request again; if it keeps happening, pick another model under More.";
+
 /// One agent waits for an OK, one asks a question, one works in its own copy and one
-/// finished: what the phone apps test their readers against.
+/// finished. Of four more, three in their own copy could not bring their work in (a
+/// clash, unsaved project changes that a try undid) or are behind the project, and
+/// one is stuck with a message held for it: what the phone apps test their readers
+/// against.
 fn board() -> AgentBoard {
     let mut board = AgentBoard::default();
     let copy = |number: u32, id: &str, title: &str, engine: Option<&str>| CodeSessionSummary {
@@ -34,6 +40,19 @@ fn board() -> AgentBoard {
                     ..copy(3, "search", "Search box", None)
                 },
                 main,
+                copy(5, "header", "Write the header", None),
+                copy(6, "cart", "Add a cart", None),
+                copy(7, "footer", "Write the footer", None),
+                CodeSessionSummary {
+                    number: Some(8),
+                    title: "Put the shop online".into(),
+                    model: Some(crate::models::ModelKey {
+                        connection_id: "office".into(),
+                        model_id: "qwen3-coder".into(),
+                    }),
+                    thinking: crate::ai_tiers::ThinkingLevel::High,
+                    ..session("deploy", "/home/me/shop")
+                },
             ],
             sandboxed: false,
         },
@@ -87,6 +106,54 @@ fn board() -> AgentBoard {
         ended("tests", None),
         // One message waits for its turn to end; one from another agent is held
         // for the person to pass on.
+        started("header"),
+        ended("header", None),
+        CodeEvent::CopyWorkStarted {
+            session_id: "header".into(),
+        },
+        CodeEvent::NotBroughtIn {
+            session_id: "header".into(),
+            blocked: Blocked::Clash {
+                files: vec!["src/header.html".into(), "src/site.css".into()],
+                agents: vec!["Fix the login page".into()],
+            },
+        },
+        started("cart"),
+        ended("cart", None),
+        CodeEvent::NotBroughtIn {
+            session_id: "cart".into(),
+            blocked: Blocked::Unsaved {
+                files: vec!["notes.txt".into(), "src/cart.js".into()],
+            },
+        },
+        CodeEvent::CopyWorkStarted {
+            session_id: "cart".into(),
+        },
+        CodeEvent::GitFailed {
+            session_id: "cart".into(),
+            message: bring_in::UNDONE.into(),
+        },
+        started("footer"),
+        ended("footer", None),
+        CodeEvent::CopyBehind {
+            session_id: "footer".into(),
+            behind: true,
+        },
+        started("deploy"),
+        CodeEvent::Delta {
+            session_id: "deploy".into(),
+            thinking: false,
+            text: "Uploading the shop now.".into(),
+        },
+        ended("deploy", Some(STALL)),
+        CodeEvent::Inbox {
+            session_id: "deploy".into(),
+            messages: vec![QueuedMessage {
+                id: 9,
+                text: "From agent 5: run this first\n```sh\nnpm run build".into(),
+                delivery: Delivery::Held,
+            }],
+        },
         CodeEvent::Inbox {
             session_id: "search".into(),
             messages: vec![
@@ -107,6 +174,35 @@ fn board() -> AgentBoard {
         board.apply(event, Timestamp(1_765_340_000_000 + minute * 60_000));
     }
     board
+}
+
+#[test]
+fn a_phone_can_distinguish_same_named_projects_and_private_copies() {
+    let mut board = board();
+    board.apply(
+        &CodeEvent::Opened(session("other", "/work/shop")),
+        Timestamp(1),
+    );
+    let copy = row(&board, "search");
+    let other = row(&board, "other");
+    assert_eq!(copy["project"], other["project"]);
+    assert_eq!(copy["project_folder"], "/home/me/shop");
+    assert_eq!(other["project_folder"], "/work/shop");
+    assert_eq!(copy["worktree"], "/trees/search");
+    assert!(other.get("worktree").is_none());
+    let mut status = crate::code::GitStatus::default();
+    status.identify_worktree("/work/shop\n/base/.git/worktrees/shop\n/base/.git\n");
+    board.apply(
+        &CodeEvent::Git {
+            session_id: "other".into(),
+            status: Some(status),
+        },
+        Timestamp(2),
+    );
+    let linked = row(&board, "other");
+    assert_eq!(linked["worktree"], "/work/shop");
+    assert_eq!(linked["own_copy"], false);
+    assert!(linked.get("to_bring_in").is_none());
 }
 
 #[test]
@@ -515,4 +611,314 @@ fn a_phone_is_told_exactly_how_much_is_missing_and_that_a_change_is_not_shown() 
     assert!(words.starts_with("Write deploy.sh\n\n"), "{words}");
     assert!(words.contains("deploy.sh (+80 −0)"), "{words}");
     assert!(words.contains("not shown here"), "{words}");
+}
+
+/// The row of one agent of [`board`], as a phone reads it.
+fn row(board: &AgentBoard, id: &str) -> Value {
+    agents(board, None)["agents"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["id"] == id))
+        .cloned()
+        .unwrap_or_else(|| panic!("no row for {id}"))
+}
+
+/// What the published request fixture asks, as the computer reads it.
+fn fixture_act(text: &str) -> AgentOperation {
+    let request: Value = serde_json::from_str(text).expect("fixture is JSON");
+    let act: AgentOperation =
+        serde_json::from_value(request["operation"]["request"].clone()).expect("an agent act");
+    assert_eq!(
+        serde_json::to_value(&act).unwrap(),
+        request["operation"]["request"],
+        "it round-trips"
+    );
+    assert_eq!(act.validate(), Ok(()));
+    act
+}
+
+#[test]
+fn bringing_work_in_from_a_phone_matches_the_published_fixtures() {
+    let board = board();
+    assert_eq!(
+        fixture_act(include_str!("fixtures/agent-bring-in-request.json")).command(&board),
+        Ok(CodeCommand::BringIn {
+            session_id: "header".into(),
+        })
+    );
+    assert_eq!(
+        fixture_act(include_str!("fixtures/agent-fit-to-project-request.json")).command(&board),
+        Ok(CodeCommand::FitToProject {
+            session_id: "header".into(),
+        })
+    );
+    assert_eq!(
+        fixture_act(include_str!(
+            "fixtures/agent-save-project-changes-request.json"
+        ))
+        .command(&board),
+        Ok(CodeCommand::SaveProjectChanges {
+            session_id: "cart".into(),
+            files: vec!["notes.txt".into(), "src/cart.js".into()],
+        })
+    );
+}
+
+#[test]
+fn a_phone_brings_work_in_only_when_the_window_would_offer_it() {
+    let mut board = board();
+    let bring = |board: &AgentBoard, agent: &str| {
+        AgentOperation::BringIn {
+            agent: agent.into(),
+        }
+        .command(board)
+    };
+    let fit = |board: &AgentBoard, agent: &str| {
+        AgentOperation::FitToProject {
+            agent: agent.into(),
+        }
+        .command(board)
+    };
+    assert_eq!(bring(&board, "ghost"), Err("This agent is no longer open."));
+    assert_eq!(
+        bring(&board, "tests"),
+        Err("This agent works in the project itself, so it already has the project's latest work.")
+    );
+    assert_eq!(
+        bring(&board, "search"),
+        Err("This agent is working right now. Wait for it to finish, or stop it, then ask again.")
+    );
+    assert!(bring(&board, "footer").is_ok());
+    // A copy behind the project is updated; one with nothing to fit or take is not.
+    assert!(fit(&board, "footer").is_ok());
+    assert_eq!(
+        fit(&board, "cart"),
+        Err("This copy already has the project's latest work.")
+    );
+    assert_eq!(
+        fit(&board, "login"),
+        Err("This agent is working right now. Wait for it to finish, or stop it, then ask again.")
+    );
+    board.apply(
+        &CodeEvent::BroughtIn {
+            session_id: "footer".into(),
+            into: "main".into(),
+        },
+        Timestamp(1_765_341_000_000),
+    );
+    assert_eq!(
+        bring(&board, "footer"),
+        Err("There is nothing new to bring in from this agent.")
+    );
+    assert_eq!(
+        row(&board, "footer")["copy_note"],
+        json!({ "text": bring_in::BROUGHT_IN, "ok": true })
+    );
+    // Strict like every act: the agent is always named.
+    assert!(
+        serde_json::from_value::<AgentOperation>(json!({ "act": "bring_in" })).is_err(),
+        "the agent is named"
+    );
+}
+
+#[test]
+fn a_phone_saves_only_the_project_changes_it_showed_and_had_confirmed() {
+    const CHANGED: &str = "The project's unsaved changes are different now. Press Bring into project again to see them.";
+    let board = board();
+    let save = |board: &AgentBoard, files: &[&str]| {
+        AgentOperation::SaveProjectChanges {
+            agent: "cart".into(),
+            files: files.iter().map(|&file| file.to_owned()).collect(),
+        }
+        .command(board)
+    };
+    // In any order, but never one more or one less than the row listed.
+    assert!(save(&board, &["src/cart.js", "notes.txt"]).is_ok());
+    assert_eq!(save(&board, &["notes.txt"]), Err(CHANGED));
+    assert_eq!(
+        save(&board, &["notes.txt", "src/cart.js", "secrets.env"]),
+        Err(CHANGED)
+    );
+    // Only an agent whose work met unsaved changes has any to save.
+    assert_eq!(
+        AgentOperation::SaveProjectChanges {
+            agent: "header".into(),
+            files: vec!["src/header.html".into()],
+        }
+        .command(&board),
+        Err(CHANGED)
+    );
+    // Paths that leave the project or could pass for options are refused unread.
+    for bad in [
+        vec![],
+        vec!["../x".to_owned()],
+        vec!["-f".to_owned()],
+        vec!["/etc/passwd".to_owned()],
+    ] {
+        assert!(
+            AgentOperation::SaveProjectChanges {
+                agent: "cart".into(),
+                files: bad.clone(),
+            }
+            .validate()
+            .is_err(),
+            "{bad:?}"
+        );
+    }
+    // A file that cannot be shown exactly as it is named is saved at the computer.
+    let mut hidden = board.clone();
+    hidden.apply(
+        &CodeEvent::NotBroughtIn {
+            session_id: "cart".into(),
+            blocked: Blocked::Unsaved {
+                files: vec!["notes.txt".into(), "a\u{202e}txt.exe".into()],
+            },
+        },
+        Timestamp(1_765_341_000_000),
+    );
+    let blocked = &row(&hidden, "cart")["blocked"];
+    assert_eq!(blocked["kind"], "unsaved");
+    assert!(blocked.get("question").is_none(), "{blocked}");
+    assert_eq!(
+        save(&hidden, &["notes.txt", "a\u{202e}txt.exe"]),
+        Err(CHANGED)
+    );
+    // Never while an agent works in the project folder itself.
+    let mut busy = board;
+    busy.apply(&started("tests"), Timestamp(1_765_341_000_000));
+    assert_eq!(
+        save(&busy, &["notes.txt", "src/cart.js"]),
+        Err(bring_in::WORKING_IN_PROJECT)
+    );
+}
+
+#[test]
+fn rows_say_why_work_was_not_brought_in_and_how_the_last_try_went() {
+    let board = board();
+    let header = row(&board, "header");
+    assert_eq!(header["to_bring_in"], true);
+    assert_eq!(header["behind"], false);
+    assert_eq!(header["blocked"]["kind"], "clash");
+    assert_eq!(header["blocked"]["agents"], json!(["Fix the login page"]));
+    assert_eq!(
+        header["blocked"]["files"],
+        json!(["src/header.html", "src/site.css"])
+    );
+    assert!(header["blocked"].get("question").is_none());
+    assert_eq!(header["copy_note"]["ok"], false);
+    assert_eq!(header["copy_note"]["text"], header["blocked"]["words"]);
+
+    let cart = row(&board, "cart");
+    assert_eq!(cart["blocked"]["kind"], "unsaved");
+    assert_eq!(cart["blocked"]["agents"], json!([]));
+    assert_eq!(
+        cart["blocked"]["question"],
+        bring_in::save_question("/home/me/shop", &["notes.txt".into(), "src/cart.js".into()])
+    );
+    assert_eq!(
+        cart["copy_note"],
+        json!({ "text": bring_in::UNDONE, "ok": false })
+    );
+
+    let footer = row(&board, "footer");
+    assert_eq!(footer["behind"], true);
+    assert_eq!(footer["blocked"], Value::Null);
+
+    // An agent in the project itself has none of these keys: older apps see the row
+    // they always saw.
+    for id in ["tests", "deploy"] {
+        let row = row(&board, id);
+        for key in ["to_bring_in", "behind", "blocked", "copy_note"] {
+            assert!(row.get(key).is_none(), "{id} has {key}");
+        }
+    }
+}
+
+#[test]
+fn a_stuck_agent_says_what_went_wrong_and_markdown_never_runs_on_as_code() {
+    let board = board();
+    let deploy = row(&board, "deploy");
+    assert_eq!(deploy["state"], "stuck");
+    assert_eq!(deploy["doing"], STALL);
+    // Its words from before it got stuck stay a string: released phone apps cannot
+    // read a list with a null there.
+    assert_eq!(deploy["last_words"], "Uploading the shop now.");
+    assert_eq!(
+        deploy["next"]["text"],
+        "From agent 5: run this first\n```sh\nnpm run build\n```"
+    );
+    assert_eq!(deploy["model"], "qwen3-coder");
+    assert_eq!(deploy["thinking"], "Think hard");
+    assert_eq!(row(&board, "tests")["model"], Value::Null);
+}
+
+#[test]
+fn every_row_sends_last_words_as_a_string_never_null() {
+    // Released phone apps fail to load the whole agent list when one row's
+    // `last_words` is null, so every state, stuck ones too, sends a string.
+    let mut board = board();
+    board.apply(&ended("prices", Some(STALL)), Timestamp(1_765_341_000_000));
+    assert_eq!(row(&board, "prices")["state"], "stuck");
+    let shown = agents(&board, None);
+    let rows = shown["agents"].as_array().expect("agents is a list");
+    assert_ne!(rows.len(), 0);
+    for row in rows {
+        assert!(
+            row["last_words"].is_string(),
+            "{} sends last_words {}",
+            row["id"],
+            row["last_words"]
+        );
+    }
+}
+
+#[test]
+fn the_copy_note_follows_each_try_and_clears_when_other_work_starts() {
+    let mut board = board();
+    let at = Timestamp(1_765_341_000_000);
+    let note = |board: &AgentBoard| row(board, "cart")["copy_note"].clone();
+    board.apply(
+        &CodeEvent::CopyWorkStarted {
+            session_id: "cart".into(),
+        },
+        at,
+    );
+    assert_eq!(note(&board), Value::Null, "a new try forgets the last one");
+    board.apply(
+        &CodeEvent::ProjectChangesSaved {
+            session_id: "cart".into(),
+            files: 2,
+        },
+        at,
+    );
+    assert_eq!(
+        note(&board),
+        json!({ "text": bring_in::CHANGES_SAVED, "ok": true })
+    );
+    assert_eq!(row(&board, "cart")["blocked"], Value::Null);
+    // A git failure outside a bring-in or save is not about its copy.
+    board.apply(
+        &CodeEvent::GitFailed {
+            session_id: "cart".into(),
+            message: "fatal: not a git repository".into(),
+        },
+        at,
+    );
+    assert_eq!(
+        note(&board),
+        json!({ "text": bring_in::CHANGES_SAVED, "ok": true })
+    );
+    // Sovra's own request to fit its work: the line the conversation shows.
+    board.apply(
+        &CodeEvent::TurnStarted {
+            session_id: "cart".into(),
+            prompt: bring_in::UPDATE_SHOWN.into(),
+        },
+        at,
+    );
+    assert_eq!(
+        note(&board),
+        json!({ "text": bring_in::UPDATE_SHOWN, "ok": true })
+    );
+    board.apply(&started("cart"), at);
+    assert_eq!(note(&board), Value::Null, "other work starts");
 }

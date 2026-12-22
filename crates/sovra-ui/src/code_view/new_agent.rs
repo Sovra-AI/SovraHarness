@@ -18,6 +18,8 @@ impl CodeView {
         self.new_agent.elsewhere = false;
         self.new_agent.nudged = false;
         self.new_agent.saved = None;
+        // Chosen again from the project in front each time the page opens.
+        self.new_agent.project = None;
         self.page = Page::New;
         self.panels.strip = Strip::None;
         if !self.rail_fits() {
@@ -54,11 +56,34 @@ impl CodeView {
         self.show_new_agent(window, cx);
     }
 
+    /// The same folders offered by Projects, including ones without an active agent.
     fn known_projects(&self, cx: &App) -> Vec<String> {
-        self.shell
-            .upgrade()
-            .map(|shell| shell.read(cx).state.code.board.projects())
-            .unwrap_or_default()
+        let Some(shell) = self.shell.upgrade() else {
+            return Vec::new();
+        };
+        shell
+            .read(cx)
+            .state
+            .code
+            .project_entries()
+            .into_iter()
+            .map(|entry| entry.folder)
+            .collect()
+    }
+
+    /// The project in front, as New agent's picker names it.
+    fn project_here(&self, known: &[String], cx: &App) -> Option<String> {
+        let here = self
+            .shell
+            .upgrade()?
+            .read(cx)
+            .state
+            .code
+            .current_project()?;
+        known
+            .iter()
+            .find(|project| sovra_core::code::projects::same(project, &here))
+            .cloned()
     }
 
     /// The folder the new agent will work in.
@@ -153,11 +178,16 @@ impl CodeView {
             .as_ref()
             .is_none_or(|project| !known.contains(project))
         {
-            self.new_agent.project = snapshot
-                .active
-                .as_ref()
-                .map(board::project_of)
-                .filter(|here| known.contains(here))
+            // A new agent starts in the project in front.
+            self.new_agent.project = self
+                .project_here(&known, cx)
+                .or_else(|| {
+                    snapshot
+                        .active
+                        .as_ref()
+                        .map(board::project_of)
+                        .filter(|here| known.contains(here))
+                })
                 .or_else(|| known.first().cloned());
         }
         let projects: Vec<Choice> = known
@@ -274,6 +304,7 @@ impl CodeView {
         let feature = Feature::new(self.new_agent.goal.read(cx).value().as_ref());
         self.dispatch(
             CodeCommand::StartAgent(AgentStart {
+                create_folder: false,
                 feature,
                 folder,
                 prompt,
@@ -356,6 +387,19 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) {
         match event {
+            CodeEvent::AgentFolderMissing { start } => {
+                self.ask_about_start(
+                    Asked {
+                        question: StartQuestion::CreateFolder {
+                            folder: start.folder.clone(),
+                        },
+                        start: Some(start.clone()),
+                        another: false,
+                        unfocused: true,
+                    },
+                    cx,
+                );
+            }
             CodeEvent::StartingPointNeeded {
                 start,
                 files,
@@ -421,7 +465,16 @@ impl CodeView {
         };
         match (answer, asked.start) {
             // Nothing was sent yet: the words are still in the box.
-            (StartAnswer::Wait | StartAnswer::Save, None) => {}
+            (StartAnswer::Wait | StartAnswer::Save | StartAnswer::Create, None) => {}
+            (StartAnswer::Create, Some(start)) => {
+                self.dispatch(
+                    CodeCommand::StartAgent(AgentStart {
+                        create_folder: true,
+                        ..start
+                    }),
+                    cx,
+                );
+            }
             (StartAnswer::Wait, Some(start)) => {
                 // Another start may be on its way: only this one is given up.
                 let title = board::title_for(&start.prompt);
@@ -645,7 +698,7 @@ impl CodeView {
                         )
                         .ghost()
                         .icon(IconName::FolderOpen)
-                        .tooltip("Any folder on this computer; a new one is made if it isn't there")
+                        .tooltip("Choose a folder on this computer")
                         .on_click(cx.listener(|view, _, window, cx| {
                             if !view.new_agent.elsewhere {
                                 // The folder box stays behind the chooser, so a path

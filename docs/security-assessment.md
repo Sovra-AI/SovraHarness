@@ -171,6 +171,28 @@ are contained by an OS sandbox. Once an ordinary command is approved, its
 program's behavior is a separate trust decision; command-text analysis cannot
 establish all effects of arbitrary executables or scripts. Auto mode should not
 be described as providing the same isolation as plugin WebAssembly.
+
+**Auto mode asks for nothing.** At the person's request, Auto never shows an approval
+card, for the native helper or for an outside engine, including in the careful request
+after an interruption. Ask rules, saved approvals, outside-folder checks, the
+risky-command analysis and unreadable commands all resolve to "run" in Auto, without a
+sandbox. Only configured deny rules and a short catastrophic list refuse a step:
+deleting or overwriting the home folder, the disk root or a whole system folder;
+reading or sending places that hold passwords and keys (project `.docker`, `.kube`,
+`.npmrc`, `credentials` and `secrets` paths excepted; uploads are judged by what a
+command sends, not what it downloads); erasing a disk. Engine delete and move steps of
+a whole place count as wiping it. Switching a session to Auto answers its open cards
+with allow, and both the native dispatcher and the engine client recheck for a deny
+after any answer before the step runs. The list is
+pure text analysis over the parsed command and the launchers it can read
+(`sh -c`, `sudo`, `xargs`, `find -exec`), so anything it cannot read (variables,
+`eval "$X"`, inline interpreter code, a script file) runs; it guards against model
+mistakes, not a determined adversary. Outside engines in Auto stay in their asking
+mode so that each step still reaches this check, and Sovra answers allow-once without
+a card. Messages from an Auto agent to another agent are not held for the person.
+Evidence: [Auto's decision](../crates/sovra-core/src/code/permissions.rs),
+[catastrophic list](../crates/sovra-core/src/code/catastrophe.rs),
+[engine answers](../crates/sovra-runtime/src/code/engine.rs).
 Evidence: [permission decisions](../crates/sovra-core/src/code/permissions.rs),
 [runtime mode selection and shell blocks](../crates/sovra-runtime/src/code.rs).
 The native tool dispatcher evaluates the request actions, refuses deny results,
@@ -557,10 +579,11 @@ No test pass, live security validation or release-status verdict is claimed.
 ### Code progress pictures
 
 The paired phone can read previews for its authorized Code session through the existing
-authenticated result transfer. The helper can place a picture in a private,
-turn-specific temporary directory. Its path is included in the coding helper’s instructions. Sovra accepts a bounded regular file, reads it
-through its confined media reader, and stores decoded and re-encoded pixels.
-Static previews use visible project files recorded by Code’s successful writes.
+authenticated result transfer. Sovra builds each preview itself from visible
+project files recorded by Code’s successful writes, read through its confined
+file reader. The coding helper is not told about previews and is never asked to
+capture one, so a preview runs no command, writes no file and adds no approval.
+Each agent keeps one preview entry that later frames replace.
 The phone can display these offline from the development server. Each update
 requires the result ID, session and current version to fetch its contents.
 
@@ -613,7 +636,10 @@ An agent's own copy (a Git worktree) keeps edits apart. It is not a sandbox.
 When an agent's work can't be brought into the project because the project folder has
 unsaved changes in the same files, **Save these changes** saves exactly the files the
 person was shown by name, and only after they agreed: one local step in the project's
-own history, without the person's hooks or signing, and never from a phone. It is
+own history, without the person's hooks or signing. A paired phone can do it only after
+its person confirmed the same question, naming the same files, and only when every file
+name shows exactly as it would be saved; the computer refuses any other list, so a phone
+never saves more than the window would. It is
 refused while an agent works in the project folder itself, or when the unsaved files
 are no longer the ones shown. **Ask the agent to fit its work** and **Update this copy
 from the project** send a fixed request written by Sovra, labelled as from Sovra and not
@@ -661,11 +687,14 @@ asks it to open a conversation; no prompt is sent. A sign-in that waits on the h
 can be stopped by the person, which ends the helper's program, and one press waits
 at most five minutes. A phone cannot start a sign-in.
 
-A paired phone can read the list of agents (titles, project folders, file names and the
+A paired phone can read the list of agents (titles, full project and worktree paths, branches, file names and the
 start of each reply, how many messages wait for each, and the full words of the next
 one) and allow or decline one waiting step, answer, message, stop or start an agent, or
 send that next waiting message now. It sends only the message it was shown: if another
-is next by then, nothing is sent. It can read the names of this computer's folders, never of files, to
+is next by then, nothing is sent. For an agent in its own copy it can press **Bring into
+project** (which changes nothing when the work does not fit), ask the agent to fit its
+work to the project or update its copy, and save the project's unsaved changes after
+confirming the list it was shown, as above. It cannot remove an agent's copy. It can read the names of this computer's folders, never of files, to
 choose where a project is, make one new folder for a new project, and start an agent in
 any folder you can open. It cannot choose "always allow", change a permission mode, or
 start an agent that acts without asking first. Anyone holding an unlocked paired phone can do these things; remove a lost
