@@ -26,6 +26,14 @@ fn phone_badge_and_disconnect_fit_all_supported_sizes(cx: &mut TestAppContext) {
             let (client, commands, events) = Client::loopback();
             cx.update(|cx| {
                 sovra_ui::init(client, cx);
+                // Exercise both badges together with the longest launcher name.
+                cx.set_global(sovra_ui::DevelopmentLaunch::new(
+                    1,
+                    "Claude",
+                    "A long session name that must leave room for the buttons",
+                    "",
+                    "",
+                ));
                 Theme::change(mode, None, cx);
                 design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
             });

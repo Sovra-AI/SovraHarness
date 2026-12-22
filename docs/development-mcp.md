@@ -4,8 +4,15 @@ How to inspect and operate the running native window from Codex or Claude Code
 after a one-shot `cargo xtask dev` launch.
 
 `cargo xtask dev` starts **Development mode** automatically in debug builds with
-`SOVRA_DEV=1`. The top bar says
-**Development mode** and opens Settings when clicked. Turn it off there to revoke
+`SOVRA_DEV=1`. The top bar shows **Development mode**. For a
+[named development launch](development.md#launch-and-rebuild), the button
+also shows who opened the window, for example **Development mode · Codex**
+(**Dev · Codex** in a narrow window). This name comes from the launcher and
+does not identify the connected MCP client. Click the button to verify the
+assistant, **Agent session**, Sovra process ID, goal and what to test.
+Press **Done** to return,
+or **Settings** to manage access. Release builds skip these details and open
+Settings directly. Turn Development mode off there to revoke
 control immediately, close connections, and remove the local endpoint. The next
 manual `cargo xtask dev` starts it on again.
 

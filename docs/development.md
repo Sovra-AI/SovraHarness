@@ -178,6 +178,33 @@ file watcher, save-triggered rebuild, or automatic relaunch. Rerun the command a
 source changes. Do not start `cargo watch`
 or a competing reload loop.
 
+The top bar shows the agent’s session name beside the current page and the
+tool that opened the window on the **Development mode** button. Click it to
+see **Agent session**, the Sovra process ID, **Goal** and **What to test**.
+**Done** returns to your work. **Settings** takes you to the controls for
+turning off access.
+
+For example, a Codex session named `WindowReview` launches this way.
+On Chat, the bar shows **Chat · WindowReview** and **Development mode · Codex**.
+
+```sh
+SOVRA_DEV_AGENT=codex SOVRA_DEV_SESSION=WindowReview \
+  SOVRA_DEV_GOAL='Show who opened Sovra.' \
+  SOVRA_DEV_TEST='Check that the session name matches the top bar.' cargo xtask dev --second
+```
+
+The [launch instructions](../AGENTS.md#manual-development-launch-all-agents)
+explain where to find the current session name in Claude Code, Codex, Grok
+and Agy. The launcher supplies the name and both notes. Sovra displays up to
+140 characters of each. Anyone viewing the window can see these details.
+Leave out private information. If the session has no verified name, omit it.
+The goal stays separate. Manual launches can omit all four variables.
+
+Showing an existing window keeps the details from launch. A rename appears
+on the next new launch with the updated name. Turning Development mode off
+hides the session name and button. Release builds ignore all four variables
+and retain direct access to Settings.
+
 Closing the window leaves that build running while agents or other work run in it
 ([what carries on](coding-agents.md#close-the-window-and-agents-carry-on)).
 When the earlier build is still running, `cargo xtask dev` builds nothing: it shows
