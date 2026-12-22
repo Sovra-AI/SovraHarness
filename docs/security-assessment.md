@@ -708,8 +708,17 @@ search engines. Sovra can also read public setup guides for that topic.
 The proposed path and results appear in chat history. Check the editable
 request before starting. The chosen helper receives the included chat context
 and web excerpts, which should be treated as untrusted references.
-The Git view reads local branch, worktree and commit information without
-fetching from a remote or switching branches.
+Opening Git, refreshing and reviewing a merge use local data. A paired
+phone can read branch names, worktree paths, commit details and changed file
+names for a known project. The desktop and phone can approve a local merge
+or a fast-forward pull after review. The computer rechecks the destination
+and reviewed commits. A pull can contact the configured upstream over HTTPS
+or SSH or read an absolute local path. Git prompts and credential helpers
+are disabled. SSH can use existing authentication. These actions never push,
+switch branches or remove the source worktree. Git hooks are disabled and
+new merge commits are unsigned. Use Git directly for required hooks or signing.
+Instructions are a personal checklist. Asking a helper sends the instructions
+as a normal coding message with that helper’s permissions.
 
 A paired phone can read the list of agents (titles, full project and worktree paths, branches, file names and the
 start of each reply, how many messages wait for each, and the full words of the next

@@ -71,7 +71,7 @@ Add keys under **Models → API keys**. They stay in your keychain. [Attach file
 
 On phones, [switch computers by name](docs/remote-control.md), dictate, switch models, share photos, approve commands or disconnect.
 
-[Explore branches and agents](docs/coding-agents.md) · [Set up SQLite or MySQL](docs/local-storage.md)
+[Review and merge branches](docs/coding-agents.md) · [Set up SQLite or MySQL](docs/local-storage.md)
 
 <p align="center">
   <img src="docs/assets/readme/icon-share.svg" alt="Share what you know" width="48">

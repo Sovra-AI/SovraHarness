@@ -12,6 +12,7 @@ mod git;
 mod goal;
 mod headless;
 mod instructions;
+mod integration;
 mod knowledge;
 mod leftovers;
 mod mention;
@@ -449,6 +450,7 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::Answer { .. }
         | CodeCommand::SetDevice { .. }
         | CodeCommand::NewBoardProject { .. }
+        | CodeCommand::Integrate(_)
         | CodeCommand::GitMap { .. }
         | CodeCommand::GitRefresh { .. }
         // A git action of its own, which refuses while an agent works in the folder.
@@ -691,6 +693,7 @@ impl CodeRuntime {
                 unsent: unsent::Unsent::default(),
                 live: HashMap::new(),
                 slash: HashMap::new(),
+                integrating: None,
                 git: HashMap::new(),
                 browse: HashMap::new(),
                 slash_runs: HashMap::new(),
@@ -912,6 +915,7 @@ struct Actor {
     slash: HashMap<String, Vec<sovra_core::code::SlashCommand>>,
     /// At most one git action per session, so two never fight over the index lock.
     git: HashMap<String, GitTask>,
+    integrating: Option<integration::Job>,
     /// The Files pane's requests per session, keyed by what they ask for: a newer
     /// request for the same folder, file or search replaces an older still running,
     /// while listings of different folders and reads run side by side, so refreshing
@@ -959,6 +963,9 @@ impl Drop for Actor {
         // Each record stays as last written: that is what they are for.
         self.records.abort();
         self.events.records.close();
+        if let Some(job) = self.integrating.take() {
+            job.task.abort();
+        }
         self.goals.stop_all();
         for (_, git) in self.git.drain() {
             git.task.abort();
@@ -2253,6 +2260,7 @@ impl Actor {
                 )
                 .await?;
             }
+            CodeCommand::Integrate(request) => self.integrate(*request),
             CodeCommand::GitMap { project, request } => self.git_map(project, request),
             CodeCommand::GitRefresh { session_id } => {
                 self.index(&session_id)?;
@@ -2960,6 +2968,9 @@ impl Actor {
     /// Whether a user's git action must wait. A running status refresh is cancelled
     /// instead, since every action ends with a fresh status anyway.
     fn git_busy(&mut self, session_id: &str) -> bool {
+        if self.integration_busy(session_id) {
+            return true;
+        }
         let Some(running) = self.git.get(session_id) else {
             return false;
         };
@@ -3772,6 +3783,11 @@ impl Actor {
         shown: Option<String>,
         automatic: bool,
     ) -> Result<(), String> {
+        if self.integration_busy(&session_id) {
+            return Err(
+                "Git is updating this project. Wait for it to finish, then send again.".into(),
+            );
+        }
         let prompt = prompt.trim().to_owned();
         if prompt.is_empty() {
             return Err("Describe what you'd like the helper to do.".into());
@@ -4948,6 +4964,12 @@ impl Actor {
     }
 
     async fn stop_all(&mut self) {
+        if let Some(job) = self.integrating.take() {
+            if !job.writing {
+                job.task.abort();
+            }
+            let _ = job.task.await;
+        }
         self.end_consoles(None).await;
         self.goals.stop_all();
         for (_, git) in self.git.drain() {

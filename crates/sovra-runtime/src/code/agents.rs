@@ -59,6 +59,11 @@ impl Actor {
         mut start: AgentStart,
         alike: Option<Alike>,
     ) -> Result<(), String> {
+        if self.updating(&start.folder) {
+            return Err(
+                "Git is updating this project. Wait for it to finish, then try again.".into(),
+            );
+        }
         if start.prompt.trim().is_empty() {
             return Err("Describe what you'd like the agent to do.".into());
         }

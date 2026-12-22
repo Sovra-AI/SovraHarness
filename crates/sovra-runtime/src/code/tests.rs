@@ -2549,3 +2549,67 @@ async fn git_map_reads_local_records_and_only_checks_open_folders() {
     }
     stop(client).await;
 }
+
+#[tokio::test]
+async fn git_integration_only_applies_the_reviewed_work_and_reports_progress() {
+    use sovra_core::code::integration::{Phase, Request};
+    let data = tempfile::tempdir().unwrap();
+    let repo = super::git::tests::repository();
+    let run = |args: &[&str]| {
+        let result = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "git {args:?}");
+    };
+    run(&["switch", "-c", "feature/cards"]);
+    let path = repo.path().join("cards.txt");
+    std::fs::write(&path, "ready").unwrap();
+    run(&["add", "cards.txt"]);
+    run(&["commit", "-qm", "Add cards"]);
+    run(&["switch", "main"]);
+    let client = client(&data.path().join("code"));
+    let session = open(&client, repo.path()).await;
+    let review = Request::read(&session.folder, "review".into(), Some("feature/cards"));
+    send(&client, CodeCommand::Integrate(Box::new(review)));
+    let CodeEvent::Integration(report) = next_matching(
+        &client,
+        |e| matches!(e,CodeEvent::Integration(r) if r.phase!=Phase::Checking),
+    )
+    .await
+    else {
+        unreachable!()
+    };
+    assert_eq!(report.phase, Phase::Ready, "{report:?}");
+    assert_eq!(report.commits, 1);
+    assert_eq!(report.files, ["cards.txt"]);
+    assert!(!path.exists());
+    let approve = report.confirmed("approved".into(), "Check the cards".into());
+    send(&client, CodeCommand::Integrate(Box::new(approve.clone())));
+    let mut progress = 0;
+    loop {
+        let CodeEvent::Integration(status) =
+            next_matching(&client, |e| matches!(e, CodeEvent::Integration(_))).await
+        else {
+            unreachable!()
+        };
+        if status.phase == Phase::Merging {
+            progress += 1;
+            continue;
+        }
+        assert_eq!(status.phase, Phase::Done, "{status:?}");
+        assert!(status.steps.len() >= 2);
+        break;
+    }
+    assert!(progress >= 2);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "ready");
+    send(&client, CodeCommand::Integrate(Box::new(approve)));
+    let _ = next_matching(
+        &client,
+        |e| matches!(e,CodeEvent::Integration(r) if r.phase==Phase::Blocked),
+    )
+    .await;
+    stop(client).await;
+}

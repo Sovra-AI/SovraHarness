@@ -432,7 +432,18 @@ or **Code → More → Who does the coding**, choose **Antigravity** when it is 
 Installation and sign-in happen on the computer. The helper ID is `antigravity`.
 [Google’s permission rules](code-tab.md#google-antigravity) also apply when starting from a phone.
 
-`agent` acts on one coding agent without it being open in the window. It carries
+When the agents response advertises `git_available`, use `act: "git"` with
+`action: "list"` for branches and upstream, or `"preview"` with a local
+`source` for a merge review. Match `git.project` and `git.request` on each
+read. Acknowledgment only starts the operation. Show `steps` and `message`
+until `phase` is `ready`, `done` or `blocked`. A replaced review requires
+a fresh check. To approve a ready review, send a new request ID,
+`confirmed: true`, `target` and `head` plus the reviewed `source` and `tip`
+for `"merge"`, or the reviewed `upstream` for `"pull"`. Optional merge
+`instructions` are limited to 2,000 UTF-8 bytes. Ask the person to confirm
+the steps first. See [Git on a project](coding-agents.md#how-projects-and-git-fit-together).
+
+`agent` acts on a coding agent or project without it being open in the window. It carries
 `generation`, `session` and `sequence` like a read. `request.act` is one of:
 
 | `act` | Fields | What it does |
@@ -445,6 +456,7 @@ Installation and sign-in happen on the computer. The helper ID is `antigravity`.
 | `send` | `agent`, `text` | Sends it a message, as the person |
 | `stop` | `agent` | Stops it |
 | `send_waiting` | `agent`, `message` (the `id` of its `next`) | Sends that message now, as **Send now** beside it does on the computer. Show `next.text` in full (let it scroll) above the button first, and say when `next.held` is true that it was held for the person to pass on. A working agent reads it at its next step; one that is not working starts on it. Refused in plain words when nothing waits, or when `message` is no longer its `next` (then nothing is sent; read the list again). An older computer answers `invalid_request`; only offer it when the card has a `next` |
+| `git` | `project`, `request` (new ID), `action` and review fields below | Reviews or updates a known project. Watch `agents.git` for progress and the outcome. |
 | `bring_in` | `agent` | **Bring into project** for an agent in its own copy whose row has `to_bring_in` true. Nothing in the project changes when the work does not fit: `blocked` and `copy_note` then say why. There is no confirmation, as on the computer. Refused in plain words while it works or waits for the person, when it works in the project itself, and when there is nothing new to bring in. An older computer answers `invalid_request`; only offer it when the row has `to_bring_in` |
 | `fit_to_project` | `agent` | Sends the agent Sovra's own request to fit its work to the project (when `blocked.kind` is `clash`) or to update its copy from it (when `behind` is true), as the window's button does. Refused in plain words otherwise, and while it works. The conversation and `copy_note` show one plain line for the request |
 | `save_project_changes` | `agent`, `files` (exactly `blocked.files`) | **Save these changes** for a row whose `blocked.kind` is `unsaved` and that has a `question`. Show `question` (every file it saves, let it scroll) and send only after the person confirms it. The computer refuses any list other than the one it showed, any file it could not show as it is, and any time an agent works in the project folder itself; files the project keeps only on this computer are never listed. `copy_note` then says the changes are saved, and `bring_in` can be pressed again |
@@ -528,7 +540,7 @@ test their readers against. Change a name there and the phone apps change with i
 | How much the helper asks | `Button` | `<choice>. Choose how much the helper asks before it acts`: it names the current choice, and pressing it opens or closes the list of choices |
 | The list of those choices, while open | `RadioGroup` | `How much the helper may do`; inside it each choice is a `Button` named `<choice>: <what it means>`, the current one `checked`. Pressing one sets it and closes the list |
 | The open project | `Button` | `Project <title>. Copy its folder path` |
-| Git | `Group` | `Git branches and worktrees`, with `Show Git for <name>` when choosing a project, or `Find a branch or worktree`, `Git filter: <label>` and `Refresh Git branches and worktrees` |
+| Git | `Group` | `Git branches and worktrees`, with `Show Git for <name>` when choosing a project, or `Find a branch or worktree`, `Git filter: <label>` and `Refresh Git branches and worktrees`. Choose `Review merge of <source> into <target>` or `Pull updates…` to open `Review Git changes`. Inspect the status before approving. |
 | Project preparation | `Status` | In Chat, folder lookup and web search progress with `Cancel project preparation`. The Code page then shows `Review your project` with the editable request and a separate Start action. |
 | The top bar | `Button` | `Projects`, `Git`, `Agents` (`Agents: 1 needs you · 2 working` when something is going on), `New agent`, `Files`, `Project <title>. Copy its folder path`, `Review changes: every file that differs from the last commit`, `More: name, model, thinking, language, instructions and git`, `<Run> this project`, `Deploy to <board>`, and, when the project has a board, `Runs on <name or name · address>. Change where it runs`; `Projects`, `Files`, `Review changes…` and `More: …` are `checked` while what they open is showing. In a narrow window `Agents` and `New agent` are absent (the projects list has `All agents`, and that page has `New agent`) and Review is a `Review changes: …` button under More instead |
 | The review | `Group` | `Review changes`; a text input `Compare with a branch or commit; empty for the last commit`, `Compare`, a `Status` saying how many files differ and how many are reviewed, and per file a `Figure` with its changes and a `Button` `Mark reviewed: <path>` (`Reviewed: <path>` once marked) |

@@ -32,6 +32,7 @@ pub mod goal;
 mod headless;
 pub mod held;
 pub mod inbox;
+pub mod integration;
 pub mod mention;
 mod mode;
 mod model_shown;
@@ -697,6 +698,7 @@ pub enum CodeCommand {
         /// The exact model ([`crate::raspberry_pi::Board`] id) when the person chose one.
         exact: Option<String>,
     },
+    Integrate(Box<integration::Request>),
     /// List branches and worktrees of a known project, without changing Git.
     GitMap {
         project: String,
@@ -830,6 +832,7 @@ pub enum CodeCommand {
 pub enum CodeEvent {
     /// Which project is in front and which were taken off the list, as saved.
     Projects(projects::ProjectChoice),
+    Integration(std::sync::Arc<integration::Report>),
     /// The newest requested project overview. It belongs to a folder, not an agent.
     GitMap(std::sync::Arc<git_map::Report>),
     /// A typed folder does not exist. `folder` is the full path, `~` expanded, to
@@ -1807,7 +1810,8 @@ impl CodeState {
             }
             // A suggested folder fills the Start page's folder box; no project
             // changes until the person accepts a folder.
-            CodeEvent::SessionIdle { .. }
+            CodeEvent::Integration(_)
+            | CodeEvent::SessionIdle { .. }
             | CodeEvent::FolderSuggested { .. }
             | CodeEvent::FolderMissing { .. }
             // The page that started the agent asks; nothing is kept here.

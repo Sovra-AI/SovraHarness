@@ -28,6 +28,7 @@ const MAX_REQUESTS_BYTES: usize = 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AgentOperation {
+    Git(Box<crate::code::integration::Request>),
     /// Show this agent on the computer, so the Code screen is about it.
     Open {
         agent: String,
@@ -115,6 +116,7 @@ impl AgentOperation {
         };
         let text = |value: &str| !value.trim().is_empty() && value.len() <= MAX_TEXT_BYTES;
         let valid = match self {
+            Self::Git(req) => req.valid() && folders::is_folder_path(&req.project),
             Self::Open { agent }
             | Self::Seen { agent }
             | Self::Stop { agent }
@@ -177,7 +179,8 @@ impl AgentOperation {
                 new_folder,
                 ..
             } => Some((folder, new_folder.as_deref())),
-            Self::Open { .. }
+            Self::Git(_)
+            | Self::Open { .. }
             | Self::SetHelper { .. }
             | Self::Seen { .. }
             | Self::Answer { .. }
@@ -204,6 +207,15 @@ impl AgentOperation {
                 .ok_or("That was already answered.")
         };
         Ok(match self {
+            Self::Git(req) => {
+                if !board.projects().contains(&req.project) {
+                    return Err("Choose a project already open on this computer.");
+                }
+                if !req.reviewed(board.integration.as_deref()) {
+                    return Err("Refresh Git and review these branches again before continuing.");
+                }
+                CodeCommand::Integrate(req.clone())
+            }
             Self::Open { agent } => {
                 known(agent)?;
                 CodeCommand::Resume {
@@ -415,6 +427,8 @@ pub fn agents(board: &AgentBoard, limit: Option<usize>) -> Value {
         json!({ "id": known.id, "name": known.name, "state": state, "label": state.label() })
     });
     json!({
+        "git_available": true,
+        "git": board.integration.as_deref(),
         "agents": cards
             .iter()
             .take(limit.unwrap_or(super::DEFAULT_PAGE).clamp(1, super::MAX_PAGE))
@@ -627,3 +641,50 @@ fn ask(ask: &AgentAsk, room: usize) -> Value {
 #[cfg(test)]
 #[path = "agents_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod git_tests {
+    use super::*;
+    use crate::code::integration::{Report, Request};
+    use std::sync::Arc;
+
+    #[test]
+    fn git_snapshots_are_the_mobile_contract_and_never_include_the_checklist() {
+        let fixtures: std::collections::BTreeMap<String, Report> =
+            serde_json::from_str(include_str!("../../tests/fixtures/git-operations.json")).unwrap();
+        for report in fixtures.values() {
+            let mut board = AgentBoard::default();
+            board.apply(
+                &crate::code::CodeEvent::Integration(Arc::new(report.clone())),
+                crate::Timestamp(1),
+            );
+            let response = agents(&board, None);
+            assert_eq!(response["git_available"], true);
+            assert_eq!(response["git"], json!(report));
+            assert!(response["git"].get("instructions").is_none());
+        }
+    }
+
+    #[test]
+    fn git_requires_explicit_consent_and_a_known_project() {
+        let wire = json!({"act":"git","project":"/projects/garden","request":"phone-1","action":"preview","source":"feature/alerts"});
+        let operation: AgentOperation = serde_json::from_value(wire).unwrap();
+        operation.validate().unwrap();
+        assert!(operation.command(&AgentBoard::default()).is_err());
+        let mut value = json!({"act":"git","project":"/projects/garden","request":"phone-2",
+            "action":"merge","source":"feature/alerts","target":"main","head":"a".repeat(40),
+            "tip":"b".repeat(40),"instructions":"Check the small screen."});
+        let read = |v: Value| serde_json::from_value::<AgentOperation>(v).unwrap();
+        assert!(read(value.clone()).validate().is_err());
+        value["confirmed"] = json!(true);
+        read(value.clone()).validate().unwrap();
+        value["extra"] = json!("ignored?");
+        assert!(serde_json::from_value::<AgentOperation>(value).is_err());
+        let list = AgentOperation::Git(Box::new(Request::read(
+            "/projects/garden",
+            "phone-3".into(),
+            None,
+        )));
+        assert_eq!(json!(list)["action"], "list");
+    }
+}

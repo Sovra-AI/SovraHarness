@@ -2,6 +2,8 @@
 //! Expanding an entry is read-only. Opening an agent hands off to the same
 //! conversation and Git controls as the Agents page.
 
+mod review;
+
 use super::*;
 use sovra_core::code::{
     git_map::{BranchRow, Repository},
@@ -24,6 +26,7 @@ pub(super) struct View {
     project: Option<String>,
     request: u64,
     error: Option<String>,
+    review: review::Flow,
     filter: Filter,
     selected: Option<usize>,
     limit: usize,
@@ -37,6 +40,7 @@ impl View {
             project: None,
             request: 0,
             error: None,
+            review: review::Flow::default(),
             filter: Filter::All,
             selected: Some(0),
             limit: PAGE_SIZE,
@@ -136,6 +140,19 @@ impl CodeView {
             self.git_map.limit = PAGE_SIZE;
             self.git_map.selected = Some(0);
             self.request_git_map(project.folder.clone(), cx);
+        }
+        if let Some(panel) = self.git_review(&project.folder, cx) {
+            return div()
+                .id("code-git-review-scroll")
+                .role(Role::Group)
+                .aria_label("Review Git changes")
+                .test_support()
+                .size_full()
+                .min_h_0()
+                .min_w_0()
+                .overflow_y_scroll()
+                .child(panel)
+                .into_any_element();
         }
         let report = self
             .shell
@@ -272,6 +289,29 @@ impl CodeView {
             .min_w_0()
             .gap(t.space.small)
             .child(message(&count, cx))
+            .children(repo.rows.first().and_then(|row| row.branch.as_ref()).map(|target| {
+                let name = visible(target);
+                let hint = format!("Merge into {name} · Choose a branch below to review its changes.");
+                let pull = design::button("code-git-pull", "Pull updates…", cx)
+                    .tooltip("Review the remote branch before bringing updates into this project")
+                    .on_click(cx.listener(|view, _, window, cx| view.begin_git_review(None, window, cx)));
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(t.space.small)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .flex_basis(t.layout.side_panel_width)
+                            .whitespace_normal()
+                            .sovra_text(TextRole::Body, cx)
+                            .child(hint),
+                    )
+                    .child(pull)
+            }))
             .child(
                 Input::new(&self.git_map.search)
                     .id("code-git-search")
@@ -342,7 +382,44 @@ impl CodeView {
                         })
                 })
                 .collect::<Vec<_>>();
-            body = body.child(self.git_branch(row, index, &agents, cx));
+            let branch = self.git_branch(row, index, &agents, cx);
+            let destination = repo.rows.first().and_then(|entry| entry.branch.as_ref());
+            if let (Some(source), Some(target)) = (&row.branch, destination)
+                && source != target
+                && row.commit.is_some()
+            {
+                let label = format!(
+                    "Review merge of {} into {}",
+                    visible(source),
+                    visible(target)
+                );
+                let source = source.clone();
+                body = body.child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(t.space.small)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex_basis(t.layout.side_panel_width)
+                                .child(branch),
+                        )
+                        .child(
+                            design::button(format!("code-git-merge-{index}"), "Review merge", cx)
+                                .accessibility_label(label.clone())
+                                .tooltip(label)
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    view.begin_git_review(Some(&source), window, cx);
+                                })),
+                        ),
+                );
+            } else {
+                body = body.child(branch);
+            }
         }
         if section.is_none() {
             let words = if query.is_empty() {

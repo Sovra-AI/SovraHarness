@@ -694,6 +694,8 @@ impl AgentCard {
 /// Every session's card.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AgentBoard {
+    /// Latest review or progress, shared with paired devices. Never stores instructions.
+    pub integration: Option<std::sync::Arc<super::integration::Report>>,
     cards: BTreeMap<String, AgentCard>,
     /// The runtime's saved sessions arrived; until then an empty board means
     /// "not looked yet", not "no agents".
@@ -723,6 +725,10 @@ impl AgentBoard {
                 .filter(|(_, card)| same_folder(&card.project, project))
                 .map(|(id, card)| (id.clone(), card.clone()))
                 .collect(),
+            integration: self
+                .integration
+                .clone()
+                .filter(|r| same_folder(&r.project, project)),
             loaded: self.loaded,
             helpers: self.helpers.clone(),
             signed_out: self.signed_out.clone(),
@@ -1027,6 +1033,10 @@ impl AgentBoard {
     /// Folds one event. Returns the session whose card may have changed.
     pub fn apply<'e>(&mut self, event: &'e CodeEvent, now: Timestamp) -> Option<&'e str> {
         match event {
+            CodeEvent::Integration(report) => {
+                self.integration = Some(report.clone());
+                None
+            }
             CodeEvent::Loaded { sessions, .. } => {
                 self.loaded = true;
                 self.cards

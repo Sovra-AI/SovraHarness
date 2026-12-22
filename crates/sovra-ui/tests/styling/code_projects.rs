@@ -308,3 +308,99 @@ fn git_tab_follows_the_project_and_filters_local_branches(cx: &mut TestAppContex
         );
     }
 }
+
+#[gpui_kit::test]
+fn git_review_waits_for_approval_and_preserves_the_exact_branches_at_every_size(
+    cx: &mut TestAppContext,
+) {
+    use sovra_core::code::{
+        git_map,
+        integration::{Action, Phase, Report},
+    };
+    for at in SIZES {
+        let desk = two_projects(cx, at);
+        desk.draw(cx, |window, cx| {
+            window.click("code-git-map", cx);
+            window.render_frame(cx);
+        });
+        let CodeCommand::GitMap { project, request } = take(&desk.commands) else {
+            panic!("expected branch list")
+        };
+        let repo = git_map::Repository::parse(
+            PROJECT,
+            "worktree /projects/garden\0HEAD abc\0branch refs/heads/main\0\0",
+            "main\0abc\0\0\0First\nfeature/alerts\0def\0\0\0Add alerts\n",
+        )
+        .unwrap();
+        desk.deliver(
+            CodeEvent::GitMap(std::sync::Arc::new(git_map::Report {
+                project,
+                request,
+                result: Ok(Some(repo)),
+            })),
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            reveal(window, "code-git-scroll", "code-git-merge-1", cx);
+            window.click("code-git-merge-1", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("git-review-approve").is_none());
+        });
+        let CodeCommand::Integrate(preview) = take(&desk.commands) else {
+            panic!("expected a preview")
+        };
+        assert_eq!(preview.action, Action::Preview);
+        assert_eq!(preview.source, "feature/alerts");
+        let mut report = Report::start(&preview);
+        report.target = "main".into();
+        report.head = "a".repeat(40);
+        report.tip = "b".repeat(40);
+        report.commits = 1;
+        report.files = vec!["alerts.md".into()];
+        report.finish(Phase::Ready, "Check the changes");
+        desk.deliver(
+            CodeEvent::Integration(std::sync::Arc::new(report.clone())),
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            reveal(window, "code-git-review-scroll", "git-review-route", cx);
+            assert_eq!(
+                window.find("git-review-route").label(),
+                Some("feature/alerts  →  main")
+            );
+            reveal(window, "code-git-review-scroll", "git-review-approve", cx);
+            window.click("git-review-approve", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("git-review-approve").is_none());
+        });
+        let CodeCommand::Integrate(merge) = take(&desk.commands) else {
+            panic!("expected one merge")
+        };
+        assert!(merge.reviewed(Some(&report)));
+        assert_eq!(merge.action, Action::Merge);
+        let mut progress = Report::start(&merge);
+        progress.step("Combining changes");
+        desk.deliver(CodeEvent::Integration(std::sync::Arc::new(progress)), cx);
+        desk.draw(cx, |window, cx| {
+            reveal(window, "code-git-review-scroll", "git-review-status", cx);
+            assert_eq!(
+                window.find("git-review-status").label(),
+                Some("Combining changes")
+            );
+        });
+        let mut done = Report::start(&merge);
+        done.finish(Phase::Done, "Merged into main");
+        desk.deliver(CodeEvent::Integration(std::sync::Arc::new(done)), cx);
+        desk.draw(cx, |window, cx| {
+            reveal(window, "code-git-review-scroll", "git-review-status", cx);
+            assert_eq!(
+                window.find("git-review-status").label(),
+                Some("Merged into main")
+            );
+            reveal(window, "code-git-review-scroll", "git-review-back", cx);
+            window.click("git-review-back", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("git-review-approve").is_none());
+        });
+    }
+}

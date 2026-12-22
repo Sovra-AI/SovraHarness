@@ -1327,6 +1327,9 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) {
         self.code_revision = self.code_revision.wrapping_add(1);
+        if let CodeEvent::Integration(report) = event {
+            self.observe_integration(report, cx);
+        }
         let answered = self
             .pending
             .as_ref()
@@ -1538,6 +1541,7 @@ impl CodeView {
             | CodeEvent::Folder { .. }
             | CodeEvent::FilesFound { .. }
             | CodeEvent::FileFailed { .. }
+            | CodeEvent::Integration(_)
             | CodeEvent::GitMap(_)
             | CodeEvent::Git { .. }
             | CodeEvent::GitFailed { .. }

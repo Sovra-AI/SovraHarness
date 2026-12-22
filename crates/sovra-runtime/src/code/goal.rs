@@ -623,6 +623,7 @@ mod tests {
             unsent: super::super::unsent::Unsent::default(),
             live: HashMap::new(),
             slash: HashMap::new(),
+            integrating: None,
             git: HashMap::new(),
             browse: HashMap::new(),
             slash_runs: HashMap::new(),

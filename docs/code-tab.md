@@ -738,7 +738,9 @@ remains available.
 Each folder you open is a project. Press **Projects** and choose a folder to
 see just its agents. Other agents keep working. **All projects** groups them by
 folder. Open **Git** to see the selected project’s branches, worktrees and
-agents together. See [Projects](coding-agents.md#projects).
+agents together. Choose **Review merge** to see what a feature will change,
+or **Pull updates…** to bring in remote work. See
+[Review and merge a branch](coding-agents.md#how-projects-and-git-fit-together).
 
 To add one, press **Projects → New project → Choose a folder…** and browse for a
 folder or Git repository. You can also type a full path and press **Open folder**.

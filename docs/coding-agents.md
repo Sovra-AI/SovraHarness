@@ -356,6 +356,32 @@ selected, pick a project. The view follows your selection in **Projects**.
 - **Refresh** reads the local repository again. It leaves files and branches
   alone and does not contact a remote. Tracking information reflects the
   last fetch. Change details are available for folders open in Sovra.
+- **Pull updates…** shows which remote branch feeds the current branch.
+  Confirm to download its updates. Sovra uses a
+  [fast-forward only](https://git-scm.com/docs/git-pull) update. If both sides
+  have new work, the remote tracking information may change, but your branch
+  stays where it is. Review the two histories in Git before continuing.
+
+To bring a finished feature into the project, commit the work you want to
+include in the feature folder. Open the project folder that should receive it.
+
+1. Choose **Review merge** on a worktree or another branch. Check the arrow
+   points to the branch you want to update. Review the commit count and files.
+   The [preview](https://git-scm.com/docs/git-merge-tree) leaves the working
+   files untouched.
+2. Optionally enter instructions, such as “Run the tests and check sign-in”.
+   Follow them yourself or choose **Ask helper** when an idle helper is on
+   that branch. Review its reply and open the review again. Confirm the steps
+   are done. Sovra relies on your confirmation and never runs the text as Git.
+3. Choose **Merge now**. Follow the checks and result on screen. Sovra can
+   [move the branch forward or create a merge commit](https://git-scm.com/docs/git-merge).
+   It keeps the source branch and worktree and never pushes.
+
+If Git stops, read the reason. Commit or set aside local changes in the
+destination, finish any existing Git operation, or resolve conflicting edits
+on the feature branch. Choose **Check again** for a fresh review. A changed
+commit needs a new approval. On a paired phone, open **Git** for the project
+in **Agents**. The computer does the checks and updates.
 
 When two helpers work on one feature, give both the same **Overall goal**.
 To keep their edits separate, give each an **Own copy**. Check the branch
