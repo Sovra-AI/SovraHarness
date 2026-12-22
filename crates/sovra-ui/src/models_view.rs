@@ -176,6 +176,7 @@ pub struct ModelsView {
     /// New versions of Sovra, for Settings' "Sovra version" section.
     pub(crate) updates: sovra_core::updates::UpdateState,
     pub(crate) remote_name: Entity<InputState>,
+    remote_name_loaded: bool,
     pub(crate) remote_control: sovra_core::remote_control::RemoteState,
     pub(crate) remote_only: bool,
     pub(crate) remote_revoked_generation: Option<sovra_core::group::DeviceId>,
@@ -425,7 +426,8 @@ impl ModelsView {
             whatsapp_form,
             development: sovra_core::development::DevelopmentState::default(),
             updates: sovra_core::updates::UpdateState::default(),
-            remote_name: cx.new(|cx| InputState::new(window, cx).placeholder("Work or Personal")),
+            remote_name: cx.new(|cx| InputState::new(window, cx).placeholder("Home or Work")),
+            remote_name_loaded: false,
             remote_control: sovra_core::remote_control::RemoteState::default(),
             remote_only: false,
             remote_revoked_generation: None,
@@ -1716,6 +1718,17 @@ impl Render for ModelsView {
 
 impl ModelsView {
     fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // Populate once. Phone status events and save replies can arrive while
+        // the person is already editing the next name.
+        if !self.remote_name_loaded
+            && let Some(name) = &self.remote_control.computer_name
+        {
+            self.remote_name_loaded = true;
+            if self.remote_name.read(cx).value().is_empty() {
+                self.remote_name
+                    .update(cx, |input, cx| input.set_value(name.clone(), window, cx));
+            }
+        }
         if let Some(context_text) = self.pending_context_sync.take() {
             self.always_context_input.update(cx, |input, cx| {
                 input.set_value(context_text, window, cx);

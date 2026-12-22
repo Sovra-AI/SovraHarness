@@ -524,11 +524,11 @@ fn background_continuation_keeps_the_original_request_and_undo_boundary() {
 #[test]
 fn the_unused_settings_note_is_in_the_conversation_once() {
     let mut transcript = super::CodeTranscript::default();
-    let note = format!("{}: share.", super::UNUSED_SETTINGS);
+    let note = super::unused_settings_note("opencode.json", false, &["share".into()]);
     for text in [note.as_str(), "Trying again.", &note, "Trying again."] {
         transcript.notice(text);
     }
-    let changed = format!("{}: theme.", super::UNUSED_SETTINGS);
+    let changed = super::unused_settings_note("opencode.json", false, &["theme".into()]);
     transcript.notice(&changed);
     let said: Vec<&str> = transcript
         .entries
@@ -776,4 +776,19 @@ fn goals_belong_to_known_sessions_and_reload_discards_stale_state() {
         sandboxed: false,
     });
     assert!(state.goals.is_empty());
+}
+
+#[test]
+fn unused_settings_are_said_in_plain_words_naming_the_file() {
+    let keys = ["autoupdate".to_owned(), "share".to_owned()];
+    let own = super::unused_settings_note("~/.config/opencode/opencode.jsonc", true, &keys);
+    assert_eq!(
+        own,
+        "Some settings in your OpenCode file (~/.config/opencode/opencode.jsonc) don't apply in Sovra: autoupdate, share."
+    );
+    assert!(super::is_unused_settings_note(&own));
+    assert!(super::is_unused_settings_note(
+        &super::unused_settings_note("opencode.json", false, &keys)
+    ));
+    assert!(!super::is_unused_settings_note("Trying again."));
 }

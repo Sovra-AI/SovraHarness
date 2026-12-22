@@ -171,6 +171,28 @@ are contained by an OS sandbox. Once an ordinary command is approved, its
 program's behavior is a separate trust decision; command-text analysis cannot
 establish all effects of arbitrary executables or scripts. Auto mode should not
 be described as providing the same isolation as plugin WebAssembly.
+
+**Auto mode asks for nothing.** At the person's request, Auto never shows an approval
+card, for the native helper or for an outside engine, including in the careful request
+after an interruption. Ask rules, saved approvals, outside-folder checks, the
+risky-command analysis and unreadable commands all resolve to "run" in Auto, without a
+sandbox. Only configured deny rules and a short catastrophic list refuse a step:
+deleting or overwriting the home folder, the disk root or a whole system folder;
+reading or sending places that hold passwords and keys (project `.docker`, `.kube`,
+`.npmrc`, `credentials` and `secrets` paths excepted; uploads are judged by what a
+command sends, not what it downloads); erasing a disk. Engine delete and move steps of
+a whole place count as wiping it. Switching a session to Auto answers its open cards
+with allow, and both the native dispatcher and the engine client recheck for a deny
+after any answer before the step runs. The list is
+pure text analysis over the parsed command and the launchers it can read
+(`sh -c`, `sudo`, `xargs`, `find -exec`), so anything it cannot read (variables,
+`eval "$X"`, inline interpreter code, a script file) runs; it guards against model
+mistakes, not a determined adversary. Outside engines in Auto stay in their asking
+mode so that each step still reaches this check, and Sovra answers allow-once without
+a card. Messages from an Auto agent to another agent are not held for the person.
+Evidence: [Auto's decision](../crates/sovra-core/src/code/permissions.rs),
+[catastrophic list](../crates/sovra-core/src/code/catastrophe.rs),
+[engine answers](../crates/sovra-runtime/src/code/engine.rs).
 Evidence: [permission decisions](../crates/sovra-core/src/code/permissions.rs),
 [runtime mode selection and shell blocks](../crates/sovra-runtime/src/code.rs).
 The native tool dispatcher evaluates the request actions, refuses deny results,
@@ -236,6 +258,8 @@ distribution URL from the official publication record. The camera handoff
 carries a public URL. The phone handles the install and pairing separately.
 
 **Phone control: layered authorization and replay defenses.**
+The optional computer name is a display label in the pairing code and authenticated Hello reply. Sovra stores it separately from the phone list. Clearing or changing it leaves the desktop key and permissions intact.
+
 The runtime ties requests to the transport-reported peer and live activation.
 The session guard requires the exact activation, connection session and next
 sequence, refusing repeats, gaps and old sessions. It renews after 4096 requests
@@ -557,10 +581,11 @@ No test pass, live security validation or release-status verdict is claimed.
 ### Code progress pictures
 
 The paired phone can read previews for its authorized Code session through the existing
-authenticated result transfer. The helper can place a picture in a private,
-turn-specific temporary directory. Its path is included in the coding helper’s instructions. Sovra accepts a bounded regular file, reads it
-through its confined media reader, and stores decoded and re-encoded pixels.
-Static previews use visible project files recorded by Code’s successful writes.
+authenticated result transfer. Sovra builds each preview itself from visible
+project files recorded by Code’s successful writes, read through its confined
+file reader. The coding helper is not told about previews and is never asked to
+capture one, so a preview runs no command, writes no file and adds no approval.
+Each agent keeps one preview entry that later frames replace.
 The phone can display these offline from the development server. Each update
 requires the result ID, session and current version to fetch its contents.
 
@@ -579,11 +604,31 @@ computer. Approved terminal commands, plugins and connected services are not lim
 it, and anyone who can read the data folder can read the copied files there. What a chat
 looks up is still sent to the AI that chat uses.
 
-Sharing a project with a group sends one text document. The person sees its text first;
-the preview stops after 6,000 characters and says how many more words are sent. It holds
-the project's instructions and switched-on notes, and the saved work and chats the person
-ticked. Names of switched-on files and folders are included. Their contents, their locations and remembered details are
-not. It then follows the rules for every document shared with that group.
+The selected AI receives a bounded project inventory including enabled source names,
+active cards, recent meeting excerpts, coding workspace names and excerpts of saved work from the project's
+chats. A coding link grants no file or terminal access. Project tools check current
+membership and board revision. Chat can add and move cards. A dedicated document
+question such as `Ask files: What is due?` in ordinary project chat uses a fresh
+session with only scoped file readers. Sovra rechecks the source version and access
+before appending indexed references. Saved replies and paired phones retain the text
+and references even after access changes. References do not verify an AI's reasoning.
+
+An authenticated paired phone can list projects and meetings, read a selected
+meeting and save notes and actions. Each save checks the meeting revision.
+Action detection runs locally. A project chat can read that project's meeting
+notes, while document-only lookups exclude them. The bell and system alerts
+may show project names, to-do titles and times on paired or locked devices.
+Meeting records stay out of Group copies. Selected cards can include meeting
+titles and actions, and selected chats and saved work can quote notes.
+
+Sharing sends one reviewed text copy to the selected group or person. Each preview
+page holds up to 6,000 bytes and the whole copy up to 512 KB. It includes instructions,
+active notes other than an incoming group copy, and enabled file and folder names.
+Sharing omits file contents, local paths, coding links and remembered details.
+Active board cards, saved work and chats require explicit selection on each version.
+These selections can contain quoted file text or sensitive information. Review every
+page. Sovra rechecks membership, permission, recipient and the previous version
+under the group write lock. Group document rules apply after sending.
 
 ### Many coding agents
 
@@ -613,7 +658,10 @@ An agent's own copy (a Git worktree) keeps edits apart. It is not a sandbox.
 When an agent's work can't be brought into the project because the project folder has
 unsaved changes in the same files, **Save these changes** saves exactly the files the
 person was shown by name, and only after they agreed: one local step in the project's
-own history, without the person's hooks or signing, and never from a phone. It is
+own history, without the person's hooks or signing. A paired phone can do it only after
+its person confirmed the same question, naming the same files, and only when every file
+name shows exactly as it would be saved; the computer refuses any other list, so a phone
+never saves more than the window would. It is
 refused while an agent works in the project folder itself, or when the unsaved files
 are no longer the ones shown. **Ask the agent to fit its work** and **Update this copy
 from the project** send a fixed request written by Sovra, labelled as from Sovra and not
@@ -647,10 +695,21 @@ an existing empty history gets its index put back. When Git has no name or email
 configured, Sovra sets "Sovra" and `sovra@localhost` in that project's own Git
 settings after a save that worked.
 
-Signing in to Claude, Codex, Grok or OpenCode from Code runs that tool's own sign-in:
-the sign-in the tool offers over the Agent Client Protocol (`authenticate`), or its
+Google Antigravity runs the locally installed `agy acp --process-per-session --disable-telemetry`
+in the selected checkout. Its CLI manages authentication. Prompts, code, tool
+results and related context may go to Google and tools configured in that CLI.
+The telemetry flag does not make the service offline. **Set up** opens Google’s
+guide. Sovra does not install Antigravity or modify its permission rules.
+[Antigravity’s own settings](https://antigravity.google/docs/permissions/?tab=cli)
+can permit workspace edits, sandboxed commands and project hooks without
+a request reaching Sovra. Sovra applies its controls only to requests the CLI
+sends. It requests `plan` for planning and `default` otherwise. It blocks work if
+mode selection fails, and refuses a recovery turn requiring guaranteed review.
+
+Signing in to Claude, Codex, Grok, OpenCode or Antigravity uses the tool’s own sign-in.
+Sovra uses the sign-in the tool offers over the Agent Client Protocol (`authenticate`), or its
 own login command (`claude auth login`, `codex login`, `grok login`,
-`opencode auth login`) in a terminal inside Sovra. The program is found by name on the
+`opencode auth login` or `agy login`) in a terminal inside Sovra. The program is found by name on the
 person's `PATH` and in the folders these tools install into; the command and its
 arguments are fixed in Sovra and cannot be changed by a plugin, a project or a phone.
 It runs unsandboxed as the person, like their own terminal. What is typed goes to that
@@ -661,14 +720,42 @@ asks it to open a conversation; no prompt is sent. A sign-in that waits on the h
 can be stopped by the person, which ends the helper's program, and one press waits
 at most five minutes. A phone cannot start a sign-in.
 
-A paired phone can read the list of agents (titles, project folders, file names and the
+When Chat prepares a new coding project, a named folder lookup scans local
+directory names under the home folder, up to five levels deep. It skips hidden
+directories and symbolic links while scanning. An explicit path or picked
+folder is checked directly. The lookup reads no project file contents. Requested
+web research uses the web search setting and skill. The query is built from
+recognized public topics, without sending the folder path or conversation to
+search engines. Sovra can also read public setup guides for that topic.
+The proposed path and results appear in chat history. Check the editable
+request before starting. The chosen helper receives the included chat context
+and web excerpts, which should be treated as untrusted references.
+Opening Git, refreshing and reviewing a merge use local data. A paired
+phone can read branch names, worktree paths, commit details and changed file
+names for a known project. The desktop and phone can approve a local merge
+or a fast-forward pull after review. The computer rechecks the destination
+and reviewed commits. A pull can contact the configured upstream over HTTPS
+or SSH or read an absolute local path. Git prompts and credential helpers
+are disabled. SSH can use existing authentication. These actions never push,
+switch branches or remove the source worktree. Git hooks are disabled and
+new merge commits are unsigned. Use Git directly for required hooks or signing.
+Instructions are a personal checklist. Asking a helper sends the instructions
+as a normal coding message with that helper’s permissions.
+
+A paired phone can read the list of agents (titles, full project and worktree paths, branches, file names and the
 start of each reply, how many messages wait for each, and the full words of the next
 one) and allow or decline one waiting step, answer, message, stop or start an agent, or
 send that next waiting message now. It sends only the message it was shown: if another
-is next by then, nothing is sent. It can read the names of this computer's folders, never of files, to
+is next by then, nothing is sent. For an agent in its own copy it can press **Bring into
+project** (which changes nothing when the work does not fit), ask the agent to fit its
+work to the project or update its copy, and save the project's unsaved changes after
+confirming the list it was shown, as above. It cannot remove an agent's copy. It can read the names of this computer's folders, never of files, to
 choose where a project is, make one new folder for a new project, and start an agent in
-any folder you can open. It cannot choose "always allow", change a permission mode, or
-start an agent that acts without asking first. Anyone holding an unlocked paired phone can do these things; remove a lost
+any folder you can open. The agent controls cannot choose "always allow" or
+change a permission mode. New agents start in **Ask first**. A paired phone can
+switch an idle agent to Sovra or a ready helper by ID. This preserves the agent’s
+permissions and can change which service receives later requests. External helpers
+such as Antigravity can act under their own rules without asking Sovra. Anyone holding an unlocked paired phone can do these things; remove a lost
 phone under **Remote control**.
 
 ### Concurrent development windows

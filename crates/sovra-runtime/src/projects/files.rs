@@ -111,9 +111,11 @@ impl Allowed {
 
     fn nothing(&self) -> String {
         match &self.scope {
-            FileScope::Project { name, .. } => format!(
-                "The project \"{name}\" has no files to read yet. The person can press Add in the project. Files outside it are not read in this chat."
+            FileScope::Project { name, sources, .. } if sources.iter().any(|(_, on)| *on) => format!(
+                "The project {name} has enabled sources but their index is unavailable or still being prepared. Check Projects for reading status. Do not report an empty project."
             ),
+            FileScope::Project { name, sources, .. } if !sources.is_empty()=>format!("All file sources in {name} are switched off. Turn one on in Projects."),
+            FileScope::Project { name, .. } => format!("The project {name} has no files to read yet. The person can press Add in the project. Check saved work and the board separately."),
             FileScope::Ordinary { .. } => {
                 "No connected folder is available in this chat. Folders kept to a project are read only in that project's chats.".into()
             }
@@ -151,6 +153,26 @@ impl ScopedFiles {
 
 #[async_trait::async_trait]
 impl IndexedFiles for ScopedFiles {
+    async fn citation_path(&self, passage: &IndexPassage) -> Result<String, IndexError> {
+        let Some(allowed) = self.allowed().await? else {
+            return Ok(passage.path.clone());
+        };
+        if !allowed.file(&passage.reference.root_id, &passage.path) {
+            return Err(elsewhere());
+        }
+        let root = allowed
+            .roots
+            .get(&passage.reference.root_id)
+            .ok_or_else(elsewhere)?;
+        if let FileScope::Project { home, .. } = &allowed.scope
+            && home.as_ref() != Some(root)
+            && let Some(folder) = root.file_name()
+        {
+            return Ok(format!("{}/{}", folder.to_string_lossy(), passage.path));
+        }
+        Ok(passage.path.clone())
+    }
+
     async fn propose_knowledge(
         &self,
         draft: GraphDraft,
@@ -306,6 +328,13 @@ impl IndexedFiles for ScopedFiles {
     async fn folders(&self) -> Result<Vec<IndexedRoot>, IndexError> {
         let mut folders = self.inner.folders().await?;
         if let Some(allowed) = self.allowed().await? {
+            // A scan can include a switched-off child folder or note.
+            // Its progress path and diagnostic strings are not scoped.
+            for folder in &mut folders {
+                folder.progress.current = None;
+                folder.progress.activity = None;
+                folder.issues.clear();
+            }
             folders.retain(|root| allowed.roots.contains_key(&root.id));
         }
         Ok(folders)
@@ -320,6 +349,21 @@ impl IndexedFiles for ScopedFiles {
         };
         query.filter.roots = roots;
         query.filter.hidden = allowed.hidden();
+        if let FileScope::Project {
+            home: Some(home),
+            sources,
+            ..
+        } = &allowed.scope
+            && let Some((id, _)) = allowed.roots.iter().find(|(_, path)| *path == home)
+        {
+            let paths = sources
+                .iter()
+                .filter(|(_, on)| *on)
+                .filter_map(|(file, _)| file.strip_prefix(home).ok())
+                .filter_map(|path| path.to_str().map(str::to_owned))
+                .collect();
+            query.filter.only_files = Some((id.clone(), paths));
+        }
         let by_directory = query.group_by == Some(CatalogGroupBy::Directory);
         let mut page = self.inner.catalogue(query).await?;
         let listed = page.files.len();

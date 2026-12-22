@@ -40,6 +40,7 @@ impl RuntimeStatus {
             | Event::Models(_)
             | Event::Skills(_)
             | Event::KnowledgeMapped { .. }
+            | Event::ProjectPrepared(_)
             | Event::Explored { .. }
             | Event::FileIndex(_)
             | Event::Teams(_)

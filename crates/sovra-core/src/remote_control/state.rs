@@ -17,6 +17,7 @@ pub enum RemoteCommand {
     Stop,
     PairAnother,
     NamedPairing(String),
+    SaveComputerName(String),
     CancelPairing,
     Forget {
         device: DeviceId,
@@ -30,6 +31,10 @@ pub enum RemoteCommand {
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct RemoteState {
+    /// None preserves a label from a code issued before names were saved.
+    /// An explicit empty string asks paired phones to use their default.
+    pub computer_name: Option<String>,
+    pub name_error: Option<String>,
     pub generation: Option<DeviceId>,
     /// Off for the moment, against the person's wish: after a sleep or a failed start
     /// Sovra tries again by itself.

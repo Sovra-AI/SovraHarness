@@ -38,10 +38,14 @@ pub(super) const TOOL_NAMES: &[&str] = &[
 
 struct IndexTool {
     reader: Arc<dyn IndexedFiles>,
+    references: crate::document_references::References,
     operation: Operation,
 }
 
-pub(super) fn tools(reader: &Arc<dyn IndexedFiles>) -> Vec<Arc<dyn Tool>> {
+pub(super) fn tools(
+    reader: &Arc<dyn IndexedFiles>,
+    references: &crate::document_references::References,
+) -> Vec<Arc<dyn Tool>> {
     let mut tools: Vec<Arc<dyn Tool>> = [
         Operation::Search,
         Operation::Read,
@@ -54,6 +58,7 @@ pub(super) fn tools(reader: &Arc<dyn IndexedFiles>) -> Vec<Arc<dyn Tool>> {
     .map(|operation| {
         Arc::new(IndexTool {
             reader: Arc::clone(reader),
+            references: references.clone(),
             operation,
         }) as Arc<dyn Tool>
     })
@@ -168,6 +173,9 @@ impl Tool for IndexTool {
                         "passages":report.passages,"retrieval_notices":report.notices,"source_kind":"indexed_snapshot",
                         "notice":"These are retrieved passages, not complete files. Cite path and extracted-text lines; observed_at identifies the saved snapshot. Refresh the folder in Knowledge when current disk contents are needed."
                     });
+                    for (i,p) in report.passages.iter().enumerate(){
+                        out["passages"][i]["citation"]=json!(self.references.indexed(p));
+                    }
                     if report.passages.is_empty() {
                         out["next_steps"] = json!("No passage matched this wording. Before saying the information is missing: call list_file_findings with a likely kind (dated_series, measurement, table or relationship) and contains set to one key word, which also matches file names; call overview_file_knowledge to see what kinds of findings exist; or search again with fewer, different words.");
                     }
@@ -176,7 +184,7 @@ impl Tool for IndexTool {
                 Err(error) => Err(error),
             },
             Operation::Read => match reference(&args) {
-                Ok(reference) => self.reader.read(reference).await.map(|passage| json!({"passage":passage,"source_kind":"indexed_snapshot"})),
+                Ok(reference) => self.reader.read(reference).await.map(|passage| json!({"citation":self.references.indexed(&passage),"passage":passage,"source_kind":"indexed_snapshot"})),
                 Err(error) => Err(error),
             },
         };

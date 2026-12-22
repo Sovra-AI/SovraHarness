@@ -250,6 +250,14 @@ impl ModelsView {
                         .aria_label(title)
                     })
                     .child(
+                        design::button("settings-this-computer", "This computer", cx)
+                            .small()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.remote_only = true;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
                         design::button(
                             "settings-restart-tour",
                             design::chrome(cx, ChromeKey::SettingsTour),
@@ -283,13 +291,12 @@ impl ModelsView {
                     .child(self.render_language_section(cx))
                     .child(Self::render_open_connections_section(cx))
                     .child(Self::render_open_groups_section(cx))
-                    .child(self.render_updates_section(cx))
                     .child(self.render_development_section(cx))
+                    .child(self.render_updates_section(cx))
                     .child(Self::render_closing_section(cx))
                     .child(self.render_always_context_section(cx))
                     .child(self.render_agent_behavior_section(cx))
                     .child(self.render_terminal_section(cx))
-                    .child(self.render_remote_section(cx))
                     .child(self.server_settings.clone()),
             )
             .into_any_element(),

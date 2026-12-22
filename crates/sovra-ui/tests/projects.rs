@@ -1,5 +1,9 @@
 //! Projects, end to end through the shell with a scripted runtime.
 
+mod board;
+mod coding;
+mod meetings;
+
 use std::path::PathBuf;
 
 use gpui_kit::component::Root;
@@ -11,8 +15,8 @@ use sovra_core::group::{
 };
 use sovra_core::models::InterfaceScale;
 use sovra_core::projects::{
-    JoinedProject, Project, ProjectBook, ProjectCommand, ProjectEvent, ProjectSource,
-    SHARED_PROJECT, SourceKind,
+    JoinedProject, Project, ProjectAudience, ProjectBook, ProjectCommand, ProjectEvent,
+    ProjectGroup, ProjectPublication, ProjectSource, SHARED_PROJECT, SourceKind,
 };
 use sovra_core::{Command, Event, NavTab, Timestamp};
 use sovra_runtime::Client;
@@ -396,6 +400,74 @@ fn files_dropped_on_the_message_box_go_with_that_message_only(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn a_reference_in_regular_chat_opens_a_project_chat_before_sending(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., vec![kitchen()]);
+    page.asked();
+    cx.update_window(page.window.into(), |_, window, cx| {
+        page.shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft(
+                "@project Kitchen refit: What files are in this project?",
+                window,
+                cx,
+            );
+            shell.submit_composer(window, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    settle(cx);
+    assert!(page.shows(cx, "chat-project-strip"));
+    let mut added = None;
+    let mut sent = false;
+    while let Ok(command) = page.commands.try_recv() {
+        match command {
+            Command::Projects(ProjectCommand::AddChat { id, session_id }) => {
+                assert_eq!(id, "kitchen");
+                added = Some(session_id);
+            }
+            Command::RunPrompt {
+                session_id,
+                prompt,
+                context,
+            } => {
+                assert_eq!(added.as_ref(), Some(&session_id));
+                assert_eq!(prompt, "What files are in this project?");
+                assert_eq!(
+                    context
+                        .as_ref()
+                        .and_then(sovra_core::ConversationContext::expected_project),
+                    Some("kitchen")
+                );
+                sent = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(sent);
+    let original = added.expect("an AddChat command preceded the question");
+    for alias in ["/team", "/ask-team"] {
+        page.events
+            .send_blocking(Event::AgentCompleted {
+                session_id: original.clone(),
+            })
+            .unwrap();
+        settle(cx);
+        cx.update_window(page.window.into(), |_, window, cx| {
+            page.shell.update(cx, |shell, cx| {
+                shell.fill_composer_draft(&format!("{alias} Ask files: How much?"), window, cx);
+                shell.submit_composer(window, cx);
+            });
+            window.render_frame(cx);
+        })
+        .unwrap();
+        settle(cx);
+        assert!(std::iter::from_fn(||page.commands.try_recv().ok()).any(|command|matches!(command,
+            Command::RunPrompt{session_id,prompt,context:Some(context)} if session_id==original && prompt=="Ask files: How much?" && context.expected_project()==Some("kitchen")
+        )),"{alias}");
+    }
+}
+
+#[gpui_kit::test]
 fn the_chat_says_what_it_uses_and_lets_the_person_choose(cx: &mut TestAppContext) {
     let page = open(cx, 1280., 820., vec![kitchen()]);
     assert!(
@@ -414,7 +486,7 @@ fn the_chat_says_what_it_uses_and_lets_the_person_choose(cx: &mut TestAppContext
             .unwrap_or_default()
             .to_string();
         assert!(
-            label.contains("Kitchen refit") && label.contains("Using 2 things"),
+            label.contains("Kitchen refit") && label.contains("2 switched on"),
             "{label}"
         );
     })
@@ -486,7 +558,54 @@ fn in_family(page: &Page, cx: &mut TestAppContext, shared: Vec<SharedArtifact>) 
             group: Some(family()),
         },
     );
-    group_tells(page, cx, GroupEvent::Artifacts(shared));
+    group_tells(page, cx, GroupEvent::Artifacts(shared.clone()));
+    group_tells(
+        page,
+        cx,
+        GroupEvent::ProjectGroups(vec![family_projects(shared)]),
+    );
+}
+
+fn family_projects(projects: Vec<SharedArtifact>) -> ProjectGroup {
+    ProjectGroup {
+        me: MUM,
+        audience: ProjectAudience::of(&family(), &MUM).expect("Mum belongs to Family"),
+        projects,
+    }
+}
+
+fn requested_preview(page: &Page) -> u64 {
+    match page.asked().as_slice() {
+        [
+            ProjectCommand::PrepareShare {
+                request,
+                id,
+                chats,
+                saved: false,
+                board: false,
+                ..
+            },
+        ] if id == "kitchen" && chats.is_empty() => *request,
+        other => panic!("expected a private-by-default preview, got {other:?}"),
+    }
+}
+
+fn preview(page: &Page, cx: &mut TestAppContext, request: u64, text: &str) {
+    page.tell(
+        cx,
+        ProjectEvent::ShareReady {
+            id: "kitchen".into(),
+            request,
+            text: text.into(),
+        },
+    );
+}
+
+fn publication(page: &Page) -> Option<ProjectPublication> {
+    std::iter::from_fn(|| page.commands.try_recv().ok()).find_map(|command| match command {
+        Command::Group(GroupCommand::Project(publication)) => Some(*publication),
+        _ => None,
+    })
 }
 
 #[gpui_kit::test]
@@ -495,75 +614,163 @@ fn sharing_shows_the_exact_text_before_anything_is_sent(cx: &mut TestAppContext)
     page.go(cx);
     page.click(cx, ("project-card", 0usize));
     page.click(cx, "project-share");
-    assert!(
-        page.shows(cx, "project-share-groups"),
-        "without a group it says how to get one"
-    );
-
+    assert!(page.shows(cx, "project-share-groups"));
     in_family(&page, cx, Vec::new());
     page.asked();
+    page.click(cx, ("project-share-group", 0usize));
     page.click(cx, "project-share-prepare");
-    assert!(matches!(
-        page.asked().as_slice(),
-        [ProjectCommand::PrepareShare { id, chats, saved: true, .. }] if id == "kitchen" && chats.is_empty()
-    ));
-    page.tell(
-        cx,
-        ProjectEvent::ShareReady {
-            id: "kitchen".into(),
-            text: "# Kitchen refit".into(),
-        },
-    );
+    let request = requested_preview(&page);
+    preview(&page, cx, request, "# Kitchen refit");
     assert!(page.shows(cx, "project-share-preview"));
-    // Changing the project drops a preview that no longer matches it.
     let mut book = ProjectBook::new(vec![kitchen()]);
     let renamed = book
         .rename("kitchen", "Kitchen refit", Timestamp(20))
         .unwrap();
     page.tell(cx, ProjectEvent::Changed(Box::new(renamed)));
     assert!(!page.shows(cx, "project-share-preview"));
-    page.tell(
-        cx,
-        ProjectEvent::ShareReady {
-            id: "kitchen".into(),
-            text: "# Kitchen refit".into(),
-        },
-    );
-    while page.commands.try_recv().is_ok() {}
+    page.click(cx, "project-share-prepare");
+    let fresh = requested_preview(&page);
+    preview(&page, cx, request, "Late old copy");
+    assert!(!page.shows(cx, "project-share-send"));
+    preview(&page, cx, fresh, "# Kitchen refit");
+    assert!(publication(&page).is_none());
     page.click(cx, "project-share-send");
-    let sent = std::iter::from_fn(|| page.commands.try_recv().ok())
-        .find_map(|command| match command {
-            Command::Group(GroupCommand::ShareArtifact {
-                title,
-                language,
-                content,
-                local_id,
-                with,
-                ..
-            }) => Some((title, language, content, local_id, with)),
-            _ => None,
-        })
-        .unwrap();
-    assert_eq!(
-        sent,
-        (
-            "Kitchen refit".into(),
-            SHARED_PROJECT.into(),
-            "# Kitchen refit".into(),
-            "kitchen".into(),
-            None
-        )
-    );
+    let sent = publication(&page).unwrap();
+    assert_eq!(sent.id, "kitchen");
+    assert_eq!(sent.title, "Kitchen refit");
+    assert_eq!(sent.audience.id, family().group);
+    assert_eq!(sent.space, sovra_core::group::Space::Group);
+    assert_eq!(sent.text.as_deref(), Some("# Kitchen refit"));
     group_tells(
         &page,
         cx,
-        GroupEvent::Problem(GroupProblem::Other("Disk full".into())),
+        GroupEvent::Shared {
+            group: family().group,
+            group_name: "Family".into(),
+        },
     );
-    assert!(page.shows(cx, "projects-notice"), "a failed share says so");
-    assert!(
-        page.shows(cx, "project-share-send"),
-        "and can be tried again"
+    assert!(page.shows(cx, "project-share-working"));
+    group_tells(
+        &page,
+        cx,
+        GroupEvent::ProjectResult {
+            group: family().group,
+            id: "kitchen".into(),
+            result: Err(GroupProblem::Other("Disk full".into())),
+        },
     );
+    assert!(page.shows(cx, "projects-notice"));
+    assert!(page.shows(cx, "project-share-send"));
+    page.click(cx, "project-share-send");
+    assert_eq!(publication(&page), Some(sent));
+    group_tells(
+        &page,
+        cx,
+        GroupEvent::ProjectResult {
+            group: family().group,
+            id: "kitchen".into(),
+            result: Ok(()),
+        },
+    );
+    assert!(!page.shows(cx, "project-share-panel"));
+}
+
+#[gpui_kit::test]
+fn group_choice_keeps_a_private_review_bound_when_the_groups_page_switches(
+    cx: &mut TestAppContext,
+) {
+    use sovra_core::group::{GroupId, Space};
+    let page = open(cx, 1280., 1600., vec![kitchen()]);
+    in_family(&page, cx, Vec::new());
+    let home = family_projects(vec![]);
+    let mut work = home.clone();
+    work.audience.id = GroupId([77; 32]);
+    work.audience.name = "Work".into();
+    work.audience.you = "Manager".into();
+    work.audience.others[0].1 = "Colleague".into();
+    let tell =
+        |groups, cx: &mut TestAppContext| group_tells(&page, cx, GroupEvent::ProjectGroups(groups));
+    let mut read_only = home.clone();
+    read_only.audience.can_share = false;
+    tell(vec![read_only, work.clone()], cx);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    page.click(cx, "project-share");
+    page.asked();
+    assert!(!page.shows(cx, "project-share-prepare"));
+    cx.update_window(page.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find(("project-share-group", 0usize)).disabled(),
+            Some(true)
+        );
+    })
+    .unwrap();
+    page.click(cx, ("project-share-group", 1usize));
+    page.click(cx, ("project-share-person", 0usize));
+    page.click(cx, "project-share-prepare");
+    let commands = page.asked();
+    let [
+        ProjectCommand::PrepareShare {
+            request, person, ..
+        },
+    ] = commands.as_slice()
+    else {
+        panic!("expected one preview");
+    };
+    assert_eq!(person, "Manager");
+    preview(&page, cx, *request, &"🌱".repeat(2000));
+    page.click(cx, "project-share-next");
+    page.click(cx, "project-share-prev");
+    page.click(cx, "project-share-another");
+    assert!(!page.shows(cx, "project-share-send"));
+    page.click(cx, ("project-share-group", 1usize));
+    page.click(cx, ("project-share-person", 0usize));
+    page.click(cx, "project-share-prepare");
+    preview(&page, cx, requested_preview(&page), "Private text");
+    // Other groups may change or become visible between review and confirmation.
+    tell(vec![work.clone(), home.clone()], cx);
+    group_tells(
+        &page,
+        cx,
+        GroupEvent::Loaded {
+            this_computer: MUM,
+            group: Some(family()),
+        },
+    );
+    page.click(cx, "project-share-send");
+    let sent = publication(&page).unwrap();
+    assert_eq!(
+        sent.space,
+        Space::pair(work.audience.person, work.audience.others[0].0)
+    );
+    assert_eq!(sent.audience.id, work.audience.id);
+    assert_eq!(sent.text.as_deref(), Some("Private text"));
+    group_tells(
+        &page,
+        cx,
+        GroupEvent::ProjectResult {
+            group: home.audience.id,
+            id: "kitchen".into(),
+            result: Ok(()),
+        },
+    );
+    assert!(page.shows(cx, "project-share-working"));
+    group_tells(
+        &page,
+        cx,
+        GroupEvent::ProjectResult {
+            group: work.audience.id,
+            id: "kitchen".into(),
+            result: Err(GroupProblem::NotAllowed),
+        },
+    );
+    work.audience.others.clear();
+    tell(vec![work, home], cx);
+    assert!(!page.shows(cx, "project-share-send"));
+    assert!(page.shows(cx, "project-share-changed"));
+    page.click(cx, "project-share-cancel");
+    assert!(publication(&page).is_none());
 }
 
 #[gpui_kit::test]
@@ -627,7 +834,11 @@ fn a_project_from_the_group_is_added_and_kept_up_to_date(cx: &mut TestAppContext
         status: DetailStatus::Replaced { by: vec![newer.id] },
         ..shared
     };
-    group_tells(&page, cx, GroupEvent::Artifacts(vec![newer, old]));
+    group_tells(
+        &page,
+        cx,
+        GroupEvent::ProjectGroups(vec![family_projects(vec![newer, old])]),
+    );
     page.click(cx, "project-get-newer");
     assert!(
         matches!(page.asked().as_slice(), [ProjectCommand::Join { id: same, text, .. }] if same == id && text.ends_with("day two"))
@@ -658,12 +869,101 @@ fn a_shared_project_says_who_has_it(cx: &mut TestAppContext) {
     page.go(cx);
     page.click(cx, ("project-card", 0usize));
     page.click(cx, "project-share");
+    page.click(cx, ("project-share-group", 0usize));
     cx.update_window(page.window.into(), |_, window, cx| {
         window.render_frame(cx);
         let audience = window.find("project-share-audience");
         assert_eq!(audience.label(), Some("Shared with: Everyone in Family"));
     })
     .unwrap();
+    page.asked();
+    page.click(cx, "project-share-stop");
+    assert!(publication(&page).is_none());
+    page.click(cx, "project-share-stop");
+    let stop = publication(&page).unwrap();
+    assert_eq!(stop.audience.id, family().group);
+    assert_eq!(stop.previous, Some(dads_list().id));
+    assert_eq!(stop.text, None);
+}
+
+#[gpui_kit::test]
+fn project_sharing_keeps_its_group_controls_in_the_project_column(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (1280., 820., 200)] {
+        let page = open(cx, width, height, vec![kitchen()]);
+        in_family(&page, cx, Vec::new());
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::from_percent(scale), cx));
+        cx.update_window(page.window.into(), |_, window, cx| {
+            page.shell
+                .update(cx, |shell, cx| shell.select_tab(NavTab::Projects, cx));
+            window.render_frame(cx);
+            window.scroll(
+                "projects-page",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-200.))),
+                cx,
+            );
+            window.render_frame(cx);
+            window.click(("project-card", 0usize), cx);
+            window.render_frame(cx);
+            window.click("project-share", cx);
+            window.render_frame(cx);
+            let area = window.find("projects-page").bounds();
+            let choice = window.find(("project-share-group", 0usize)).bounds();
+            assert!(
+                choice.left() >= area.left() && choice.right() <= area.right() + px(1.),
+                "{scale}% {choice:?} in {area:?}"
+            );
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn project_board_sharing_is_opt_in_and_an_abandoned_preview_cannot_reappear(
+    cx: &mut TestAppContext,
+) {
+    use sovra_core::projects::{BoardCard, BoardColumn};
+    let mut project = kitchen();
+    project.board.cards.push(BoardCard {
+        id: 1,
+        title: "Review quotes".into(),
+        details: String::new(),
+        column: BoardColumn::ToDo,
+        reminder: None,
+        archived: false,
+    });
+    let page = open(cx, 1280., 1600., vec![project]);
+    in_family(&page, cx, vec![]);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    page.click(cx, "project-share");
+    page.click(cx, ("project-share-group", 0usize));
+    page.asked();
+    page.click(cx, "project-share-board");
+    page.click(cx, "project-share-prepare");
+    let requests = page.asked();
+    let [
+        ProjectCommand::PrepareShare {
+            request,
+            board: true,
+            ..
+        },
+    ] = requests.as_slice()
+    else {
+        panic!("expected the board in the preview");
+    };
+    assert!(page.shows(cx, "project-share-preparing"));
+    page.click(cx, "project-share-cancel");
+    preview(&page, cx, *request, "private board");
+    page.click(cx, "project-share");
+    page.click(cx, ("project-share-group", 0usize));
+    assert!(!page.shows(cx, "project-share-send"));
+    page.click(cx, "project-share-prepare");
+    let next = requested_preview(&page);
+    assert_ne!(next, *request);
+    preview(&page, cx, next, "only this copy");
+    page.click(cx, "project-share-back");
+    assert!(!page.shows(cx, "project-share-send"));
+    assert!(publication(&page).is_none());
 }
 
 fn garden() -> Project {
@@ -1022,4 +1322,139 @@ fn a_shared_project_that_was_deleted_is_not_offered_again_as_new(cx: &mut TestAp
         "adding it again would make two of it"
     );
     assert!(page.shows(cx, "projects-deleted"), "it can be restored");
+}
+
+#[gpui_kit::test]
+fn source_refresh_and_chat_board_round_trip(cx: &mut TestAppContext) {
+    use sovra_core::file_index::{
+        IndexEvent, IndexProgress, IndexStatus, IndexedRoot, ScanOptions,
+    };
+    let mut project = kitchen();
+    let home = PathBuf::from("/data/projects/kitchen");
+    project.home = Some(home.clone());
+    let folder = project.sources[0].path.clone();
+    let copy = project.sources[1].path.clone();
+    let page = open(cx, 1280., 1100., vec![project]);
+    let tell = |event, cx: &mut TestAppContext| {
+        page.events.send_blocking(Event::FileIndex(event)).unwrap();
+        settle(cx);
+    };
+    let check = |index: usize, text: &str, disabled: bool, cx: &mut TestAppContext| {
+        cx.update_window(page.window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let label = window
+                .find(("project-source-status", index))
+                .label()
+                .unwrap_or_default()
+                .to_string();
+            assert!(label.contains(text), "{label} should contain {text}");
+            assert!(!label.contains("/data/"));
+            assert_eq!(
+                window.find(("project-source-refresh", index)).disabled() == Some(true),
+                disabled
+            );
+        })
+        .unwrap();
+    };
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    page.asked();
+    check(0, "Waiting", false, cx);
+    check(2, "Off", true, cx);
+    page.click(cx, ("project-source-refresh", 0usize));
+    assert_eq!(
+        page.asked(),
+        [ProjectCommand::RefreshSource {
+            id: "kitchen".into(),
+            path: folder.clone()
+        }]
+    );
+    tell(
+        IndexEvent::RootRequest {
+            path: folder.clone(),
+            status: IndexStatus::Pending,
+        },
+        cx,
+    );
+    check(0, "Reading", true, cx);
+    tell(
+        IndexEvent::RootRequest {
+            path: folder,
+            status: IndexStatus::Failed,
+        },
+        cx,
+    );
+    check(0, "read", false, cx);
+    let root = IndexedRoot {
+        id: "copies".into(),
+        path: home,
+        status: IndexStatus::Ready,
+        progress: IndexProgress::default(),
+        issues: vec![],
+        completed_at: None,
+        auto_refresh: true,
+        scan_options: ScanOptions::default(),
+        train_ok: false,
+    };
+    tell(IndexEvent::Progress(root.clone()), cx);
+    check(1, "Scanned", false, cx);
+    check(2, "Off", true, cx);
+    tell(
+        IndexEvent::Progress(IndexedRoot {
+            status: IndexStatus::Pending,
+            auto_refresh: false,
+            ..root.clone()
+        }),
+        cx,
+    );
+    check(1, "Paused", false, cx);
+    tell(
+        IndexEvent::Progress(IndexedRoot {
+            issues: vec!["a private path".into()],
+            ..root.clone()
+        }),
+        cx,
+    );
+    check(1, "partial", false, cx);
+    page.click(cx, "project-new-chat");
+    page.asked();
+    page.click(cx, "chat-project-using");
+    tell(
+        IndexEvent::Progress(IndexedRoot {
+            status: IndexStatus::Interrupted,
+            ..root
+        }),
+        cx,
+    );
+    check(1, "Interrupted", false, cx);
+    page.click(cx, ("project-source-refresh", 1usize));
+    assert_eq!(
+        page.asked(),
+        [ProjectCommand::RefreshSource {
+            id: "kitchen".into(),
+            path: copy
+        }]
+    );
+    page.tell(
+        cx,
+        ProjectEvent::Failed {
+            id: Some("kitchen".into()),
+            message: "Refresh unavailable".into(),
+        },
+    );
+    assert!(page.shows(cx, "chat-project-notice"));
+    page.click(cx, "chat-project-notice-close");
+    let before = page
+        .shell
+        .read_with(cx, |shell, _| shell.workspace().session_id.clone());
+    page.click(cx, "chat-project-board");
+    assert!(page.shows(cx, "project-board-panel"));
+    page.click(cx, "project-back-to-chat");
+    assert!(page.shows(cx, "chat-project-strip"));
+    assert_eq!(
+        page.shell
+            .read_with(cx, |shell, _| shell.workspace().session_id.clone()),
+        before
+    );
+    assert_eq!(page.asked().len(), 0);
 }

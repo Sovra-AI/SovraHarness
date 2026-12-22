@@ -2,6 +2,7 @@
 //! store, writes copies the user asked to keep, and prepares browser views.
 //! Without a store the library still works for the session, in memory.
 
+mod for_chat;
 mod hosting;
 mod knowledge_map;
 mod project;
@@ -20,6 +21,13 @@ use sovra_core::artifacts::{
 };
 use sovra_core::{Event, MemoryStore};
 use tokio::sync::Mutex;
+
+/// Where an agent's preview was saved, and whether it is a new entry in Artifacts.
+pub(crate) struct SavedPreview {
+    pub(crate) id: String,
+    pub(crate) version: sovra_core::Timestamp,
+    pub(crate) created: bool,
+}
 
 #[derive(Clone)]
 pub(crate) struct ArtifactRuntime {
@@ -92,7 +100,14 @@ impl ArtifactRuntime {
     }
 
     /// The `save_artifact` tool's persistence, for agents.
-    pub(crate) fn saver(&self) -> ArtifactSaver {
+    pub(crate) fn saver(
+        &self,
+        session: &str,
+        gate: &crate::projects::ProjectGate,
+    ) -> ArtifactSaver {
+        let session = session.to_owned();
+        let chat_gate = gate.clone();
+        let deploy_gate = gate.clone();
         let runtime = self.clone();
         let hosting = self.clone();
         let searching = self.clone();
@@ -121,9 +136,25 @@ impl ArtifactRuntime {
             tokio::task::spawn_blocking(move ||sovra_core::knowledge_analysis::analyze(&text,&options,&crate::user_zone()))
             .await.map_err(|_|"Analysis was interrupted.".to_owned())?.map_err(str::to_owned)
         })
-        .with_lookup(move |query,lang|{let runtime=searching.clone();async move{runtime.excerpts(query,lang).await}})
+        .with_lookup(move |query,lang|{
+            let runtime=searching.clone();
+            let chat=session.clone();
+            let gate=chat_gate.clone();
+            async move{
+                let mut results=runtime.excerpts(query,lang).await?;
+                let library=runtime.library().await;
+                let library=library.as_ref().ok_or(COULD_NOT_OPEN)?;
+                let book=gate.book().await?;
+                results.retain(|r|{
+                    let sovra_core::knowledge_analysis::Citation::Artifact{id,..}=&r.citation else {return false};
+                    library.get(id).is_some_and(|a|book.allows_artifact(&chat,&a.source.session_id))
+                });
+                Ok(results)
+            }
+        })
         .with_deployer(move |id, session| {
             let runtime = hosting.clone();
+            let gate=deploy_gate.clone();
             async move {
                 let id = if id.is_empty() {
                     runtime
@@ -146,6 +177,10 @@ impl ArtifactRuntime {
                 } else {
                     id
                 };
+                let item=runtime.get(&id).await.ok_or("This saved website is unavailable.")?;
+                if !gate.book().await?.allows_artifact(&session,&item.source.session_id) {
+                    return Err("Choose a saved website available in this chat.".into());
+                }
                 let event = if runtime.get(&id).await.is_some_and(|a| a.kind == ArtifactKind::Project) { runtime.run_project(&id, &session).await } else { runtime.deploy(&id).await };
                 let result = match &event {
                     ArtifactEvent::Deployed { url, .. } => Ok(url.clone()),
@@ -431,44 +466,99 @@ impl ArtifactRuntime {
         std::collections::BTreeSet::new()
     }
 
+    /// The same agent saving the same result again makes a new version of it,
+    /// not another entry, so Artifacts holds one copy per agent and file and
+    /// earlier contents stay in its versions.
     pub(crate) async fn save_code_result(&self, draft: ArtifactDraft) -> Result<(), String> {
-        self.save(draft).await.map(|_| ())
+        let mut held = self.library().await;
+        let earlier = held.as_ref().and_then(|library| {
+            library
+                .values()
+                .filter(|saved| {
+                    saved.source == draft.source
+                        && saved.kind == draft.kind
+                        && saved.title
+                            == sovra_core::artifacts::clean_title(&draft.title, draft.kind)
+                })
+                .max_by_key(|saved| saved.updated_at)
+                .cloned()
+        });
+        let (Some(mut next), Some(library)) = (earlier, held.as_mut()) else {
+            drop(held);
+            return self.save(draft).await.map(|_| ());
+        };
+        if next.content == draft.content && next.language == draft.language {
+            return Ok(());
+        }
+        next.language = draft.language;
+        let at = crate::now().max(sovra_core::Timestamp(next.updated_at.0.saturating_add(1)));
+        let title = next.title.clone();
+        next.edit(&title, &draft.content, at);
+        self.persist(&next).await?;
+        library.put(next.clone());
+        drop(held);
+        let _ = self
+            .inner
+            .events
+            .send(Event::Artifacts(ArtifactEvent::Saved(Box::new(next))))
+            .await;
+        Ok(())
     }
 
-    /// A running turn owns one replaceable preview. A person editing or deleting
-    /// the saved copy ends that ownership; the next frame gets a fresh record.
+    /// Each agent owns one replaceable preview, kept across its requests so
+    /// previews never pile up in Artifacts. A person editing the saved copy ends
+    /// that ownership (its version no longer matches); the next frame then gets
+    /// a fresh record and the edited one is left alone.
     pub(crate) async fn save_code_preview(
         &self,
         draft: ArtifactDraft,
         previous: Option<&(String, sovra_core::Timestamp)>,
-    ) -> Result<(String, sovra_core::Timestamp), String> {
-        if let Some((id, version)) = previous {
-            let mut held = self.library().await;
-            if let Some(library) = held.as_mut()
-                && let Some(saved) = library.get(id)
-                && saved.updated_at == *version
-                && saved.source == draft.source
-            {
-                let mut next = saved.clone();
-                next.kind = draft.kind;
-                next.language = draft.language;
-                next.content = draft.content;
-                next.updated_at =
-                    crate::now().max(sovra_core::Timestamp(version.0.saturating_add(1)));
-                self.persist(&next).await?;
-                let revision = (id.clone(), next.updated_at);
-                library.put(next.clone());
-                drop(held);
-                let _ = self
-                    .inner
-                    .events
-                    .send(Event::Artifacts(ArtifactEvent::Saved(Box::new(next))))
-                    .await;
-                return Ok(revision);
-            }
+    ) -> Result<SavedPreview, String> {
+        let mut held = self.library().await;
+        let reuse = held.as_ref().and_then(|library| match previous {
+            Some((id, version)) => library
+                .get(id)
+                .filter(|saved| saved.updated_at == *version && saved.source == draft.source)
+                .cloned(),
+            // A new request from the same agent picks up its last untouched preview.
+            None => library
+                .values()
+                .filter(|saved| saved.source == draft.source && saved.versions.is_empty())
+                .max_by_key(|saved| saved.updated_at)
+                .cloned(),
+        });
+        if let Some(saved) = reuse
+            && let Some(library) = held.as_mut()
+        {
+            let mut next = saved;
+            next.title = draft.title;
+            next.kind = draft.kind;
+            next.language = draft.language;
+            next.content = draft.content;
+            next.updated_at =
+                crate::now().max(sovra_core::Timestamp(next.updated_at.0.saturating_add(1)));
+            self.persist(&next).await?;
+            let revision = SavedPreview {
+                id: next.id.clone(),
+                version: next.updated_at,
+                created: false,
+            };
+            library.put(next.clone());
+            drop(held);
+            let _ = self
+                .inner
+                .events
+                .send(Event::Artifacts(ArtifactEvent::Saved(Box::new(next))))
+                .await;
+            return Ok(revision);
         }
+        drop(held);
         let saved = self.save(draft).await?;
-        Ok((saved.id, saved.updated_at))
+        Ok(SavedPreview {
+            id: saved.id,
+            version: saved.updated_at,
+            created: true,
+        })
     }
 
     pub(crate) async fn save(&self, draft: ArtifactDraft) -> Result<Artifact, String> {
@@ -676,4 +766,55 @@ const COULD_NOT_OPEN: &str = "Your saved work could not be opened. Try again.";
 
 fn missing() -> ArtifactEvent {
     ArtifactEvent::Error("That artifact is no longer in your library.".into())
+}
+
+#[cfg(test)]
+mod code_result_tests {
+    use super::*;
+    use sovra_core::artifacts::ArtifactSource;
+
+    fn page(content: &str) -> ArtifactDraft {
+        ArtifactDraft {
+            title: "index.html".into(),
+            kind: ArtifactKind::Webpage,
+            language: "html".into(),
+            content: content.into(),
+            source: ArtifactSource {
+                session_id: "agent".into(),
+                author: "Sovra".into(),
+                ..Default::default()
+            },
+        }
+    }
+
+    /// One agent changing the same page three times leaves one entry in
+    /// Artifacts, with the earlier pages kept as its versions.
+    #[tokio::test]
+    async fn the_same_result_again_is_a_new_version_not_another_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sender, _events) = async_channel::unbounded();
+        let library = ArtifactRuntime::new(None, sender, dir.path().into(), None);
+        for content in ["<h1>1</h1>", "<h1>2</h1>", "<h1>2</h1>", "<h1>3</h1>"] {
+            library.save_code_result(page(content)).await.unwrap();
+        }
+        let mut other = page("<h1>other</h1>");
+        other.source.session_id = "someone else".into();
+        library.save_code_result(other).await.unwrap();
+        let held = library.library().await;
+        let mine: Vec<_> = held
+            .as_ref()
+            .unwrap()
+            .values()
+            .filter(|item| item.source.session_id == "agent")
+            .collect();
+        assert_eq!(mine.len(), 1);
+        assert_eq!(mine[0].content, "<h1>3</h1>");
+        let earlier: Vec<_> = mine[0]
+            .versions
+            .iter()
+            .map(|v| v.content.as_str())
+            .collect();
+        assert_eq!(earlier, ["<h1>1</h1>", "<h1>2</h1>"]);
+        assert_eq!(held.as_ref().unwrap().values().count(), 2);
+    }
 }

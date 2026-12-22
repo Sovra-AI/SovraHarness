@@ -16,7 +16,7 @@
   <tr>
     <td align="center" bgcolor="#1b1c22">
       <sub><strong>🟣 GITHUB MAIN · CURRENT VERSION</strong></sub><br>
-      <strong>0.54.0</strong> <!-- sovra-source-version --><br>
+      <strong>0.57.1</strong> <!-- sovra-source-version --><br>
       <sub>Build from source</sub>
     </td>
   </tr>
@@ -69,9 +69,9 @@ Add keys under **Models → API keys**. They stay in your keychain. [Attach file
 
 [Chat reconnects automatically](docs/models.md#if-your-internet-drops-during-a-reply).
 
-On phones, [switch computers by name](docs/remote-control.md), dictate, switch models, share photos, approve commands or disconnect.
+Name computers in **Settings**. On your phone, [tap the name to switch](docs/remote-control.md).
 
-[Run coding agents in parallel](docs/coding-agents.md) · [Set up SQLite or MySQL](docs/local-storage.md)
+[Review and merge branches](docs/coding-agents.md) · [Set up SQLite or MySQL](docs/local-storage.md)
 
 <p align="center">
   <img src="docs/assets/readme/icon-share.svg" alt="Share what you know" width="48">
@@ -143,11 +143,11 @@ Train a small model or teach a downloaded chat model with your text.
 <table>
   <tr>
     <td width="33%" valign="top"><b>Skills</b><br>Try <code>group</code> or <a href="docs/agent-loop.md">/deep-research</a> in chat.</td>
-    <td width="33%" valign="top"><b>Code</b><br><a href="docs/coding-agents.md">Run coding agents side by side</a>, also from your phone.</td>
+    <td width="33%" valign="top"><b>Code</b><br><a href="docs/coding-agents.md">Switch projects and follow helpers like Antigravity</a> from your phone.</td>
     <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed. See patterns.</td>
   </tr>
   <tr>
-    <td width="33%" valign="top"><b><a href="docs/projects.md">Projects</a></b><br>Chats, files and notes.</td>
+    <td width="33%" valign="top"><b><a href="docs/projects.md">Projects</a></b><br>Files, meetings and to-dos.</td>
     <td width="33%" valign="top"><b>Helpers</b><br>A team for bigger jobs.</td>
     <td width="33%" valign="top"><b>Schedules</b><br>Headlines every Monday at 9.</td>
   </tr>

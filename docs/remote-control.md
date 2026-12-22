@@ -59,16 +59,32 @@ works without a model and opens the pairing card. The computer must be running
 Sovra. Pairing is explicit; remembered clients can reconnect while access
 is enabled.
 
-Give each computer a short **Name on your phone**, like **Work** or **Personal**.
-If a code is already showing, choose **Update pairing code** and scan the new one.
-Leave the name blank for an older phone app.
+On each computer, open **Settings → This computer**. Enter a **Computer name**
+like **Home** or **Work** and choose **Save name**. This changes the name in
+Sovra only. Saving it works even with phone control off. If saving fails, your
+previous name stays in use. Correct the name or retry the save.
 
-On your phone, open **Settings → Add a computer** to scan another code.
-Choose **Switch to Work** or **Switch to Personal** in Settings whenever you like.
-Only the selected computer opens. If it is offline, you can still switch back.
-Each computer keeps its own chats and work. Unsent text stays separate while
-the app is running. Computers with the same name get a number, like **Work (2)**.
-To change the name on a paired phone, scan a fresh code with the new name.
+Under **Use Sovra from your phone**, choose **Start phone control** if needed.
+If another phone is already paired, choose **Pair another phone**.
+If a code is showing when you save a name, scan the new code. Leave the name
+blank and save to use the default or pair with an older app.
+
+On Android or iPhone, tap the computer name and choose **Add a computer**.
+Scan the code on the other computer. Tap the name again to switch between
+computers, even if one is offline. Only the selected computer opens. Each
+keeps its own chats and work. Unsent text stays separate while the app is
+running. Computers with the same name get a number, like **Work (2)**.
+
+To rename a computer, change **Computer name** and choose **Save name** there.
+Updated phone apps pick up the name the next time they connect. Switch away
+and back to reconnect without scanning another code.
+
+If you leave **Chat** or **Code** on your computer, a connected phone may try
+to reopen it automatically. For ten seconds, Sovra declines the first request
+from that phone session to switch back through the sidebar. Your chosen page
+stays open, including **Settings** after a failed reply. If you meant to switch
+back, tap the page on your phone again. You can always switch back immediately
+on the computer.
 
 Choose **Disconnect** beside a phone on the computer or in **Settings** on
 the phone. One tap removes that pairing. Disconnecting the last phone also
@@ -198,8 +214,9 @@ do not promise remote first-time pairing without an existing trusted channel.
 
 Persist desktop and phone private keys in their platform secure stores. On the
 desktop, use the existing release keychain policy and approved development-store
-exception. Persist only paired public keys and display names in an owner-private,
-atomically replaced file. A failed save must not grant a phone. A failed revoke
+exception. Keep only paired public keys and phone names in the owner-private,
+atomically replaced phone list. Save the optional computer name separately in
+`remote-control/computer-name.json` with the same protections. A failed save must not grant a phone. A failed revoke
 save must stop remote access and report the failure rather than silently restore
 the phone on restart. Corrupt pairing storage fails closed; it is not silently
 replaced with an empty success state.
@@ -236,12 +253,12 @@ input or pairing.
 | --- | --- | --- |
 | Pair | Invitation secret, phone display name; identity comes from TLS | Paired acknowledgment after durable save |
 | Disconnect | Version and `{"op":"disconnect"}` only. The authenticated peer can remove only itself, even without a control session. | After durable removal the desktop closes this phone’s connections with QUIC application code `0x5356`. An already absent phone gets `not_paired`. Both signals clear the saved pairing. A timeout or ordinary close cannot confirm removal. |
-| Hello | Version; identity comes from TLS | Current activation generation, fresh connection session, protocol limits and `address`: where the computer is now (its key, relay and direct addresses in pairing-code order). Save it after every Hello and dial it next time: that is how a phone follows the computer to a new network with no lookup service. The key is pinned, so only the computer itself can move. |
+| Hello | Version; identity comes from TLS | Current activation generation, fresh connection session, protocol limits and `address`: where the computer is now (its key, relay and direct addresses in pairing-code order). Save it after every Hello and dial it next time: that is how a phone follows the computer to a new network with no lookup service. The key is pinned, so only the computer itself can move. Optional `computer_name` updates the saved label for that key. An empty string restores the default and an absent field keeps the existing label. |
 | Inspect | Generation, session and sequence; optionally the `view` already held | Bounded native control snapshot, observed target IDs, revision and view, or `unchanged` when the held view is still current |
 | Screenshot | Generation, session and sequence | Bounded image of the current Sovra window |
 | Click, type, key, scroll | Generation, session, sequence, observed revision and validated action arguments | Delivered acknowledgment or typed refusal |
 | Attach photo | Generation, session, sequence, observed revision, chat ID and bounded JPEG | Queued for preparation in the open draft. Inspect for readiness or a reading error before sending. |
-| Data | Generation, session, sequence and a query: `chats`, `messages`, `approval`, `schedules`, `skills`, `groups`, `notifications`, `agents`, `outputs` or `output` | The records themselves, not the window. `approval` answers a waiting terminal or messaging card (see *Record reads*) |
+| Data | Generation, session, sequence and a query: `chats`, `messages`, `approval`, `meeting_projects`, `meetings`, `meeting`, `save_meeting`, `schedules`, `skills`, `groups`, `notifications`, `agents`, `outputs` or `output` | The records themselves, not the window. `approval` answers a waiting terminal or messaging card (see *Record reads*) |
 | Agent | Generation, session, sequence and one action on a coding agent | `{accepted: true}`, or a typed refusal (see *Coding agents*) |
 
 The outer request has `version` and `operation`; `operation.op` is `pair`, `hello`,
@@ -274,7 +291,7 @@ current app and sends observed target IDs for clicks, not arbitrary coordinates
 or internal commands. Phone controls must support composing chats, sending,
 viewing replies and stopping ongoing work through real app controls. Coding agents
 are the one exception, because a person running several must reach one that is not on
-screen: a phone sends one of eight typed actions, described under *Coding agents*. Sensitive
+screen: a phone sends one of the typed actions, described under *Coding agents*. Sensitive
 entry retains desktop masking. This is not a general filesystem, shell, raw
 `Command` or credential API; existing confirmations remain visible and required.
 
@@ -379,7 +396,7 @@ screen, the chat list is gone while the sidebar is folded, a page shows only whi
 open. A `data` request reads this computer's records instead, so a phone shows every
 chat, a whole conversation and the schedules whatever the window is doing, and uses
 the snapshot only to drive controls. It carries `generation`, `session` and `sequence`
-like a control (one count for both), needs no revision, and is answered from the
+like a control (one count for both), needs no window revision, and is answered from the
 records on an owned task, within 10 seconds, at most 8 at once. Reads carry on while a
 new phone is being paired. `query.kind` is one of:
 
@@ -388,14 +405,26 @@ new phone is being paired. `query.kind` is one of:
 | `chats` | `limit` (1–200, default 50) | `chats`: `[{id, title, kind: "chat"\|"scheduled", pinned, updated_at_ms, preview, messages}]` pinned first then newest first, without untouched drafts; `total` counts them all; `open`: the id of the conversation the window shows, where typed text goes, or null before there is one (it may be a new, empty chat not in the list) |
 | `messages` | `chat` (its id), `before`, `limit` (1–200, default 50) | `chat`, `title`, `messages`: `[{id, from: "you"\|"sovra", author, text, timestamp, at_ms}]` oldest first within the page, the newest page when `before` is absent; `total`; `before`: the position to ask for next for older ones, absent at the beginning; `approvals`: `[{id, command, reason, choices: [{id, label}]}]` for terminal and message cards that chat is still waiting on (empty when none are waiting; the same list on an older page). The choices are the ones the desktop card shows, so **Always allow** is absent when that card has no rule to save. An older computer omits `approvals`; treat that as no cards. |
 | `approval` | `chat`, `id` (the card's id), `choice` (`allow_once`, `always_allow` or `deny`) | `{applied: true}` only when that card is still waiting in that chat and it offers `choice`. The decision is the same one the desktop card's buttons use. `{applied: false}` does not run a command and does not change another card. |
+| `meeting_projects` | none | Active `projects` with `id`, `name` and `meeting_count` |
+| `meetings` | `project` | Project ID and name, then `meetings` ordered by most recent edit. Each has an ID, title, revision, creation and update times in milliseconds, and an action count. |
+| `meeting` | `project`, `id` | One meeting with its notes, linked cards, live status and optional local `reminder` in `YYYY-MM-DDTHH:MM` form |
+| `save_meeting` | `project`, `id`, `revision`, `title`, `notes`, `add_actions` | The saved meeting and number of cards `added`. Use a stable new ID and revision zero on creation. |
 | `schedules` | none | `schedules`: `[{id, name, cadence, next, status: "active"\|"paused", last}]` in the Schedules page's own words; `time_zone` |
 | `skills` | none | `skills`: `[{name, title, description, argument_hint, workspace, aliases, help, examples, desktop_action}]`, enabled ones only. `workspace` is the plugin id or `null`. New fields are optional for older computers. Examples are editable drafts including the shortcut. A desktop action runs on the computer when submitted. |
 | `groups` | none | `summary` is plain text with up to 20 group names or guidance when empty, loading or unavailable. Request only for Groups help on computers that supply the skill’s `help` field. |
 | `notifications` | `limit` (1–200, default 50) | `notifications`: `[{key, kind: "update"\|"schedule"\|"general"\|"agent", priority: "low"\|"normal"\|"high", title, body, at_ms, read, count, action: {label, detail}\|null}]` newest first; `unread` (the bell's count: unread normal and high items); `total`; `update`: `{current, status, summary}` or null |
-| `agents` | `limit` (1–200, default 50) | `agents`: one card per coding agent, the ones that need the person first: `id`, `number` (the agent's own number on the Agents page, or null), `title`, `project`, `branch`, `helper`, `own_copy`, `state` (`needs_you`, `stuck`, `finished`, `working` or `quiet`), `label` (the word to show), `since_ms` (when it entered that state), `last_active_ms` (when the agent itself last did something, or null when the computer does not know), `doing`, `steps`, `plan` (`{done, total}` or null), `files_changed`, `changing_now` (how many files it is changing in the request that is running; 0 when none runs), `shared_files`, `waiting` (messages for it that go out by themselves: steered ones at its next step, queued ones when its turn ends), `held` (messages held for the person to pass on: from other agents, or kept from a turn that was stopped), `next` (the message `send_waiting` sends, or null: `{id, held, text}`, where `text` is its full words made safe to show; a very long one ends with a sentence saying how many characters are not shown), `last_words`, `asks` and, only for an agent started under an overall goal it shares with others, `feature` (`{id, goal}`: agents with the same `id` belong together, and `goal` is the goal in the person's words). An app that does not know `changing_now`, `waiting`, `held`, `next` or `feature` ignores them. Also `total`, `needs_you`, `working`, `projects` (`{folder, name, busy, can_copy}`; `can_copy` is optional: true when an agent can be given its own copy of that project now, false when the folder has no starting point saved yet, and left out while the computer does not know), `helpers` (`{id, name}`, where a null id is Sovra's own; only helpers an agent can be started with now), `helpers_to_set_up` (optional; `{id, name, state, label}` for each helper that is not ready, with `state` `needs_sign_in` or `not_installed` and `label` the words to show; never offer these as a choice) and `loading`, true while the computer still reads its sessions |
+| `agents` | `limit` (1–200, default 50) | `agents`: one card per coding agent, the ones that need the person first: `id`, `number` (the agent's own number on the Agents page, or null), `title`, `project` (display name), `project_folder` (the matching project folder, including for shared names), `worktree` (Git worktree folder when known, also for manually opened worktrees. Only `own_copy` enables actions on a Sovra copy), `branch`, `helper`, `own_copy`, `state` (`needs_you`, `stuck`, `finished`, `working` or `quiet`), `label` (the word to show), `since_ms` (when it entered that state), `last_active_ms` (when the agent itself last did something, or null when the computer does not know), `doing`, `steps`, `plan` (`{done, total}` or null), `files_changed`, `changing_now` (how many files it is changing in the request that is running; 0 when none runs), `shared_files`, `waiting` (messages for it that go out by themselves: steered ones at its next step, queued ones when its turn ends), `held` (messages held for the person to pass on: from other agents, or kept from a turn that was stopped), `next` (the message `send_waiting` sends, or null: `{id, held, text}`, where `text` is its full words made safe to show; a very long one ends with a sentence saying how many characters are not shown), `last_words` (the start of its last reply, always a string, possibly empty; for a `stuck` agent these are its words from before it got stuck, and `doing` says what went wrong, such as the model sending nothing for a while, so show `doing` first), `model` (the id of the model it uses, or null when it follows the project's), `thinking` (how much it thinks, in words such as `Think hard`), `asks` and, only for an agent started under an overall goal it shares with others, `feature` (`{id, goal}`: agents with the same `id` belong together, and `goal` is the goal in the person's words). Only an agent in its own copy (`own_copy` true) also has `to_bring_in` (its copy may hold work the project does not have: offer `bring_in`), `behind` (the project has work its copy was made before: offer `fit_to_project` as **Update this copy from the project**), `blocked` and `copy_note`. `blocked` is null, or why its work was not brought in the last time: `{kind, words, files, agents, question}`, where `kind` is `clash` (the project changed the same lines; offer `fit_to_project` as **Ask it to fit its work to the project**) or `unsaved` (the project folder has unsaved changes in files this work changes too), `words` is the sentence the window shows, `files` names up to 200 files, `agents` names up to 3 agents whose work caused a clash (empty for `unsaved`), and `question`, only for `unsaved`, is what to ask before `save_project_changes`. `question` is left out when a file cannot be shown exactly as it would be saved; then say the changes are saved at the computer. `copy_note` is null, or `{text, ok}`: how the last bring-in, save or request to update the copy went, in the window's words, with `ok` false when it did not work (such as a bring-in that stopped part way and was undone, so it can be tried again). Acts are answered before that work ends, so read the list again for it; a new try or other work clears it. An app that does not know `changing_now`, `waiting`, `held`, `next`, `model`, `thinking`, `feature` or the own-copy keys ignores them. Also `total`, `needs_you`, `working`, `projects` (`{folder, name, busy, can_copy}`; `can_copy` is optional: true when an agent can be given its own copy of that project now, false when the folder has no starting point saved yet, and left out while the computer does not know), `helpers` (`{id, name}`, where a null id is Sovra's own; only helpers an agent can be started with now), `helpers_to_set_up` (optional; `{id, name, state, label}` for each helper that is not ready, with `state` `needs_sign_in` or `not_installed` and `label` the words to show; never offer these as a choice) and `loading`, true while the computer still reads its sessions |
 | `folders` | `path` (optional; the person's own folder when left out) | The folders inside `path`, to choose where a project is or goes: `path`, `name`, `parent` (null at the top), `repository`, `folders` (`{path, name, repository}`, at most 500, by name, hidden ones left out), `more` when the list was cut, and `places` (`{path, name}`): the person's folder, where their projects are, other disks. Never files. A folder that cannot be opened is `invalid_request` with words for the person, or `storage_unavailable` when `path` was left out |
 | `outputs` | `chat` (chat or Code session id) | `outputs`, up to 200 saved results, newest first. Each has an id, title, kind, suggested file name and version timestamp. |
 | `output` | `chat`, `id`, `updated_at_ms`, `offset` | Up to 64 KiB of exported UTF-8 text. The reply echoes id, version and byte offset. Use `next` as the following offset until it is null. A missing item, wrong session, changed version or invalid offset is refused. A `static_website` result carries a JSON object with text files keyed by relative path and an `index.html` entry point. |
+
+Meeting saves use the authenticated session and sequence. They check the
+meeting revision independently of the window. Repeating the same save after
+a lost reply leaves cards alone. A conflicting edit returns `stale_observation`.
+Read the latest meeting before retrying and keep the draft. See the
+[save request](../crates/sovra-core/src/remote_control/fixtures/save-meeting-request.json)
+and [meeting response](../crates/sovra-core/src/remote_control/fixtures/meeting-response.json).
+Project reminders use the schedule icon and an `open_project_board` action.
 
 An optional `previews` list contains up to 32 recent Code preview cards, newest first.
 Code previews use the same session and version checks as other outputs. A
@@ -427,24 +456,47 @@ and the reply [`notifications-response.json`](../crates/sovra-core/src/remote_co
 
 ### Coding agents
 
-`agent` acts on one coding agent without it being open in the window. It carries
+Both phone apps show helpers reported by the paired computer. In **New agent**
+or **Code → More → Who does the coding**, choose **Antigravity** when it is ready.
+Installation and sign-in happen on the computer. The helper ID is `antigravity`.
+[Google’s permission rules](code-tab.md#google-antigravity) also apply when starting from a phone.
+
+When the agents response advertises `git_available`, use `act: "git"` with
+`action: "list"` for branches and upstream, or `"preview"` with a local
+`source` for a merge review. Match `git.project` and `git.request` on each
+read. Acknowledgment only starts the operation. Show `steps` and `message`
+until `phase` is `ready`, `done` or `blocked`. A replaced review requires
+a fresh check. To approve a ready review, send a new request ID,
+`confirmed: true`, `target` and `head` plus the reviewed `source` and `tip`
+for `"merge"`, or the reviewed `upstream` for `"pull"`. Optional merge
+`instructions` are limited to 2,000 UTF-8 bytes. Ask the person to confirm
+the steps first. See [Git on a project](coding-agents.md#how-projects-and-git-fit-together).
+
+`agent` acts on a coding agent or project without it being open in the window. It carries
 `generation`, `session` and `sequence` like a read. `request.act` is one of:
 
 | `act` | Fields | What it does |
 | --- | --- | --- |
 | `open` | `agent` | Opens it in the window; the phone then shows it as [Code](#code-on-a-phone) |
 | `seen` | `agent` | Marks its news as read |
+| `set_helper` | `agent`, `helper` | Switches the named idle agent to a ready helper ID or `sovra` for the built-in helper. Leaves permissions unchanged. An older computer can refuse with `invalid_request`. Check the agent again before showing the new helper. |
 | `answer` | `agent`, `call`, `allow` | Allows one waiting step once, or declines it |
 | `reply` | `agent`, `call`, `answers` (a list of answers per question) | Answers its question |
 | `send` | `agent`, `text` | Sends it a message, as the person |
 | `stop` | `agent` | Stops it |
 | `send_waiting` | `agent`, `message` (the `id` of its `next`) | Sends that message now, as **Send now** beside it does on the computer. Show `next.text` in full (let it scroll) above the button first, and say when `next.held` is true that it was held for the person to pass on. A working agent reads it at its next step; one that is not working starts on it. Refused in plain words when nothing waits, or when `message` is no longer its `next` (then nothing is sent; read the list again). An older computer answers `invalid_request`; only offer it when the card has a `next` |
+| `git` | `project`, `request` (new ID), `action` and review fields below | Reviews or updates a known project. Watch `agents.git` for progress and the outcome. |
+| `bring_in` | `agent` | **Bring into project** for an agent in its own copy whose row has `to_bring_in` true. Nothing in the project changes when the work does not fit: `blocked` and `copy_note` then say why. There is no confirmation, as on the computer. Refused in plain words while it works or waits for the person, when it works in the project itself, and when there is nothing new to bring in. An older computer answers `invalid_request`; only offer it when the row has `to_bring_in` |
+| `fit_to_project` | `agent` | Sends the agent Sovra's own request to fit its work to the project (when `blocked.kind` is `clash`) or to update its copy from it (when `behind` is true), as the window's button does. Refused in plain words otherwise, and while it works. The conversation and `copy_note` show one plain line for the request |
+| `save_project_changes` | `agent`, `files` (exactly `blocked.files`) | **Save these changes** for a row whose `blocked.kind` is `unsaved` and that has a `question`. Show `question` (every file it saves, let it scroll) and send only after the person confirms it. The computer refuses any list other than the one it showed, any file it could not show as it is, and any time an agent works in the project folder itself; files the project keeps only on this computer are never listed. `copy_note` then says the changes are saved, and `bring_in` can be pressed again |
 | `start` | `project`, `new_folder` (optional), `text`, `helper` (optional), `own_copy` | Starts a new one in `project`, any folder of the computer, or in a new folder of that name made inside it (then `own_copy` is false). With `own_copy` in a project whose `can_copy` is false the request is refused in plain words: only the person at the computer can agree to save a starting point. A `helper` listed in `helpers_to_set_up` is refused too |
 | `open_project` | `folder`, `new_folder` (optional) | Opens a folder, or a new one made inside it, as a project without a task |
 
 What a phone cannot do this way is part of the contract, in
 [`agents.rs`](../crates/sovra-core/src/remote_control/agents.rs): there is no "always
-allow" and no change of permission mode; a step or question is answered only while that
+allow" and no change of permission mode, model, thinking or helper (a row only reports
+them); an agent's own copy is not removed from a phone; project changes are saved only as
+the exact list the computer showed and the person confirmed; a step or question is answered only while that
 exact one is waiting; an agent is started only with a helper installed there, and always
 in **Ask first**. A new folder never takes one that is already there, and its name is one
 plain name of 1 to 80 characters. Paths are the computer's own: a phone sends back what
@@ -456,11 +508,17 @@ at once; a longer one begins with a sentence saying how many characters are miss
 not hold the file changes: when the step makes any, it ends by naming the files and saying
 that the change is not shown, so offer to open the agent for those. Show the time from
 `last_active_ms` and say nothing when it is null; `since_ms` is then only when this
-computer started.
+computer started. `last_words`, `next.text` and the words of a question may be drawn as
+Markdown: a code block cut short is closed again, so the rest is never drawn as code, and
+`last_words` already has bold, heading and code marks removed. `doing`, a step's `summary`,
+`blocked.words` and `copy_note.text` are literal text.
 Fixtures: [`agents-request.json`](../crates/sovra-core/src/remote_control/fixtures/agents-request.json),
 [`agents-response.json`](../crates/sovra-core/src/remote_control/fixtures/agents-response.json) and
 [`agent-answer-request.json`](../crates/sovra-core/src/remote_control/fixtures/agent-answer-request.json),
 [`agent-send-waiting-request.json`](../crates/sovra-core/src/remote_control/fixtures/agent-send-waiting-request.json),
+[`agent-bring-in-request.json`](../crates/sovra-core/src/remote_control/fixtures/agent-bring-in-request.json),
+[`agent-fit-to-project-request.json`](../crates/sovra-core/src/remote_control/fixtures/agent-fit-to-project-request.json),
+[`agent-save-project-changes-request.json`](../crates/sovra-core/src/remote_control/fixtures/agent-save-project-changes-request.json),
 [`agent-start-request.json`](../crates/sovra-core/src/remote_control/fixtures/agent-start-request.json),
 [`agent-open-project-request.json`](../crates/sovra-core/src/remote_control/fixtures/agent-open-project-request.json),
 [`folders-request.json`](../crates/sovra-core/src/remote_control/fixtures/folders-request.json) and
@@ -488,8 +546,8 @@ test their readers against. Change a name there and the phone apps change with i
 | Continue in the project already open | `Button` | `Keep working on <title>`, present while the page asks where to save and a project is open. The title is cut at 32 characters and then `…` |
 | Folder box | text input | `Folder path, for example ~/Projects/my-app`, or `Folder for the new project` while the page asks where to save; Enter opens it |
 | The folder in that box, while the page asks where to save | `Note` | `The new project will be saved in <folder>`, or `No folder chosen yet for the new project.` What a box holds is not reported, so the folder Sovra suggests (or someone typed) is said here |
-| Start in the folder the box holds | `Button` | `Start here`, present while the box holds a folder; the picker button is then `Choose another folder…` instead of `Choose a folder…` |
-| The projects list | `List` | `Projects`; each project is a `Button` named `Resume <title>` (`, working` while its helper works) or `Restore <title>`. Also `Find an agent or project`, `Recent`, `Archived`, `Start something new`, `Close`, and `Remove <title> from the list` (that archives the project; the folder stays) |
+| Start in the folder the box holds | `Button` | `Start here`, for a request from chat, or `Open folder` for a typed path. If the folder is missing the person chooses `Create the folder` or `Cancel`. For a request from chat the picker button is `Choose another folder…` instead of `Choose a folder…` |
+| The projects list | `List` | `Projects`; each agent of the project in front is a `Button` named `Resume <title>` (`, working` while its helper works) or `Restore <title>`. Also `Find an agent or project`, `Recent`, `Archived`, `Start something new`, `Close`, and `Remove <title> from the list` (that archives the agent; the folder stays). Above the agents, each project is a `Button` named `Show project <name>` (`Project <name>, showing` for the one in front), followed by `, 1 needs you` (or `couldn't finish`, `finished`) while something waits there; pressing one shows that project's agents. A project with no agents on the list also has `Remove <name> from the projects list`. With more than six projects, `Show all projects (<n> more)` |
 | The conversation | `Log` | `Code conversation` |
 | A request | `Comment` | its text |
 | A reply | `Article` | its text, as Markdown |
@@ -499,7 +557,7 @@ test their readers against. Change a name there and the phone apps change with i
 | Why a step asks, was refused or failed | `Note` | its text, after the step |
 | A change | `Figure` | `Changes to <path>`, then one line per row starting with `+`, `−`, a space or `⋯` and one space; `More lines changed than are shown here.` ends a change with more lines than are kept |
 | Command output | `Terminal` | its text; the last lines while the command runs |
-| The answers to a step that asks | `Button` | `Allow: <what it is>`, `Always allow: <what it is>`, `Allow all edits` (a file change in Manual mode), `Decline`. A step that has scrolled out of the window is still named and can still be pressed |
+| The answers to a step that asks | `Button` | `Allow: <what it is>` and `Decline` (displayed as **Don't allow**). Opening `More choices` in the conversation reveals `Always allow: <what it is>` and, for a file change in Manual mode, `Allow all edits`. A step that has scrolled out of the window is still named and can still be pressed |
 | A question | `Legend` | `<heading>: <question>`; each answer is a `Button` named `<heading>: <answer>`, then `Skip` |
 | The plan | `List` | `Plan`; inside it each item is a `ListItem` named `<item> · <state>`, the state one of `To do`, `Doing now`, `Done`, `Dropped` |
 | What the helper is doing now | `Status` | a sentence; inside its bounds the latest line of thought or output, what is done so far, and a `Timer` with how long the turn has run |
@@ -511,11 +569,13 @@ test their readers against. Change a name there and the phone apps change with i
 | How much the helper asks | `Button` | `<choice>. Choose how much the helper asks before it acts`: it names the current choice, and pressing it opens or closes the list of choices |
 | The list of those choices, while open | `RadioGroup` | `How much the helper may do`; inside it each choice is a `Button` named `<choice>: <what it means>`, the current one `checked`. Pressing one sets it and closes the list |
 | The open project | `Button` | `Project <title>. Copy its folder path` |
-| The top bar | `Button` | `Projects`, `Agents` (`Agents: 1 needs you · 2 working` when something is going on), `New agent`, `Files`, `Project <title>. Copy its folder path`, `Review changes: every file that differs from the last commit`, `More: name, model, thinking, language, instructions and git`, `<Run> this project`, `Deploy to <board>`, and, when the project has a board, `Runs on <name or name · address>. Change where it runs`; `Projects`, `Files`, `Review changes…` and `More: …` are `checked` while what they open is showing. In a narrow window `Agents` and `New agent` are absent (the projects list has `All agents`, and that page has `New agent`) and Review is a `Review changes: …` button under More instead |
+| Git | `Group` | `Git branches and worktrees`, with `Show Git for <name>` when choosing a project, or `Find a branch or worktree`, `Git filter: <label>` and `Refresh Git branches and worktrees`. Choose `Review merge of <source> into <target>` or `Pull updates…` to open `Review Git changes`. Inspect the status before approving. |
+| Project preparation | `Status` | In Chat, folder lookup and web search progress with `Cancel project preparation`. The Code page then shows `Review your project` with the editable request and a separate Start action. |
+| The top bar | `Button` | `Projects`, `Git`, `Agents` (`Agents: 1 needs you · 2 working` when something is going on), `New agent`, `Files`, `Project <title>. Copy its folder path`, `Review changes: every file that differs from the last commit`, `More: name, model, thinking, language, instructions and git`, `<Run> this project`, `Deploy to <board>`, and, when the project has a board, `Runs on <name or name · address>. Change where it runs`; `Projects`, `Files`, `Review changes…` and `More: …` are `checked` while what they open is showing. In a narrow window `Agents` and `New agent` are absent (the projects list has `All agents`, and that page has `New agent`) and Review is a `Review changes: …` button under More instead |
 | The review | `Group` | `Review changes`; a text input `Compare with a branch or commit; empty for the last commit`, `Compare`, a `Status` saying how many files differ and how many are reviewed, and per file a `Figure` with its changes and a `Button` `Mark reviewed: <path>` (`Reviewed: <path>` once marked) |
 | The files | `Group` | `Files`; a text input `Find a file by name`, `Folder <name>` and `Open <name>` buttons, indented by depth, `<n> changed by the helper`, `See the change to <name>`. On a board project, `Pins of the <board>` opens the pin drawing |
 | The open file | `Group` | `File viewer`; a `Code` element named `<path>` then the file's text, or a `Figure` with what the helper changed in it; `Back to the conversation` where the viewer takes the whole pane |
-| The project's settings | `Group` | `More for this project`. `Who does the coding: <name>` is always a `ComboBox`. For Sovra's own helper the other pickers are `Code session model: <choice>` (`Use the chat model` when none is set), `How much the helper thinks: <choice>`, `Agent: <name>` and `Language for new code: <choice>` (`Let the helper decide` when none is set). Another helper names its own choices `<choice>: <what it is set to>`. A button `Change the Code model` (`Cancel change` while its list is open) opens the named model choices below. Also `Rename`, `Session name` while renaming (`Save name`, `Cancel`), `Archive`, `Close More`, `Terminal: your own shell in the project folder` and `Review changes: every file that differs from the last commit` |
+| The project's settings | `Group` | `More for this project`. Its parts come in this order, each starting with a `Heading`: `How it works`, then `Saving your work`, then a `Button` `Advanced` (`checked` while open; while closed its contents are absent), and last a `Group` `Put this agent away`. Under `How it works`, `Who does the coding: <name>` is always a `ComboBox`. For Sovra's own helper the other pickers are `Code session model: <choice>` (`Same as chat (<chat model>)`, or `Same as chat` before a chat model is chosen, when none is set) and `How much the helper thinks: <choice>`; another helper names its own choices `<choice>: <what it is set to>`. Then `How much it asks: <mode>`, a `ComboBox` with the same choices as the mode list (`Ask first · asks before every change`, …). While phone control is on, a button `Change the Code model` (`Cancel change` while its list is open) at the end of the model row opens the named model choices below. Under `Saving your work`: a `Status` `All saved`, or a `Button` `<n> files changed since the last save. Show which` (`… Hide which` while the list is open); `Save a checkpoint…` (a commit; its box is `What changed, in a few words`, then `Save checkpoint`) and `Try an idea on a new branch…` (a new branch; its box is `Name for this try`, then `Start this try`). Under `Advanced`: `Helper style: <name>` (`Project default` when none is set) and `Language for new code: <choice>` (`Let the helper decide` when none is set) as `ComboBox`es, `Instructions · <count>`, `Show thinking` (`checked` while on), `Copy draft`, a `Status` `Branch <name>`, `Change branch…`, `New worktree…`, `Remove its own copy…` for an agent in its own copy, and `Check again: refresh what is saved and the branch`. In `Put this agent away`: `Archive this agent`. Also `Rename`, `Session name` while renaming (`Save name`, `Cancel`), `Close More`, and, only in a narrow window, `Terminal: your own shell in the project folder` and `Review changes: every file that differs from the last commit`. An older Sovra sends `Agent: <name>`, `Archive` and a `Note` `How much it asks: <mode>` instead, with no parts |
 | The terminal | `Group` | `Terminal`, holding a `Terminal` element whose name is the screen's text; the top bar's `Terminal: your own shell in the project folder` opens it. With more than one open, a `Group` named `This agent's terminals` holds a button for each (`Show terminal 2`; the one showing is `Terminal 1, showing`), and `Open another terminal` adds one. While earlier output shows, a `Status` reads `Showing earlier output. Typing returns to the newest.` beside a `Back to newest` button. It is typed into from the computer, not a phone |
 | Services the project's `opencode.json` lists | `Group` | `Services this project uses`; each has a `Button` named `Add <name> to Connections` |
 | Where a board project runs | `Group` | `Where this project runs`; a `ComboBox` `Board or computer` and a text input `Address, such as pi@raspberrypi.local` |
@@ -527,7 +587,7 @@ of the window are still reported, with `visible` false, so a phone reads the who
 conversation. A press needs a visible target; scroll the conversation to it first.
 
 `Projects` shows the list of agents and projects, which stands beside the conversation
-in a wide window from the start. `Start something new` in it begins a new project.
+in a wide window from the start. **New project** (accessible name `Start something new`) opens the folder chooser page. **All projects** shows agents grouped by folder.
 Once something has been archived, `Recent` and `Archived` in it choose which ones show.
 
 In a window too narrow for them side by side, Code shows one of the projects list, the
@@ -551,9 +611,10 @@ Scroll the named view to reveal an offscreen choice before pressing it.
 Selecting **Chat** again keeps the picker open so a phone can return to the
 same search. **New chat** closes the picker and opens a fresh conversation.
 
-Under More, `Change the Code model` opens a `RadioGroup` named
+Under More, while phone control is on, `Change the Code model` opens a `RadioGroup` named
 `Code session models`. Each choice is a `Button` named with the name a person would
-recognize (`Use the chat model` is one of the Code choices). When two models share a
+recognize (`Same as chat (<chat model>)` is one of the Code choices; an older Sovra says
+`Use the chat model`). When two models share a
 name, the connection is added after ` · `. The one in use is `checked`. Pressing a
 choice sets it and closes the list. `Cancel change` closes the list and leaves the
 model as it was. When the computer has no other model, the list holds a `Note` saying
@@ -562,7 +623,11 @@ model as it was. When the computer has no other model, the list holds a `Note` s
 it matches the search, even if it sorts past the current page.
 After the list closes, `Code session model: <choice>` still says what the project uses.
 
-An open picker for language, how much the helper thinks, who does the coding, the agent,
+**Who does the coding** uses `set_helper` with the specific agent and helper IDs.
+It never types a helper name into the desktop. If the computer does not support
+the action, choose the helper on the computer.
+
+An open picker for language, how much the helper thinks, how much it asks, the helper style,
 or which board a project runs on reports its search box (`Search...`) but not its
 choices: a phone chooses by typing the choice there and pressing Enter, and reads the
 picker's name again to see what it is now set to.

@@ -29,6 +29,12 @@ pub const UPDATE_SHOWN: &str = "Sovra asked this agent to update its copy from t
 /// changes**.
 pub const SAVE_NOTE: &str = "Saved by Sovra before bringing an agent's work into the project";
 
+/// What a card's note says once the work is in the project.
+pub const BROUGHT_IN: &str = "Its work is in the project.";
+/// What a card's note says once **Save these changes** has saved the project's
+/// changes, so the work can be brought in.
+pub const CHANGES_SAVED: &str = "The project's changes are saved. Bring this work in now.";
+
 /// Bringing work in stopped part way just now and was undone.
 pub const UNDONE: &str = "Bringing this work in stopped part way, so Sovra undid it. The project is exactly as it was. Try Bring into project again.";
 /// An earlier try (Sovra was closed in the middle of it) was found and undone.
@@ -230,6 +236,35 @@ pub fn save_question(project: &str, files: &[String]) -> String {
     )
 }
 
+/// The question **Bring into project** asks before it changes the project:
+/// the whole copy is considered, including edits the card may not have seen.
+pub fn bring_question(agent: &str, project: &str, files: &[String]) -> String {
+    // A card knows only some of the files and can include earlier edits.
+    let mut question = format!(
+        "Bring all changes from {} into {}? This updates the project files and saves a checkpoint.\n{}",
+        quoted(agent),
+        visible(folder_name(project)),
+        visible(project),
+    );
+    if !files.is_empty() {
+        question.push_str("\nFiles this agent worked on include ");
+        question.push_str(&files_named(files));
+        question.push('.');
+    }
+    question
+}
+
+/// What the conversation says once an agent's work is in its project: in plain
+/// words, without the name of the line of work it went to. Undo is not offered
+/// after this: it would change only the agent's copy, not the project.
+pub fn brought_in(agent: &str, project: &str) -> String {
+    format!(
+        "The changes from {} are in {} now. To take them out again, ask this agent to change them back.",
+        quoted(agent),
+        folder_name(project)
+    )
+}
+
 /// Whether **Save these changes** may run in `project` now: never while an agent is
 /// working in that very folder, since its half-written files would be saved too.
 pub fn may_save(board: &AgentBoard, project: &str) -> Result<(), &'static str> {
@@ -251,12 +286,7 @@ pub fn files_to_save(listed: &[String], dirty: &[String]) -> Result<Vec<String>,
     }
     let mut files = Vec::with_capacity(listed.len());
     for path in listed {
-        let safe = !path.is_empty()
-            && !path.starts_with('/')
-            && !path.starts_with('-')
-            && !path.chars().any(char::is_control)
-            && !path.split(['/', '\\']).any(|part| part == "..");
-        if !safe || !dirty.iter().any(|dirty| dirty == path) {
+        if !safe_to_save(path) || !dirty.iter().any(|dirty| dirty == path) {
             return Err(CHANGED);
         }
         if !files.contains(path) {
@@ -264,6 +294,31 @@ pub fn files_to_save(listed: &[String], dirty: &[String]) -> Result<Vec<String>,
         }
     }
     Ok(files)
+}
+
+/// Whether `path` may be named to **Save these changes**: a path inside the project,
+/// from its top, that git cannot take for an option and that shows as it is.
+#[must_use]
+pub fn safe_to_save(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.starts_with('-')
+        && !path.chars().any(char::is_control)
+        && !path.split(['/', '\\']).any(|part| part == "..")
+}
+
+/// [`save_question`] for a screen that cannot ask the person again with other words
+/// (a paired phone): only when every file shows exactly as it is named and may be
+/// saved, so what the person agrees to is exactly what is saved. `None` means the
+/// changes are saved at the computer.
+#[must_use]
+pub fn save_question_shown_exactly(project: &str, files: &[String]) -> Option<String> {
+    let exact = !files.is_empty()
+        && files.len() <= MAX_SAVE_FILES
+        && files
+            .iter()
+            .all(|path| safe_to_save(path) && visible(path) == path.as_str());
+    exact.then(|| save_question(project, files))
 }
 
 /// The titles of the agents of `project` working in their own copy on one of

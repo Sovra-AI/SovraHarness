@@ -1,4 +1,4 @@
-//! Runs a Code project on another coding engine (Claude, Codex, Grok): starts its
+//! Runs a Code project on an external coding engine. Starts its
 //! program, speaks the Agent Client Protocol to it over its pipes, and turns what it
 //! says into the same events Sovra's own helper produces. The protocol and every
 //! decision live in `sovra_core::code::acp`; this file owns the process and the IO.
@@ -187,12 +187,17 @@ async fn greet(engine: &'static CodeEngine, reach: &Reach, fetch: bool) -> Optio
         &reach.spawner,
     )
     .ok()?;
-    let hello = Hello::read(
+    let mut hello = Hello::read(
         &connection
             .request(|id| acp::initialize(id, reach.version), START_TIMEOUT)
             .await
             .ok()?,
     );
+    if engine.id == "antigravity" {
+        // Google's unified browser handles personal and enterprise accounts.
+        // Never fall through to unrelated API keys or cloud credentials.
+        hello.sign_in_methods.retain(|id| id == "oauth-personal");
+    }
     (hello.protocol == acp::PROTOCOL_VERSION).then_some(Greeted {
         connection,
         hello,
@@ -851,7 +856,7 @@ impl EngineSession {
             None => None,
         };
         let resumed = reopened.is_some();
-        let (session, opened) = if let Some(reopened) = reopened {
+        let (session, mut opened) = if let Some(reopened) = reopened {
             reopened
         } else {
             {
@@ -870,6 +875,9 @@ impl EngineSession {
         if session.is_empty() {
             return Err(format!("{} didn't open a conversation.", engine.name));
         }
+        opened
+            .options
+            .retain(|option| engine.offers_option(&option.id));
         // An engine set to act without asking is told to ask in this conversation.
         // Nobody listens yet, so whatever it says in reply is not shown.
         let mut asks_first = false;
@@ -915,6 +923,11 @@ impl EngineSession {
         option: &str,
         value: &str,
     ) -> Result<Vec<sovra_core::code::engine::EngineOption>, String> {
+        if !self.engine.offers_option(option) {
+            return Err(
+                "Use the project's permission setting to change how this helper works.".to_owned(),
+            );
+        }
         let result = self
             .connection
             .request(
@@ -923,13 +936,27 @@ impl EngineSession {
             )
             .await
             .map_err(|failure| failure.message(self.engine, "change that"))?;
-        Ok(acp::options(&result))
+        let mut options = acp::options(&result);
+        options.retain(|option| self.engine.offers_option(&option.id));
+        Ok(options)
+    }
+
+    /// Tells the engine about a mode the person picked while it works. The protocol
+    /// lets a client change the mode at any time, and the engine's own mode decides
+    /// whether it asks Sovra at all, so this is not held for the next request.
+    pub(super) async fn follow_mode(&self, mode: PermissionMode, careful: bool) {
+        if let Err(message) = self.match_mode(mode, careful).await {
+            tracing::warn!(engine = self.engine.id, %message, "engine did not take the new mode");
+        }
     }
 
     /// Puts the engine in the working mode that matches Sovra's permission setting.
     /// After an interruption (`careful`) the engine must ask before every change: it
     /// is put in its asking mode, and when that cannot be done the request is refused.
+    /// Auto has no careful turn: the person chose not to be asked.
     async fn match_mode(&self, mode: PermissionMode, careful: bool) -> Result<(), String> {
+        let careful = careful && mode != PermissionMode::Auto;
+        let required = self.engine.required_mode(mode);
         let wanted = if careful {
             let asked = self.engine.ask_first(&self.modes, mode, self.asks_first);
             if asked != AskFirst::Unavailable && self.own_rules_allow().await {
@@ -940,6 +967,8 @@ impl EngineSession {
                 AskFirst::Settled => return Ok(()),
                 AskFirst::Unavailable => return Err(self.engine.not_careful_words()),
             }
+        } else if let Some(required) = required {
+            required.to_owned()
         } else {
             let Some(wanted) = engine_mode(&self.modes, mode).map(str::to_owned) else {
                 return Ok(());
@@ -964,6 +993,11 @@ impl EngineSession {
         } else if careful {
             tracing::warn!(engine = self.engine.id, "engine would not ask first");
             return Err(self.engine.not_careful_words());
+        } else if required.is_some() {
+            return Err(format!(
+                "{} couldn't switch to the requested permission mode. Update the helper and try again.",
+                self.engine.name
+            ));
         } else {
             tracing::warn!(engine = self.engine.id, "engine kept its own working mode");
         }
@@ -1125,13 +1159,16 @@ impl EngineSession {
                         Step::Title(title) => {
                             let _ = turn.named.try_send(title);
                         }
-                        Step::Options(options) => Self::emit(
-                            turn,
-                            CodeEvent::EngineOptions {
-                                session_id: session_id.clone(),
-                                options,
-                            },
-                        ),
+                        Step::Options(mut options) => {
+                            options.retain(|option| self.engine.offers_option(&option.id));
+                            Self::emit(
+                                turn,
+                                CodeEvent::EngineOptions {
+                                    session_id: session_id.clone(),
+                                    options,
+                                },
+                            );
+                        }
                     }
                 }
                 None
@@ -1164,8 +1201,8 @@ impl EngineSession {
             sandboxed: false,
             os: turn.os,
         };
-        // A step Sovra cannot judge always asks.
-        let mut verdict = if ask.actions.is_empty() {
+        // A step Sovra cannot judge asks, except in Auto, which never asks.
+        let mut verdict = if ask.actions.is_empty() && context.mode != PermissionMode::Auto {
             Decision::Ask(sovra_core::code::AskReason::Mode)
         } else {
             Decision::Allow
@@ -1208,8 +1245,18 @@ impl EngineSession {
                 None
             }
             Decision::Ask(reason) => {
-                let answer = turn.shared.wait_for(&call_id, about.and_then(proposal));
-                if let Some(call) = lock(&self.fold).asking(&call_id, Some(ask_note(reason))) {
+                // A step Sovra cannot judge waits for the person whatever the mode.
+                let recheck = (!ask.actions.is_empty()).then(|| super::turn::Recheck {
+                    actions: ask.actions.clone(),
+                    agent: None,
+                    os: turn.os,
+                });
+                let answer = turn
+                    .shared
+                    .wait_for(&call_id, about.and_then(proposal), recheck);
+                if let Some(call) =
+                    lock(&self.fold).asking(&call_id, Some(&ask_note(reason, turn.shared.mode())))
+                {
                     Self::show(turn, call);
                 }
                 lock(&self.asking).push(request.clone());
@@ -1242,14 +1289,34 @@ impl EngineSession {
         answer: &CodeAnswer,
     ) {
         let call_id = &ask.call.call_id;
-        let call = match answer {
+        // The rules or the mode may have changed while the card was open (switching
+        // to Auto answers open cards): an approval never overrides a refusal.
+        let refused = match answer {
             CodeAnswer::Allow | CodeAnswer::AllowEdits | CodeAnswer::AllowAlways => {
+                Self::refusal(turn, ask)
+            }
+            CodeAnswer::Decline | CodeAnswer::Instead(_) => None,
+        };
+        let call = match (answer, refused) {
+            (_, Some(reason)) => lock(&self.fold).refuse(
+                call_id,
+                CallState::Refused,
+                Some(deny_note(reason).to_owned()),
+            ),
+            (CodeAnswer::Allow | CodeAnswer::AllowEdits | CodeAnswer::AllowAlways, None) => {
                 lock(&self.fold).asking(call_id, None)
             }
-            CodeAnswer::Decline => lock(&self.fold).refuse(call_id, CallState::Declined, None),
-            CodeAnswer::Instead(message) => {
+            (CodeAnswer::Decline, None) => {
+                lock(&self.fold).refuse(call_id, CallState::Declined, None)
+            }
+            (CodeAnswer::Instead(message), None) => {
                 lock(&self.fold).refuse(call_id, CallState::Declined, Some(message.clone()))
             }
+        };
+        let answer = if refused.is_some() {
+            &CodeAnswer::Decline
+        } else {
+            answer
         };
         let runs = call.as_ref().is_some_and(|call| !call.state.settled());
         if let Some(call) = call {
@@ -1262,6 +1329,21 @@ impl EngineSession {
         }
         lock(&self.asking).retain(|waiting| waiting != request);
         self.reply(request, ask, answer);
+    }
+
+    /// Why the session's rules, as they are now, refuse a step, if they do.
+    fn refusal(turn: &Turn, ask: &PermissionAsk) -> Option<sovra_core::code::DenyReason> {
+        let context = CheckContext {
+            mode: *lock(&turn.shared.mode),
+            sandboxed: false,
+            os: turn.os,
+        };
+        ask.actions
+            .iter()
+            .find_map(|action| match turn.shared.decision(action, context) {
+                Decision::Deny(reason) => Some(reason),
+                Decision::Ask(_) | Decision::Allow => None,
+            })
     }
 
     fn reply(&self, request: &Value, ask: &PermissionAsk, answer: &CodeAnswer) {

@@ -82,7 +82,7 @@ fn a_streamed_reply_is_one_entry_per_message_and_thinking_stays_out() {
         [
             (TailKind::Message, "Go"),
             (TailKind::Reply, "First part."),
-            (TailKind::Step(StepState::Failed), "Run 1"),
+            (TailKind::Step(StepState::Failed), "Running a command"),
             (TailKind::Reply, "Second."),
             (TailKind::Reply, "Third."),
         ]
@@ -112,7 +112,7 @@ fn a_step_is_one_line_for_its_whole_life() {
         kinds(tail),
         [
             (TailKind::Message, "Go"),
-            (TailKind::Step(StepState::Done), "Run 1"),
+            (TailKind::Step(StepState::Done), "Ran a command"),
             (TailKind::Step(StepState::Failed), "Run 2"),
             (TailKind::Step(StepState::NotRun), "Run 3"),
         ]
@@ -139,8 +139,8 @@ fn the_end_of_a_turn_cuts_short_what_ran_but_not_a_background_command() {
         kinds(tail),
         [
             (TailKind::Message, "Go"),
-            (TailKind::Step(StepState::Running), "Run bg"),
-            (TailKind::Step(StepState::Failed), "Run run"),
+            (TailKind::Step(StepState::Running), "Running a command"),
+            (TailKind::Step(StepState::Failed), "Running a command"),
             (TailKind::Step(StepState::Failed), "Run ask"),
             (TailKind::Note { error: true }, "The connection dropped."),
         ]
@@ -225,6 +225,39 @@ fn a_notice_sovra_repeats_is_shown_once() {
 }
 
 #[test]
+fn the_unused_project_settings_note_is_not_an_agents_latest_words() {
+    let mut state = desk();
+    state.apply(&started("a"));
+    state.apply(&says("a", "Done."));
+    let text = crate::code::unused_settings_note(
+        "opencode.json",
+        false,
+        &["autoupdate".into(), "enabled_providers".into()],
+    );
+    state.apply(&CodeEvent::Notice {
+        session_id: "a".into(),
+        text: text.clone(),
+    });
+    let tail = &state.tails["a"];
+    assert_eq!(
+        tail.entries().next_back().map(|entry| entry.text.as_str()),
+        Some("Done.")
+    );
+    // A saved conversation that holds it opens without it in the tail too.
+    let saved = CodeTranscript {
+        entries: vec![
+            CodeEntry::Prompt("Go".into()),
+            CodeEntry::Notice { text, error: false },
+        ],
+        ..CodeTranscript::default()
+    };
+    assert_eq!(
+        kinds(&LiveTail::from_transcript(&saved)),
+        [(TailKind::Message, "Go")]
+    );
+}
+
+#[test]
 fn a_tail_keeps_the_last_entries_only() {
     let mut state = desk();
     for n in 0..MAX_TAIL_ENTRIES + 25 {
@@ -263,7 +296,8 @@ fn a_long_reply_keeps_its_end_and_anything_else_its_start() {
             call_id: "1".into(),
             kind: crate::code::CallKind::Command,
             summary: long,
-            state: CallState::Running,
+            // A pending approval must retain the command, even for long input.
+            state: CallState::Asking,
             note: None,
             output: String::new(),
             change: None,
@@ -338,7 +372,7 @@ fn a_peek_fills_the_tail_and_the_conversation_without_opening_the_session() {
             (TailKind::Message, "Fix the login"),
             (TailKind::Reply, "It was the cookie."),
             (TailKind::Reply, "All done."),
-            (TailKind::Note { error: true }, "Stopped."),
+            (TailKind::Note { error: false }, "Stopped by you."),
             (
                 TailKind::Note { error: false },
                 "The changes are in the project now, on main."
@@ -463,7 +497,7 @@ fn an_entry_reads_as_plain_words_with_its_state() {
         words,
         [
             "Go",
-            "Didn't work: cargo test -p auth (Stopped before it finished.)",
+            "Didn't work: Running the tests (Stopped before it finished.)",
             "The loop came from the cookie.",
             "Asked: Green or blue?",
             "Problem: The connection dropped.",

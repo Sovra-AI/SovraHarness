@@ -152,7 +152,7 @@ pub(crate) struct OrchestratorParts {
     /// Real tool sets this turn. Specialists whose requirements are unmet are
     /// not offered, so the parent cannot route to one that would only guess.
     pub providers: Vec<Arc<dyn CapabilityProvider>>,
-    pub tools_enabled: bool,
+    pub delegates_enabled: bool,
     /// Connected folders, consulted before a question is forced to the web.
     pub own_records: Option<Arc<dyn sovra_core::file_index::IndexedFiles>>,
     /// What the person asked earlier in this chat, newest first.
@@ -168,7 +168,7 @@ pub(crate) fn build(mut parts: OrchestratorParts) -> Result<Arc<dyn Agent>, Erro
         .iter()
         .map(|provider| provider.capability())
         .collect();
-    let selected: Vec<&SpecialistAgentSpec> = if parts.tools_enabled {
+    let selected: Vec<&SpecialistAgentSpec> = if parts.delegates_enabled {
         available_specialists(&roster, &available)
     } else {
         Vec::new()

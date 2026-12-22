@@ -295,6 +295,8 @@ fn a_shared_project_carries_its_words_and_is_readable_where_it_lands() {
         on: false,
     });
     driver.send(Command::Projects(ProjectCommand::PrepareShare {
+        request: 1,
+        board: false,
         id: "kitchen".into(),
         person: "Ann".into(),
         saved: true,
@@ -345,7 +347,12 @@ fn a_shared_project_carries_its_words_and_is_readable_where_it_lands() {
     let note = std::fs::read_to_string(&path).unwrap();
     assert!(note.contains("NEWERCODE") && !note.contains("NOTECODE"));
 
-    // Someone who wrote in it keeps what they wrote.
+    // Keeping local edits must not turn a private note back on.
+    driver.project(ProjectCommand::SetSourceOn {
+        id: "theirs".into(),
+        path: path.clone(),
+        on: false,
+    });
     std::fs::write(&path, "My own words OWNCODE.").unwrap();
     driver.send(Command::Projects(ProjectCommand::Join {
         id: "theirs".into(),
@@ -359,4 +366,427 @@ fn a_shared_project_carries_its_words_and_is_readable_where_it_lands() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "Third version.");
     let own = std::fs::read_to_string(&latest.sources[1].path).unwrap();
     assert!(own.contains("OWNCODE"));
+    assert_eq!(latest.in_use(), 0);
+    driver.send(Command::Projects(ProjectCommand::PrepareShare {
+        request: 2,
+        board: false,
+        id: "theirs".into(),
+        person: "Ann".into(),
+        saved: false,
+        chats: Vec::new(),
+    }));
+    let Event::Projects(ProjectEvent::ShareReady { text, .. }) = driver.wait(|event| {
+        matches!(
+            event,
+            Event::Projects(ProjectEvent::ShareReady { request: 2, .. })
+        )
+    }) else {
+        unreachable!()
+    };
+    assert!(!text.contains("OWNCODE"), "{text}");
+}
+
+#[test]
+fn a_full_project_keeps_local_edits_in_place_until_the_update_can_fit() {
+    use sovra_core::projects::MAX_PROJECT_SOURCES;
+
+    let fixture = Fixture::new();
+    let mut driver = fixture.start();
+    let update = |version: &str| ProjectCommand::Join {
+        id: "theirs".into(),
+        name: "Kitchen".into(),
+        by: "Ann".into(),
+        shared: version.repeat(32),
+        text: format!("Shared {version}"),
+    };
+    let joined = driver.project(update("ab"));
+    let note = &joined.sources[0].path;
+    let paths = (1..MAX_PROJECT_SOURCES)
+        .map(|i| {
+            let path = fixture.root.join(format!("item-{i}.txt"));
+            std::fs::write(&path, "File").unwrap();
+            path
+        })
+        .collect();
+    let full = driver.add(ProjectCommand::AddPaths {
+        id: "theirs".into(),
+        paths,
+    });
+    assert_eq!(full.sources.len(), MAX_PROJECT_SOURCES);
+    // Replacing an unchanged note needs no extra space.
+    driver.project(update("cd"));
+    assert_eq!(std::fs::read_to_string(note).unwrap(), "Shared cd");
+    std::fs::write(note, "My own words").unwrap();
+    driver.send(Command::Projects(update("ef")));
+    driver.wait(|event| {
+        matches!(event,
+            Event::Projects(ProjectEvent::Failed { id: Some(id), .. }) if id == "theirs"
+        )
+    });
+    assert_eq!(std::fs::read_to_string(note).unwrap(), "My own words");
+    driver.project(ProjectCommand::RemoveSource {
+        id: "theirs".into(),
+        path: full.sources[1].path.clone(),
+    });
+    let latest = driver.project(update("ef"));
+    let own = latest.sources.last().unwrap();
+    assert!(own.on);
+    assert_eq!(std::fs::read_to_string(&own.path).unwrap(), "My own words");
+    assert_eq!(std::fs::read_to_string(note).unwrap(), "Shared ef");
+}
+
+#[test]
+fn a_new_chat_knows_the_enabled_folder_even_when_no_words_match_the_question() {
+    use sovra_core::artifacts::{
+        ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactKind, ArtifactSource,
+    };
+    use sovra_core::projects::{BoardAction, BoardColumn};
+    let fixture = Fixture::with_tools();
+    let folder = fixture.root.join("adgm");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("regulation.txt"), "Only words about orchids.").unwrap();
+    std::fs::write(folder.join("accounts.txt"), "Yearly results.").unwrap();
+    let mut driver = fixture.start_with_index(Some(fixture.index()));
+    driver.project(ProjectCommand::Create {
+        id: "test".into(),
+        name: "test".into(),
+        chat: Some("first".into()),
+    });
+    driver.add(ProjectCommand::AddPaths {
+        id: "test".into(),
+        paths: vec![folder.clone()],
+    });
+    driver.read(&folder, 2);
+    for (session, title) in [("first", "Orchid notes"), ("outside", "SecretOutside")] {
+        driver.send(Command::Artifacts(ArtifactCommand::Save(ArtifactDraft {
+            content: format!("Details for {title}"),
+            kind: ArtifactKind::Document,
+            title: title.into(),
+            language: String::new(),
+            source: ArtifactSource {
+                session_id: session.into(),
+                ..ArtifactSource::default()
+            },
+        })));
+        driver.wait(
+            |event| matches!(event, Event::Artifacts(ArtifactEvent::Saved(a)) if a.title==title),
+        );
+    }
+    driver.project(ProjectCommand::Board {
+        id: "test".into(),
+        revision: 0,
+        action: BoardAction::Add {
+            title: "Phone florist".into(),
+            details: "Before Tuesday".into(),
+            column: BoardColumn::ToDo,
+        },
+    });
+    driver.send(Command::Projects(ProjectCommand::AddChat {
+        id: "test".into(),
+        session_id: "second".into(),
+    }));
+    driver.changed();
+    fixture.sent();
+    driver.ask("second", "what files are in the test project?");
+    let Event::AgentChunk { text, .. } =
+        driver.wait(|e| matches!(e,Event::AgentChunk{session_id,..} if session_id=="second"))
+    else {
+        unreachable!()
+    };
+    for expected in ["adgm", "regulation.txt", "accounts.txt"] {
+        assert!(text.contains(expected), "{text}");
+    }
+    assert!(
+        !fixture
+            .sent()
+            .contains("what files are in the test project?")
+    );
+    driver.ask("second", "Add a card: Check quotes");
+    let added = driver.changed();
+    assert_eq!(added.board.cards.last().unwrap().title, "Check quotes");
+    driver.ask("second", "Move card 2 to Done");
+    assert_eq!(driver.changed().board.cards[1].column, BoardColumn::Done);
+    driver.ask("second", "Show board");
+    driver.wait(|e|matches!(e,Event::AgentChunk{text,..} if text.contains("Check quotes") && text.contains("Done")));
+    driver.ask("second", "Show saved work");
+    driver.wait(|e|matches!(e,Event::AgentChunk{text,..} if text.contains("Orchid notes")&&!text.contains("SecretOutside")));
+    driver.ask("second", "What do we have to work with?");
+    let sent = fixture.sent();
+    for expected in [
+        "list_project_items",
+        "read_project_artifact",
+        "adgm",
+        "regulation.txt",
+        "accounts.txt",
+        "Orchid notes",
+        "Details for Orchid notes",
+        "Phone florist",
+        "Before Tuesday",
+    ] {
+        assert!(sent.contains(expected), "missing {expected}");
+    }
+    assert!(!sent.contains("change_project_board"));
+    driver.ask("second", "Add a card for each delivery");
+    assert!(fixture.sent().contains("change_project_board"));
+    assert!(!sent.contains("SecretOutside"));
+    driver.project(ProjectCommand::SetSourceOn {
+        id: "test".into(),
+        path: std::fs::canonicalize(&folder).unwrap(),
+        on: false,
+    });
+    driver.ask("second", "Any updates?");
+    let sent = fixture.sent();
+    assert!(!sent.contains("regulation.txt"));
+    assert!(sent.contains("Orchid notes"));
+    driver.ask("outside", "Anything else?");
+    let sent = fixture.sent();
+    for private in ["regulation.txt", "Phone florist", "Orchid notes"] {
+        assert!(!sent.contains(private), "{private}");
+    }
+    driver.close();
+}
+
+#[test]
+fn refreshing_project_sources_rescans_only_the_known_root_and_keeps_it_private() {
+    let fixture = Fixture::with_tools();
+    let index = fixture.index();
+    let mut driver = fixture.start_with_index(Some(index.clone()));
+    driver.project(ProjectCommand::Create {
+        id: "refresh".into(),
+        name: "Refresh".into(),
+        chat: Some("project-chat".into()),
+    });
+    let folder = fixture.root.join("Plans");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("plan.txt"),
+        "The marble worktop is PRIVATEPLAN.",
+    )
+    .unwrap();
+    let added = driver.add(ProjectCommand::AddPaths {
+        id: "refresh".into(),
+        paths: vec![folder.clone()],
+    });
+    driver.read(&folder, 1);
+    let path = added.sources[0].path.clone();
+    let refresh = |path| {
+        Command::Projects(ProjectCommand::RefreshSource {
+            id: "refresh".into(),
+            path,
+        })
+    };
+    driver.send(refresh(fixture.root.clone()));
+    driver.wait(|event| matches!(event, Event::Projects(ProjectEvent::Failed { .. })));
+    assert_eq!(index.list().unwrap().len(), 1);
+    let note = driver.add(ProjectCommand::AddNote {
+        id: "refresh".into(),
+        title: "Materials".into(),
+        text: "The marble worktop is PRIVATENOTE.".into(),
+    });
+    let home = note.home.as_ref().unwrap();
+    driver.read(home, 1);
+    let file = note
+        .sources
+        .iter()
+        .find(|s| s.kind == SourceKind::Note)
+        .unwrap();
+    for (selected, root) in [(&file.path, home), (&path, &path)] {
+        driver.send(refresh(selected.clone()));
+        driver.wait(|event|matches!(event,Event::FileIndex(IndexEvent::RootRequest{path,status:IndexStatus::Pending}) if path==root));
+        driver.read(root, 1);
+    }
+    assert_eq!(index.list().unwrap().len(), 2);
+    fixture.sent();
+    driver.ask("ordinary", QUESTION);
+    let sent = fixture.sent();
+    assert!(!sent.contains("PRIVATEPLAN") && !sent.contains("PRIVATENOTE"));
+    driver.project(ProjectCommand::SetSourceOn {
+        id: "refresh".into(),
+        path: path.clone(),
+        on: false,
+    });
+    driver.send(refresh(path));
+    driver.wait(|event| matches!(event, Event::Projects(ProjectEvent::Failed { .. })));
+    driver.close();
+}
+
+#[test]
+fn a_project_refresh_without_a_folder_index_explains_what_is_unavailable() {
+    let fixture = Fixture::with_tools();
+    let mut driver = fixture.start();
+    driver.project(ProjectCommand::Create {
+        id: "refresh".into(),
+        name: "Refresh".into(),
+        chat: None,
+    });
+    let added = driver.add(ProjectCommand::AddNote {
+        id: "refresh".into(),
+        title: "Materials".into(),
+        text: "Samples".into(),
+    });
+    driver.send(Command::Projects(ProjectCommand::RefreshSource {
+        id: "refresh".into(),
+        path: added.sources[0].path.clone(),
+    }));
+    driver.wait(|event|matches!(event,Event::Projects(ProjectEvent::Failed{message,..}) if message.contains("unavailable")));
+    driver.close();
+}
+
+#[test]
+fn document_answers_cite_only_the_enabled_copy_and_fail_closed_after_revocation() {
+    let fixture = Fixture::with_tools();
+    let linked = fixture.root.join("adgm");
+    let other = fixture.root.join("other");
+    for (dir, words) in [
+        (&linked, "Orchid deadline Tuesday LINKEDTEST"),
+        (&other, "Orchid deadline Wednesday OUTSIDETEST"),
+    ] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("policy.txt"), words).unwrap();
+    }
+    let mut driver = fixture.start_with_index(Some(fixture.index()));
+    driver.send(Command::FileIndex(
+        sovra_core::file_index::IndexCommand::AddRoots {
+            paths: vec![other.clone()],
+        },
+    ));
+    driver.read(&other, 1);
+    driver.project(ProjectCommand::Create {
+        id: "test".into(),
+        name: "test".into(),
+        chat: Some("read".into()),
+    });
+    let added = driver.add(ProjectCommand::AddPaths {
+        id: "test".into(),
+        paths: vec![linked.clone()],
+    });
+    driver.read(&linked, 1);
+    driver.ask("outside", "My fixture code is HOMECODE");
+    driver.processed("outside");
+    fixture.sent();
+    let q = "Find the orchid deadline in the linked documents";
+    driver.ask("read", q);
+    // The provider instructions can name a tool they forbid. Check the
+    // actual function declarations separately from the evidence text.
+    let request = fixture.request_for(q);
+    let names = request.body["tools"]
+        .as_array()
+        .expect("provider tool declarations")
+        .iter()
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .collect::<Vec<_>>();
+    assert!(names.contains(&"search_indexed_files"), "{names:?}");
+    assert!(
+        names.iter().all(|name| matches!(
+            *name,
+            "search_indexed_files"
+                | "read_indexed_file"
+                | "query_indexed_files"
+                | "list_indexed_folders"
+        )),
+        "{names:?}"
+    );
+    let sent = fixture.sent();
+    assert!(sent.contains("LINKEDTEST") && sent.contains("citation"));
+    for unrelated in ["OUTSIDETEST", "HOMECODE"] {
+        assert!(!sent.contains(unrelated), "leaked {unrelated}");
+    }
+    let Event::AgentChunk { text, .. } =
+        driver.wait(|e| matches!(e,Event::AgentChunk{session_id,..} if session_id=="read"))
+    else {
+        unreachable!()
+    };
+    assert!(
+        text.contains("Tuesday [1]") && text.contains("- [1] `adgm/policy.txt` · line 1"),
+        "{text}"
+    );
+    driver.project(ProjectCommand::SetSourceOn {
+        id: "test".into(),
+        path: added.sources[0].path.clone(),
+        on: false,
+    });
+    driver.ask("read", q);
+    let sent = fixture.sent();
+    assert!(!sent.contains("LINKEDTEST") && !sent.contains("OUTSIDETEST"));
+    let Event::AgentChunk { text, .. } =
+        driver.wait(|e| matches!(e,Event::AgentChunk{session_id,..} if session_id=="read"))
+    else {
+        unreachable!()
+    };
+    assert!(
+        text.contains("couldn’t verify") && !text.contains("policy.txt"),
+        "{text}"
+    );
+    driver.close();
+}
+
+#[test]
+fn project_meeting_actions_persist_and_only_the_right_chat_gets_meeting_context() {
+    use sovra_core::projects::MeetingDraft;
+    let fixture = Fixture::with_tools();
+    let mut driver = fixture.start();
+    driver.project(ProjectCommand::Create {
+        id: "test".into(),
+        name: "test".into(),
+        chat: Some("work".into()),
+    });
+    let draft = MeetingDraft {
+        id: "one".into(),
+        revision: 0,
+        title: "Staff catch-up".into(),
+        notes: "MEETINGONLY445\nTodo: Call Malik tomorrow at 9am".into(),
+        add_actions: true,
+    };
+    driver.send(Command::Projects(ProjectCommand::SaveMeeting {
+        id: "test".into(),
+        meeting: draft.clone(),
+    }));
+    let changed = driver.changed();
+    assert_eq!(changed.board.cards[0].title, "Call Malik");
+    assert!(changed.board.cards[0].reminder.is_some());
+    driver.wait(|e| {
+        matches!(
+            e,
+            Event::Projects(ProjectEvent::MeetingSaved { added: 1, .. })
+        )
+    });
+    driver.send(Command::Projects(ProjectCommand::SaveMeeting {
+        id: "test".into(),
+        meeting: draft,
+    }));
+    driver.wait(|e| {
+        matches!(
+            e,
+            Event::Projects(ProjectEvent::MeetingSaved { added: 0, .. })
+        )
+    });
+    driver.close();
+    let mut driver = fixture.start();
+    driver.send(Command::Projects(ProjectCommand::Load));
+    let Event::Projects(ProjectEvent::Loaded(projects)) =
+        driver.wait(|e| matches!(e, Event::Projects(ProjectEvent::Loaded(_))))
+    else {
+        unreachable!()
+    };
+    assert_eq!(projects[0], changed);
+    driver.ask("work", "add todo to follow up with malik on ontractinng");
+    let updated = driver.changed();
+    assert_eq!(
+        updated.board.cards[1].title,
+        "follow up with malik on ontractinng"
+    );
+    driver.ask("work", "Add todo to review budget tomorrow at 10am");
+    let timed = driver.changed();
+    assert_eq!(timed.board.cards[2].title, "review budget");
+    assert!(timed.board.cards[2].reminder.is_some());
+    driver.ask("work", "Show meetings");
+    driver.wait(|e| matches!(e,Event::AgentChunk{text,..} if text.contains("Staff catch-up")));
+    fixture.sent();
+    driver.ask("work", "Summarise our last meeting");
+    assert!(fixture.sent().contains("MEETINGONLY445"));
+    driver.ask("outside", "Summarise our last meeting");
+    assert!(!fixture.sent().contains("MEETINGONLY445"));
+    driver.ask("work", "Ask files: What was discussed?");
+    assert!(!fixture.sent().contains("MEETINGONLY445"));
+    driver.close();
 }

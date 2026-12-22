@@ -738,13 +738,20 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
     assert!(!has(&start, "Log", readout::CONVERSATION));
     keep("code-start-request", &start);
 
-    // Projects: every project by name, the one open marked.
+    // Projects: every project by name, the one open marked, and only its agents.
     let projects = desk.press(cx, "Button", "Projects");
     assert!(has(&projects, "List", readout::PROJECTS));
+    assert!(has(&projects, "Button", "Project garden-site, showing"));
+    assert!(has(&projects, "Button", "Show project recipe-box"));
+    assert!(has(&projects, "Button", "Show project old-blog"));
     assert!(has(&projects, "Button", "Resume Garden site"));
-    assert!(has(&projects, "Button", "Resume Recipe box"));
+    assert!(
+        !has(&projects, "Button", "Resume Recipe box"),
+        "another project's agent"
+    );
     assert!(!has(&projects, "Button", "Restore Old blog"));
-    assert!(has(&projects, "Button", "Recent") && has(&projects, "Button", "Archived"));
+    // Recent and Archived come with this project's own archived agents.
+    assert!(!has(&projects, "Button", "Archived"));
     keep("code-projects", &projects);
     desk.press(cx, "Button", "Projects");
 
@@ -900,14 +907,14 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
     desk.code(cx, call("garden", install));
 
     // A change that needs a yes: what it is, why it asks, the change itself, and the
-    // three answers.
+    // answers, including the optional choices.
     let mut edit = step(
         "c-edit",
         CallKind::Change,
         "Edit src/app.js",
         CallState::Asking,
     );
-    edit.note = Some("Your permission mode asks before this.".into());
+    edit.note = Some("You chose Ask first, so it checks with you.".into());
     edit.change = Some(FileChange::between("src/app.js", Some(BEFORE), AFTER));
     desk.code(cx, call("garden", edit.clone()));
     let approval = desk.look(cx);
@@ -919,7 +926,7 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
     assert!(has(
         &approval,
         "Note",
-        "Your permission mode asks before this."
+        "You chose Ask first, so it checks with you."
     ));
     let change = readout::change_text(edit.change.as_ref().expect("a change"));
     assert!(change.starts_with("Changes to src/app.js\n"));
@@ -927,8 +934,9 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
     assert!(change.contains("\n− const title = 'Hello';"));
     assert!(has(&approval, "Figure", &change), "{}", names(&approval));
     assert!(has(&approval, "Button", "Allow: Edit src/app.js"));
-    assert!(has(&approval, "Button", "Always allow: Edit src/app.js"));
-    assert!(has(&approval, "Button", "Allow all edits"));
+    assert!(!has(&approval, "Button", "Always allow: Edit src/app.js"));
+    assert!(!has(&approval, "Button", "Allow all edits"));
+    assert!(has(&approval, "Button", "More choices"));
     assert!(has(&approval, "Button", "Decline"));
     // The reader was at the end of the conversation, so the step that waits for
     // them is kept in view with its answers. (Text laid out a frame after it
@@ -954,6 +962,17 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
         .code,
         ErrorCode::StaleObservation
     );
+    let expanded = desk.press(cx, "Button", "More choices");
+    for label in [
+        "Always allow: Edit src/app.js",
+        "Allow all edits",
+        "Tell it what to do instead",
+        "Fewer choices",
+    ] {
+        assert!(has(&expanded, "Button", label), "{}", names(&expanded));
+    }
+    keep("code-approval-more", &expanded);
+    desk.press(cx, "Button", "Fewer choices");
     desk.press(cx, "Button", "Allow: Edit src/app.js");
     assert!(desk.sent().contains(&CodeCommand::Answer {
         session_id: "garden".into(),
@@ -1057,7 +1076,7 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
     assert!(has(&done, "Button", "Send"));
     assert!(!has(&done, "Button", "Stop"));
     assert!(has(&done, "Button", "Run this project"));
-    assert!(has(&done, "Button", &readout::project_label("Garden site")));
+    assert!(has(&done, "Button", &readout::project_label("garden-site")));
     // A finished step with something to show says it is closed, and opens.
     let closed = found(&done, "ListItem", "Edit src/app.js · Done").expect("the step");
     assert_eq!(closed["expanded"], false);
@@ -1117,12 +1136,29 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
     let more = desk.press(cx, "Button", &more_name);
     assert!(has(&more, "Group", readout::MORE), "{}", names(&more));
     assert!(has(&more, "Button", "Rename"));
-    assert!(has(&more, "Button", "Archive"));
+    assert!(has(&more, "Button", sovra_core::code::more::ARCHIVE));
+    // The parts come in a fixed order: the everyday ones first, Advanced closed.
+    let headings = named(&more, "Heading");
+    assert_eq!(
+        headings,
+        [
+            sovra_core::code::more::MoreSection::HowItWorks.title(),
+            sovra_core::code::more::MoreSection::Saving.title(),
+        ],
+        "{}",
+        names(&more)
+    );
+    assert_eq!(
+        anywhere(&more, "Button", sovra_core::code::more::ADVANCED_BUTTON)
+            .expect("the Advanced button")["checked"],
+        false
+    );
     // Each setting says what it is set to: a picker's own text is never reported.
     for setting in [
-        "Code session model: Use the chat model",
-        "Language for new code: Let the helper decide",
+        "Who does the coding: Sovra",
+        "Code session model: Same as chat",
         "How much the helper thinks: Think a little",
+        "How much it asks: Edits allowed",
     ] {
         assert!(
             has(&more, "ComboBox", setting),
@@ -1130,7 +1166,38 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
             names(&more)
         );
     }
+    assert!(!has(
+        &more,
+        "ComboBox",
+        "Language for new code: Let the helper decide"
+    ));
     keep("code-more", &more);
+    // Advanced opens with one press and holds the rest.
+    let advanced = desk.press(cx, "Button", sovra_core::code::more::ADVANCED_BUTTON);
+    assert_eq!(
+        anywhere(&advanced, "Button", sovra_core::code::more::ADVANCED_BUTTON)
+            .expect("the Advanced button")["checked"],
+        true
+    );
+    for setting in [
+        "Helper style: Project default",
+        "Language for new code: Let the helper decide",
+    ] {
+        assert!(
+            has(&advanced, "ComboBox", setting),
+            "{setting}: {}",
+            names(&advanced)
+        );
+    }
+    for button in ["Show thinking", "Copy draft", "Instructions · 0"] {
+        assert!(
+            has(&advanced, "Button", button),
+            "{button}: {}",
+            names(&advanced)
+        );
+    }
+    keep("code-more-advanced", &advanced);
+    desk.press(cx, "Button", sovra_core::code::more::ADVANCED_BUTTON);
     // A setting opens its choices, each one something to press.
     let choices = desk.press(cx, "ComboBox", "How much the helper thinks: Think a little");
     keep("code-more-choices", &choices);
@@ -1434,7 +1501,7 @@ fn the_folder_picker_never_opens_for_a_phone(cx: &mut TestAppContext) {
             key: "enter".into(),
         },
     );
-    assert!(desk.sent().contains(&CodeCommand::Open {
+    assert!(desk.sent().contains(&CodeCommand::OpenTyped {
         folder: "~/Projects/garden-club".into()
     }));
 }
@@ -1645,7 +1712,10 @@ fn a_phone_changes_the_chat_and_code_model_by_pressing_its_name(cx: &mut TestApp
         has(
             &more,
             "ComboBox",
-            &readout::setting_label(readout::SETTING_MODEL, readout::CHAT_MODEL)
+            &readout::setting_label(
+                readout::SETTING_MODEL,
+                &sovra_core::code::more::same_as_chat(Some("Field Notes"))
+            )
         ),
         "{}",
         names(&more)
@@ -1657,10 +1727,10 @@ fn a_phone_changes_the_chat_and_code_model_by_pressing_its_name(cx: &mut TestApp
         names(&code_choices)
     );
     for name in [
-        readout::CHAT_MODEL,
-        "Garden writer",
-        "Field notes",
-        "Kitchen helper",
+        "Same as chat (Field Notes)",
+        "Garden Writer",
+        "Field Notes",
+        "Kitchen Helper",
     ] {
         assert!(
             has(&code_choices, "Button", name),
@@ -1676,7 +1746,7 @@ fn a_phone_changes_the_chat_and_code_model_by_pressing_its_name(cx: &mut TestApp
         names(&code_choices)
     );
     let _ = desk.sent();
-    let picked = desk.press(cx, "Button", "Kitchen helper");
+    let picked = desk.press(cx, "Button", "Kitchen Helper");
     let kitchen = ModelKey {
         connection_id: "local".into(),
         model_id: "Kitchen helper".into(),
@@ -1704,7 +1774,7 @@ fn a_phone_changes_the_chat_and_code_model_by_pressing_its_name(cx: &mut TestApp
         has(
             &confirmed,
             "ComboBox",
-            &readout::setting_label(readout::SETTING_MODEL, "Kitchen helper")
+            &readout::setting_label(readout::SETTING_MODEL, "Kitchen Helper")
         ),
         "{}",
         names(&confirmed)
@@ -1722,7 +1792,7 @@ fn a_phone_changes_the_chat_and_code_model_by_pressing_its_name(cx: &mut TestApp
         has(
             &left,
             "ComboBox",
-            &readout::setting_label(readout::SETTING_MODEL, "Kitchen helper")
+            &readout::setting_label(readout::SETTING_MODEL, "Kitchen Helper")
         ),
         "{}",
         names(&left)

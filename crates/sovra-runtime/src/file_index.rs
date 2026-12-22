@@ -524,6 +524,10 @@ async fn run_actor(
             },
             _ = interval.tick() => continue,
         };
+        let requested = match &command {
+            IndexCommand::AddRoot { path } => Some(path.clone()),
+            _ => None,
+        };
         if let IndexCommand::Refresh { root_id } = &command {
             monitors.started(root_id);
         }
@@ -547,6 +551,22 @@ async fn run_actor(
         })
         .await;
         content.notify_one();
+        if let Some(path) = requested {
+            // A removed or inaccessible folder can fail before there is an
+            // IndexedRoot. Don't leave a stale “Scanned” badge in the project.
+            let status = match &result {
+                Ok(Ok((roots, _))) => roots
+                    .iter()
+                    .find(|root| root.path == path)
+                    .map_or(sovra_core::file_index::IndexStatus::Failed, |root| {
+                        root.status
+                    }),
+                _ => sovra_core::file_index::IndexStatus::Failed,
+            };
+            let _ = events
+                .send(Event::FileIndex(IndexEvent::RootRequest { path, status }))
+                .await;
+        }
         match result {
             Ok(Ok((roots, scanned))) => {
                 let _ = events.try_send(Event::FileIndex(IndexEvent::Roots(roots.clone())));

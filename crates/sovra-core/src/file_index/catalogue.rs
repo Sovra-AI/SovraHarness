@@ -28,6 +28,10 @@ pub struct CatalogFilter {
     /// not read them, never by a model.
     #[serde(skip)]
     pub hidden: Vec<(String, String)>,
+    /// Exact names of the enabled copies in a project's private folder.
+    /// Filter before pagination so disabled names cannot leak in cursors.
+    #[serde(skip)]
+    pub only_files: Option<(String, Vec<String>)>,
 }
 
 impl CatalogFilter {

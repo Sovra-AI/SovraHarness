@@ -13,6 +13,7 @@ pub mod board;
 pub mod board_access;
 pub mod bring_in;
 pub mod builtin;
+mod catastrophe;
 mod checkpoints;
 mod commands;
 pub mod compaction;
@@ -25,17 +26,24 @@ pub mod entry;
 pub mod feature;
 mod formatter;
 mod git;
+pub mod git_map;
 mod glob;
 pub mod goal;
 mod headless;
+pub mod held;
 pub mod inbox;
+pub mod integration;
 pub mod mention;
 mod mode;
+mod model_shown;
 mod models;
+pub mod more;
 mod output;
 pub mod patch;
 mod path;
 mod permissions;
+pub mod plain;
+pub mod projects;
 pub mod question;
 pub mod readout;
 pub mod retry;
@@ -56,6 +64,7 @@ pub mod visible;
 pub mod webfetch;
 
 pub use agents::{CodeAgent, default_rules, session_rules};
+pub use catastrophe::{Catastrophe, catastrophe};
 pub use checkpoints::{Before, Checkpoint, CheckpointLog, RestoreFile};
 pub use commands::{
     MAX_COMMAND_FILE_BYTES, MAX_COMMAND_NAME_CHARS, MAX_SHELL_BLOCKS, SlashCommand,
@@ -87,6 +96,10 @@ pub use headless::{
     attach_files, continue_session, event_session, headless_line, headless_step,
 };
 pub use mode::PermissionMode;
+pub use model_shown::{
+    CostHint, RanOn, SET_BY_PROJECT, choice_detail, choice_detail_spoken, code_model_words,
+    engine_model, friendly_model_name, helper_on, helper_on_spoken, key_words, ran_on_words,
+};
 pub use models::{
     CodeModelChoice, code_model_choices, configured_model_key, valid_model_key, variant_thinking,
 };
@@ -104,7 +117,7 @@ use std::collections::BTreeMap;
 pub use turns::{
     Activity, CallKind, CallState, CodeAnswer, CodeCall, CodeEntry, CodeTranscript, Live,
     MAX_ENTRIES, MAX_OUTPUT_CHARS, MAX_PROMPT_BYTES, MAX_REQUEST_BYTES, OutputTail, Request,
-    Transcripts, UNUSED_SETTINGS, output_tail,
+    Transcripts, UNUSED_SETTINGS, is_unused_settings_note, output_tail, unused_settings_note,
 };
 
 /// Bound text retained for an unsent turn, independently of the storage format.
@@ -290,6 +303,11 @@ pub fn normalize_session_title(title: &str) -> Option<String> {
         .then(|| title.to_owned())
 }
 
+/// What an agent is called before its first request names it. Not its project's
+/// name: the project is shown beside it, and two new agents there would look like
+/// the project itself.
+pub const NEW_AGENT_TITLE: &str = "New agent";
+
 /// Folder names may contain line breaks or exceed the session-name limit.
 pub fn default_session_title(folder_name: &str) -> String {
     let title: String = folder_name
@@ -304,7 +322,9 @@ pub fn default_session_title(folder_name: &str) -> String {
 /// What a new agent needs to begin; see [`CodeCommand::StartAgent`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentStart {
-    /// The project's folder; made when it doesn't exist yet.
+    /// Permission to create the named folder after a specific choice.
+    pub create_folder: bool,
+    /// The project folder.
     pub folder: String,
     /// What it should do, sent as its first request.
     pub prompt: String,
@@ -326,8 +346,37 @@ pub struct AgentStart {
 /// Requests from the Code tab to the runtime.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeCommand {
+    /// Only workspace names and keys. Does not open a session.
+    ListProjects,
+    /// Open the latest live session of a link. Only a folder newly chosen by
+    /// the person (`add_to`) can start a workspace and add a link to Projects.
+    OpenLinked {
+        folder: String,
+        add_to: Option<String>,
+    },
     Load,
+    /// Shows `folder`'s agents and hides the others'; saved, so Code opens on it
+    /// next time. Answered with [`CodeEvent::Projects`].
+    ChooseProject {
+        folder: String,
+    },
+    /// Takes a project without agents on the list off the projects list. Its
+    /// folder and archived agents stay. Answered with [`CodeEvent::Projects`].
+    HideProject {
+        folder: String,
+    },
+    /// **All projects**: every project's agents, each under its project; saved.
+    /// Answered with [`CodeEvent::Projects`].
+    ShowAllProjects,
+    /// Opens `folder`, making it first when it does not exist yet (Sovra's own
+    /// suggestion, a phone's new folder, or after the person agreed).
     Open {
+        folder: String,
+    },
+    /// Opens a folder path the person typed. Refused in plain words when it is not
+    /// one full path ([`projects::typed_folder_problem`]); when the folder does not
+    /// exist, nothing is made: [`CodeEvent::FolderMissing`] asks the person first.
+    OpenTyped {
         folder: String,
     },
     /// Asks where a new project called `name` (a
@@ -570,10 +619,18 @@ pub enum CodeCommand {
         session_id: String,
         id: u64,
     },
-    /// Sets, pauses, resumes, clears or describes this session's coding goal.
+    /// Sets, pauses, resumes, clears or describes this session's coding goal. New
+    /// words for an agent whose goal is active or paused are added to that goal
+    /// ([`goal::NewObjective::Choose`]); a goal that is met is replaced.
     Goal {
         session_id: String,
         input: String,
+    },
+    /// Starts `objective` as a goal of its own in a new agent beside this one
+    /// ([`goal::separate_start`]); this agent keeps its goal.
+    SeparateGoal {
+        session_id: String,
+        objective: String,
     },
     /// Lets an interrupted agent go on with what it was doing, after checking what may
     /// already have happened ([`CodeEvent::Unfinished`]).
@@ -648,6 +705,12 @@ pub enum CodeCommand {
         address: Option<String>,
         /// The exact model ([`crate::raspberry_pi::Board`] id) when the person chose one.
         exact: Option<String>,
+    },
+    Integrate(Box<integration::Request>),
+    /// List branches and worktrees of a known project, without changing Git.
+    GitMap {
+        project: String,
+        request: u64,
     },
     /// Re-reads the git status of the session's folder.
     GitRefresh {
@@ -775,6 +838,16 @@ pub enum CodeCommand {
 /// Runtime notifications for the Code tab. Mutations acknowledge durable saves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeEvent {
+    /// Which project is in front and which were taken off the list, as saved.
+    Projects(projects::ProjectChoice),
+    Integration(std::sync::Arc<integration::Report>),
+    /// The newest requested project overview. It belongs to a folder, not an agent.
+    GitMap(std::sync::Arc<git_map::Report>),
+    /// A typed folder does not exist. `folder` is the full path, `~` expanded, to
+    /// show the person before [`CodeCommand::Open`] makes it.
+    FolderMissing {
+        folder: String,
+    },
     /// Observed goal state, including startup recovery and an explicit save-failure pause.
     GoalChanged {
         session_id: String,
@@ -796,6 +869,10 @@ pub enum CodeEvent {
     AgentNotStarted {
         title: String,
         message: String,
+    },
+    /// The folder is missing. The request is held until creation is confirmed.
+    AgentFolderMissing {
+        start: AgentStart,
     },
     /// A [`CodeCommand::StartAgent`] wants its own copy of a folder that has no
     /// starting point yet. Nothing was saved and nothing started. Ask
@@ -852,7 +929,8 @@ pub enum CodeEvent {
         session_id: String,
         files: Vec<String>,
     },
-    /// The work of a session's own copy is in the project now, on its branch `into`.
+    /// The work of a session's own copy is in the project now, on its branch `into`
+    /// (kept for paired phones and logs; the person is told without it).
     BroughtIn {
         session_id: String,
         into: String,
@@ -872,6 +950,12 @@ pub enum CodeEvent {
     ProjectChangesSaved {
         session_id: String,
         files: usize,
+    },
+    /// [`CodeCommand::BringIn`] or [`CodeCommand::SaveProjectChanges`] was accepted
+    /// and runs now: what the card said about the last try is old news. Its outcome
+    /// follows as another event.
+    CopyWorkStarted {
+        session_id: String,
     },
     /// The answer to [`CodeCommand::SuggestFolder`]: a full path, not on disk yet,
     /// where the new project `name` could be saved.
@@ -917,6 +1001,12 @@ pub enum CodeEvent {
     ModelChanged {
         session_id: String,
         model: Option<crate::models::ModelKey>,
+    },
+    /// What Sovra's own helper's request runs on, as it starts; also told for each
+    /// agent when Code opens, from what its last request ran on.
+    ModelInUse {
+        session_id: String,
+        on: RanOn,
     },
     AgentChanged {
         session_id: String,
@@ -974,9 +1064,21 @@ pub enum CodeEvent {
         session_id: String,
         options: Vec<engine::EngineOption>,
     },
+    /// Choices made while the helper works that take hold when its current step
+    /// ends ([`held`]); empty once none waits.
+    ChoicesHeld {
+        session_id: String,
+        held: held::HeldChoices,
+    },
     /// The engines whose program is on this computer, by id.
     EnginesFound {
         engines: Vec<String>,
+    },
+    /// Settings in the person's own `OpenCode` file that Sovra does not use, in
+    /// plain words naming the file. Told once a run; shown beside Sovra's own
+    /// helper's settings, not in any conversation.
+    UnusedSettings {
+        text: String,
     },
     /// Where signing in to an engine stands; `None` once somebody is signed in.
     EngineSignIn {
@@ -1182,6 +1284,7 @@ pub struct CodeState {
     pub transcripts: Transcripts,
     pub goals: BTreeMap<String, goal::GoalState>,
     pub git: BTreeMap<String, SessionGit>,
+    pub git_map: Option<std::sync::Arc<git_map::Report>>,
     /// Rules saved with "Always allow this" during this run, per session.
     pub approvals: BTreeMap<String, Vec<PermissionRule>>,
     /// Slash commands from files, per session.
@@ -1194,12 +1297,16 @@ pub struct CodeState {
     pub board_access: BTreeMap<String, board_access::BoardAccess>,
     /// Engines whose program is on this computer; `None` until Sovra has looked.
     pub engines_found: Option<Vec<String>>,
+    /// See [`CodeEvent::UnusedSettings`].
+    pub unused_settings: Option<String>,
     /// Engines being installed, or whose install failed, by id.
     pub engine_installs: BTreeMap<String, engine::EngineInstall>,
     /// Engines nobody is signed in to, and how signing in stands, by id.
     pub engine_sign_ins: BTreeMap<String, engine::EngineSignIn>,
     /// The choices each session's engine offers for itself.
     pub engine_options: BTreeMap<String, Vec<engine::EngineOption>>,
+    /// Choices waiting for an agent's current step to end, by session.
+    pub held: BTreeMap<String, held::HeldChoices>,
     /// Messages typed while the helper works, by session.
     pub inbox: BTreeMap<String, Vec<inbox::QueuedMessage>>,
     /// The agents each session's picker offers, from its last listing.
@@ -1223,6 +1330,8 @@ pub struct CodeState {
     /// The time the next event is folded at; whoever owns the state sets it, so the
     /// reducer reads no clock.
     pub clock: crate::Timestamp,
+    /// The project in front and the ones taken off the list ([`projects`]).
+    pub projects: projects::ProjectChoice,
 }
 
 /// At most this many file tabs stay open; the oldest closes first.
@@ -1306,18 +1415,72 @@ impl CodeState {
         ))
     }
 
+    /// The project in front ([`projects::current`]).
+    pub fn current_project(&self) -> Option<String> {
+        projects::current(&self.sessions, &self.projects, self.active_session())
+    }
+
+    /// Whether **All projects** shows: every project's agents, each under its
+    /// project.
+    pub fn all_projects(&self) -> bool {
+        self.projects.everything
+    }
+
+    /// The project shown alone: the one in front, or `None` under **All projects**.
+    fn shown_project(&self) -> Option<String> {
+        self.current_project().filter(|_| !self.all_projects())
+    }
+
+    /// Every project for the list, the one shown marked (none under **All
+    /// projects**). The one in front is listed either way.
+    pub fn project_entries(&self) -> Vec<projects::ProjectEntry> {
+        let current = self.current_project();
+        let mut list = projects::entries(
+            &self.sessions,
+            &self.board,
+            &self.projects,
+            current.as_deref(),
+        );
+        if self.all_projects() {
+            for project in &mut list {
+                project.current = false;
+            }
+        }
+        list
+    }
+
+    /// The agents the Code page shows: the project in front's, or every
+    /// project's under **All projects**.
+    pub fn project_board(&self) -> board::AgentBoard {
+        self.board.in_project(self.shown_project().as_deref())
+    }
+
     pub fn apply(&mut self, event: &CodeEvent) {
         self.board.apply(event, self.clock);
         match event {
-            CodeEvent::BroughtIn { session_id, into } => {
+            CodeEvent::Projects(choice) => self.projects = choice.clone(),
+            CodeEvent::GitMap(report) => {
+                if self.git_map.as_ref().is_none_or(|current| current.request <= report.request) {
+                    self.git_map = Some(report.clone());
+                }
+            }
+            CodeEvent::BroughtIn { session_id, .. } => {
                 self.git.entry(session_id.clone()).or_default().error = None;
-                self.transcript(session_id)
-                    .notice(&format!("The changes are in the project now, on {into}."));
+                let said = self.board.get(session_id).map_or_else(
+                    || "The changes are in the project now.".to_owned(),
+                    |card| bring_in::brought_in(&card.title, &card.project),
+                );
+                let transcript = self.transcript(session_id);
+                transcript.notice(&said);
+                // Undo would put back only the agent's copy, which the project no
+                // longer depends on: it is not offered after the work went in.
+                transcript.undoable = false;
                 self.error = None;
             }
             // The card says why, with what to do; an older failure would only
             // repeat it in other words.
-            CodeEvent::NotBroughtIn { session_id, .. } => {
+            CodeEvent::NotBroughtIn { session_id, .. }
+            | CodeEvent::CopyWorkStarted { session_id } => {
                 self.git.entry(session_id.clone()).or_default().error = None;
             }
             CodeEvent::ProjectChangesSaved { session_id, files } => {
@@ -1376,10 +1539,12 @@ impl CodeState {
                     .as_deref()
                     .is_some_and(|id| self.open_session(id).is_some());
                 if !keep {
-                    self.active = self.first_open();
+                    self.active = self.first_open_here().or_else(|| self.first_open());
                 }
             }
             CodeEvent::Opened(session) => {
+                // The runtime saves the same choice and says so with `Projects`.
+                self.projects.follow(session);
                 self.sessions.retain(|existing| existing.id != session.id);
                 let mut session = session.clone();
                 session.mode = session.mode.effective(self.sandboxed);
@@ -1504,6 +1669,7 @@ impl CodeState {
                 if let Some(session) = self.sessions.iter_mut().find(|s| s.id == *session_id) {
                     session.engine.clone_from(engine);
                     self.engine_options.remove(session_id);
+                    self.held.remove(session_id);
                     self.error = None;
                 }
             }
@@ -1518,8 +1684,18 @@ impl CodeState {
                         .insert(session_id.clone(), options.clone());
                 }
             }
+            CodeEvent::ChoicesHeld { session_id, held } => {
+                if held.is_empty() {
+                    self.held.remove(session_id);
+                } else {
+                    self.held.insert(session_id.clone(), held.clone());
+                }
+            }
             CodeEvent::EnginesFound { engines } => {
                 self.engines_found = Some(engines.clone());
+            }
+            CodeEvent::UnusedSettings { text } => {
+                self.unused_settings = Some(text.clone());
             }
             CodeEvent::EngineSignIn { engine, sign_in } => match sign_in {
                 Some(sign_in) => {
@@ -1562,13 +1738,14 @@ impl CodeState {
                     self.error = None;
                 }
                 self.tails.remove(session_id);
+                self.held.remove(session_id);
                 self.instructions.remove(session_id);
                 self.git.remove(session_id);
                 self.slash_commands.remove(session_id);
                 self.questions.remove(session_id);
                 self.files.remove(session_id);
                 if self.active.as_deref() == Some(session_id.as_str()) {
-                    self.active = self.first_open();
+                    self.active = self.first_open_here().or_else(|| self.first_open());
                 }
             }
             CodeEvent::ConversationRestored {
@@ -1641,16 +1818,20 @@ impl CodeState {
             }
             // A suggested folder fills the Start page's folder box; no project
             // changes until the person accepts a folder.
-            CodeEvent::SessionIdle { .. }
+            CodeEvent::Integration(_)
+            | CodeEvent::SessionIdle { .. }
             | CodeEvent::FolderSuggested { .. }
+            | CodeEvent::FolderMissing { .. }
             // The page that started the agent asks; nothing is kept here.
-            | CodeEvent::StartingPointNeeded { .. }
+            | CodeEvent::AgentFolderMissing { .. } | CodeEvent::StartingPointNeeded { .. }
             | CodeEvent::StartingPointSaved { .. }
             // The board has already taken these in.
             | CodeEvent::CopyChanges { .. }
             | CodeEvent::CopyBehind { .. }
             | CodeEvent::Seen { .. }
             | CodeEvent::Unfinished { .. }
+            // Only the board keeps what a request runs on.
+            | CodeEvent::ModelInUse { .. }
             | CodeEvent::Leftovers { .. } => {}
             CodeEvent::Inbox {
                 session_id,
@@ -1713,6 +1894,18 @@ impl CodeState {
                 }
             }
             CodeEvent::Git { session_id, status } => {
+                // Other open sessions see the same files, but keep their own
+                // errors and save confirmations. Don't duplicate a large status
+                // for every historic conversation in a folder.
+                if let Some(source) = self.board.get(session_id) {
+                    for (id, other) in &mut self.git {
+                        if id != session_id && self.board.get(id).is_some_and(|card|
+                            projects::same(&source.folder, &card.folder)) {
+                            other.status.clone_from(status);
+                            other.checked = true;
+                        }
+                    }
+                }
                 let git = self.git.entry(session_id.clone()).or_default();
                 git.status.clone_from(status);
                 git.checked = true;
@@ -1874,6 +2067,28 @@ impl CodeState {
             .iter()
             .find(|session| !session.archived)
             .map(|session| session.id.clone())
+    }
+
+    /// The latest agent on the list in the project in front, so reopening one
+    /// never takes the person to another project.
+    fn first_open_here(&self) -> Option<String> {
+        let here = self.current_project()?;
+        self.sessions
+            .iter()
+            .find(|session| !session.archived && projects::same(&board::project_of(session), &here))
+            .map(|session| session.id.clone())
+    }
+
+    /// Whether `session_id` is an agent the page shows: of the project in front,
+    /// or any under **All projects**.
+    pub fn is_here(&self, session_id: &str) -> bool {
+        let Some(here) = self.shown_project() else {
+            return true;
+        };
+        self.sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .is_some_and(|session| projects::same(&board::project_of(session), &here))
     }
 }
 

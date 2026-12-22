@@ -223,3 +223,157 @@ fn a_review_cannot_restart_a_settled_goal() {
         GoalDecision::Settle(paused)
     );
 }
+
+#[test]
+fn new_words_start_now_without_a_goal_or_after_it_is_met_and_ask_otherwise() {
+    assert_eq!(new_objective(None), NewObjective::StartNow);
+    let active = goal();
+    assert_eq!(new_objective(Some(&active)), NewObjective::Choose);
+    let paused = active.pause("Waiting for you");
+    assert_eq!(new_objective(Some(&paused)), NewObjective::Choose);
+    let GoalDecision::Settle(met) = active.after_review(
+        GoalVerdict::Done {
+            reason: "All tests pass".into(),
+        },
+        true,
+    ) else {
+        panic!("a done verdict settles");
+    };
+    assert_eq!(new_objective(Some(&met)), NewObjective::StartNow);
+}
+
+#[test]
+fn adding_appends_a_further_point_and_invalidates_a_pending_review() {
+    let current = goal().pause("Not making progress: same reason");
+    let added = current
+        .add("  The click for more love does not work ")
+        .unwrap();
+    assert_eq!(added.id, current.id);
+    assert_eq!(
+        added.objective,
+        "Fix and test the parser\n\nAlso: The click for more love does not work"
+    );
+    // A review that observed the old revision can no longer settle it.
+    assert!(added.revision > current.revision);
+    assert_eq!(added.status, GoalStatus::Active);
+    assert_eq!(added.reason, None);
+    assert_eq!(added.stalls, 0);
+    added.validate().unwrap();
+    // Added to an active goal it stays active and keeps its words in order.
+    let twice = added.add("Then tidy up").unwrap();
+    assert!(twice.objective.ends_with("Also: Then tidy up"));
+    assert!(twice.objective.starts_with("Fix and test the parser"));
+}
+
+#[test]
+fn adding_nothing_or_too_much_is_refused_and_the_goal_is_unchanged() {
+    let current = goal();
+    assert!(current.add("   ").is_err());
+    assert!(current.add("a\0b").is_err());
+    let refusal = current.add(&"x".repeat(MAX_OBJECTIVE_CHARS)).unwrap_err();
+    assert!(refusal.contains("separate goal"), "{refusal}");
+    assert_eq!(current, goal());
+    let met = match current.after_review(
+        GoalVerdict::Done {
+            reason: "Done".into(),
+        },
+        true,
+    ) {
+        GoalDecision::Settle(met) => met,
+        other => panic!("{other:?}"),
+    };
+    // A goal that is met is replaced, never added to.
+    assert!(met.add("More").is_err());
+}
+
+#[test]
+fn a_separate_goal_starts_a_new_agent_like_this_one_with_only_the_new_words() {
+    use crate::code::board::tests::session;
+    use crate::code::{CodeSessionSummary, PermissionMode, feature::Feature};
+    let feature = Feature {
+        id: "f1".into(),
+        goal: "Club website".into(),
+    };
+    let in_copy = CodeSessionSummary {
+        project: Some("/home/me/club".into()),
+        worktree_root: Some("/home/me/.sovra/copies/club-1".into()),
+        mode: PermissionMode::AcceptEdits,
+        feature: Some(feature.clone()),
+        ..session("s1", "/home/me/.sovra/copies/club-1")
+    };
+    let start = separate_start(&in_copy, "The click for more love does not work");
+    assert_eq!(start.folder, "/home/me/club");
+    assert_eq!(start.prompt, "/goal The click for more love does not work");
+    assert_eq!(start.engine, None);
+    assert_eq!(start.mode, PermissionMode::AcceptEdits);
+    assert!(start.own_copy);
+    assert_eq!(start.feature, Some(feature));
+    // Nobody is on hand to be asked about a starting point: the copy it came from
+    // already had one.
+    assert_eq!(
+        start.starting_point,
+        crate::code::starting_point::StartingPoint::Never
+    );
+    let in_place = session("s2", "/home/me/club");
+    let start = separate_start(&in_place, "Tidy up");
+    assert_eq!(start.folder, "/home/me/club");
+    assert!(!start.own_copy);
+    assert_eq!(start.feature, None);
+}
+
+#[test]
+fn a_separate_goal_runs_on_the_same_model_thinking_and_language() {
+    use crate::ai_tiers::ThinkingLevel;
+    use crate::code::CodeSessionSummary;
+    use crate::code::board::tests::session;
+    use crate::models::ModelKey;
+    let model = ModelKey {
+        connection_id: "work".into(),
+        model_id: "strong-coder".into(),
+    };
+    let chosen = CodeSessionSummary {
+        model: Some(model.clone()),
+        thinking: ThinkingLevel::High,
+        language: Some("Rust".into()),
+        ..session("s1", "/home/me/club")
+    };
+    assert_eq!(
+        Alike::of(&chosen),
+        Alike {
+            model: Some(model),
+            thinking: ThinkingLevel::High,
+            language: Some("Rust".into()),
+        }
+    );
+    // One that follows the project's choices passes that on, never a fixed copy.
+    let plain = session("s2", "/home/me/club");
+    assert_eq!(
+        Alike::of(&plain),
+        Alike {
+            model: None,
+            thinking: plain.thinking,
+            language: None,
+        }
+    );
+}
+
+#[test]
+fn a_start_request_that_is_a_goal_is_recognised_only_with_words() {
+    assert_eq!(
+        start_objective("/goal Fix the login"),
+        Some("Fix the login".into())
+    );
+    assert_eq!(start_objective("/goal pause"), None);
+    assert_eq!(start_objective("/goal"), None);
+    assert_eq!(start_objective("Fix the login"), None);
+}
+
+#[test]
+fn a_new_agent_starting_on_a_goal_is_named_after_the_goal() {
+    assert_eq!(start_title("/goal Fix the login"), "Fix the login");
+    assert_eq!(start_title("Fix the login"), "Fix the login");
+    assert_eq!(
+        start_title("/goal pause"),
+        crate::code::board::title_for("/goal pause")
+    );
+}

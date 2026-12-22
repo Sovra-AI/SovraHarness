@@ -68,21 +68,6 @@ impl AdkHarness {
         });
         base.rebuild(self.base_instruction.clone(), self.base_tools.clone())
     }
-
-    /// Tells every model call this turn which project the chat is in and what
-    /// the person wrote about it. `None` leaves the turn unchanged.
-    pub fn with_project(&self, guidance: Option<String>) -> Result<Self, Error> {
-        let Some(line) = guidance else {
-            return Ok(self.clone());
-        };
-        let mut base = self.clone();
-        base.keep_plain_model();
-        base.llm = Arc::new(LeadingLine {
-            inner: self.llm.clone(),
-            line,
-        });
-        base.rebuild(self.base_instruction.clone(), self.base_tools.clone())
-    }
 }
 
 #[cfg(test)]

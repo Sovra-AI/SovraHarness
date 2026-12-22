@@ -88,6 +88,8 @@ pub enum ErrorCode {
 pub enum RemoteResponse {
     Paired {},
     Ready {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        computer_name: Option<String>,
         version: u16,
         generation: DeviceId,
         session: DeviceId,
@@ -269,9 +271,13 @@ mod tests {
             include_str!("fixtures/agents-request.json"),
             include_str!("fixtures/agent-answer-request.json"),
             include_str!("fixtures/agent-send-waiting-request.json"),
+            include_str!("fixtures/agent-bring-in-request.json"),
+            include_str!("fixtures/agent-fit-to-project-request.json"),
+            include_str!("fixtures/agent-save-project-changes-request.json"),
             include_str!("fixtures/agent-start-request.json"),
             include_str!("fixtures/agent-open-project-request.json"),
             include_str!("fixtures/folders-request.json"),
+            include_str!("fixtures/save-meeting-request.json"),
             include_str!("fixtures/groups-request.json"),
         ] {
             let request: RemoteRequest = serde_json::from_str(text).unwrap();
@@ -283,6 +289,7 @@ mod tests {
         }
         for text in [
             include_str!("fixtures/ready-response.json"),
+            include_str!("fixtures/named-ready-response.json"),
             include_str!("fixtures/error-response.json"),
         ] {
             let response: RemoteResponse = serde_json::from_str(text).unwrap();

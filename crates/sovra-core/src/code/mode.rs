@@ -13,9 +13,9 @@ pub enum PermissionMode {
     AcceptEdits,
     /// Explores and proposes a plan. Edits are refused until the plan is approved.
     Plan,
-    /// Edits, runs commands and looks at other folders without asking. Risky commands
-    /// (deleting, admin rights, force pushes), passwords and keys, changes outside
-    /// the project and ask rules stop it.
+    /// Runs every step without asking. Only deny rules and a short catastrophic list
+    /// (wiping home, the disk root or a system folder; passwords and keys; formatting
+    /// a disk) are refused ([`super::catastrophe`]).
     Auto,
     /// Never asks except for ask and deny rules. Only offered while the sandbox is active.
     Bypass,

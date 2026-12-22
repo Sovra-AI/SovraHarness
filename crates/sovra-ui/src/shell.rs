@@ -134,6 +134,7 @@ pub(crate) struct ChatPiReference {
 pub struct Shell {
     pub(crate) state: WorkspaceState,
     pub(crate) chat: ChatPresentation,
+    pub(crate) preparation: crate::project_prep::PreparationView,
     focus_handle: FocusHandle,
     history_compact: bool,
     history_overlay_open: bool,
@@ -210,6 +211,7 @@ pub struct Shell {
     /// The conversation last reported to the runtime as the one on screen, so a paired
     /// phone reads the chat its typing goes into; sent again only when it changes.
     announced_open_chat: Option<String>,
+    phone_navigation: crate::remote_control_view::PhoneNavigation,
     /// The People list's last search, reused while nothing it reads changed.
     pub(crate) people_list: std::cell::RefCell<crate::knowledge_view::PeopleListCache>,
     _people_search_events: Subscription,
@@ -1143,6 +1145,9 @@ impl Shell {
                             // this computer's clock.
                             shell.state.code.clock = crate::notifications_view::now();
                         }
+                        if let sovra_core::Event::Projects(event) = &event {
+                            shell.projects_view.update(cx, |view, cx| view.meeting_event(event, cx));
+                        }
                         if let Some(command) = shell.state.apply_event(&event) {
                             threads_to_persist.insert(
                                 event
@@ -1163,6 +1168,9 @@ impl Shell {
                             && shell.state.route != ScreenRoute::MainWorkspace
                         {
                             shell.close_plugin_workspace();
+                        }
+                        if let sovra_core::Event::ProjectPrepared(response) = &event {
+                            shell.project_prepared(response, cx);
                         }
                         if let sovra_core::Event::Code(event) = &event {
                             shell.code_view.update(cx, |view, cx| view.observed(event, &shell.state.code, cx));
@@ -1485,6 +1493,7 @@ impl Shell {
             file_picker: None,
             next_attachment_id: 0,
             chat: ChatPresentation::new(cx),
+            preparation: crate::project_prep::PreparationView::default(),
             _composer_events: composer_events,
             _history_search_events: history_search_events,
             _models_events: models_events,
@@ -1556,6 +1565,7 @@ impl Shell {
             people_groups_shown: sovra_core::PEOPLE_PAGE,
             people_revision: 0,
             announced_open_chat: None,
+            phone_navigation: crate::remote_control_view::PhoneNavigation::default(),
             people_list: std::cell::RefCell::default(),
             _people_search_events: people_search_events,
             people_open_review: None,
@@ -1713,6 +1723,11 @@ impl Shell {
 
     pub(crate) fn code_model_choices(&self, cx: &App) -> Vec<sovra_core::code::CodeModelChoice> {
         sovra_core::code::code_model_choices(&self.models.read(cx).state)
+    }
+
+    /// The connections and their models, for naming the model an agent runs on.
+    pub(crate) fn models_state<'a>(&self, cx: &'a App) -> &'a sovra_core::models::ModelsState {
+        &self.models.read(cx).state
     }
 
     pub fn workspace(&self) -> &WorkspaceState {
@@ -2041,6 +2056,12 @@ impl Shell {
             cx.notify();
             return;
         }
+        if self
+            .phone_navigation
+            .decline_return(tab, self.state.remote_control.session, cx)
+        {
+            return;
+        }
         // Native buttons preserve mouse focus. Release the old page's input so
         // Tab reaches controls on the newly opened page.
         self.focus_handle.focus(window, cx);
@@ -2055,6 +2076,12 @@ impl Shell {
         self.chat_model_picker = None;
         self.knowledge_map.close();
         self.explorer.reading_personal_source = false;
+        self.phone_navigation.changing_tab(
+            self.state.active_tab,
+            tab,
+            self.state.remote_control.session,
+            cx,
+        );
         self.state.select_tab(tab);
         if tab == NavTab::Code {
             self.code_view.update(cx, crate::code_view::CodeView::load);
@@ -2291,6 +2318,7 @@ impl Shell {
     }
 
     pub fn logout(&mut self, cx: &mut Context<Self>) {
+        self.cancel_preparation(cx);
         self.voice_command(sovra_core::voice::VoiceCommand::Stop, cx);
         self.voice.open = false;
         self.login_create_account = false;
@@ -2309,6 +2337,67 @@ impl Shell {
             return;
         }
         let mut text = self.composer_input.read(cx).value().to_string();
+        if let Some(reference) = self.project_reference(&text) {
+            let (id, question) = match reference {
+                Ok(found) => found,
+                Err(message) => {
+                    self.skill_menu.notice = Some(message.into());
+                    cx.notify();
+                    return;
+                }
+            };
+            if self
+                .state
+                .file_drafts
+                .get(&self.state.session_id)
+                .is_some_and(|draft| !draft.files.is_empty())
+            {
+                self.skill_menu.notice = Some(
+                    "Open the project before adding files, or remove these attachments first."
+                        .into(),
+                );
+                cx.notify();
+                return;
+            }
+            if self.state.chat_project().is_none_or(|p| p.id != id) {
+                self.clear_composer(window, cx);
+                self.start_project_chat(&id, window, cx);
+                if self.state.chat_project().is_none_or(|p| p.id != id) {
+                    self.fill_composer_draft(&text, window, cx);
+                    self.skill_menu.notice = Some(
+                        "I couldn’t open that project. Your message hasn’t been sent. Open Projects and choose it there.".into(),
+                    );
+                    cx.notify();
+                    return;
+                }
+                let draft = self.composer_input.read(cx).value().to_string();
+                if !draft.is_empty() && !question.is_empty() {
+                    self.fill_composer_draft(&format!("{draft}\n{question}"), window, cx);
+                    self.skill_menu.notice = Some(
+                        "This project already had a draft. Review both parts before sending."
+                            .into(),
+                    );
+                    cx.notify();
+                    return;
+                }
+                if question.is_empty() {
+                    return;
+                }
+            }
+            self.fill_composer_draft(question, window, cx);
+            text = question.into();
+        }
+        // Opening another helpers' room would lose the current project's
+        // source switches. File lookups stay in this conversation.
+        if let Ok(Some(invocation)) = self.skills.resolve(&text)
+            && matches!(
+                invocation.skill.kind,
+                sovra_core::skills::SkillKind::Action(sovra_core::skills::SkillAction::TeamChat)
+            )
+            && self.state.is_project_document_request(invocation.arguments)
+        {
+            text = invocation.arguments.into();
+        }
         if let Some(skill) = self.skills.help_for(&text) {
             let name = skill.name.clone();
             self.clear_composer(window, cx);
@@ -2378,9 +2467,10 @@ impl Shell {
                 self.clear_composer(window, cx);
                 self.chat.follow_latest();
                 let _ = cx.global::<RuntimeClient>().0.send(Command::RunWithFiles {
-                    context: Some(sovra_core::ConversationContext::before_current_turn(
-                        &self.state.messages,
-                    )),
+                    context: Some(
+                        sovra_core::ConversationContext::before_current_turn(&self.state.messages)
+                            .in_project(self.state.chat_project()),
+                    ),
                     session_id: self.state.session_id.clone(),
                     prompt,
                     attachment_ids: ids,
@@ -2399,10 +2489,19 @@ impl Shell {
             .skills
             .find(sovra_core::CODING_SKILL)
             .is_some_and(|skill| skill.enabled);
-        if self.state.room == sovra_core::teams::TeamRoom::Ordinary {
+        if self.state.room == sovra_core::teams::TeamRoom::Ordinary
+            && !self.state.is_local_project_request(&text)
+            && !self.state.is_project_document_request(&text)
+        {
             // The last few messages say what "it" is in "start a project on it".
             let earlier = self.earlier_for_code_entry();
             let earlier: Vec<&str> = earlier.iter().map(String::as_str).collect();
+            if let Some((_, plan)) =
+                sovra_core::code_preparation::project_entry(&text, &earlier, coding_enabled)
+            {
+                self.prepare_project(text, plan, window, cx);
+                return;
+            }
             match sovra_core::code::entry::code_entry(&text, &earlier, coding_enabled) {
                 Some(sovra_core::code::entry::CodeEntry::Open) => {
                     self.clear_composer(window, cx);
@@ -2418,7 +2517,8 @@ impl Shell {
                 None => {}
             }
         }
-        if crate::chat_view::needs_setup(&self.state)
+        if !self.state.is_local_project_request(&text)
+            && crate::chat_view::needs_setup(&self.state)
             && matches!(
                 self.state.setup_stage,
                 sovra_core::models::SetupStage::NeedsModelKey { .. }
@@ -2811,6 +2911,7 @@ impl Shell {
     }
 
     pub fn start_new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_preparation(cx);
         self.state.observe_time(wall_time());
         self.history_overlay_open = false;
         let previous = self.state.session_id.clone();
@@ -2940,6 +3041,50 @@ impl Shell {
         self.show_project(id, cx);
     }
 
+    pub(crate) fn open_chat_board(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self
+            .state
+            .chat_project()
+            .filter(|p| p.is_active())
+            .map(|p| p.id.clone())
+        else {
+            return;
+        };
+        self.open_project_board(&id, cx);
+    }
+
+    pub(crate) fn open_project_board(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self
+            .state
+            .projects
+            .book
+            .get(id)
+            .is_some_and(sovra_core::projects::Project::is_active)
+        {
+            self.open_project(id, cx);
+            self.projects_view
+                .update(cx, |view, cx| view.board_now(id, cx));
+        } else {
+            self.select_tab(NavTab::Projects, cx);
+        }
+    }
+
+    pub(crate) fn refresh_project_source(
+        &mut self,
+        id: String,
+        path: std::path::PathBuf,
+        from_chat: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.project_drop = from_chat.then(|| id.clone());
+        self.state.projects.notice = None;
+        self.project_command(
+            sovra_core::projects::ProjectCommand::RefreshSource { id, path },
+            cx,
+        );
+        self.refresh(cx);
+    }
+
     /// The project's page with **Add** already open.
     pub(crate) fn open_project_adding(&mut self, id: &str, cx: &mut Context<Self>) {
         self.open_project(id, cx);
@@ -2984,6 +3129,38 @@ impl Shell {
         if self.state.projects.loaded && self.state.projects.book.active().is_empty() {
             self.projects_view
                 .update(cx, |view, cx| view.type_name(window, cx));
+        }
+    }
+
+    /// An unqualified shortcut stays with the current project. Elsewhere,
+    /// choose a project explicitly so a meeting cannot land in the wrong one.
+    pub(crate) fn meetings_from_skill(&mut self, name: &str, cx: &mut Context<Self>) {
+        let name = name.trim().to_lowercase();
+        let target = if name.is_empty() {
+            self.state.chat_project().filter(|p| p.is_active())
+        } else {
+            let mut named = self
+                .state
+                .projects
+                .book
+                .all()
+                .iter()
+                .filter(|p| p.is_active() && p.name.to_lowercase() == name);
+            named.next().filter(|_| named.next().is_none())
+        };
+        if let Some(id) = target.map(|p| p.id.clone()) {
+            self.open_project(&id, cx);
+            self.projects_view
+                .update(cx, |view, cx| view.meetings_now(&id, cx));
+        } else {
+            self.state.projects.open = None;
+            self.state.projects.notice = (!name.is_empty()).then(|| {
+                "I couldn’t match that name to just one project. Choose the one you want."
+                    .to_owned()
+            });
+            self.select_tab(NavTab::Projects, cx);
+            self.projects_view
+                .update(cx, crate::projects_view::ProjectsView::pick_meetings);
         }
     }
 
@@ -3095,6 +3272,7 @@ impl Shell {
             self.chat_model_picker = None;
             // Each conversation keeps its own unsent words.
             if previous != self.state.session_id {
+                self.cancel_preparation(cx);
                 self.keep_text_draft(&previous, cx);
                 self.pending_composer_text = Some(
                     self.text_drafts

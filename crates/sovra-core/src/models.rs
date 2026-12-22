@@ -9,6 +9,7 @@ mod destination;
 mod presets;
 pub use presets::{CONNECTION_PRESETS, ConnectionPreset};
 mod language;
+pub mod waiting;
 pub use destination::{ModelDestination, ModelWork, model_destinations};
 pub use language::{
     ChromeKey, FirstRunKey, LanguageInfo, UiLanguage, chrome, first_run_text, world_languages,

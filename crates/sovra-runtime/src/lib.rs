@@ -30,6 +30,7 @@ pub use presence::{
     Running, RunningCopy, claim, run_control, stop_and_claim,
 };
 mod private_storage;
+mod project_prep;
 mod projects;
 mod records;
 mod remote_control;
@@ -542,7 +543,7 @@ pub struct RuntimeServices {
     pub schedules: Option<Arc<dyn sovra_core::ScheduleStore>>,
     /// Groups of computers sharing helpers and knowledge. `None` turns groups off.
     pub groups: Option<GroupServices>,
-    /// Search used when a saved research job comes due. `None` uses the same
+    /// Search for scheduled research and pre-project research. `None` uses the same
     /// built-in client as chat, so a test can stub this without replacing chat search.
     pub schedule_search: Option<SearchClient>,
     /// Private folder for the notification list. `None` keeps it for this run only.
@@ -835,8 +836,12 @@ async fn serve(
     // Before the runtimes whose events become notifications (Code, updates,
     // schedules): everything started from here emits through the inbox, which picks
     // out what to tell. Ready goes through it too and stays ahead of the saved list.
-    let (notifications, events) =
-        notifications::NotificationsRuntime::start(notifications_directory, events, &handle);
+    let (notifications, events) = notifications::NotificationsRuntime::start(
+        notifications_directory,
+        events,
+        &handle,
+        memory_control.projects().clone(),
+    );
     let screens = screens::ScreenRuntime::new(
         artifact_library.clone(),
         screen_store,
@@ -860,9 +865,18 @@ async fn serve(
     );
     screens.tidy(&handle);
     let home_folder = code.as_ref().and_then(|config| config.home.clone());
+    let mut project_prep = project_prep::Worker::new(
+        home_folder.clone(),
+        code.as_ref().and_then(|config| config.projects.clone()),
+        schedule_search_override
+            .clone()
+            .unwrap_or_else(|| search.clone()),
+        events.clone(),
+    );
     let mut code = code::CodeRuntime::start(
         code,
         code::CodeServices {
+            project_commands: Some(commands_tx.clone()),
             results: Some(artifact_library.clone()),
             harnesses: models.as_ref().map(models::ModelsRuntime::harness_source),
             commands: terminal.command_host(),
@@ -1006,6 +1020,7 @@ async fn serve(
         events.clone(),
         &handle,
         remote_control::RemoteData {
+            meetings: Some(projects.meetings()),
             groups: Some(groups.summary.clone()),
             artifacts: Some(artifact_library.clone()),
             files: files.clone(),
@@ -1033,44 +1048,60 @@ async fn serve(
                 | Command::Teams(sovra_core::teams::TeamCommand::Run { .. })
         )
         .then(model_priority::interactive);
-        let captured_input = if let Some(worker) = &remembering {
-            match &command {
-                Command::RunPrompt {
-                    session_id,
-                    prompt,
-                    context,
-                }
-                | Command::RunWithFiles {
-                    session_id,
-                    prompt,
-                    context,
-                    ..
-                } if connections.private_access(session_id) => {
-                    worker
-                        .record_user(
-                            session_id,
-                            prompt,
-                            context
-                                .as_ref()
-                                .and_then(sovra_core::ConversationContext::current),
-                        )
-                        .await
-                }
-                Command::Teams(sovra_core::teams::TeamCommand::Run {
-                    session_id,
-                    prompt,
-                    context,
-                    ..
-                }) if connections.private_access(session_id) => {
-                    worker
-                        .record_user(session_id, prompt, context.current())
-                        .await
-                }
-                _ => None,
+        let turn = match &command {
+            Command::RunPrompt {
+                session_id,
+                prompt,
+                context,
             }
+            | Command::RunWithFiles {
+                session_id,
+                prompt,
+                context,
+                ..
+            } => Some((session_id, prompt, context.as_ref())),
+            Command::Teams(sovra_core::teams::TeamCommand::Run {
+                session_id,
+                prompt,
+                context,
+                ..
+            }) => Some((session_id, prompt, Some(context))),
+            _ => None,
+        };
+        // Reject stale project messages before they can become memories of an
+        // ordinary chat, even if no model is configured for this kind of turn.
+        let expected_project = turn
+            .and_then(|(session, _, context)| context?.expected_project().map(|id| (session, id)));
+        if let Some((session_id, expected)) = expected_project
+            && !projects.check_membership(session_id, expected).await
+        {
+            let _ = events
+                .send(Event::AgentError {
+                    session_id: session_id.clone(),
+                    message:
+                        "I couldn’t confirm this chat’s project. Open the project and try again."
+                            .into(),
+                })
+                .await;
+            continue;
+        }
+        let captured_input = if let (Some(worker), Some((session_id, prompt, context))) =
+            (&remembering, turn)
+            && connections.private_access(session_id)
+        {
+            worker
+                .record_user(
+                    session_id,
+                    prompt,
+                    context.and_then(sovra_core::ConversationContext::current),
+                )
+                .await
         } else {
             None
         };
+        // The project composer sends RunWithFiles for attachment follow-ups.
+        // Never restore those files to a project lookup that left them out.
+        let inherit_files = expected_project.is_none();
         runs.retain(|_, run| !run.task.is_finished());
         while memory_taps.try_join_next().is_some() {}
         let skill_catalog = skills.catalog.read().await.clone();
@@ -1087,7 +1118,8 @@ async fn serve(
                 session_id,
                 prompt,
                 context,
-            } if session_files.contains_key(&session_id)
+            } if inherit_files
+                && session_files.contains_key(&session_id)
                 && !(web_search_enabled && skills::web_without_files(&skill_catalog, &prompt)) =>
             {
                 let attachment_ids = session_files.get(&session_id).cloned().unwrap_or_default();
@@ -1130,12 +1162,8 @@ async fn serve(
             Command::Microsoft(command) => microsoft.send(command),
             Command::Schedule(command) => schedules.send(command),
             Command::Group(command) => {
-                if let Err(problem) = groups.send(command) {
-                    let _ = events
-                        .send(Event::Group(Box::new(
-                            sovra_core::group::GroupEvent::Problem(problem),
-                        )))
-                        .await;
+                if let Err(reply) = groups.send(command) {
+                    let _ = events.send(Event::Group(reply)).await;
                 }
             }
             Command::Projects(command) => projects.handle(command).await,
@@ -1187,11 +1215,15 @@ async fn serve(
                     continue;
                 };
                 let base = base
-                    .with_artifact_saver(artifact_library.saver())
+                    .with_artifact_saver(
+                        artifact_library.saver(&session_id, memory_control.projects()),
+                    )
                     .unwrap_or(base);
                 let capture = memory_capture::Capture::new(Some(&context), captured_input);
                 let inputs = capture.inputs.clone();
-                let project_guidance = memory_control.projects().guidance(&session_id).await;
+                let project = projects
+                    .chat(&session_id, &artifact_library, file_index.reader.as_ref())
+                    .await;
                 let recovery = quiet_deadline::recovery(&events, &session_id);
                 let base = match base
                     .with_turn_retries(&recovery)
@@ -1211,7 +1243,12 @@ async fn serve(
                             now(),
                         )
                     })
-                    .and_then(|base| base.with_project(project_guidance))
+                    .and_then(|base| {
+                        base.with_chat_project(
+                            project.map(|p| p as Arc<dyn sovra_core::projects::ChatProject>),
+                            &prompt,
+                        )
+                    })
                     .and_then(|base| {
                         base.with_indexed_files(
                             memory_control
@@ -1282,6 +1319,13 @@ async fn serve(
             }
             Command::Teams(command) => team.handle(&handle, command),
             Command::KnowledgeMap(request) => explorer.map(&handle, request),
+            Command::PrepareProject(request) => {
+                let enabled = web_search_enabled
+                    && skill_catalog
+                        .find("web-search")
+                        .is_some_and(|skill| skill.enabled);
+                project_prep.run(&handle, request, enabled);
+            }
             Command::Explore(request) => explorer.search(&handle, request),
             Command::Artifacts(command) => artifact_library.handle(&handle, command),
             Command::Screens(command) => screens.handle(&handle, command),
@@ -1399,7 +1443,14 @@ async fn serve(
                             memory_semantic.service.clone(),
                             projects::Viewer::Chat(session_id.clone()),
                         )),
-                        projects: memory_control.projects().clone(),
+                        project: if connections.private_access(&session_id) {
+                            projects
+                                .chat(&session_id, &artifact_library, file_index.reader.as_ref())
+                                .await
+                                .map(|p| p as Arc<dyn sovra_core::projects::ChatProject>)
+                        } else {
+                            None
+                        },
                         models: models.file_models.clone(),
                         events: output,
                         web_search_enabled,
@@ -1498,6 +1549,28 @@ async fn serve(
                 prompt,
                 context,
             } => {
+                let private_access = connections.private_access(&session_id);
+                let project = if private_access {
+                    projects
+                        .chat(&session_id, &artifact_library, file_index.reader.as_ref())
+                        .await
+                } else {
+                    None
+                };
+                if !schedules.is_unattended(&session_id)
+                    && sovra_core::channel_of_session(&session_id).is_none()
+                    && let Some(run) = project
+                        .as_ref()
+                        .and_then(|p| p.local(&prompt, &handle, &events))
+                {
+                    if let Some(previous) = runs.remove(&session_id) {
+                        previous.interrupt(&session_id);
+                        previous.task.abort();
+                    }
+                    writing(&run);
+                    runs.insert(session_id, run);
+                    continue;
+                }
                 // With a chat model ready (the usual case) the AI is chosen by
                 // difficulty in the prompt's own task: sorting a message can
                 // take over a second, and Stop and every other command would
@@ -1521,14 +1594,19 @@ async fn serve(
                     let (selected, timeout) = match execution {
                         models::ModelExecution::Legacy => match harness.clone() {
                             Some(harness) => (Some(harness), None),
-                            None => (group_harness(&groups, &agent_config).await, None),
+                            None if project.is_none() => {
+                                (group_harness(&groups, &agent_config).await, None)
+                            }
+                            None => (None, None),
                         },
                         models::ModelExecution::Selected { harness, timeout } => {
                             (Some(*harness), Some(timeout))
                         }
                         // No AI here: a free computer in the group may answer instead.
                         models::ModelExecution::Unavailable(_)
-                            if let Some(helper) = group_harness(&groups, &agent_config).await =>
+                            if project.is_none()
+                                && let Some(helper) =
+                                    group_harness(&groups, &agent_config).await =>
                         {
                             (Some(helper), None)
                         }
@@ -1555,7 +1633,10 @@ async fn serve(
                 } else {
                     match harness.clone() {
                         Some(harness) => (Some(harness), None, None),
-                        None => (group_harness(&groups, &agent_config).await, None, None),
+                        None if project.is_none() => {
+                            (group_harness(&groups, &agent_config).await, None, None)
+                        }
+                        None => (None, None, None),
                     }
                 };
                 let memory_enabled = models
@@ -1587,7 +1668,6 @@ async fn serve(
                     previous.interrupt(&session_id);
                     previous.task.abort();
                 }
-                let private_access = connections.private_access(&session_id);
                 let google_tools = if private_access {
                     google.tools().await
                 } else {
@@ -1611,7 +1691,7 @@ async fn serve(
                 // Gives whichever AI answers the owner's own tools. Applied in
                 // the prompt's task, once the AI is chosen.
                 let equip: Equip = if private_access {
-                    let saver = artifact_library.saver();
+                    let saver = artifact_library.saver(&session_id, memory_control.projects());
                     let screen_maker = screens.maker();
                     let terminal_access = terminal.access();
                     let schedule_tools = schedules.tools_for(&session_id);
@@ -1658,7 +1738,7 @@ async fn serve(
                         search: search.clone(),
                         skills: skill_catalog.clone(),
                         skill_resources: skills.resources.clone(),
-                        projects: private_access.then(|| memory_control.projects().clone()),
+                        project: project.map(|p| p as Arc<dyn sovra_core::projects::ChatProject>),
                         indexed_files: if private_access {
                             memory_control
                                 .projects()
@@ -1760,6 +1840,7 @@ async fn serve(
         run.interrupt(&session);
         run.task.abort();
     }
+    drop(project_prep);
     voice.stop().await;
     code.stop().await;
     training.stop().await;
@@ -1889,7 +1970,7 @@ type Equip = Box<dyn FnOnce(AdkHarness) -> AdkHarness + Send>;
 struct PromptJob {
     private_access: bool,
     /// Where to look up the project this chat is in; `None` for other senders.
-    projects: Option<projects::ProjectGate>,
+    project: Option<Arc<dyn sovra_core::projects::ChatProject>>,
     context: Option<sovra_core::ConversationContext>,
     memory_reader: Option<Arc<dyn sovra_core::MemoryReader>>,
     /// The AI that answers, unless `router` picks another for this message.
@@ -1920,7 +2001,7 @@ struct PromptJob {
 fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
     let PromptJob {
         private_access,
-        projects,
+        project,
         context,
         memory_reader,
         harness,
@@ -2014,7 +2095,8 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
             Some(skill) => (Some(skill.name.as_str()), skill.tools.as_slice()),
             None => (None, [].as_slice()),
         };
-        let coding = sovra_core::starts_coding_run(
+        let documents_only=project.is_some() && (skill.as_ref().is_some_and(|s|s.name=="search-files") || (skill.is_none() && sovra_core::projects::documents_only(&prompt)));
+        let coding = !documents_only && sovra_core::starts_coding_run(
             skill_name,
             skill_tools,
             coding_enabled,
@@ -2098,11 +2180,10 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 }
             }
         };
-        let project = match &projects {
-            Some(projects) => projects.guidance(&session_id).await,
-            None => None,
-        };
-        let adk = match adk.with_working_context(context.as_ref()).and_then(|adk| adk.with_local_time(&user_zone(), now())).and_then(|adk| adk.with_project(project)).and_then(|adk| adk.with_conversation_memory(memory_reader, &prompt, now())).and_then(|adk| adk.with_indexed_files(indexed_files))
+        let adk = match if documents_only && let Some(scope)=project.clone(){
+            adk.with_linked_documents(scope,indexed_files)
+        }else{
+        adk.with_working_context(context.as_ref()).and_then(|adk| adk.with_local_time(&user_zone(), now())).and_then(|adk| adk.with_chat_project(project,&prompt)).and_then(|adk| adk.with_conversation_memory(memory_reader, &prompt, now())).and_then(|adk| adk.with_indexed_files(indexed_files))
             .and_then(|adk| adk.with_messaging(messaging)).and_then(|adk| if private_access { adk.with_skill_library(skills, skill_resources) } else { Ok(adk) })
             .and_then(|adk| {
                 if deep_research || coding {
@@ -2118,7 +2199,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 } else {
                     adk.with_remote_tools(&remote_tools, remote_caller)
                 }
-            }) {
+            }) } {
             Ok(adk) => adk,
             Err(error) => {
                 let _ = events.send(Event::AgentError { session_id, message: error.to_string() }).await;

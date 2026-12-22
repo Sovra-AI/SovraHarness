@@ -235,6 +235,8 @@ impl Skill {
             return vec![first, second];
         }
         let next = match self.name.as_str() {
+            "meetings" => "/meetings Family holiday",
+            "projects" => "/projects Family holiday",
             "code" => "/code Add a contact page to my website.",
             "goal" => "/goal Fix the failing tests and check the result.",
             "coding-helper" => "/coding-helper Sovra",

@@ -367,7 +367,7 @@ fn carry_on_tells_the_task_the_unfinished_steps_and_to_check_first() {
     let interrupted = Interrupted::Known(Box::new(record));
 
     // Sovra's own helper remembers nothing of the turn: it is told its task too.
-    let told = interrupted.carry_on_prompt(false, &Leftovers::NoneFound);
+    let told = interrupted.carry_on_prompt(false, true, &Leftovers::NoneFound);
     assert!(told.contains("> Ship it"), "{told}");
     assert!(told.contains("- Edit a.rs (it finished)"), "{told}");
     assert!(told.contains("Run git push (it had begun"), "{told}");
@@ -378,7 +378,7 @@ fn carry_on_tells_the_task_the_unfinished_steps_and_to_check_first() {
     assert!(!told.contains("othing happened"));
 
     // One that remembers is not told its request again, nor what it saw end.
-    let told = interrupted.carry_on_prompt(true, &Leftovers::NoneFound);
+    let told = interrupted.carry_on_prompt(true, true, &Leftovers::NoneFound);
     assert!(
         !told.contains("Ship it") && !told.contains("Edit a.rs"),
         "{told}"
@@ -386,7 +386,7 @@ fn carry_on_tells_the_task_the_unfinished_steps_and_to_check_first() {
     assert!(told.contains("Run git push"));
 
     // Typed instead of Carry on: the same preface, then the person's words.
-    let typed = interrupted.with_request(false, &Leftovers::CannotTell, "continue");
+    let typed = interrupted.with_request(false, true, &Leftovers::CannotTell, "continue");
     assert!(typed.contains("> Ship it") && typed.ends_with("continue"));
     assert!(typed.contains("could still be going"));
     let found = Leftovers::Found(vec![EarlierProgram {
@@ -396,7 +396,7 @@ fn carry_on_tells_the_task_the_unfinished_steps_and_to_check_first() {
     }]);
     assert!(
         interrupted
-            .preface(true, &found)
+            .preface(true, true, &found)
             .contains("- npm run dev (process 41)")
     );
     assert_eq!(
@@ -407,7 +407,7 @@ fn carry_on_tells_the_task_the_unfinished_steps_and_to_check_first() {
     let unreadable = Interrupted::Unreadable("It is damaged.".into());
     assert!(
         unreadable
-            .carry_on_prompt(false, &Leftovers::CannotTell)
+            .carry_on_prompt(false, true, &Leftovers::CannotTell)
             .contains("check the state of the project")
     );
     assert_ne!(unreadable.risk_for(true), Risk::NothingSeen);
@@ -430,11 +430,11 @@ fn an_engine_that_cannot_reopen_also_has_to_check_what_finished() {
     record.dismiss();
     assert!(record.matters() && record.risk() == Risk::NothingSeen);
     assert_eq!(record.may_have_happened(false).len(), 1);
-    let told = record.preface(false, &Leftovers::NoneFound);
+    let told = record.preface(false, true, &Leftovers::NoneFound);
     assert!(told.contains("chose not to carry on") && told.contains("> Ship it"));
     assert!(
         !record
-            .preface(true, &Leftovers::NoneFound)
+            .preface(true, true, &Leftovers::NoneFound)
             .contains("Ship it")
     );
     // Going back to before the turn keeps the doubt and drops the request.
@@ -468,7 +468,7 @@ fn the_next_turn_keeps_the_runs_and_the_request_an_interruption_left() {
         next.runs().map(RunId::as_str).collect::<Vec<_>>(),
         ["b".repeat(64), "c".repeat(64)]
     );
-    let told = next.preface(false, &Leftovers::NoneFound);
+    let told = next.preface(false, true, &Leftovers::NoneFound);
     assert!(told.contains("> continue") && told.contains("Before that you were asked:\n> Ship it"));
     next.validate(&"a".repeat(64)).unwrap();
     assert_eq!(run_mark(&next.run, "s1"), format!("{}:s1", "c".repeat(64)));
@@ -643,8 +643,8 @@ fn the_agent_is_told_every_change_asks_only_when_it_does() {
     // It remembers the finished edit: nothing it doesn't know of may have happened.
     assert_eq!(interrupted.risk_for(true), Risk::NothingSeen);
     for told in [
-        interrupted.carry_on_prompt(true, &Leftovers::NoneFound),
-        interrupted.with_request(true, &Leftovers::NoneFound, "go on"),
+        interrupted.carry_on_prompt(true, true, &Leftovers::NoneFound),
+        interrupted.with_request(true, true, &Leftovers::NoneFound, "go on"),
     ] {
         assert!(!told.contains("asks the person first"), "{told}");
     }
@@ -652,14 +652,27 @@ fn the_agent_is_told_every_change_asks_only_when_it_does() {
     assert_ne!(interrupted.risk_for(false), Risk::NothingSeen);
     assert!(
         interrupted
-            .carry_on_prompt(false, &Leftovers::NoneFound)
+            .carry_on_prompt(false, true, &Leftovers::NoneFound)
             .contains("every step that changes something asks the person first")
     );
     assert!(
         Interrupted::Unreadable("It is damaged.".into())
-            .carry_on_prompt(true, &Leftovers::CannotTell)
+            .carry_on_prompt(true, true, &Leftovers::CannotTell)
             .contains("asks the person first")
     );
+    // In Auto nothing asks, careful turn or not, so the agent is not told it will.
+    for told in [
+        interrupted.carry_on_prompt(false, false, &Leftovers::NoneFound),
+        interrupted.with_request(false, false, &Leftovers::NoneFound, "go on"),
+        Interrupted::Unreadable("It is damaged.".into()).carry_on_prompt(
+            true,
+            false,
+            &Leftovers::CannotTell,
+        ),
+    ] {
+        assert!(!told.contains("asks the person first"), "{told}");
+        assert!(!told.contains("wait for their OK"), "{told}");
+    }
 }
 
 /// When Sovra could not look for programs an earlier run left, it says only what is

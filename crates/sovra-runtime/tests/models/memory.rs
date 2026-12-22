@@ -580,6 +580,45 @@ async fn start_with_helper(
 }
 
 #[tokio::test]
+async fn stale_project_turns_are_rejected_before_becoming_ordinary_memories() {
+    let server = recall_server();
+    let store = Arc::new(Store::default());
+    let (_fixture, client) = start(&server, store.clone(), true).await;
+    let mut book = sovra_core::projects::ProjectBook::default();
+    let project = book.create("stale", "Stale", Timestamp(1)).unwrap();
+    let context = sovra_core::ConversationContext::default().in_project(Some(&project));
+    for command in [
+        Command::RunPrompt {
+            session_id: "ordinary".into(),
+            prompt: "Private project question".into(),
+            context: Some(context.clone()),
+        },
+        Command::RunWithFiles {
+            session_id: "ordinary".into(),
+            prompt: "Private project invoice".into(),
+            context: Some(context.clone()),
+            attachment_ids: vec!["test-document".into()],
+        },
+        Command::Teams(sovra_core::teams::TeamCommand::Run {
+            session_id: "ordinary".into(),
+            prompt: "Private project discussion".into(),
+            context,
+            room: sovra_core::teams::TeamRoom::all_helpers(),
+        }),
+    ] {
+        client.send(command).unwrap();
+        event(&client, |e| {
+            matches!(e, Event::AgentError { session_id, message }
+            if session_id == "ordinary" && message.contains("project"))
+        })
+        .await;
+    }
+    // Shutdown drains all accepted memory inputs, including delayed ones.
+    stop(client).await;
+    assert!(store.inputs.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn shutdown_persists_accepted_memory_inputs_in_order_before_stopping() {
     let server = recall_server();
     let (release, gate) = async_channel::bounded(3);

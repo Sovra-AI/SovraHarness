@@ -137,6 +137,7 @@ async fn reference_pairing_does_not_accept_a_different_protocol_version() {
             request
                 .reply
                 .send(RemoteResponse::Ready {
+                    computer_name: None,
                     version: 2,
                     generation: sovra_core::group::DeviceId([1; 32]),
                     session: sovra_core::group::DeviceId([2; 32]),

@@ -845,6 +845,43 @@ fn render_options_content(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEl
                     shell.choose_files(window, cx);
                 })),
         )
+        .when(
+            shell.composer_input.read(cx).value().is_empty()
+                && shell
+                    .state
+                    .projects
+                    .book
+                    .all()
+                    .iter()
+                    .any(sovra_core::projects::Project::is_active)
+                && shell
+                    .state
+                    .file_drafts
+                    .get(&shell.state.session_id)
+                    .is_none_or(|draft| draft.files.is_empty()),
+            |menu| {
+                menu.child(
+                    design::button("composer-mention-project", "Mention a project", cx)
+                        .ghost()
+                        .w_full()
+                        .justify_start()
+                        .icon(gpui_kit::assets::IconName::Folder)
+                        .accessibility_label("Mention a project")
+                        .tooltip("Type @ to choose a project")
+                        .on_click(cx.listener(|shell, _, window, cx| {
+                            shell.chat.composer_options_open = false;
+                            if shell.composer_input.read(cx).value().is_empty() {
+                                shell.fill_composer_draft("@", window, cx);
+                            }
+                            shell
+                                .composer_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .focus(window, cx);
+                        })),
+                )
+            },
+        )
         .child(crate::team_view::composer_team_button(shell, cx))
         .child(
             div()

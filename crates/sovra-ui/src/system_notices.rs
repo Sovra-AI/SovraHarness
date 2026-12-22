@@ -72,6 +72,9 @@ fn clicked(response: &SystemNotificationResponse, cx: &mut App) {
     };
     shell.update(cx, |shell, cx| match &action {
         // An agent that needs an answer is one click away, not two.
+        Some(NotificationAction::OpenProjectBoard { project }) => {
+            shell.open_project_board(project, cx);
+        }
         Some(NotificationAction::OpenAgent { session_id }) => {
             shell.open_coding_agent(session_id, cx);
         }

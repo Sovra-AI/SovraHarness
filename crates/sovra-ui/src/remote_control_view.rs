@@ -11,21 +11,79 @@ use gpui_kit::{App, Context, IntoElement, ParentElement as _, Styled as _, Windo
 use sovra_core::{
     Command, NavTab,
     development::UiRequest,
+    group::DeviceId,
     remote_control::{ErrorCode, RemoteCommand, RemoteFailure},
 };
 use std::hash::{Hash as _, Hasher as _};
 
 #[derive(Default)]
-struct RemoteInput(bool);
+enum RemoteInput {
+    #[default]
+    Local,
+    Phone,
+    NavigationDeclined,
+}
 impl gpui_kit::Global for RemoteInput {}
 
 pub(crate) fn is_remote_input(cx: &App) -> bool {
-    cx.try_global::<RemoteInput>().is_some_and(|input| input.0)
+    matches!(
+        cx.try_global::<RemoteInput>(),
+        Some(RemoteInput::Phone | RemoteInput::NavigationDeclined)
+    )
 }
 
-#[cfg(test)]
 pub(crate) fn set_remote_input(on: bool, cx: &mut App) {
-    cx.set_global(RemoteInput(on));
+    cx.set_global(if on {
+        RemoteInput::Phone
+    } else {
+        RemoteInput::Local
+    });
+}
+
+// Older phones click Chat or Code once when a refresh finds that page gone.
+// That click looks like a tap. Protect only the page just left, for the same
+// phone session, and let an immediate second tap through.
+#[derive(Default)]
+pub(crate) struct PhoneNavigation {
+    left: Option<(DeviceId, NavTab, std::time::Instant)>,
+}
+
+impl PhoneNavigation {
+    pub(crate) fn changing_tab(
+        &mut self,
+        from: NavTab,
+        to: NavTab,
+        session: Option<DeviceId>,
+        cx: &App,
+    ) {
+        if is_remote_input(cx) {
+            self.left = None;
+        } else if from != to && matches!(from, NavTab::Chat | NavTab::Code) {
+            self.left = session.map(|id| (id, from, cx.background_executor().now()));
+        } else if self.left.is_some_and(|(_, tab, _)| tab == to) {
+            self.left = None;
+        }
+    }
+
+    pub(crate) fn decline_return(
+        &mut self,
+        tab: NavTab,
+        session: Option<DeviceId>,
+        cx: &mut App,
+    ) -> bool {
+        // Allow time for the two-second poll and its round trips over a relay.
+        const REFRESH_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+        if is_remote_input(cx)
+            && let Some((owner, previous, at)) = self.left.take()
+            && Some(owner) == session
+            && previous == tab
+            && cx.background_executor().now().duration_since(at) < REFRESH_WINDOW
+        {
+            cx.set_global(RemoteInput::NavigationDeclined);
+            return true;
+        }
+        false
+    }
 }
 
 impl Shell {
@@ -45,7 +103,18 @@ impl ModelsView {
         }
         let command = match command {
             RemoteCommand::Start | RemoteCommand::PairAnother => {
-                RemoteCommand::NamedPairing(self.remote_name.read(cx).value().trim().to_owned())
+                let draft = self.remote_name.read(cx).value();
+                if draft.trim()
+                    == self
+                        .remote_control
+                        .computer_name
+                        .as_deref()
+                        .unwrap_or_default()
+                {
+                    command
+                } else {
+                    RemoteCommand::NamedPairing(draft.to_string())
+                }
             }
             other => other,
         };
@@ -64,6 +133,7 @@ impl ModelsView {
             }
             RemoteCommand::Start
             | RemoteCommand::CancelPairing
+            | RemoteCommand::SaveComputerName(_)
             | RemoteCommand::NamedPairing(_)
             | RemoteCommand::PairAnother
             | RemoteCommand::UiReply { .. } => {}
@@ -92,13 +162,48 @@ impl ModelsView {
                         }),
                     ),
                 )
+                .child(self.render_computer_name(cx))
                 .child(self.render_remote_section(cx))
                 .into_any_element(),
             cx,
         )
     }
 
-    pub(crate) fn render_remote_section(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_computer_name(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let actions = h_flex()
+            .flex_wrap()
+            .gap(design::tokens(cx).space.small)
+            .child(
+                design::primary_button("remote-save-name", "Save name", cx).on_click(cx.listener(
+                    |view, _, _, cx| {
+                        let name = view.remote_name.read(cx).value().to_string();
+                        view.send_remote(RemoteCommand::SaveComputerName(name), cx);
+                    },
+                )),
+            );
+        let mut card = settings_section("this-computer", "This computer",
+            "Give this computer a name you’ll recognize. On your phone, tap the name to switch computers.", cx)
+            .child(crate::model_connection_editor::field(
+                "remote-computer-name", "Computer name", &self.remote_name,
+                "Paired phones get the name when they reconnect. Leave blank to use the default.", cx,
+            ))
+            .child(actions);
+        if let Some(error) = &self.remote_control.name_error {
+            card = card.child(caption(error.clone(), cx).text_color(cx.theme().danger));
+        } else if let Some(name) = &self.remote_control.computer_name {
+            card = card.child(caption(
+                if name.is_empty() {
+                    "Using the default name".to_owned()
+                } else {
+                    format!("Saved name · {name}")
+                },
+                cx,
+            ));
+        }
+        card
+    }
+
+    fn render_remote_section(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
         let enabled = self.remote_control.generation.is_some();
         let paired = !self.remote_control.phones.is_empty();
@@ -146,19 +251,10 @@ impl ModelsView {
         }
         let mut card = settings_section("remote-control-section", "Use Sovra from your phone",
             "Continue chats while this computer is awake and Sovra is open. Disconnect removes the pairing. To reconnect, scan a new code.", cx)
-            .child(caption(if enabled { "Phone control is on" } else { "Phone control is off" }, cx))
-            .child(crate::model_connection_editor::field(
-                "remote-computer-name", "Name on your phone (optional)", &self.remote_name,
-                "If a code is showing, choose Update pairing code after typing a name. Leave blank for older phone apps.", cx,
-            ));
+            .child(caption(if enabled { "Phone control is on" } else { "Phone control is off" }, cx));
         if let Some(ticket) = &self.remote_control.invitation {
-            actions = actions.child(
-                design::button("remote-update-name", "Update pairing code", cx).on_click(
-                    cx.listener(|view, _, _, cx| view.send_remote(RemoteCommand::PairAnother, cx)),
-                ),
-            );
             let label = if ticket.computer_name.is_empty() {
-                "This code lets your phone choose the name.".to_owned()
+                "This code uses the default computer name.".to_owned()
             } else {
                 format!("Name in this code · {}", ticket.computer_name)
             };
@@ -509,8 +605,15 @@ pub(crate) fn execute(
             lines,
         },
     };
-    cx.set_global(RemoteInput(true));
+    set_remote_input(true, cx);
     let output = native(request, prefix, viewport, window, cx);
-    cx.set_global(RemoteInput(false));
+    let declined = matches!(cx.global::<RemoteInput>(), RemoteInput::NavigationDeclined);
+    set_remote_input(false, cx);
+    if declined {
+        return Err(failure(
+            ErrorCode::InvalidRequest,
+            "Another page just opened on your computer. Tap again to switch back.",
+        ));
+    }
     output.map_err(|error| failure(ErrorCode::OutcomeUnknown, &error))
 }

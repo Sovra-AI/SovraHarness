@@ -8,10 +8,12 @@ use serde_json::{Value, json};
 
 use super::{WireError, folders};
 use crate::code::board::{AgentAsk, AgentBoard, AgentCard, AgentState, ChangedFile};
+use crate::code::bring_in::{self, Blocked, MAX_SAVE_FILES};
 use crate::code::inbox::{Delivery, QueuedMessage};
 use crate::code::question::QuestionReply;
 use crate::code::starting_point::StartingPoint;
-use crate::code::visible::visible_start;
+use crate::code::tail::balanced_fences;
+use crate::code::visible::{visible, visible_start};
 use crate::code::{AgentStart, CodeAnswer, CodeCommand, MAX_REQUEST_BYTES, PermissionMode, engine};
 
 const MAX_ID_BYTES: usize = 256;
@@ -26,9 +28,15 @@ const MAX_REQUESTS_BYTES: usize = 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AgentOperation {
+    Git(Box<crate::code::integration::Request>),
     /// Show this agent on the computer, so the Code screen is about it.
     Open {
         agent: String,
+    },
+    /// Change one idle agent's helper directly, without typing into the desktop.
+    SetHelper {
+        agent: String,
+        helper: String,
     },
     /// Its news has been read on the phone.
     Seen {
@@ -61,6 +69,25 @@ pub enum AgentOperation {
         agent: String,
         message: u64,
     },
+    /// **Bring into project** for an agent in its own copy (its row's `to_bring_in`).
+    /// Nothing in the project changes when the work does not fit; the row's
+    /// `blocked` and `copy_note` say how it went. A phone that shipped before this
+    /// act never sends it, and a computer from before it refuses it.
+    BringIn {
+        agent: String,
+    },
+    /// Asks an agent in its own copy to fit its work to the project (its row's
+    /// `blocked` is a clash) or to update its copy from it (its row's `behind`): a
+    /// request Sovra writes, as the window's button sends it.
+    FitToProject {
+        agent: String,
+    },
+    /// **Save these changes** after the person confirmed its row's
+    /// `blocked.question`: `files` must be exactly the list that row showed.
+    SaveProjectChanges {
+        agent: String,
+        files: Vec<String>,
+    },
     /// Opens a folder as a project on the computer without giving it a task yet.
     OpenProject {
         folder: String,
@@ -89,10 +116,21 @@ impl AgentOperation {
         };
         let text = |value: &str| !value.trim().is_empty() && value.len() <= MAX_TEXT_BYTES;
         let valid = match self {
+            Self::Git(req) => req.valid() && folders::is_folder_path(&req.project),
             Self::Open { agent }
             | Self::Seen { agent }
             | Self::Stop { agent }
-            | Self::SendWaiting { agent, .. } => id(agent),
+            | Self::SendWaiting { agent, .. }
+            | Self::BringIn { agent }
+            | Self::FitToProject { agent } => id(agent),
+            Self::SetHelper { agent, helper } => {
+                id(agent) && (helper == "sovra" || engine::engine(helper).is_some())
+            }
+            Self::SaveProjectChanges { agent, files } => {
+                id(agent)
+                    && (1..=MAX_SAVE_FILES).contains(&files.len())
+                    && files.iter().all(|path| bring_in::safe_to_save(path))
+            }
             Self::Answer { agent, call, .. } => id(agent) && id(call),
             Self::Reply {
                 agent,
@@ -141,13 +179,18 @@ impl AgentOperation {
                 new_folder,
                 ..
             } => Some((folder, new_folder.as_deref())),
-            Self::Open { .. }
+            Self::Git(_)
+            | Self::Open { .. }
+            | Self::SetHelper { .. }
             | Self::Seen { .. }
             | Self::Answer { .. }
             | Self::Reply { .. }
             | Self::Send { .. }
             | Self::Stop { .. }
-            | Self::SendWaiting { .. } => None,
+            | Self::SendWaiting { .. }
+            | Self::BringIn { .. }
+            | Self::FitToProject { .. }
+            | Self::SaveProjectChanges { .. } => None,
         }
     }
 
@@ -164,10 +207,40 @@ impl AgentOperation {
                 .ok_or("That was already answered.")
         };
         Ok(match self {
+            Self::Git(req) => {
+                if !board.projects().contains(&req.project) {
+                    return Err("Choose a project already open on this computer.");
+                }
+                if !req.reviewed(board.integration.as_deref()) {
+                    return Err("Refresh Git and review these branches again before continuing.");
+                }
+                CodeCommand::Integrate(req.clone())
+            }
             Self::Open { agent } => {
                 known(agent)?;
                 CodeCommand::Resume {
                     session_id: agent.clone(),
+                }
+            }
+            Self::SetHelper { agent, helper } => {
+                if matches!(
+                    known(agent)?.state,
+                    AgentState::Working | AgentState::NeedsYou
+                ) {
+                    return Err(
+                        "Wait for this agent to finish or stop it before changing helpers.",
+                    );
+                }
+                let engine = if helper == "sovra" {
+                    None
+                } else if board.ready_helpers().any(|ready| ready.id == helper) {
+                    Some(helper.clone())
+                } else {
+                    return Err("That helper is no longer ready. Check it on the computer.");
+                };
+                CodeCommand::SetEngine {
+                    session_id: agent.clone(),
+                    engine,
                 }
             }
             Self::Seen { agent } => {
@@ -239,6 +312,54 @@ impl AgentOperation {
                     id: next.id,
                 }
             }
+            Self::BringIn { agent } => {
+                let card = board.get(agent);
+                bring_in::may_ask(card, false)?;
+                if !card.is_some_and(|card| card.to_bring_in) {
+                    return Err("There is nothing new to bring in from this agent.");
+                }
+                CodeCommand::BringIn {
+                    session_id: agent.clone(),
+                }
+            }
+            Self::FitToProject { agent } => {
+                let card = board.get(agent);
+                bring_in::may_ask(card, false)?;
+                // Only what the window's button offers: a clash to fit, or a copy behind
+                // with nothing else in the way.
+                let offered = card.is_some_and(|card| match card.blocked {
+                    Some(Blocked::Clash { .. }) => true,
+                    Some(Blocked::Unsaved { .. }) => false,
+                    None => card.behind,
+                });
+                if !offered {
+                    return Err("This copy already has the project's latest work.");
+                }
+                CodeCommand::FitToProject {
+                    session_id: agent.clone(),
+                }
+            }
+            Self::SaveProjectChanges { agent, files } => {
+                const CHANGED: &str = "The project's unsaved changes are different now. Press Bring into project again to see them.";
+                let card = known(agent)?;
+                bring_in::may_save(board, &card.project)?;
+                let Some(Blocked::Unsaved { files: shown }) = &card.blocked else {
+                    return Err(CHANGED);
+                };
+                // Exactly the list the row asked about, and only one a phone could be
+                // shown as it is: never more than the window would save.
+                let same = |a: &[String], b: &[String]| a.iter().all(|path| b.contains(path));
+                if !same(files, shown)
+                    || !same(shown, files)
+                    || bring_in::save_question_shown_exactly(&card.project, shown).is_none()
+                {
+                    return Err(CHANGED);
+                }
+                CodeCommand::SaveProjectChanges {
+                    session_id: agent.clone(),
+                    files: files.clone(),
+                }
+            }
             Self::OpenProject { folder, new_folder } => CodeCommand::Open {
                 folder: folders::target(folder, new_folder.as_deref()),
             },
@@ -272,6 +393,7 @@ impl AgentOperation {
                     );
                 }
                 CodeCommand::StartAgent(AgentStart {
+                    create_folder: new_folder.is_some(),
                     folder,
                     prompt: text.clone(),
                     engine: helper.clone(),
@@ -305,6 +427,8 @@ pub fn agents(board: &AgentBoard, limit: Option<usize>) -> Value {
         json!({ "id": known.id, "name": known.name, "state": state, "label": state.label() })
     });
     json!({
+        "git_available": true,
+        "git": board.integration.as_deref(),
         "agents": cards
             .iter()
             .take(limit.unwrap_or(super::DEFAULT_PAGE).clamp(1, super::MAX_PAGE))
@@ -345,11 +469,12 @@ fn agent(board: &AgentBoard, card: &AgentCard, room: usize) -> Value {
 }
 
 fn agent_row(board: &AgentBoard, card: &AgentCard, room: usize) -> Value {
-    json!({
+    let mut row = json!({
         "id": card.id,
         "number": card.number,
         "title": card.title,
         "project": card.project_name(),
+        "project_folder": card.project,
         "branch": card.branch,
         "helper": card.helper(),
         "own_copy": card.own_copy,
@@ -368,15 +493,75 @@ fn agent_row(board: &AgentBoard, card: &AgentCard, room: usize) -> Value {
         "waiting": card.waiting,
         "held": card.held,
         "next": card.next_waiting.as_ref().map(next_waiting),
-        "last_words": card.said_last(),
+        // Always a string, stuck or not: released phone apps fail to read the whole
+        // list when it is null. A stuck agent's `doing` says what went wrong, and
+        // newer apps show that first.
+        "last_words": balanced_fences(&card.said_last()),
+        "model": card.model,
+        "thinking": crate::code::code_thinking_label(card.thinking),
         "asks": card.asks.iter().map(|waiting| ask(waiting, room)).collect::<Vec<_>>(),
-    })
+    });
+    // Only for an agent in its own copy, so every other row is what apps that
+    // shipped before bringing work in from a phone always saw.
+    if let Some(root) = card
+        .linked_root()
+        .or_else(|| card.own_copy.then_some(card.folder.as_str()))
+    {
+        row["worktree"] = json!(root);
+    }
+    if card.own_copy {
+        row["to_bring_in"] = json!(card.to_bring_in);
+        row["behind"] = json!(card.behind);
+        row["blocked"] = card
+            .blocked
+            .as_ref()
+            .map_or(Value::Null, |blocked| self::blocked(card, blocked));
+        row["copy_note"] = card
+            .copy_note
+            .as_ref()
+            .map_or(Value::Null, |(text, ok)| json!({ "text": text, "ok": ok }));
+    }
+    row
+}
+
+/// Why its work was not brought in, with the files, and for unsaved project changes
+/// the question to confirm before `save_project_changes`. The question is left out
+/// when a file cannot be shown exactly as it would be saved: then it is saved at
+/// the computer.
+fn blocked(card: &AgentCard, blocked: &Blocked) -> Value {
+    let shown = |items: &[String], most: usize| {
+        items
+            .iter()
+            .take(most)
+            .map(|item| visible(item).into_owned())
+            .collect::<Vec<_>>()
+    };
+    let mut value = json!({
+        "words": blocked.words(&card.title),
+        "files": shown(blocked.files(), MAX_SAVE_FILES),
+    });
+    match blocked {
+        Blocked::Clash { agents, .. } => {
+            value["kind"] = json!("clash");
+            value["agents"] = json!(shown(agents, 3));
+        }
+        Blocked::Unsaved { files } => {
+            value["kind"] = json!("unsaved");
+            value["agents"] = json!([]);
+            if let Some(question) = bring_in::save_question_shown_exactly(&card.project, files) {
+                value["question"] = json!(question);
+            }
+        }
+    }
+    value
 }
 
 /// The message a phone may send now with `send_waiting`: what it says, made safe to
 /// show, so the person reads it before sending.
 fn next_waiting(message: &QueuedMessage) -> Value {
     let (shown, missing) = visible_start(&message.text, MAX_TEXT_BYTES);
+    // A cut can fall inside a code block; the rest must not be drawn as code.
+    let shown = balanced_fences(&shown);
     let text = if missing > 0 {
         format!(
             "{shown}\n\n({missing} more characters are not shown here. Open the agent to read them.)"
@@ -456,3 +641,50 @@ fn ask(ask: &AgentAsk, room: usize) -> Value {
 #[cfg(test)]
 #[path = "agents_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod git_tests {
+    use super::*;
+    use crate::code::integration::{Report, Request};
+    use std::sync::Arc;
+
+    #[test]
+    fn git_snapshots_are_the_mobile_contract_and_never_include_the_checklist() {
+        let fixtures: std::collections::BTreeMap<String, Report> =
+            serde_json::from_str(include_str!("../../tests/fixtures/git-operations.json")).unwrap();
+        for report in fixtures.values() {
+            let mut board = AgentBoard::default();
+            board.apply(
+                &crate::code::CodeEvent::Integration(Arc::new(report.clone())),
+                crate::Timestamp(1),
+            );
+            let response = agents(&board, None);
+            assert_eq!(response["git_available"], true);
+            assert_eq!(response["git"], json!(report));
+            assert!(response["git"].get("instructions").is_none());
+        }
+    }
+
+    #[test]
+    fn git_requires_explicit_consent_and_a_known_project() {
+        let wire = json!({"act":"git","project":"/projects/garden","request":"phone-1","action":"preview","source":"feature/alerts"});
+        let operation: AgentOperation = serde_json::from_value(wire).unwrap();
+        operation.validate().unwrap();
+        assert!(operation.command(&AgentBoard::default()).is_err());
+        let mut value = json!({"act":"git","project":"/projects/garden","request":"phone-2",
+            "action":"merge","source":"feature/alerts","target":"main","head":"a".repeat(40),
+            "tip":"b".repeat(40),"instructions":"Check the small screen."});
+        let read = |v: Value| serde_json::from_value::<AgentOperation>(v).unwrap();
+        assert!(read(value.clone()).validate().is_err());
+        value["confirmed"] = json!(true);
+        read(value.clone()).validate().unwrap();
+        value["extra"] = json!("ignored?");
+        assert!(serde_json::from_value::<AgentOperation>(value).is_err());
+        let list = AgentOperation::Git(Box::new(Request::read(
+            "/projects/garden",
+            "phone-3".into(),
+            None,
+        )));
+        assert_eq!(json!(list)["action"], "list");
+    }
+}

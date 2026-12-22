@@ -6,7 +6,7 @@ new changes by pulling the repository and rebuilding, not through the Update
 button.
 
 Sovra tells people about a few things while they are doing something else: a new
-version as soon as it is released, a scheduled task that did not finish, and a coding
+version as soon as it is released, a project to-do that is due, a scheduled task that did not finish, and a coding
 agent that needs an answer, finished or got stuck. They
 appear behind a small bell at the top right of the window, on paired phones, and,
 for important news while Sovra is in the background, as the computer's own
@@ -27,6 +27,13 @@ settings live outside the folder the installer replaces.
   title bar of Sovra's own), the bell sits at the bottom right of the status bar
   instead. A failed check is said in plain words under the list and does not leave
   that install control behind.
+- **Project reminders.** Give a [board card](projects.md#track-tasks-and-link-code)
+  a reminder, or write `Todo: Call Malik tomorrow at 9am` in meeting notes
+  and save it as a card. The computer checks its local clock every five
+  seconds while Sovra runs and catches up when it starts again. **Open board**
+  takes you to that project. A completed or archived card does not alert.
+  A paired phone gets the same bell item when it refreshes. The notification
+  shows the project name, task and reminder time.
 - **The Update pill.** Only while a downloaded version waits: a small **Update**
   button beside the bell. One click restarts Sovra into the new version. If a helper
   is still answering, the click opens the list first, which says so.
@@ -38,10 +45,15 @@ settings live outside the folder the installer replaces.
   that failed), a new version and coding agents, only once per item, and only while
   Sovra's window is not the one in front. Clicking it brings Sovra forward with the
   list open, or on the agent it is about.
-- **Coding agents.** One item per agent, replaced as its news changes: "needs your OK"
-  and "has a question", "couldn't finish", "finished". Looking at the agent marks it
-  read, and answering it anywhere takes the request away. The **Code** page in the
-  sidebar shows how many are waiting. See [Many coding agents at once](coding-agents.md).
+- **Coding agents.** One item per agent, replaced as its news changes. Each says which
+  agent and which project, then what happened: "Cakes section in ux-bakery-site: needs
+  your OK", "…: has a question", "…: couldn't finish", "…: finished". An agent still
+  named after its project goes by its number ("Agent 5 in ux-notes-app"). A finished
+  item shows the first sentence of the reply; the whole reply is one click away in
+  **Open**. News that replaces an item you have not read yet adds one to the bell's
+  number, so the number always goes up when something new arrives. Looking at the
+  agent marks it read, and answering it anywhere takes the request away. The **Code**
+  page in the sidebar shows how many are waiting. See [Many coding agents at once](coding-agents.md).
 
 ## Rules, and why
 

@@ -13,10 +13,124 @@ use serde::{Deserialize, Serialize};
 use super::{Project, SourceKind};
 use crate::ChatThread;
 use crate::agui::MessageRole;
-use crate::group::{DeviceId, MAX_SHARED_ARTIFACT_BYTES, OpHash, SharedArtifact, lineage_ids};
+use crate::group::{
+    DeviceId, GroupId, GroupProblem, GroupState, MAX_SHARED_ARTIFACT_BYTES, OpHash, PersonId,
+    SharedArtifact, Space, lineage_ids,
+};
 
 /// The format name a shared project's document carries.
 pub const SHARED_PROJECT: &str = "sovra-project";
+
+/// Who a group contains when the person chooses it. The membership heads
+/// also change when a device is added or removed, even under the same name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectAudience {
+    pub id: GroupId,
+    pub name: String,
+    pub you: String,
+    pub person: PersonId,
+    pub others: Vec<(PersonId, String)>,
+    pub can_share: bool,
+    heads: Vec<OpHash>,
+}
+
+impl ProjectAudience {
+    pub fn of(group: &GroupState, me: &DeviceId) -> Option<Self> {
+        let owner = group.owner_of(me)?;
+        let mut others: Vec<_> = group
+            .people
+            .values()
+            .filter(|member| member.person != owner.person)
+            .map(|member| (member.person, member.name.clone()))
+            .collect();
+        others.sort_by_cached_key(|(_, name)| name.to_lowercase());
+        Some(Self {
+            id: group.group,
+            name: group.name.clone(),
+            you: owner.name.clone(),
+            person: owner.person,
+            others,
+            can_share: owner.role.writes(),
+            heads: group.heads.clone(),
+        })
+    }
+
+    pub fn person_name(&self, person: PersonId) -> Option<&str> {
+        self.others
+            .iter()
+            .find(|(id, _)| *id == person)
+            .map(|(_, name)| name.as_str())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectGroup {
+    pub audience: ProjectAudience,
+    pub me: DeviceId,
+    /// Only shared project documents. Content stays in the existing shared buffers.
+    pub projects: Vec<SharedArtifact>,
+}
+
+/// One reviewed operation. A withdrawal names the same version and audience
+/// as the button the person pressed, even after another group becomes active.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectPublication {
+    pub audience: ProjectAudience,
+    pub id: String,
+    pub title: String,
+    pub text: Option<String>,
+    pub previous: Option<OpHash>,
+    pub space: Space,
+}
+
+impl ProjectPublication {
+    /// Recheck under the group's write lock. Never turn a missing private
+    /// recipient or a stale version into a new whole-group document.
+    pub fn validate<'a>(
+        &self,
+        group: &GroupState,
+        me: &DeviceId,
+        artifacts: impl Iterator<Item = &'a SharedArtifact>,
+    ) -> Result<(), GroupProblem> {
+        let changed = || {
+            GroupProblem::Other(
+                "The group or shared copy changed. Choose the group again and review the copy."
+                    .into(),
+            )
+        };
+        if !self.audience.can_share
+            || ProjectAudience::of(group, me).as_ref() != Some(&self.audience)
+        {
+            return Err(changed());
+        }
+        let mut mine = artifacts.filter(|item| {
+            item.language == SHARED_PROJECT
+                && item.author == *me
+                && item.origin == self.id
+                && item.is_latest()
+        });
+        let current = mine.next();
+        if current.map(|item| item.id) != self.previous
+            || current.is_some_and(|item| item.space != self.space)
+            || mine.next().is_some()
+            || (self.text.is_none() && current.is_none())
+        {
+            return Err(changed());
+        }
+        if self.text.is_some() && self.space != Space::Group {
+            let Some(other) = self.space.other(&self.audience.person) else {
+                return Err(changed());
+            };
+            if self.space != Space::pair(self.audience.person, other)
+                || self.audience.person == other
+                || self.audience.person_name(other).is_none()
+            {
+                return Err(changed());
+            }
+        }
+        Ok(())
+    }
+}
 
 /// Where a project that came from a group came from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +181,7 @@ pub fn chat_piece(thread: &ChatThread, person: &str) -> SharedPiece {
 /// Everything the group will receive, or why it cannot be sent.
 pub fn shared_text(
     project: &Project,
+    with_board: bool,
     notes: &[SharedPiece],
     saved: &[SharedPiece],
     chats: &[SharedPiece],
@@ -76,6 +191,17 @@ pub fn shared_text(
         text.push_str("\n## About\n\n");
         text.push_str(&project.about);
         text.push('\n');
+    }
+    if with_board {
+        for card in project.board.cards.iter().filter(|card| !card.archived) {
+            let _ = writeln!(
+                text,
+                "\n## Board · {}: {}\n\n{}",
+                card.column.label(),
+                card.title,
+                card.details
+            );
+        }
     }
     for (heading, pieces) in [("Note", notes), ("Saved work", saved), ("Chat", chats)] {
         for piece in pieces.iter().filter(|piece| !piece.text.trim().is_empty()) {
@@ -100,7 +226,7 @@ pub fn shared_text(
     }
     if text.len() > MAX_SHARED_ARTIFACT_BYTES {
         return Err(super::ProjectError(
-            "This is too much to share at once (the limit is 512 KB). Untick some chats or saved work.".into(),
+            "This is too much to share at once (the limit is 512 KB). Untick the board, some chats or saved work.".into(),
         ));
     }
     Ok(text)
@@ -224,6 +350,7 @@ mod tests {
     fn the_shared_text_names_files_without_saying_where_they_are() {
         let text = shared_text(
             &project(),
+            false,
             &[piece("Colours", "Sage green")],
             &[],
             &[piece("Worktops", "Ann: Marble?")],
@@ -244,9 +371,40 @@ mod tests {
     }
 
     #[test]
+    fn sharing_only_includes_board_text_by_choice_and_never_coding_paths() {
+        use crate::projects::{BoardCard, BoardColumn};
+        let mut kitchen = project();
+        kitchen
+            .code_projects
+            .push("/home/private/repository".into());
+        let card = BoardCard {
+            id: 1,
+            title: "Book fitter".into(),
+            details: "On Tuesday".into(),
+            column: BoardColumn::InProgress,
+            reminder: None,
+            archived: false,
+        };
+        kitchen.board.cards.push(card.clone());
+        kitchen.board.cards.push(BoardCard {
+            id: 2,
+            title: "Archived".into(),
+            archived: true,
+            ..card
+        });
+        let basic = shared_text(&kitchen, false, &[], &[], &[]).unwrap();
+        assert!(!basic.contains("Book fitter"));
+        let with = shared_text(&kitchen, true, &[], &[], &[]).unwrap();
+        assert!(with.contains("In progress: Book fitter") && with.contains("On Tuesday"));
+        for copy in [basic, with] {
+            assert!(!copy.contains("Archived") && !copy.contains("/home/private"));
+        }
+    }
+
+    #[test]
     fn too_much_is_refused_with_a_way_out() {
         let big = "x".repeat(MAX_SHARED_ARTIFACT_BYTES);
-        let error = shared_text(&project(), &[], &[], &[piece("Long", &big)]).unwrap_err();
+        let error = shared_text(&project(), false, &[], &[], &[piece("Long", &big)]).unwrap_err();
         assert!(error.0.contains("Untick"), "{error}");
     }
 }

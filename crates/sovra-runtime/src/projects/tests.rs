@@ -151,6 +151,26 @@ async fn each_chat_finds_only_what_it_may_read() {
 }
 
 #[tokio::test]
+async fn reference_labels_use_the_linked_folder_or_copy_name_and_refuse_outside_paths() {
+    let (_, reader) = readers(Some("k"));
+    for (root, path, name) in [
+        ("kitchen", "plan.txt", "Kitchen/plan.txt"),
+        ("home", "quote.pdf", "quote.pdf"),
+    ] {
+        assert_eq!(
+            reader.citation_path(&passage(root, path)).await.unwrap(),
+            name
+        );
+    }
+    assert!(
+        reader
+            .citation_path(&passage("documents", "letter.txt"))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
 async fn an_empty_project_never_searches_every_folder() {
     let (index, empty) = readers(Some("e"));
     let report = empty.search_report(words(&[])).await.unwrap();

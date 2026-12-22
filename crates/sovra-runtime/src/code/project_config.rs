@@ -28,6 +28,9 @@ pub(super) struct Loaded {
     pub(super) config: ProjectConfig,
     pub(super) files: Vec<PathBuf>,
     pub(super) problems: Vec<String>,
+    /// Settings Sovra does not use, by the file that has them; `true` marks the
+    /// person's own (global) file rather than one in the project.
+    pub(super) unused: Vec<(PathBuf, bool, Vec<String>)>,
 }
 
 impl Loaded {
@@ -42,14 +45,33 @@ impl Loaded {
         }
     }
 
-    pub(super) fn warning(&self) -> Option<String> {
-        (!self.config.unsupported.is_empty()).then(|| {
-            format!(
-                "{}: {}.",
-                sovra_core::code::UNUSED_SETTINGS,
-                self.config.unsupported.join(", ")
-            )
-        })
+    /// The notes on settings Sovra does not use: the person's own file's, then the
+    /// project's, each naming its file (the home folder written `~`).
+    pub(super) fn unused_notes(&self, home: Option<&Path>) -> (Option<String>, Option<String>) {
+        let note = |global: bool| {
+            let files: Vec<_> = self
+                .unused
+                .iter()
+                .filter(|(_, own, keys)| *own == global && !keys.is_empty())
+                .collect();
+            let first = files.first()?;
+            let mut keys: Vec<String> =
+                files.iter().flat_map(|(_, _, keys)| keys.clone()).collect();
+            keys.sort();
+            keys.dedup();
+            let shown = match home.and_then(|home| first.0.strip_prefix(home).ok()) {
+                Some(rest) => format!("~/{}", rest.display()),
+                None if global => first.0.display().to_string(),
+                None => first.0.file_name().map_or_else(
+                    || first.0.display().to_string(),
+                    |name| name.to_string_lossy().into_owned(),
+                ),
+            };
+            Some(sovra_core::code::unused_settings_note(
+                &shown, global, &keys,
+            ))
+        };
+        (note(true), note(false))
     }
 }
 
@@ -89,6 +111,7 @@ fn read_all(
         candidates.push(global.join("opencode.json"));
         candidates.push(global.join("opencode.jsonc"));
     }
+    let own_files = candidates.len();
     let mut ancestors: Vec<&Path> = folder
         .ancestors()
         .take_while(|path| path.starts_with(root))
@@ -99,7 +122,7 @@ fn read_all(
             candidates.push(ancestor.join(name));
         }
     }
-    for path in candidates {
+    for (at, path) in candidates.into_iter().enumerate() {
         let text = match std::fs::metadata(&path) {
             Ok(meta) if meta.is_file() => match read_bounded(&path, MAX_CONFIG_BYTES as u64) {
                 Ok(text) => text,
@@ -148,6 +171,11 @@ fn read_all(
                     .iter()
                     .filter_map(|path| skill_folder(dir, path, home))
                     .collect();
+                if !config.unsupported.is_empty() {
+                    loaded
+                        .unused
+                        .push((path.clone(), at < own_files, config.unsupported.clone()));
+                }
                 merge(&mut loaded.config, config);
                 loaded.files.push(path);
             }

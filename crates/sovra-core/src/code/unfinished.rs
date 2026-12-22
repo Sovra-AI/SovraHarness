@@ -827,8 +827,9 @@ pub const CARRY_ON_SHOWN: &str = "Carry on";
 
 impl Unfinished {
     /// What the agent is told before its first request after the interruption.
-    /// `remembers` is whether it still has its own memory of the interrupted turn.
-    pub fn preface(&self, remembers: bool, leftovers: &Leftovers) -> String {
+    /// `remembers` is whether it still has its own memory of the interrupted turn;
+    /// `asks` is whether its changes ask the person in this request (never in Auto).
+    pub fn preface(&self, remembers: bool, asks: bool, leftovers: &Leftovers) -> String {
         let mut parts = vec![
             if self.dismissed {
                 "Sovra stopped while you were working on an earlier request. The person chose not to carry on with it, so do not go back to it unless they ask."
@@ -884,8 +885,9 @@ impl Unfinished {
             ));
         }
         parts.extend(leftovers.told());
-        // Only then does the runtime make every change ask (see `Interrupted::risk_for`).
-        if !doubt.is_empty() {
+        // Only then does the runtime make every change ask (see `Interrupted::risk_for`),
+        // and never in Auto, where the person chose not to be asked.
+        if !doubt.is_empty() && asks {
             parts.push(CAREFUL.to_owned());
         }
         parts.join("\n\n")
@@ -897,31 +899,39 @@ const CAREFUL: &str = "For this request, every step that changes something asks 
 
 impl Interrupted {
     /// See [`Unfinished::preface`].
-    pub fn preface(&self, remembers: bool, leftovers: &Leftovers) -> String {
+    pub fn preface(&self, remembers: bool, asks: bool, leftovers: &Leftovers) -> String {
         match self {
-            Self::Known(unfinished) => unfinished.preface(remembers, leftovers),
+            Self::Known(unfinished) => unfinished.preface(remembers, asks, leftovers),
             Self::Unreadable(_) => {
                 let mut parts = vec![
                     "Sovra stopped while you were working, and its note about where you were can't be read. Steps may have happened that you don't know about: check the state of the project before you change anything."
                         .to_owned(),
                 ];
                 parts.extend(leftovers.told());
-                parts.push(CAREFUL.to_owned());
+                if asks {
+                    parts.push(CAREFUL.to_owned());
+                }
                 parts.join("\n\n")
             }
         }
     }
 
     /// The whole request Carry on sends.
-    pub fn carry_on_prompt(&self, remembers: bool, leftovers: &Leftovers) -> String {
-        format!("{}\n\n{CARRY_ON}", self.preface(remembers, leftovers))
+    pub fn carry_on_prompt(&self, remembers: bool, asks: bool, leftovers: &Leftovers) -> String {
+        format!("{}\n\n{CARRY_ON}", self.preface(remembers, asks, leftovers))
     }
 
     /// A request the person (or a goal, or a queued message) sends instead.
-    pub fn with_request(&self, remembers: bool, leftovers: &Leftovers, request: &str) -> String {
+    pub fn with_request(
+        &self,
+        remembers: bool,
+        asks: bool,
+        leftovers: &Leftovers,
+        request: &str,
+    ) -> String {
         format!(
             "{}\n\nThe person now writes:\n\n{request}",
-            self.preface(remembers, leftovers)
+            self.preface(remembers, asks, leftovers)
         )
     }
 

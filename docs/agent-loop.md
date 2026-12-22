@@ -54,7 +54,7 @@ never selected.
 Sovra's own helper on the **Code** tab is the same kind of loop, with a step
 cap of 120. A helper it starts may ask for fewer steps, not more. External
 coding helpers selected in **Code** run their own engines and authentication.
-The limits below do not cover Claude Code, Codex, Grok or OpenCode processes.
+The limits below do not cover Claude Code, Codex, Grok, OpenCode or Antigravity processes.
 See [Choose who does the coding](code-tab.md#choose-who-does-the-coding).
 
 ## Guard rails

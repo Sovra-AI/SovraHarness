@@ -151,7 +151,8 @@ impl ModelsRuntime {
         )));
         let file_models = Arc::new(RwLock::new(BTreeMap::new()));
         let memory_enabled = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let web_search_enabled = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        // Wait for saved settings before sending any search, including project research.
+        let web_search_enabled = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let personal_train_ok = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let tiers = Arc::new(RwLock::new(TierState::default()));
         let laya = Arc::new(Laya::new(config.laya));

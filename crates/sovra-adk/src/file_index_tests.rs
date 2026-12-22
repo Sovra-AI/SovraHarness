@@ -880,6 +880,7 @@ async fn question_without_a_filename_puts_the_answering_passage_on_the_model_tur
             .any(|event| matches!(event, Event::AgentCompleted { .. })),
         "{output:?}"
     );
+    assert!(output.iter().any(|e|matches!(e, Event::AgentChunk{text,..} if text.contains("**Document references**")&&text.contains("`aa-misc.txt` · line 3"))),"{output:?}");
     let seen = model.seen.lock().expect("seen request").clone();
     assert!(
         seen.contains("forty-two dinars"),
@@ -917,6 +918,11 @@ async fn question_without_a_filename_puts_the_answering_passage_on_the_model_tur
             .iter()
             .any(|event| matches!(event, Event::AgentCompleted { .. })),
         "{closed_output:?}"
+    );
+    assert!(
+        !closed_output.iter().any(
+            |e| matches!(e, Event::AgentChunk{text,..} if text.contains("Document references"))
+        )
     );
     let closed_seen = closed.seen.lock().expect("seen request").clone();
     assert!(!closed_seen.contains("forty-two"));
@@ -1186,10 +1192,11 @@ async fn a_model_without_tools_still_reads_passages_from_the_question() {
         .unwrap()
         .with_indexed_files(Some(reader.clone()))
         .unwrap();
-    let (events, _received) = async_channel::unbounded();
+    let (events, received) = async_channel::unbounded();
     harness
         .run_prompt("plain", "What is the orchid budget?", &events)
         .await;
+    assert!(std::iter::from_fn(||received.try_recv().ok()).any(|event| matches!(event, Event::AgentChunk{text,..} if text.contains("`notes/budget.md` · line 7"))));
     let sent = model.sent.lock().expect("request log");
     let (text, tools) = sent.first().expect("the model was asked");
     assert_eq!(*tools, 0, "it is offered no tools");

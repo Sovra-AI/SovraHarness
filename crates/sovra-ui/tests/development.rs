@@ -310,3 +310,82 @@ fn inspect_click_and_keyboard_drive_real_controls_and_reject_stale_requests(
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn a_project_reminder_opens_the_board_from_the_title_bar_popup(cx: &mut TestAppContext) {
+    use sovra_core::{
+        Timestamp,
+        notifications::{
+            Inbox, Notification, NotificationAction, NotificationEvent, NotificationKind, Priority,
+        },
+        projects::{ProjectBook, ProjectEvent},
+    };
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        Root::new(view, window, cx)
+    });
+    let now = Timestamp(1);
+    let project = ProjectBook::default()
+        .create("test", "Delivery", now)
+        .expect("project");
+    let mut inbox = Inbox::default();
+    inbox.post(
+        Notification::new(
+            "project-task:test:1",
+            NotificationKind::Schedule,
+            Priority::High,
+            "To-do · Delivery",
+            "Check arrival time",
+            now,
+        )
+        .with_action(NotificationAction::OpenProjectBoard {
+            project: "test".into(),
+        }),
+        now,
+    );
+    events
+        .send_blocking(Event::Projects(ProjectEvent::Loaded(vec![project])))
+        .expect("project list");
+    events
+        .send_blocking(Event::Notifications(NotificationEvent::Inbox(inbox)))
+        .expect("inbox");
+    deliver(
+        cx,
+        &events,
+        DevelopmentEvent::State(DevelopmentState {
+            enabled: true,
+            generation: Some("bell".into()),
+            error: None,
+            connection_command: "sovra --development-mcp".into(),
+        }),
+    );
+    for id in ["notifications-bell", "notification-action-0"] {
+        let snapshot = request(cx, &events, &commands, "bell", UiRequest::Inspect {})
+            .expect("visible controls");
+        let target = snapshot["elements"]
+            .as_array()
+            .expect("elements")
+            .iter()
+            .filter_map(|e| e["target"].as_str())
+            .find(|s| s.ends_with(&format!("Name(\"{id}\")]")))
+            .expect("visible button");
+        request(
+            cx,
+            &events,
+            &commands,
+            "bell",
+            UiRequest::Click {
+                target: target.into(),
+            },
+        )
+        .expect("button in open popover");
+    }
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("project-board-panel").visible());
+        window.remove_window();
+    })
+    .expect("board window");
+}

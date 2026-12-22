@@ -9,6 +9,8 @@ use sovra_core::code::engine::{
     sign_in_terminal, sign_in_terminal_engine,
 };
 
+pub(super) const ANTIGRAVITY_PERMISSIONS: &str = "Use trusted folders only. Antigravity can edit files and run commands without asking, even with Ask first.";
+
 /// The first number of the sign-in terminals' control names; agents' panes use
 /// lower ones ([`console::pane_mark`]).
 const SIGN_IN_MARK: usize = 9_000;
@@ -283,6 +285,10 @@ impl CodeView {
                 (Some(EngineInstall::Failed(why)), HelperState::NotInstalled) => {
                     Some(format!("{} couldn't be installed: {why}", engine.name))
                 }
+                (_, HelperState::NotInstalled) if engine.id == "antigravity" && current =>
+                    Some("Set up opens Google’s Antigravity CLI guide. After installing it, reopen New agent.".to_owned()),
+                (_, HelperState::Ready | HelperState::NeedsSignIn) if engine.id == "antigravity" && current =>
+                    Some(ANTIGRAVITY_PERMISSIONS.to_owned()),
                 _ => None,
             };
             if let Some(words) = words {

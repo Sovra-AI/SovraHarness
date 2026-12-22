@@ -13,6 +13,188 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.57.1] — 2026-12-22
+
+- **Stay on the page you choose.** A paired phone left on Chat or Code can no
+  longer immediately pull you back when you open Settings or another page on
+  your computer. If you meant to switch back from your phone, tap again.
+
+## [0.57.0] — 2026-12-22
+
+- Keep drawings visible in Code on small windows with large text.
+
+- **Recognize each computer on your phone.** Save or change its name in Settings.
+  Updated Android and iPhone apps pick up the name on reconnect, without another scan.
+
+## [0.56.0] — 2026-12-22
+
+- **See what a project can use.** Ask about linked files and check document
+  references on desktop or a paired phone. Track cards in chat or on a board,
+  open linked coding workspaces and review exactly what a chosen group receives.
+  Updating a shared note keeps your edits and respects its on or off switch.
+
+- Project lookups keep the question as their chat title. Document references
+  also recognise hyphenated amounts when matching a reply to a passage.
+  Searching Skills for “one thing together” still finds Projects.
+
+- Desktop automation can follow a reminder from the notification bell to the project board.
+
+- Take meeting notes in a project or on a paired phone. Preview actions before
+  saving them as to-dos, set reminders and see progress when you reopen the meeting.
+  Type `@` in chat to choose a project and add a to-do in one message.
+
+## [0.55.0] — 2026-12-22
+
+- **Switch coding helpers safely from your phone.** A choice goes to the selected
+  agent by name and ID, even if the computer changes screens. Finish or stop
+  Antigravity before switching into or out of Plan only.
+
+- **Every agent says which AI model it runs on.** On the Code page, each agent in
+  the list and each card on **Agents** names its model beside who does the work, for
+  example *Sovra · Claude Haiku 5.5* or *Grok · Grok 4*, and a screen reader says it
+  too. Sovra's own helper names the model its request really runs on, also after a
+  restart. A model changed while it works is named once it takes hold at the next
+  step. Another helper's model is named once that helper reports it. Nothing is
+  shown when the model is not known yet.
+- **A card's latest words are the agent's own.** The note about project settings
+  that Code ignores no longer appears as the last thing an agent said on its card.
+  The conversation still shows it.
+
+- **See what each coding agent is working on.** Open **Details** on the Agents
+  page to check its folder, permissions, model, first request, current step and
+  changed files. A single new agent keeps the message box close by and offers
+  two examples you can edit before sending.
+
+- **Choose Projects in Code** to switch between folders, see all projects together
+  or start a new one with the computer’s folder picker. Sovra checks before making
+  a missing folder. Your other helpers keep working while you switch.
+  **New agent** also distinguishes same-named folders such as north/shop and south/shop.
+- Agents show clearer names, the model they use and a short explanation when
+  they need your permission. You can still inspect the full step before deciding.
+- Paired phones can tell apart projects with the same name and show which folder
+  each helper is changing.
+
+- **Choose Google Antigravity in Code.** Select it for a project or type
+  `/coding-helper antigravity`. Sovra links to Google's setup guide if the
+  helper is missing. Antigravity uses its own sign-in and permission rules.
+
+- **Auto now runs every step without asking you.** In Auto, no coding helper
+  (Sovra's own, Claude, Codex, Grok or OpenCode) shows an approval card any more,
+  including after Sovra stopped in the middle of a step. Only your own Never-allow
+  rules and a short list of steps that could wipe your computer or expose passwords
+  are refused: deleting your home folder, the disk root or a system folder, reading
+  or sending where passwords and keys are kept, and erasing a disk. The helper is
+  told why, and the step reads "Not allowed: …" in the conversation. Picking Auto
+  while a card is open answers it, so the waiting step runs. This changes
+  what runs without your confirmation; see [Auto](docs/code-tab.md#four-steps) and
+  [SECURITY.md](SECURITY.md#auto-mode-for-coding-agents).
+
+- **Change the model, thinking and mode while an agent works.** Under **More**,
+  **Model** and **How much it thinks** (and another helper's own choices, such as
+  Grok's *Reasoning Effort*) are no longer greyed out while it works: a new choice is
+  saved at once and takes hold when the current step ends, and the line under it
+  says so (*Grok 4 Fast from its next step*). See
+  [Change how it works while it works](docs/code-tab.md#change-how-it-works-while-it-works).
+- **A mode picked while it works really applies.** The next step is judged by it, a
+  step already waiting runs at once when the new mode allows it, another helper with
+  modes of its own is told straight away, and **More** and the agent's card on
+  **Agents** name the mode too.
+- **Who does the coding says why it waits.** While the agent works, **More** says
+  *Grok is working. You can switch when it finishes this step.* with a
+  **Stop and switch** button, and every control there that cannot be used says why to
+  a screen reader.
+
+- **See where each coding agent works.** The list and panes show its branch, whether it
+  uses its own copy, and unsaved changes in that folder. Open **More** for the full
+  path and shared goal. **Bring into project** on the computer asks you to check the
+  destination before adding the copy's changes. See [coding agents](docs/coding-agents.md).
+
+- **Explore a project’s Git branches and worktrees.** Open **Git** in Code
+  to see which folder and agents go with each branch. Search, filter and expand
+  a branch for its latest commit and tracking information, or jump straight to
+  a related agent. Refresh reads the local repository without switching branches.
+
+- **Review and merge a finished feature in Code → Git.** See which branch
+  will change, check the files and add optional instructions for yourself
+  or a helper. Follow the progress on the computer or a paired phone.
+  Pull remote updates separately when your branch can safely move forward.
+
+- **Give a helper that already has a goal another one.** Typing
+  `/goal <words>` for a helper that is working toward a goal now asks, right
+  under the box (in its conversation or its pane on **Agents**): **Add to its
+  current goal**, or **Start it as a separate goal** with a new helper beside
+  it, set up the same way (the same model, thinking and language too). Either starts straight away; **Cancel** keeps your
+  words. A goal that is met is replaced at once, and a message from the phone
+  adds to the current goal and says so. See
+  [Keep working toward a goal](docs/code-tab.md#keep-working-toward-a-goal).
+- **A goal typed in a helper's pane empties its box once Sovra takes it**, as
+  it does in the conversation, and `/goal` sent from the phone to a helper run
+  by another company's tool is refused with the reason instead of being saved.
+
+- **More reliable sign-in for coding helpers.** If a helper closes its terminal
+  before reporting a failure, Sovra waits for the result before showing it as ready.
+
+- **Coding helpers no longer stop halfway through writing a file.** A model that
+  streamed a long file change (a Gemini model on OpenRouter, or a local Ollama model)
+  was cut off with "The model stopped answering for 120 seconds" while it was still
+  sending. Sovra now gives up only when the AI service sends nothing at all for
+  2 minutes (10 minutes for a model on this computer), says so in plain words, and
+  does not make you wait that long again by retrying; a step still unfinished after
+  15 minutes is the only other limit. Chat and document reading keep their
+  10-minute limit, so models that think for a long time still answer there. See
+  [Code tab](docs/code-tab.md#long-sessions).
+
+- **Code's More panel is simpler.** It now reads top to bottom as **How it works** (who
+  does the coding, model, how much it thinks and a real **How much it asks** picker),
+  **Saving your work** (**All saved** or how many files changed, **Save a checkpoint…**
+  and **Try an idea on a new branch…**), **Advanced** (closed until you
+  open it: helper style, language, instructions, show thinking, copy draft and branches)
+  and, apart at the bottom, **Archive this agent** with what it does. The large empty
+  gaps under Model and How much it thinks are gone, the model's first choice names the
+  chat's model (**Same as chat (…)**), and Terminal and Review are only repeated there in
+  a narrow window. See [the Code tab](docs/code-tab.md).
+
+- **New agent** uses the selected project’s helper and permission setting. Choosing
+  another folder starts with Sovra and Ask first, so Auto cannot follow you there
+  from a different project. Checking available helpers keeps your choices intact.
+- After switching projects, `/coding-helper` in chat asks you to open an agent
+  in the selected project if the last conversation belongs to a different project.
+
+- **Bring an agent's work in from a phone.** A paired phone sees which agents in their
+  own copy have work to bring in, why the last try did not go in (a clash or unsaved
+  project changes, with the files), and whether the copy is behind the project. It can
+  press **Bring into project**, ask the agent to fit its work to the project or update
+  its copy, and save the project's unsaved changes after confirming the same list the
+  computer shows; the computer refuses any other list. Each agent's card on the phone
+  says how the last try went, such as a bring-in that was undone and can be tried
+  again ([Remote control](docs/remote-control.md#coding-agents)).
+- **Phones see each agent's model and how much it thinks.** A message cut inside a
+  code block no longer turns the rest of a phone's screen into code.
+
+- **Prepare a project in Chat before starting it.** Ask Sovra to find a
+  folder and research a public topic first. Check the suggested folder,
+  sources and conversation context in Code, then choose when to start.
+
+- **Code shows one project at a time.** The list at the left starts with your
+  projects. Pick one and the list and the Agents page show only its agents; the
+  other projects' agents keep working out of sight. A project where an agent needs
+  you shows a small bell mark, and the bell's notification switches to that project
+  and agent. New agents start in the project in front, a folder you open joins the
+  list, and Code opens on the same project after a restart. See
+  [Projects](docs/coding-agents.md#projects).
+
+- **Previews never make an agent do extra work.** Sovra now builds an agent's
+  preview itself from the files it saved. Agents are no longer asked to take
+  pictures, so a preview never runs a command, touches a project file or adds a
+  question in **Ask first**. Each agent keeps one **Preview of the result** in
+  Artifacts, and saving the same result again adds a version instead of another
+  entry, so Artifacts no longer fills up.
+- **Clearer agent notifications.** Each bell item says which agent and which
+  project, then what happened ("Cakes section in ux-bakery-site: needs your OK").
+  A finished item shows one line instead of the whole reply, and the bell's
+  number always goes up when something new arrives, even from an agent that
+  already had an item.
+
 ## [0.54.0] — 2026-12-21
 
 - **Groups use iroh-gossip 0.103.0.** Groups still send the same messages.
@@ -5644,7 +5826,11 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.54.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.57.1...HEAD
+[0.57.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.57.0...v0.57.1
+[0.57.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.56.0...v0.57.0
+[0.56.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.55.0...v0.56.0
+[0.55.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.53.2...v0.54.0
 [0.53.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.53.1...v0.53.2
 [0.53.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.53.0...v0.53.1

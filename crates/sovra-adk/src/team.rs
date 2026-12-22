@@ -376,8 +376,23 @@ impl TeamRunState<'_> {
         let instruction = teams::member_instruction(member, &self.chat, moderated, "the user");
         let prompt = teams::member_prompt(history, &self.turn.prompt, round, member.conductor);
         let mut visible = VisibleStream::default();
+        // Team members answer concurrently. Give each its own reader log
+        // so one member's citation [1] cannot name another member's file.
+        let reader = if self.harness.citation_reader.is_some() {
+            match self
+                .harness
+                .with_indexed_files(self.harness.citation_reader.clone())
+            {
+                Ok(reader) => Some(reader),
+                Err(_) => return Some(Reply::Failed),
+            }
+        } else {
+            None
+        };
+        let harness = reader.as_ref().unwrap_or(self.harness);
+        let _lease = harness.references.as_ref().and_then(|r| r.begin().ok());
         let outcome = self
-            .stream_member(slot, instruction, prompt, &mut visible)
+            .stream_member(harness, slot, instruction, prompt, &mut visible)
             .await?;
         let tail = visible.finish();
         if !tail.is_empty()
@@ -398,6 +413,20 @@ impl TeamRunState<'_> {
                 Reply::Failed
             }
         };
+        if let Reply::Spoke(text) = &reply
+            && let Some(refs) = &harness.references
+            && let Some(delta) = refs
+                .footer(text, harness.citation_reader.as_ref(), false)
+                .await
+            && !self
+                .send(AgUiEvent::TextMessageContent {
+                    message_id: slot.message_id.clone(),
+                    delta,
+                })
+                .await
+        {
+            return None;
+        }
         let (outcome, state) = match &reply {
             Reply::Spoke(_) => (SubagentOutcome::Success, SpeakerState::Done),
             Reply::Passed => (SubagentOutcome::Passed, SpeakerState::Passed),
@@ -423,21 +452,20 @@ impl TeamRunState<'_> {
     /// Each tool call the member makes shows on its kanban card as it happens.
     async fn stream_member(
         &self,
+        harness: &AdkHarness,
         slot: &Slot<'_>,
         instruction: String,
         prompt: String,
         visible: &mut VisibleStream,
     ) -> Option<Result<(), String>> {
         let member = slot.member;
-        let runner = match self
-            .harness
+        let runner = match harness
             .member_runner(member, instruction, &slot.invocation)
             .await
         {
             Ok(runner) => runner,
             Err(error) => return Some(Err(self.harness.safe_error(&error))),
         };
-        let harness = self.harness;
         let mut seen_calls = HashSet::new();
         let result = async {
             let mut stream = runner

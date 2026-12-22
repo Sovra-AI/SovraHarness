@@ -1,6 +1,6 @@
 //! Phone input uses native controls while Development mode remains off.
 use gpui_kit::component::Root;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, TestAppContext, px, size};
 use sovra_core::{
     Command, Event,
@@ -252,6 +252,50 @@ fn phone_photo_targets_the_open_chat_and_appears_in_the_draft(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn settings_restores_the_name_and_keeps_a_draft_across_phone_updates(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        Root::new(cx.new(|cx| Shell::new(0, window, cx)), window, cx)
+    });
+    let state = RemoteState {
+        computer_name: Some("Home".into()),
+        ..RemoteState::default()
+    };
+    deliver(cx, &events, RemoteEvent::State(state.clone()));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        crate::nav::click_in_sidebar(window, "nav-settings", cx);
+        window.render_frame(cx);
+        window.click("settings-this-computer", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find_by_label("Computer name").value(), Some("Home"));
+        window.click("remote-computer-name", cx);
+        window.press("end", cx);
+        window.input(" office", cx);
+    })
+    .unwrap();
+    deliver(cx, &events, RemoteEvent::State(state));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("remote-save-name", cx);
+        window.render_frame(cx);
+        assert!(window.find("remote-control-section").visible());
+    })
+    .unwrap();
+    let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
+        .filter_map(|command| match command {
+            Command::RemoteControl(command) => Some(command),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [RemoteCommand::SaveComputerName("Home office".into())]
+    );
+}
+
+#[gpui_kit::test]
 fn remote_control_skill_starts_without_a_model(cx: &mut TestAppContext) {
     let (client, commands, _) = Client::loopback();
     cx.update(|cx| sovra_ui::init(client, cx));
@@ -275,10 +319,16 @@ fn remote_control_skill_starts_without_a_model(cx: &mut TestAppContext) {
         assert!(window.find("remote-control-section").visible());
         window.click("remote-computer-name", cx);
         window.input("Work", cx);
+        window.click("remote-save-name", cx);
         window.click("remote-control-toggle", cx);
     })
     .unwrap();
     let commands: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+    assert!(
+        commands.contains(&Command::RemoteControl(RemoteCommand::SaveComputerName(
+            "Work".into()
+        )))
+    );
     assert!(commands.contains(&Command::RemoteControl(RemoteCommand::Start)));
     assert!(
         commands.contains(&Command::RemoteControl(RemoteCommand::NamedPairing(
@@ -610,4 +660,109 @@ fn phone_inspection_updates_a_team_card_even_before_the_reply(cx: &mut TestAppCo
         .unwrap();
     assert_eq!(reply["speaker"]["name"], "Priya");
     assert_eq!(reply["label"], "Make a welcome sign.");
+}
+
+#[gpui_kit::test]
+fn phone_refresh_cannot_pull_desktop_back_to_a_failed_chat(cx: &mut TestAppContext) {
+    use sovra_core::NavTab;
+
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(1400.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    deliver(cx, &events, RemoteEvent::State(active()));
+    let session_id = cx
+        .update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.send_prompt_text("What can you do?", window, cx);
+            });
+            shell.read(cx).workspace().session_id.clone()
+        })
+        .unwrap();
+    events
+        .send_blocking(Event::AgentError {
+            session_id: session_id.clone(),
+            message: "model.unavailable: OpenRouter chat stream could not be read".into(),
+        })
+        .unwrap();
+    cx.run_until_parked();
+
+    let phone_click = |cx: &mut TestAppContext, label: &str| {
+        let view = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+        let button = view["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["role"] == "Button" && e["label"] == label && e["visible"] == true)
+            .expect("visible sidebar button");
+        request(
+            cx,
+            &events,
+            &commands,
+            view["revision"].as_str(),
+            UiRequest::Click {
+                target: button["target"].as_str().unwrap().to_owned(),
+            },
+        )
+    };
+    for (target, tab) in [
+        ("nav-settings", NavTab::Settings),
+        ("nav-skills", NavTab::Skills),
+    ] {
+        let chat = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+        assert_eq!(chat["photo_input"], true);
+        cx.update_window(window.into(), |_, window, cx| {
+            crate::nav::click_in_sidebar(window, target, cx);
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).workspace().active_tab, tab);
+        })
+        .unwrap();
+        // A phone left on Chat inspects again and clicks Chat once when it loses the composer.
+        cx.executor().advance_clock(Duration::from_secs(2));
+        let result = phone_click(cx, "Chat");
+        cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, tab));
+        assert_eq!(result.unwrap_err().code, ErrorCode::InvalidRequest);
+        // A second, deliberate visit still works.
+        phone_click(cx, "Chat").unwrap();
+        cx.update(|cx| {
+            let state = shell.read(cx).workspace();
+            assert_eq!(state.active_tab, NavTab::Chat);
+            assert_eq!(state.session_id, session_id);
+            assert!(state.messages.last().unwrap().text.contains("OpenRouter"));
+        });
+    }
+    // A phone-driven switch is never treated as competing with the desktop.
+    phone_click(cx, "Skills").unwrap();
+    phone_click(cx, "Chat").unwrap();
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat));
+
+    // Code has the same automatic return. The phone controls must stay reachable.
+    phone_click(cx, "Code").unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("remote-control-badge", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert_eq!(
+        phone_click(cx, "Code").unwrap_err().code,
+        ErrorCode::InvalidRequest
+    );
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Settings));
+
+    phone_click(cx, "Chat").unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        crate::nav::click_in_sidebar(window, "nav-projects", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    // A later tap needs no retry even if the phone never tried an automatic return.
+    cx.executor().advance_clock(Duration::from_secs(30));
+    phone_click(cx, "Chat").unwrap();
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat));
 }

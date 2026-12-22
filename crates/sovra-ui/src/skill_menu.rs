@@ -1,4 +1,4 @@
-//! Native slash suggestions. Text editing stays with the GPUI input; only popup
+//! Native skill and project suggestions. Text editing stays with the GPUI input; only popup
 //! navigation keys are captured while suggestions are visible.
 
 use gpui_kit::component::{
@@ -70,11 +70,112 @@ impl Shell {
         Some(self.skills.search(query))
     }
 
+    /// The first word can also be a helper's handle. Preserve its routing
+    /// when typed directly. A selected project can use the explicit syntax.
+    fn addresses_helper(&self, text: &str) -> bool {
+        let Some(name) = text
+            .trim_start()
+            .strip_prefix('@')
+            .and_then(|s| s.split_whitespace().next())
+        else {
+            return false;
+        };
+        name != "project"
+            && self
+                .state
+                .team
+                .members
+                .iter()
+                .any(|member| member.active && member.id.eq_ignore_ascii_case(name))
+    }
+
+    pub(crate) fn project_reference<'a>(
+        &self,
+        text: &'a str,
+    ) -> Option<Result<(String, &'a str), &'static str>> {
+        if self.addresses_helper(text) {
+            return None;
+        }
+        self.state.projects.book.reference(text)
+    }
+
+    fn project_matches(&self, cx: &gpui_kit::App) -> Option<Vec<&sovra_core::projects::Project>> {
+        if self.skill_menu.dismissed || self.skill_menu.help.is_some() {
+            return None;
+        }
+        let input = self.composer_input.read(cx);
+        let text = input.value();
+        let query = text.trim_start().strip_prefix('@')?;
+        // Never replace a pending question when the cursor is moved back
+        // into a mention. A space after a selected name closes the picker.
+        if input.cursor() != text.len()
+            || !input.selected_range().is_empty()
+            || query.ends_with(char::is_whitespace)
+            || query.contains([':', '\n'])
+            || self.addresses_helper(&text)
+        {
+            return None;
+        }
+        if query.contains(' ')
+            && matches!(self.project_reference(&text), Some(Ok((_, rest))) if !rest.is_empty())
+        {
+            return None;
+        }
+        let query = query
+            .strip_prefix("project ")
+            .unwrap_or(query)
+            .to_lowercase();
+        let mut matches = self.state.projects.book.active();
+        matches.retain(|project| project.name.to_lowercase().starts_with(&query));
+        if matches.is_empty() && !query.is_empty() {
+            return None;
+        }
+        // Give an exact name priority over another project's longer name.
+        if !query.is_empty() {
+            matches.sort_by_key(|project| project.name.to_lowercase() != query);
+        }
+        Some(matches)
+    }
+
+    fn choose_project(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let short = format!("@{name} ");
+        let draft = if name.contains(' ') || name == "project" || self.addresses_helper(&short) {
+            format!("@project {name}: ")
+        } else {
+            short
+        };
+        if matches!(self.state.projects.book.reference(&draft), Some(Ok(_))) {
+            self.fill_composer_draft(&draft, window, cx);
+        } else {
+            self.skill_menu.dismissed = true;
+            self.skill_menu.notice = Some(
+                "More than one project has that name. Open the one you want from Projects.".into(),
+            );
+            cx.notify();
+        }
+        self.composer_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+    }
+
     pub(crate) fn accept_skill_suggestion(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if let Some(projects) = self.project_matches(cx) {
+            let Some(project) = projects.get(
+                self.skill_menu
+                    .selected
+                    .min(projects.len().saturating_sub(1)),
+            ) else {
+                return false;
+            };
+            let name = project.name.clone();
+            self.choose_project(&name, window, cx);
+            return true;
+        }
         let Some(matches) = self.skill_matches(cx) else {
             return false;
         };
@@ -180,6 +281,10 @@ impl Shell {
     /// approval card. The skill is started from the next frame once it exists
     /// ([`Self::continue_helper_setup`]), since adding a plugin takes a moment.
     pub(crate) fn set_up_helper(&mut self, engine: &'static str, cx: &mut Context<Self>) {
+        if engine == "antigravity" {
+            cx.open_url(sovra_core::code::engine::ANTIGRAVITY_SETUP);
+            return;
+        }
         let Some((plugin, command, _)) = helper_setup(engine) else {
             return;
         };
@@ -283,6 +388,7 @@ impl Shell {
                 | SkillAction::CodeInit
                 | SkillAction::CodeReview
                 | SkillAction::CodeAgent
+                | SkillAction::CodeGit
                 | SkillAction::CodeAgents
                 | SkillAction::CodeTerminal
                 | SkillAction::CodeNewAgent
@@ -296,6 +402,7 @@ impl Shell {
                 | SkillAction::InstallChromePlugin
                 | SkillAction::Plugins
                 | SkillAction::Projects
+                | SkillAction::Meetings
                 | SkillAction::DiscoverPatterns
                 | SkillAction::ConfirmHelper
                 | SkillAction::TryHelperFirst
@@ -325,6 +432,10 @@ impl Shell {
                 self.install_plugin_shortcut(arguments, cx);
             }
             SkillAction::NewChat => self.start_new_chat(window, cx),
+            SkillAction::Meetings => {
+                self.clear_composer(window, cx);
+                self.meetings_from_skill(arguments, cx);
+            }
             SkillAction::Projects => {
                 let name = arguments.trim().to_owned();
                 self.clear_composer(window, cx);
@@ -333,6 +444,10 @@ impl Shell {
             SkillAction::Code => {
                 // The words go to Code; the chat box is left empty behind them.
                 let request = arguments.trim().to_owned();
+                if let Some(plan) = sovra_core::code_preparation::plan(&request) {
+                    self.prepare_project(request, plan, window, cx);
+                    return;
+                }
                 self.clear_composer(window, cx);
                 if request.is_empty() {
                     self.open_empty_code(cx);
@@ -362,7 +477,23 @@ impl Shell {
                 let signing_in = self.code_view.update(cx, |view, cx| {
                     view.sign_in_by_words(arguments, helpers, window, cx)
                 });
-                let session = self.state.code.active_session().cloned();
+                // Switching projects keeps the previous conversation open in
+                // the background. Chat must never change that hidden agent.
+                let session = self
+                    .state
+                    .code
+                    .active_session()
+                    .filter(|session| self.state.code.is_here(&session.id))
+                    .cloned();
+                // Opening Code starts a load that clears old notices. Show
+                // the next step after requesting that load so it survives.
+                if !signing_in && session.is_none() {
+                    self.select_tab(NavTab::Code, cx);
+                    self.code_view.update(cx, |view, cx| {
+                        view.choose_helper(None, None, arguments, cx);
+                    });
+                    return;
+                }
                 let found = self.state.code.engines_found.clone();
                 let missing = if signing_in {
                     None
@@ -379,9 +510,9 @@ impl Shell {
                             .update(cx, |view, cx| view.install_helper(engine, cx));
                         self.select_tab(NavTab::Code, cx);
                     }
-                    // Needs more than one installer: set up in chat.
+                    // Google's setup guide opens only after the person presses Set up.
+                    None | Some("antigravity") => self.select_tab(NavTab::Code, cx),
                     Some(engine) => self.set_up_helper(engine, cx),
-                    None => self.select_tab(NavTab::Code, cx),
                 }
             }
             SkillAction::CodeInit => {
@@ -389,6 +520,12 @@ impl Shell {
             }
             SkillAction::CodeReview => {
                 self.continue_in_code(format!("/review {arguments}").trim_end().to_owned(), cx);
+            }
+            SkillAction::CodeGit => {
+                self.clear_composer(window, cx);
+                self.select_tab(NavTab::Code, cx);
+                self.code_view
+                    .update(cx, crate::code_view::CodeView::show_git_map);
             }
             SkillAction::CodeAgents => {
                 self.clear_composer(window, cx);
@@ -713,11 +850,14 @@ impl Shell {
             cx.notify();
             return;
         }
-        let Some(matches) = self.skill_matches(cx) else {
+        let Some(count) = self
+            .skill_matches(cx)
+            .map(|rows| rows.len())
+            .or_else(|| self.project_matches(cx).map(|rows| rows.len()))
+        else {
             cx.propagate();
             return;
         };
-        let count = matches.len();
         match key {
             "escape" => self.skill_menu.dismissed = true,
             "down" if count > 0 => {
@@ -744,12 +884,22 @@ impl Shell {
 }
 
 pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl IntoElement + use<>> {
-    let matches = shell.skill_matches(cx)?;
+    let projects = shell.project_matches(cx);
+    let matches = if projects.is_some() {
+        Vec::new()
+    } else {
+        shell.skill_matches(cx)?
+    };
+    let id = if projects.is_some() {
+        "project-mention-menu"
+    } else {
+        "skill-command-menu"
+    };
     let selected = shell.skill_menu.selected;
     let t = design::tokens(cx);
     Some(
         v_flex()
-            .id("skill-command-menu")
+            .id(id)
             .test_support()
             .w_full()
             .flex_1()
@@ -761,12 +911,44 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl Into
             .p(t.space.compact)
             .gap(t.space.hair)
             .sovra_surface(design::Surface::Elevated, cx)
-            .children(matches.is_empty().then(|| {
+            .children((projects.is_none() && matches.is_empty()).then(|| {
                 div()
                     .p(t.space.small)
                     .sovra_text(TextRole::Caption, cx)
                     .child("No matching skills. Escape closes this menu.")
             }))
+            .children(projects.as_ref().filter(|rows| rows.is_empty()).map(|_| {
+                div()
+                    .p(t.space.small)
+                    .sovra_text(TextRole::Caption, cx)
+                    .child(if shell.state.projects.loaded {
+                        "Open Projects to create your first project."
+                    } else {
+                        "Loading projects…"
+                    })
+            }))
+            .children(
+                projects
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                    .map(|(index, project)| {
+                        let name = project.name.clone();
+                        let label = format!("Mention project {name}");
+                        design::button(("project-mention", index), "", cx)
+                            .ghost()
+                            .selected(index == selected)
+                            .w_full()
+                            .justify_start()
+                            .icon(gpui_kit::assets::IconName::Folder)
+                            .child(div().min_w_0().truncate().child(name.clone()))
+                            .accessibility_label(label.clone())
+                            .tooltip(label)
+                            .on_click(cx.listener(move |shell, _, window, cx| {
+                                shell.choose_project(&name, window, cx);
+                            }))
+                    }),
+            )
             .children(matches.into_iter().enumerate().map(|(index, skill)| {
                 let name = skill.name.clone();
                 design::button(("skill-command", index), "", cx)
@@ -795,12 +977,18 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl Into
 
 #[cfg(test)]
 mod tests {
+    mod project;
+
     use super::*;
     use gpui_kit::component::{Root, Theme, ThemeMode};
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle, px, size};
     use sovra_core::{Command, models::InterfaceScale};
     use sovra_runtime::Client;
+
+    fn viewport(width: f32, height: f32) -> gpui_kit::Size<gpui_kit::Pixels> {
+        size(px(width), px(height))
+    }
 
     fn open(
         cx: &mut TestAppContext,
@@ -833,7 +1021,7 @@ mod tests {
     ) {
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             shell.read(cx).models().update(cx, |models, cx| {
                 models.apply_group_event(
@@ -890,7 +1078,7 @@ mod tests {
     fn help_from_skills_keeps_the_draft_and_chat_help_fits_both_themes(cx: &mut TestAppContext) {
         let (client, _commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             draft(&shell, "keep these words", window, cx);
             shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
@@ -965,7 +1153,7 @@ mod tests {
     fn mcp_list_example_and_try_in_chat_reach_the_server_list(cx: &mut TestAppContext) {
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             for action in ["skill-try-example", "skill-use"] {
                 shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
@@ -1002,7 +1190,7 @@ mod tests {
         use sovra_core::mcp::{McpService, McpState};
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             shell.read(cx).models().update(cx, |models, _| {
                 models.services = McpState {
@@ -1089,7 +1277,7 @@ mod tests {
     fn the_connections_skill_takes_its_words_out_of_the_message_box(cx: &mut TestAppContext) {
         let (client, _commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             draft(&shell, "/connections photos", window, cx);
             shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
@@ -1122,7 +1310,7 @@ mod tests {
         use sovra_core::plugins::{PluginCommand, PluginEvent};
         let (client, commands, events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             draft(
                 &shell,
@@ -1215,7 +1403,7 @@ mod tests {
     fn an_action_typed_in_code_keeps_what_was_being_written_in_chat(cx: &mut TestAppContext) {
         let (client, _commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             open_project(&shell, &[], cx);
             shell.update(cx, |shell, cx| {
@@ -1242,7 +1430,7 @@ mod tests {
         use sovra_core::code::CodeCommand;
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             open_project(&shell, &["grok"], cx);
             let _ = sent(&commands);
@@ -1272,12 +1460,99 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_helper_skill_cannot_switch_a_hidden_projects_agent(cx: &mut TestAppContext) {
+        use sovra_core::code::{CodeCommand, CodeEvent, projects::ProjectChoice};
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, viewport(1280., 820.));
+        cx.update_window(window.into(), |_, window, cx| {
+            open_project(&shell, &["antigravity"], cx);
+            let _ = sent(&commands);
+            shell.update(cx, |shell, cx| {
+                let mut project = ProjectChoice::default();
+                project.choose("/home/ada/shop");
+                shell.state.code.apply(&CodeEvent::Projects(project));
+                assert!(shell.state.code.active_session().is_some());
+                assert!(!shell.state.code.is_here("p1"));
+                shell.run_skill_action(SkillAction::CodeHelper, "antigravity", window, cx);
+                // As in the app, answer the load issued on entering Code before
+                // looking for guidance beneath the temporary loading message.
+                let loaded = CodeEvent::Loaded {
+                    sessions: shell.state.code.sessions.clone(),
+                    sandboxed: false,
+                };
+                shell.state.code.apply(&loaded);
+                shell
+                    .code_view
+                    .update(cx, |view, cx| view.observed(&loaded, &shell.state.code, cx));
+            });
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Code);
+            assert_eq!(
+                window.find("code-error").label(),
+                Some("Open an agent in this project first, then choose who does the coding.")
+            );
+            shell.update(cx, |shell, cx| {
+                let opened = CodeEvent::Opened(shell.state.code.sessions[0].clone());
+                shell
+                    .code_view
+                    .update(cx, |view, cx| view.open_agent("p1", cx));
+                shell.state.code.apply(&opened);
+                shell
+                    .code_view
+                    .update(cx, |view, cx| view.observed(&opened, &shell.state.code, cx));
+            });
+            window.render_frame(cx);
+            assert!(window.try_find("code-error").is_none());
+        })
+        .unwrap();
+        assert!(!sent(&commands).iter().any(|command| matches!(
+            command,
+            Command::Code(CodeCommand::SetEngine { .. } | CodeCommand::InstallEngine { .. })
+                | Command::Plugins(_)
+        )));
+    }
+
+    #[gpui_kit::test]
+    fn the_helper_skill_selects_antigravity_without_installing_an_unrelated_plugin(
+        cx: &mut TestAppContext,
+    ) {
+        use sovra_core::code::CodeCommand;
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, viewport(1280., 820.));
+        cx.update_window(window.into(), |_, window, cx| {
+            open_project(&shell, &["antigravity"], cx);
+            let _ = sent(&commands);
+            shell.update(cx, |shell, cx| {
+                shell.run_skill_action(SkillAction::CodeHelper, "Anti Gravity", window, cx);
+            });
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Code);
+            assert!(shell.read(cx).pending_helper_setup.is_none());
+        })
+        .unwrap();
+        let sent = sent(&commands);
+        assert!(
+            sent.iter().any(|command| matches!(
+                command, Command::Code(CodeCommand::SetEngine { session_id, engine })
+                    if session_id == "p1" && engine.as_deref() == Some("antigravity")
+            )),
+            "{sent:?}"
+        );
+        assert!(!sent.iter().any(|command| matches!(
+            command,
+            Command::Plugins(_) | Command::Code(CodeCommand::InstallEngine { .. })
+        )));
+    }
+
+    #[gpui_kit::test]
     fn the_helper_skill_sets_up_a_helper_that_is_not_here_yet(cx: &mut TestAppContext) {
         use sovra_core::code::CodeCommand;
         use sovra_core::plugins::PluginCommand;
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             open_project(&shell, &[], cx);
             let _ = sent(&commands);
@@ -1333,7 +1608,7 @@ mod tests {
         use sovra_core::code::CodeCommand;
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             open_project(&shell, &[], cx);
             let _ = sent(&commands);
@@ -1376,7 +1651,7 @@ mod tests {
         use sovra_core::code::CodeCommand;
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             let _ = sent(&commands);
             // No project is open.
@@ -1408,7 +1683,7 @@ mod tests {
         use sovra_core::code::CodeCommand;
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             open_project(&shell, &["grok"], cx);
             let _ = sent(&commands);
@@ -1457,7 +1732,7 @@ mod tests {
     fn goal_skill_opens_code_without_starting_work(cx: &mut TestAppContext) {
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             shell.update(cx, |shell, cx| {
                 shell.run_skill_action(
@@ -1488,7 +1763,7 @@ mod tests {
     fn slash_keyboard_completion_never_submits_and_actions_stay_local(cx: &mut TestAppContext) {
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             draft(&shell, "/web", window, cx);
         })
@@ -1542,7 +1817,7 @@ mod tests {
     fn workspace_skill_opens_directly_and_keeps_the_composer_draft(cx: &mut TestAppContext) {
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         let (entry, bytes) = sovra_core::plugins::WorkspaceExample::StockChart
             .package()
             .unwrap();
@@ -1576,7 +1851,7 @@ mod tests {
     fn every_catalogue_skill_can_be_staged_without_running_it(cx: &mut TestAppContext) {
         let (client, _, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             let mut skills = sovra_core::skills::builtin_skills();
             let mut plugin = personal_skill();
@@ -1616,7 +1891,7 @@ mod tests {
     fn typed_skill_alias_is_a_pill_in_the_draft_and_sent_message(cx: &mut TestAppContext) {
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         let mut custom = personal_skill();
         custom.aliases.push("soup".into());
         let request = "/SoUp café **menu**
@@ -1681,7 +1956,7 @@ for two";
     fn backspace_removes_a_skill_as_one_unit_and_undo_restores_it(cx: &mut TestAppContext) {
         let (client, _, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             draft(&shell, "/table keep these words", window, cx);
             shell
@@ -1726,7 +2001,7 @@ for two";
     fn cancelling_file_skill_picker_preserves_entire_draft(cx: &mut TestAppContext) {
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             draft(&shell, "/file-system compare these", window, cx);
             shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
@@ -1762,7 +2037,7 @@ for two";
     ) {
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             draft(&shell, "/team compare two plans", window, cx);
             shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
@@ -1786,11 +2061,181 @@ for two";
             Command::Teams(sovra_core::teams::TeamCommand::Run { prompt, .. }) if prompt == "compare two plans")));
     }
 
+    fn project_list(shell: &Entity<Shell>, cx: &mut gpui_kit::App) {
+        shell.update(cx, |shell, cx| {
+            let projects = &mut shell.state.projects;
+            projects.loaded = true;
+            for (id, name) in [
+                ("one", "test"),
+                ("two", "Kitchen refit"),
+                ("three", "Removed"),
+            ] {
+                projects
+                    .book
+                    .create(id, name, sovra_core::Timestamp(1))
+                    .unwrap();
+            }
+            projects
+                .book
+                .delete("three", sovra_core::Timestamp(2))
+                .unwrap();
+            cx.notify();
+        });
+    }
+
+    #[gpui_kit::test]
+    fn project_mention_lists_only_active_projects_and_click_keeps_a_draft(cx: &mut TestAppContext) {
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            project_list(&shell, cx);
+            window.render_frame(cx);
+            window.click("composer-options", cx);
+            window.render_frame(cx);
+            window.click("composer-mention-project", cx);
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).composer_input.read(cx).value().as_ref(), "@");
+            assert!(window.find("project-mention-menu").visible());
+            assert!(window.find(("project-mention", 1usize)).visible());
+            assert!(window.try_find(("project-mention", 2usize)).is_none());
+            draft(&shell, "@ki", window, cx);
+            assert_eq!(
+                window
+                    .find(("project-mention", 0usize))
+                    .label()
+                    .unwrap()
+                    .to_string(),
+                "Mention project Kitchen refit"
+            );
+            assert!(window.try_find(("project-mention", 1usize)).is_none());
+            window.click(("project-mention", 0usize), cx);
+            window.render_frame(cx);
+            assert_eq!(
+                shell.read(cx).composer_input.read(cx).value().as_ref(),
+                "@project Kitchen refit: "
+            );
+            assert!(window.try_find("project-mention-menu").is_none());
+            assert!(shell.read(cx).state.chat_project().is_none());
+        })
+        .unwrap();
+        assert!(
+            !std::iter::from_fn(|| commands.try_recv().ok())
+                .any(|c| matches!(c, Command::RunPrompt { .. }))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn project_mention_keyboard_and_direct_todo_send_to_the_requested_project(
+        cx: &mut TestAppContext,
+    ) {
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            project_list(&shell, cx);
+            draft(&shell, "@", window, cx);
+        })
+        .unwrap();
+        cx.simulate_keystrokes(window.into(), "down tab");
+        cx.update_window(window.into(), |_, window, cx| {
+            assert_eq!(
+                shell.read(cx).composer_input.read(cx).value().as_ref(),
+                "@project Kitchen refit: "
+            );
+            draft(
+                &shell,
+                "@test add todo to follow up with malik on ontractinng",
+                window,
+                cx,
+            );
+            assert!(window.try_find("project-mention-menu").is_none());
+        })
+        .unwrap();
+        cx.simulate_keystrokes(window.into(), "enter");
+        let mut linked = None;
+        let mut sent = 0;
+        while let Ok(command) = commands.try_recv() {
+            match command {
+                Command::Projects(sovra_core::projects::ProjectCommand::AddChat {
+                    id,
+                    session_id,
+                }) => {
+                    assert_eq!(id, "one");
+                    linked = Some(session_id);
+                }
+                Command::RunPrompt {
+                    session_id,
+                    prompt,
+                    context,
+                } => {
+                    assert_eq!(linked.as_ref(), Some(&session_id));
+                    assert_eq!(prompt, "add todo to follow up with malik on ontractinng");
+                    assert_eq!(context.unwrap().expected_project(), Some("one"));
+                    sent += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(sent, 1);
+    }
+
+    #[gpui_kit::test]
+    fn project_mention_never_replaces_a_helper_or_guesses_among_duplicates(
+        cx: &mut TestAppContext,
+    ) {
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            project_list(&shell, cx);
+            shell.update(cx, |shell, cx| {
+                let now = sovra_core::Timestamp(3);
+                shell
+                    .state
+                    .projects
+                    .book
+                    .create("four", "Test", now)
+                    .unwrap();
+                shell
+                    .state
+                    .projects
+                    .book
+                    .create("five", "Priya", now)
+                    .unwrap();
+                shell.state.team.members = sovra_core::teams::default_team();
+                cx.notify();
+            });
+            draft(&shell, "@priya help", window, cx);
+            assert!(shell.read(cx).project_reference("@priya help").is_none());
+            assert_eq!(
+                shell.read(cx).project_reference("@project Priya: help"),
+                Some(Ok(("five".into(), "help")))
+            );
+            assert!(window.try_find("project-mention-menu").is_none());
+            draft(&shell, "@test show board", window, cx);
+            shell.update(cx, |s, cx| s.submit_composer(window, cx));
+            assert!(shell.read(cx).skill_menu.notice.is_some());
+            assert!(shell.read(cx).state.chat_project().is_none());
+            assert_eq!(
+                shell.read(cx).composer_input.read(cx).value().as_ref(),
+                "@test show board"
+            );
+            draft(&shell, "@te", window, cx);
+        })
+        .unwrap();
+        cx.simulate_keystrokes(window.into(), "escape");
+        shell.read_with(cx, |shell, cx| {
+            assert!(shell.project_matches(cx).is_none());
+            assert_eq!(shell.composer_input.read(cx).value().as_ref(), "@te");
+        });
+    }
+
     #[gpui_kit::test]
     fn arrows_wrap_and_tab_accepts_the_selected_skill(cx: &mut TestAppContext) {
         let (client, _commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             draft(&shell, "/", window, cx);
             assert!(window.find(("menu-skill-pill", 0usize)).visible());
@@ -1822,7 +2267,7 @@ for two";
     ) {
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             draft(&shell, "/index-file-system project notes", window, cx);
             shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
@@ -1914,7 +2359,7 @@ for two";
         for entry in ["/sign-in", "/advanced-sign-in", "card"] {
             let (client, commands, _events) = Client::loopback();
             cx.update(|cx| crate::init(client, cx));
-            let (shell, window) = open(cx, size(px(1280.), px(820.)));
+            let (shell, window) = open(cx, viewport(1280., 820.));
             cx.update_window(window.into(), |_, window, cx| {
                 if entry.starts_with('/') {
                     draft(&shell, entry, window, cx);
@@ -1968,7 +2413,7 @@ for two";
     ) {
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
             window.render_frame(cx);
@@ -2190,7 +2635,7 @@ for two";
     fn saving_a_skill_waits_for_confirmation_and_keeps_a_failed_draft(cx: &mut TestAppContext) {
         let (client, commands, events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
             window.render_frame(cx);
@@ -2313,7 +2758,7 @@ for two";
     ) {
         let (client, commands, events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
             window.render_frame(cx);
@@ -2617,7 +3062,7 @@ for two";
     fn coding_card_try_in_chat_uses_a_spoken_sentence(cx: &mut TestAppContext) {
         let (client, _commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             shell.update(cx, |shell, cx| {
                 shell

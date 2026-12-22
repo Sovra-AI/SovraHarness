@@ -1009,6 +1009,20 @@ impl WorkspaceState {
             .messages
             .iter()
             .find(|m| m.role == crate::agui::MessageRole::User && !m.text.trim().is_empty())?;
+        // A second, ungrounded model call can invent a result in the sidebar
+        // even when the document reader correctly withheld an answer.
+        let question =
+            crate::teams::strip_team_command(&first_user.text).unwrap_or(&first_user.text);
+        if self
+            .projects
+            .book
+            .of_chat(session_id)
+            .is_some_and(|project| {
+                Self::document_prompt(question) || project.request(question).is_some()
+            })
+        {
+            return None;
+        }
         let first_assistant = thread
             .messages
             .iter()
@@ -1231,7 +1245,11 @@ impl WorkspaceState {
         if prompt.is_empty() {
             return None;
         }
-        if self.models_loaded && !self.has_active_llm && !self.group_can_answer {
+        if self.models_loaded
+            && !self.has_active_llm
+            && !self.group_can_answer
+            && !self.is_local_project_request(prompt)
+        {
             // One message already waits for setup: a second one queues behind
             // it instead of replacing it, so both are sent, in order.
             if self.prompt_awaiting_setup.is_some() {
@@ -1307,6 +1325,21 @@ impl WorkspaceState {
         self.messages.push(message);
         self.is_reconnecting = false;
         self.is_generating = true;
+        self.sync_active_thread();
+    }
+
+    /// Local preparation has no model stream and must not queue the request
+    /// for model setup or accidentally send it again on the next turn.
+    pub fn record_project_request(&mut self, prompt: &str) {
+        self.append_user_turn(prompt);
+        self.is_generating = false;
+        self.sync_active_thread();
+    }
+
+    pub fn record_project_result(&mut self, text: &str) {
+        let id = self.fresh_message_id("assistant");
+        self.messages
+            .push(ChatMessage::assistant(id, text, "Just now", Vec::new()));
         self.sync_active_thread();
     }
 
@@ -1578,6 +1611,7 @@ impl WorkspaceState {
             | Event::Screens(_)
             | Event::Voice(_)
             | Event::KnowledgeMapped { .. }
+            | Event::ProjectPrepared(_)
             | Event::Explored { .. }
             | Event::FileIndex(_)
             | Event::Pong

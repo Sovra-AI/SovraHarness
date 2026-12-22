@@ -6,6 +6,21 @@ use super::*;
 use sovra_core::code::starting_point::{self, NoCopy, StartingPoint};
 use sovra_core::code::{AgentStart, PermissionMode};
 
+/// Keep the short test prompts as names. A naming request must neither trigger
+/// tool calls nor count as a turn when checking what the coding helper heard.
+pub(super) fn naming_reply(request: &http::Request) -> Option<http::Reply> {
+    let message = request.body["messages"].as_array()?.last()?;
+    let content = &message["content"];
+    let prompt = content.as_str().or_else(|| content[0]["text"].as_str())?;
+    let (_, body) = prompt.split_once("<message>\n")?;
+    let (title, _) = body.split_once("\n</message>")?;
+    Some(reply(
+        &json!({"role":"assistant","content":title}),
+        "stop",
+        request.body["stream"] == true,
+    ))
+}
+
 /// "Write the API" answers at once; "Tell them" looks up the other agent and writes
 /// to it; an agent that was written to says it has read it.
 fn office() -> http::Server {
@@ -14,6 +29,9 @@ fn office() -> http::Server {
             return http::Reply::json(
                 &json!({"data":[{"id":"goal-model","supported_parameters":["tools"]}]}),
             );
+        }
+        if let Some(title) = naming_reply(request) {
+            return title;
         }
         let messages = request.body["messages"].to_string();
         let stream = request.body["stream"] == true;
@@ -70,6 +88,7 @@ async fn event(client: &crate::Client, want: impl Fn(&CodeEvent) -> bool) -> Cod
 
 fn start(project: &Path, prompt: &str, mode: PermissionMode) -> CodeCommand {
     CodeCommand::StartAgent(AgentStart {
+        create_folder: false,
         feature: None,
         folder: project.to_string_lossy().into_owned(),
         prompt: prompt.into(),
@@ -243,6 +262,7 @@ fn plain_project(root: &Path) -> std::path::PathBuf {
 
 fn start_with(project: &Path, starting_point: StartingPoint) -> CodeCommand {
     CodeCommand::StartAgent(AgentStart {
+        create_folder: false,
         feature: None,
         folder: project.to_string_lossy().into_owned(),
         prompt: "Plant the beds".into(),
@@ -431,6 +451,11 @@ async fn work_that_clashes_is_named_and_its_agent_is_asked_to_fit_it() {
             session_id: footer.id.clone(),
         },
     );
+    // The card forgets how the last try went as soon as this one starts.
+    event(&client, |event| {
+        matches!(event, CodeEvent::CopyWorkStarted { session_id } if *session_id == footer.id)
+    })
+    .await;
     let blocked = event(&client, |event| {
         matches!(event, CodeEvent::NotBroughtIn { session_id, .. } if *session_id == footer.id)
             || matches!(event, CodeEvent::GitFailed { session_id, .. } if *session_id == footer.id)
@@ -498,5 +523,48 @@ async fn work_that_clashes_is_named_and_its_agent_is_asked_to_fit_it() {
         "{asked:?}"
     );
     ended(&client, &footer.id).await;
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn starting_an_agent_never_creates_a_missing_project_without_consent() {
+    let root = tempfile::tempdir().unwrap();
+    let client = client_without_files(&root.path().join("code"));
+    let folder = root.path().join("garden");
+    send(
+        &client,
+        start(&folder, "Add flowers", PermissionMode::Manual),
+    );
+    let answer = event(&client, |event| {
+        matches!(
+            event,
+            CodeEvent::AgentFolderMissing { .. }
+                | CodeEvent::AgentNotStarted { .. }
+                | CodeEvent::Opened(_)
+        )
+    })
+    .await;
+    let CodeEvent::AgentFolderMissing { start } = answer else {
+        panic!("{answer:?}")
+    };
+    assert_eq!(start.prompt, "Add flowers");
+    assert!(!folder.exists());
+    send(
+        &client,
+        CodeCommand::StartAgent(AgentStart {
+            create_folder: true,
+            ..start
+        }),
+    );
+    event(&client, |event| {
+        matches!(
+            event,
+            CodeEvent::StartingPointNeeded { .. }
+                | CodeEvent::CopyNotPossible { .. }
+                | CodeEvent::AgentNotStarted { .. }
+        )
+    })
+    .await;
+    assert!(folder.is_dir());
     stop(client).await;
 }
