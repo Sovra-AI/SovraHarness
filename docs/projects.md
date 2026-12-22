@@ -1,7 +1,7 @@
 # Projects
 
-A project keeps the chats, files, folders and notes for one thing together: a
-kitchen refit, a course, a client. Chats in a project can use what you add to it,
+A project brings together chats, files, notes, saved work and tasks for a
+kitchen refit, a course or a client. Chats in a project can use what you add to it,
 and what is said in a project stays there.
 
 ## Start one
@@ -28,17 +28,69 @@ message only, as in any chat.
 | Files | Copied into the project. Your own file is not changed, and later changes to it are not picked up. Up to 512 MB each. |
 | A folder | Read where it is. Sovra keeps up with changes in it. |
 | A note | Saved as a text file in the project, named after its first line. |
+| A coding project | Links to its workspace in Code. The files stay there. |
 | A chat | Moved into the project with everything said in it. |
 
-A new file or folder shows **Reading…** until Sovra has finished with it.
+Above the message box, press the count of items **switched on** to see the
+same files, folders and notes as on the project's page. The switch controls
+what the next lookup can use.
 
-Above the message box, a project chat shows the project's name and **Using 3
-things**. Press it to switch any of them off or on. The change applies from the
-next thing Sovra looks up. **More**, then **Instructions**, on the project's
-page is for anything every chat there should know.
+**Reading…** means the item is queued or being checked. **Scanned** means
+the scan finished. **Scanned · partial** means some items were skipped or
+couldn't be read. Files and notes in the project's own folder share one
+scan and show its status together. Press the circular arrow to refresh,
+or **Try again** after a failure. Refreshing a copy reads the copy in the
+project. Add the original file again to bring in changes made elsewhere.
+
+Press **Board** beside the count to see the project's tasks. **Back to chat**
+returns to the same conversation. Use **More → Instructions** on the
+project's page for anything every chat there should know.
 
 **Chats** and **Saved work** appear on the page once there are some. Saved work
 lists what you saved from the project's chats; it is also in **Artifacts**.
+
+## Ask about the project
+
+Start a chat from **New chat**, or type `@project Kitchen refit: Show board`
+in regular chat. This opens a chat inside Kitchen refit and sends the question
+there. The original chat stays separate. If names overlap, open the project
+you want from **Projects**.
+
+- **What files are in this project?** lists switched-on sources and up to
+  200 indexed names. Check the reading status if files are missing.
+- **Show saved work** lists items saved from chats in this project.
+  Ask about an item by name to read it with an AI that can use tools.
+- **What’s in this project?** shows the board, files, saved work and coding links.
+  Ordinary project questions give the AI a short inventory. Long lists and
+  documents are read in parts, so check any limits reported in the answer.
+- **Ask files: When does the policy expire?** or
+  `/search-files When does the policy expire?` in a project chat asks for an
+  answer from the enabled documents. This lookup leaves out earlier messages,
+  memories, web search, connected services and saved work. Include the full
+  question, even if you discussed it earlier. A new file attached directly to
+  a message goes through the separate attachment reader. Use **Add** first
+  when you want a document to stay in the project.
+
+Look for **Document references** below a reply. Match numbers such as
+`[1]` to file names and lines of extracted text. Line numbers can differ
+from the page layout. A note under the list means the AI omitted the numbers
+and Sovra matched the answer to passages it received. Check the wording in
+the source, especially for tables and scans. A reference identifies evidence
+and cannot guarantee the answer is correct. The saved reply keeps the list
+on desktop and paired iOS and Android phones.
+
+## Track tasks and link code
+
+Open **Board** and **Add card**. Give it a title and optional details.
+Move a card by dragging it or choosing **To do**, **In progress** or **Done**.
+You can also edit cards, archive them and restore them. In a project chat,
+try `Add a card: Compare quotes`, `Show board` and `Move card 1 to Done`.
+These short commands, file lists and project overviews work without a chat AI.
+For edits and archiving, use the board.
+
+Choose **Add → Coding project** to link a folder from [Code](code-tab.md).
+The link opens the coding workspace. To answer questions from its files,
+add the folder separately. Unlinking keeps the folder and coding sessions.
 
 ## What a project can and cannot see
 
@@ -78,36 +130,46 @@ looks up to the AI you chose, as any chat does.
 
 ## Share it with a group
 
-You need to be in a [group](groups.md) first. Projects use the group that is open on
-the **Groups** page.
+1. Open the project and press **Share**. Choose a [group](groups.md) from the
+   list. You can pick any group where you can add things, regardless of which
+   group is open on the Groups page. If you have none, press **Open Groups**
+   to start or join one.
+2. Check who will get the copy. Choose **Everyone** or just one person.
+   Everyone includes people who get permission to read the group later.
+3. Tick any **Saved work**, **Board as text** or chats you want to include.
+   All three start off, even when you update a copy.
+4. Press **See what they get**. Check the audience and read the actual text,
+   using **Next** and **Previous** for long copies. Check for private details
+   inside notes and chats too. Use **Change what's in it**, **Change group**
+   or **Cancel** if needed. Changing the group clears your selections.
+5. Press **Share this copy**. Wait for the confirmation. If the group or
+   version changes, choose the group again and review the copy.
 
-1. Open the project and press **Share**.
-2. Untick **Saved work** if it should stay with you, and tick any chats they may read.
-   Nothing but saved work is ticked to begin with. In a group of three or more you can
-   choose one person instead of everyone.
-3. Press **See what they get**. Sovra shows the text that will be sent.
-4. Press **Share with** and the group's name.
-
-| Goes to the group | Stays on your computer |
+| Included in the text | Stays on your computer |
 | --- | --- |
-| The project's name, instructions and notes | Your files and folders; only their names go |
-| | Anything switched off in the project |
-| Saved work, when ticked | What Sovra remembers from your chats |
-| Chats you tick, without pictures | Every other chat |
+| Project name, instructions and your active notes | Switched-off sources and the note received from a group |
+| Names of active files and folders | Their contents and any links to coding projects |
+| Saved work and active board cards if ticked | Archived cards, previous versions and board controls |
+| Chats you tick, without pictures | Other chats and what Sovra remembers |
 
-It can be up to 512 KB. The other person sees it on their **Projects** page under
-**Shared with you** and presses **Add to my projects**. That makes a project of their
-own with your words in it as a note; their chats there are theirs. Nothing they add
-comes back to you unless they share their project too. If they delete that project, it is not offered again: **Restore** under **Recently deleted** brings it back.
+The copy can be up to 512 KB. A recipient sees the group and sender in
+**Projects → Shared with you** and can press **Add to my projects**. Their
+project has a note containing the shared text. Their own changes stay private.
+If they delete the project they can use **Recently deleted → Restore**.
 
-To send changes, press **Shared** on the project. It says who has it, and the new version
-goes to the same people. Then press **See what they get** and **Share
-this version**. Chats you had shared start ticked; untick any you want to leave out. They see **Get it** on their copy. If they had written in the shared
-note, their version stays in the project as **My changed copy**. **Stop sharing** asks once more, then
-their Sovra stops using the shared text. It cannot take back a copy someone already added.
+To send changes, press **Shared** and choose the same group. Check who has it,
+select what to include again and press **See what they get → Share this version**.
+The audience stays the same. A recipient can press **Get it** to bring their
+copy up to date. Any edits they made to the earlier note are kept as
+**My changed copy**. If the note was switched off, the new version and
+the edited copy both stay off. If the project has no room for both copies,
+free a space and press **Get it** again. Your edits stay where they are
+until the update succeeds. Choose another group to share a separate copy.
 
-What you share becomes one of the group's shared documents. Helpers on the
-computers of everyone who has it may use it, in ordinary chats as well, and that includes yours.
+**Stop sharing** asks for confirmation. It withdraws that group's document.
+It cannot recall a copy someone has already kept. Helpers on computers that
+have access to the shared document may use it in ordinary chats too, including
+on your computer.
 
 ## With a keyboard or a screen reader
 

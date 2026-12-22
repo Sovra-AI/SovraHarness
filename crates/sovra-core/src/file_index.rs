@@ -280,6 +280,11 @@ pub enum IndexEvent {
         request_id: u64,
         message: String,
     },
+    /// A request can wait or fail before a scan has an `IndexedRoot` to report.
+    RootRequest {
+        path: PathBuf,
+        status: IndexStatus,
+    },
     Roots(Vec<IndexedRoot>),
     Progress(IndexedRoot),
     Monitoring {
@@ -327,6 +332,7 @@ pub struct IndexState {
     pub report: ReportState,
     pub browser: BrowserState,
     pub roots: Vec<IndexedRoot>,
+    pub root_requests: std::collections::BTreeMap<PathBuf, IndexStatus>,
     pub passages: Vec<IndexPassage>,
     /// Wording a person saved from a passage. A later search does not replace these.
     pub saved_answers: Vec<DatedAnswer>,
@@ -541,6 +547,13 @@ impl IndexState {
                     self.notice = Some(message.clone());
                 }
             }
+            IndexEvent::RootRequest { path, status } => {
+                if matches!(status, IndexStatus::Pending | IndexStatus::Failed) {
+                    self.root_requests.insert(path.clone(), *status);
+                } else {
+                    self.root_requests.remove(path);
+                }
+            }
             IndexEvent::Roots(roots) => {
                 self.revoked_roots.extend(
                     self.roots
@@ -591,6 +604,7 @@ impl IndexState {
                     .retain(|id| self.knowledge_pending.iter().any(|p| p.id == *id));
             }
             IndexEvent::Progress(root) => {
+                self.root_requests.remove(&root.path);
                 if let Some(current) = self.roots.iter_mut().find(|r| r.id == root.id) {
                     if current.scan_options != root.scan_options {
                         self.browser.invalidate();
@@ -814,6 +828,12 @@ pub trait IndexChanges: Send + Sync {
 /// expose filesystem handles or arbitrary path reads to the agent.
 #[async_trait::async_trait]
 pub trait IndexedFiles: Send + Sync + std::fmt::Debug {
+    /// A display label for a checked passage. A scoped reader can disambiguate
+    /// identical relative paths by the name of the connected folder.
+    async fn citation_path(&self, passage: &IndexPassage) -> Result<String, IndexError> {
+        Ok(passage.path.clone())
+    }
+
     async fn propose_knowledge(
         &self,
         _: graph::GraphDraft,
@@ -1141,6 +1161,28 @@ pub fn excluded_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scan_can_fail_before_the_folder_is_registered_and_be_retried() {
+        let mut state = IndexState::default();
+        let path = PathBuf::from("/chosen");
+        for status in [
+            IndexStatus::Pending,
+            IndexStatus::Failed,
+            IndexStatus::Pending,
+            IndexStatus::Ready,
+        ] {
+            state.apply(&IndexEvent::RootRequest {
+                path: path.clone(),
+                status,
+            });
+            state.apply(&IndexEvent::Roots(vec![]));
+            assert_eq!(
+                state.root_requests.get(&path).copied(),
+                (status != IndexStatus::Ready).then_some(status)
+            );
+        }
+    }
 
     #[test]
     fn capture_summary_counts_observed_states_and_keeps_notices_visible() {

@@ -23,6 +23,7 @@ mod microsoft;
 mod source_analysis;
 pub use connected_tools::ConnectedTools;
 mod code_offer;
+mod document_references;
 mod group_work;
 mod local_time;
 mod memory;
@@ -31,6 +32,7 @@ mod native_ui;
 mod opencode;
 mod orchestrator;
 mod pool_cards;
+mod project;
 mod readiness;
 mod recall;
 mod remote_tools;
@@ -236,6 +238,9 @@ pub struct AdkHarness {
     base_instruction: String,
     /// User settings and application guidance, without a turn's selected procedure.
     standing_instruction: String,
+    documents_only: bool,
+    references: Option<document_references::References>,
+    citation_reader: Option<Arc<dyn sovra_core::file_index::IndexedFiles>>,
     file_reader: Option<Arc<files::ReadAttachment>>,
     /// Renders the turn's PDF pages as pictures; set only for picture-reading models.
     page_viewer: Option<Arc<dyn sovra_core::files::PageViewer>>,
@@ -296,6 +301,8 @@ impl AdkHarness {
             .standing_instruction
             .clone_from(&scoped.base_instruction);
         scoped.base_tools.clear();
+        scoped.references = None;
+        scoped.citation_reader = None;
         scoped.file_reader = None;
         scoped.page_viewer = None;
         scoped.artifact_saver = None;
@@ -314,13 +321,29 @@ impl AdkHarness {
             prepared.llm = inner;
         }
         prepared.keep_plain_model();
+        prepared.citation_reader.clone_from(&reader);
+        prepared.references = prepared.file_reader.as_ref().map(|r| r.references.clone());
         prepared.own_records = None;
         let mut tools = prepared.base_tools.clone();
         tools.retain(|tool| !file_index::TOOL_NAMES.contains(&tool.name()));
         if let Some(reader) = reader {
+            let references = prepared.references.get_or_insert_default().clone();
             if prepared.tools_enabled {
                 prepared.own_records = Some(Arc::clone(&reader));
-                tools.extend(file_index::tools(&reader));
+                tools.extend(
+                    file_index::tools(&reader, &references)
+                        .into_iter()
+                        .filter(|t| {
+                            !prepared.documents_only
+                                || matches!(
+                                    t.name(),
+                                    "list_indexed_folders"
+                                        | "query_indexed_files"
+                                        | "search_indexed_files"
+                                        | "read_indexed_file"
+                                )
+                        }),
+                );
             }
             // Passages chosen from the question need no tools to be read.
             prepared.file_model = Some(Arc::clone(&prepared.llm));
@@ -328,6 +351,7 @@ impl AdkHarness {
                 Arc::clone(&prepared.llm),
                 reader,
                 prepared.tools_enabled,
+                references,
             );
         }
         prepared.rebuild(prepared.base_instruction.clone(), tools)
@@ -757,7 +781,11 @@ impl AdkHarness {
         files: Arc<Vec<sovra_core::files::FileContent>>,
         tools_enabled: bool,
     ) -> Result<Self, Error> {
-        let reader = Arc::new(files::ReadAttachment::new(files));
+        let mut reader = files::ReadAttachment::new(files);
+        if let Some(log) = &self.references {
+            reader.references = log.clone();
+        }
+        let reader = Arc::new(reader);
         let mut tools = self.tools_without_search();
         tools.retain(|tool| tool.name() != "read_attachment");
         if tools_enabled {
@@ -766,6 +794,7 @@ impl AdkHarness {
         let mut base = self.clone();
         base.tools_enabled &= tools_enabled;
         // Set before rebuilding so the document reader is equipped with these files.
+        base.references = Some(reader.references.clone());
         base.file_reader = Some(reader);
         base.rebuild(files::instruction(&self.base_instruction), tools)
     }
@@ -812,7 +841,7 @@ impl AdkHarness {
         }
         self.stream_content(
             session_id,
-            files::content(prompt, reader, char_budget),
+            || files::content(prompt, reader, char_budget),
             events,
         )
         .await;
@@ -902,7 +931,8 @@ impl AdkHarness {
             || config.instruction.clone(),
             |parent| parent.standing_instruction.clone(),
         );
-        let mut instruction = if tools.is_empty() {
+        let documents_only = parent.is_some_and(|p| p.documents_only);
+        let mut instruction = if tools.is_empty() || documents_only {
             base_instruction.clone()
         } else {
             format!("{base_instruction}\n\n{}", native_ui::INSTRUCTION)
@@ -933,7 +963,9 @@ impl AdkHarness {
                     .and_then(|parent| parent.plain_llm.as_ref())
                     .unwrap_or(&llm),
             ),
-            tools_enabled,
+            // Even specialists with no required capabilities would otherwise
+            // be available to answer a documents-only question.
+            delegates_enabled: tools_enabled && !documents_only,
             own_records: parent.and_then(|parent| parent.own_records.clone()),
             earlier_requests: parent
                 .map_or_else(Arc::default, |parent| Arc::clone(&parent.earlier_requests)),
@@ -961,6 +993,9 @@ impl AdkHarness {
             base_tools: stored_tools,
             base_instruction,
             standing_instruction,
+            documents_only,
+            references: parent.and_then(|parent| parent.references.clone()),
+            citation_reader: parent.and_then(|parent| parent.citation_reader.clone()),
             file_reader: None,
             page_viewer: None,
             memory_output: memory::OutputMode::Prompt,
@@ -1000,8 +1035,12 @@ impl AdkHarness {
                 .await;
             return;
         }
-        self.stream_content(session_id, Content::new("user").with_text(prompt), events)
-            .await;
+        self.stream_content(
+            session_id,
+            || Content::new("user").with_text(prompt),
+            events,
+        )
+        .await;
     }
 
     async fn ensure_session(&self, session_id: &str) -> Result<(), Error> {
@@ -1028,7 +1067,31 @@ impl AdkHarness {
             .map_err(Error::Session)
     }
 
-    async fn stream_content(&self, session_id: &str, content: Content, events: &Sender<Event>) {
+    async fn stream_content(
+        &self,
+        session_id: &str,
+        build: impl FnOnce() -> Content + Send,
+        events: &Sender<Event>,
+    ) {
+        let _turn = match self
+            .references
+            .as_ref()
+            .map(document_references::References::begin)
+            .transpose()
+        {
+            Ok(lease) => lease,
+            Err(message) => {
+                let _ = events
+                    .send(Event::AgentError {
+                        session_id: session_id.into(),
+                        message: message.into(),
+                    })
+                    .await;
+                return;
+            }
+        };
+        let content = build();
+        let mut answer = document_references::Answer::default();
         let mut stream = match self
             .runner
             .run_str(DEFAULT_USER_ID, session_id, content)
@@ -1071,10 +1134,20 @@ impl AdkHarness {
                     }
                     let delta = deltas.push(&adk_event);
                     if let (_, Some(text)) = extract_output(&delta) {
+                        if self.references.is_some() {
+                            answer.append(&text);
+                        }
                         closing.text(&text);
                     }
                     code_activity.push(session_id, &delta, events).await;
-                    if !forward_adk_event(session_id, &delta, &mut response_model, started, events)
+                    if !self.documents_only
+                        && !forward_adk_event(
+                            session_id,
+                            &delta,
+                            &mut response_model,
+                            started,
+                            events,
+                        )
                         .await
                     {
                         return;
@@ -1116,7 +1189,13 @@ impl AdkHarness {
         }
         if closing.needs_wrap_up()
             && !self
-                .wrap_up(session_id, &mut response_model, started, events)
+                .wrap_up(
+                    session_id,
+                    &mut response_model,
+                    started,
+                    events,
+                    &mut answer,
+                )
                 .await
         {
             return;
@@ -1128,6 +1207,49 @@ impl AdkHarness {
         if let Some(saver) = &self.artifact_saver {
             code_activity
                 .save_completed(session_id, saver, events)
+                .await;
+        }
+        let footer = match &self.references {
+            Some(refs) => {
+                refs.footer(
+                    &answer.text,
+                    self.citation_reader.as_ref(),
+                    self.documents_only,
+                )
+                .await
+            }
+            None => None,
+        };
+        // In a documents-only reply, don't display an unsupported answer
+        // while waiting to check whether any current passages are available.
+        if self.documents_only {
+            if let Some(model) = response_model {
+                let _ = events
+                    .send(Event::AgentResponseStarted {
+                        session_id: session_id.to_owned(),
+                        model,
+                    })
+                    .await;
+            }
+            let text = if answer.overflow {
+                "This answer was too long to check its references. Ask about one document or request a shorter summary.".into()
+            } else if let Some(footer) = footer {
+                answer.text + &footer
+            } else {
+                "I couldn’t verify an answer in this project’s enabled documents. Check the files under Projects, refresh the folder or try different words.".into()
+            };
+            let _ = events
+                .send(Event::AgentChunk {
+                    session_id: session_id.to_owned(),
+                    text,
+                })
+                .await;
+        } else if let Some(text) = footer {
+            let _ = events
+                .send(Event::AgentChunk {
+                    session_id: session_id.to_owned(),
+                    text,
+                })
                 .await;
         }
         let _ = events
@@ -1146,6 +1268,7 @@ impl AdkHarness {
         response_model: &mut Option<ResponseModel>,
         started: std::time::Instant,
         events: &Sender<Event>,
+        answer: &mut document_references::Answer,
     ) -> bool {
         let content = Content::new("user").with_text(sovra_core::work::WRAP_UP_PROMPT);
         let mut stream = match self
@@ -1166,7 +1289,14 @@ impl AdkHarness {
                 break;
             };
             let delta = deltas.push(&adk_event);
-            if !forward_adk_event(session_id, &delta, response_model, started, events).await {
+            if self.references.is_some()
+                && let (_, Some(text)) = extract_output(&delta)
+            {
+                answer.append(&text);
+            }
+            if !self.documents_only
+                && !forward_adk_event(session_id, &delta, response_model, started, events).await
+            {
                 return false;
             }
         }

@@ -19,6 +19,7 @@ mod neighbours;
 mod patch;
 mod preview;
 mod project_config;
+mod project_links;
 mod saving;
 mod shadow;
 mod sign_ins;
@@ -81,6 +82,7 @@ pub struct CodeConfig {
 /// Runtime services a Code turn needs from elsewhere in the runtime.
 #[derive(Default)]
 pub(crate) struct CodeServices {
+    pub(crate) project_commands: Option<Sender<sovra_core::Command>>,
     pub(crate) results: Option<crate::artifacts::ArtifactRuntime>,
     pub(crate) harnesses: Option<crate::models::HarnessSource>,
     pub(crate) commands: Option<crate::terminal::CommandHost>,
@@ -408,6 +410,8 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::FitToProject { session_id }
         | CodeCommand::RemoveWorktree { session_id } => Some(session_id),
         CodeCommand::Load
+        | CodeCommand::ListProjects
+        | CodeCommand::OpenLinked { .. }
         | CodeCommand::StartAgent(_)
         // Each agent it names takes it as it stands. One being stopped has no turn
         // to read it in: `tell_agent` keeps its share until the stop has ended and
@@ -971,7 +975,13 @@ impl Actor {
             CodeCommand::SaveDraft { session_id, .. } => Some(session_id.clone()),
             _ => None,
         };
+        let listing = matches!(command, CodeCommand::ListProjects);
         if let Err(message) = self.handle(command).await {
+            if listing {
+                let result = sovra_core::projects::ProjectEvent::CodingProjects(Err(message));
+                let _ = self.events.send(Event::Projects(result)).await;
+                return;
+            }
             self.emit(match draft_session {
                 Some(session_id) => CodeEvent::DraftFailed {
                     session_id,
@@ -1826,6 +1836,8 @@ impl Actor {
     async fn handle(&mut self, command: CodeCommand) -> Result<(), String> {
         self.initialize().await?;
         match command {
+            CodeCommand::ListProjects => self.list_projects().await,
+            CodeCommand::OpenLinked { folder, add_to } => self.open_linked(folder, add_to).await?,
             CodeCommand::Load => {
                 self.tell_sessions().await;
                 self.find_engines();

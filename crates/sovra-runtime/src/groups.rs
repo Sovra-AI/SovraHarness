@@ -35,6 +35,7 @@ use sovra_core::group::{
     GroupNetworkSettings, SHORT_CODE_LIFETIME_MS, ShortCodeWindow, check_relay, code_hint,
     code_transcript, format_code, normalise_code, short_auth_string, short_code_secret,
 };
+use sovra_core::projects::{ProjectAudience, ProjectGroup, ProjectPublication, SHARED_PROJECT};
 use sovra_core::swarm::audit::{self, FleetAudit};
 use sovra_core::swarm::ledger::{
     AuditEvent, AuditLedger, Cosignature, SignedCheckpoint, UnsignedEntry,
@@ -512,11 +513,24 @@ impl Host {
     async fn memberships(&self, state: &HostState) {
         let me = self.shared.transport.this_device();
         let mut list = Vec::new();
+        let mut projects = Vec::new();
         for groups in &state.groups {
             let inner = groups.inner.lock().await;
             let Some(roster) = &inner.roster else {
                 continue;
             };
+            if let Some(audience) = ProjectAudience::of(roster, &me) {
+                projects.push(ProjectGroup {
+                    audience,
+                    me,
+                    projects: std::iter::once(&inner.view)
+                        .chain(inner.pairs.values())
+                        .flat_map(|view| view.artifacts.values())
+                        .filter(|item| item.language == SHARED_PROJECT)
+                        .cloned()
+                        .collect(),
+                });
+            }
             // Whatever is here while the group is on screen has been seen. A
             // group not shown since the app started counts from what it had.
             // Counted in place: copying and sorting every shared note and
@@ -556,6 +570,11 @@ impl Host {
             .shared
             .events
             .send(Event::Group(Box::new(GroupEvent::Memberships(list))))
+            .await;
+        let _ = self
+            .shared
+            .events
+            .send(Event::Group(Box::new(GroupEvent::ProjectGroups(projects))))
             .await;
     }
 
@@ -634,6 +653,34 @@ impl Host {
     async fn command(self: &Arc<Self>, command: GroupCommand) {
         let mut state = self.state.lock().await;
         match command {
+            GroupCommand::Project(publication) => {
+                let group = publication.audience.id;
+                let mut target = None;
+                for groups in &state.groups {
+                    if groups.group().await == Some(group) {
+                        target = Some(groups.clone());
+                        break;
+                    }
+                }
+                drop(state);
+                let result = match target {
+                    Some(groups) if !groups.is_unreadable() => {
+                        groups.publish_project(&publication).await
+                    }
+                    Some(_) => Err(unreadable_group()),
+                    None => Err(not_in_that_group()),
+                };
+                self.tidy().await;
+                let _ = self
+                    .shared
+                    .events
+                    .send(Event::Group(Box::new(GroupEvent::ProjectResult {
+                        group,
+                        id: publication.id,
+                        result,
+                    })))
+                    .await;
+            }
             GroupCommand::Switch { group } => {
                 let mut found = None;
                 for groups in &state.groups {
@@ -911,7 +958,7 @@ impl GroupRuntime {
                         // Say so instead of leaving "Getting your group ready…".
                         unavailable_now(&events, unavailable()).await;
                     } else {
-                        problem(&events, unavailable()).await;
+                        problem(&events, command, unavailable()).await;
                     }
                 }
                 return;
@@ -935,7 +982,7 @@ impl GroupRuntime {
                         // anything else is told why it can't be done.
                         while let Ok(command) = receiver.try_recv() {
                             if !matches!(command, GroupCommand::Load) {
-                                problem(&events, why.clone()).await;
+                                problem(&events, command, why.clone()).await;
                             }
                         }
                         unavailable_now(&events, why.clone()).await;
@@ -947,7 +994,7 @@ impl GroupRuntime {
                                 asked = true;
                                 break;
                             }
-                            problem(&events, why.clone()).await;
+                            problem(&events, command, why.clone()).await;
                         }
                     }
                 }
@@ -1053,10 +1100,13 @@ impl GroupRuntime {
             .expect("local memory lock is never poisoned") = Some(open);
     }
 
-    pub(crate) fn send(&self, command: GroupCommand) -> Result<(), GroupProblem> {
-        self.commands.try_send(command).map_err(|_| {
-            GroupProblem::Other(
-                "Groups is busy or stopped. Your request wasn't sent. Please try again.".into(),
+    pub(crate) fn send(&self, command: GroupCommand) -> Result<(), Box<GroupEvent>> {
+        self.commands.try_send(command).map_err(|error| {
+            failed_command(
+                error.into_inner(),
+                GroupProblem::Other(
+                    "Groups is busy or stopped. Your request wasn't sent. Please try again.".into(),
+                ),
             )
         })
     }
@@ -1317,9 +1367,20 @@ async fn save_network(
         .map_err(|error| error.to_string())
 }
 
-async fn problem(events: &Sender<Event>, problem: GroupProblem) {
+fn failed_command(command: GroupCommand, problem: GroupProblem) -> Box<GroupEvent> {
+    Box::new(match command {
+        GroupCommand::Project(copy) => GroupEvent::ProjectResult {
+            group: copy.audience.id,
+            id: copy.id,
+            result: Err(problem),
+        },
+        _ => GroupEvent::Problem(problem),
+    })
+}
+
+async fn problem(events: &Sender<Event>, command: GroupCommand, problem: GroupProblem) {
     let _ = events
-        .send(Event::Group(Box::new(GroupEvent::Problem(problem))))
+        .send(Event::Group(failed_command(command, problem)))
         .await;
 }
 
@@ -3123,7 +3184,8 @@ impl Groups {
             }
             // The host answers these: they are about which group, or about this
             // computer, not one group.
-            GroupCommand::Switch { .. }
+            GroupCommand::Project(_)
+            | GroupCommand::Switch { .. }
             | GroupCommand::StartAnother
             | GroupCommand::SetRelay { .. } => {}
             GroupCommand::In { command, .. } => Box::pin(self.command(*command)).await,
@@ -4355,6 +4417,40 @@ impl Groups {
 
     /// Signs a knowledge change, keeps it only if the rules accept it, and sends it.
     async fn knowledge(self: &Arc<Self>, space: Space, body: KnowledgeBody) {
+        if let Err(problem) = self.save_knowledge(space, body, None).await {
+            self.emit(GroupEvent::Problem(problem)).await;
+        }
+    }
+
+    async fn publish_project(
+        self: &Arc<Self>,
+        publication: &ProjectPublication,
+    ) -> Result<(), GroupProblem> {
+        let body = match &publication.text {
+            Some(content) => KnowledgeBody::ShareArtifact {
+                title: publication.title.clone(),
+                kind: sovra_core::artifacts::ArtifactKind::Document,
+                language: SHARED_PROJECT.into(),
+                content: content.as_str().into(),
+                replaces: publication.previous.into_iter().collect(),
+                origin: publication.id.clone(),
+            },
+            None => KnowledgeBody::Withdraw {
+                detail: publication
+                    .previous
+                    .ok_or_else(|| GroupProblem::Other("Choose a shared project first.".into()))?,
+            },
+        };
+        self.save_knowledge(publication.space, body, Some(publication))
+            .await
+    }
+
+    async fn save_knowledge(
+        self: &Arc<Self>,
+        space: Space,
+        body: KnowledgeBody,
+        project: Option<&ProjectPublication>,
+    ) -> Result<(), GroupProblem> {
         let sharing = matches!(
             body,
             KnowledgeBody::Share { .. }
@@ -4383,27 +4479,24 @@ impl Groups {
                 Err("That can't be shared directly.".into())
             }
         };
-        if let Err(message) = checked {
-            self.emit(GroupEvent::Problem(GroupProblem::Other(message)))
-                .await;
-            return;
-        }
+        checked.map_err(GroupProblem::Other)?;
         let mut inner = self.inner.lock().await;
         let Some(roster) = inner.roster.clone() else {
-            drop(inner);
-            self.emit(GroupEvent::Problem(GroupProblem::Other(
-                "Create or join a group first.".into(),
-            )))
-            .await;
-            return;
+            return Err(GroupProblem::Other("Create or join a group first.".into()));
         };
+        if let Some(publication) = project {
+            publication.validate(
+                &roster,
+                &self.me(),
+                std::iter::once(&inner.view)
+                    .chain(inner.pairs.values())
+                    .flat_map(|view| view.artifacts.values()),
+            )?;
+        }
         if Self::view_of(&inner, &space).is_none() {
-            drop(inner);
-            self.emit(GroupEvent::Problem(GroupProblem::Other(
+            return Err(GroupProblem::Other(
                 "That person isn't in your group.".into(),
-            )))
-            .await;
-            return;
+            ));
         }
         // A failed write must not escape through later syncs or helper recall.
         // Keep append boundaries rather than cloning every artifact's content.
@@ -4415,12 +4508,9 @@ impl Groups {
         // Everything new is sealed with a lane key only this space's computers hold.
         let Some((key_id, key, mut new_ops)) = self.ensure_key(&mut inner, &roster, &space).await
         else {
-            drop(inner);
-            self.emit(GroupEvent::Problem(GroupProblem::Other(
+            return Err(GroupProblem::Other(
                 "This computer couldn't make a secure key for the group. Try again.".into(),
-            )))
-            .await;
-            return;
+            ));
         };
         let me = self.me();
         let audited = audit::shared_item(&body);
@@ -4491,12 +4581,9 @@ impl Groups {
             inner.record.audit.truncate(saved_audit_len);
             inner.audit = saved_audit;
             self.refold(&mut inner).await;
-            drop(inner);
-            self.emit(GroupEvent::Problem(GroupProblem::Other(format!(
+            return Err(GroupProblem::Other(format!(
                 "Nothing was shared because this computer couldn't save it: {error}. Try again."
-            ))))
-            .await;
-            return;
+            )));
         }
         self.refold(&mut inner).await;
         let roster_now = inner.roster.clone();
@@ -4506,11 +4593,7 @@ impl Groups {
         if !new_ops.is_empty() {
             self.broadcast(roster.group, peers, &[], &new_ops);
         }
-        let saved = problem.is_none();
-        if let Some(problem) = problem {
-            self.emit(GroupEvent::Problem(problem)).await;
-        }
-        if sharing && saved {
+        if sharing && problem.is_none() && project.is_none() {
             // Said whichever group is on screen: a chat may have shared into
             // this one from elsewhere and is waiting to hear it worked.
             self.tell(GroupEvent::Shared {
@@ -4523,6 +4606,7 @@ impl Groups {
         if audit_changed {
             self.publish_audit().await;
         }
+        problem.map_or(Ok(()), Err)
     }
 
     /// Admits a computer holding a live invite: signs its addition and hands it the history.

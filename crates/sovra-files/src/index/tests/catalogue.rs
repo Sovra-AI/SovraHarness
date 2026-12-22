@@ -565,3 +565,30 @@ fn a_hidden_folder_is_left_out_of_files_groups_and_totals() {
     assert_eq!(groups.iter().map(|group| group.files).sum::<u64>(), 2);
     assert!(groups.iter().all(|group| group.key != "md"), "{groups:?}");
 }
+
+#[test]
+fn project_note_switches_also_restrict_cursors_totals_and_previous_pages() {
+    let fixture = Fixture::new();
+    let notes = fixture.0.join("project");
+    std::fs::create_dir_all(&notes).unwrap();
+    for file in ["a-private.txt", "b.txt", "c.txt"] {
+        std::fs::write(notes.join(file), "word").unwrap();
+    }
+    let store = fixture.store();
+    let root = store.add_root(&notes).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    let mut query = CatalogQuery {
+        limit: 1,
+        ..CatalogQuery::default()
+    };
+    query.filter.only_files = Some((root.id.clone(), vec!["b.txt".into(), "c.txt".into()]));
+    let page = store.catalogue(&query).unwrap();
+    assert_eq!(page.total_files, 2);
+    assert_eq!(page.next_cursor.as_ref().unwrap().path, "b.txt");
+    assert!(!serde_json::to_string(&page).unwrap().contains("private"));
+    query.cursor = page.next_cursor;
+    query.filter.only_files = Some((root.id, vec!["c.txt".into()]));
+    assert!(store.catalogue(&query).is_err());
+    query.cursor = None;
+    assert_eq!(store.catalogue(&query).unwrap().total_files, 1);
+}

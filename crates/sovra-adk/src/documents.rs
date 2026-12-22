@@ -489,7 +489,11 @@ impl ReadWholeAttachments {
             let Some(index) = self.reader.index(number) else {
                 return BatchResult::Failed("This file has no readable text.".into());
             };
-            text_request(self.llm.name(), question, &batch_text(file, index, batch))
+            text_request(
+                self.llm.name(),
+                question,
+                &batch_text(file, index, batch, &self.reader),
+            )
         } else {
             let items = file
                 .media
@@ -609,6 +613,7 @@ fn batch_text(
     file: &FileContent,
     index: &sovra_core::files::FileSearchIndex,
     batch: Batch,
+    reader: &ReadAttachment,
 ) -> String {
     let mut text = String::new();
     for number in batch.first..=batch.last {
@@ -618,6 +623,9 @@ fn batch_text(
         ) else {
             continue;
         };
+        if let Some(n) = reader.citation(&file.attachment.name, start, end, section) {
+            let _ = writeln!(text, "Citation [{n}]");
+        }
         let _ = writeln!(
             text,
             "[{}, section {number}, lines {start}–{end}]\n{section}",

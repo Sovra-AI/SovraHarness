@@ -4417,3 +4417,112 @@ async fn a_join_whose_answer_was_lost_still_gets_in_on_the_next_try() {
         "one Grandad, not two"
     );
 }
+
+/// The sender is looking at Work. A private family project must remain bound
+/// to the same two people even when its revision or the roster changes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn project_publication_targets_a_background_group_and_refuses_stale_or_wider_copies() {
+    use sovra_core::group::Space;
+    use sovra_core::projects::{ProjectAudience, ProjectPublication, SHARED_PROJECT};
+    async fn publish(sender: &Computer, copy: &ProjectPublication) -> bool {
+        sender.send(GroupCommand::Project(Box::new(copy.clone())));
+        sender
+            .wait(|event| match event {
+                GroupEvent::ProjectResult { group, id, result }
+                    if group == copy.audience.id && id == copy.id =>
+                {
+                    Some(result.is_ok())
+                }
+                _ => None,
+            })
+            .await
+    }
+
+    let net = Arc::new(Network::default());
+    let mum = founded(&net, 151).await;
+    mum.send(invite("Dad"));
+    let dad = joined(&net, 152, mum.link().await, 2).await;
+    let before = mum.roster(|roster| roster.admits(&dad.device)).await;
+    let stale = ProjectAudience::of(&before, &mum.device).unwrap();
+    mum.send(invite_as("Sam", Role::Viewer));
+    let sam = joined(&net, 153, mum.link().await, 3).await;
+    let roster = mum.roster(|r| r.admits(&sam.device)).await;
+    let audience = ProjectAudience::of(&roster, &mum.device).unwrap();
+    let pair = Space::pair(
+        audience.person,
+        roster.owner_of(&dad.device).unwrap().person,
+    );
+    mum.send(GroupCommand::Create {
+        name: "Work".into(),
+        your_name: "Manager".into(),
+        computer_name: "Office".into(),
+    });
+    let work = mum.roster(|r| r.name == "Work").await;
+    let mut copy = ProjectPublication {
+        audience: stale,
+        id: "project-one".into(),
+        title: "Kitchen".into(),
+        text: Some("# Private plan".into()),
+        space: pair,
+        previous: None,
+    };
+    assert!(
+        !publish(&mum, &copy).await,
+        "changed membership requires review"
+    );
+    copy.audience = ProjectAudience::of(&roster, &sam.device).unwrap();
+    assert!(!publish(&sam, &copy).await, "a viewer cannot publish");
+    copy.audience = audience;
+    assert!(publish(&mum, &copy).await);
+    let first = dad
+        .wait(|event| match event {
+            GroupEvent::ProjectGroups(groups) => groups
+                .iter()
+                .find(|g| g.audience.id == roster.group)?
+                .projects
+                .iter()
+                .find(|item| item.language == SHARED_PROJECT && item.is_latest())
+                .cloned(),
+            _ => None,
+        })
+        .await;
+    assert_eq!(first.space, pair);
+    assert_eq!(&*first.content, "# Private plan");
+    assert!(
+        !publish(&mum, &copy).await,
+        "a retry cannot duplicate the same share"
+    );
+    copy.previous = Some(first.id);
+    copy.text = Some("# Revised plan".into());
+    copy.space = Space::Group;
+    assert!(
+        !publish(&mum, &copy).await,
+        "a private revision cannot become public"
+    );
+    copy.space = pair;
+    assert!(publish(&mum, &copy).await);
+    let latest = dad
+        .artifacts(|items| {
+            items
+                .iter()
+                .any(|a| a.is_latest() && a.replaces.contains(&first.id))
+        })
+        .await;
+    let latest = latest.iter().find(|a| a.is_latest()).unwrap();
+    assert_eq!(latest.space, pair);
+    assert_eq!(&*latest.content, "# Revised plan");
+    copy.text = None;
+    assert!(
+        !publish(&mum, &copy).await,
+        "must stop the reviewed version"
+    );
+    copy.previous = Some(latest.id);
+    assert!(publish(&mum, &copy).await);
+    dad.artifacts(|items| items.iter().any(|a| a.id == latest.id && !a.is_latest()))
+        .await;
+    mum.send(GroupCommand::Load);
+    assert_eq!(mum.roster(|_| true).await.group, work.group);
+    assert_eq!(mum.artifacts(|_| true).await.len(), 0);
+    sam.send(GroupCommand::Load);
+    assert_eq!(sam.artifacts(|_| true).await.len(), 0);
+}

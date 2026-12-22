@@ -97,10 +97,18 @@ wait for that notice. Cancel a link that went to the wrong person.
 
 ## Share a project
 
-Open a [project](projects.md#share-it-with-a-group) and press **Share**. It sends the
-project's instructions and notes, and the saved work and chats you tick, as one shared
-document. Files are named but not sent. Others press **Add to my projects** on their own
-**Projects** page.
+Open a [project](projects.md#share-it-with-a-group), press **Share** and
+choose the group. This leaves the group on the Groups page unchanged. You
+can send to everyone who can read that group or just one person. A viewer
+can receive a copy and needs permission from an admin to send one.
+
+Review the project's name, instructions, active notes and file names. Tick
+the board, saved work and any chats to include them as text. Files and
+coding links stay on your computer. Press **See what they get**, review the
+audience and text and press **Share this copy**. Recipients can keep the
+text as a note using **Projects → Shared with you → Add to my projects**.
+Use **Shared** in the original project to update or withdraw each group's
+copy separately.
 
 ## Who can do what
 

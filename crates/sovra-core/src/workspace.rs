@@ -1231,7 +1231,11 @@ impl WorkspaceState {
         if prompt.is_empty() {
             return None;
         }
-        if self.models_loaded && !self.has_active_llm && !self.group_can_answer {
+        if self.models_loaded
+            && !self.has_active_llm
+            && !self.group_can_answer
+            && !self.is_local_project_request(prompt)
+        {
             // One message already waits for setup: a second one queues behind
             // it instead of replacing it, so both are sent, in order.
             if self.prompt_awaiting_setup.is_some() {

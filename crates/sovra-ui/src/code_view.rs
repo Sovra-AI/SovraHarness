@@ -1065,6 +1065,28 @@ impl CodeView {
         self.show_start(cx);
     }
 
+    /// Switch only after dispatching the explicit choice. A pending request
+    /// from chat belongs to its own Start screen, never to the new selection.
+    pub(crate) fn open_linked(
+        &mut self,
+        folder: String,
+        add_to: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
+        if self.carried.is_some() {
+            return Err("A request is waiting in Code. Finish choosing where it goes first.");
+        }
+        if self.pending.is_some() || self.picking || self.opening.is_some() {
+            return Err("Code is still opening a project. Try again in a moment.");
+        }
+        self.show_start(cx);
+        self.send(CodeCommand::OpenLinked { folder, add_to }, cx);
+        self.pending
+            .as_ref()
+            .map(|_| ())
+            .ok_or("Code could not open. Please try again.")
+    }
+
     /// An empty start (`/code` on its own): choose the folder the project lives in.
     pub(crate) fn start_empty(&mut self, cx: &mut Context<Self>) {
         self.carried = None;
@@ -5284,9 +5306,12 @@ fn acknowledges(command: &CodeCommand, event: &CodeEvent) -> bool {
     }
     match (command, event) {
         (CodeCommand::Load, CodeEvent::Loaded { .. })
-        | (CodeCommand::Open { .. } | CodeCommand::NewBoardProject { .. }, CodeEvent::Opened(_)) => {
-            true
-        }
+        | (
+            CodeCommand::Open { .. }
+            | CodeCommand::OpenLinked { .. }
+            | CodeCommand::NewBoardProject { .. },
+            CodeEvent::Opened(_),
+        ) => true,
         (CodeCommand::Resume { session_id }, CodeEvent::Opened(session)) => {
             *session_id == session.id
         }

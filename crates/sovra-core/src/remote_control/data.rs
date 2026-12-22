@@ -271,7 +271,11 @@ pub fn messages(
 
 /// The message, with the screen form written out: a phone has no form to press.
 fn text_for_phone(message: &crate::agui::ChatMessage) -> std::borrow::Cow<'_, str> {
-    let mut text = std::borrow::Cow::Borrowed(message.text.as_str());
+    let mut text = if message.role == MessageRole::Assistant {
+        crate::hide_memory_citation_tokens(&message.text)
+    } else {
+        std::borrow::Cow::Borrowed(message.text.as_str())
+    };
     for widget in &message.widgets {
         if let crate::agui::AgUiWidget::ScreenQuestions(form) = widget {
             let text = text.to_mut();
@@ -678,6 +682,16 @@ mod tests {
             thread.messages.push(message);
         }
         thread
+    }
+
+    #[test]
+    fn phone_history_keeps_long_document_references_with_the_exact_reply() {
+        let mut chat = thread("project", 1, false, 2);
+        let footer = "\n\n**Document references**\n\n- [1] `adgm/policy.pdf` · lines 12–15";
+        let reply = format!("{} 420 [1].{footer}", "Details ".repeat(1800));
+        chat.messages[1].text = reply.clone();
+        let page = messages(&chat, None, Some(1), &[]);
+        assert_eq!(page["messages"][0]["text"], reply);
     }
 
     #[test]

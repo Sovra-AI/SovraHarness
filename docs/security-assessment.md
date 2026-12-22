@@ -579,11 +579,23 @@ computer. Approved terminal commands, plugins and connected services are not lim
 it, and anyone who can read the data folder can read the copied files there. What a chat
 looks up is still sent to the AI that chat uses.
 
-Sharing a project with a group sends one text document. The person sees its text first;
-the preview stops after 6,000 characters and says how many more words are sent. It holds
-the project's instructions and switched-on notes, and the saved work and chats the person
-ticked. Names of switched-on files and folders are included. Their contents, their locations and remembered details are
-not. It then follows the rules for every document shared with that group.
+The selected AI receives a bounded project inventory including enabled source names,
+active cards, coding workspace names and excerpts of saved work from the project's
+chats. A coding link grants no file or terminal access. Project tools check current
+membership and board revision. Chat can add and move cards. A dedicated document
+question such as `Ask files: What is due?` in ordinary project chat uses a fresh
+session with only scoped file readers. Sovra rechecks the source version and access
+before appending indexed references. Saved replies and paired phones retain the text
+and references even after access changes. References do not verify an AI's reasoning.
+
+Sharing sends one reviewed text copy to the selected group or person. Each preview
+page holds up to 6,000 bytes and the whole copy up to 512 KB. It includes instructions,
+active notes other than an incoming group copy, and enabled file and folder names.
+Sharing omits file contents, local paths, coding links and remembered details.
+Active board cards, saved work and chats require explicit selection on each version.
+These selections can contain quoted file text or sensitive information. Review every
+page. Sovra rechecks membership, permission, recipient and the previous version
+under the group write lock. Group document rules apply after sending.
 
 ### Many coding agents
 

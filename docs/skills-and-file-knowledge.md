@@ -169,6 +169,15 @@ card shows and **Try the example** puts in the chat.
 4. Search the indexed text or ask a question in chat. Open citations to check the
    saved passage against its source.
 
+In a [project chat](projects.md), use `Ask files: What is the rent?` or
+`/search-files What is the rent?` to restrict the answer to currently enabled
+project documents. Put the full question in the message. Sovra checks the
+indexed passages again before showing the answer. If no current source can be
+identified, check the source switch and reading status, then retry. Numbered
+**Document references** identify the document and extracted lines. When an
+answer omits citation numbers, the list may include matching passages with
+a reminder to verify them. A saved reply keeps its references on paired phones.
+
 The index stores snapshots of extracted text and file metadata, not a backup of
 all original bytes. Ordinary chat and eligible helpers can retrieve relevant
 passages without a filename in the question. The query's folder grants still

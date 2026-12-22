@@ -1,3 +1,5 @@
+mod project_links;
+
 use std::{path::Path, time::Duration};
 
 use sovra_core::{

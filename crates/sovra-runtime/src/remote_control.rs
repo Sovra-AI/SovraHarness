@@ -213,15 +213,21 @@ impl RemoteData {
                 chat,
                 before,
                 limit,
-            } => match threads(MAX_PAGE).await {
-                Ok(threads) => match threads.iter().find(|thread| thread.id == chat) {
-                    Some(thread) => {
+            } => {
+                // An open project chat can predate the phone's recent list.
+                // Fetch only its current, non-deleted thread by exact ID.
+                let found = match memory {
+                    Some(store) => store.chat_thread(&chat).await,
+                    None => Ok(None),
+                };
+                match found {
+                    Ok(Some(thread)) => {
                         let calls = self
                             .approvals
                             .as_ref()
                             .map(crate::terminal::PhoneBridge::waiting)
                             .unwrap_or_default();
-                        let mut page = data::messages(thread, before, limit, &calls);
+                        let mut page = data::messages(&thread, before, limit, &calls);
                         if let Some(messaging) = self.messaging
                             && let Some(cards) = page["approvals"].as_array_mut()
                         {
@@ -229,15 +235,15 @@ impl RemoteData {
                         }
                         Ok(page)
                     }
-                    None => {
+                    Ok(None) => {
                         return failure(
                             ErrorCode::InvalidRequest,
                             "No chat with that id on this computer. Ask for the chats again.",
                         );
                     }
-                },
-                Err(error) => Err(error),
-            },
+                    Err(error) => Err(error.to_string()),
+                }
+            }
             DataQuery::Outputs { chat } => match &self.artifacts {
                 Some(library) => library.phone_outputs(&chat).await,
                 None => Ok(data::outputs([], &chat)),

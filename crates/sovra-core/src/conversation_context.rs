@@ -28,6 +28,7 @@ pub struct ConversationInput {
 pub struct ConversationContext {
     messages: Vec<ContextMessage>,
     shortened: bool,
+    expected_project: Option<String>,
     current: Option<ConversationInput>,
 }
 impl ConversationContext {
@@ -48,6 +49,16 @@ impl ConversationContext {
                 context
             })
     }
+    /// A UI hint can only narrow access. The runtime still checks membership.
+    #[must_use]
+    pub fn in_project(mut self, project: Option<&crate::projects::Project>) -> Self {
+        self.expected_project = project.map(|p| p.id.clone());
+        self
+    }
+    pub fn expected_project(&self) -> Option<&str> {
+        self.expected_project.as_deref()
+    }
+
     pub fn from_messages(messages: &[ChatMessage]) -> Self {
         Self::bounded(messages.iter().rev().map(|message| {
             (

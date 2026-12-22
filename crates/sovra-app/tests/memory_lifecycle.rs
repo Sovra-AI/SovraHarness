@@ -104,6 +104,8 @@ impl Fixture {
                 } else {
                     json!({"memories":[]}).to_string()
                 }
+            } else if request.body.to_string().contains("LINKEDTEST") {
+                "The orchid deadline is Tuesday [1].".into()
             } else {
                 "Fixture answer; answer quality is not evaluated here.".into()
             };

@@ -2305,6 +2305,63 @@ impl Shell {
             return;
         }
         let mut text = self.composer_input.read(cx).value().to_string();
+        if let Some(reference) = self.state.projects.book.reference(&text) {
+            let (id, question) = match reference {
+                Ok(found) => found,
+                Err(message) => {
+                    self.skill_menu.notice = Some(message.into());
+                    cx.notify();
+                    return;
+                }
+            };
+            if self
+                .state
+                .file_drafts
+                .get(&self.state.session_id)
+                .is_some_and(|draft| !draft.files.is_empty())
+            {
+                self.skill_menu.notice = Some(
+                    "Open the project before adding files, or remove these attachments first."
+                        .into(),
+                );
+                cx.notify();
+                return;
+            }
+            if self.state.chat_project().is_none_or(|p| p.id != id) {
+                self.clear_composer(window, cx);
+                self.start_project_chat(&id, window, cx);
+                if self.state.chat_project().is_none_or(|p| p.id != id) {
+                    self.fill_composer_draft(&text, window, cx);
+                    return;
+                }
+                let draft = self.composer_input.read(cx).value().to_string();
+                if !draft.is_empty() && !question.is_empty() {
+                    self.fill_composer_draft(&format!("{draft}\n{question}"), window, cx);
+                    self.skill_menu.notice = Some(
+                        "This project already had a draft. Review both parts before sending."
+                            .into(),
+                    );
+                    cx.notify();
+                    return;
+                }
+                if question.is_empty() {
+                    return;
+                }
+            }
+            self.fill_composer_draft(question, window, cx);
+            text = question.into();
+        }
+        // Opening another helpers' room would lose the current project's
+        // source switches. File lookups stay in this conversation.
+        if let Ok(Some(invocation)) = self.skills.resolve(&text)
+            && matches!(
+                invocation.skill.kind,
+                sovra_core::skills::SkillKind::Action(sovra_core::skills::SkillAction::TeamChat)
+            )
+            && self.state.is_project_document_request(invocation.arguments)
+        {
+            text = invocation.arguments.into();
+        }
         if let Some(skill) = self.skills.help_for(&text) {
             let name = skill.name.clone();
             self.clear_composer(window, cx);
@@ -2374,9 +2431,10 @@ impl Shell {
                 self.clear_composer(window, cx);
                 self.chat.follow_latest();
                 let _ = cx.global::<RuntimeClient>().0.send(Command::RunWithFiles {
-                    context: Some(sovra_core::ConversationContext::before_current_turn(
-                        &self.state.messages,
-                    )),
+                    context: Some(
+                        sovra_core::ConversationContext::before_current_turn(&self.state.messages)
+                            .in_project(self.state.chat_project()),
+                    ),
                     session_id: self.state.session_id.clone(),
                     prompt,
                     attachment_ids: ids,
@@ -2395,7 +2453,10 @@ impl Shell {
             .skills
             .find(sovra_core::CODING_SKILL)
             .is_some_and(|skill| skill.enabled);
-        if self.state.room == sovra_core::teams::TeamRoom::Ordinary {
+        if self.state.room == sovra_core::teams::TeamRoom::Ordinary
+            && !self.state.is_local_project_request(&text)
+            && !self.state.is_project_document_request(&text)
+        {
             // The last few messages say what "it" is in "start a project on it".
             let earlier = self.earlier_for_code_entry();
             let earlier: Vec<&str> = earlier.iter().map(String::as_str).collect();
@@ -2414,7 +2475,8 @@ impl Shell {
                 None => {}
             }
         }
-        if crate::chat_view::needs_setup(&self.state)
+        if !self.state.is_local_project_request(&text)
+            && crate::chat_view::needs_setup(&self.state)
             && matches!(
                 self.state.setup_stage,
                 sovra_core::models::SetupStage::NeedsModelKey { .. }
@@ -2934,6 +2996,36 @@ impl Shell {
         self.projects_view
             .update(cx, crate::projects_view::ProjectsView::settle);
         self.show_project(id, cx);
+    }
+
+    pub(crate) fn open_chat_board(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self
+            .state
+            .chat_project()
+            .filter(|p| p.is_active())
+            .map(|p| p.id.clone())
+        else {
+            return;
+        };
+        self.open_project(&id, cx);
+        self.projects_view
+            .update(cx, |view, cx| view.board_now(&id, cx));
+    }
+
+    pub(crate) fn refresh_project_source(
+        &mut self,
+        id: String,
+        path: std::path::PathBuf,
+        from_chat: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.project_drop = from_chat.then(|| id.clone());
+        self.state.projects.notice = None;
+        self.project_command(
+            sovra_core::projects::ProjectCommand::RefreshSource { id, path },
+            cx,
+        );
+        self.refresh(cx);
     }
 
     /// The project's page with **Add** already open.

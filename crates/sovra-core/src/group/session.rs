@@ -17,6 +17,8 @@ use sha2::Digest as _;
 /// A request from the UI about groups.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GroupCommand {
+    /// Explicitly bound to the reviewed audience, independent of the visible group.
+    Project(Box<crate::projects::ProjectPublication>),
     /// Load this computer's group (if any) and its identity.
     Load,
     /// Start a new group with this computer as its first admin.
@@ -209,6 +211,13 @@ impl GroupProblem {
 /// A notification from the runtime about groups.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GroupEvent {
+    /// Projects in all memberships, even while another group is selected.
+    ProjectGroups(Vec<crate::projects::ProjectGroup>),
+    ProjectResult {
+        group: GroupId,
+        id: String,
+        result: Result<(), GroupProblem>,
+    },
     Loaded {
         this_computer: DeviceId,
         group: Option<GroupState>,
@@ -564,6 +573,7 @@ pub struct GroupsView {
     /// Every group this computer is in, by name. The fields above describe the
     /// one marked `shown`; with none shown, the page is starting or joining one.
     pub memberships: Vec<GroupSummary>,
+    pub project_groups: Vec<crate::projects::ProjectGroup>,
 }
 
 impl Default for GroupsView {
@@ -595,6 +605,7 @@ impl Default for GroupsView {
             join_waiting: None,
             notice: None,
             memberships: Vec::new(),
+            project_groups: Vec::new(),
         }
     }
 }
@@ -715,7 +726,8 @@ impl GroupsView {
                 self.memberships = memberships;
             }
             // The chat that shared it says so; the page shows the note itself.
-            GroupEvent::Shared { .. } => {}
+            GroupEvent::Shared { .. } | GroupEvent::ProjectResult { .. } => {}
+            GroupEvent::ProjectGroups(groups) => self.project_groups = groups,
             GroupEvent::Network(network) => self.network = network,
             GroupEvent::Invites(invites) => {
                 // A link still on screen whose invite was used or cancelled would
@@ -739,6 +751,7 @@ impl GroupsView {
             GroupEvent::LeftGroup => self.leave(),
             GroupEvent::Problem(problem) => self.problem = Some(problem),
             GroupEvent::Unavailable(problem) => {
+                self.project_groups.clear();
                 self.unavailable = Some(problem);
                 // The page says what is wrong instead of waiting for ever.
                 self.loaded = false;
@@ -749,7 +762,10 @@ impl GroupsView {
     }
 
     fn leave(&mut self) {
-        self.group = None;
+        if let Some(group) = self.group.take() {
+            self.project_groups
+                .retain(|item| item.audience.id != group.group);
+        }
         self.knowledge.clear();
         self.artifacts.clear();
         self.templates.clear();

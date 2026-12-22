@@ -12,10 +12,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::Timestamp;
 
+mod board;
+pub use board::{BoardAction, BoardCard, BoardColumn, ProjectBoard};
+
+mod chat;
+mod code;
+pub use chat::{ChatProject, ProjectRequest, ProjectSection, asks_to_change_board, documents_only};
+
 mod sharing;
 pub use sharing::{
-    JoinedProject, OfferedProject, SHARED_PROJECT, SharedPiece, chat_piece, has_shared_chat,
-    my_shared, offered_projects, shared_text,
+    JoinedProject, OfferedProject, ProjectAudience, ProjectGroup, ProjectPublication,
+    SHARED_PROJECT, SharedPiece, chat_piece, has_shared_chat, my_shared, offered_projects,
+    shared_text,
 };
 
 /// Kind under which projects are kept in the shared record table.
@@ -84,8 +92,14 @@ pub struct Project {
     /// What the person wants every chat in the project to know.
     #[serde(default)]
     pub about: String,
+    /// Local Code workspace identifiers, never file grants or shared contents.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub code_projects: Vec<String>,
     #[serde(default)]
     pub sources: Vec<ProjectSource>,
+    /// A project owns this board even before its first chat.
+    #[serde(default)]
+    pub board: ProjectBoard,
     /// Chats in the project, by conversation ID. A chat is in one project at most.
     #[serde(default)]
     pub chats: Vec<String>,
@@ -109,6 +123,16 @@ impl Project {
     /// How many things its chats read now.
     pub fn in_use(&self) -> usize {
         self.sources.iter().filter(|source| source.on).count()
+    }
+
+    /// Check before writing or moving a note that needs another source.
+    pub fn ensure_source_space(&self) -> Result<(), ProjectError> {
+        if self.sources.len() >= MAX_PROJECT_SOURCES {
+            return refuse(format!(
+                "A project holds up to {MAX_PROJECT_SOURCES} things. Remove one item and try again."
+            ));
+        }
+        Ok(())
     }
 
     pub fn row(&self) -> Result<crate::records::RecordRow, ProjectError> {
@@ -147,9 +171,19 @@ pub enum ProjectCommand {
         id: String,
         name: String,
     },
+    SetCodeLink {
+        id: String,
+        folder: String,
+        linked: bool,
+    },
     SetAbout {
         id: String,
         about: String,
+    },
+    Board {
+        id: String,
+        revision: u64,
+        action: BoardAction,
     },
     /// Files are copied into the project; folders stay where they are.
     AddPaths {
@@ -160,6 +194,11 @@ pub enum ProjectCommand {
         id: String,
         title: String,
         text: String,
+    },
+    /// Re-read this attached folder or the project’s folder of local copies.
+    RefreshSource {
+        id: String,
+        path: PathBuf,
     },
     SetSourceOn {
         id: String,
@@ -186,6 +225,8 @@ pub enum ProjectCommand {
     /// Notes that are switched on go; saved work when `saved`; only the chats named.
     PrepareShare {
         id: String,
+        request: u64,
+        board: bool,
         /// How the person is named in the chats they share.
         person: String,
         saved: bool,
@@ -210,6 +251,8 @@ pub enum ProjectCommand {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectEvent {
+    /// Local coding workspace keys, for the picker only.
+    CodingProjects(Result<Vec<String>, String>),
     /// Every saved project, sent once they are read.
     Loaded(Vec<Project>),
     Changed(Box<Project>),
@@ -222,6 +265,7 @@ pub enum ProjectEvent {
     /// Exactly what sharing would send.
     ShareReady {
         id: String,
+        request: u64,
         text: String,
     },
     Failed {
@@ -298,6 +342,26 @@ impl ProjectBook {
         self.projects.iter().find(|project| project.id == id)
     }
 
+    /// Only a stored, enabled source can select a root. Never use a caller's
+    /// path as a folder grant, even if it lies inside an attached folder.
+    pub fn refresh_root(&self, id: &str, path: &Path) -> Result<&Path, ProjectError> {
+        let Some(project) = self.get(id).filter(|project| project.is_active()) else {
+            return refuse("This project is no longer here.");
+        };
+        let Some(source) = project.sources.iter().find(|source| source.path == path) else {
+            return refuse("This item is no longer in the project.");
+        };
+        if !source.on {
+            return refuse("Switch this item on before refreshing it.");
+        }
+        source
+            .index_path(project)
+            .filter(|root| source.kind == SourceKind::Folder || source.path.parent() == Some(*root))
+            .ok_or_else(|| {
+                ProjectError("This copy is missing. Add it to the project again.".into())
+            })
+    }
+
     /// The project a conversation is in, whether or not it is deleted.
     pub fn of_chat(&self, session_id: &str) -> Option<&Project> {
         self.projects
@@ -353,7 +417,9 @@ impl ProjectBook {
             revision: 1,
             name: clean_name(name)?,
             about: String::new(),
+            code_projects: Vec::new(),
             sources: Vec::new(),
+            board: ProjectBoard::default(),
             chats: Vec::new(),
             home: None,
             joined: None,
@@ -420,11 +486,7 @@ impl ProjectBook {
                     old.shared = old.shared && source.shared;
                     continue;
                 }
-                if project.sources.len() >= MAX_PROJECT_SOURCES {
-                    return refuse(format!(
-                        "A project holds up to {MAX_PROJECT_SOURCES} things. Add a folder instead of many files."
-                    ));
-                }
+                project.ensure_source_space()?;
                 project.sources.push(source);
             }
             Ok(())
@@ -477,6 +539,7 @@ impl ProjectBook {
         self.change(id, now, |project| {
             project.home.get_or_insert_with(|| home.to_path_buf());
             if !project.sources.iter().any(|s| s.path == joined.note) {
+                project.ensure_source_space()?;
                 project.sources.push(ProjectSource {
                     path: joined.note.clone(),
                     kind: SourceKind::Note,
@@ -644,9 +707,14 @@ impl ProjectBook {
             "This chat is in the person's project \"{}\". The connected-folder tools read only this project's own files, folders and notes.",
             project.name
         );
-        if project.in_use() == 0 {
+        if project.sources.is_empty() {
             guidance.push_str(
-                " The project has nothing to read yet. If the answer needs the person's files, say they can press Add in the project.",
+                " No files, folders or notes have been added. They can press Add in the project. Check the board and saved work separately.",
+            );
+        }
+        if !project.sources.is_empty() && project.in_use() == 0 {
+            guidance.push_str(
+                " All file sources are switched off. They can turn one on in the project.",
             );
         }
         if !project.about.is_empty() {
@@ -725,8 +793,14 @@ pub struct ProjectsState {
     pub adding: Option<String>,
     /// What sharing would send, once it is written out: project and text.
     pub share: Option<(String, String)>,
+    /// Correlate delayed previews with their exact choice of project and audience.
+    pub share_request: u64,
+    pub preparing_share: bool,
+    /// A retry can distinguish a new failure from an older notice still on screen.
+    pub failed_updates: u64,
     /// The last thing that went wrong, in the person's words.
     pub notice: Option<String>,
+    pub coding_choices: Option<Result<Vec<String>, String>>,
     /// How many notes have been answered, and the last answer: the project
     /// and whether the note was kept.
     pub note_answers: u64,
@@ -736,6 +810,7 @@ pub struct ProjectsState {
 impl ProjectsState {
     pub fn apply(&mut self, event: &ProjectEvent) {
         match event {
+            ProjectEvent::CodingProjects(choices) => self.coding_choices = Some(choices.clone()),
             ProjectEvent::Loaded(projects) => {
                 self.book = ProjectBook::new(projects.clone());
                 self.loaded = true;
@@ -743,6 +818,10 @@ impl ProjectsState {
             }
             ProjectEvent::Changed(project) => {
                 // What was written out for sharing no longer matches it.
+                if self.open.as_deref() == Some(&project.id) {
+                    self.share_request = self.share_request.wrapping_add(1);
+                    self.preparing_share = false;
+                }
                 if self.share.as_ref().is_some_and(|(id, _)| *id == project.id) {
                     self.share = None;
                 }
@@ -766,10 +845,15 @@ impl ProjectsState {
                 }
                 self.notice = (!problems.is_empty()).then(|| problems.join(" "));
             }
-            ProjectEvent::ShareReady { id, text } => {
-                self.share = Some((id.clone(), text.clone()));
+            ProjectEvent::ShareReady { id, request, text } => {
+                if self.share_request == *request && self.open.as_ref() == Some(id) {
+                    self.preparing_share = false;
+                    self.share = Some((id.clone(), text.clone()));
+                }
             }
             ProjectEvent::Failed { id, message } => {
+                self.preparing_share = false;
+                self.failed_updates = self.failed_updates.saturating_add(1);
                 if id.is_none() || self.adding == *id {
                     self.adding = None;
                 }
@@ -911,6 +995,49 @@ mod tests {
         )
         .unwrap();
         book
+    }
+
+    #[test]
+    fn a_new_group_note_needs_the_same_space_as_any_other_source() {
+        let mut book = book();
+        let files = (0..MAX_PROJECT_SOURCES)
+            .map(|i| file(&format!("/data/garden/item-{i}.txt")))
+            .collect();
+        let full = book.add_sources("garden", None, files, NOW).unwrap();
+        assert!(full.ensure_source_space().is_err());
+        let note = JoinedProject {
+            shared: "ab".repeat(32),
+            by: "Ann".into(),
+            note: "/data/garden/shared.txt".into(),
+            written: "sample".into(),
+        };
+        assert!(
+            book.set_joined("garden", Path::new("/data/garden"), note, NOW)
+                .is_err()
+        );
+        assert_eq!(book.get("garden"), Some(&full));
+    }
+
+    #[test]
+    fn refreshing_only_accepts_a_live_enabled_source_and_uses_the_stored_root() {
+        let mut book = book();
+        let folder = Path::new("/home/a/Documents/Kitchen");
+        let copy = Path::new("/data/kitchen/quote.pdf");
+        assert_eq!(book.refresh_root("kitchen", folder).unwrap(), folder);
+        assert_eq!(
+            book.refresh_root("kitchen", copy).unwrap(),
+            Path::new("/data/kitchen")
+        );
+        assert!(book.refresh_root("garden", folder).is_err());
+        assert!(book.refresh_root("kitchen", &folder.join("other")).is_err());
+        assert!(
+            book.refresh_root("kitchen", Path::new("/data/kitchen"))
+                .is_err()
+        );
+        book.set_source_on("kitchen", copy, false, NOW).unwrap();
+        assert!(book.refresh_root("kitchen", copy).is_err());
+        book.delete("kitchen", NOW).unwrap();
+        assert!(book.refresh_root("kitchen", folder).is_err());
     }
 
     #[test]

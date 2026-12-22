@@ -148,25 +148,51 @@ impl WorkspaceState {
             .map(|prompt| self.prompt_command(&prompt))
     }
 
+    pub fn is_local_project_request(&self, prompt: &str) -> bool {
+        self.room.is_ordinary()
+            && self
+                .chat_project()
+                .is_some_and(|p| p.request(prompt).is_some())
+    }
+
+    /// The composer checks the arguments of /team before it opens another
+    /// chat so a document question keeps the current project's scope.
+    pub fn is_project_document_request(&self, prompt: &str) -> bool {
+        self.chat_project().is_some()
+            && (crate::projects::documents_only(prompt)
+                || prompt.split_whitespace().next().is_some_and(|word| {
+                    ["/search-files", "/find-files", "/file-search"]
+                        .iter()
+                        .any(|alias| word.eq_ignore_ascii_case(alias))
+                }))
+    }
+
     /// The command carries its conversation and bounded context, so navigation
     /// between reduction and dispatch cannot redirect a queued follow-up.
     pub fn prompt_command(&self, prompt: &str) -> Command {
-        if let Some(prompt) = self.team_prompt(prompt) {
+        let team = self.team_prompt(prompt);
+        let prompt = team.unwrap_or(prompt);
+        // A request for just the project's documents uses the scoped reader
+        // for this turn even if a team or an earlier attachment is present.
+        let linked = self.is_project_document_request(prompt);
+        let context = crate::ConversationContext::before_current_turn(&self.messages)
+            .in_project(self.chat_project());
+        if team.is_some() && !linked {
             return Command::Teams(crate::teams::TeamCommand::Run {
                 session_id: self.session_id.clone(),
                 prompt: prompt.to_owned(),
-                context: crate::ConversationContext::before_current_turn(&self.messages),
+                context,
                 room: self.room.clone(),
             });
         }
-        let context = Some(crate::ConversationContext::before_current_turn(
-            &self.messages,
-        ));
-        if let Some(message) = self
-            .messages
-            .iter()
-            .rev()
-            .find(|message| !message.attachments.is_empty())
+        let context = Some(context);
+        if !linked
+            && !self.is_local_project_request(prompt)
+            && let Some(message) = self
+                .messages
+                .iter()
+                .rev()
+                .find(|message| !message.attachments.is_empty())
         {
             Command::RunWithFiles {
                 session_id: self.session_id.clone(),
@@ -198,6 +224,49 @@ impl WorkspaceState {
 mod tests {
     use super::*;
     use crate::{AgUiEvent, Timestamp};
+
+    #[test]
+    fn project_document_questions_use_the_scoped_reader_even_in_a_team_chat() {
+        let mut state = WorkspaceState::new(1);
+        let room = crate::teams::TeamRoom::direct("sam");
+        state.set_room(room.clone());
+        let ask_team = |state: &WorkspaceState, prompt: &str| {
+            assert!(matches!(state.prompt_command(prompt), Command::Teams(_)));
+        };
+        ask_team(&state, "Ask files: When is it due?");
+        state
+            .projects
+            .book
+            .create("test", "Test", Timestamp(1))
+            .unwrap();
+        state
+            .projects
+            .book
+            .add_chat("test", &state.session_id, Timestamp(2))
+            .unwrap();
+        for prompt in [
+            "Ask files: When is it due?",
+            "/search-files When is it due?",
+            "/find-files When is it due?",
+            "/FILE-SEARCH\tWhen is it due?",
+            "When is it due according to the linked documents?",
+            "/team Ask files: When is it due?",
+        ] {
+            let Command::RunPrompt {
+                session_id,
+                prompt: sent,
+                context: Some(context),
+            } = state.prompt_command(prompt)
+            else {
+                panic!("expected a scoped document lookup for {prompt}");
+            };
+            assert_eq!(session_id, state.session_id);
+            assert_eq!(sent, prompt.trim_start_matches("/team "));
+            assert_eq!(context.expected_project(), Some("test"));
+        }
+        assert_eq!(state.room, room);
+        ask_team(&state, "What do you think?");
+    }
 
     #[test]
     fn reconnecting_only_follows_the_running_turn_and_never_enters_history() {

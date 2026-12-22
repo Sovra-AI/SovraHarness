@@ -2,6 +2,7 @@
 //! store, writes copies the user asked to keep, and prepares browser views.
 //! Without a store the library still works for the session, in memory.
 
+mod for_chat;
 mod hosting;
 mod knowledge_map;
 mod project;
@@ -92,7 +93,14 @@ impl ArtifactRuntime {
     }
 
     /// The `save_artifact` tool's persistence, for agents.
-    pub(crate) fn saver(&self) -> ArtifactSaver {
+    pub(crate) fn saver(
+        &self,
+        session: &str,
+        gate: &crate::projects::ProjectGate,
+    ) -> ArtifactSaver {
+        let session = session.to_owned();
+        let chat_gate = gate.clone();
+        let deploy_gate = gate.clone();
         let runtime = self.clone();
         let hosting = self.clone();
         let searching = self.clone();
@@ -121,9 +129,25 @@ impl ArtifactRuntime {
             tokio::task::spawn_blocking(move ||sovra_core::knowledge_analysis::analyze(&text,&options,&crate::user_zone()))
             .await.map_err(|_|"Analysis was interrupted.".to_owned())?.map_err(str::to_owned)
         })
-        .with_lookup(move |query,lang|{let runtime=searching.clone();async move{runtime.excerpts(query,lang).await}})
+        .with_lookup(move |query,lang|{
+            let runtime=searching.clone();
+            let chat=session.clone();
+            let gate=chat_gate.clone();
+            async move{
+                let mut results=runtime.excerpts(query,lang).await?;
+                let library=runtime.library().await;
+                let library=library.as_ref().ok_or(COULD_NOT_OPEN)?;
+                let book=gate.book().await?;
+                results.retain(|r|{
+                    let sovra_core::knowledge_analysis::Citation::Artifact{id,..}=&r.citation else {return false};
+                    library.get(id).is_some_and(|a|book.allows_artifact(&chat,&a.source.session_id))
+                });
+                Ok(results)
+            }
+        })
         .with_deployer(move |id, session| {
             let runtime = hosting.clone();
+            let gate=deploy_gate.clone();
             async move {
                 let id = if id.is_empty() {
                     runtime
@@ -146,6 +170,10 @@ impl ArtifactRuntime {
                 } else {
                     id
                 };
+                let item=runtime.get(&id).await.ok_or("This saved website is unavailable.")?;
+                if !gate.book().await?.allows_artifact(&session,&item.source.session_id) {
+                    return Err("Choose a saved website available in this chat.".into());
+                }
                 let event = if runtime.get(&id).await.is_some_and(|a| a.kind == ArtifactKind::Project) { runtime.run_project(&id, &session).await } else { runtime.deploy(&id).await };
                 let result = match &event {
                     ArtifactEvent::Deployed { url, .. } => Ok(url.clone()),

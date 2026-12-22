@@ -326,6 +326,14 @@ pub struct AgentStart {
 /// Requests from the Code tab to the runtime.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeCommand {
+    /// Only workspace names and keys. Does not open a session.
+    ListProjects,
+    /// Open the latest live session of a link. Only a folder newly chosen by
+    /// the person (`add_to`) can start a workspace and add a link to Projects.
+    OpenLinked {
+        folder: String,
+        add_to: Option<String>,
+    },
     Load,
     Open {
         folder: String,

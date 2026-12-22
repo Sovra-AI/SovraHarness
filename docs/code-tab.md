@@ -14,6 +14,24 @@ all side by side on the **Agents** page, is in
 
 Developer words (diff, commit, subagent) are used on the Code tab only.
 
+## Link Code to a project
+
+Open [Projects](projects.md), choose the project you want and press
+**Add → Coding project**. Find your folder and press **Link**, then **Done**.
+You can link several coding projects. For a folder you have not opened in
+Code yet, press **Choose folder…**. Pick an existing folder on this computer,
+even an empty one. Sovra opens it in Code and adds the link.
+
+Under **Coding projects**, press a folder's name to return to its most recently
+opened active session. Copies of the same project share a link. If you archived
+every session, choose the folder again to start a new one. **Unlink** removes
+only the shortcut. It leaves your files and Code sessions in place.
+
+Project chats can see the names of linked coding projects. To let them read
+the files, use **Add → Folder** separately. Unlinking leaves that choice alone.
+Code keeps its own permissions. Linking a project sends no request to a coding
+helper and gives a group no access to the folder.
+
 ## Four steps
 
 1. **Start.** On the Code page press **Choose a folder…** (an empty folder is fine). You are

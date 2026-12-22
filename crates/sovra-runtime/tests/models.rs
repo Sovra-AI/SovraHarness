@@ -1080,6 +1080,106 @@ fn attachment_reply(model: &str) -> Reply {
 }
 
 #[tokio::test]
+async fn project_lookups_ignore_previous_attachments_even_with_a_team_prefix() {
+    use sovra_core::projects::{ProjectCommand, ProjectEvent};
+    let server = Server::new(|request| {
+        if request.path == "/v1/models" {
+            return Reply::json(&json!({"data":[{"id":"chat"}]}));
+        }
+        attachment_reply("chat")
+    });
+    let mut connection = ModelConnection::new("files", ProviderKind::OpenAiCompatible);
+    connection.base_url = format!("{}/v1", server.url());
+    let fixture = Fixture::new(connection, None);
+    let client = sovra_runtime::start_with_files(
+        "test",
+        AgentConfig::default(),
+        None,
+        Some(ModelsConfig {
+            laya: None,
+            readiness: None,
+            repository: fixture.repo.clone(),
+            providers: vec![Arc::new(CompatibleProvider)],
+        }),
+        Some(Arc::new(AttachmentFixture)),
+    )
+    .unwrap();
+    catalog(&client).await;
+    send(
+        &client,
+        ModelCommand::Activate {
+            key: ModelKey {
+                connection_id: "files".into(),
+                model_id: "chat".into(),
+            },
+        },
+    );
+    event(
+        &client,
+        |e| matches!(e, Event::Models(ModelEvent::PreferencesChanged(p)) if p.active.is_some()),
+    )
+    .await;
+
+    let mut state = sovra_core::WorkspaceState::new(1);
+    client
+        .send(Command::Projects(ProjectCommand::Create {
+            id: "test".into(),
+            name: "Test".into(),
+            chat: Some(state.session_id.clone()),
+        }))
+        .unwrap();
+    let changed = event(&client, |e| {
+        matches!(e, Event::Projects(ProjectEvent::Changed(_)))
+    })
+    .await;
+    assert!(state.apply_event(&changed).is_none());
+    assert!(state.chat_project().is_some());
+    let finished = |e: &Event| matches!(e, Event::AgentCompleted { .. } | Event::AgentError { .. });
+    client
+        .send(Command::RunWithFiles {
+            session_id: state.session_id.clone(),
+            prompt: "Read this invoice".into(),
+            context: Some(
+                sovra_core::ConversationContext::default().in_project(state.chat_project()),
+            ),
+            attachment_ids: vec!["test-document".into()],
+        })
+        .unwrap();
+    let result = event(&client, finished).await;
+    assert!(matches!(result, Event::AgentCompleted { .. }), "{result:?}");
+    {
+        let mut requests = server.requests.lock().unwrap();
+        assert!(
+            requests
+                .iter()
+                .any(|r| r.body.to_string().contains("93 dirhams"))
+        );
+        requests.clear();
+    }
+    for prompt in [
+        "Show board",
+        "List project files",
+        "/team Ask files: What is the total?",
+    ] {
+        client.send(state.prompt_command(prompt)).unwrap();
+        let result = event(&client, finished).await;
+        assert!(matches!(result, Event::AgentCompleted { .. }), "{result:?}");
+    }
+    stop(client).await;
+    let requests = server.requests.lock().unwrap();
+    let calls = requests
+        .iter()
+        .filter(|r| r.path.ends_with("chat/completions"))
+        .collect::<Vec<_>>();
+    assert_eq!(calls.len(), 1, "board and file lists should stay local");
+    let request = calls[0].body.to_string();
+    assert!(request.contains("What is the total?"));
+    assert!(!request.contains("93 dirhams"));
+    assert!(!request.contains("read_attachment"));
+    assert!(!request.contains("web_search"));
+}
+
+#[tokio::test]
 async fn purpose_assignment_keeps_chat_model_and_sends_real_images_and_document_evidence() {
     use sovra_core::files::ModelPurpose;
     let server = Server::new(|request| {

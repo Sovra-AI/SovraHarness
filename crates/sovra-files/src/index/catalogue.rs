@@ -35,8 +35,12 @@ pub(super) fn query(db: &mut Connection, query: &CatalogQuery) -> Result<Catalog
         )
         .map_err(|e| db_error(&e))?;
     let key = digest(
-        &serde_json::to_vec(&query.filter)
-            .map_err(|_| IndexError("Invalid catalogue filters.".into()))?,
+        &serde_json::to_vec(&(
+            &query.filter,
+            &query.filter.hidden,
+            &query.filter.only_files,
+        ))
+        .map_err(|_| IndexError("Invalid catalogue filters.".into()))?,
     );
     if let Some(cursor) = &query.cursor
         && (cursor.revision != revision || cursor.filter_key != key)
@@ -240,6 +244,17 @@ fn filter(filter: &CatalogFilter) -> Result<(String, Vec<Value>), IndexError> {
         write!(
             sql,
             " AND f.root_id IN (SELECT value FROM json_each({parameter}))"
+        )
+        .expect("SQL fragment");
+    }
+    if let Some((root, paths)) = &filter.only_files {
+        let paths = serde_json::to_string(paths)
+            .map_err(|_| IndexError("Invalid project file list.".into()))?;
+        let root = bind(&mut values, root.clone().into());
+        let names = bind(&mut values, paths.into());
+        write!(
+            sql,
+            " AND (f.root_id!={root} OR f.path IN (SELECT value FROM json_each({names})))"
         )
         .expect("SQL fragment");
     }

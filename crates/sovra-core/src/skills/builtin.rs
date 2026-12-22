@@ -45,7 +45,7 @@ impl Skill {
             "index-folder" => "Connect folders on your computer",
             "help" => "Browse all skills & shortcuts",
             "new" => "Start a fresh chat",
-            "projects" => "Keep chats and files for one thing together",
+            "projects" => "Keep chats, files and tasks together",
             "models" => "Choose or connect your AI",
             "explore-knowledge" => "Explore your connected sources",
             "knowledge" => "See what Sovra remembers",
@@ -191,7 +191,7 @@ impl Skill {
                 "/help ".to_owned(),
             ),
             "projects" => (
-                "Start a project called Kitchen refit, add the folder with the quotes and plans, then ask which quote is the best value.".to_owned(),
+                "Add your quotes to Kitchen refit. Ask “Which quote costs least according to the documents?” Then type “Add a card: Check delivery dates”.".to_owned(),
                 "/projects Kitchen refit".to_owned(),
             ),
             "new" => (
@@ -585,7 +585,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "projects",
             "Projects",
-            "Name what you are working on and keep its chats, files and notes together. What you say in a project stays in it.",
+            "Keep chats, files, notes and saved work together. Ask for answers with document references. Open Board to track tasks or type “Show board” and “Move card 1 to Done” in a project chat. Link a coding project with Add. Share lets you choose a group and review a copy. From regular chat, try @project Kitchen refit: What files are in this project?",
             SkillAction::Projects,
             &["new-project", "my-projects"],
         ),
@@ -1176,7 +1176,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         procedure(
             "search-files",
             "Search indexed folders",
-            "Ask in your own words. Sovra reads the folders you connected and shows the sentence it found, without you naming a file. On Your folders, press Save this answer to keep that wording, the file, the lines, and the day that version was read. A later edit of the file does not replace what you saved.",
+            "Ask in your own words. Sovra reads the folders you connected and shows the sentence it found, without you naming a file. In a project chat, ask about linked documents to get file names and extracted line references. On Your folders, press Save this answer to keep that wording, the file, the lines, and the day that version was read. A later edit of the file does not replace what you saved.",
             "Files",
             &["find-files", "file-search"],
             &[

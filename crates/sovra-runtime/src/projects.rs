@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
-use sovra_core::file_index::{FileIndex, IndexCommand};
+use sovra_core::file_index::{FileIndex, IndexCommand, IndexEvent, IndexStatus};
 use sovra_core::group::MAX_SHARED_ARTIFACT_BYTES;
 use sovra_core::projects::{
     FileScope, JoinedProject, MAX_PROJECT_NAME, MAX_PROJECT_NOTE, PROJECT_RECORD, Project,
@@ -20,6 +20,7 @@ use sovra_core::projects::{
 use sovra_core::{Command, Event, MemoryStore};
 use tokio::sync::watch;
 
+mod chat;
 mod files;
 #[cfg(test)]
 mod tests;
@@ -82,11 +83,6 @@ impl ProjectGate {
 
     pub(crate) async fn files(&self, session: Option<&str>) -> Result<FileScope, String> {
         Ok(self.book().await?.files_for(session))
-    }
-
-    /// What the AI is told about the project this chat is in.
-    pub(crate) async fn guidance(&self, session: &str) -> Option<String> {
-        self.book().await.ok()?.guidance(session)
     }
 
     fn publish(&self, book: Option<ProjectBook>) {
@@ -202,7 +198,11 @@ impl Shared {
         change: impl FnOnce(&mut ProjectBook) -> Result<Vec<Project>, ProjectError>,
     ) -> bool {
         let _in_order = self.telling.lock().await;
-        match self.apply(change) {
+        self.report_change(id, self.apply(change)).await
+    }
+
+    async fn report_change(&self, id: Option<&str>, result: Result<Vec<Project>, String>) -> bool {
+        match result {
             Ok(changed) => {
                 for (at, project) in changed.iter().enumerate() {
                     // One step can touch a project twice; only its final state
@@ -251,6 +251,64 @@ impl Shared {
         if note {
             self.say(ProjectEvent::NoteAnswered { id, kept }).await;
         }
+    }
+
+    async fn refresh_source(&self, id: &str, path: &Path) -> Result<(), String> {
+        let book = self.gate.book().await?;
+        let root = book.refresh_root(id, path).map_err(|error| error.0)?;
+        let Some(index) = &self.services.index_commands else {
+            return Err(
+                "File search is unavailable in this session. Reopen Sovra and try again.".into(),
+            );
+        };
+        // One missing copy must not mark every other note in its folder as failed.
+        if path != root
+            && !tokio::fs::symlink_metadata(path)
+                .await
+                .is_ok_and(|info| info.is_file())
+        {
+            return Err("This copy is missing or could not be read. Add it again.".into());
+        }
+        let report = |status| {
+            self.events.send(Event::FileIndex(IndexEvent::RootRequest {
+                path: root.to_path_buf(),
+                status,
+            }))
+        };
+        let _ = report(IndexStatus::Pending).await;
+        // An attachment may have moved or become a link since it was saved.
+        // Never follow it to a different folder. Recheck the book after IO.
+        if !tokio::fs::canonicalize(root)
+            .await
+            .is_ok_and(|resolved| resolved == root)
+        {
+            let _ = report(IndexStatus::Failed).await;
+            return Err(
+                "This item moved or could not be read. Check its location and try again.".into(),
+            );
+        }
+        let current = self.gate.book().await;
+        if !current
+            .as_ref()
+            .is_ok_and(|book| book.refresh_root(id, path).ok() == Some(root))
+        {
+            let _ = report(IndexStatus::Failed).await;
+            return Err(
+                "This project changed. Check which items are switched on and try again.".into(),
+            );
+        }
+        // Sending a public FileIndex command would also connect this root
+        // to ordinary chats. Only the project's private queue may see it.
+        if index
+            .try_send(IndexCommand::AddRoot {
+                path: root.to_path_buf(),
+            })
+            .is_err()
+        {
+            let _ = report(IndexStatus::Failed).await;
+            return Err("File search is busy or stopped. Please try again.".into());
+        }
+        Ok(())
     }
 
     /// Checks and copies on a blocking worker, then adds what worked.
@@ -485,10 +543,17 @@ impl Shared {
         person: String,
         with_saved: bool,
         chats: Vec<String>,
+        request: u64,
+        board: bool,
     ) {
-        let result = self.share_text(&id, &person, with_saved, &chats).await;
+        let result = self
+            .share_text(&id, &person, with_saved, &chats, board)
+            .await;
         match result {
-            Ok(text) => self.say(ProjectEvent::ShareReady { id, text }).await,
+            Ok(text) => {
+                self.say(ProjectEvent::ShareReady { id, request, text })
+                    .await;
+            }
             Err(message) => self.failed(Some(&id), message).await,
         }
     }
@@ -499,6 +564,7 @@ impl Shared {
         person: &str,
         with_saved: bool,
         chats: &[String],
+        board: bool,
     ) -> Result<String, String> {
         const UNREADABLE: &str = "Part of this project could not be read. Nothing was shared.";
         let book = self.gate.book().await?;
@@ -515,6 +581,15 @@ impl Shared {
                 .is_some_and(|joined| joined.note == source.path);
             if source.kind != SourceKind::Note || from_group || !source.on {
                 continue;
+            }
+            let metadata = tokio::fs::symlink_metadata(&source.path)
+                .await
+                .map_err(|_| UNREADABLE)?;
+            if !metadata.is_file()
+                || metadata.len() > MAX_SHARED_ARTIFACT_BYTES as u64
+                || source.path.parent() != project.home.as_deref()
+            {
+                return Err(UNREADABLE.into());
             }
             let text = tokio::fs::read_to_string(&source.path)
                 .await
@@ -541,16 +616,24 @@ impl Shared {
             }
             for chat in chats.iter().filter(|chat| project.chats.contains(chat)) {
                 let thread = store.chat_thread(chat).await.map_err(|_| UNREADABLE)?;
-                if let Some(thread) = thread {
-                    spoken.push(chat_piece(&thread, person));
-                }
+                let thread = thread
+                    .filter(sovra_core::ChatThread::is_active)
+                    .ok_or(UNREADABLE)?;
+                spoken.push(chat_piece(&thread, person));
             }
         }
-        shared_text(project, &notes, &saved, &spoken).map_err(|error| error.0)
+        shared_text(project, board, &notes, &saved, &spoken).map_err(|error| error.0)
     }
 
     /// Keeps what a group shared as a note in a project of this computer's own.
-    async fn join(&self, id: String, name: String, by: String, version: String, text: String) {
+    async fn join(
+        self: Arc<Self>,
+        id: String,
+        name: String,
+        by: String,
+        version: String,
+        text: String,
+    ) {
         if text.trim().is_empty() || text.len() > MAX_SHARED_ARTIFACT_BYTES {
             return self
                 .failed(Some(&id), "This shared project could not be added.".into())
@@ -569,6 +652,9 @@ impl Shared {
         } else {
             name
         };
+        // An add running in the background must not take the last slot
+        // between checking for room and keeping the person's changed copy.
+        let in_order = self.telling.lock().await;
         let known = match self.gate.book().await {
             Ok(book) => {
                 let known = book.get(&id).cloned();
@@ -592,70 +678,102 @@ impl Shared {
                 .await;
         }
         let fresh = known.is_none();
-        let written = self.home(&id).and_then(|home| {
+        let worker = self.clone();
+        let for_id = id.clone();
+        let written = tokio::task::spawn_blocking(move || {
+            let home = worker.home(&for_id)?;
+            let previous = known.as_ref().and_then(|project| {
+                let joined = project.joined.as_ref()?;
+                let source = project.sources.iter().find(|s| s.path == joined.note)?;
+                Some((project, joined, source.on))
+            });
             let mut kept = None;
-            let note = match known.as_ref().and_then(|project| project.joined.as_ref()) {
-                Some(joined) => {
-                    // Words the person changed stay, as a note of their own.
-                    let edited = std::fs::read(&joined.note)
-                        .is_ok_and(|now| fingerprint(&now) != joined.written);
-                    if edited {
-                        let own = free_path(&home, &note_file_name("My changed copy"))?;
-                        if let Err(error) = std::fs::rename(&joined.note, &own) {
-                            let _ = std::fs::remove_file(&own);
-                            return Err(reason(&error));
-                        }
-                        kept = Some(own);
-                    }
-                    joined.note.clone()
+            let note = if let Some((project, joined, on)) = previous {
+                // Never overwrite an unreadable copy or follow a link.
+                if joined.note.parent() != Some(home.as_path()) {
+                    return Err(
+                        "This shared note moved. Check its location and try again.".to_owned()
+                    );
                 }
-                None => free_path(&home, &note_file_name(&format!("From {by}")))?,
+                let edited = match std::fs::symlink_metadata(&joined.note) {
+                    Ok(info) if info.is_file() => {
+                        let bytes = std::fs::read(&joined.note).map_err(|error| reason(&error))?;
+                        fingerprint(&bytes) != joined.written
+                    }
+                    Ok(_) => return Err("This shared note is no longer a file.".to_owned()),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                    Err(error) => return Err(reason(&error)),
+                };
+                if edited {
+                    project.ensure_source_space().map_err(|error| error.0)?;
+                    let own = free_path(&home, &note_file_name("My changed copy"))?;
+                    if let Err(error) = std::fs::rename(&joined.note, &own) {
+                        let _ = std::fs::remove_file(&own);
+                        return Err(reason(&error));
+                    }
+                    kept = Some(ProjectSource {
+                        path: own,
+                        kind: SourceKind::Note,
+                        on,
+                        shared: false,
+                    });
+                }
+                joined.note.clone()
+            } else {
+                if let Some(project) = &known {
+                    project.ensure_source_space().map_err(|error| error.0)?;
+                }
+                free_path(&home, &note_file_name(&format!("From {by}")))?
             };
             if let Err(error) = std::fs::write(&note, &text) {
-                if fresh {
-                    // The name was only just taken for this.
+                if let Some(own) = kept {
+                    let _ = std::fs::rename(own.path, &note);
+                } else if previous.is_none() {
                     let _ = std::fs::remove_file(&note);
-                    let _ = std::fs::remove_dir(&home);
+                    if fresh {
+                        let _ = std::fs::remove_dir(&home);
+                    }
                 }
                 return Err(reason(&error));
             }
-            Ok((home, note, kept))
-        });
-        let (home, note, kept) = match written {
-            Ok(written) => written,
-            Err(message) => return self.failed(Some(&id), message).await,
+            let joined = JoinedProject {
+                shared: version,
+                by,
+                note,
+                written: fingerprint(text.as_bytes()),
+            };
+            Ok((home, joined, kept))
+        })
+        .await;
+        let (home, joined, kept) = match written {
+            Ok(Ok(written)) => written,
+            Ok(Err(message)) => return self.failed(Some(&id), message).await,
+            Err(error) => {
+                tracing::error!(%error, "adding a shared project stopped");
+                return self
+                    .failed(Some(&id), "Adding stopped unexpectedly. Try again.".into())
+                    .await;
+            }
         };
         let root = home.clone();
-        let new_note = note.clone();
-        let joined = JoinedProject {
-            shared: version,
-            by,
-            note,
-            written: fingerprint(text.as_bytes()),
-        };
-        let added = self
-            .run(Some(&id), |book| {
-                let mut changed = Vec::new();
-                if known.is_none() {
-                    changed.push(book.create(&id, &name, crate::now())?);
-                }
-                changed.push(book.set_joined(&id, &home, joined, crate::now())?);
-                if let Some(path) = kept {
-                    let own = ProjectSource {
-                        path,
-                        kind: SourceKind::Note,
-                        on: true,
-                        shared: false,
-                    };
-                    changed.push(book.add_sources(&id, None, vec![own], crate::now())?);
-                }
-                Ok(changed)
-            })
-            .await;
+        let new_note = joined.note.clone();
+        let result = self.apply(|book| {
+            let mut changed = Vec::new();
+            if fresh {
+                changed.push(book.create(&id, &name, crate::now())?);
+            }
+            changed.push(book.set_joined(&id, &home, joined, crate::now())?);
+            if let Some(own) = kept {
+                changed.push(book.add_sources(&id, None, vec![own], crate::now())?);
+            }
+            Ok(changed)
+        });
+        let added = self.report_change(Some(&id), result).await;
+        drop(in_order);
         if !added && fresh {
             // Nothing is left behind for a project that was not made.
-            let _ = std::fs::remove_file(&new_note);
-            let _ = std::fs::remove_dir(&root);
+            let _ = tokio::fs::remove_file(&new_note).await;
+            let _ = tokio::fs::remove_dir(&root).await;
         }
         if added && let Some(index) = &self.services.index_commands {
             let _ = index.send(IndexCommand::AddRoot { path: root }).await;
@@ -850,12 +968,40 @@ impl ProjectsRuntime {
                     .run(Some(&id), |book| Ok(vec![book.rename(&id, &name, now)?]))
                     .await;
             }
+            ProjectCommand::SetCodeLink { id, folder, linked } => {
+                shared
+                    .run(Some(&id), |book| {
+                        Ok(vec![book.set_code_link(&id, &folder, linked, now)?])
+                    })
+                    .await;
+            }
             ProjectCommand::SetAbout { id, about } => {
                 shared
                     .run(Some(&id), |book| {
                         Ok(vec![book.set_about(&id, &about, now)?])
                     })
                     .await;
+            }
+            ProjectCommand::Board {
+                id,
+                revision,
+                action,
+            } => {
+                shared
+                    .run(Some(&id), |book| {
+                        Ok(vec![book.change_board(&id, revision, action, now)?])
+                    })
+                    .await;
+            }
+            ProjectCommand::RefreshSource { id, path } => {
+                self.jobs.spawn_on(
+                    async move {
+                        if let Err(message) = shared.refresh_source(&id, &path).await {
+                            shared.failed(Some(&id), message).await;
+                        }
+                    },
+                    &self.handle,
+                );
             }
             ProjectCommand::SetSourceOn { id, path, on } => {
                 shared
@@ -908,12 +1054,16 @@ impl ProjectsRuntime {
             }
             ProjectCommand::PrepareShare {
                 id,
+                request,
+                board,
                 person,
                 saved,
                 chats,
             } => {
-                self.jobs
-                    .spawn_on(shared.prepare_share(id, person, saved, chats), &self.handle);
+                self.jobs.spawn_on(
+                    shared.prepare_share(id, person, saved, chats, request, board),
+                    &self.handle,
+                );
             }
             ProjectCommand::Join {
                 id,
