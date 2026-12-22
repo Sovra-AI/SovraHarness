@@ -13,6 +13,12 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.57.1] — 2026-12-22
+
+- **Stay on the page you choose.** A paired phone left on Chat or Code can no
+  longer immediately pull you back when you open Settings or another page on
+  your computer. If you meant to switch back from your phone, tap again.
+
 ## [0.57.0] — 2026-12-22
 
 - Keep drawings visible in Code on small windows with large text.
@@ -5820,7 +5826,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.57.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.57.1...HEAD
+[0.57.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.57.0...v0.57.1
 [0.57.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.56.0...v0.57.0
 [0.56.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.55.0...v0.56.0
 [0.55.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.54.0...v0.55.0
