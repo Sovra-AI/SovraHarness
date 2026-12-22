@@ -708,6 +708,13 @@ pub enum CodeCommand {
         exact: Option<String>,
     },
     RefreshTerminalAgents,
+    ViewTerminalSession {
+        agent: Option<String>,
+    },
+    MessageTerminalSession {
+        agent: String,
+        text: terminal_agents::Message,
+    },
     TerminalSetup {
         provider: terminal_agents::Provider,
         enable: bool,

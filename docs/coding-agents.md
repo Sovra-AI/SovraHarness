@@ -412,10 +412,12 @@ and reported waits. **Live** narrows the list to open external sessions and
 active Sovra tasks. **Saved** finds previous work. **All** clears the status
 filter. **Show more** reveals the next group of results.
 
-Choose a row for details. A helper can be open without working on a task.
-Sovra shows a specific step when the helper reports one. A saved session
-describes earlier work and cannot receive approvals. Activity and titles
-can be missing or out of date. Verify the project and action before deciding.
+Choose a session to read the conversation. Use **Agents** inside a session to
+see its helpers and select one to see what it did. **Open main session**
+takes you back to the conversation that assigned the work. Helpers with
+no verified parent are grouped separately by provider and project.
+A running program can be idle. Activity and titles can be missing or out of
+date. Check the project and action before deciding.
 
 Choose **Live panes** for side-by-side controls for helpers started in Sovra.
 **Overview** returns to the list. The following controls apply to those panes.
@@ -588,7 +590,7 @@ or use `/coding-agents`. Leave your helper running in its original terminal.
 Sovra checks about every five seconds for local sessions in your projects,
 including corresponding folders in linked Git worktrees. When you open
 a checkout as a project it takes priority. The overview reads available
-session information locally. Expanding a row leaves the original program
+session information locally. Opening a row leaves the original program
 and conversation alone. **Git** links open helpers to their worktrees.
 
 | Helper | What Sovra can show when available |
@@ -608,6 +610,33 @@ a process without identifying its conversation. In that case you may see
 an open helper and a separate saved session. Opening a list entry never
 resumes a conversation.
 
+**Read and reply**
+
+Opening an external session shows up to 40 recent public messages and
+activity entries when available. The provider may not have saved every
+turn. Check **Agents** for individual helpers. Use **Back to sessions**
+to return to the list. Follow a notification from the bell to open the
+session that needs you.
+
+- For work started here, use the usual message box.
+- For a recognized Codex thread, **Queue message** uses the installed
+  `codex queue` command with that thread's ID. It asks Codex to resume.
+  Queued means Codex accepted the message. If the session stays idle,
+  open it in Codex. Keep secrets out of command arguments.
+- **Resume and send** asks an installed Claude Code, Grok, Antigravity or
+  OpenCode adapter to reopen the exact saved session. The helper runs in
+  the original folder with its own permissions. Only send if you trust
+  the project. A missing adapter or unsupported session load leaves the
+  message unsent. Check the original app before retrying a timed-out request.
+- If a helper belongs to another session, send instructions to its parent.
+  For an active conversation without a supported message queue, reply
+  in the original app. Sovra never types into another terminal.
+
+**Agents → Connections** lists coding helpers including Google Antigravity
+and OpenCode. Choose a helper to set it up, sign in or start a session.
+Permission requests from supported sessions resumed here appear in their
+conversation. OpenCode's external terminal handles its own permissions.
+
 **Review future requests on Linux**
 
 1. Choose **Agents → Connections**, then **Connect** beside the helper. Review the
@@ -617,7 +646,7 @@ resumes a conversation.
 2. Check the hook in the helper (`/hooks` where available). Trust it only if
    you recognise the Sovra program. Restart the helper if needed. An existing
    prompt stays in its terminal.
-3. When **Needs you** appears, expand the row. Check the folder, tool
+3. When **Needs you** appears, open the session. Check the folder, tool
    and full arguments before choosing **Allow once** or **Decline**.
    Ctrl+Shift+U also finds waiting requests. Check the terminal for the result.
 4. To remove Sovra's hook, choose **Connections → Disconnect**, confirm and

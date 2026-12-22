@@ -55,8 +55,105 @@ impl std::fmt::Debug for Approval {
     }
 }
 
+/// A bounded preview of public conversation turns. Never log message contents.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub role: String,
+    pub text: String,
+}
+
+impl Entry {
+    pub fn checked(role: &str, text: &str) -> Option<Self> {
+        let text = text.trim();
+        if text.is_empty()
+            || text.len() > 256 * 1024
+            || super::visible::hides_something(text)
+            || hooks::sensitive(text)
+            || internal(text)
+            || internal(role)
+            || hooks::sensitive(role)
+            || role.len() > 64
+            || super::visible::hides_something(role)
+        {
+            return None;
+        }
+        let mut preview: String = text.chars().take(4096).collect();
+        if preview.len() < text.len() {
+            preview.push('…');
+        }
+        Some(Self {
+            role: role.to_owned(),
+            text: preview,
+        })
+    }
+}
+
+/// Only complete, readable one-time requests can be offered on the desktop.
+pub fn reviewable(tool: &str, detail: &str) -> bool {
+    !tool.trim().is_empty()
+        && tool.len() <= 160
+        && detail.len() <= 8192
+        && [tool, detail]
+            .iter()
+            .all(|s| !super::visible::hides_something(s) && !hooks::sensitive(s))
+}
+
+fn internal(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        "<system-reminder",
+        "<system_instruction",
+        "<system>",
+        "<developer",
+        "<environment_context",
+        "<instructions>",
+        "<turn_aborted",
+        "<subagent_notification",
+        "<tool_result",
+        "<thinking>",
+    ]
+    .iter()
+    .any(|tag| lower.contains(tag))
+}
+
+impl std::fmt::Debug for Entry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Entry([private])")
+    }
+}
+
+#[derive(Default, Clone, PartialEq, Eq)]
+pub struct Conversation {
+    pub entries: Vec<Entry>,
+    pub sending: bool,
+    pub notice: Option<String>,
+    pub send_label: Option<String>,
+    pub help: String,
+    pub delivered: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Message(pub String);
+
+impl std::fmt::Debug for Conversation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Conversation")
+            .field("entries", &self.entries.len())
+            .field("sending", &self.sending)
+            .finish_non_exhaustive()
+    }
+}
+impl std::fmt::Debug for Message {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Message([private])")
+    }
+}
+
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Agent {
+    pub parent_session_id: Option<String>,
+    pub is_subagent: bool,
+    pub conversation: Option<Arc<Conversation>>,
     /// Provider metadata. A process with no known thread still has a card.
     pub session_id: Option<String>,
     pub title: Option<String>,
@@ -92,6 +189,11 @@ impl std::fmt::Debug for Agent {
 }
 
 impl Agent {
+    pub fn needs_input(&self) -> bool {
+        !self.saved
+            && (!self.approvals.is_empty() || self.activity.as_deref() == Some("Waiting for input"))
+    }
+
     /// Never infer control of a session from the presence of a history record.
     pub fn can_receive_request(&self) -> bool {
         !self.saved && self.pid != 0
@@ -104,6 +206,7 @@ impl Agent {
                 || text.chars().any(char::is_control)
                 || super::visible::hides_something(text)
                 || hooks::sensitive(text)
+                || internal(text)
             {
                 *label = None;
             } else if let Some((end, _)) = text.char_indices().nth(200) {
@@ -153,6 +256,20 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn message_content_is_private_and_control_records_are_excluded() {
+        let entry = Entry::checked("You", "A private message").unwrap();
+        assert!(!format!("{entry:?}").contains("A private"));
+        assert!(Entry::checked("Helper", "<system-reminder>Hidden").is_none());
+        assert!(Entry::checked("You", "bearer sensitive").is_none());
+        let mut a = Agent {
+            title: Some("<system-reminder>".into()),
+            ..Agent::default()
+        };
+        a.check_labels();
+        assert!(a.title.is_none());
+    }
+
     #[test]
     fn saved_session_metadata_is_never_an_approval_target_or_logged() {
         let mut a = Agent {

@@ -191,7 +191,7 @@ impl CodeView {
             self.enter_agents(cx);
         }
         self.overview.panes = true;
-        self.terminals.open = None;
+        self.close_terminal_agent(cx);
         self.panes.focus = Some(id.to_owned());
         self.panes.reveal = Some(id.to_owned());
         self.info = None;
@@ -358,7 +358,7 @@ impl CodeView {
                 self.open_terminal_agent(&id, cx);
             }
             Some((id, false, _)) => {
-                self.terminals.open = None;
+                self.close_terminal_agent(cx);
                 self.visit_agent(&id, window, cx);
             }
             None => self.say("Nobody needs you.".to_owned(), cx),
@@ -423,6 +423,10 @@ impl CodeView {
                 }
             }
             Page::Agents => {
+                if self.terminals.open.is_some() {
+                    self.close_terminal_agent(cx);
+                    return;
+                }
                 if let Some(pane) = self.attended_pane()
                     && !pane.is_focused(window)
                 {
@@ -666,7 +670,7 @@ impl CodeView {
             }
         });
         if overview {
-            let saved = snapshot.terminal.agents.iter().filter(|a| a.saved).count()
+            let saved = session_list::session_count(&snapshot.terminal.agents, true)
                 + snapshot.rows.iter().filter(|r| r.archived).count();
             if saved > 0 {
                 if all.is_empty() && snapshot.terminal.agents.iter().all(|a| a.saved) {
@@ -755,7 +759,7 @@ impl CodeView {
                                 .on_click(cx.listener(
                                     move |view, _, window, cx| {
                                         view.overview.panes = overview;
-                                        view.terminals.open = None;
+                                        view.close_terminal_agent(cx);
                                         view.overview.reset();
                                         view.panes.scroll.scroll_to_item(0);
                                         view.focus.focus(window, cx);
@@ -778,11 +782,7 @@ impl CodeView {
             )
             .children(self.carry_on_all(cx))
             .children(next_request)
-            .children(
-                overview
-                    .then(|| self.terminal_tools(snapshot, cx))
-                    .flatten(),
-            )
+            .children(overview.then(|| self.terminal_tools(cx)))
             .children(self.tell_several_button(all.len(), cx))
             .child(
                 design::primary_button("code-agents-new", "New agent", cx)

@@ -20,7 +20,8 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
 };
 use sovra_core::notifications::{
-    Notification, NotificationAction, NotificationCommand, NotificationKind, when,
+    EXTERNAL_PREFIX, Notification, NotificationAction, NotificationCommand, NotificationKind,
+    agent_key, external_agent, when,
 };
 use sovra_core::updates::{UpdateCommand, UpdateStatus};
 use sovra_core::{Command, NavTab, Timestamp};
@@ -90,8 +91,28 @@ impl Shell {
 
     /// Shows one coding agent, from the bell, a computer notification or a phone.
     pub(crate) fn open_coding_agent(&mut self, session_id: &str, cx: &mut Context<Self>) {
-        self.code_view
-            .update(cx, |view, cx| view.open_agent(session_id, cx));
+        if session_id.starts_with(EXTERNAL_PREFIX) {
+            if crate::remote_control_view::is_remote_input(cx) {
+                return;
+            }
+            let Some(agent) = external_agent(session_id, &self.state.code.board.terminal.agents)
+            else {
+                self.open_notifications(cx);
+                return;
+            };
+            self.code_view.update(cx, |view, cx| {
+                view.open_external_notification(&agent.id, &agent.project, cx);
+            });
+            Self::notification_command(
+                NotificationCommand::MarkRead {
+                    key: agent_key(session_id),
+                },
+                cx,
+            );
+        } else {
+            self.code_view
+                .update(cx, |view, cx| view.open_agent(session_id, cx));
+        }
         self.select_tab(NavTab::Code, cx);
     }
 
@@ -524,6 +545,76 @@ fn row(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::TestAppContext;
+
+    #[gpui_kit::test]
+    fn only_a_local_click_opens_the_current_external_thread(cx: &mut TestAppContext) {
+        use gpui_kit::component::Root;
+        use gpui_kit::{AppContext as _, px, size};
+        use sovra_core::Event;
+        use sovra_core::code::terminal_agents::{Agent, Snapshot};
+        use sovra_core::code::{CodeCommand, CodeEvent};
+        use sovra_core::notifications::{Derived, Deriver, Inbox};
+
+        let (client, commands, _events) = sovra_runtime::Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut view = None;
+        let _window = cx.open_window(size(px(1200.), px(900.)), |window, cx| {
+            let shell = cx.new(|cx| Shell::new(0, window, cx));
+            view = Some(shell.clone());
+            Root::new(shell, window, cx)
+        });
+        let shell = view.unwrap();
+        let event = CodeEvent::TerminalAgents(
+            Snapshot {
+                agents: vec![Agent {
+                    id: "terminal-14-13".into(),
+                    project: "/work".into(),
+                    folder: "/work/other".into(),
+                    activity: Some("Waiting for input".into()),
+                    ..Agent::default()
+                }],
+                ..Snapshot::default()
+            }
+            .into(),
+        );
+        let changes = Deriver::default().observe(&Event::Code(event.clone()), Timestamp(1));
+        let [Derived::Post(note)] = changes.as_slice() else {
+            panic!("expected one notice")
+        };
+        let action = note.action.as_ref().unwrap();
+        cx.update(|cx| {
+            cx.set_app_identity("test.sovra", "Sovra");
+            crate::system_notices::news(note, cx);
+            shell.update(cx, |shell, cx| {
+                shell.state.code.board.apply(&event, Timestamp(1));
+                crate::remote_control_view::set_remote_input(true, cx);
+                shell.run_notification_action(action, cx);
+                crate::remote_control_view::set_remote_input(false, cx);
+                assert_ne!(shell.state.active_tab, NavTab::Code);
+                shell.run_notification_action(action, cx);
+                assert_eq!(shell.state.active_tab, NavTab::Code);
+            });
+        });
+        let mut opened = Vec::new();
+        while let Ok(command) = commands.try_recv() {
+            if let Command::Code(
+                CodeCommand::ChooseProject { folder: target }
+                | CodeCommand::ViewTerminalSession {
+                    agent: Some(target),
+                },
+            ) = command
+            {
+                opened.push(target);
+            }
+        }
+        assert_eq!(opened, ["/work", "terminal-14-13"]);
+        assert_eq!(cx.delivered_system_notifications().len(), 1);
+        let mut pending = vec![note.clone()];
+        cx.update(|cx| crate::system_notices::reconcile(&Inbox::default(), &mut pending, cx));
+        assert_eq!(pending, []);
+        assert_eq!(cx.delivered_system_notifications(), []);
+    }
 
     #[test]
     fn the_bell_says_how_many_are_new() {

@@ -318,7 +318,7 @@ fn summary_of(
         count => Some(format!("{count} {many}")),
     })
     .collect();
-    let live = terminals.agents.iter().filter(|a| !a.saved).count();
+    let live = session_list::session_count(&terminals.agents, false);
     if live > 0 {
         parts.push(format!("{live} live"));
     }
@@ -369,6 +369,7 @@ impl CodeView {
 
     /// The Agents page: everything that is going on.
     pub(crate) fn show_agents(&mut self, cx: &mut Context<Self>) {
+        self.close_terminal_agent(cx);
         self.overview.panes = false;
         self.panes.arriving = Some(self.page == Page::Session);
         self.enter_agents(cx);
@@ -470,10 +471,8 @@ impl CodeView {
             })
             .cloned()
             .collect();
-        let terminals = snapshot
-            .terminal
-            .agents
-            .iter()
+        let terminals = session_list::roots(&snapshot.terminal.agents)
+            .into_iter()
             .filter(|agent| {
                 !agent.saved && !self.archived && terminal_agents::matches(agent, &query)
             })
@@ -1088,7 +1087,7 @@ impl CodeView {
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.panes.focus = None;
         self.overview.clear(window, cx);
-        self.terminals.open = None;
+        self.close_terminal_agent(cx);
         self.archived = false;
         self.dispatch(
             CodeCommand::ChooseProject {
@@ -1105,7 +1104,7 @@ impl CodeView {
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.panes.focus = None;
         self.overview.clear(window, cx);
-        self.terminals.open = None;
+        self.close_terminal_agent(cx);
         self.archived = false;
         self.dispatch(CodeCommand::ShowAllProjects, cx);
         self.after_project_selection(cx);

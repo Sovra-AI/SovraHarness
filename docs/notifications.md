@@ -53,7 +53,10 @@ settings live outside the folder the installer replaces.
   **Open**. News that replaces an item you have not read yet adds one to the bell's
   number, so the number always goes up when something new arrives. Looking at the
   agent marks it read, and answering it anywhere takes the request away. The **Code**
-  page in the sidebar shows how many are waiting. See [Many coding agents at once](coding-agents.md).
+  page in the sidebar shows how many are waiting. For external sessions
+  the bell uses the helper name and status. Open the alert on the computer
+  to go to the matching session. A resolved request disappears.
+  See [Many coding agents at once](coding-agents.md).
 
 ## Rules, and why
 

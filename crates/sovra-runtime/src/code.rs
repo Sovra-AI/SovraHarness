@@ -459,6 +459,8 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::NewBoardProject { .. }
         | CodeCommand::Integrate(_)
         | CodeCommand::RefreshTerminalAgents
+        | CodeCommand::ViewTerminalSession { .. }
+        | CodeCommand::MessageTerminalSession { .. }
         | CodeCommand::TerminalDecision { .. }
         | CodeCommand::TerminalSetup { .. }
         | CodeCommand::GitMap { .. }
@@ -2318,6 +2320,14 @@ impl Actor {
                 .await?;
             }
             CodeCommand::RefreshTerminalAgents => {}
+            CodeCommand::ViewTerminalSession { agent } => {
+                self.watch_session(agent.as_deref());
+                self.publish_terminals().await;
+            }
+            CodeCommand::MessageTerminalSession { agent, text } => {
+                self.message_session(&agent, text.0)?;
+                self.publish_terminals().await;
+            }
             CodeCommand::TerminalSetup { provider, enable } => {
                 self.terminal.configure(provider, enable)?;
             }

@@ -652,7 +652,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "coding-agents",
             "See all your coding agents",
-            "See your coding sessions in one list, including supported helpers you started elsewhere. Check what each helper is doing, switch projects and review requests for your approval.",
+            "Open your coding sessions, see which helpers are working together, read recent messages and reply where supported. Switch projects or review a request from the bell.",
             SkillAction::CodeAgents,
             &["all-agents", "my-agents"],
         ),

@@ -1092,7 +1092,10 @@ impl CodeView {
             );
         let board = state.project_board();
         let mut projects = state.project_entries();
-        for agent in state.board.terminal.agents.iter().filter(|a| !a.saved) {
+        for agent in session_list::roots(&state.board.terminal.agents)
+            .into_iter()
+            .filter(|a| !a.saved)
+        {
             if let Some(project) = projects
                 .iter_mut()
                 .find(|entry| sovra_core::code::projects::same(&entry.folder, &agent.project))

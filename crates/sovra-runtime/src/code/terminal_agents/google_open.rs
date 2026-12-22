@@ -1,5 +1,8 @@
 //! Read provider-owned session indexes from a blocking task. Schema mismatches
 //! leave the process card intact. A recent timestamp alone never proves activity.
+mod dialog;
+pub(super) use dialog::conversation;
+
 use rusqlite::{Connection, OpenFlags, config::DbConfig, limits::Limit};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -26,7 +29,7 @@ pub(super) fn collect(
     }
     let mut saved = Vec::new();
     let google = home.join(".gemini");
-    for folder in ["antigravity-cli", "antigravity", "antigravity-ide"] {
+    for folder in GOOGLE_DIRS {
         let dir = google.join(folder);
         if let Some(db) = database(&dir.join("conversation_summaries.db")) {
             if folder == "antigravity-cli" {
@@ -42,19 +45,28 @@ pub(super) fn collect(
             antigravity(&db, projects, &mut saved);
         }
     }
-    let data = absolute(variables, "XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share"));
-    let database_path = match variables.get("OPENCODE_DB") {
-        None => Some(data.join("opencode/opencode.db")),
-        Some(_) => absolute(variables, "OPENCODE_DB"),
-    };
-    if let Some(db) = database_path.as_deref().and_then(database) {
+    if let Some(db) = opencode_index(home, variables) {
         opencode(&db, projects, &mut saved);
     }
-    let gemini = absolute(variables, "GEMINI_CLI_HOME")
-        .unwrap_or_else(|| home.to_owned())
-        .join(".gemini/tmp");
-    gemini_sessions(&gemini, projects, &mut saved);
+    gemini_sessions(&gemini_root(home, variables), projects, &mut saved);
     merge_live(saved, live)
+}
+
+const GOOGLE_DIRS: [&str; 3] = ["antigravity-cli", "antigravity", "antigravity-ide"];
+
+fn opencode_index(home: &Path, variables: &ConfigVariables) -> Option<Connection> {
+    let data = absolute(variables, "XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share"));
+    let path = match variables.get("OPENCODE_DB") {
+        None => data.join("opencode/opencode.db"),
+        Some(_) => absolute(variables, "OPENCODE_DB")?,
+    };
+    database(&path)
+}
+
+fn gemini_root(home: &Path, variables: &ConfigVariables) -> PathBuf {
+    absolute(variables, "GEMINI_CLI_HOME")
+        .unwrap_or_else(|| home.to_owned())
+        .join(".gemini/tmp")
 }
 
 fn absolute(vars: &ConfigVariables, key: &str) -> Option<PathBuf> {
@@ -105,6 +117,14 @@ pub(super) fn matches_project(folder: &str, projects: &[String]) -> bool {
             .any(|root| Path::new(root).is_absolute() && path.starts_with(root))
 }
 
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 fn record(
     provider: Provider,
     id: String,
@@ -112,12 +132,7 @@ fn record(
     title: String,
     updated_at: u64,
 ) -> Option<Agent> {
-    if id.is_empty()
-        || id.len() > 128
-        || !id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-    {
+    if !valid_id(&id) {
         return None;
     }
     Some(Agent {
@@ -164,12 +179,20 @@ fn presence(_pid: u32, _dir: &Path) -> Option<String> {
     None
 }
 
+fn workspace(uri: &str) -> Option<String> {
+    let url = url::Url::parse(uri).ok()?;
+    if url.scheme() != "file" || url.host().is_some() {
+        return None;
+    }
+    url.to_file_path().ok()?.into_os_string().into_string().ok()
+}
+
 fn antigravity(db: &Connection, projects: &[String], saved: &mut Vec<Agent>) {
     // Child conversations often have only a name. Show the task they
     // belong to only when the recorded workspace list also matches.
     let mut child = db
         .prepare(
-            "SELECT substr(c.agent_name,1,48), substr(p.title,1,128)
+            "SELECT substr(c.agent_name,1,48), substr(p.title,1,128), p.conversation_id
          FROM conversation_summaries c JOIN conversation_summaries p
            ON p.conversation_id = c.parent_conversation_id AND p.workspace_uris = c.workspace_uris
          WHERE c.conversation_id = ?1 AND c.parent_conversation_id != '' LIMIT 1",
@@ -196,13 +219,7 @@ fn antigravity(db: &Connection, projects: &[String], saved: &mut Vec<Agent>) {
         };
         let Some(folder) = paths
             .iter()
-            .filter_map(|uri| {
-                let url = url::Url::parse(uri).ok()?;
-                if url.scheme() != "file" || url.host().is_some() {
-                    return None;
-                }
-                url.to_file_path().ok()?.into_os_string().into_string().ok()
-            })
+            .filter_map(|uri| workspace(uri))
             .find(|path| matches_project(path, projects))
         else {
             continue;
@@ -219,21 +236,30 @@ fn antigravity(db: &Connection, projects: &[String], saved: &mut Vec<Agent>) {
             continue;
         };
         if let Some(mut agent) = record(Provider::Antigravity, id, folder, title, time) {
-            if agent.title.is_none()
-                && let Some(lookup) = child.as_mut()
-                && let Ok((name, task)) = lookup.query_row([agent.session_id.as_deref()], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })
+            if let Some(lookup) = child.as_mut()
+                && let Ok((name, task, parent)) =
+                    lookup.query_row([agent.session_id.as_deref()], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                        ))
+                    })
             {
+                if valid_id(&parent) && agent.session_id.as_ref() != Some(&parent) {
+                    agent.parent_session_id = Some(parent);
+                }
                 let label = if name.is_empty() {
                     "Subagent".to_owned()
                 } else {
                     name
                 };
-                agent.title = Some(if task.is_empty() {
-                    label
-                } else {
-                    format!("{label} · {task}")
+                agent.title.get_or_insert_with(|| {
+                    if task.is_empty() {
+                        label
+                    } else {
+                        format!("{label} · {task}")
+                    }
                 });
             }
             agent.summary = Some(match steps {
@@ -254,7 +280,7 @@ fn antigravity(db: &Connection, projects: &[String], saved: &mut Vec<Agent>) {
 fn opencode(db: &Connection, projects: &[String], saved: &mut Vec<Agent>) {
     let Ok(mut query) = db.prepare(
         "SELECT id, directory, substr(title, 1, 180), time_updated / 1000, summary_files,
-                summary_additions, summary_deletions, parent_id IS NOT NULL
+                summary_additions, summary_deletions, parent_id
            FROM session WHERE time_archived IS NULL AND length(directory) <= 4096
           ORDER BY time_updated DESC LIMIT 512",
     ) else {
@@ -280,6 +306,10 @@ fn opencode(db: &Connection, projects: &[String], saved: &mut Vec<Agent>) {
             continue;
         };
         if let Some(mut agent) = record(Provider::OpenCode, id, folder, title, time) {
+            agent.parent_session_id = row
+                .get::<_, String>(7)
+                .ok()
+                .filter(|id| valid_id(id) && Some(id) != agent.session_id.as_ref());
             if let (Ok(files), Ok(added), Ok(removed)) = (
                 row.get::<_, u32>(4),
                 row.get::<_, u32>(5),
@@ -287,7 +317,7 @@ fn opencode(db: &Connection, projects: &[String], saved: &mut Vec<Agent>) {
             ) {
                 let label = if files == 1 { "file" } else { "files" };
                 agent.summary = Some(format!("{files} {label} · +{added} −{removed}"));
-            } else if matches!(row.get::<_, bool>(7), Ok(true)) {
+            } else if agent.parent_session_id.is_some() {
                 agent.summary = Some("Subagent".into());
             }
             saved.push(agent);
@@ -301,17 +331,48 @@ struct Header {
     session_id: String,
     project_hash: String,
     summary: Option<String>,
+    kind: Option<String>,
+    subagent_metadata: Option<Subagent>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Subagent {
+    parent_session_id: Option<String>,
 }
 
 // Gemini CLI has both hashed and named project directories. Identify the
 // folder by matching the recorded hash to a project path we already know.
 // Only the first JSONL record is metadata. Later records are conversation text.
 fn gemini_sessions(root: &Path, projects: &[String], saved: &mut Vec<Agent>) {
-    let Ok(dirs) = fs::read_dir(root) else { return };
     let hashes: BTreeMap<_, _> = projects
         .iter()
         .map(|path| (crate::download::hex(&Sha256::digest(path.as_bytes())), path))
         .collect();
+    gemini_records(root, |meta, _, time| {
+        if let Some(&path) = hashes.get(&meta.project_hash)
+            && let Some(mut agent) = record(
+                Provider::Gemini,
+                meta.session_id,
+                path.clone(),
+                meta.summary.unwrap_or_default(),
+                time,
+            )
+        {
+            if meta.kind.as_deref() == Some("subagent") {
+                agent.parent_session_id = meta
+                    .subagent_metadata
+                    .and_then(|m| m.parent_session_id)
+                    .filter(|id| valid_id(id) && Some(id) != agent.session_id.as_ref());
+            }
+            saved.push(agent);
+        }
+        false
+    });
+}
+
+fn gemini_records(root: &Path, mut visit: impl FnMut(Header, fs::File, u64) -> bool) {
+    let Ok(dirs) = fs::read_dir(root) else { return };
     let mut remaining = 256;
     for dir in dirs.take(128).flatten() {
         if !dir.file_type().is_ok_and(|t| t.is_dir()) {
@@ -335,7 +396,7 @@ fn gemini_sessions(root: &Path, projects: &[String], saved: &mut Vec<Agent>) {
                 return;
             }
             remaining -= 1;
-            let Ok(file) = fs::File::open(path) else {
+            let Some(file) = dialog::open_local(&path) else {
                 continue;
             };
             let time = file
@@ -345,7 +406,7 @@ fn gemini_sessions(root: &Path, projects: &[String], saved: &mut Vec<Agent>) {
                 .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
                 .map_or(0, |d| d.as_secs());
             let mut header = Vec::new();
-            if BufReader::new(file.take(16_384))
+            if BufReader::new((&file).take(16_384))
                 .read_until(b'\n', &mut header)
                 .is_err()
             {
@@ -354,17 +415,8 @@ fn gemini_sessions(root: &Path, projects: &[String], saved: &mut Vec<Agent>) {
             let Ok(meta) = serde_json::from_slice::<Header>(&header) else {
                 continue;
             };
-            let Some(&path) = hashes.get(&meta.project_hash) else {
-                continue;
-            };
-            if let Some(agent) = record(
-                Provider::Gemini,
-                meta.session_id,
-                path.clone(),
-                meta.summary.unwrap_or_default(),
-                time,
-            ) {
-                saved.push(agent);
+            if visit(meta, file, time) {
+                return;
             }
         }
     }
@@ -384,6 +436,9 @@ fn merge_live(mut saved: Vec<Agent>, live: &mut [Agent]) -> Vec<Agent> {
                 && Path::new(&a.folder) == Path::new(&history.folder)
         }) {
             client.title.clone_from(&history.title);
+            client
+                .parent_session_id
+                .clone_from(&history.parent_session_id);
             client.summary.clone_from(&history.summary);
             client.updated_at = history.updated_at;
             if history.activity.is_some() {
@@ -485,6 +540,8 @@ mod tests {
         antigravity(&db, &[folder.to_string_lossy().into_owned()], &mut agents);
         assert_eq!(agents.len(), 3);
         assert_eq!(agents[0].title, None);
+        assert_eq!(agents[0].parent_session_id, None);
+        assert_eq!(agents[1].parent_session_id.as_deref(), Some("parent"));
         assert_eq!(agents[1].title.as_deref(), Some("Sam · Build search"));
     }
 
@@ -546,6 +603,7 @@ mod tests {
         let saved = collect(&home, &vars, &projects, &mut live);
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].summary.as_deref(), Some("Subagent"));
+        assert_eq!(saved[0].parent_session_id.as_deref(), Some("ses_1"));
         assert_eq!(live[0].title.as_deref(), Some("Build search"));
         assert_eq!(live[0].updated_at, Some(12));
         assert_eq!(live[0].summary.as_deref(), Some("1 file · +7 −2"));

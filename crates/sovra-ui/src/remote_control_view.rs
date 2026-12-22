@@ -417,7 +417,7 @@ pub(crate) fn execute(
     if window.elements().iter().any(|element| {
         element.path().iter().any(|id| {
             matches!(id, gpui_kit::ElementId::Name(name)
-                if name.starts_with("code-private-session-") || name.starts_with("code-private-approval-"))
+                if name.starts_with("code-private-"))
         })
     }) {
         return Err(failure(

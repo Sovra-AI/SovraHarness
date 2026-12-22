@@ -449,6 +449,9 @@ async fn read_output_tail(mut reader: impl AsyncRead + Unpin) -> std::io::Result
 
 /// The pipes to one running engine. Dropping it stops the program and everything
 /// it started.
+#[path = "terminal_agents/delivery.rs"]
+pub(super) mod delivery;
+
 struct Connection {
     outgoing: async_channel::Sender<String>,
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Reply>>>>,

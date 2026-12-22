@@ -1,7 +1,11 @@
-//! A single native session list. Only an expanded row builds its controls.
+//! A single native session list. Opening a row shows its own conversation.
+//! Provider sessions can include a team. Agents started here keep their full workspace.
 //! The side-by-side panes keep their own drafts, scroll position and focus.
+mod detail;
+mod family;
 use super::*;
 use agents::{caption, state_icon};
+use family::families;
 use gpui_kit::prelude::FluentBuilder as _;
 use sovra_core::{
     Timestamp,
@@ -9,6 +13,27 @@ use sovra_core::{
 };
 
 const PAGE: usize = 40;
+
+pub(super) fn session_count(agents: &[Agent], saved: bool) -> usize {
+    families(agents)
+        .iter()
+        .filter(|group| group.saved() == saved)
+        .count()
+}
+
+pub(super) fn roots(agents: &[Agent]) -> Vec<&Agent> {
+    families(agents)
+        .iter()
+        .map(family::Family::default_member)
+        .collect()
+}
+
+fn timestamp(seconds: u64) -> Option<Timestamp> {
+    i64::try_from(seconds)
+        .ok()
+        .filter(|s| *s > 0)
+        .map(|s| Timestamp(s.saturating_mul(1000)))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Filter {
@@ -23,7 +48,7 @@ pub(super) struct View {
     pub(super) panes: bool,
     filter: Filter,
     limit: usize,
-    selected: Option<String>,
+    detail: detail::View,
     scroll: gpui_kit::ScrollHandle,
 }
 
@@ -36,7 +61,7 @@ impl View {
             panes: false,
             filter: Filter::All,
             limit: PAGE,
-            selected: None,
+            detail: detail::View::default(),
             scroll: gpui_kit::ScrollHandle::new(),
         }
     }
@@ -75,6 +100,7 @@ struct Session<'a> {
     description: String,
     updated: Option<Timestamp>,
     saved: bool,
+    count: usize,
 }
 
 impl<'a> Session<'a> {
@@ -105,6 +131,7 @@ impl<'a> Session<'a> {
             description: visible(row.interruption.as_deref().unwrap_or(&row.doing)).into_owned(),
             updated: row.last_active.or((row.since.0 > 0).then_some(row.since)),
             saved: row.archived,
+            count: 1,
         }
     }
 
@@ -137,11 +164,7 @@ impl<'a> Session<'a> {
             .as_deref()
             .map(|s| visible(s).into_owned())
             .unwrap_or_default();
-        let updated = agent
-            .updated_at
-            .and_then(|s| i64::try_from(s).ok())
-            .filter(|s| *s > 0)
-            .map(|s| Timestamp(s.saturating_mul(1000)));
+        let updated = agent.updated_at.and_then(timestamp);
         Self {
             source: Source::External(agent),
             id: &agent.id,
@@ -159,6 +182,7 @@ impl<'a> Session<'a> {
             description,
             updated,
             saved: agent.saved,
+            count: 1,
         }
     }
 
@@ -200,6 +224,9 @@ impl<'a> Session<'a> {
                     sovra_core::code::projects::ProjectEntry::heading,
                 );
             parts.push(project);
+        }
+        if self.count > 1 {
+            parts.push(format!("{} agents", self.count));
         }
         if !self.workspace.is_empty() {
             parts.push(self.workspace.clone());
@@ -277,18 +304,30 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        let reveal = self.terminals.reveal.take();
-        if reveal.is_some() {
-            self.overview.clear(window, cx);
-            self.overview.selected = None;
+        let groups = families(&snapshot.terminal.agents);
+        if let Some(id) = self.terminals.open.as_deref()
+            && let Some((group, agent)) = groups.iter().find_map(|group| {
+                group
+                    .members
+                    .iter()
+                    .copied()
+                    .find(|a| a.id == id)
+                    .map(|agent| (group, agent))
+            })
+        {
+            return self.session_detail(group, agent, snapshot, window, cx);
         }
         let query = self.overview.search.read(cx).value().trim().to_lowercase();
         let mut rows = snapshot
             .rows
             .iter()
             .map(Session::managed)
-            .chain(snapshot.terminal.agents.iter().map(Session::external))
             .filter(|row| row.shown(self.overview.filter, &query))
+            .chain(
+                groups
+                    .iter()
+                    .filter_map(|group| group.listed(self.overview.filter, &query)),
+            )
             .collect::<Vec<_>>();
         // Keep quiet sessions stable even when live activity is arriving.
         rows.sort_by_key(|row| {
@@ -314,14 +353,11 @@ impl CodeView {
             .p(t.space.medium)
             .gap(t.space.small)
             .child(header);
-        let mut before = 1;
         if let Some(settings) = self.terminal_settings(&snapshot.terminal, cx) {
             page = page.child(settings);
-            before += 1;
         }
         if let Some(panel) = self.tell_several_panel(window, cx) {
             page = page.child(panel);
-            before += 1;
         }
         page = page.child(
             div()
@@ -330,14 +366,6 @@ impl CodeView {
                 .flex_shrink_0()
                 .child(self.session_filters(snapshot, cx)),
         );
-        before += 1;
-        if let Some(index) = rows
-            .iter()
-            .position(|row| reveal.as_deref() == Some(row.id))
-        {
-            self.overview.limit = self.overview.limit.max(index + 1);
-            self.overview.scroll.scroll_to_item(before + index);
-        }
         if rows.is_empty() {
             page = page.child(
                 v_flex()
@@ -381,30 +409,20 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        let id = row.id.to_owned();
-        let (key, open, external) = match row.source {
-            Source::External(_) => (
-                format!("code-terminal-row-{id}"),
-                self.terminals.open.as_ref() == Some(&id),
+        let (key, id, external) = match row.source {
+            Source::External(agent) => (
+                format!("code-terminal-row-{}", row.id),
+                agent.id.clone(),
                 true,
             ),
-            Source::Here(_) => (
-                format!("code-overview-row-{id}"),
-                self.terminals.open.is_none() && self.overview.selected.as_ref() == Some(&id),
+            Source::Here(agent) => (
+                format!("code-overview-row-{}", row.id),
+                agent.id.clone(),
                 false,
             ),
         };
         let context = row.context(snapshot);
-        let label = format!(
-            "{} {}. {}. {context}",
-            if open {
-                "Hide details for"
-            } else {
-                "Show details for"
-            },
-            row.title,
-            row.status
-        );
+        let label = format!("Open {}. {}. {context}", row.title, row.status);
         let label = if row.description.is_empty() || row.description == row.title {
             label
         } else {
@@ -432,7 +450,6 @@ impl CodeView {
                     .p(t.space.medium)
                     .accessibility_label(label)
                     .tooltip(row.title.clone())
-                    .toggled(open)
                     .child(
                         h_flex()
                             .w_full()
@@ -460,7 +477,7 @@ impl CodeView {
                                                     .flex_basis(t.layout.card_min_width)
                                                     .sovra_text(TextRole::SectionTitle, cx)
                                                     .whitespace_normal()
-                                                    .when(!open, gpui_kit::Styled::truncate)
+                                                    .truncate()
                                                     .child(row.title.clone()),
                                             )
                                             .child(
@@ -483,37 +500,23 @@ impl CodeView {
                                                     .min_w_0()
                                                     .sovra_text(TextRole::Body, cx)
                                                     .whitespace_normal()
-                                                    .when(!open, gpui_kit::Styled::truncate)
+                                                    .truncate()
                                                     .child(row.description.clone()),
                                             )
                                         },
                                     )
-                                    .child(
-                                        caption(context, cx)
-                                            .when(!open, gpui_kit::Styled::truncate),
-                                    ),
+                                    .child(caption(context, cx).truncate()),
                             )
-                            .child(
-                                Icon::new(if open {
-                                    IconName::ChevronDown
-                                } else {
-                                    IconName::ChevronRight
-                                })
-                                .small(),
-                            ),
+                            .child(Icon::new(IconName::ChevronRight).small()),
                     )
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        view.terminals.open = if external && !open {
-                            Some(id.clone())
+                        if external {
+                            if !crate::remote_control_view::is_remote_input(cx) {
+                                view.open_terminal_agent(&id, cx);
+                            }
                         } else {
-                            None
-                        };
-                        view.overview.selected = if !external && !open {
-                            Some(id.clone())
-                        } else {
-                            None
-                        };
-                        cx.notify();
+                            view.open_agent(&id, cx);
+                        }
                     })),
             );
         if let Source::Here(agent) = row.source
@@ -522,45 +525,8 @@ impl CodeView {
         {
             item = item.children(self.unfinished_note("card", row.id, cx));
         }
-        if open {
-            let mut body = v_flex()
-                .w_full()
-                .min_w_0()
-                .gap(t.space.small)
-                .px(t.space.medium)
-                .pb(t.space.medium)
-                .child(caption(format!("Folder · {}", visible(row.folder)), cx));
-            match row.source {
-                Source::External(agent) => {
-                    body = body.child(self.external_details(agent, snapshot, cx));
-                }
-                Source::Here(agent) => {
-                    let id = agent.id.clone();
-                    if let (Some(brief), Some(ask)) = (&agent.brief, agent.asks.first()) {
-                        body = body
-                            .child(div().w_full().whitespace_normal().child(brief.clone()))
-                            .child(self.ask_actions("overview", agent, ask, cx));
-                    }
-                    body = body.child(
-                        h_flex().flex_wrap().gap(t.space.small).child(
-                            design::button(
-                                format!("code-overview-open-{id}"),
-                                if agent.archived {
-                                    "Restore session"
-                                } else {
-                                    "Open conversation"
-                                },
-                                cx,
-                            )
-                            .on_click(cx.listener(move |view, _, _, cx| view.open_agent(&id, cx))),
-                        ),
-                    );
-                }
-            }
-            item = item.child(body);
-        }
         if let Source::External(agent) = row.source
-            && (agent.title.is_some() || agent.summary.is_some() || open)
+            && (agent.title.is_some() || agent.summary.is_some() || row.count > 1)
         {
             return div()
                 .id(gpui_kit::SharedString::from(format!(

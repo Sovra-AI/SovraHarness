@@ -910,8 +910,9 @@ add one, and a program asks you first.
 
 Already running a coding helper in another terminal on Linux or macOS?
 Open its folder in **Projects** and choose **Agents**. Search across open
-and saved sessions, then expand a row for the task, location and recent
-activity. On Linux, **Agents → Connections** can connect future
+and saved sessions, then open a session to read recent messages, inspect
+its helpers and reply where supported. Use **Agents → Connections** for
+OpenCode or Google Antigravity setup. On Linux you can also connect future
 approval requests. See [Agents in other terminals](coding-agents.md#agents-in-other-terminals).
 
 **Terminal** in the bar (under More in a narrow window) opens your own shell in the

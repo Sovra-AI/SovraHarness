@@ -661,3 +661,135 @@ fn project_reminders_alert_once_survive_restart_and_retract_on_completion() {
         0
     );
 }
+
+mod terminal_news {
+    use super::*;
+    use crate::code::terminal_agents::{Agent, Approval, Snapshot};
+
+    fn session(activity: &str) -> Agent {
+        Agent {
+            id: "private-process".into(),
+            project: "/private-project".into(),
+            folder: "/private-worktree".into(),
+            session_id: Some("private-thread".into()),
+            title: Some("private-title".into()),
+            summary: Some("private-summary".into()),
+            activity: Some(activity.into()),
+            ..Agent::default()
+        }
+    }
+
+    fn scan(deriver: &mut Deriver, agents: Vec<Agent>, time: i64) -> Vec<Derived> {
+        deriver.observe(
+            &Event::Code(CodeEvent::TerminalAgents(
+                Snapshot {
+                    agents,
+                    ..Snapshot::default()
+                }
+                .into(),
+            )),
+            Timestamp(time),
+        )
+    }
+
+    #[test]
+    fn a_waiting_session_has_one_private_notice_and_an_exact_local_route() {
+        let mut d = Deriver::default();
+        let mut waiting = session("Working");
+        waiting.approvals.push(Approval {
+            id: "private-request".into(),
+            tool: "private-tool".into(),
+            detail: "private-command".into(),
+        });
+        let changes = scan(&mut d, vec![waiting.clone(), waiting.clone()], 1);
+        let [Derived::Post(note)] = changes.as_slice() else {
+            panic!("expected one request")
+        };
+        assert_eq!(note.priority, Priority::High);
+        assert!(alerts(note));
+        assert!(!serde_json::to_string(note).unwrap().contains("private"));
+        let Some(NotificationAction::OpenAgent { session_id }) = &note.action else {
+            panic!("expected an agent link")
+        };
+        waiting.id = "new-process".into();
+        let mut other = waiting.clone();
+        other.folder = "/another".into();
+        assert_eq!(
+            external_agent(session_id, std::slice::from_ref(&other)),
+            None
+        );
+        assert_eq!(
+            external_agent(session_id, &[other, waiting.clone()]),
+            Some(&waiting)
+        );
+        assert_eq!(
+            external_agent("external:new-process", std::slice::from_ref(&waiting)),
+            None
+        );
+        assert_eq!(scan(&mut d, vec![waiting], 2), []);
+        assert_eq!(
+            scan(&mut d, vec![], 3),
+            vec![Derived::Retract(note.key.clone())]
+        );
+    }
+
+    #[test]
+    fn dismissing_a_wait_does_not_mute_the_next_one() {
+        let mut d = Deriver::default();
+        let mut inbox = Inbox::default();
+        let ask = session("Waiting for input");
+        let changes = scan(&mut d, vec![ask.clone()], 1);
+        let [Derived::Post(note)] = changes.as_slice() else {
+            panic!("expected a request")
+        };
+        assert_eq!(inbox.post(note.clone(), Timestamp(1)), Posted::Fresh);
+        inbox.apply(
+            &NotificationCommand::Dismiss {
+                key: note.key.clone(),
+            },
+            Timestamp(2),
+        );
+        assert_eq!(scan(&mut d, vec![ask.clone()], 3), []);
+        assert_eq!(
+            scan(&mut d, vec![session("Working")], 4),
+            vec![Derived::Retract(note.key.clone())]
+        );
+        let changes = scan(&mut d, vec![ask], 5);
+        let [Derived::Post(next)] = changes.as_slice() else {
+            panic!("expected another request")
+        };
+        assert_eq!(inbox.post(next.clone(), Timestamp(5)), Posted::Fresh);
+    }
+
+    #[test]
+    fn completion_requires_a_live_transition_and_an_explicit_result() {
+        let mut d = Deriver::default();
+        let mut child = session("Waiting for input");
+        child.is_subagent = true;
+        let mut nested = session("Waiting for input");
+        nested.parent_session_id = Some("parent".into());
+        let mut saved = session("Completed");
+        saved.saved = true;
+        assert_eq!(
+            scan(
+                &mut d,
+                vec![child, nested, session("Completed"), saved.clone()],
+                1
+            ),
+            []
+        );
+        assert_eq!(scan(&mut d, vec![session("Working")], 2), []);
+        assert_eq!(scan(&mut d, vec![saved], 3), []);
+        assert_eq!(scan(&mut d, vec![session("Working")], 4), []);
+        assert_eq!(scan(&mut d, vec![session("Idle")], 5), []);
+        assert_eq!(scan(&mut d, vec![session("Working")], 6), []);
+        let mut finished = session("Idle");
+        finished.summary = Some("Last task completed".into());
+        let changes = scan(&mut d, vec![finished.clone()], 7);
+        let [Derived::Post(note)] = changes.as_slice() else {
+            panic!("expected completion")
+        };
+        assert_eq!(note.priority, Priority::Normal);
+        assert_eq!(scan(&mut d, vec![finished], 8), []);
+    }
+}

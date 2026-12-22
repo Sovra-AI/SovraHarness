@@ -581,7 +581,7 @@ impl Shell {
                     .collect::<Vec<_>>();
                 // News for the computer's own notifications, and an installer
                 // waiting for Sovra to close; both need the window, after the batch.
-                let alerts = batch
+                let mut alerts = batch
                     .iter()
                     .filter_map(|event| match event {
                         sovra_core::Event::Notifications(
@@ -590,6 +590,14 @@ impl Shell {
                         _ => None,
                     })
                     .collect::<Vec<_>>();
+                if let Some(inbox) = batch.iter().rev().find_map(|event| match event {
+                    sovra_core::Event::Notifications(
+                        sovra_core::notifications::NotificationEvent::Inbox(inbox),
+                    ) => Some(inbox),
+                    _ => None,
+                }) {
+                    cx.update(|cx| crate::system_notices::reconcile(inbox, &mut alerts, cx));
+                }
                 // What keeps Sovra running, and requests to show or stop it. They act
                 // on the window itself, so they wait until the shell is free.
                 let presence = batch

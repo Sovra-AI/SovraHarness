@@ -37,8 +37,7 @@ impl View {
 }
 
 pub(super) fn needs_input(agent: &Agent) -> bool {
-    !agent.saved
-        && (!agent.approvals.is_empty() || agent.activity.as_deref() == Some("Waiting for input"))
+    agent.needs_input()
 }
 
 pub(super) fn waiting(terminal: &Terminals) -> usize {
@@ -136,7 +135,16 @@ impl Row {
 
 impl CodeView {
     pub(super) fn open_terminal_agent(&mut self, id: &str, cx: &mut Context<Self>) {
+        if crate::remote_control_view::is_remote_input(cx) {
+            return;
+        }
         self.enter_agents(cx);
+        self.dispatch(
+            CodeCommand::ViewTerminalSession {
+                agent: Some(id.to_owned()),
+            },
+            cx,
+        );
         self.overview.panes = false;
         self.terminals.open = Some(id.to_owned());
         self.terminals.reveal = Some(id.to_owned());
@@ -144,48 +152,83 @@ impl CodeView {
         self.terminals.confirm = None;
     }
 
-    pub(super) fn terminal_tools(
-        &self,
-        snapshot: &Snapshot,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
-        if snapshot.terminal.agents.is_empty()
-            && snapshot.terminal.setup.is_empty()
-            && snapshot.terminal.message.is_none()
-        {
-            return None;
+    pub(crate) fn open_external_notification(
+        &mut self,
+        id: &str,
+        project: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if crate::remote_control_view::is_remote_input(cx) {
+            return;
         }
+        self.archived = false;
+        self.dispatch(
+            CodeCommand::ChooseProject {
+                folder: project.into(),
+            },
+            cx,
+        );
+        self.open_terminal_agent(id, cx);
+    }
+
+    pub(super) fn close_terminal_agent(&mut self, cx: &mut Context<Self>) {
+        self.terminals.reveal = None;
+        if self.terminals.open.take().is_some() {
+            self.dispatch(CodeCommand::ViewTerminalSession { agent: None }, cx);
+        }
+    }
+
+    pub(super) fn send_terminal_message(&mut self, id: &str, text: String, cx: &mut Context<Self>) {
+        if self.terminals.open.as_deref() != Some(id)
+            || crate::remote_control_view::is_remote_input(cx)
+        {
+            return;
+        }
+        self.dispatch(
+            CodeCommand::MessageTerminalSession {
+                agent: id.into(),
+                text: sovra_core::code::terminal_agents::Message(text),
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn terminal_tools(&self, cx: &Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
-        Some(
-            h_flex()
-                .gap(t.space.compact)
-                .flex_wrap()
-                .min_w_0()
-                .child(
-                    design::button("code-terminal-settings", "Connections", cx)
-                        .icon(IconName::Bot)
-                        .ghost()
-                        .tooltip("Manage approval connections")
-                        .selected(self.terminals.settings)
-                        .toggled(self.terminals.settings)
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.terminals.settings = !view.terminals.settings;
-                            view.terminals.confirm = None;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    design::button("code-terminal-refresh", "", cx)
-                        .icon(IconName::RefreshCw)
-                        .ghost()
-                        .accessibility_label("Find terminal agents again")
-                        .tooltip("Find terminal agents again")
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.dispatch(CodeCommand::RefreshTerminalAgents, cx);
-                        })),
-                )
-                .into_any_element(),
-        )
+        h_flex()
+            .gap(t.space.compact)
+            .flex_wrap()
+            .min_w_0()
+            .child(
+                design::button("code-terminal-settings", "Connections", cx)
+                    .icon(IconName::Bot)
+                    .ghost()
+                    .tooltip("Connect coding helpers and review approvals")
+                    .selected(self.terminals.settings)
+                    .toggled(self.terminals.settings)
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        if crate::remote_control_view::is_remote_input(cx) {
+                            return;
+                        }
+                        view.terminals.settings = !view.terminals.settings;
+                        if view.terminals.settings {
+                            view.look_for_helpers(cx);
+                        }
+                        view.terminals.confirm = None;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                design::button("code-terminal-refresh", "", cx)
+                    .icon(IconName::RefreshCw)
+                    .ghost()
+                    .accessibility_label("Find terminal agents again")
+                    .tooltip("Find terminal agents again")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.dispatch(CodeCommand::RefreshTerminalAgents, cx);
+                    })),
+            )
+            .into_any_element()
     }
 
     pub(super) fn terminal_settings(
@@ -324,6 +367,71 @@ impl CodeView {
                 );
             }
         }
+        if self.terminals.confirm.is_none() {
+            panel=panel.child(div().sovra_text(TextRole::SectionTitle,cx).child("Coding helpers"))
+            .child(caption("Use an installed helper for a new session. OpenCode asks for permission here during supported sessions. Google Antigravity can also connect requests from its CLI above.",cx));
+            let helpers = self.helper_rows(cx);
+            for provider in [
+                Provider::Antigravity,
+                Provider::OpenCode,
+                Provider::Claude,
+                Provider::Codex,
+                Provider::Grok,
+            ] {
+                let id = if provider == Provider::Antigravity {
+                    "antigravity"
+                } else {
+                    provider.program()
+                };
+                let Some(engine) = sovra_core::code::engine::engine(id) else {
+                    continue;
+                };
+                let row = helpers
+                    .as_ref()
+                    .and_then(|items| items.iter().find(|row| row.id == Some(id)));
+                let state = row.map_or("Checking…", |row| row.state.label());
+                let action = row.and_then(|row| row.action);
+                let label = action.map_or(
+                    if row.is_some() {
+                        "New session"
+                    } else {
+                        "Set up"
+                    },
+                    |action| action.label(),
+                );
+                panel = panel.child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(t.space.small)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .flex_basis(t.layout.card_min_width)
+                                .whitespace_normal()
+                                .child(format!("{} · {state}", provider.label())),
+                        )
+                        .child(
+                            design::button(format!("code-connect-{id}"), label, cx)
+                                .accessibility_label(format!("{label} · {}", provider.label()))
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    if crate::remote_control_view::is_remote_input(cx) {
+                                        return;
+                                    }
+                                    view.terminals.settings = false;
+                                    view.show_new_agent(window, cx);
+                                    view.choose_new_agent_helper(id);
+                                    if let Some(action) = action {
+                                        view.helper_action(engine, action, cx);
+                                    }
+                                })),
+                        ),
+                );
+            }
+        }
         Some(panel.into_any_element())
     }
 
@@ -344,9 +452,7 @@ impl CodeView {
             body = body.child(caption(format!("Session · {}", visible(session)), cx));
         }
         if agent.saved {
-            return body
-                .child(caption("Saved session · No live connection", cx))
-                .into_any_element();
+            return body.child(caption("Saved session", cx)).into_any_element();
         }
         if agent.approvals.is_empty() && needs_input(agent) {
             body = body.child(caption(
@@ -445,9 +551,12 @@ impl CodeView {
             choices = choices.child(
                 design::button(format!("code-terminal-{verb}-{request}"), label, cx)
                     .accessibility_label(format!(
-                        "{label} · {tool} · {} process {}",
-                        agent.provider.label(),
-                        agent.pid
+                        "{label} · {tool} · {}",
+                        if agent.pid == 0 {
+                            agent.provider.label().to_owned()
+                        } else {
+                            format!("{} process {}", agent.provider.label(), agent.pid)
+                        }
                     ))
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if !crate::remote_control_view::is_remote_input(cx)

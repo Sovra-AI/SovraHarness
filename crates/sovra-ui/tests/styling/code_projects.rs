@@ -484,6 +484,12 @@ fn terminal_agents_are_scoped_to_the_project_and_answer_the_exact_step(cx: &mut 
             });
             assert_eq!(
                 take(&desk.commands),
+                CodeCommand::ViewTerminalSession {
+                    agent: Some("claude-42".into())
+                }
+            );
+            assert_eq!(
+                take(&desk.commands),
                 CodeCommand::TerminalDecision {
                     agent: "claude-42".into(),
                     request: "step-1".into(),
@@ -602,10 +608,27 @@ fn saved_and_live_sessions_share_the_native_overview(cx: &mut TestAppContext) {
         );
         window.click(saved, cx);
         window.render_frame(cx);
-        assert!(window.find(saved).label().unwrap().contains("Hide details"));
+        assert_eq!(
+            window.find("code-private-session-title").label(),
+            Some("Fix the weather widget")
+        );
         assert!(window.try_find("code-provider-dashboard").is_none());
+        window.click("code-session-back", cx);
+        window.render_frame(cx);
+        assert!(window.try_find(saved).is_some());
+        assert!(window.try_find("code-terminal-row-claude-42").is_none());
         window.click("code-overview-all-projects", cx);
     });
+    assert_eq!(
+        take(&desk.commands),
+        CodeCommand::ViewTerminalSession {
+            agent: Some("saved-1".into())
+        }
+    );
+    assert_eq!(
+        take(&desk.commands),
+        CodeCommand::ViewTerminalSession { agent: None }
+    );
     assert_eq!(take(&desk.commands), CodeCommand::ShowAllProjects);
 }
 
@@ -673,4 +696,128 @@ fn terminal_requests_and_private_session_details_stay_out_of_phone_window_contro
         )
         .is_ok()
     );
+}
+
+#[gpui_kit::test]
+fn opening_a_managed_row_goes_straight_to_the_conversation(cx: &mut TestAppContext) {
+    let desk = two_projects(cx, SIZES[2]);
+    desk.drain();
+    desk.draw(cx, |window, cx| {
+        show_overview(window, cx);
+        window.click("code-overview-row-two", cx);
+    });
+    assert_eq!(
+        take(&desk.commands),
+        CodeCommand::Resume {
+            session_id: "two".into()
+        }
+    );
+}
+
+#[gpui_kit::test]
+fn a_session_opens_its_team_and_messages_only_the_selected_recipient(cx: &mut TestAppContext) {
+    use sovra_core::code::terminal_agents::{
+        Agent, Conversation, Entry, Message, Provider, Snapshot,
+    };
+    use std::sync::Arc;
+    let desk = two_projects(cx, SIZES[2]);
+    let conversation = Conversation {
+        entries: vec![Entry {
+            role: "Codex".into(),
+            text: "Your forecast is ready".into(),
+        }],
+        help: "It goes to this session.".into(),
+        send_label: Some("Queue message".into()),
+        ..Conversation::default()
+    };
+    let root = Agent {
+        provider: Provider::Codex,
+        id: "main".into(),
+        session_id: Some("thread".into()),
+        project: PROJECT.into(),
+        folder: PROJECT.into(),
+        title: Some("Weather app".into()),
+        conversation: Some(Arc::new(conversation)),
+        ..Agent::default()
+    };
+    let child = Agent {
+        id: "helper".into(),
+        session_id: Some("child".into()),
+        parent_session_id: Some("thread".into()),
+        is_subagent: true,
+        title: Some("Review icons".into()),
+        activity: Some("Waiting for input".into()),
+        conversation: Some(Arc::new(Conversation {
+            help: "Ask the main session.".into(),
+            ..Conversation::default()
+        })),
+        ..root.clone()
+    };
+    let mut view = Snapshot {
+        agents: vec![root, child],
+        ..Snapshot::default()
+    };
+    desk.deliver(CodeEvent::TerminalAgents(Arc::new(view.clone())), cx);
+    desk.drain();
+    desk.draw(cx, |window, cx| {
+        show_overview(window, cx);
+        window.click("code-overview-filter-Needs you", cx);
+        window.render_frame(cx);
+        let row = "code-terminal-row-main";
+        assert!(window.find(row).label().unwrap().contains("2 agents"));
+        assert!(window.try_find("code-terminal-row-helper").is_none());
+        window.click(row, cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("code-private-session-title").label(),
+            Some("Review icons")
+        );
+        assert!(window.try_find("code-private-session-send").is_none());
+        window.click("code-session-team", cx);
+        window.render_frame(cx);
+        window.click("code-private-session-member-main", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("code-private-session-message-0").label(),
+            Some("Codex. Your forecast is ready")
+        );
+        window.click("code-private-session-draft", cx);
+        window.input("Check the wind", cx);
+        window.render_frame(cx);
+        window.click("code-private-session-send", cx);
+    });
+    for id in ["helper", "main"] {
+        assert_eq!(
+            take(&desk.commands),
+            CodeCommand::ViewTerminalSession {
+                agent: Some(id.into())
+            }
+        );
+    }
+    let sent = CodeCommand::MessageTerminalSession {
+        agent: "main".into(),
+        text: Message("Check the wind".into()),
+    };
+    assert_eq!(take(&desk.commands), sent);
+    Arc::make_mut(view.agents[0].conversation.as_mut().unwrap()).notice = Some("Try again".into());
+    desk.deliver(CodeEvent::TerminalAgents(Arc::new(view.clone())), cx);
+    desk.draw(cx, |window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("code-private-session-notice").label(),
+            Some("Try again")
+        );
+        window.click("code-private-session-send", cx);
+    });
+    assert_eq!(take(&desk.commands), sent);
+    Arc::make_mut(view.agents[0].conversation.as_mut().unwrap()).delivered =
+        Some("Check the wind".into());
+    desk.deliver(CodeEvent::TerminalAgents(Arc::new(view)), cx);
+    desk.draw(cx, |window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("code-private-session-send").disabled(),
+            Some(true)
+        );
+    });
 }

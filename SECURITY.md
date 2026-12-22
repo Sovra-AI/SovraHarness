@@ -317,10 +317,15 @@ trusting the agent with the person's account. See
 On Linux and macOS, Code checks local processes under your account, including
 launch arguments and working folders, to find [helpers in known projects](docs/coding-agents.md#agents-in-other-terminals).
 It checks Git worktrees and local provider indexes, including limited
-portions of session files. Titles and recent activity can describe private
-work. The overview does not read terminal screens, start a command, reconnect
-to a provider or send messages. A reported status can be stale. A session
-in history is never enough to authorize a decision.
+portions of session files. Opening a session reads recent public conversation
+turns locally. Messages, activity and titles may contain private information.
+The overview does not read terminal screens. A reported status can be stale.
+
+**Queue message** passes your text to Codex as a command argument that may
+be visible to other local processes. **Resume and send** starts an installed
+helper in the project's folder. The provider receives your message and can
+act with its own tools and permissions. Review the project before sending.
+Opening a session does neither. These actions require desktop access.
 
 On Linux, **Agents → Connections → Connect** adds a hook for your whole computer
 account. The hook passes requests to Sovra locally, including arguments that

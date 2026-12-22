@@ -4,6 +4,7 @@
 mod bridge;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod cli_activity;
+mod conversation;
 mod discovery;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod google_open;
@@ -23,6 +24,7 @@ const GONE: &str =
     "That terminal request has ended. Check the agent’s terminal for its latest status.";
 
 pub(super) enum News {
+    Conversation(conversation::Update),
     Scanned {
         projects: Vec<String>,
         agents: Vec<Agent>,
@@ -51,6 +53,7 @@ pub(super) struct Monitor {
     home: Option<PathBuf>,
     claude: Option<PathBuf>,
     variables: Arc<ConfigVariables>,
+    conversations: conversation::State,
     scan: Option<JoinHandle<()>>,
     again: bool,
     news: Sender<News>,
@@ -83,6 +86,7 @@ impl Monitor {
                 folders: Vec::new(),
                 home,
                 claude,
+                conversations: conversation::State::default(),
                 scan: None,
                 again: false,
                 news,
@@ -104,6 +108,9 @@ impl Monitor {
     }
 
     pub(super) fn decide(&mut self, agent: &str, request: &str, allow: bool) -> Result<(), String> {
+        if self.conversations.answer(agent, request, allow) {
+            return Ok(());
+        }
         if self.pending.get(request).is_none_or(|p| p.agent != agent) {
             return Err(GONE.into());
         }
@@ -150,6 +157,7 @@ impl Monitor {
                 .filter(|p| p.agent == agent.id)
                 .map(|p| p.approval.clone())
                 .collect();
+            self.conversations.attach(agent);
             agent.approvals.sort_by(|a, b| a.id.cmp(&b.id));
         }
         view.agents.sort_by_key(|a| a.approvals.is_empty());
@@ -259,6 +267,11 @@ impl Actor {
     pub(super) async fn terminal_update(&mut self, change: News) {
         let monitor = &mut self.terminal;
         match change {
+            News::Conversation(update) => {
+                if monitor.conversations.update(update) {
+                    self.scan_terminals(true);
+                }
+            }
             News::Scanned {
                 projects,
                 mut agents,
@@ -281,6 +294,7 @@ impl Actor {
                             });
                     }
                     monitor.current.agents = agents;
+                    monitor.refresh_conversation(&self.spawner);
                     monitor.current.setup = setup;
                     #[cfg(target_os = "linux")]
                     for call in waiting {

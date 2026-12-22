@@ -130,7 +130,7 @@ impl CodeView {
         true
     }
 
-    fn helper_action(
+    pub(super) fn helper_action(
         &mut self,
         engine: &'static CodeEngine,
         action: HelperAction,

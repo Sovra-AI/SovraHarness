@@ -648,7 +648,18 @@ use read-only connections. The [adapters](../crates/sovra-runtime/src/code/termi
 select titles, identifiers, times, locations and activity cues. A title can
 contain personal information even after checks for common secrets. No
 provider shell, remote connection or message is triggered by opening a row.
-A saved entry cannot receive a permission request.
+A selected session loads recent public messages and tool activity into memory.
+Filtering common secret patterns is a precaution. It cannot guarantee that
+private text is absent. A saved record alone cannot authorize a decision.
+
+[Delivery](../crates/sovra-runtime/src/code/terminal_agents/delivery.rs)
+uses a selected local session ID. Codex receives message text in process
+arguments and a request to resume. Other supported adapters must accept
+`session/load` for that session before a prompt can be sent. These helpers
+run as the current user with their own permissions, project configuration
+and network access. They can act without asking Sovra. A request during
+a resumed turn may use an explicit one-time permission only. A refusal
+to load never falls back to a fresh session. No keystrokes go to a terminal.
 
 A paired phone may see basic live row metadata through window inspection.
 [Window control](../crates/sovra-ui/src/remote_control_view.rs) blocks access

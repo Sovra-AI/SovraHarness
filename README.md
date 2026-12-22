@@ -71,7 +71,7 @@ Add keys under **Models → API keys**. They stay in your keychain. [Attach file
 
 Name computers in **Settings**. On your phone, [tap the name to switch](docs/remote-control.md).
 
-[Agent overview](docs/coding-agents.md#the-agents-page) · [Merge branches](docs/coding-agents.md) · [Set up SQLite or MySQL](docs/local-storage.md)
+[Sessions and replies](docs/coding-agents.md#the-agents-page) · [Merge branches](docs/coding-agents.md) · [Set up SQLite or MySQL](docs/local-storage.md)
 
 <p align="center">
   <img src="docs/assets/readme/icon-share.svg" alt="Share what you know" width="48">

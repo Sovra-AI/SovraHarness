@@ -1,13 +1,15 @@
 //! Local session indexes. These formats are provider-owned, versioned hints.
 //! A stale or missing record cannot create an approval channel. Only structured
 //! names and a vocabulary of tool categories reach the desktop.
+mod hierarchy;
+mod turns;
 use super::google_open::{database, matches_project as in_project};
 use nix::unistd::Uid;
 use rusqlite::Connection;
 use serde::Deserialize;
 use sovra_core::code::{
     ConfigVariables,
-    terminal_agents::{Agent, Provider},
+    terminal_agents::{Agent, Entry, Provider},
 };
 use std::{
     collections::BTreeSet,
@@ -18,6 +20,23 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+pub(super) fn conversation(
+    agent: &Agent,
+    home: &Path,
+    claude_dir: Option<&Path>,
+    variables: &ConfigVariables,
+) -> Vec<Entry> {
+    turns::read(agent, home, claude_dir, variables).unwrap_or_default()
+}
+
+fn base(home: &Path, variables: &ConfigVariables, key: &str, default: &str) -> PathBuf {
+    variables
+        .get(key)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home.join(default))
+}
+
 pub(super) fn collect(
     home: &Path,
     variables: &ConfigVariables,
@@ -27,13 +46,7 @@ pub(super) fn collect(
     if projects.is_empty() {
         return Vec::new();
     }
-    let dir = |key: &str, default: &str| {
-        variables
-            .get(key)
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .unwrap_or_else(|| home.join(default))
-    };
+    let dir = |key, default| base(home, variables, key, default);
     let mut sessions = Vec::new();
     claude(
         &dir("CLAUDE_CONFIG_DIR", ".claude"),
@@ -43,6 +56,13 @@ pub(super) fn collect(
     );
     grok(&dir("GROK_HOME", ".grok"), projects, live, &mut sessions);
     codex(&dir("CODEX_HOME", ".codex"), projects, live, &mut sessions);
+    for row in sessions.iter_mut().chain(live) {
+        if let Some(title) = &row.title
+            && Entry::checked("Activity", title).is_none()
+        {
+            row.title = None;
+        }
+    }
     sessions
 }
 
@@ -214,6 +234,7 @@ fn claude(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Ag
         .map(|p| p.replace(|c: char| !c.is_ascii_alphanumeric(), "-"))
         .collect::<Vec<_>>();
     let mut budget = 512;
+    let mut helper_budget = 512;
     for dir in fs::read_dir(root)
         .into_iter()
         .flatten()
@@ -244,6 +265,7 @@ fn claude(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Ag
             let Some(row) = claude_record(&path, projects) else {
                 continue;
             };
+            hierarchy::claude_helpers(&path, &row, &mut helper_budget, out);
             if let Some(agent) = live.iter_mut().find(|a| {
                 a.provider == Provider::Claude
                     && a.session_id == row.session_id
@@ -274,6 +296,7 @@ struct GrokSummary {
     generated_title: Option<String>,
     updated_at: Option<String>,
     session_kind: Option<String>,
+    parent_session_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -340,6 +363,8 @@ fn grok(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Agen
         read_json(&base.join("active_sessions.json"), 512 * 1024).unwrap_or_default();
     let mut budget = 2048;
     let mut seen = BTreeSet::new();
+    let mut parents = hierarchy::Feeds::default();
+    let start = out.len();
     for project in fs::read_dir(root)
         .into_iter()
         .flatten()
@@ -384,6 +409,17 @@ fn grok(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Agen
             }
             let mut row = session(Provider::Grok, &id, summary.info.cwd);
             row.title = summary.generated_title;
+            row.is_subagent = summary
+                .session_kind
+                .as_deref()
+                .is_some_and(|s| s.starts_with("subagent"));
+            if row.is_subagent {
+                row.parent_session_id = summary
+                    .parent_session_id
+                    .filter(|p| identifier(p) && p != &id);
+            } else {
+                parents.include(path.join("updates.jsonl"), &id);
+            }
             row.branch = summary.head_branch;
             row.updated_at = summary.updated_at.as_deref().and_then(timestamp);
             let owner = registry
@@ -400,7 +436,7 @@ fn grok(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Agen
                 row.pid = agent.pid;
                 row.terminal.clone_from(&agent.terminal);
                 grok_status(&path.join("events.jsonl"), &mut row);
-                if agent.session_id.is_none() {
+                if !row.is_subagent && agent.session_id.is_none() {
                     agent.title = row.title;
                     agent.updated_at = row.updated_at;
                     agent.session_id = row.session_id;
@@ -408,16 +444,13 @@ fn grok(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Agen
                     agent.activity = row.activity;
                     continue;
                 }
-            } else if summary
-                .session_kind
-                .as_deref()
-                .is_some_and(|s| s.starts_with("subagent"))
-            {
+            } else if row.is_subagent {
                 row.summary = Some("Helper session".into());
             }
             out.push(row);
         }
     }
+    parents.apply(&mut out[start..]);
 }
 
 // A thread's history can still say inProgress after a crash. Require a live
@@ -485,6 +518,7 @@ fn codex(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Age
         return;
     };
     let history = database(&base.join("thread_history_1.sqlite"));
+    let relationships = hierarchy::codex_parents(&db);
     // "title" and "preview" can contain the literal first prompt. Only
     // consult the separate, named thread metadata and helper nicknames.
     let Ok(mut query) = db.prepare(
@@ -524,6 +558,8 @@ fn codex(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Age
                 .map(|name| format!("Helper · {name}"))
         });
         row.branch = record.get(5).ok();
+        row.is_subagent = relationships.contains_key(&id) || record.get::<_, String>(3).is_ok();
+        row.parent_session_id = relationships.get(&id).cloned().flatten();
         let linked = live.iter_mut().find(|a| {
             a.provider == Provider::Codex
                 && a.session_id.as_ref() == Some(&id)
@@ -560,6 +596,8 @@ fn codex(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Age
         row.activity = Some(status.into());
         row.summary = summary.map(str::to_owned);
         if let Some(agent) = linked {
+            agent.parent_session_id = row.parent_session_id;
+            agent.is_subagent = row.is_subagent;
             agent.title = row.title;
             agent.updated_at = row.updated_at;
             agent.activity = row.activity;
@@ -706,5 +744,140 @@ mod tests {
         assert!(rows[0].saved);
         assert!(rows[0].title.is_none());
         assert_eq!(rows[0].activity.as_deref(), Some("Saved"));
+    }
+    fn read_turns(home: &Path, row: &Agent) -> Vec<Entry> {
+        let mut scoped = row.clone();
+        scoped.project = "/repo".into();
+        conversation(
+            &scoped,
+            home,
+            None,
+            &ConfigVariables::new(std::collections::BTreeMap::new()),
+        )
+    }
+
+    #[test]
+    fn grok_parent_link_requires_an_explicit_spawn_and_internal_messages_stay_hidden() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join(".grok/sessions/%2Frepo");
+        for id in [A, B] {
+            let folder = project.join(id);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("summary.json"),json!({"info":{"id":id,"cwd":"/repo"},"generated_title":"<system-reminder>internal", "session_kind":(id==B).then_some("subagent")}).to_string()).unwrap();
+        }
+        fs::write(project.join(A).join("updates.jsonl"),json!({"params":{"sessionId":A,"update":{"sessionUpdate":"subagent_spawned","parent_session_id":A,"child_session_id":B}}}).to_string()).unwrap();
+        let lines = [
+            json!({"type":"user","synthetic_reason":"internal","content":"private"}),
+            json!({"type":"reasoning","content":"private"}),
+            json!({"type":"user","content":[{"type":"text","text":"Please check"}]}),
+            json!({"type":"assistant","content":"Looks good"}),
+            json!({"type":"assistant","content":"password=private"}),
+            json!({"type":"tool_result","content":"private"}),
+        ];
+        fs::write(
+            project.join(A).join("chat_history.jsonl"),
+            lines.map(|v| v.to_string()).join("\n"),
+        )
+        .unwrap();
+        let rows = collect(
+            root.path(),
+            &ConfigVariables::new(std::collections::BTreeMap::new()),
+            &["/repo".into()],
+            &mut [],
+        );
+        let child = rows.iter().find(|r| r.is_subagent).unwrap();
+        assert_eq!(child.parent_session_id.as_deref(), Some(A));
+        let main = rows.iter().find(|r| !r.is_subagent).unwrap();
+        assert!(main.title.is_none());
+        let entries = read_turns(root.path(), main);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].role, "You");
+        assert_eq!(entries[0].text, "Please check");
+        assert_eq!(entries[1].text, "Looks good");
+    }
+
+    #[test]
+    fn claude_helpers_require_matching_parent_folder_and_sidechain_id() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join(".claude/projects/-repo");
+        let children = folder.join(A).join("subagents");
+        fs::create_dir_all(&children).unwrap();
+        fs::write(folder.join(format!("{A}.jsonl")),json!({"sessionId":A,"cwd":"/repo","type":"user","message":{"role":"user","content":"Hi"}}).to_string()).unwrap();
+        let id = "abcd123456789";
+        let lines=[A,B].map(|session|json!({
+            "sessionId":session,"type":"assistant","agentId":id,"isSidechain":true,"cwd":"/repo",
+            "message":{"role":"assistant","content":[{"type":"thinking","text":"private"},{"type":"text","text":"Hello"}]}
+        }).to_string());
+        fs::write(children.join(format!("agent-{id}.jsonl")), lines.join("\n")).unwrap();
+        fs::write(children.join("agent-00000000.jsonl"), lines.join("\n")).unwrap();
+        let mut rows = Vec::new();
+        claude(
+            &root.path().join(".claude"),
+            &["/repo".into()],
+            &mut [],
+            &mut rows,
+        );
+        assert_eq!(rows.len(), 2);
+        let child = rows.iter().find(|r| r.is_subagent).unwrap();
+        assert_eq!(child.parent_session_id.as_deref(), Some(A));
+        let entries = read_turns(root.path(), child);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].text, "Hello");
+        assert_eq!(entries[0].role, "Claude Code");
+    }
+
+    #[test]
+    fn codex_reads_recent_visible_turns_only_for_the_exact_thread_and_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join(".codex");
+        fs::create_dir_all(&folder).unwrap();
+        let state = Connection::open(folder.join("state_5.sqlite")).unwrap();
+        state
+            .execute_batch(
+                "CREATE TABLE threads(id,cwd,archived,originator);
+                             CREATE TABLE thread_spawn_edges(parent_thread_id,child_thread_id);",
+            )
+            .unwrap();
+        state
+            .execute("INSERT INTO threads VALUES (?,'/repo',0,'codex-tui')", [A])
+            .unwrap();
+        state
+            .execute("INSERT INTO thread_spawn_edges VALUES (?,?)", [A, B])
+            .unwrap();
+        assert_eq!(hierarchy::codex_parents(&state)[B].as_deref(), Some(A));
+        let history = Connection::open(folder.join("thread_history_1.sqlite")).unwrap();
+        history
+            .execute_batch(
+                "CREATE TABLE thread_items(thread_id,rollout_ordinal,item_type,item_json);",
+            )
+            .unwrap();
+        for i in 0..42 {
+            // Some providers omit phase on public replies from queued turns.
+            let phase = if i == 41 { None } else { Some("final_answer") };
+            let item = json!({"type":"agentMessage","phase":phase,"text":format!("Reply {i}")});
+            history
+                .execute(
+                    "INSERT INTO thread_items VALUES (?,?,'agentMessage',?)",
+                    rusqlite::params![A, i, item.to_string()],
+                )
+                .unwrap();
+        }
+        history.execute("INSERT INTO thread_items VALUES (?,42,'webSearch','private'), (?,43,'commandExecution','private')",[A,A]).unwrap();
+        let mut row = session(Provider::Codex, A, "/repo".into());
+        let entries = read_turns(root.path(), &row);
+        assert_eq!(entries.len(), 40);
+        assert_eq!(entries[0].text, "Reply 3");
+        assert_eq!(entries[38].text, "Reply 41");
+        assert_eq!(entries[39].text, "Running a command");
+        let private = json!({"type":"agentMessage","phase":"analysis","text":"Hidden"});
+        history
+            .execute(
+                "INSERT INTO thread_items VALUES (?,44,'agentMessage',?)",
+                rusqlite::params![A, private.to_string()],
+            )
+            .unwrap();
+        assert_eq!(read_turns(root.path(), &row), entries);
+        row.folder = "/repo/other".into();
+        assert_eq!(read_turns(root.path(), &row), Vec::<Entry>::new());
     }
 }
