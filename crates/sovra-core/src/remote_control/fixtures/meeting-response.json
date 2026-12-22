@@ -1,0 +1,22 @@
+{
+  "project": "kitchen",
+  "meeting": {
+    "id": "visit-1",
+    "title": "Site visit",
+    "revision": 1,
+    "created_at_ms": 1800000000000,
+    "updated_at_ms": 1800000000000,
+    "action_count": 1,
+    "notes": "Measurements agreed.\nAction: Call Malik",
+    "actions": [
+      {
+        "title": "Call Malik",
+        "card_id": 1,
+        "card_title": "Call Malik",
+        "column": "to_do",
+        "archived": false
+      }
+    ]
+  },
+  "added": 1
+}

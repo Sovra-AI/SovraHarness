@@ -37,6 +37,7 @@ use crate::widgets::record_fields::{input, textarea};
 
 mod board;
 mod code;
+mod meetings;
 mod sharing;
 
 /// Chats offered under **Add**: the recent ones; older ones are one search away.
@@ -57,6 +58,7 @@ enum Panel {
     Name,
     About,
     Board,
+    Meetings,
     Share,
 }
 
@@ -78,6 +80,7 @@ pub(crate) struct ProjectsView {
     more: bool,
     panel: Panel,
     board: board::BoardState,
+    meetings: meetings::MeetingsState,
     /// The project being created; the typed name stays until it exists.
     creating: Option<String>,
     /// The page itself. When the page changes, the control that was pressed
@@ -479,8 +482,8 @@ pub(crate) fn composer_strip(shell: &Shell, cx: &mut Context<Shell>) -> Option<A
     let project = shell.state.chat_project().filter(|p| p.is_active())?;
     let id = project.id.clone();
     let using = match project.in_use() {
-        0 if project.sources.is_empty() => "Add something to read".to_owned(),
-        0 => "Everything is switched off".to_owned(),
+        0 if project.sources.is_empty() => "Add files or notes".to_owned(),
+        0 => "File sources are off".to_owned(),
         count => format!("{count} switched on"),
     };
     let open = shell.project_uses_open;
@@ -665,6 +668,7 @@ impl ProjectsView {
             more: false,
             panel: Panel::Closed,
             board: board::BoardState::default(),
+            meetings: meetings::MeetingsState::default(),
             creating: None,
             page_focus: cx.focus_handle(),
             focus: PageFocus::Kept,
@@ -691,6 +695,7 @@ impl ProjectsView {
         self.more = false;
         self.moved.clear();
         self.filing = None;
+        self.meetings.picking = false;
         self.focus = PageFocus::Wanted;
         self.scroll.set_offset(gpui_kit::Point::default());
         cx.notify();
@@ -982,6 +987,11 @@ impl ProjectsView {
                         ),
                     ),
             ),
+            None if self.meetings.picking => page.child(design::page_header(
+                "Meetings",
+                "Choose a project for your meetings or start a new project.",
+                cx,
+            )),
             None => page.child(design::page_header(
                 "Projects",
                 "Keep the chats, files and notes for one thing together. What you say in a project stays in it.",
@@ -1041,7 +1051,15 @@ impl ProjectsView {
                     let id = project.id.clone();
                     let details = format!(
                         "{} · {} · {}",
-                        things(project.sources.len()),
+                        if project.meetings.is_empty() {
+                            things(project.sources.len())
+                        } else {
+                            format!(
+                                "{} · {}",
+                                meetings::count(project.meetings.len()),
+                                things(project.sources.len())
+                            )
+                        },
                         chats(match shown.chats_of(project).len() {
                             // Older chats are loaded when the project opens.
                             0 => project.chats.len(),
@@ -1053,6 +1071,8 @@ impl ProjectsView {
                         .ghost()
                         .accessibility_label(if filing.is_some() {
                             format!("Move the chat to {}", project.name)
+                        } else if self.meetings.picking {
+                            format!("Open meetings for {}", project.name)
                         } else {
                             format!("Open the project {}", project.name)
                         })
@@ -1105,7 +1125,11 @@ impl ProjectsView {
                                     );
                                 }
                                 shell.update(cx, |shell, cx| shell.show_project(&id, cx));
+                                let picking = view.meetings.picking;
                                 view.settle(cx);
+                                if picking {
+                                    view.meetings_now(&id, cx);
+                                }
                             }
                         }))
                 })),
@@ -1436,7 +1460,7 @@ impl ProjectsView {
                     .flex_wrap()
                     .gap(t.space.small)
                     .when(
-                        self.panel == Panel::Board
+                        matches!(self.panel, Panel::Board | Panel::Meetings)
                             && shown.chat_project.as_ref() == Some(&project.id),
                         |row| {
                             row.child(
@@ -1488,6 +1512,7 @@ impl ProjectsView {
                             })),
                     )
                     .child(self.board_button(project, cx))
+                    .child(self.meetings_button(project, cx))
                     .child(
                         design::button("project-add", if adding { "Adding…" } else { "Add" }, cx)
                             .icon(IconName::Paperclip)
@@ -1748,7 +1773,8 @@ impl ProjectsView {
         let nothing = project.sources.is_empty()
             && chats.is_empty()
             && saved.is_empty()
-            && project.code_projects.is_empty();
+            && project.code_projects.is_empty()
+            && project.meetings.is_empty();
         let mut page = v_flex()
             .w_full()
             .min_w_0()
@@ -1758,6 +1784,11 @@ impl ProjectsView {
             Panel::Add => page.child(Self::add_panel(cx)),
             Panel::Note => page.child(self.note_panel(cx)),
             Panel::Board => return page.child(self.board_panel(project, cx)).into_any_element(),
+            Panel::Meetings => {
+                return page
+                    .child(self.meetings_panel(project, cx))
+                    .into_any_element();
+            }
             Panel::Coding => page.child(self.code_panel(project, cx)),
             Panel::Chats => page.child(self.chats_panel(shown, project, cx)),
             Panel::About => page.child(self.about_panel(cx)),
@@ -1952,8 +1983,11 @@ impl Render for ProjectsView {
             )
         };
         if exists {
-            self.creating = None;
+            let created = self.creating.take().filter(|_| self.meetings.picking);
             self.settle(cx);
+            if let Some(id) = created {
+                self.meetings_now(&id, cx);
+            }
             self.name
                 .update(cx, |state, cx| state.set_value("", window, cx));
         } else if failed {

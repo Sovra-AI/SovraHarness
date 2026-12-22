@@ -73,6 +73,10 @@ impl Shell {
             NotificationAction::InstallUpdate { .. } => {
                 self.update_command(UpdateCommand::Install, cx);
             }
+            NotificationAction::OpenProjectBoard { project } => {
+                self.set_notifications_open(false, cx);
+                self.open_project_board(project, cx);
+            }
             NotificationAction::OpenSchedules => {
                 self.set_notifications_open(false, cx);
                 self.select_tab(NavTab::Schedules, cx);
@@ -406,15 +410,15 @@ fn row(
                 .loading(installing)
                 .disabled(installing || !offered)
             }
-            NotificationAction::OpenSchedules | NotificationAction::OpenAgent { .. } => {
-                design::button(
-                    gpui_kit::SharedString::from(format!("notification-action-{index}")),
-                    label,
-                    cx,
-                )
-                .outline()
-                .small()
-            }
+            NotificationAction::OpenProjectBoard { .. }
+            | NotificationAction::OpenSchedules
+            | NotificationAction::OpenAgent { .. } => design::button(
+                gpui_kit::SharedString::from(format!("notification-action-{index}")),
+                label,
+                cx,
+            )
+            .outline()
+            .small(),
         };
         button
             .accessibility_label(format!("{label}: {}", item.title))

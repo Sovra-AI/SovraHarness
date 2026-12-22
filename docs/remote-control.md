@@ -241,7 +241,7 @@ input or pairing.
 | Screenshot | Generation, session and sequence | Bounded image of the current Sovra window |
 | Click, type, key, scroll | Generation, session, sequence, observed revision and validated action arguments | Delivered acknowledgment or typed refusal |
 | Attach photo | Generation, session, sequence, observed revision, chat ID and bounded JPEG | Queued for preparation in the open draft. Inspect for readiness or a reading error before sending. |
-| Data | Generation, session, sequence and a query: `chats`, `messages`, `approval`, `schedules`, `skills`, `groups`, `notifications`, `agents`, `outputs` or `output` | The records themselves, not the window. `approval` answers a waiting terminal or messaging card (see *Record reads*) |
+| Data | Generation, session, sequence and a query: `chats`, `messages`, `approval`, `meeting_projects`, `meetings`, `meeting`, `save_meeting`, `schedules`, `skills`, `groups`, `notifications`, `agents`, `outputs` or `output` | The records themselves, not the window. `approval` answers a waiting terminal or messaging card (see *Record reads*) |
 | Agent | Generation, session, sequence and one action on a coding agent | `{accepted: true}`, or a typed refusal (see *Coding agents*) |
 
 The outer request has `version` and `operation`; `operation.op` is `pair`, `hello`,
@@ -379,7 +379,7 @@ screen, the chat list is gone while the sidebar is folded, a page shows only whi
 open. A `data` request reads this computer's records instead, so a phone shows every
 chat, a whole conversation and the schedules whatever the window is doing, and uses
 the snapshot only to drive controls. It carries `generation`, `session` and `sequence`
-like a control (one count for both), needs no revision, and is answered from the
+like a control (one count for both), needs no window revision, and is answered from the
 records on an owned task, within 10 seconds, at most 8 at once. Reads carry on while a
 new phone is being paired. `query.kind` is one of:
 
@@ -388,6 +388,10 @@ new phone is being paired. `query.kind` is one of:
 | `chats` | `limit` (1–200, default 50) | `chats`: `[{id, title, kind: "chat"\|"scheduled", pinned, updated_at_ms, preview, messages}]` pinned first then newest first, without untouched drafts; `total` counts them all; `open`: the id of the conversation the window shows, where typed text goes, or null before there is one (it may be a new, empty chat not in the list) |
 | `messages` | `chat` (its id), `before`, `limit` (1–200, default 50) | `chat`, `title`, `messages`: `[{id, from: "you"\|"sovra", author, text, timestamp, at_ms}]` oldest first within the page, the newest page when `before` is absent; `total`; `before`: the position to ask for next for older ones, absent at the beginning; `approvals`: `[{id, command, reason, choices: [{id, label}]}]` for terminal and message cards that chat is still waiting on (empty when none are waiting; the same list on an older page). The choices are the ones the desktop card shows, so **Always allow** is absent when that card has no rule to save. An older computer omits `approvals`; treat that as no cards. |
 | `approval` | `chat`, `id` (the card's id), `choice` (`allow_once`, `always_allow` or `deny`) | `{applied: true}` only when that card is still waiting in that chat and it offers `choice`. The decision is the same one the desktop card's buttons use. `{applied: false}` does not run a command and does not change another card. |
+| `meeting_projects` | none | Active `projects` with `id`, `name` and `meeting_count` |
+| `meetings` | `project` | Project ID and name, then `meetings` ordered by most recent edit. Each has an ID, title, revision, creation and update times in milliseconds, and an action count. |
+| `meeting` | `project`, `id` | One meeting with its notes, linked cards, live status and optional local `reminder` in `YYYY-MM-DDTHH:MM` form |
+| `save_meeting` | `project`, `id`, `revision`, `title`, `notes`, `add_actions` | The saved meeting and number of cards `added`. Use a stable new ID and revision zero on creation. |
 | `schedules` | none | `schedules`: `[{id, name, cadence, next, status: "active"\|"paused", last}]` in the Schedules page's own words; `time_zone` |
 | `skills` | none | `skills`: `[{name, title, description, argument_hint, workspace, aliases, help, examples, desktop_action}]`, enabled ones only. `workspace` is the plugin id or `null`. New fields are optional for older computers. Examples are editable drafts including the shortcut. A desktop action runs on the computer when submitted. |
 | `groups` | none | `summary` is plain text with up to 20 group names or guidance when empty, loading or unavailable. Request only for Groups help on computers that supply the skill’s `help` field. |
@@ -396,6 +400,14 @@ new phone is being paired. `query.kind` is one of:
 | `folders` | `path` (optional; the person's own folder when left out) | The folders inside `path`, to choose where a project is or goes: `path`, `name`, `parent` (null at the top), `repository`, `folders` (`{path, name, repository}`, at most 500, by name, hidden ones left out), `more` when the list was cut, and `places` (`{path, name}`): the person's folder, where their projects are, other disks. Never files. A folder that cannot be opened is `invalid_request` with words for the person, or `storage_unavailable` when `path` was left out |
 | `outputs` | `chat` (chat or Code session id) | `outputs`, up to 200 saved results, newest first. Each has an id, title, kind, suggested file name and version timestamp. |
 | `output` | `chat`, `id`, `updated_at_ms`, `offset` | Up to 64 KiB of exported UTF-8 text. The reply echoes id, version and byte offset. Use `next` as the following offset until it is null. A missing item, wrong session, changed version or invalid offset is refused. A `static_website` result carries a JSON object with text files keyed by relative path and an `index.html` entry point. |
+
+Meeting saves use the authenticated session and sequence. They check the
+meeting revision independently of the window. Repeating the same save after
+a lost reply leaves cards alone. A conflicting edit returns `stale_observation`.
+Read the latest meeting before retrying and keep the draft. See the
+[save request](../crates/sovra-core/src/remote_control/fixtures/save-meeting-request.json)
+and [meeting response](../crates/sovra-core/src/remote_control/fixtures/meeting-response.json).
+Project reminders use the schedule icon and an `open_project_board` action.
 
 An optional `previews` list contains up to 32 recent Code preview cards, newest first.
 Code previews use the same session and version checks as other outputs. A

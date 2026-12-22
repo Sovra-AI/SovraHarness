@@ -1,6 +1,6 @@
 # Projects
 
-A project brings together chats, files, notes, saved work and tasks for a
+A project brings together chats, files, meetings, saved work and tasks for a
 kitchen refit, a course or a client. Chats in a project can use what you add to it,
 and what is said in a project stays there.
 
@@ -51,8 +51,11 @@ lists what you saved from the project's chats; it is also in **Artifacts**.
 
 ## Ask about the project
 
-Start a chat from **New chat**, or type `@project Kitchen refit: Show board`
-in regular chat. This opens a chat inside Kitchen refit and sends the question
+Start a chat from **New chat** or type `@` at the start of a regular chat
+and choose a project. Use the arrow keys and Enter or click its name. With
+an empty message box you can also use **Chat options → Mention a project**.
+For example, try `@test add todo to follow up with Malik` or
+`@project Kitchen refit: Show board`. This opens a chat inside Kitchen refit and sends the question
 there. The original chat stays separate. If names overlap, open the project
 you want from **Projects**.
 
@@ -82,9 +85,51 @@ the source, especially for tables and scans. A reference identifies evidence
 and cannot guarantee the answer is correct. The saved reply keeps the list
 on desktop and paired iOS and Android phones.
 
+## Take meeting notes
+
+1. Open **Projects**, choose a project and press **Meetings → New meeting**.
+   In chat, `/meetings Kitchen refit` takes you there. On paired iOS and Android
+   phones open **More → Meetings** and choose the project on your computer.
+2. Give the meeting a title. Write or paste your notes. Press **Add action**
+   for a new action line. Try these three lines together.
+
+   ```text
+   We chose the smaller tiles.
+   Action: Call Malik tomorrow at 9am
+   Alex will check the delivery date
+   ```
+
+3. Review the two proposed cards. **Save & add cards** saves the meeting
+   and adds the actions to **To do**. Switch off adding cards to save only
+   the notes. Action detection works locally without a chat model.
+4. Reopen the meeting to edit the notes and see the linked cards and their
+   current status. In a project chat, try `Show meetings` or ask for a
+   summary by meeting title.
+
+Each action goes on its own line. Sovra recognises `Action:`, `Todo:`,
+`Task:`, `Follow up:`, unchecked boxes like `- [ ] Call Malik` and short
+commitments like “Alex will call”. Use **Add action** if it misses one.
+Editing or deleting a line leaves existing cards alone. A changed action
+can create another card, so edit the card on the board to change its wording.
+Previously added lines stay linked, even after the card moves or is archived.
+
+If a save fails, keep the editor open while you retry. If another device
+saved the meeting first, compare with that version before continuing.
+On desktop, **Save a copy** keeps your draft separately without adding cards.
+A project holds up to 200 meetings. Titles take up to 120 characters and
+each meeting holds 32,000 bytes of notes. If the board is full, switch off
+adding cards to keep the notes.
+
 ## Track tasks and link code
 
 Open **Board** and **Add card**. Give it a title and optional details.
+For a reminder, enter `tomorrow at 9am`, `14:30` or `2030-05-14 09:00`.
+A time alone means its next occurrence on the computer's clock. You can
+also type `@test add todo to call Malik tomorrow at 9am` in chat.
+Check **Show board** for the date and time. Edit the card to change or clear
+the reminder. When it comes due, check the [bell](notifications.md) on your
+computer or connected phone. Keep Sovra running on the computer for timely
+reminders. If it was closed, outstanding reminders appear when it reopens.
 Move a card by dragging it or choosing **To do**, **In progress** or **Done**.
 You can also edit cards, archive them and restore them. In a project chat,
 try `Add a card: Compare quotes`, `Show board` and `Move card 1 to Done`.
@@ -101,6 +146,7 @@ add the folder separately. Unlinking keeps the folder and coding sessions.
 | --- | --- | --- |
 | The project's files, notes and folders | Yes, when switched on | No |
 | Folders connected in **Knowledge** | Only if you add them to the project | Yes |
+| Meeting notes and linked cards | Yes, except during a document-only lookup | No |
 | What was said in the project | Yes | No |
 | What Sovra learned in ordinary chats, and details you typed in **Knowledge** | Yes | Yes |
 
@@ -152,8 +198,11 @@ looks up to the AI you chose, as any chat does.
 | --- | --- |
 | Project name, instructions and your active notes | Switched-off sources and the note received from a group |
 | Names of active files and folders | Their contents and any links to coding projects |
-| Saved work and active board cards if ticked | Archived cards, previous versions and board controls |
+| Saved work and active board cards if ticked | Meeting notes, reminder settings, archived cards and board controls |
 | Chats you tick, without pictures | Other chats and what Sovra remembers |
+
+Meeting titles and actions can appear in selected board cards. Check the
+preview for meeting details quoted in chats or saved work too.
 
 The copy can be up to 512 KB. A recipient sees the group and sender in
 **Projects → Shared with you** and can press **Add to my projects**. Their

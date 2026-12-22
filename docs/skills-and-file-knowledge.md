@@ -169,6 +169,10 @@ card shows and **Try the example** puts in the chat.
 4. Search the indexed text or ask a question in chat. Open citations to check the
    saved passage against its source.
 
+Type `@` in regular chat and choose a project, then try
+`add todo to check the quote tomorrow at 9am`. The [Meetings skill](projects.md#take-meeting-notes)
+opens with `/meetings` in a project chat or `/meetings Kitchen refit` elsewhere.
+
 In a [project chat](projects.md), use `Ask files: What is the rent?` or
 `/search-files What is the rent?` to restrict the answer to currently enabled
 project documents. Put the full question in the message. Sovra checks the

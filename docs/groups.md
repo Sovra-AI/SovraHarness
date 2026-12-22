@@ -103,8 +103,9 @@ can send to everyone who can read that group or just one person. A viewer
 can receive a copy and needs permission from an admin to send one.
 
 Review the project's name, instructions, active notes and file names. Tick
-the board, saved work and any chats to include them as text. Files and
-coding links stay on your computer. Press **See what they get**, review the
+the board, saved work and any chats to include them as text. Meeting notes,
+reminder settings, files and coding links stay on your computer. Review any
+meeting titles and actions in the cards you include. Press **See what they get**, review the
 audience and text and press **Share this copy**. Recipients can keep the
 text as a note using **Projects → Shared with you → Add to my projects**.
 Use **Shared** in the original project to update or withdraw each group's

@@ -15,8 +15,10 @@ use gpui_kit::{
     ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription,
     TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
-use sovra_core::Command;
-use sovra_core::projects::{BoardAction, BoardCard, BoardColumn, Project, ProjectCommand};
+use sovra_core::projects::{
+    BoardAction, BoardCard, BoardColumn, Project, ProjectCommand, parse_reminder,
+};
+use sovra_core::{Command, LocalTime};
 
 use super::{Panel, ProjectsView, caption, fill, section_title};
 use crate::RuntimeClient;
@@ -33,14 +35,19 @@ struct Draft {
     original: Option<BoardCard>,
     title: Entity<InputState>,
     details: Entity<TextareaState>,
+    reminder: Entity<InputState>,
     saving: Option<Saving>,
-    _events: Subscription,
+    _events: [Subscription; 2],
 }
 
 struct Saving {
     revision: u64,
     failures: u64,
     expected: BoardCard,
+}
+
+pub(super) fn reminder_text(at: LocalTime) -> String {
+    String::from(at).replace('T', " ")
 }
 
 impl Draft {
@@ -129,6 +136,10 @@ impl ProjectsView {
             window,
             cx,
         );
+        let reminder = cx.new(|cx| InputState::new(window, cx).placeholder("Tomorrow at 9am"));
+        if let Some(at) = original.as_ref().and_then(|card| card.reminder) {
+            reminder.update(cx, |state, cx| fill(state, reminder_text(at), window, cx));
+        }
         title.update(cx, |state, cx| {
             if let Some(card) = &original {
                 fill(state, card.title.clone(), window, cx);
@@ -136,19 +147,28 @@ impl ProjectsView {
             state.focus(window, cx);
         });
         let project = id.to_owned();
-        let events = cx.subscribe_in(&title, window, move |view, _, event, _, cx| match event {
+        let listen = move |view: &mut Self,
+                           _: &Entity<InputState>,
+                           event: &InputEvent,
+                           _: &mut Window,
+                           cx: &mut Context<Self>| match event {
             InputEvent::PressEnter { .. } if view.panel == Panel::Board => {
                 view.save_card(&project, false, cx);
             }
             InputEvent::Change => cx.notify(),
             _ => {}
-        });
+        };
+        let events = [
+            cx.subscribe_in(&title, window, listen.clone()),
+            cx.subscribe_in(&reminder, window, listen),
+        ];
         self.board.drafts.insert(
             id.to_owned(),
             Draft {
                 original,
                 title,
                 details,
+                reminder,
                 saving: None,
                 _events: events,
             },
@@ -187,19 +207,42 @@ impl ProjectsView {
         }
         let title = draft.title.read(cx).value().to_string();
         let details = draft.details.read(cx).value().to_string();
-        let action = match &draft.original {
-            Some(card) if !save_as_new => BoardAction::Edit {
+        let original = draft.original.as_ref().filter(|_| !save_as_new);
+        let existing = original.and_then(|card| card.reminder);
+        let typed = draft.reminder.read(cx).value();
+        let action = if typed.trim() != existing.map(reminder_text).unwrap_or_default() {
+            let state = &shell.read(cx).state;
+            let reminder = if typed.trim().is_empty() {
+                None
+            } else {
+                match parse_reminder(typed.trim(), state.now(), &state.local_zone_or_utc()) {
+                    Ok(at) => Some(at),
+                    Err(problem) => {
+                        self.scroll.set_offset(gpui_kit::Point::default());
+                        self.say(problem.0, cx);
+                        return;
+                    }
+                }
+            };
+            BoardAction::SetTask {
+                id: original.map(|card| card.id),
+                title,
+                details,
+                column: original.map_or(BoardColumn::ToDo, |card| card.column),
+                reminder,
+            }
+        } else if let Some(card) = original {
+            BoardAction::Edit {
                 id: card.id,
                 title,
                 details,
-            },
-            // A competing edit is never overwritten. The save button explicitly
-            // changes to “Save as new card” if the original has changed.
-            _ => BoardAction::Add {
+            }
+        } else {
+            BoardAction::Add {
                 title,
                 details,
                 column: BoardColumn::ToDo,
-            },
+            }
         };
         let expected = match project.board.preview(&action) {
             Ok(card) => card,
@@ -295,6 +338,43 @@ impl ProjectsView {
                         .disabled(saving),
                 ),
             )
+            .child("Remind me (optional)")
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(t.space.small)
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&draft.reminder)
+                                .id("board-reminder")
+                                .aria_label("Reminder date and time")
+                                .disabled(saving),
+                        ),
+                    )
+                    .when(!draft.reminder.read(cx).value().is_empty(), |row| {
+                        let reminder = draft.reminder.clone();
+                        row.child(
+                            design::button("board-reminder-clear", "Clear", cx)
+                                .accessibility_label("Clear reminder")
+                                .small()
+                                .ghost()
+                                .disabled(saving)
+                                .on_click(cx.listener(move |_, _, window, cx| {
+                                    reminder.update(cx, |input, cx| {
+                                        input.set_value("", window, cx);
+                                        input.focus(window, cx);
+                                    });
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
+            .child(caption(
+                "board-reminder-help",
+                "Try “tomorrow at 9am” or a date and time like “2030-05-14 09:00”.",
+                cx,
+            ))
             .child(
                 h_flex()
                     .w_full()
@@ -502,6 +582,22 @@ impl ProjectsView {
                     })
                     .child(design::paragraph(format!("#{id}  {title}"))),
             )
+            .when_some(card.reminder, |item, at| {
+                let message = format!("Reminder · {}", reminder_text(at));
+                item.child(
+                    div()
+                        .id(("board-reminder-at", id))
+                        .test_support()
+                        .role(Role::Note)
+                        .aria_label(message.clone())
+                        .w_full()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(design::paragraph(message)),
+                )
+            })
             .when(!card.details.is_empty(), |item| {
                 item.child(
                     div()

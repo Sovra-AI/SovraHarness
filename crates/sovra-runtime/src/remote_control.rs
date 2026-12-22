@@ -142,6 +142,7 @@ pub(crate) type OpenChat = Arc<std::sync::Mutex<Option<String>>>;
 /// the composition root. Missing pieces answer with empty lists, not errors.
 #[derive(Clone)]
 pub(crate) struct RemoteData {
+    pub(crate) meetings: Option<crate::projects::Meetings>,
     pub(crate) groups: Option<tokio::sync::watch::Receiver<String>>,
     pub(crate) files: Option<Arc<dyn sovra_core::files::FileStore>>,
     pub(crate) artifacts: Option<crate::artifacts::ArtifactRuntime>,
@@ -170,6 +171,7 @@ impl RemoteData {
     #[cfg(test)]
     pub(crate) fn none() -> Self {
         Self {
+            meetings: None,
             groups: None,
             memory: None,
             files: None,
@@ -199,6 +201,68 @@ impl RemoteData {
             }
         };
         let value = match query {
+            DataQuery::MeetingProjects {} => {
+                let Some(service) = self.meetings else {
+                    return failure(
+                        ErrorCode::StorageUnavailable,
+                        "Open Projects on your computer to get started.",
+                    );
+                };
+                service
+                    .book()
+                    .await
+                    .map(|book| data::meeting_projects(&book))
+            }
+            DataQuery::Meetings { ref project } | DataQuery::Meeting { ref project, .. } => {
+                let Some(service) = self.meetings else {
+                    return failure(
+                        ErrorCode::StorageUnavailable,
+                        "Open Projects on your computer to get started.",
+                    );
+                };
+                service.book().await.and_then(|book| {
+                    let p = book
+                        .get(project)
+                        .filter(|p| p.is_active())
+                        .ok_or("Open Projects and choose a current project.")?;
+                    if let DataQuery::Meeting { ref id, .. } = query {
+                        data::meeting(p, id, 0)
+                            .ok_or_else(|| "This meeting is no longer available.".to_owned())
+                    } else {
+                        Ok(data::meetings(p))
+                    }
+                })
+            }
+            DataQuery::SaveMeeting {
+                project,
+                id,
+                revision,
+                title,
+                notes,
+                add_actions,
+            } => {
+                let Some(service) = self.meetings else {
+                    return failure(
+                        ErrorCode::StorageUnavailable,
+                        "Open Projects on your computer to get started.",
+                    );
+                };
+                let draft = sovra_core::projects::MeetingDraft {
+                    id: id.clone(),
+                    revision,
+                    title,
+                    notes,
+                    add_actions,
+                };
+                match service.save(project, draft).await {
+                    Ok((p, added)) => data::meeting(&p, &id, added)
+                        .ok_or_else(|| "Open the saved meeting again.".to_owned()),
+                    Err(message) if message == sovra_core::projects::STALE_MEETING => {
+                        return failure(ErrorCode::StaleObservation, &message);
+                    }
+                    Err(message) => Err(message),
+                }
+            }
             DataQuery::Chats { limit } => {
                 let open = self
                     .open_chat

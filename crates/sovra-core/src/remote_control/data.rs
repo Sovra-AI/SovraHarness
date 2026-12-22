@@ -70,6 +70,22 @@ pub enum DataQuery {
         id: String,
         offset: usize,
     },
+    MeetingProjects {},
+    Meetings {
+        project: String,
+    },
+    Meeting {
+        project: String,
+        id: String,
+    },
+    SaveMeeting {
+        project: String,
+        id: String,
+        revision: u64,
+        title: String,
+        notes: String,
+        add_actions: bool,
+    },
     Schedules {},
     Skills {},
     /// Read only the names shown by Groups help on the paired computer.
@@ -100,6 +116,10 @@ impl DataQuery {
             | Self::Agents { limit }
             | Self::Notifications { limit } => *limit,
             Self::Schedules {}
+            | Self::MeetingProjects {}
+            | Self::Meetings { .. }
+            | Self::Meeting { .. }
+            | Self::SaveMeeting { .. }
             | Self::Skills {}
             | Self::Groups {}
             | Self::Outputs { .. }
@@ -108,6 +128,26 @@ impl DataQuery {
             | Self::Folders { .. }
             | Self::Approval { .. } => None,
         };
+        if let Self::Meetings { project }
+        | Self::Meeting { project, .. }
+        | Self::SaveMeeting { project, .. } = self
+            && !crate::projects::valid_id(project)
+        {
+            return Err(WireError);
+        }
+        if let Self::Meeting { id, .. } | Self::SaveMeeting { id, .. } = self
+            && !crate::projects::valid_id(id)
+        {
+            return Err(WireError);
+        }
+        if let Self::SaveMeeting { title, notes, .. } = self
+            && (title.chars().count() > crate::projects::MAX_MEETING_TITLE
+                || title.trim().is_empty()
+                || title.chars().any(char::is_control)
+                || notes.len() > crate::projects::MAX_MEETING_NOTES)
+        {
+            return Err(WireError);
+        }
         if limit.is_some_and(|limit| limit == 0 || limit > MAX_PAGE) {
             return Err(WireError);
         }
@@ -434,6 +474,35 @@ pub fn output(
         json!({ "id": id, "updated_at_ms": updated_at_ms, "offset": offset,
         "text": &rest[..length], "next": (end < content.len()).then_some(end) }),
     )
+}
+
+/// A phone lists summaries first. Only the selected meeting includes notes.
+pub fn meeting_projects(book: &crate::projects::ProjectBook) -> Value {
+    let projects: Vec<_> = book
+        .active()
+        .into_iter()
+        .map(|p| json!({"id":p.id,"name":p.name,"meeting_count":p.meetings.len()}))
+        .collect();
+    json!({"projects":projects})
+}
+fn summary(m: &crate::projects::ProjectMeeting) -> Value {
+    json!({"id":m.id,"title":m.title,"revision":m.revision,"created_at_ms":m.created_at.0,"updated_at_ms":m.updated_at.0,"action_count":m.actions.len()})
+}
+pub fn meetings(project: &crate::projects::Project) -> Value {
+    json!({"project":project.id,"name":project.name,"meetings":project.meetings.iter().map(summary).collect::<Vec<_>>()})
+}
+pub fn meeting(project: &crate::projects::Project, id: &str, added: usize) -> Option<Value> {
+    let m = project.meeting(id)?;
+    let mut item = summary(m);
+    item["notes"] = json!(m.notes);
+    let actions:Vec<_>=m.actions.iter().filter_map(|action|{
+        let card=project.board.cards.iter().find(|c|c.id==action.card_id)?;
+        let mut row=json!({"title":action.title,"card_id":card.id,"card_title":card.title,"column":card.column,"archived":card.archived});
+        if let Some(time)=card.reminder{row["reminder"]=json!(time);}
+        Some(row)
+    }).collect();
+    item["actions"] = Value::Array(actions);
+    Some(json!({"project":project.id,"meeting":item,"added":added}))
 }
 
 /// The same words the Schedules page shows for each task.

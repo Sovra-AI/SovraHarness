@@ -2069,3 +2069,117 @@ async fn restarted_computer_reuses_the_port_without_restoring_a_relay_or_network
     assert_eq!(restored.address.device, endpoint.address.device);
     stop(&client, &fixture).await;
 }
+
+#[tokio::test]
+async fn paired_phone_meetings_respect_revisions_and_link_to_the_desktop_board() {
+    use sovra_core::projects::{ProjectCommand, ProjectEvent};
+    let fixture = Fixture::new();
+    let (client, endpoints) = fixture.start();
+    state(&client).await;
+    send(&client, RemoteCommand::Start);
+    let invitation = state(&client).await.invitation.unwrap();
+    let endpoint = endpoints.recv().await.unwrap();
+    let phone = endpoint.phone(DeviceId([6; 32])).await;
+    assert_eq!(
+        phone
+            .call(RemoteOperation::Pair {
+                secret: invitation.secret,
+                name: "Reader".into()
+            })
+            .await,
+        RemoteResponse::Paired {}
+    );
+    state(&client).await;
+    let RemoteResponse::Ready {
+        generation,
+        session,
+        ..
+    } = phone.call(RemoteOperation::Hello {}).await
+    else {
+        panic!("ready")
+    };
+    state(&client).await;
+    let data = |sequence, query| RemoteOperation::Data {
+        generation,
+        session,
+        sequence,
+        query,
+    };
+    let events = client.events();
+    let changed = || async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Event::Projects(ProjectEvent::Changed(p)) = events.recv().await.unwrap() {
+                    return p;
+                }
+            }
+        })
+        .await
+        .unwrap()
+    };
+    client
+        .send(Command::Projects(ProjectCommand::Create {
+            id: "test".into(),
+            name: "Test".into(),
+            chat: None,
+        }))
+        .unwrap();
+    changed().await;
+    let RemoteResponse::Result { value } = phone.call(data(1, DataQuery::MeetingProjects {})).await
+    else {
+        panic!("project list")
+    };
+    assert_eq!(value["projects"][0]["id"], "test");
+    let write = |title: &str| DataQuery::SaveMeeting {
+        project: "test".into(),
+        id: "meeting-1".into(),
+        title: title.into(),
+        notes: "Action: Call Malik".into(),
+        revision: 0,
+        add_actions: true,
+    };
+    let RemoteResponse::Result { value } = phone.call(data(2, write("Weekly"))).await else {
+        panic!("save meeting")
+    };
+    assert_eq!(value["added"], 1);
+    assert_eq!(changed().await.board.cards[0].title, "Call Malik");
+    let RemoteResponse::Result { value } = phone.call(data(3, write("Weekly"))).await else {
+        panic!("safe retry")
+    };
+    assert_eq!(value["added"], 0);
+    assert!(matches!(
+        phone.call(data(4, write("Conflicting"))).await,
+        RemoteResponse::Error {
+            code: ErrorCode::StaleObservation,
+            ..
+        }
+    ));
+    let RemoteResponse::Result { value } = phone
+        .call(data(
+            5,
+            DataQuery::Meetings {
+                project: "test".into(),
+            },
+        ))
+        .await
+    else {
+        panic!("meetings")
+    };
+    assert_eq!(value["meetings"][0]["title"], "Weekly");
+    assert!(!value.to_string().contains("Malik"));
+    let RemoteResponse::Result { value } = phone
+        .call(data(
+            6,
+            DataQuery::Meeting {
+                project: "test".into(),
+                id: "meeting-1".into(),
+            },
+        ))
+        .await
+    else {
+        panic!("meeting")
+    };
+    assert_eq!(value["meeting"]["actions"][0]["card_id"], 1);
+    assert_eq!(value["meeting"]["actions"][0]["column"], "to_do");
+    stop(&client, &fixture).await;
+}

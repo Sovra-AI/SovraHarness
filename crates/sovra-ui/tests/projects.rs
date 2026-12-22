@@ -2,6 +2,7 @@
 
 mod board;
 mod coding;
+mod meetings;
 
 use std::path::PathBuf;
 
@@ -927,6 +928,7 @@ fn project_board_sharing_is_opt_in_and_an_abandoned_preview_cannot_reappear(
         title: "Review quotes".into(),
         details: String::new(),
         column: BoardColumn::ToDo,
+        reminder: None,
         archived: false,
     });
     let page = open(cx, 1280., 1600., vec![project]);

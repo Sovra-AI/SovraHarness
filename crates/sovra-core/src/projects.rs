@@ -12,6 +12,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::Timestamp;
 
+mod meetings;
+mod reminders;
+pub use meetings::{
+    MAX_MEETING_NOTES, MAX_MEETING_TITLE, MAX_MEETINGS, MeetingAction, MeetingDraft,
+    ProjectMeeting, STALE_MEETING, meeting_actions,
+};
+pub use reminders::{parse_reminder, task_with_reminder};
+
 mod board;
 pub use board::{BoardAction, BoardCard, BoardColumn, ProjectBoard};
 
@@ -100,6 +108,8 @@ pub struct Project {
     /// A project owns this board even before its first chat.
     #[serde(default)]
     pub board: ProjectBoard,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub meetings: Vec<ProjectMeeting>,
     /// Chats in the project, by conversation ID. A chat is in one project at most.
     #[serde(default)]
     pub chats: Vec<String>,
@@ -180,6 +190,10 @@ pub enum ProjectCommand {
         id: String,
         about: String,
     },
+    SaveMeeting {
+        id: String,
+        meeting: MeetingDraft,
+    },
     Board {
         id: String,
         revision: u64,
@@ -255,6 +269,16 @@ pub enum ProjectEvent {
     CodingProjects(Result<Vec<String>, String>),
     /// Every saved project, sent once they are read.
     Loaded(Vec<Project>),
+    MeetingSaved {
+        id: String,
+        meeting_id: String,
+        added: usize,
+    },
+    MeetingSaveFailed {
+        id: String,
+        meeting_id: String,
+        message: String,
+    },
     Changed(Box<Project>),
     /// Adding finished; some things may have been left out, with the reason.
     Added {
@@ -419,6 +443,7 @@ impl ProjectBook {
             about: String::new(),
             code_projects: Vec::new(),
             sources: Vec::new(),
+            meetings: Vec::new(),
             board: ProjectBoard::default(),
             chats: Vec::new(),
             home: None,
@@ -709,7 +734,7 @@ impl ProjectBook {
         );
         if project.sources.is_empty() {
             guidance.push_str(
-                " No files, folders or notes have been added. They can press Add in the project. Check the board and saved work separately.",
+                " No file sources have been attached. Check meetings, the board and saved work separately.",
             );
         }
         if !project.sources.is_empty() && project.in_use() == 0 {
@@ -849,6 +874,20 @@ impl ProjectsState {
                 if self.share_request == *request && self.open.as_ref() == Some(id) {
                     self.preparing_share = false;
                     self.share = Some((id.clone(), text.clone()));
+                }
+            }
+            ProjectEvent::MeetingSaved { id, added, .. } => {
+                if self.open.as_ref() == Some(id) {
+                    self.notice = Some(match added {
+                        0 => "Meeting saved.".into(),
+                        1 => "Meeting saved. One card added to To do.".into(),
+                        n => format!("Meeting saved. {n} cards added to To do."),
+                    });
+                }
+            }
+            ProjectEvent::MeetingSaveFailed { id, message, .. } => {
+                if self.open.as_ref() == Some(id) {
+                    self.notice = Some(message.clone());
                 }
             }
             ProjectEvent::Failed { id, message } => {

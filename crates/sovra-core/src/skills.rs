@@ -37,6 +37,7 @@ pub enum SkillAction {
     /// `/install-plugin <GitHub address or folder>` adds a plugin of your own.
     InstallPlugin,
     NewChat,
+    Meetings,
     /// Opens Projects; words after `/projects` become the new one's name.
     Projects,
     Models,

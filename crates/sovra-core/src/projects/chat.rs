@@ -10,6 +10,7 @@ pub enum ProjectSection {
     Sources,
     Board,
     Artifacts,
+    Meetings,
     Coding,
 }
 
@@ -33,6 +34,8 @@ pub enum ProjectRequest {
     Overview,
     Board,
     Artifacts,
+    Meetings,
+    Todo(String),
     Change(BoardAction),
 }
 
@@ -151,8 +154,46 @@ impl super::ProjectBook {
     /// Explicit reference at the beginning of a message. Never guess among
     /// same-named projects or send an unresolved question to ordinary chat.
     pub fn reference<'a>(&self, text: &'a str) -> Option<Result<(String, &'a str), &'static str>> {
-        let rest = text.trim().strip_prefix("@project ")?;
-        let (name, question) = rest.split_once(':').unwrap_or((rest, ""));
+        let raw = text.trim().strip_prefix('@')?;
+        let explicit = raw.strip_prefix("project ").filter(|rest| {
+            todo_title(rest).is_none()
+                || !self
+                    .all()
+                    .iter()
+                    .any(|p| p.is_active() && p.name.eq_ignore_ascii_case("project"))
+        });
+        let input = explicit.unwrap_or(raw);
+        // Consume the longest name at a boundary, including spaces or colons
+        // within the project title. The question itself keeps its spelling.
+        let mut boundaries = input
+            .char_indices()
+            .take(super::MAX_PROJECT_NAME + 1)
+            .filter_map(|(at, ch)| {
+                (ch == ':' || (explicit.is_none() && ch.is_whitespace())).then_some(at)
+            })
+            .chain((input.len() <= super::MAX_PROJECT_NAME * 4).then_some(input.len()));
+        let found = boundaries
+            .by_ref()
+            .filter(|&at| {
+                let candidate = input[..at].trim_end().to_lowercase();
+                self.all()
+                    .iter()
+                    .any(|p| p.is_active() && p.name.to_lowercase() == candidate)
+            })
+            .last();
+        let Some(at) = found else {
+            if explicit.is_some()
+                || raw
+                    .split_once(char::is_whitespace)
+                    .is_some_and(|(_, q)| todo_title(q.trim()).is_some())
+            {
+                return Some(Err(
+                    "I couldn’t find that project. Type @ and choose a project.",
+                ));
+            }
+            return None;
+        };
+        let (name, question) = (&input[..at], input[at..].trim_start_matches(':'));
         let name = name.trim().to_lowercase();
         let mut matches = self
             .all()
@@ -182,6 +223,33 @@ impl super::ProjectBook {
     }
 }
 
+fn todo_title(text: &str) -> Option<&str> {
+    let lower = text.to_ascii_lowercase();
+    let rest = lower.strip_prefix("please ").unwrap_or(&lower);
+    for verb in ["add ", "create ", "make ", "new ", ""] {
+        let Some(tail) = rest.strip_prefix(verb) else {
+            continue;
+        };
+        let noun = tail.strip_prefix("a ").unwrap_or(tail);
+        for marker in ["to-do", "todo", "to do", "task"] {
+            let Some(after) = noun.strip_prefix(marker) else {
+                continue;
+            };
+            if !after.starts_with(':')
+                && (verb.is_empty() || !after.starts_with(char::is_whitespace))
+            {
+                continue;
+            }
+            let after = after.trim_start_matches(':').trim_start();
+            let after = after.strip_prefix("to ").unwrap_or(after).trim_start();
+            if !after.is_empty() && !after.contains('\n') {
+                return Some(&text[text.len() - after.len()..]);
+            }
+        }
+    }
+    None
+}
+
 impl Project {
     /// Handle only a whole, unambiguous request. Keep open questions, quotes,
     /// other project names and requests to analyse a file with the chat AI.
@@ -203,6 +271,9 @@ impl Project {
                 details: String::new(),
                 column: BoardColumn::ToDo,
             }));
+        }
+        if let Some(title) = todo_title(raw) {
+            return Some(ProjectRequest::Todo(title.into()));
         }
         let line = raw
             .trim_end_matches(['?', '!', '.'])
@@ -234,7 +305,16 @@ impl Project {
             | "show files"
             | "what files are attached"
             | "what files are in here" => return Some(ProjectRequest::Files),
-            "show the board"
+            "show meetings" | "list meetings" | "show meeting notes" | "list project meetings" => {
+                return Some(ProjectRequest::Meetings);
+            }
+            "show todos"
+            | "show to-dos"
+            | "list todos"
+            | "list to-dos"
+            | "show tasks"
+            | "list tasks"
+            | "show the board"
             | "show my board"
             | "show the kanban board"
             | "show board"
@@ -399,5 +479,42 @@ mod tests {
                 column: BoardColumn::InProgress
             }))
         );
+    }
+}
+
+#[cfg(test)]
+mod mentions {
+    use super::*;
+    #[test]
+    fn project_prefix_keeps_the_requested_todo_and_chooses_a_unique_longest_name() {
+        let mut book = crate::projects::ProjectBook::default();
+        let p = book.create("one", "test", crate::Timestamp(1)).unwrap();
+        book.create("two", "Test room", crate::Timestamp(2))
+            .unwrap();
+        let (id, question) = book
+            .reference("@test add todo to follow up with malik on ontractinng")
+            .unwrap()
+            .unwrap();
+        assert_eq!(id, "one");
+        assert_eq!(
+            p.request(question),
+            Some(ProjectRequest::Todo(
+                "follow up with malik on ontractinng".into()
+            ))
+        );
+        assert_eq!(
+            book.reference("@TEST room Show meetings"),
+            Some(Ok(("two".into(), "Show meetings")))
+        );
+        assert_eq!(book.reference("@testing hello"), None);
+        assert_eq!(book.reference("contact@test"), None);
+        assert!(
+            book.reference("@missing add todo to call")
+                .unwrap()
+                .is_err()
+        );
+        book.create("duplicate", "Test", crate::Timestamp(3))
+            .unwrap();
+        assert!(book.reference("@test add todo to call").unwrap().is_err());
     }
 }

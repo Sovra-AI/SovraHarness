@@ -32,6 +32,7 @@ impl NotificationsRuntime {
         directory: Option<PathBuf>,
         downstream: Sender<Event>,
         handle: &tokio::runtime::Handle,
+        projects: crate::projects::ProjectGate,
     ) -> (Self, Sender<Event>) {
         let (tap, tapped) = async_channel::unbounded::<Event>();
         let (commands, inbox_commands) = async_channel::bounded(64);
@@ -47,7 +48,7 @@ impl NotificationsRuntime {
                     inbox: Inbox::default(),
                     deriver: Deriver::default(),
                 }
-                .run(tapped, inbox_commands),
+                .run(tapped, inbox_commands, projects),
             ),
         );
         (
@@ -87,7 +88,12 @@ struct Worker {
 }
 
 impl Worker {
-    async fn run(mut self, events: Receiver<Event>, commands: Receiver<NotificationCommand>) {
+    async fn run(
+        mut self,
+        events: Receiver<Event>,
+        commands: Receiver<NotificationCommand>,
+        projects: crate::projects::ProjectGate,
+    ) {
         self.inbox = self.load().await;
         self.inbox.drop_stale_agents();
         self.inbox.prune(crate::now());
@@ -95,9 +101,18 @@ impl Worker {
         // the first event, so it never reaches the window before Ready does.
         let mut saved = !self.inbox.items().is_empty();
         self.published.send_replace(self.inbox.clone());
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut commands_open = true;
         loop {
             tokio::select! {
+                _ = tick.tick() => {
+                    if let Some(book)=projects.current(){
+                        let now=crate::now();
+                        let updates=self.inbox.project_reminders(&book,now,&crate::user_zone());
+                        if !updates.is_empty(){self.absorb(updates,now).await;}
+                    }
+                }
                 event = events.recv() => {
                     // Every sender is gone: the runtime is stopping.
                     let Ok(event) = event else { break };
@@ -251,7 +266,12 @@ mod tests {
         let folder = directory.path().join("notifications");
         let (downstream, ui) = async_channel::unbounded();
         let handle = tokio::runtime::Handle::current();
-        let (runtime, tap) = NotificationsRuntime::start(Some(folder.clone()), downstream, &handle);
+        let (runtime, tap) = NotificationsRuntime::start(
+            Some(folder.clone()),
+            downstream,
+            &handle,
+            crate::projects::ProjectGate::default(),
+        );
         // An empty saved list is not announced: the window starts empty anyway.
 
         tap.send(ready("0.11.0")).await.expect("tap open");
@@ -277,7 +297,12 @@ mod tests {
         while ui.recv().await.is_ok() {}
 
         let (downstream, ui) = async_channel::unbounded();
-        let (_runtime, tap) = NotificationsRuntime::start(Some(folder), downstream, &handle);
+        let (_runtime, tap) = NotificationsRuntime::start(
+            Some(folder),
+            downstream,
+            &handle,
+            crate::projects::ProjectGate::default(),
+        );
         tap.send(Event::Pong).await.expect("tap open");
         assert_eq!(
             ui.recv().await.expect("event"),

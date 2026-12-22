@@ -719,3 +719,74 @@ fn document_answers_cite_only_the_enabled_copy_and_fail_closed_after_revocation(
     );
     driver.close();
 }
+
+#[test]
+fn project_meeting_actions_persist_and_only_the_right_chat_gets_meeting_context() {
+    use sovra_core::projects::MeetingDraft;
+    let fixture = Fixture::with_tools();
+    let mut driver = fixture.start();
+    driver.project(ProjectCommand::Create {
+        id: "test".into(),
+        name: "test".into(),
+        chat: Some("work".into()),
+    });
+    let draft = MeetingDraft {
+        id: "one".into(),
+        revision: 0,
+        title: "Staff catch-up".into(),
+        notes: "MEETINGONLY445\nTodo: Call Malik tomorrow at 9am".into(),
+        add_actions: true,
+    };
+    driver.send(Command::Projects(ProjectCommand::SaveMeeting {
+        id: "test".into(),
+        meeting: draft.clone(),
+    }));
+    let changed = driver.changed();
+    assert_eq!(changed.board.cards[0].title, "Call Malik");
+    assert!(changed.board.cards[0].reminder.is_some());
+    driver.wait(|e| {
+        matches!(
+            e,
+            Event::Projects(ProjectEvent::MeetingSaved { added: 1, .. })
+        )
+    });
+    driver.send(Command::Projects(ProjectCommand::SaveMeeting {
+        id: "test".into(),
+        meeting: draft,
+    }));
+    driver.wait(|e| {
+        matches!(
+            e,
+            Event::Projects(ProjectEvent::MeetingSaved { added: 0, .. })
+        )
+    });
+    driver.close();
+    let mut driver = fixture.start();
+    driver.send(Command::Projects(ProjectCommand::Load));
+    let Event::Projects(ProjectEvent::Loaded(projects)) =
+        driver.wait(|e| matches!(e, Event::Projects(ProjectEvent::Loaded(_))))
+    else {
+        unreachable!()
+    };
+    assert_eq!(projects[0], changed);
+    driver.ask("work", "add todo to follow up with malik on ontractinng");
+    let updated = driver.changed();
+    assert_eq!(
+        updated.board.cards[1].title,
+        "follow up with malik on ontractinng"
+    );
+    driver.ask("work", "Add todo to review budget tomorrow at 10am");
+    let timed = driver.changed();
+    assert_eq!(timed.board.cards[2].title, "review budget");
+    assert!(timed.board.cards[2].reminder.is_some());
+    driver.ask("work", "Show meetings");
+    driver.wait(|e| matches!(e,Event::AgentChunk{text,..} if text.contains("Staff catch-up")));
+    fixture.sent();
+    driver.ask("work", "Summarise our last meeting");
+    assert!(fixture.sent().contains("MEETINGONLY445"));
+    driver.ask("outside", "Summarise our last meeting");
+    assert!(!fixture.sent().contains("MEETINGONLY445"));
+    driver.ask("work", "Ask files: What was discussed?");
+    assert!(!fixture.sent().contains("MEETINGONLY445"));
+    driver.close();
+}

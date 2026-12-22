@@ -272,3 +272,56 @@ fn board_columns_and_controls_fit_at_both_extremes_in_both_themes(cx: &mut TestA
         .unwrap();
     }
 }
+
+#[gpui_kit::test]
+fn reminders_reject_invalid_times_and_can_be_removed_without_moving_a_card(
+    cx: &mut TestAppContext,
+) {
+    let (page, mut book) = show(cx);
+    page.click(cx, "board-add");
+    page.type_text(cx, "board-title", "Order samples");
+    page.type_text(cx, "board-reminder", "25:70");
+    page.click(cx, "board-save");
+    assert!(page.shows(cx, "projects-notice"));
+    assert_eq!(page.asked().len(), 0);
+    page.click(cx, "projects-notice-close");
+    page.click(cx, "board-reminder-clear");
+    page.type_text(cx, "board-reminder", "2099-09-20 14:30");
+    page.click(cx, "board-save");
+    let task = |id, column, reminder| BoardAction::SetTask {
+        id,
+        title: "Order samples".into(),
+        details: String::new(),
+        column,
+        reminder,
+    };
+    let at = sovra_core::LocalTime::try_from("2099-09-20T14:30".to_owned()).unwrap();
+    apply(
+        &page,
+        cx,
+        &mut book,
+        task(None, BoardColumn::ToDo, Some(at)),
+    );
+    assert!(page.shows(cx, ("board-reminder-at", 1u64)));
+    page.click(cx, ("board-progress", 1u64));
+    apply(
+        &page,
+        cx,
+        &mut book,
+        BoardAction::Move {
+            id: 1,
+            column: BoardColumn::InProgress,
+        },
+    );
+    page.click(cx, ("board-edit", 1u64));
+    page.click(cx, "board-reminder-clear");
+    page.click(cx, "board-save");
+    apply(
+        &page,
+        cx,
+        &mut book,
+        task(Some(1), BoardColumn::InProgress, None),
+    );
+    assert!(!page.shows(cx, ("board-reminder-at", 1u64)));
+    assert!(page.shows(cx, ("board-todo", 1u64)));
+}

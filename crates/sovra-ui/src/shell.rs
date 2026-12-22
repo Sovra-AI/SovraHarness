@@ -1146,6 +1146,9 @@ impl Shell {
                             // this computer's clock.
                             shell.state.code.clock = crate::notifications_view::now();
                         }
+                        if let sovra_core::Event::Projects(event) = &event {
+                            shell.projects_view.update(cx, |view, cx| view.meeting_event(event, cx));
+                        }
                         if let Some(command) = shell.state.apply_event(&event) {
                             threads_to_persist.insert(
                                 event
@@ -2305,7 +2308,7 @@ impl Shell {
             return;
         }
         let mut text = self.composer_input.read(cx).value().to_string();
-        if let Some(reference) = self.state.projects.book.reference(&text) {
+        if let Some(reference) = self.project_reference(&text) {
             let (id, question) = match reference {
                 Ok(found) => found,
                 Err(message) => {
@@ -2332,6 +2335,10 @@ impl Shell {
                 self.start_project_chat(&id, window, cx);
                 if self.state.chat_project().is_none_or(|p| p.id != id) {
                     self.fill_composer_draft(&text, window, cx);
+                    self.skill_menu.notice = Some(
+                        "I couldn’t open that project. Your message hasn’t been sent. Open Projects and choose it there.".into(),
+                    );
+                    cx.notify();
                     return;
                 }
                 let draft = self.composer_input.read(cx).value().to_string();
@@ -3007,9 +3014,23 @@ impl Shell {
         else {
             return;
         };
-        self.open_project(&id, cx);
-        self.projects_view
-            .update(cx, |view, cx| view.board_now(&id, cx));
+        self.open_project_board(&id, cx);
+    }
+
+    pub(crate) fn open_project_board(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self
+            .state
+            .projects
+            .book
+            .get(id)
+            .is_some_and(sovra_core::projects::Project::is_active)
+        {
+            self.open_project(id, cx);
+            self.projects_view
+                .update(cx, |view, cx| view.board_now(id, cx));
+        } else {
+            self.select_tab(NavTab::Projects, cx);
+        }
     }
 
     pub(crate) fn refresh_project_source(
@@ -3072,6 +3093,38 @@ impl Shell {
         if self.state.projects.loaded && self.state.projects.book.active().is_empty() {
             self.projects_view
                 .update(cx, |view, cx| view.type_name(window, cx));
+        }
+    }
+
+    /// An unqualified shortcut stays with the current project. Elsewhere,
+    /// choose a project explicitly so a meeting cannot land in the wrong one.
+    pub(crate) fn meetings_from_skill(&mut self, name: &str, cx: &mut Context<Self>) {
+        let name = name.trim().to_lowercase();
+        let target = if name.is_empty() {
+            self.state.chat_project().filter(|p| p.is_active())
+        } else {
+            let mut named = self
+                .state
+                .projects
+                .book
+                .all()
+                .iter()
+                .filter(|p| p.is_active() && p.name.to_lowercase() == name);
+            named.next().filter(|_| named.next().is_none())
+        };
+        if let Some(id) = target.map(|p| p.id.clone()) {
+            self.open_project(&id, cx);
+            self.projects_view
+                .update(cx, |view, cx| view.meetings_now(&id, cx));
+        } else {
+            self.state.projects.open = None;
+            self.state.projects.notice = (!name.is_empty()).then(|| {
+                "I couldn’t match that name to just one project. Choose the one you want."
+                    .to_owned()
+            });
+            self.select_tab(NavTab::Projects, cx);
+            self.projects_view
+                .update(cx, crate::projects_view::ProjectsView::pick_meetings);
         }
     }
 

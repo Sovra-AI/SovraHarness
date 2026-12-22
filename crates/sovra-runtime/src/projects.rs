@@ -20,6 +20,9 @@ use sovra_core::projects::{
 use sovra_core::{Command, Event, MemoryStore};
 use tokio::sync::watch;
 
+mod meetings;
+pub(crate) use meetings::Meetings;
+use meetings::Write;
 mod chat;
 mod files;
 #[cfg(test)]
@@ -81,6 +84,10 @@ impl ProjectGate {
         }
     }
 
+    pub(crate) fn current(&self) -> Option<Arc<ProjectBook>> {
+        self.0.borrow().clone()
+    }
+
     pub(crate) async fn files(&self, session: Option<&str>) -> Result<FileScope, String> {
         Ok(self.book().await?.files_for(session))
     }
@@ -128,7 +135,7 @@ pub(crate) struct Services {
 
 pub(crate) struct ProjectsRuntime {
     shared: Arc<Shared>,
-    saves: Sender<Project>,
+    saves: Sender<Write>,
     saver: tokio::task::JoinHandle<()>,
     jobs: tokio::task::JoinSet<()>,
     handle: tokio::runtime::Handle,
@@ -138,12 +145,12 @@ struct Shared {
     gate: ProjectGate,
     services: Services,
     events: Sender<Event>,
-    saves: Sender<Project>,
+    saves: Sender<Write>,
     /// Every change reads, edits and publishes the book under this lock.
     writing: std::sync::Mutex<()>,
     /// One change at a time is made and told to the window, so the window
     /// hears of changes in the order they happened.
-    telling: tokio::sync::Mutex<()>,
+    telling: Arc<tokio::sync::Mutex<()>>,
     /// The window has asked for its projects. Nothing is said about opening
     /// them before that.
     asked: std::sync::atomic::AtomicBool,
@@ -187,7 +194,9 @@ impl Shared {
         });
         self.gate.publish(Some(next));
         for project in &changed {
-            let _ = self.saves.try_send(project.clone());
+            let _ = self
+                .saves
+                .try_send(Write::Project(Box::new(project.clone())));
         }
         Ok(changed)
     }
@@ -910,7 +919,7 @@ impl ProjectsRuntime {
             events,
             saves: saves.clone(),
             writing: std::sync::Mutex::new(()),
-            telling: tokio::sync::Mutex::new(()),
+            telling: Arc::default(),
             asked: std::sync::atomic::AtomicBool::new(false),
         });
         if shared.services.store.is_some() {
@@ -945,7 +954,9 @@ impl ProjectsRuntime {
         if command == ProjectCommand::Load {
             return self.load().await;
         }
-        if let Err(message) = self.shared.gate.book().await {
+        if !matches!(&command, ProjectCommand::SaveMeeting { .. })
+            && let Err(message) = self.shared.gate.book().await
+        {
             return self.shared.failed(None, message).await;
         }
         let shared = self.shared.clone();
@@ -981,6 +992,28 @@ impl ProjectsRuntime {
                         Ok(vec![book.set_about(&id, &about, now)?])
                     })
                     .await;
+            }
+            ProjectCommand::SaveMeeting { id, meeting } => {
+                let meetings = self.meetings();
+                self.jobs.spawn_on(
+                    async move {
+                        let meeting_id = meeting.id.clone();
+                        let event = match meetings.save(id.clone(), meeting).await {
+                            Ok((_, added)) => ProjectEvent::MeetingSaved {
+                                id,
+                                meeting_id,
+                                added,
+                            },
+                            Err(message) => ProjectEvent::MeetingSaveFailed {
+                                id,
+                                meeting_id,
+                                message,
+                            },
+                        };
+                        shared.say(event).await;
+                    },
+                    &self.handle,
+                );
             }
             ProjectCommand::Board {
                 id,
@@ -1196,14 +1229,20 @@ async fn save(store: &dyn MemoryStore, project: &Project) -> Saved {
     }
 }
 
-async fn keep_saved(shared: Arc<Shared>, queue: Receiver<Project>) {
-    let Some(store) = shared.services.store.clone() else {
-        // Nowhere to save: projects last as long as this window.
-        while queue.recv().await.is_ok() {}
-        return;
-    };
-    open(&shared, store.as_ref()).await;
-    while let Ok(project) = queue.recv().await {
+async fn keep_saved(shared: Arc<Shared>, queue: Receiver<Write>) {
+    let store = shared.services.store.clone();
+    if let Some(store) = &store {
+        open(&shared, store.as_ref()).await;
+    }
+    while let Ok(write) = queue.recv().await {
+        let project = match write {
+            Write::Meeting(pending) => {
+                pending.complete(&shared).await;
+                continue;
+            }
+            Write::Project(project) => project,
+        };
+        let Some(store) = &store else { continue };
         let mut told = false;
         loop {
             match save(store.as_ref(), &project).await {

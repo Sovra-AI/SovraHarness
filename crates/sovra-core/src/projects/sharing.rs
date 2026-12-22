@@ -382,6 +382,7 @@ mod tests {
             title: "Book fitter".into(),
             details: "On Tuesday".into(),
             column: BoardColumn::InProgress,
+            reminder: None,
             archived: false,
         };
         kitchen.board.cards.push(card.clone());

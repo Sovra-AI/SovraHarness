@@ -256,13 +256,21 @@ it, and anyone who can read the data folder can read the copied files there. Wha
 looks up is still sent to the AI that chat uses.
 
 The selected AI receives a bounded project inventory including enabled source names,
-active cards, coding workspace names and excerpts of saved work from the project's
+active cards, recent meeting excerpts, coding workspace names and excerpts of saved work from the project's
 chats. A coding link grants no file or terminal access. Project tools check current
 membership and board revision. Chat can add and move cards. A dedicated document
 question such as `Ask files: What is due?` in ordinary project chat uses a fresh
 session with only scoped file readers. Sovra rechecks the source version and access
 before appending indexed references. Saved replies and paired phones retain the text
 and references even after access changes. References do not verify an AI's reasoning.
+
+An authenticated paired phone can list projects and meetings, read a selected
+meeting and save notes and actions. Each save checks the meeting revision.
+Action detection runs locally. A project chat can read that project's meeting
+notes, while document-only lookups exclude them. The bell and system alerts
+may show project names, to-do titles and times on paired or locked devices.
+Meeting records stay out of Group copies. Selected cards can include meeting
+titles and actions, and selected chats and saved work can quote notes.
 
 Sharing sends one reviewed text copy to the selected group or person. Each preview
 page holds up to 6,000 bytes and the whole copy up to 512 KB. It includes instructions,

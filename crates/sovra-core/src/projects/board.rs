@@ -34,6 +34,8 @@ pub struct BoardCard {
     pub title: String,
     pub details: String,
     pub column: BoardColumn,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder: Option<crate::LocalTime>,
     pub archived: bool,
 }
 
@@ -58,6 +60,13 @@ pub enum BoardAction {
         id: u64,
         title: String,
         details: String,
+    },
+    SetTask {
+        id: Option<u64>,
+        title: String,
+        details: String,
+        column: BoardColumn,
+        reminder: Option<crate::LocalTime>,
     },
     Move {
         id: u64,
@@ -126,6 +135,7 @@ impl ProjectBoard {
                     title,
                     details,
                     column,
+                    reminder: None,
                     archived: false,
                 }
             }
@@ -139,6 +149,31 @@ impl ProjectBoard {
                     title,
                     details,
                     ..self.card(id, false)?
+                }
+            }
+            BoardAction::SetTask {
+                id,
+                ref title,
+                ref details,
+                column,
+                reminder,
+            } => {
+                let base = match id {
+                    Some(id) => BoardAction::Edit {
+                        id,
+                        title: title.clone(),
+                        details: details.clone(),
+                    },
+                    None => BoardAction::Add {
+                        title: title.clone(),
+                        details: details.clone(),
+                        column,
+                    },
+                };
+                BoardCard {
+                    column,
+                    reminder,
+                    ..self.preview(&base)?
                 }
             }
             BoardAction::Move { id, column } => BoardCard {
@@ -247,6 +282,7 @@ mod tests {
                 title: "Buy tiles".into(),
                 details: "Blue".into(),
                 column: BoardColumn::InProgress,
+                reminder: None,
                 archived: false
             }
         );

@@ -66,11 +66,18 @@ pub enum NotificationKind {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum NotificationAction {
     /// Restart Sovra into the downloaded version.
-    InstallUpdate { version: String },
+    InstallUpdate {
+        version: String,
+    },
     /// Open the Schedules page.
+    OpenProjectBoard {
+        project: String,
+    },
     OpenSchedules,
     /// Open this coding agent's session.
-    OpenAgent { session_id: String },
+    OpenAgent {
+        session_id: String,
+    },
 }
 
 impl NotificationAction {
@@ -78,6 +85,7 @@ impl NotificationAction {
     pub fn label(&self) -> &'static str {
         match self {
             Self::InstallUpdate { .. } => "Restart to update",
+            Self::OpenProjectBoard { .. } => "Open board",
             Self::OpenSchedules => "Open schedules",
             Self::OpenAgent { .. } => "Open",
         }
@@ -166,12 +174,65 @@ pub enum Posted {
 /// The saved list, newest first.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Inbox {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project_reminders_through: Option<Timestamp>,
     items: Vec<Notification>,
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
     dismissed: VecDeque<String>,
 }
 
 impl Inbox {
+    /// A persisted watermark prevents a dismissed or pruned reminder from
+    /// returning at the next tick or when the computer starts again.
+    pub fn project_reminders(
+        &mut self,
+        book: &crate::projects::ProjectBook,
+        now: Timestamp,
+        zone: &crate::LocalZone,
+    ) -> Vec<Derived> {
+        let mut active = BTreeSet::new();
+        let mut changes = Vec::new();
+        for project in book.all().iter().filter(|p| p.is_active()) {
+            for card in &project.board.cards {
+                let Some(time) = card.reminder else { continue };
+                if card.archived || card.column == crate::projects::BoardColumn::Done {
+                    continue;
+                }
+                let at = zone.instant(time);
+                if at > now {
+                    continue;
+                }
+                let when = String::from(time);
+                let key = format!("project-task:{}:{}:{when}", project.id, card.id);
+                if self.project_reminders_through.is_none_or(|last| at > last) {
+                    let note = Notification::new(
+                        &key,
+                        NotificationKind::Schedule,
+                        Priority::High,
+                        format!("To-do · {}", project.name),
+                        format!("{} · {}", card.title, when.replace('T', " ")),
+                        at,
+                    )
+                    .with_action(NotificationAction::OpenProjectBoard {
+                        project: project.id.clone(),
+                    });
+                    changes.push(Derived::Post(note));
+                }
+                active.insert(key);
+            }
+        }
+        if !changes.is_empty() {
+            self.project_reminders_through = Some(now);
+        }
+        changes.extend(
+            self.items
+                .iter()
+                .filter(|n| n.key.starts_with("project-task:") && !active.contains(&n.key))
+                .map(|n| Derived::Retract(n.key.clone())),
+        );
+        changes
+    }
+
     pub fn items(&self) -> &[Notification] {
         &self.items
     }

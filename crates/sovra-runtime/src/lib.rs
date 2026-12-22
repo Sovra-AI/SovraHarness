@@ -835,8 +835,12 @@ async fn serve(
     // Before the runtimes whose events become notifications (Code, updates,
     // schedules): everything started from here emits through the inbox, which picks
     // out what to tell. Ready goes through it too and stays ahead of the saved list.
-    let (notifications, events) =
-        notifications::NotificationsRuntime::start(notifications_directory, events, &handle);
+    let (notifications, events) = notifications::NotificationsRuntime::start(
+        notifications_directory,
+        events,
+        &handle,
+        memory_control.projects().clone(),
+    );
     let screens = screens::ScreenRuntime::new(
         artifact_library.clone(),
         screen_store,
@@ -1007,6 +1011,7 @@ async fn serve(
         events.clone(),
         &handle,
         remote_control::RemoteData {
+            meetings: Some(projects.meetings()),
             groups: Some(groups.summary.clone()),
             artifacts: Some(artifact_library.clone()),
             files: files.clone(),

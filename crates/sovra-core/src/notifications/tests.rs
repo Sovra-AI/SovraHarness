@@ -517,3 +517,69 @@ mod agents {
         assert!(!bell.inbox.drop_stale_agents());
     }
 }
+
+#[test]
+fn project_reminders_alert_once_survive_restart_and_retract_on_completion() {
+    use crate::projects::{BoardAction, BoardColumn, ProjectBook};
+    let mut book = ProjectBook::default();
+    let now = Timestamp(0);
+    book.create("k", "Kitchen", now).unwrap();
+    let zone = crate::LocalZone::fixed_offset(240);
+    let due = Timestamp(60_000);
+    let new = BoardAction::SetTask {
+        id: None,
+        title: "Call Malik".into(),
+        details: "Private notes".into(),
+        column: BoardColumn::ToDo,
+        reminder: Some(zone.local(due)),
+    };
+    book.change_board("k", 0, new, now).unwrap();
+    let mut inbox = Inbox::default();
+    assert_eq!(inbox.project_reminders(&book, now, &zone).len(), 0);
+    let changes = inbox.project_reminders(&book, due, &zone);
+    let [Derived::Post(note)] = changes.as_slice() else {
+        panic!("{changes:?}")
+    };
+    assert!(alerts(note));
+    assert!(note.body.contains("Call Malik") && !note.body.contains("Private"));
+    assert_eq!(
+        note.action,
+        Some(NotificationAction::OpenProjectBoard {
+            project: "k".into()
+        })
+    );
+    assert_eq!(inbox.post(note.clone(), due), Posted::Fresh);
+    let mut restarted: Inbox =
+        serde_json::from_str(&serde_json::to_string(&inbox).unwrap()).unwrap();
+    assert_eq!(restarted.project_reminders(&book, due, &zone).len(), 0);
+    assert!(inbox.apply(
+        &NotificationCommand::Dismiss {
+            key: note.key.clone()
+        },
+        due
+    ));
+    assert_eq!(
+        inbox
+            .project_reminders(&book, Timestamp(90_000), &zone)
+            .len(),
+        0
+    );
+    book.change_board(
+        "k",
+        1,
+        BoardAction::Move {
+            id: 1,
+            column: BoardColumn::Done,
+        },
+        due,
+    )
+    .unwrap();
+    assert_eq!(
+        restarted.project_reminders(&book, due, &zone),
+        vec![Derived::Retract(note.key.clone())]
+    );
+    assert_eq!(
+        Inbox::default().project_reminders(&book, due, &zone).len(),
+        0
+    );
+}

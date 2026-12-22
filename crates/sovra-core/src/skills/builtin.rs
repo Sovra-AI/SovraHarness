@@ -45,6 +45,7 @@ impl Skill {
             "index-folder" => "Connect folders on your computer",
             "help" => "Browse all skills & shortcuts",
             "new" => "Start a fresh chat",
+            "meetings" => "Take meeting notes and add to-dos",
             "projects" => "Keep chats, files and tasks for one thing together",
             "models" => "Choose or connect your AI",
             "explore-knowledge" => "Explore your connected sources",
@@ -190,6 +191,7 @@ impl Skill {
                 "Opens this Skills & Shortcuts guide anytime.".to_owned(),
                 "/help ".to_owned(),
             ),
+            "meetings" => ("Open Kitchen refit and write “Action: Call Malik”. Save the meeting to add the card.".into(),"/meetings Kitchen refit".into()),
             "projects" => (
                 "Add your quotes to Kitchen refit. Ask “Which quote costs least according to the documents?” Then type “Add a card: Check delivery dates”.".to_owned(),
                 "/projects Kitchen refit".to_owned(),
@@ -581,6 +583,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Choose files to read and discuss in chat. You can also drag files or paste a copied picture or file into the message box.",
             SkillAction::AddFiles,
             &["file-system", "attach"],
+        ),
+        action(
+            "meetings",
+            "Meetings",
+            "Take notes in a project. Turn action lines and commitments into cards on its board. Add a time to a to-do for a reminder.",
+            SkillAction::Meetings,
+            &["meeting"],
         ),
         action(
             "projects",
