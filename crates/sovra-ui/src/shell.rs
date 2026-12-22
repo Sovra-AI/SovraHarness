@@ -4234,6 +4234,25 @@ impl Shell {
         };
         let border = cx.theme().border;
         let muted_foreground = cx.theme().muted_foreground;
+        let title = div()
+            .id("title-bar-page")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .text_center()
+            .truncate()
+            .sovra_text(TextRole::Caption, cx)
+            .text_color(muted_foreground);
+        // Only label the combined title. Paired phones already receive the page
+        // separately and treat extra labels as additional content.
+        let title = if self.state.development.enabled
+            && let Some(session) = crate::development_launch::session_name(cx)
+        {
+            let label = format!("{page} · {session}");
+            title.aria_label(label.clone()).child(label)
+        } else {
+            title.child(page)
+        };
         // Both badges and the bell must fit a narrow window, also with large text.
         let narrow = design::WidthClass::of_window(window) == design::WidthClass::Compact;
         TitleBar::new()
@@ -4242,17 +4261,15 @@ impl Shell {
             .on_close_window(|_, window, cx| crate::window_host::request_close(window, cx))
             .sovra_surface(Surface::Chrome, cx)
             .border_color(border)
+            // The kit sizes the drag strip from its children's intrinsic widths.
+            // Lay out the text only after the buttons have taken their space.
             .child(
                 div()
-                    .id("title-bar-page")
-                    .test_support()
+                    .relative()
                     .flex_1()
                     .min_w_0()
-                    .text_center()
-                    .truncate()
-                    .sovra_text(TextRole::Caption, cx)
-                    .text_color(muted_foreground)
-                    .child(page),
+                    .h_full()
+                    .child(v_flex().absolute().inset_0().justify_center().child(title)),
             )
             .children(self.state.remote_control.generation.is_some().then(|| {
                 let label = if narrow {
@@ -4264,18 +4281,12 @@ impl Shell {
                     .accessibility_label("Phone control is on. Open phone controls")
                     .on_click(cx.listener(|shell, _, _, cx| shell.open_remote_control(cx)))
             }))
-            .children(self.state.development.enabled.then(|| {
-                let label = if narrow {
-                    "Dev mode"
-                } else {
-                    "Development mode"
-                };
-                design::title_button("development-mode-badge", label, cx)
-                    .accessibility_label("Development mode is on. Open Settings")
-                    .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.select_tab(NavTab::Settings, cx);
-                    }))
-            }))
+            .children(
+                self.state
+                    .development
+                    .enabled
+                    .then(|| crate::development_launch::badge(narrow, cx)),
+            )
             .children(crate::notifications_view::update_pill(self, cx))
             // Far right, where people look for it in other apps.
             .child(crate::notifications_view::bell(

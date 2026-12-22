@@ -228,14 +228,12 @@ fn main() -> anyhow::Result<ExitCode> {
     } else {
         None
     };
+    // Installed builds ignore the development flag and all launch details.
+    let dev_launch =
+        cfg!(debug_assertions) && std::env::var_os("SOVRA_DEV").is_some_and(|value| value == "1");
     let development = sovra_runtime::DevelopmentConfig {
         second_instance: second,
-        // Watched development is observable by default; installed/release binaries
-        // always start with control off, regardless of a retained dev preference.
-        startup_enabled: Some(
-            cfg!(debug_assertions)
-                && std::env::var_os("SOVRA_DEV").is_some_and(|value| value == "1"),
-        ),
+        startup_enabled: Some(dev_launch),
         directory: development_directory,
         executable: std::env::current_exe().context("could not resolve Sovra executable")?,
     };
@@ -447,7 +445,25 @@ fn main() -> anyhow::Result<ExitCode> {
             ExitCode::from(1)
         }
     } else {
-        sovra_ui::run(client.clone(), u128::from_be_bytes(session_namespace));
+        let launch = dev_launch.then(|| {
+            let note = |key| {
+                std::env::var_os(key)
+                    .and_then(|s| s.into_string().ok())
+                    .unwrap_or_default()
+            };
+            sovra_ui::DevelopmentLaunch::new(
+                std::process::id(),
+                &note("SOVRA_DEV_AGENT"),
+                &note("SOVRA_DEV_SESSION"),
+                &note("SOVRA_DEV_GOAL"),
+                &note("SOVRA_DEV_TEST"),
+            )
+        });
+        sovra_ui::run(
+            client.clone(),
+            u128::from_be_bytes(session_namespace),
+            launch,
+        );
         ExitCode::SUCCESS
     };
     client

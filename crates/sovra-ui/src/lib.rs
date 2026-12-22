@@ -19,6 +19,7 @@ mod composer;
 mod connections_view;
 mod decisions_view;
 pub mod design;
+mod development_launch;
 mod development_view;
 mod file_index_view;
 mod follow_end;
@@ -86,6 +87,7 @@ use sovra_runtime::Client;
 pub use artifact_highlight::{
     SavedWorkHighlight, saved_work_highlight_calls, take_saved_work_highlight,
 };
+pub use development_launch::DevelopmentLaunch;
 pub use models_view::ModelsView;
 pub use shell::Shell;
 pub use silent_copy::{SilentActions, SilentStep, SilentView, run_silent};
@@ -103,7 +105,7 @@ pub struct RuntimeClient(pub Client);
 impl Global for RuntimeClient {}
 
 /// Runs the desktop UI on the current (main) thread until the user quits.
-pub fn run(client: Client, session_namespace: u128) {
+pub fn run(client: Client, session_namespace: u128, launcher: Option<DevelopmentLaunch>) {
     let app = gpui_kit::application().with_assets(assets::Assets);
     // macOS: the Dock icon of a Sovra whose window is closed.
     app.on_reopen(|cx| {
@@ -117,6 +119,9 @@ pub fn run(client: Client, session_namespace: u128) {
         #[cfg(target_os = "windows")]
         cx.set_app_identity("velopack.SovraHarness", PRODUCT_NAME);
         init(client, cx);
+        if let Some(launcher) = launcher {
+            cx.set_global(launcher);
+        }
         start(session_namespace, cx);
     });
 }

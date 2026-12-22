@@ -232,6 +232,42 @@ are the source users build. Every agent owns keeping the source version and chan
 
 ## Manual development launch (all agents)
 
+- **Identify every agent launch.** For every `cargo xtask dev` or `just dev`
+  launch, including `--second` and `--replace`, set `SOVRA_DEV_AGENT` to your
+  tool (`claude`, `codex`, `grok` or `agy`) and `SOVRA_DEV_SESSION` to the
+  **actual current session name** shown by that tool. Check it again on each
+  launch. Preserve its spelling and case. Match the exact current ID, never
+  the newest entry, working directory or branch. Use only the matching name.
+
+  - **Codex** — match `CODEX_THREAD_ID` to the thread ID in the app server’s
+    `list_threads` result and use its `title`.
+  - **Claude Code** — match `CLAUDE_CODE_SESSION_ID` to `sessionId` in
+    [`claude agents --json`](https://code.claude.com/docs/en/agent-view) and use `name`.
+  - **Grok** — use the active session title from
+    [`/sessions` or `grok sessions list`](https://docs.grok.com/build/features/sessions).
+    A [hook](https://docs.grok.com/build/features/hooks) can supply the current `sessionId`.
+  - **Agy** — use the active [`conversation_title`](https://antigravity.google/docs/cli/statusline/)
+    for the current `conversation_id`. [`agy conversations list`](https://antigravity.google/docs/cli/conversations/)
+    can show a first-prompt preview when a title is missing. Never use that preview.
+
+  If you cannot verify a public name, omit it and say why. Never invent a
+  session name, substitute the task or goal, or rename the session. Supply
+  `SOVRA_DEV_GOAL` and `SOVRA_DEV_TEST` separately. Write one short sentence
+  each, up to 140 characters, describing the goal and what to check. All fields
+  are visible on screen. Keep secrets, private prompts and logs out of them.
+  Scope all four variables to the launch command, for example when the
+  verified Codex session is named `WindowReview`,
+
+  ```sh
+  SOVRA_DEV_AGENT=codex SOVRA_DEV_SESSION=WindowReview \
+    SOVRA_DEV_GOAL='Show who opened Sovra.' \
+    SOVRA_DEV_TEST='Check that the session name matches the top bar.' cargo xtask dev
+  ```
+
+  Click **Development mode** through MCP and verify the tool, session name,
+  Sovra process ID and both notes before testing. Showing an existing copy keeps
+  its original details. Leave another agent’s copy running and use an isolated slot.
+
 - **No hot reload / file watcher.** `cargo xtask dev` is a **one-shot** debug
   build + launch with `SOVRA_DEV=1`. Saving source does **not** rebuild or
   relaunch the app. The human (or an agent when asked) reloads by running
