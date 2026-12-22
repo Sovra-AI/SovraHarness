@@ -734,7 +734,7 @@ impl ProjectBook {
         );
         if project.sources.is_empty() {
             guidance.push_str(
-                " No file sources have been attached. Check meetings, the board and saved work separately.",
+                " No file sources have been attached. They can press Add in the project. Check meetings, the board and saved work separately.",
             );
         }
         if !project.sources.is_empty() && project.in_use() == 0 {

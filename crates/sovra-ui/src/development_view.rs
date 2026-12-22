@@ -68,10 +68,15 @@ fn observed_bounds(
         .map(|parent| parent.path().len())
         .max()
         .unwrap_or(0);
+    // The bell paints its list outside the title bar. Keep the bounds
+    // of the panel and its scroll pane, excluding only the bar above it.
+    let panel = element.path().iter().position(|id| {
+        matches!(id, gpui_kit::ElementId::Name(name) if name.as_ref() == "notifications-panel")
+    }).unwrap_or(0);
     elements
         .iter()
         .filter(|parent| {
-            parent.path().len() > popup
+            parent.path().len() > popup.max(panel)
                 && parent.path().len() < element.path().len()
                 && element.path().starts_with(parent.path())
         })
