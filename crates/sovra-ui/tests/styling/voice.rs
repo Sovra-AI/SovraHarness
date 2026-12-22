@@ -959,6 +959,11 @@ fn voice_skills_examples_and_shortcuts_reach_real_actions(cx: &mut TestAppContex
             window.click((action, index), cx);
             window.render_frame(cx);
             shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+            if name == "dictate" {
+                window.render_frame(cx);
+                assert!(window.find("chat-skill-help").visible());
+                window.click("help-open-action", cx);
+            }
         })
         .unwrap();
         let seen: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();

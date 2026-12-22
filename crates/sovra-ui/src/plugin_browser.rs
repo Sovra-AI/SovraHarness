@@ -169,8 +169,10 @@ pub(crate) struct PluginBrowser {
     folder_picker: Option<Task<()>>,
     /// The Sovra Chrome plugin finished setup.
     chrome_ready: bool,
+    /// Last reported Chrome setup status, for in-chat AG-UI connector cards.
+    pub(crate) chrome_status: Option<sovra_core::chrome_helper::ChromeStatus>,
     /// The one install action is running.
-    chrome_installing: bool,
+    pub(crate) chrome_installing: bool,
     /// The last sentence from that install. Empty until it reports.
     chrome_note: Option<String>,
     _search: Subscription,
@@ -187,6 +189,7 @@ impl PluginBrowser {
     pub(crate) fn note_chrome(&mut self, status: &sovra_core::chrome_helper::ChromeStatus) {
         self.chrome_installing = false;
         self.chrome_ready = status.gap == sovra_core::chrome_helper::SetupGap::Ready;
+        self.chrome_status = Some(status.clone());
         self.chrome_note = Some(status.guide.clone());
     }
 
@@ -276,6 +279,7 @@ impl PluginBrowser {
             board_exact: None,
             folder_picker: None,
             chrome_ready: false,
+            chrome_status: None,
             chrome_installing: false,
             chrome_note: None,
             _search: subscription,

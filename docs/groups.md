@@ -5,10 +5,11 @@ list with family, keep a team up to date or ask a question about something
 someone saved. Choose who gets each note. You can also share documents,
 helpers, skills and schedules, or borrow another computer's AI.
 
-Type `group` in Chat and press Enter to see your Sovra groups and what you can
-do with them. **Open Groups** takes you to the page. Choose an example to fill
-in a shortcut, such as `/groups people`. You can edit it before you press
-Enter. Opening a page never sends a note or invitation.
+Type `/groups` or `group` in Chat and press Enter to see your Sovra groups
+and all eight pages right in Chat. **Open Groups** opens the Groups tab, and
+**Open** beside any of the eight pages takes you straight to that page (you can
+also run `/groups people` or another page shortcut directly). Opening a page
+never sends a note or invitation.
 
 If you mean a [WhatsApp group](communications.md), name WhatsApp in your
 request. Sovra keeps messaging chats separate from Groups. A

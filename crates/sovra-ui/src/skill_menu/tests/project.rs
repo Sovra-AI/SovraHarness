@@ -269,6 +269,9 @@ fn project_git_from_chat_reads_the_selected_project_without_starting_an_agent(
     let (shell, window) = open(cx, viewport(1280., 820.));
     cx.update_window(window.into(), |_, window, cx| {
         submit(&shell, "/project-git ", window, cx);
+        assert!(window.find("chat-skill-help").visible());
+        window.click("help-open-action", cx);
+        window.render_frame(cx);
     })
     .unwrap();
     let mut choice = ProjectChoice::default();

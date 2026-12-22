@@ -8,7 +8,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, ClipboardEntry, Context, ExternalPaths,
-    Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    Focusable as _, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
     prelude::FluentBuilder as _,
 };
@@ -37,14 +37,18 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
     let can_send = has_draft && files_ready && !(has_files && state.is_generating);
     let generating = state.is_generating;
     let draft = composer_input.read(cx).value();
-    let selected_skill =
-        crate::widgets::skill_pill::leading_skill(&shell.skills, &draft).map(|(skill, range)| {
-            (
-                range,
-                skill.title.clone(),
-                crate::skill_library::skill_icon(skill),
-            )
-        });
+    let leading = crate::widgets::skill_pill::leading_skill(&shell.skills, &draft);
+    let skill_placeholder = leading
+        .as_ref()
+        .filter(|(_, range)| draft[range.end..].trim().is_empty())
+        .and_then(|(skill, _)| skill.placeholder());
+    let selected_skill = leading.map(|(skill, range)| {
+        (
+            range,
+            skill.title.clone(),
+            crate::skill_library::skill_icon(skill),
+        )
+    });
     // A short window gives this padding to the conversation. The review
     // actions have to fit in that pane, and the message box was taking it.
     let short = shell.short_window;
@@ -301,12 +305,13 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
         .child(
             bar.child(render_options(shell, cx))
                 .child(
-                    div()
+                    v_flex()
                         .id("chat-composer-input")
                         .test_support()
                         .flex_1()
                         .min_w_0()
                         .py(t.space.compact)
+                        .gap(t.space.hair)
                         .child(
                             Textarea::new(composer_input)
                                 .on_paste({
@@ -380,7 +385,30 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                                 .aria_label(design::chrome(cx, ChromeKey::ChatComposerA11y))
                                 .appearance(false)
                                 .bordered(false),
-                        ),
+                        )
+                        .children(skill_placeholder.map(|placeholder| {
+                            div()
+                                .id("composer-skill-placeholder")
+                                .test_support()
+                                .w_full()
+                                .min_w_0()
+                                .cursor_text()
+                                .aria_label(placeholder.clone())
+                                .sovra_text(TextRole::Body, cx)
+                                .text_color(cx.theme().muted_foreground)
+                                .text_ellipsis()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|shell, _, window, cx| {
+                                        shell
+                                            .composer_input
+                                            .read(cx)
+                                            .focus_handle(cx)
+                                            .focus(window, cx);
+                                    }),
+                                )
+                                .child(placeholder)
+                        })),
                 )
                 .child(crate::voice_view::microphone(shell, cx))
                 .children(generating.then(|| {
@@ -894,6 +922,9 @@ mod tests {
             cx.run_until_parked();
             cx.update_window(window.into(), |_, window, cx| {
                 shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+                window.render_frame(cx);
+                assert!(window.find("chat-skill-help").visible());
+                window.click("help-open-action", cx);
                 window.render_frame(cx);
                 assert_eq!(shell.read(cx).state.active_tab, NavTab::Skills);
                 shell.update(cx, |shell, cx| shell.select_tab(NavTab::Chat, cx));

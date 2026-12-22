@@ -96,6 +96,9 @@ pub enum AgUiWidget {
     CodeOffer(crate::code::entry::CodeOffer),
     /// A short form of choices, answered before a screen is made.
     ScreenQuestions(crate::screens::ScreenQuestions),
+    /// In-chat prompt and live step-by-step progress card for installing or
+    /// connecting a required connector or official plugin.
+    ConnectorSetup(crate::skills::ConnectorSetup),
 }
 
 /// Live activity payload for AG-UI `ACTIVITY_SNAPSHOT` (team card or research board).

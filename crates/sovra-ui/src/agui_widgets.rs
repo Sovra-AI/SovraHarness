@@ -93,7 +93,227 @@ pub(crate) fn render_agui_widget(
         AgUiWidget::CodeOffer(offer) => render_code_offer(offer, index, cx).into_any_element(),
         // Drawn by the chat, which holds what has been chosen so far.
         AgUiWidget::ScreenQuestions(_) => div().into_any_element(),
+        AgUiWidget::ConnectorSetup(setup) => {
+            render_connector_setup_card(setup, index, cx).into_any_element()
+        }
     }
+}
+
+/// Renders an AG-UI connector install/connect prompt and live step progress card.
+pub(crate) fn render_connector_setup_card(
+    setup: &sovra_core::skills::ConnectorSetup,
+    index: usize,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + use<> {
+    use sovra_core::skills::{ConnectorId, ConnectorPhase, ConnectorStepState};
+    let t = design::tokens(cx);
+    let theme = cx.theme();
+    let badge_color = match setup.phase {
+        ConnectorPhase::Connected => t.accent.green,
+        ConnectorPhase::Installing => t.accent.violet,
+        ConnectorPhase::Failed => theme.danger,
+        ConnectorPhase::NeedsSetup => t.accent.amber,
+        ConnectorPhase::NotConnected => t.text_secondary,
+    };
+    let status_label = match setup.phase {
+        ConnectorPhase::Connected => "Ready to use".to_owned(),
+        ConnectorPhase::Installing => match setup.percent {
+            Some(pct) => format!("Setting up · {pct}%"),
+            None => "Setting up…".to_owned(),
+        },
+        ConnectorPhase::NeedsSetup => "Needs setup".to_owned(),
+        ConnectorPhase::Failed => "Setup failed".to_owned(),
+        ConnectorPhase::NotConnected => "Not connected".to_owned(),
+    };
+    let header_icon = match setup.phase {
+        ConnectorPhase::Connected => IconName::Check,
+        ConnectorPhase::Installing => IconName::LoaderCircle,
+        ConnectorPhase::Failed => IconName::X,
+        ConnectorPhase::NeedsSetup | ConnectorPhase::NotConnected => IconName::Plug,
+    };
+    let connector_id = ConnectorId::from_slug(&setup.id);
+    let fallback_tab = setup.fallback_tab.clone();
+    let can_primary =
+        !setup.ready && setup.can_install_in_chat && setup.phase != ConnectorPhase::Installing;
+    let primary_label = if setup.phase == ConnectorPhase::Failed {
+        "Try again".to_owned()
+    } else {
+        setup.action_label.clone()
+    };
+
+    let mut card = v_flex()
+        .id(("agui-connector-setup-card", index))
+        .test_support()
+        .role(Role::Group)
+        .aria_label(format!("{}: {status_label}", setup.title))
+        .w_full()
+        .max_w(t.layout.card_max_width)
+        .min_w_0()
+        .sovra_surface(Surface::Matte, cx)
+        .p(t.space.medium)
+        .gap(t.space.small)
+        .child(
+            h_flex()
+                .w_full()
+                .flex_wrap()
+                .items_center()
+                .gap(t.space.small)
+                .child(
+                    h_flex()
+                        .size(t.layout.control_height)
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_center()
+                        .rounded(t.radius.pill)
+                        .border_2()
+                        .border_color(badge_color)
+                        .bg(t.subtle)
+                        .child(design::status_icon(header_icon, |icon| {
+                            icon.small().text_color(badge_color)
+                        })),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(t.space.hair)
+                        .child(
+                            div()
+                                .sovra_text(TextRole::SectionTitle, cx)
+                                .min_w_0()
+                                .child(setup.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .id(("connector-setup-status", index))
+                                .test_support()
+                                .role(Role::Status)
+                                .aria_label(status_label.clone())
+                                .sovra_text(TextRole::Caption, cx)
+                                .text_color(badge_color)
+                                .child(status_label),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .sovra_text(TextRole::Body, cx)
+                .min_w_0()
+                .child(setup.summary.clone()),
+        );
+
+    if setup.phase == ConnectorPhase::Installing {
+        let pct = setup.percent.unwrap_or(50).min(100);
+        let ratio = f32::from(pct) / 100.0;
+        card = card.child(
+            div()
+                .id(("connector-setup-progress", index))
+                .test_support()
+                .w_full()
+                .h(t.space.compact)
+                .rounded(t.radius.pill)
+                .bg(t.subtle)
+                .overflow_hidden()
+                .child(
+                    div()
+                        .h_full()
+                        .w(gpui_kit::relative(ratio))
+                        .rounded(t.radius.pill)
+                        .bg(t.accent.violet),
+                ),
+        );
+    }
+
+    if !setup.ready && !setup.steps.is_empty() {
+        let mut steps_col = v_flex().w_full().min_w_0().gap(t.space.compact);
+        for (step_idx, step) in setup.steps.iter().enumerate() {
+            let (icon, color, spoken_state) = match step.state {
+                ConnectorStepState::Completed => (IconName::Check, t.accent.green, "Done"),
+                ConnectorStepState::InProgress => {
+                    (IconName::LoaderCircle, t.accent.violet, "In progress")
+                }
+                ConnectorStepState::Failed => (IconName::X, theme.danger, "Failed"),
+                ConnectorStepState::Pending => (IconName::Circle, t.text_secondary, "Waiting"),
+            };
+            let mut row_text = v_flex().flex_1().min_w_0().gap(t.space.hair).child(
+                div()
+                    .sovra_text(TextRole::Body, cx)
+                    .min_w_0()
+                    .child(step.label.clone()),
+            );
+            if !step.detail.is_empty() {
+                row_text = row_text.child(
+                    div()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .min_w_0()
+                        .child(step.detail.clone()),
+                );
+            }
+            steps_col = steps_col.child(
+                h_flex()
+                    .id(("connector-setup-step", index * 100 + step_idx))
+                    .test_support()
+                    .role(Role::Group)
+                    .aria_label(format!("{}: {spoken_state}", step.label))
+                    .w_full()
+                    .min_w_0()
+                    .items_start()
+                    .gap(t.space.small)
+                    .child(design::status_icon(icon, |ic| ic.small().text_color(color)))
+                    .child(row_text),
+            );
+        }
+        card = card
+            .child(div().h(t.layout.hairline).w_full().bg(theme.border))
+            .child(steps_col);
+    }
+
+    if let Some(error) = &setup.error {
+        card = card.child(
+            div()
+                .id(("connector-setup-error", index))
+                .test_support()
+                .role(Role::Alert)
+                .aria_label(error.clone())
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(theme.danger)
+                .child(error.clone()),
+        );
+    }
+
+    if !setup.ready {
+        let mut actions = h_flex().w_full().flex_wrap().gap(t.space.small);
+        if can_primary && let Some(id) = connector_id {
+            actions = actions.child(
+                design::primary_button(
+                    ("connector-setup-install", index),
+                    primary_label.clone(),
+                    cx,
+                )
+                .accessibility_label(format!("{primary_label} for {}", setup.title))
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.start_connector_install(id, cx);
+                })),
+            );
+        }
+        let fallback_label = setup.fallback_label.clone();
+        actions = actions.child(
+            design::button(
+                ("connector-setup-fallback", index),
+                fallback_label.clone(),
+                cx,
+            )
+            .ghost()
+            .accessibility_label(format!("{fallback_label} for {}", setup.title))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.open_connector_fallback(&fallback_tab, cx);
+            })),
+        );
+        card = card.child(actions);
+    }
+
+    card
 }
 
 /// The chat helper's offer to carry on in Code: what it understood, the board it

@@ -226,10 +226,19 @@ In desktop chat, dropping files or pasting copied files or pictures stages them
 for local preparation. Sending the message shares the prepared content with the
 selected model. Paired phone input cannot paste the desktop clipboard into chat.
 
-A paired phone can read help and suggested drafts for enabled skills. The
-separate Groups help request returns up to 20 group names from the paired
-computer. It carries no member names, notes, invitation codes or keys. Opening
-help does not consult messaging accounts or submit a prompt.
+A paired phone can read help, structured capabilities, connector readiness, and
+suggested drafts for enabled skills. The separate Groups help request returns
+up to 20 group names from the paired computer. It carries no member names,
+notes, invitation codes or keys. Opening help does not consult messaging
+accounts or submit a prompt.
+
+The `connector_status` query reads setup state and progress steps for one
+allowlisted built-in connector. The `install_connector` query only starts setup
+for an allowlisted built-in connector or official plugin already installable
+from Sovra's UI (`chrome`, `google`, `microsoft`, `github`, `supabase`,
+`raspberry-pi`). It rejects unknown IDs and invalid skill slugs, never accepts
+arbitrary URLs, commands, or credentials, and is never automatically replayed
+after a lost reply.
 
 The phone installation action reads public metadata from the fixed official
 GitHub repositories without account credentials. The install QR code contains

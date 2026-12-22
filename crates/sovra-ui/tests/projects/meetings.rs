@@ -239,6 +239,10 @@ fn shortcut(page: &Page, cx: &mut TestAppContext, text: &str) {
             shell.submit_composer(window, cx);
         });
         window.render_frame(cx);
+        if window.try_find("help-open-action").is_some() {
+            window.click("help-open-action", cx);
+            window.render_frame(cx);
+        }
     })
     .expect("headless window is available");
     settle(cx);

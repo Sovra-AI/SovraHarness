@@ -1,4 +1,5 @@
 //! Phone control actor: persistence, owned connection tasks and bounded UI dispatch.
+pub(crate) mod connectors;
 mod folders;
 mod storage;
 mod worker;
@@ -164,6 +165,7 @@ pub(crate) struct RemoteData {
     pub(crate) messaging: Option<crate::connections::ConnectionsRuntime>,
     /// Waiting terminal cards. `None` when this session has no terminal.
     pub(crate) approvals: Option<crate::terminal::PhoneBridge>,
+    pub(crate) connectors: Option<connectors::ConnectorHub>,
 }
 
 impl RemoteData {
@@ -186,6 +188,7 @@ impl RemoteData {
             home: None,
             approvals: None,
             messaging: None,
+            connectors: None,
         }
     }
 
@@ -417,7 +420,38 @@ impl RemoteData {
                 Some(summary) => Ok(serde_json::json!({ "summary": &*summary.borrow() })),
                 None => Err("Groups are unavailable on this computer.".into()),
             },
-            DataQuery::Skills {} => Ok(data::skills(self.skills.read().await.skills())),
+            DataQuery::Skills {} => {
+                let catalog = self.skills.read().await;
+                let connectors = self
+                    .connectors
+                    .as_ref()
+                    .map(connectors::ConnectorHub::all)
+                    .unwrap_or_default();
+                Ok(data::skills_with_connectors(catalog.skills(), &connectors))
+            }
+            DataQuery::ConnectorStatus { connector, skill } => {
+                let Some(id) = sovra_core::skills::ConnectorId::from_slug(&connector) else {
+                    return failure(ErrorCode::InvalidRequest, "Unknown connector.");
+                };
+                let setup = self.connectors.as_ref().map_or_else(
+                    || sovra_core::skills::ConnectorSetup::default_for(id, &skill),
+                    |hub| hub.status(id, &skill),
+                );
+                Ok(serde_json::json!({ "connector": setup }))
+            }
+            DataQuery::InstallConnector { connector, skill } => {
+                let Some(id) = sovra_core::skills::ConnectorId::from_slug(&connector) else {
+                    return failure(ErrorCode::InvalidRequest, "Unknown connector.");
+                };
+                match self.connectors.as_ref() {
+                    Some(hub) => hub
+                        .start_install(id, &skill)
+                        .map(|setup| serde_json::json!({ "connector": setup })),
+                    None => {
+                        Err("Connector installation is unavailable on this computer.".to_owned())
+                    }
+                }
+            }
             DataQuery::Agents { limit } => match &self.agents {
                 Some((board, commands)) => {
                     let board = board.borrow().clone();

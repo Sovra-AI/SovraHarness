@@ -731,11 +731,57 @@ impl Shell {
                         }
                         if let sovra_core::Event::Chrome(status) = &event {
                             shell.plugins.note_chrome(status);
+                            shell
+                                .skill_menu
+                                .connector_installing
+                                .remove(&sovra_core::skills::ConnectorId::Chrome);
+                            shell
+                                .skill_menu
+                                .connector_errors
+                                .remove(&sovra_core::skills::ConnectorId::Chrome);
                             shell.skill_menu.notice = None;
                             shell.refresh(cx);
                         }
                         if let sovra_core::Event::Plugins(event) = &event {
                             shell.plugins.state.apply(event);
+                            match event {
+                                sovra_core::plugins::PluginEvent::Added { id, .. } => {
+                                    for connector in [
+                                        sovra_core::skills::ConnectorId::Supabase,
+                                        sovra_core::skills::ConnectorId::RaspberryPi,
+                                    ] {
+                                        if connector.official_plugin_id().is_some_and(|repo| {
+                                            repo == id.as_str()
+                                                || sovra_core::plugins::official_plugin(id)
+                                                    .is_some_and(|p| p.repository == repo)
+                                        }) {
+                                            shell
+                                                .skill_menu
+                                                .connector_installing
+                                                .remove(&connector);
+                                            shell.skill_menu.connector_errors.remove(&connector);
+                                        }
+                                    }
+                                }
+                                sovra_core::plugins::PluginEvent::Error(msg) => {
+                                    for connector in [
+                                        sovra_core::skills::ConnectorId::Supabase,
+                                        sovra_core::skills::ConnectorId::RaspberryPi,
+                                    ] {
+                                        if shell
+                                            .skill_menu
+                                            .connector_installing
+                                            .remove(&connector)
+                                        {
+                                            shell
+                                                .skill_menu
+                                                .connector_errors
+                                                .insert(connector, msg.clone());
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
                             shell.observe_workspace_install(event, cx);
                             if let sovra_core::plugins::PluginEvent::Workspace(event) = event {
                                 shell.plugin_workspace_event(event, cx);
@@ -1028,6 +1074,25 @@ impl Shell {
                         }
                         // Google's consent page opens in the person's own browser.
                         if let sovra_core::Event::Google(event) = &event {
+                            if let sovra_core::google::GoogleEvent::Changed(_) = event {
+                                shell
+                                    .skill_menu
+                                    .connector_installing
+                                    .remove(&sovra_core::skills::ConnectorId::Google);
+                                shell
+                                    .skill_menu
+                                    .connector_errors
+                                    .remove(&sovra_core::skills::ConnectorId::Google);
+                            } else if let sovra_core::google::GoogleEvent::Notice(msg) = event {
+                                shell
+                                    .skill_menu
+                                    .connector_installing
+                                    .remove(&sovra_core::skills::ConnectorId::Google);
+                                shell
+                                    .skill_menu
+                                    .connector_errors
+                                    .insert(sovra_core::skills::ConnectorId::Google, msg.clone());
+                            }
                             if let sovra_core::google::GoogleEvent::OpenSignIn { .. } = event {
                                 let _ = cx.global::<RuntimeClient>().0.send(Command::Google(sovra_core::google::GoogleCommand::OpenSignInPage));
                             }
@@ -1039,6 +1104,26 @@ impl Shell {
                             });
                         }
                         if let sovra_core::Event::Microsoft(event) = &event {
+                            if let sovra_core::microsoft::MicrosoftEvent::Changed(_) = event {
+                                shell
+                                    .skill_menu
+                                    .connector_installing
+                                    .remove(&sovra_core::skills::ConnectorId::Microsoft);
+                                shell
+                                    .skill_menu
+                                    .connector_errors
+                                    .remove(&sovra_core::skills::ConnectorId::Microsoft);
+                            } else if let sovra_core::microsoft::MicrosoftEvent::Notice(msg) = event
+                            {
+                                shell
+                                    .skill_menu
+                                    .connector_installing
+                                    .remove(&sovra_core::skills::ConnectorId::Microsoft);
+                                shell.skill_menu.connector_errors.insert(
+                                    sovra_core::skills::ConnectorId::Microsoft,
+                                    msg.clone(),
+                                );
+                            }
                             if let sovra_core::microsoft::MicrosoftEvent::OpenSignIn { url } = event
                             {
                                 cx.open_url(url);
@@ -1058,6 +1143,25 @@ impl Shell {
                         }
                         // GitHub's page opens with the code already on the clipboard.
                         if let sovra_core::Event::GitHub(event) = &event {
+                            if let sovra_core::github::GitHubEvent::Changed { .. } = event {
+                                shell
+                                    .skill_menu
+                                    .connector_installing
+                                    .remove(&sovra_core::skills::ConnectorId::GitHub);
+                                shell
+                                    .skill_menu
+                                    .connector_errors
+                                    .remove(&sovra_core::skills::ConnectorId::GitHub);
+                            } else if let sovra_core::github::GitHubEvent::Notice(msg) = event {
+                                shell
+                                    .skill_menu
+                                    .connector_installing
+                                    .remove(&sovra_core::skills::ConnectorId::GitHub);
+                                shell
+                                    .skill_menu
+                                    .connector_errors
+                                    .insert(sovra_core::skills::ConnectorId::GitHub, msg.clone());
+                            }
                             if let sovra_core::github::GitHubEvent::OpenSignIn { url, code } = event
                             {
                                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
@@ -2329,9 +2433,6 @@ impl Shell {
 
     pub fn submit_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.state.observe_time(wall_time());
-        if self.accept_skill_suggestion(window, cx) {
-            return;
-        }
         let mut text = self.composer_input.read(cx).value().to_string();
         if let Some(reference) = self.project_reference(&text) {
             let (id, question) = match reference {
@@ -2394,10 +2495,51 @@ impl Shell {
         {
             text = invocation.arguments.into();
         }
+        // Pressing Enter on an empty box while a skill's help card is open triggers
+        // its primary action (or in-chat connector setup), giving full keyboard access
+        // even in tiny windows at 200% text scale.
+        if text.trim().is_empty()
+            && let Some(help_name) = self.skill_menu.help.clone()
+            && let Some(skill) = self.skills.find(&help_name).cloned()
+            && skill.enabled
+        {
+            if let Some(setup) = self.live_connector_setup(&skill, cx)
+                && !setup.ready
+            {
+                if setup.can_install_in_chat
+                    && let Some(id) = sovra_core::skills::ConnectorId::from_slug(&setup.id)
+                {
+                    self.start_connector_install(id, cx);
+                } else {
+                    self.open_connector_fallback(&setup.fallback_tab, cx);
+                }
+                return;
+            }
+            if let sovra_core::skills::SkillKind::Action(action) = skill.kind {
+                self.skill_menu.help = None;
+                self.run_skill_action(action, "", window, cx);
+                return;
+            }
+            if skill.kind == sovra_core::skills::SkillKind::Procedure {
+                self.skill_menu.help = None;
+                self.stage_skill(&skill.name, "", window, cx);
+                return;
+            }
+            if let sovra_core::skills::SkillKind::Workspace { plugin_id } = &skill.kind {
+                self.skill_menu.help = None;
+                self.open_plugin_workspace(plugin_id.clone(), cx);
+                return;
+            }
+        }
+        // A bare `/<skill>` (no arguments) opens local help & capabilities in one
+        // Enter instead of accepting autocomplete and waiting for a second Enter.
         if let Some(skill) = self.skills.help_for(&text) {
             let name = skill.name.clone();
             self.clear_composer(window, cx);
             self.show_skill_help(name, cx);
+            return;
+        }
+        if self.accept_skill_suggestion(window, cx) {
             return;
         }
         match self.skills.resolve(&text) {

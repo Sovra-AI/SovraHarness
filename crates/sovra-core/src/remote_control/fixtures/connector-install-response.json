@@ -1,0 +1,33 @@
+{
+  "connector": {
+    "id": "chrome",
+    "skill": "browse-the-web",
+    "title": "Chrome helper",
+    "kind": "helper",
+    "phase": "installing",
+    "ready": false,
+    "can_install_in_chat": true,
+    "summary": "Install the Chrome helper so Sovra can open websites in a visible browser window.",
+    "action_label": "Install Chrome helper",
+    "fallback_tab": "plugins",
+    "fallback_label": "Open Plugins",
+    "percent": 55,
+    "steps": [
+      {
+        "label": "Check Google Chrome",
+        "state": "completed",
+        "detail": "Checking browser installation."
+      },
+      {
+        "label": "Install the Sovra Chrome helper",
+        "state": "in_progress",
+        "detail": "Preparing the helper on this computer…"
+      },
+      {
+        "label": "Connect Chrome to Sovra",
+        "state": "pending",
+        "detail": ""
+      }
+    ]
+  }
+}

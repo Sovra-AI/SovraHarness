@@ -359,9 +359,11 @@ fn settings_has_a_button_that_stops_everything(cx: &mut TestAppContext) {
     let life = Life::working(cx);
     click("chat-composer-input", cx);
     type_in("/keep-working", cx);
-    // The first takes the skill from the menu, the second starts it.
+    // A bare slash command opens its local help & capabilities card in Chat;
+    // the card's primary action opens Settings → Closing.
     press("enter", cx);
-    press("enter", cx);
+    assert!(shows("chat-skill-help", cx));
+    click("help-open-action", cx);
     assert!(shows("settings-closing", cx), "the skill opens it");
     assert_eq!(
         label("settings-stop-and-quit", cx),
@@ -401,6 +403,8 @@ fn the_skills_page_leads_to_what_closing_does(cx: &mut TestAppContext) {
         window.click(("skill-use", card), cx);
     });
     press("enter", cx);
+    assert!(shows("chat-skill-help", cx));
+    click("help-open-action", cx);
     assert!(shows("settings-closing", cx));
     assert_eq!(
         label("settings-stop-and-quit", cx),
@@ -665,9 +669,11 @@ fn a_folder_picker_left_open_does_not_hold_the_code_page(cx: &mut TestAppContext
     let life = Life::working(cx);
     click("chat-composer-input", cx);
     type_in("/code", cx);
-    // The first takes the skill from the menu, the second starts it.
+    // A bare slash command opens its local help & capabilities card in Chat;
+    // the card's primary action opens Code.
     press("enter", cx);
-    press("enter", cx);
+    assert!(shows("chat-skill-help", cx));
+    click("help-open-action", cx);
     life.send(
         Event::Code(CodeEvent::Loaded {
             sessions: Vec::new(),
@@ -1069,7 +1075,8 @@ fn what_closing_does_is_a_readable_page_at_every_size(cx: &mut TestAppContext) {
             click("chat-composer-input", cx);
             type_in("/keep-working", cx);
             press("enter", cx);
-            press("enter", cx);
+            assert!(shows("chat-skill-help", cx));
+            click("help-open-action", cx);
             cx.update(|cx| {
                 Theme::change(mode, None, cx);
                 design::set_interface_scale(InterfaceScale::from_percent(scale), cx);

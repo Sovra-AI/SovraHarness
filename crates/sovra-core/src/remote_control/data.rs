@@ -90,6 +90,17 @@ pub enum DataQuery {
     Skills {},
     /// Read only the names shown by Groups help on the paired computer.
     Groups {},
+    /// Read the live status and progress steps for one allowlisted built-in connector.
+    ConnectorStatus {
+        connector: String,
+        skill: String,
+    },
+    /// Start installing or connecting one allowlisted built-in connector or official plugin.
+    /// Never accepts arbitrary URLs, commands, or credentials.
+    InstallConnector {
+        connector: String,
+        skill: String,
+    },
     /// Every coding agent on this computer, what needs the person first.
     Agents {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -122,6 +133,8 @@ impl DataQuery {
             | Self::SaveMeeting { .. }
             | Self::Skills {}
             | Self::Groups {}
+            | Self::ConnectorStatus { .. }
+            | Self::InstallConnector { .. }
             | Self::Outputs { .. }
             | Self::Output { .. }
             | Self::Attachment { .. }
@@ -180,6 +193,19 @@ impl DataQuery {
                     choice.as_str(),
                     CHOICE_ALLOW_ONCE | CHOICE_ALWAYS_ALLOW | CHOICE_DENY
                 ))
+        {
+            return Err(WireError);
+        }
+        if let Self::ConnectorStatus { connector, skill }
+        | Self::InstallConnector { connector, skill } = self
+            && (crate::skills::ConnectorId::from_slug(connector).is_none()
+                || !valid_skill_slug(skill))
+        {
+            return Err(WireError);
+        }
+        if let Self::InstallConnector { connector, .. } = self
+            && !crate::skills::ConnectorId::from_slug(connector)
+                .is_some_and(crate::skills::ConnectorId::can_install_in_chat)
         {
             return Err(WireError);
         }
@@ -530,10 +556,32 @@ pub fn schedules(book: &ScheduleBook, now: Timestamp, zone: &LocalZone) -> Value
 
 /// The skills a phone may offer, enabled ones only.
 pub fn skills(skills: &[Skill]) -> Value {
+    skills_with_connectors(skills, &std::collections::BTreeMap::new())
+}
+
+/// The skills a phone may offer, enriched with structured capabilities and live
+/// connector status for skills that require an external connector or plugin.
+pub fn skills_with_connectors(
+    skills: &[Skill],
+    connectors: &std::collections::BTreeMap<
+        crate::skills::ConnectorId,
+        crate::skills::ConnectorSetup,
+    >,
+) -> Value {
     let skills: Vec<Value> = skills
         .iter()
         .filter(|skill| skill.enabled)
         .map(|skill| {
+            let capabilities = skill.capabilities();
+            let examples = skill.examples();
+            let connector = skill.required_connector().map(|id| {
+                let mut setup = connectors
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| crate::skills::ConnectorSetup::default_for(id, &skill.name));
+                setup.skill.clone_from(&skill.name);
+                setup
+            });
             json!({
                 "name": skill.name,
                 "title": skill.title,
@@ -541,7 +589,11 @@ pub fn skills(skills: &[Skill]) -> Value {
                 "argument_hint": skill.argument_hint,
                 "aliases": skill.aliases,
                 "help": skill.help(),
-                "examples": skill.examples(),
+                "highlights": skill.highlights(),
+                "placeholder": skill.placeholder(),
+                "examples": examples,
+                "capabilities": capabilities,
+                "connector": connector,
                 "desktop_action": matches!(skill.kind, crate::skills::SkillKind::Action(_)),
                 "workspace": match &skill.kind {
                     crate::skills::SkillKind::Workspace { plugin_id } => Some(plugin_id.as_str()),
@@ -551,6 +603,15 @@ pub fn skills(skills: &[Skill]) -> Value {
         })
         .collect();
     json!({ "skills": skills })
+}
+
+/// Validate a skill slug sent over the remote-control wire.
+pub fn valid_skill_slug(slug: &str) -> bool {
+    !slug.is_empty()
+        && slug.len() <= 64
+        && slug
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 #[cfg(test)]
@@ -1036,11 +1097,92 @@ mod tests {
         let groups = catalog.find("groups").unwrap();
         let row = &skills(std::slice::from_ref(groups))["skills"][0];
         assert_eq!(row["help"], groups.help());
+        assert_eq!(row["highlights"], json!(groups.highlights()));
+        assert!(row["placeholder"].is_null());
         assert_eq!(row["examples"], json!(groups.examples()));
+        assert_eq!(row["capabilities"], json!(groups.capabilities()));
+        assert_eq!(row["capabilities"].as_array().unwrap().len(), 8);
         assert_eq!(row["aliases"], json!(groups.aliases));
         assert_eq!(row["desktop_action"], true);
         assert!(row.get("instructions").is_none());
         assert!(row.get("summary").is_none());
+        let browse = catalog.find("browse-the-web").unwrap();
+        let browse_row = &skills(std::slice::from_ref(browse))["skills"][0];
+        assert_eq!(browse_row["connector"]["id"], "chrome");
+        assert_eq!(browse_row["connector"]["can_install_in_chat"], true);
+        assert_eq!(browse_row["capabilities"], json!([]));
+        assert!(
+            browse_row["highlights"].as_array().unwrap().len() >= 2,
+            "highlights serialized for single-purpose skills"
+        );
+        assert!(
+            browse_row["placeholder"]
+                .as_str()
+                .is_some_and(|p| p.starts_with("e.g. ") && !p.starts_with('/'))
+        );
+        assert_ne!(
+            browse_row["examples"].as_array().unwrap().len(),
+            0,
+            "examples retained for backward compatibility"
+        );
+    }
+
+    #[test]
+    fn connector_queries_validate_and_match_fixtures() {
+        assert!(
+            DataQuery::ConnectorStatus {
+                connector: "chrome".into(),
+                skill: "browse-the-web".into(),
+            }
+            .validate()
+            .is_ok()
+        );
+        assert!(
+            DataQuery::InstallConnector {
+                connector: "chrome".into(),
+                skill: "browse-the-web".into(),
+            }
+            .validate()
+            .is_ok()
+        );
+        // Non-installable connectors cannot be installed via InstallConnector.
+        assert!(
+            DataQuery::InstallConnector {
+                connector: "storage".into(),
+                skill: "storage".into(),
+            }
+            .validate()
+            .is_err()
+        );
+        // Unknown connector or unsafe skill slug is rejected.
+        assert!(
+            DataQuery::InstallConnector {
+                connector: "https://evil.example".into(),
+                skill: "browse-the-web".into(),
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            DataQuery::ConnectorStatus {
+                connector: "chrome".into(),
+                skill: "bad/slug".into(),
+            }
+            .validate()
+            .is_err()
+        );
+        let setup =
+            crate::skills::ConnectorSetup::from_chrome_status("browse-the-web", None, true, None);
+        assert_eq!(
+            json!({ "connector": setup }),
+            serde_json::from_str::<Value>(include_str!("fixtures/connector-status-response.json"))
+                .unwrap()
+        );
+        assert_eq!(
+            json!({ "connector": setup }),
+            serde_json::from_str::<Value>(include_str!("fixtures/connector-install-response.json"))
+                .unwrap()
+        );
     }
 
     #[test]

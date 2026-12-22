@@ -250,9 +250,17 @@ fn install_chrome_plugin_shortcut_reaches_ready_without_a_chat_turn(cx: &mut Tes
             shell.fill_composer_draft("/install-chrome-plugin", window, cx);
             shell.submit_composer(window, cx);
             assert_eq!(shell.workspace().active_tab, NavTab::Chat);
-            shell.submit_composer(window, cx);
-            assert_eq!(shell.workspace().active_tab, NavTab::Plugins);
         });
+        window.render_frame(cx);
+        assert!(window.find("chat-skill-help").visible());
+        assert!(window.find(("agui-connector-setup-card", 0usize)).visible());
+        window.click(("connector-setup-install", 0usize), cx);
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
+        assert!(window.find(("connector-setup-progress", 0usize)).visible());
+        window.click(("connector-setup-fallback", 0usize), cx);
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Plugins);
     })
     .unwrap();
     let sent = commands(&commands_rx);

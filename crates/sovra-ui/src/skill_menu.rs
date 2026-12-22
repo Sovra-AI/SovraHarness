@@ -44,6 +44,9 @@ pub(crate) struct MenuState {
     pub(crate) selected: usize,
     pub(crate) dismissed: bool,
     pub(crate) notice: Option<String>,
+    pub(crate) connector_installing: std::collections::BTreeSet<sovra_core::skills::ConnectorId>,
+    pub(crate) connector_errors:
+        std::collections::BTreeMap<sovra_core::skills::ConnectorId, String>,
     scroll: ScrollHandle,
     // Undo can remove the annotation without changing its underlying shortcut text.
     annotated_draft: Option<gpui_kit::SharedString>,
@@ -269,6 +272,8 @@ impl Shell {
             } else {
                 None
             },
+            connector_installing: std::mem::take(&mut self.skill_menu.connector_installing),
+            connector_errors: std::mem::take(&mut self.skill_menu.connector_errors),
             annotated_draft: self.skill_menu.annotated_draft.take(),
             ..MenuState::default()
         };
@@ -866,7 +871,17 @@ impl Shell {
             "up" if count > 0 => {
                 self.skill_menu.selected = (self.skill_menu.selected + count - 1) % count;
             }
-            "enter" | "tab" if count > 0 => {
+            "enter" if count > 0 => {
+                let value = self.composer_input.read(cx).value().to_string();
+                if let Some(skill) = self.skills.help_for(&value) {
+                    let name = skill.name.clone();
+                    self.clear_composer(window, cx);
+                    self.show_skill_help(name, cx);
+                } else {
+                    self.accept_skill_suggestion(window, cx);
+                }
+            }
+            "tab" if count > 0 => {
                 self.accept_skill_suggestion(window, cx);
             }
             _ => {
@@ -1038,7 +1053,12 @@ mod tests {
                     cx,
                 );
             });
-            for query in ["groujp", "can you see the group I created?", "/help groups"] {
+            for query in [
+                "/groups",
+                "groujp",
+                "can you see the group I created?",
+                "/help groups",
+            ] {
                 draft(&shell, query, window, cx);
                 shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
                 window.render_frame(cx);
@@ -1056,13 +1076,15 @@ mod tests {
                 820.,
                 cx,
             );
-            window.click(("skill-help-example", 2usize), cx);
-            assert_eq!(
-                shell.read(cx).composer_input.read(cx).value().as_ref(),
-                "/groups ask"
+            assert!(
+                window
+                    .find(("skill-help-example", 2usize))
+                    .label()
+                    .unwrap()
+                    .starts_with("Open — Ask the group")
             );
-            assert_eq!(shell.read(cx).state.active_tab, NavTab::Chat);
-            shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+            window.click(("skill-help-example", 2usize), cx);
+            window.render_frame(cx);
             assert_eq!(shell.read(cx).state.active_tab, NavTab::Groups);
             assert!(shell.read(cx).composer_input.read(cx).value().is_empty());
         })
@@ -1071,6 +1093,76 @@ mod tests {
             !sent(&commands)
                 .iter()
                 .any(|cmd| matches!(cmd, Command::RunPrompt { .. } | Command::Connections(_)))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn browse_the_web_help_uses_skill_pill_and_greyed_out_placeholder_without_fake_examples(
+        cx: &mut TestAppContext,
+    ) {
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            draft(&shell, "/browse-the-web", window, cx);
+            shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Chat);
+            assert!(window.find("chat-skill-help").visible());
+            assert!(window.find(("agui-connector-setup-card", 0usize)).visible());
+            assert!(window.find("skill-help-highlights").visible());
+            assert!(window.find("help-use-skill").visible());
+            assert!(window.try_find(("skill-help-example", 0usize)).is_none());
+
+            window.click("help-use-skill", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("chat-skill-help").is_none());
+            assert_eq!(
+                shell.read(cx).composer_input.read(cx).value().as_ref(),
+                "/browse-the-web "
+            );
+            assert!(window.find("composer-skill-pill").visible());
+            let placeholder = window
+                .find("composer-skill-placeholder")
+                .label()
+                .unwrap()
+                .to_owned();
+            assert!(placeholder.starts_with("e.g. "), "{placeholder}");
+            assert!(!placeholder.starts_with('/'), "{placeholder}");
+
+            window.input("kew.org", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                shell.read(cx).composer_input.read(cx).value().as_ref(),
+                "/browse-the-web kew.org"
+            );
+            assert!(window.try_find("composer-skill-placeholder").is_none());
+
+            // Pressing Enter on an empty box while a Procedure skill's help is open
+            // stages only its pill and shows its greyed-out placeholder.
+            draft(&shell, "/table", window, cx);
+            shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+            window.render_frame(cx);
+            assert!(window.find("chat-skill-help").visible());
+            assert!(window.try_find(("skill-help-example", 0usize)).is_none());
+            shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+            window.render_frame(cx);
+            assert!(window.try_find("chat-skill-help").is_none());
+            assert_eq!(
+                shell.read(cx).composer_input.read(cx).value().as_ref(),
+                "/table "
+            );
+            assert!(window.find("composer-skill-placeholder").visible());
+        })
+        .unwrap();
+        assert!(
+            !sent(&commands)
+                .iter()
+                .any(|cmd| matches!(cmd, Command::RunPrompt { .. }))
         );
     }
 
@@ -1130,6 +1222,9 @@ mod tests {
             draft(&shell, "/list-mcp ", window, cx);
             shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
             window.render_frame(cx);
+            assert!(window.find("chat-skill-help").visible());
+            window.click("help-open-action", cx);
+            window.render_frame(cx);
             let state = &shell.read(cx).state;
             assert_eq!(state.active_tab, NavTab::Chat);
             assert!(
@@ -1147,6 +1242,60 @@ mod tests {
             !std::iter::from_fn(|| commands.try_recv().ok())
                 .any(|command| matches!(command, Command::RunPrompt { .. }))
         );
+    }
+
+    #[gpui_kit::test]
+    fn bare_connector_skill_shows_agui_install_card_and_tracks_progress(cx: &mut TestAppContext) {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            draft(&shell, "/browse-the-web", window, cx);
+            shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Chat);
+            assert!(window.find("chat-skill-help").visible());
+            assert!(window.find(("agui-connector-setup-card", 0usize)).visible());
+            assert!(window.find(("connector-setup-install", 0usize)).visible());
+
+            window.click(("connector-setup-install", 0usize), cx);
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Chat);
+            assert!(window.find(("connector-setup-progress", 0usize)).visible());
+            assert!(
+                window
+                    .find(("connector-setup-status", 0usize))
+                    .label()
+                    .unwrap()
+                    .contains("55%")
+            );
+        })
+        .unwrap();
+        events
+            .send_blocking(sovra_core::Event::Chrome(
+                sovra_core::chrome_helper::ChromeStatus {
+                    gap: sovra_core::chrome_helper::SetupGap::Ready,
+                    screen: String::new(),
+                    guide: "Chrome is ready.".into(),
+                },
+            ))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window
+                    .find(("connector-setup-status", 0usize))
+                    .label()
+                    .unwrap(),
+                "Ready to use"
+            );
+        })
+        .unwrap();
+        assert!(sent(&commands).iter().any(|cmd| matches!(
+            cmd,
+            Command::Chrome(sovra_core::chrome_helper::ChromeCommand::Prepare)
+        )));
     }
 
     #[gpui_kit::test]
@@ -1784,8 +1933,8 @@ mod tests {
         cx.simulate_keystrokes(window.into(), "enter");
         cx.update_window(window.into(), |_, window, cx| {
             assert_eq!(shell.read(cx).state.active_tab, NavTab::Chat);
-            assert!(window.find("composer-skill-pill").visible());
-            window.click("composer-send-btn", cx);
+            assert!(window.find("chat-skill-help").visible());
+            window.click("help-open-action", cx);
             assert_eq!(shell.read(cx).state.active_tab, NavTab::Models);
             shell.update(cx, |shell, cx| shell.select_tab(NavTab::Chat, cx));
             draft(&shell, "/unknown something", window, cx);
@@ -2363,12 +2512,13 @@ for two";
             cx.update_window(window.into(), |_, window, cx| {
                 if entry.starts_with('/') {
                     draft(&shell, entry, window, cx);
-                    // The first submission accepts the slash-menu suggestion.
-                    // A separate Send action invokes the selected skill.
+                    // A bare slash command opens its local help & capabilities in Chat.
+                    // The card's primary action opens the form without leaving early.
                     shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
                     window.render_frame(cx);
-                    assert!(window.find("composer-skill-pill").visible());
+                    assert!(window.find("chat-skill-help").visible());
                     assert!(window.try_find("advanced-sign-in-screen").is_none());
+                    window.click("help-open-action", cx);
                 } else {
                     shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
                     window.render_frame(cx);
@@ -2386,8 +2536,11 @@ for two";
                     click_visible(window, ("skill-use", index), cx);
                     window.render_frame(cx);
                     assert_eq!(shell.read(cx).state.active_tab, NavTab::Chat);
+                    window.click("composer-send-btn", cx);
+                    window.render_frame(cx);
+                    assert!(window.find("chat-skill-help").visible());
+                    window.click("help-open-action", cx);
                 }
-                window.click("composer-send-btn", cx);
                 window.render_frame(cx);
                 assert!(window.find("advanced-sign-in-screen").visible());
                 assert!(window.try_find("advanced-email").is_some());

@@ -257,12 +257,14 @@ fn workspace_skill_and_shortcut_open_the_same_examples_without_granting_access(
             shell.update(cx, |shell, cx| {
                 shell.select_tab(NavTab::Chat, cx);
                 shell.fill_composer_draft(shortcut, window, cx);
-                // Enter first accepts the native slash suggestion; the next
-                // submit runs the selected action through the normal path.
+                // Bare slash commands open local help & capabilities in Chat.
+                // Pressing the card's primary action opens the page.
                 shell.submit_composer(window, cx);
                 assert_eq!(shell.workspace().active_tab, NavTab::Chat);
-                shell.submit_composer(window, cx);
             });
+            window.render_frame(cx);
+            assert!(window.find("chat-skill-help").visible());
+            window.click("help-open-action", cx);
             window.render_frame(cx);
             assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Plugins);
             assert!(
@@ -284,6 +286,9 @@ fn workspace_skill_and_shortcut_open_the_same_examples_without_granting_access(
             if action == "skill-use" {
                 assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
                 shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+                window.render_frame(cx);
+                assert!(window.find("chat-skill-help").visible());
+                window.click("help-open-action", cx);
             }
             window.render_frame(cx);
             assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Plugins);
@@ -333,8 +338,16 @@ fn local_supabase_skill_buttons_and_shortcuts_start_the_plugin(cx: &mut TestAppC
                 shell.update(cx, |shell, cx| {
                     shell.fill_composer_draft(entry, window, cx);
                     shell.submit_composer(window, cx);
-                    shell.submit_composer(window, cx);
                 });
+                window.render_frame(cx);
+                assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
+                assert!(window.find(("agui-connector-setup-card", 0usize)).visible());
+                window.click(("connector-setup-install", 0usize), cx);
+                window.render_frame(cx);
+                assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
+                assert!(window.find(("connector-setup-progress", 0usize)).visible());
+                window.click(("connector-setup-fallback", 0usize), cx);
+                window.render_frame(cx);
             } else {
                 shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
                 window.render_frame(cx);
@@ -443,10 +456,10 @@ fn report_bug_shortcut_opens_a_panel_that_fits_the_window(cx: &mut TestAppContex
             shell.update(cx, |shell, cx| {
                 shell.fill_composer_draft("/report-bug", window, cx);
                 shell.submit_composer(window, cx);
-                if shell.workspace().active_tab == NavTab::Chat {
-                    shell.submit_composer(window, cx);
-                }
             });
+            window.render_frame(cx);
+            assert!(window.find("chat-skill-help").visible());
+            shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
             window.render_frame(cx);
             assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Settings);
             for id in [

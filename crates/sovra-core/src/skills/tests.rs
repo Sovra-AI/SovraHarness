@@ -841,10 +841,14 @@ fn group_discovery_stays_here_without_swallowing_other_tasks() {
         "List my Sovra groups",
         "What groups am I in?",
         "Show me my groups",
+        "/groups",
+        "/groups ",
         "/help groups",
         "/groups help",
         "groups help",
         "what can I do with groups?",
+        "I just asked if it can see a group I creat",
+        "I asked if you can see a group I created?",
     ] {
         assert_eq!(
             catalog.help_for(text).map(|s| s.name.as_str()),
@@ -860,7 +864,6 @@ fn group_discovery_stays_here_without_swallowing_other_tasks() {
         "List my groups of files",
         "show my group messages",
         "send my group a note",
-        "/groups",
         "/groups invite",
         "/web groups",
         "please explain group theory",
@@ -878,6 +881,8 @@ fn every_skill_offers_help_and_distinct_resolvable_drafts() {
     for skill in catalog.skills() {
         for text in [
             skill.name.clone(),
+            format!("/{}", skill.name),
+            format!("/{} ", skill.name),
             format!("/help {}", skill.name),
             format!("/{} help", skill.name),
         ] {
@@ -885,8 +890,37 @@ fn every_skill_offers_help_and_distinct_resolvable_drafts() {
         }
         let help = skill.help();
         assert_ne!(help, "");
+        let highlights = skill.highlights();
+        assert!(
+            highlights.len() >= 2,
+            "{} only has {} highlights",
+            skill.name,
+            highlights.len()
+        );
+        for bullet in &highlights {
+            assert!(!bullet.trim().is_empty(), "{}", skill.name);
+            assert!(!bullet.trim_start().starts_with('/'), "{bullet}");
+        }
+        if let Some(placeholder) = skill.placeholder() {
+            assert!(!placeholder.trim().is_empty(), "{}", skill.name);
+            assert!(
+                !placeholder.trim_start().starts_with('/'),
+                "{} placeholder starts with '/': {placeholder}",
+                skill.name
+            );
+        }
+        let capabilities = skill.capabilities();
+        if skill.name == "groups" {
+            assert_eq!(capabilities.len(), crate::group::GroupPage::ALL.len());
+        } else {
+            assert!(
+                capabilities.is_empty(),
+                "{} should not return repetitive capability rows",
+                skill.name
+            );
+        }
         let drafts = skill.examples();
-        assert!(drafts.len() >= 2, "{}", skill.name);
+        assert!(!drafts.is_empty(), "{} has no examples", skill.name);
         for (i, draft) in drafts.iter().enumerate() {
             assert!(!drafts[..i].contains(draft), "{draft}");
             assert!(
@@ -898,6 +932,31 @@ fn every_skill_offers_help_and_distinct_resolvable_drafts() {
             );
         }
     }
+    let browse = catalog.find("browse-the-web").unwrap();
+    assert_eq!(browse.required_connector(), Some(ConnectorId::Chrome));
+    assert_eq!(browse.capabilities(), Vec::new());
+    assert!(
+        browse
+            .placeholder()
+            .as_deref()
+            .is_some_and(|p| p.starts_with("e.g. ") && !p.starts_with('/'))
+    );
+    assert!(catalog.find("models").unwrap().placeholder().is_none());
+    assert!(
+        catalog
+            .find("install-chrome-plugin")
+            .unwrap()
+            .placeholder()
+            .is_none()
+    );
+    assert_eq!(
+        catalog
+            .find("google-workspace")
+            .unwrap()
+            .required_connector(),
+        Some(ConnectorId::Google)
+    );
+    assert_eq!(catalog.find("groups").unwrap().required_connector(), None);
     for page in crate::group::GroupPage::ALL {
         let command = format!("/groups {}", page.id());
         assert!(

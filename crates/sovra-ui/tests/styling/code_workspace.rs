@@ -3785,10 +3785,16 @@ fn slash_code_starts_empty_and_a_request_can_keep_working_in_the_open_project(
     // An explanation is a chat answer, not a coding project.
     type_in_chat(&shell, window.into(), "What does this code mean?", cx);
     cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat));
-    // `/code` on its own: an empty Start page to choose the base folder.
-    // The trailing space is a finished command: the / menu no longer takes Enter.
+    // `/code` on its own opens local help & capabilities in Chat; its action opens Code.
     type_in_chat(&shell, window.into(), "/code ", cx);
-    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Code));
+    cx.update_window(window.into(), |_, window, cx| {
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
+        assert!(window.find("chat-skill-help").visible());
+        window.click("help-open-action", cx);
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Code);
+    })
+    .unwrap();
     assert_eq!(take(&commands), CodeCommand::Load);
     let last = session("m");
     deliver(

@@ -435,12 +435,12 @@ fn the_terminal_opens_by_its_shortcut_and_from_its_skills_card(cx: &mut TestAppC
             shell.update(cx, |shell, cx| {
                 shell.select_tab(NavTab::Chat, cx);
                 shell.fill_composer_draft(shortcut, window, cx);
-                // Enter first accepts the suggestion; the next one runs it.
+                // A bare slash command opens its local help & capabilities card in Chat.
                 shell.submit_composer(window, cx);
-                if shell.workspace().active_tab == NavTab::Chat {
-                    shell.submit_composer(window, cx);
-                }
             });
+            window.render_frame(cx);
+            assert!(window.find("chat-skill-help").visible());
+            window.click("help-open-action", cx);
         })
         .unwrap();
         settle(cx);
@@ -480,13 +480,14 @@ fn the_terminal_opens_by_its_shortcut_and_from_its_skills_card(cx: &mut TestAppC
         let index = super::skills_example::card_index(window, &skill);
         window.click(("skill-use", index), cx);
         window.render_frame(cx);
-        shell.update(cx, |shell, cx| {
-            for _ in 0..2 {
-                if shell.workspace().active_tab == NavTab::Chat {
-                    shell.submit_composer(window, cx);
-                }
-            }
-        });
+        if shell.read(cx).workspace().active_tab == NavTab::Chat {
+            shell.update(cx, |shell, cx| {
+                shell.submit_composer(window, cx);
+            });
+            window.render_frame(cx);
+            assert!(window.find("chat-skill-help").visible());
+            window.click("help-open-action", cx);
+        }
     })
     .unwrap();
     settle(cx);
@@ -510,10 +511,10 @@ fn the_terminal_shortcut_says_what_to_do_when_no_project_is_open(cx: &mut TestAp
             shell.select_tab(NavTab::Chat, cx);
             shell.fill_composer_draft("/code-terminal", window, cx);
             shell.submit_composer(window, cx);
-            if shell.workspace().active_tab == NavTab::Chat {
-                shell.submit_composer(window, cx);
-            }
         });
+        window.render_frame(cx);
+        assert!(window.find("chat-skill-help").visible());
+        window.click("help-open-action", cx);
     })
     .unwrap();
     settle(cx);

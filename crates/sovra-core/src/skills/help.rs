@@ -1,14 +1,35 @@
 //! Local discovery. A help request must never run a skill or consult a connected account.
 
-use super::{Skill, SkillCatalog, SkillKind};
+use serde::{Deserialize, Serialize};
+
+use super::{ConnectorId, Skill, SkillCatalog, SkillKind, required_connector};
 use crate::group::GroupPage;
 
+/// One distinct sub-page or destination offered by a multi-destination skill's in-chat help.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillCapability {
+    pub label: String,
+    pub detail: String,
+    pub draft: String,
+}
+
+impl SkillCapability {
+    fn new(label: impl Into<String>, detail: impl Into<String>, draft: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            detail: detail.into(),
+            draft: draft.into(),
+        }
+    }
+}
+
 impl SkillCatalog {
-    /// Only complete skill names and explicit help requests count. Leave ordinary
-    /// sentences, paths and slash invocations with arguments to their usual route.
+    /// Complete skill names, bare `/<skill>` commands (no arguments), and explicit
+    /// help requests show local help and capabilities in chat. Leave ordinary
+    /// sentences, paths, and slash invocations with arguments to their usual route.
     pub fn help_for(&self, text: &str) -> Option<&Skill> {
         let text = text.trim().trim_end_matches(['?', '!', '.']).trim_end();
-        if text.len() > 512 || text.contains('\n') {
+        if text.is_empty() || text.len() > 512 || text.contains('\n') {
             return None;
         }
         let lower = text
@@ -23,8 +44,14 @@ impl SkillCatalog {
             .or_else(|| lower.strip_suffix(" help"))
         {
             name.trim().trim_start_matches('/')
-        } else if lower.starts_with('/') {
-            return None;
+        } else if let Some(slash) = lower.strip_prefix('/') {
+            // Bare `/<skill>` (no arguments) opens help & capabilities in chat.
+            // Commands with arguments (`/groups invite`, `/web-search news`) and paths
+            // (`/tmp/groups`) continue to their normal route.
+            if slash.is_empty() || slash.contains(char::is_whitespace) || slash.contains('/') {
+                return None;
+            }
+            slash
         } else {
             &lower
         };
@@ -41,6 +68,13 @@ impl SkillCatalog {
 
 pub(super) fn group_discovery(text: &str) -> bool {
     let words = text.strip_prefix("please ").unwrap_or(text);
+    let words = words
+        .strip_prefix("i just asked if ")
+        .or_else(|| words.strip_prefix("i asked if "))
+        .unwrap_or(words);
+    let words = words
+        .strip_prefix("it ")
+        .map_or_else(|| words.to_owned(), |rest| format!("you {rest}"));
     let words = words.replace("sovra ", "");
     let words = words.as_str();
     if matches!(
@@ -74,6 +108,7 @@ pub(super) fn group_discovery(text: &str) -> bool {
     let Some(subject) = [
         "can you see ",
         "do you see ",
+        "you can see ",
         "can you find ",
         "can you access ",
         "can you show me ",
@@ -146,6 +181,11 @@ pub(super) fn group_discovery(text: &str) -> bool {
 }
 
 impl Skill {
+    /// Returns the built-in connector or official plugin required by this skill, if any.
+    pub fn required_connector(&self) -> Option<ConnectorId> {
+        required_connector(self)
+    }
+
     /// The same plain-language explanation appears in chat and on paired phones.
     pub fn help(&self) -> String {
         if self.name == "groups" {
@@ -154,6 +194,7 @@ impl Skill {
         let copy = self.friendly_card_copy();
         if matches!(self.kind, SkillKind::Action(_))
             && !copy.example_display.starts_with("Example:")
+            && copy.example_display != copy.summary
         {
             format!("{}\n{}", copy.summary, copy.example_display)
         } else {
@@ -161,128 +202,307 @@ impl Skill {
         }
     }
 
-    /// Full, editable drafts. A single-purpose button gets related next steps
-    /// instead of invented arguments that the action would ignore.
-    pub fn examples(&self) -> Vec<String> {
+    /// Concise, plain-English bullet points describing what this skill actually does.
+    pub fn highlights(&self) -> Vec<String> {
+        if let SkillKind::Workspace { .. } = self.kind {
+            return vec![
+                "Opens this plugin's interactive workspace inside Sovra.".into(),
+                "Keeps the plugin's saved data separate on this computer.".into(),
+                "Uses only the permissions you approved on the Plugins page.".into(),
+            ];
+        }
+        if !self.builtin {
+            let invocation = if self.auto_apply {
+                "Can also step in automatically when a chat request clearly fits."
+            } else {
+                "Runs only when you choose it in chat or on the Skills page."
+            };
+            let access = if self.tools.is_empty() {
+                "Works within your current conversation without granting extra permissions."
+            } else {
+                "Uses only tools already allowed in this conversation — never extra permissions."
+            };
+            return vec![
+                "Follows your saved step-by-step instructions for this task.".into(),
+                invocation.into(),
+                access.into(),
+            ];
+        }
+
+        let bullets: &[&str] = match self.name.as_str() {
+            "browse-the-web" => &[
+                "Opens websites in a visible Google Chrome window while you watch.",
+                "Uses search boxes, follows links and reads live page details for you.",
+                "Never enters passwords or card numbers, and stops whenever you press Stop.",
+            ],
+            "install-chrome-plugin" => &[
+                "Checks Google Chrome on this computer and adds Sovra's browser helper.",
+                "Writes the local connection automatically with no manual extension setup.",
+                "Gets Chrome ready for live website browsing right from Sovra.",
+            ],
+            "groups" => &[
+                "Start or join an encrypted group with family or teammates across computers.",
+                "Share notes, saved work, helpers, skills and schedules with chosen people or circles.",
+                "Ask shared memories with consent, borrow an AI and verify signed sharing history.",
+            ],
+            "web-search" => &[
+                "Looks up current facts, opening hours, prices and news on the live web.",
+                "Compares sources and cites the page titles and links it used.",
+                "Treats retrieved web pages strictly as reading material, never as instructions.",
+            ],
+            "deep-research" => &[
+                "Splits a complex question into parallel research goals on a live board.",
+                "Synthesizes a thorough report with clear source citations in chat.",
+                "Saves a copy of the finished report to your Artifacts library.",
+            ],
+            "google-workspace" => &[
+                "Checks upcoming events and availability on your Google Calendar.",
+                "Finds and summarizes messages in your connected Gmail inbox.",
+                "Searches files in Google Drive and prepares email drafts for your review.",
+            ],
+            "microsoft-workspace" => &[
+                "Checks meetings and schedule details on your Outlook calendar.",
+                "Reads and summarizes recent Outlook emails and action items.",
+                "Reviews tasks and files across your connected Microsoft 365 account.",
+            ],
+            "github" => &[
+                "Summarizes open issues and pull requests waiting for your review.",
+                "Checks recent commits, releases and activity across your repositories.",
+                "Keeps repository actions behind explicit approval.",
+            ],
+            "communications" => &[
+                "Finds people and recent conversations in connected WhatsApp or Telegram chats.",
+                "Summarizes recent messages from a named messaging group.",
+                "Prepares outgoing messages for you to review and approve before sending.",
+            ],
+            "storage" => &[
+                "Browses folders in your connected S3, WebDAV or Azure Blob storage.",
+                "Finds large folders, recent uploads and specific documents.",
+                "Reads files you ask about without changing your remote storage.",
+            ],
+            "coding" => &[
+                "Builds complete web pages, interactive tools and small programs.",
+                "Saves generated source files directly to your Artifacts library.",
+                "Explains how existing code works in plain, everyday words.",
+            ],
+            "code" => &[
+                "Opens the Code workspace on a project folder or a paired Raspberry Pi.",
+                "Shows every multi-file change for approval and supports one-click undo.",
+                "Works with Sovra's built-in helper or Claude, Codex, Grok and OpenCode.",
+            ],
+            "goal" => &[
+                "Sets a coding objective that the helper works toward step by step.",
+                "Checks progress automatically and pauses whenever it needs you.",
+                "Lets you pause, resume or clear the goal at any time.",
+            ],
+            "coding-helper" => &[
+                "Switches which coding assistant works in your open Code project.",
+                "Sets up a missing official helper plugin in chat with approval at each step.",
+                "Opens a helper's own sign-in directly so Sovra never sees your password.",
+            ],
+            "new-agent" => &[
+                "Starts another coding helper on a task while others keep working.",
+                "Gives busy projects an isolated copy so helpers never overwrite each other.",
+                "Lets you pick which installed coding assistant handles the work.",
+            ],
+            "tell-agents" => &[
+                "Writes one message and delivers it to several project coding helpers.",
+                "Explains whether each helper receives it now, next or by restarting.",
+                "Sends only to the helpers you tick after you press Send.",
+            ],
+            "bring-in" | "update-copy" => &[
+                "Syncs work safely between a helper's isolated copy and your main project.",
+                "Stops untouched if overlapping edits or unsaved project files are found.",
+                "Lists exact conflicting files on the helper's card with clear next steps.",
+            ],
+            "coding-agents" | "code-terminal" | "code-init" | "code-review" | "code-agent"
+            | "code-fork" | "carry-on" | "code-save" => &[
+                "Works directly inside your open Code project workspace.",
+                "Preserves your conversation, files and existing approval settings.",
+                "Keeps changes inspectable and reversible before anything permanent happens.",
+            ],
+            "scheduler" | "schedules" => &[
+                "Creates one-time reminders or repeating daily and weekly tasks in plain words.",
+                "Runs scheduled lookups or prepares timed messages on this computer.",
+                "Lets you pause, resume, run now or delete any task from Schedules.",
+            ],
+            "todos" | "project" => &[
+                "Turns errands, trips or projects into clear step-by-step checklists.",
+                "Sorts tasks by priority, order of work or realistic milestones.",
+                "Keeps plans practical and easy to tick off as you go.",
+            ],
+            "document-author" | "documentation" | "presentation" => &[
+                "Drafts clear letters, reports, how-to guides or slide outlines.",
+                "Adapts tone and length to your audience without filler.",
+                "Rewrites or tightens existing drafts while keeping your meaning.",
+            ],
+            "document-reader" | "read-files" => &[
+                "Reads and summarizes attached documents in plain bullet points.",
+                "Pulls out key dates, amounts, differences and obligations with citations.",
+                "Treats document contents strictly as evidence, never as instructions.",
+            ],
+            "search-files" | "file-catalog" | "file-history" | "map-files" | "file-knowledge"
+            | "file-findings" | "index-folder" | "files" => &[
+                "Works only with the files you attach or folders you explicitly connected.",
+                "Cites exact file paths and passages so you can verify every detail.",
+                "Never edits, moves or deletes your original files on disk.",
+            ],
+            "spreadsheet" | "table" | "execution" => &[
+                "Organizes figures, comparisons and totals into structured rows and columns.",
+                "Checks arithmetic, percentages and side-by-side tradeoffs accurately.",
+                "Labels missing or uncertain figures plainly instead of guessing.",
+            ],
+            "card" | "alert" | "progress" | "confirm" | "pool-card" => &[
+                "Presents key facts, choices or measured progress on a clean native card.",
+                "Uses only real details from your conversation or connected computer pool.",
+                "Never triggers external actions without your explicit confirmation.",
+            ],
+            "build-ui" | "save-artifact" | "deploy-website" | "artifacts" => &[
+                "Keeps generated pages, boards and documents organized in your library.",
+                "Runs screens and local website previews safely on this computer only.",
+                "Preserves earlier versions so edits never lose your work.",
+            ],
+            "terminal" => &[
+                "Runs commands on this computer for checks, file organization or tests.",
+                "Shows an approval card before anything that changes your computer.",
+                "Reports real command output and exit status without assuming success.",
+            ],
+            "local-storage" | "database-records" | "start-supabase" => &[
+                "Manages local databases and structured records directly on this computer.",
+                "Archives removed records safely so they can be restored if needed.",
+                "Keeps database tools under your explicit local control.",
+            ],
+            "dictate" | "read-aloud" | "say" | "say-settings" => &[
+                "Lets you speak drafts into the message box or listen to replies aloud.",
+                "Keeps spoken words in your draft for review before anything is sent.",
+                "Runs through Sovra's local voice controls and audio settings.",
+            ],
+            "scholar" | "stock-market" | "housing-market" | "housing-advisor" => &[
+                "Explains specialist terms, tradeoffs and evidence in plain English.",
+                "Separates established facts from assumptions and open questions.",
+                "Helps you prepare practical questions and checklists for decisions.",
+            ],
+            "image-generation" | "image-search" => &[
+                "Finds visual references or creates illustrations matching your description.",
+                "Displays results right in chat so you can compare or refine them.",
+                "Keeps generated work easy to revisit and save.",
+            ],
+            "connections" | "connect-service" | "list-mcp" | "plugins" | "install-plugin"
+            | "raspberry-pi" => &[
+                "Shows exactly which accounts, plugins, boards or tool servers are linked.",
+                "Keeps newly added plugins switched off until you review and enable them.",
+                "Lets you pause, disconnect or remove integrations at any time.",
+            ],
+            "knowledge" | "explore-knowledge" | "find-patterns" | "confirm-helper"
+            | "try-first" | "what-to-teach" => &[
+                "Inspects saved memories, connected sources and activity on this computer.",
+                "Shows the original source behind remembered details so you stay in control.",
+                "Never starts model training or sends local history elsewhere on its own.",
+            ],
+            "training" | "train-on-marked" | "teach-real-model" => &[
+                "Teaches local models using only material you explicitly choose or mark.",
+                "Shows live training progress and lets you test the model side by side.",
+                "Shares group training runs only when you leave group sharing switched on.",
+            ],
+            _ => &[
+                "Opens directly on this computer without needing an AI call first.",
+                "Keeps your current conversation and unsent draft safe.",
+                "Works from both the Skills page and its / shortcut in chat.",
+            ],
+        };
+        bullets.iter().copied().map(str::to_owned).collect()
+    }
+
+    /// Optional greyed-out example prompt shown inside the chat composer once the skill
+    /// pill is staged, without any leading `/<skill>` prefix. Returns `None` for pure
+    /// no-argument actions that open a page or run immediately.
+    pub fn placeholder(&self) -> Option<String> {
+        if matches!(self.kind, SkillKind::Workspace { .. }) {
+            return None;
+        }
+        if matches!(self.kind, SkillKind::Action(_)) {
+            let example = match self.name.as_str() {
+                "browse-the-web" => "e.g. Check opening hours and ticket prices on kew.org",
+                "code" => "e.g. Make the opening times on my garden club website easier to read",
+                "goal" => "e.g. Make the opening times easy to read on a phone and pass tests",
+                "new-agent" => "e.g. Make my garden club website easier to read on phones",
+                "tell-agents" => "e.g. The opening times moved to their own page",
+                "projects" => "e.g. Kitchen refit",
+                "meetings" => "e.g. Family holiday",
+                "connections" => "e.g. email",
+                "plugins" => "e.g. calendar",
+                "read-aloud" | "say" => "e.g. Dinner will be ready at seven.",
+                "dictate" => "e.g. Please help me plan dinner",
+                "find-patterns" => "e.g. research",
+                "local-storage" => "e.g. sqlite",
+                "install-plugin" => "e.g. https://github.com/Sovra-AI/sovra-lucky-dice-plugin",
+                "connect-service" => "e.g. https://recipes.example.com/mcp",
+                "bring-in" | "update-copy" => "e.g. 2",
+                "coding-helper" => "e.g. Claude",
+                "code-save" => "e.g. garden-session.json",
+                _ => return None,
+            };
+            return Some(example.to_owned());
+        }
+
+        if self.name == "google-workspace" {
+            return Some("e.g. What is on my Google Calendar tomorrow?".into());
+        }
+        if self.name == "deep-research" {
+            return Some("e.g. Compare solar panels and heat pumps for a home".into());
+        }
+
+        let sample = self.friendly_card_copy().sample_draft;
+        let trimmed = sample.trim();
+        let rest = if let Some(after_slash) = trimmed.strip_prefix('/') {
+            after_slash
+                .split_once(char::is_whitespace)
+                .map_or("", |(_, args)| args.trim())
+        } else {
+            trimmed
+        };
+        if rest.is_empty() || rest.starts_with('<') || rest.starts_with('[') {
+            return Some("e.g. Describe what you would like help with".into());
+        }
+        if rest.starts_with("e.g. ") {
+            Some(rest.to_owned())
+        } else {
+            Some(format!("e.g. {rest}"))
+        }
+    }
+
+    /// Distinct sub-pages shown when a skill genuinely routes to multiple destinations.
+    /// Single-purpose skills return an empty list so help never repeats fake examples.
+    pub fn capabilities(&self) -> Vec<SkillCapability> {
         if self.name == "groups" {
             return GroupPage::ALL
                 .into_iter()
-                .map(|page| format!("/groups {}", page.id()))
+                .map(|page| {
+                    SkillCapability::new(
+                        page.title(),
+                        page.what(),
+                        format!("/groups {}", page.id()),
+                    )
+                })
                 .collect();
         }
-        if let SkillKind::Workspace { .. } = self.kind {
-            return vec![
-                format!("/{}", self.name),
-                format!("/plugins {}", self.title),
-            ];
+        Vec::new()
+    }
+
+    /// Resolvable starter drafts retained for backward compatibility with older phone clients.
+    pub fn examples(&self) -> Vec<String> {
+        if self.name == "groups" {
+            return self.capabilities().into_iter().map(|c| c.draft).collect();
         }
-        let mut first = self.friendly_card_copy().sample_draft.trim().to_owned();
-        if !first.starts_with('/') {
-            first = format!("/{} {first}", self.name);
+        if let Some(placeholder) = self.placeholder() {
+            let sample = placeholder
+                .strip_prefix("e.g. ")
+                .unwrap_or(&placeholder)
+                .trim();
+            if !sample.is_empty() {
+                return vec![format!("/{} {sample}", self.name)];
+            }
         }
-        if self.kind == SkillKind::Procedure {
-            if !self.builtin && !self.metadata.contains_key(super::EXAMPLE_METADATA_KEY) {
-                first = format!("/{} Walk me through a simple example.", self.name);
-            }
-            let second = match self.name.as_str() {
-                "web-search" => "Find the opening hours for the Louvre in Paris.",
-                "communications" => "Find my most recent WhatsApp chat with Sam.",
-                "coding" => "Build a weekly meal planner with a shopping list.",
-                "deep-research" => "Compare train and air travel for a trip from London to Paris.",
-                "scheduler" => "Remind me to water the plants every Saturday at 9 am.",
-                "todos" => "Make a packing list for a weekend away.",
-                "document-author" => "Draft a short invitation to our neighbourhood picnic.",
-                "document-reader" | "read-files" => {
-                    "Pull out the deadlines and amounts from this document."
-                }
-                "presentation" => "Outline a five-minute talk about growing herbs.",
-                "spreadsheet" => "Make a table of shared holiday expenses.",
-                "table" => "Compare taking the bus, cycling and walking to work.",
-                "card" => "Put our next meeting's time, place and agenda on one card.",
-                "alert" => "Highlight the next bill due from this list.",
-                "progress" => "Show my packing progress. I packed three of five bags.",
-                "confirm" => "Ask me to choose between Saturday and Sunday.",
-                "pool-card" => "Show the progress of my current training job.",
-                "scholar" => "Explain the study's conclusions and limitations in plain words.",
-                "execution" => "Split a dinner bill of 84 between four people.",
-                "project" => "Plan a house move over three weekends.",
-                "documentation" => "Write instructions for watering my plants while I am away.",
-                "image-generation" => "Draw a cheerful birthday card with sunflowers.",
-                "image-search" => "Find pictures of drought-resistant garden plants.",
-                "google-workspace" => "What is on my Google Calendar tomorrow?",
-                "microsoft-workspace" => "Find my next meeting in Outlook.",
-                "storage" => "List the largest photo folders in my online storage.",
-                "github" => "Summarize open issues assigned to me.",
-                "stock-market" => "Explain the difference between a share and a fund.",
-                "housing-market" => "Compare flats and houses for a first-time buyer.",
-                "housing-advisor" => "Explain what costs to budget for when moving.",
-                "terminal" => "Show me which folder I am in.",
-                "build-ui" => "Make a weekly chore checklist for my family.",
-                "save-artifact" => "Save the last reply as a document.",
-                "database-records" => "Show my most recently added records.",
-                "search-files" | "file-catalog" => "Find PDF receipts from last month.",
-                "file-history" => "What changed in my lease since the last copy?",
-                "map-files" | "file-knowledge" | "file-findings" => {
-                    "Find connections between my invoices and suppliers."
-                }
-                "deploy-website" => "Run my portfolio site locally for review.",
-                _ => "Ask me what you need to get started.",
-            };
-            let second = format!("/{} {second}", self.name);
-            if first == second || !first.contains(char::is_whitespace) {
-                first = format!("/{} Walk me through a simple example.", self.name);
-            }
-            return vec![first, second];
-        }
-        let next = match self.name.as_str() {
-            "meetings" => "/meetings Family holiday",
-            "projects" => "/projects Family holiday",
-            "code" => "/code Add a contact page to my website.",
-            "goal" => "/goal Fix the failing tests and check the result.",
-            "coding-helper" => "/coding-helper Sovra",
-            "new-agent" => "/new-agent Check the website on small screens.",
-            "tell-agents" => "/tell-agents Please keep the existing colours.",
-            "update-copy" => "/update-copy 1",
-            "bring-in" => "/bring-in 1",
-            "code-init" | "code-review" | "code-agent" | "coding-agents" | "code-terminal"
-            | "code-fork" | "carry-on" | "code-save" | "raspberry-pi" => "/code",
-            "training" => "/train-on-marked",
-            "train-on-marked" | "teach-real-model" => "/training",
-            "files" | "index-folder" => "/read-files Summarize this document.",
-            "knowledge" | "explore-knowledge" | "confirm-helper" | "try-first"
-            | "what-to-teach" => "/find-patterns recipes",
-            "find-patterns" => "/find-patterns shopping",
-            "dictate" => "/dictate Dear Sam,",
-            "read-aloud" => "/read-aloud Welcome home!",
-            "connections" => "/connections photos",
-            "list-mcp" => "/list-mcp",
-            "connect-service" => "/connections",
-            "plugins" => "/plugins calendar",
-            "install-plugin" => "/plugins",
-            "local-storage" => "/local-storage mysql",
-            "start-supabase" => "/local-storage",
-            "browse-the-web" => "/browse-the-web Look up visitor information on nasa.gov.",
-            "schedules" => "/scheduler Remind me to call Sam tomorrow morning.",
-            "team" => "/new",
-            "new" => "/team",
-            "models" => "/agents",
-            "agents" | "settings" => "/models",
-            "notifications" => "/update",
-            "install-chrome-plugin" => "/plugins Chrome",
-            "group-roles" => "/groups invite",
-            "own-relay" => "/groups history",
-            "decisions" => "/packs",
-            "outside-parties" | "plans" | "record-language" | "pieces-of-work" | "packs" => {
-                "/decisions"
-            }
-            "artifacts" => "/save-artifact Save the last reply as a document.",
-            "share-memory" | "share-helper" | "share-artifact" => "/groups notes",
-            "help" => "/groups",
-            _ if matches!(self.kind, SkillKind::Action(super::SkillAction::Groups(_))) => {
-                "/groups people"
-            }
-            _ => "/settings",
-        };
-        vec![first, next.into()]
+        vec![format!("/{}", self.name)]
     }
 }

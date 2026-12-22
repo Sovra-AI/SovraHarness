@@ -673,9 +673,11 @@ fn each_records_shortcut_opens_its_page(cx: &mut TestAppContext) {
             window.input(shortcut, cx);
             window.press("enter", cx);
             window.render_frame(cx);
+            assert!(window.find("chat-skill-help").visible());
+            window.click("help-open-action", cx);
+            window.render_frame(cx);
         })
         .expect("record test operation succeeds");
-        cx.simulate_keystrokes(window.into(), "enter");
         cx.run_until_parked();
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);

@@ -3,6 +3,7 @@
 //! executing agent.
 
 mod builtin;
+mod connectors;
 mod help;
 #[cfg(test)]
 mod tests;
@@ -12,6 +13,11 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 pub use builtin::{SkillCardCopy, builtin_skills, say_plugin_skills};
+pub use connectors::{
+    ConnectorId, ConnectorKind, ConnectorPhase, ConnectorSetup, ConnectorStep, ConnectorStepState,
+    required_connector,
+};
+pub use help::SkillCapability;
 
 pub const MAX_SKILL_BYTES: usize = 64 * 1024;
 pub const MAX_SKILLS: usize = 256;

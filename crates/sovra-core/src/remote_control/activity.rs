@@ -137,6 +137,24 @@ fn card(widget: &AgUiWidget) -> Option<Value> {
                 })
                 .collect(),
         ),
+        AgUiWidget::ConnectorSetup(setup) => (
+            setup.title.as_str(),
+            setup.summary.as_str(),
+            setup
+                .steps
+                .iter()
+                .take(MAX_ROWS)
+                .map(|step| {
+                    let state = match step.state {
+                        crate::skills::ConnectorStepState::Pending => "Waiting",
+                        crate::skills::ConnectorStepState::InProgress => "Working",
+                        crate::skills::ConnectorStepState::Completed => "Done",
+                        crate::skills::ConnectorStepState::Failed => "Couldn’t finish",
+                    };
+                    row(&step.label, state, &step.detail)
+                })
+                .collect(),
+        ),
         AgUiWidget::CodeWriting {
             language,
             artifact_id,

@@ -7,15 +7,28 @@ Neither an imported skill nor a model's request grants access to new files or to
 ## Find and use a skill
 
 Choose **Help & examples** on a skill to see what it does in Chat. You can
-also type its name, such as `table`, or use `/help table` or `/table help`.
-Choose **Use example** to fill the message box. You can change the words
-before pressing Enter. A skill that opens just one page also offers a related
-next step. **Close** returns to the conversation and keeps an existing draft.
-**Replace draft** changes the words in the box. Undo restores them.
+also type a bare shortcut such as `/groups` or `/browse-the-web` and press
+Enter, or type its name (`table`), `/help table`, or `/table help`.
+The guide explains what the skill does with short capability highlights.
+For skills that take a request, choose **Use skill** to place the skill pill in
+the message box with a greyed-out example hint that disappears as soon as you
+start typing. Skills that open a page or run directly offer their open action
+in the header, and `/groups` lists all eight group pages with **Open**.
+Commands with arguments (such as `/groups invite` or `/web-search Paris weather`)
+run directly as usual. **Close** returns to the conversation and keeps an
+existing draft.
 
-Try `group` or “Can you see the group I created?” to see the [Groups](groups.md)
-on this computer. The guide stays out of conversation history and works
-without connecting an AI. If you want to search a WhatsApp group, say WhatsApp.
+If a skill requires a connector or official plugin that is not ready yet (such
+as Chrome helper, Google, Microsoft 365, GitHub, local database plugin,
+Raspberry Pi plugin, WhatsApp/Telegram, online storage, or Voice), Chat shows
+an inline setup card asking whether to connect or install it right there, with
+live step-by-step progress, retry on error, and a fallback button to open
+**Connections**, **Plugins**, or **Settings**.
+
+Try `group`, `/groups`, or “Can you see the group I created?” to see the
+[Groups](groups.md) on this computer. The guide stays out of conversation history
+and works without connecting an AI. If you want to search a WhatsApp group, say
+WhatsApp.
 
 1. Open **Skills** and search or browse the capability cards.
 2. Choose **Try in chat** to put most skills in your draft as a pill with the skill's

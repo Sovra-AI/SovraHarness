@@ -484,8 +484,8 @@ fn carry_on_all_is_not_offered_for_a_single_agent(cx: &mut TestAppContext) {
     });
 }
 
-/// Types a shortcut in chat and runs it, as a person does: Enter takes the
-/// suggestion, the next Enter runs it.
+/// Types a shortcut in chat: a bare slash command opens its local help &
+/// capabilities card in Chat, and its primary action runs it.
 fn type_in_chat(desk: &Desk, shortcut: &str, cx: &mut TestAppContext) {
     desk.draw(cx, |_, cx| {
         desk.shell
@@ -495,8 +495,15 @@ fn type_in_chat(desk: &Desk, shortcut: &str, cx: &mut TestAppContext) {
         window.click("chat-composer-input", cx);
         window.input(shortcut, cx);
     });
-    desk.draw(cx, |window, cx| window.press("enter", cx));
-    desk.draw(cx, |window, cx| window.press("enter", cx));
+    desk.draw(cx, |window, cx| {
+        window.press("enter", cx);
+        window.render_frame(cx);
+    });
+    desk.draw(cx, |window, cx| {
+        assert!(window.find("chat-skill-help").visible());
+        reveal(window, "chat-skill-help", "help-open-action", cx);
+        window.click("help-open-action", cx);
+    });
 }
 
 #[gpui_kit::test]

@@ -722,6 +722,8 @@ async fn serve(
         known_people.clone(),
     );
     let events = connections.route_events(ui_events, &handle);
+    let connector_hub = remote_control::connectors::ConnectorHub::new();
+    let events = connector_hub.observe_events(events, &handle);
     let mut auth = auth::AuthRuntime::start(
         signin,
         google.clone(),
@@ -1003,7 +1005,7 @@ async fn serve(
     let (schedules, events) = schedules::SchedulesRuntime::start(
         schedule_store,
         events,
-        commands_tx,
+        commands_tx.clone(),
         &handle,
         schedules::Surroundings {
             zone_clock: Arc::new(local_zone),
@@ -1015,6 +1017,55 @@ async fn serve(
     );
     // After the schedules runtime: a paired phone reads the schedule book through it.
     let open_chat: remote_control::OpenChat = Arc::default();
+    let connector_hub = {
+        let chrome_bridge = Arc::clone(&chrome_bridge);
+        let events = events.clone();
+        let handle_for_install = handle.clone();
+        let commands_for_install = commands_tx.clone();
+        connector_hub.with_installer(move |id| {
+            use sovra_core::skills::ConnectorId;
+            match id {
+                ConnectorId::Chrome => {
+                    let chrome_bridge = Arc::clone(&chrome_bridge);
+                    let events = events.clone();
+                    handle_for_install.spawn(async move {
+                        let status = chrome_bridge.setup().await;
+                        let _ = events.send(Event::Chrome(status)).await;
+                    });
+                    Ok(())
+                }
+                ConnectorId::Supabase | ConnectorId::RaspberryPi => {
+                    let Some(id) = id.official_plugin_id().and_then(|repo| {
+                        sovra_core::plugins::OFFICIAL_PLUGINS
+                            .iter()
+                            .find(|plugin| plugin.repository == repo)
+                            .map(sovra_core::plugins::OfficialPlugin::id)
+                    }) else {
+                        return Err("Official plugin not found.".to_owned());
+                    };
+                    commands_for_install
+                        .try_send(Command::Plugins(
+                            sovra_core::plugins::PluginCommand::InstallOfficial { id },
+                        ))
+                        .map_err(|_| "Could not start plugin installation right now.".to_owned())
+                }
+                ConnectorId::Google => commands_for_install
+                    .try_send(Command::Google(sovra_core::google::GoogleCommand::Connect))
+                    .map_err(|_| "Could not start Google sign-in right now.".to_owned()),
+                ConnectorId::Microsoft => commands_for_install
+                    .try_send(Command::Microsoft(
+                        sovra_core::microsoft::MicrosoftCommand::Connect,
+                    ))
+                    .map_err(|_| "Could not start Microsoft sign-in right now.".to_owned()),
+                ConnectorId::GitHub => commands_for_install
+                    .try_send(Command::GitHub(sovra_core::github::GitHubCommand::Connect))
+                    .map_err(|_| "Could not start GitHub sign-in right now.".to_owned()),
+                ConnectorId::Storage | ConnectorId::Messaging | ConnectorId::Voice => {
+                    Err("Open the computer setup page to link this service.".to_owned())
+                }
+            }
+        })
+    };
     let remote_control = remote_control::RemoteRuntime::start(
         remote_control,
         events.clone(),
@@ -1035,6 +1086,7 @@ async fn serve(
             home: home_folder,
             approvals: terminal.phone_bridge(),
             messaging: Some(connections.clone()),
+            connectors: Some(connector_hub.clone()),
         },
     );
     while let Ok(command) = commands.recv().await {
@@ -1153,7 +1205,23 @@ async fn serve(
             Command::Records(command) => auth.company_records(command),
             Command::Memory(command) => memory_review.send(command),
             Command::Skills(command) => skills.send(command),
-            Command::Plugins(command) => skills.send_plugin(command),
+            Command::Plugins(command) => {
+                if let sovra_core::plugins::PluginCommand::InstallOfficial { id } = &command {
+                    for connector in [
+                        sovra_core::skills::ConnectorId::Supabase,
+                        sovra_core::skills::ConnectorId::RaspberryPi,
+                    ] {
+                        if connector.official_plugin_id().is_some_and(|repo| {
+                            repo == id.as_str()
+                                || sovra_core::plugins::official_plugin(id)
+                                    .is_some_and(|p| p.repository == repo)
+                        }) {
+                            connector_hub.mark_installing(connector);
+                        }
+                    }
+                }
+                skills.send_plugin(command);
+            }
             Command::Voice(command) => voice.send(command),
             Command::Google(command) => google.send(command),
             Command::GitHub(command) => github.send(command),
@@ -1537,6 +1605,7 @@ async fn serve(
                 }
             }
             Command::Chrome(sovra_core::chrome_helper::ChromeCommand::Prepare) => {
+                connector_hub.mark_installing(sovra_core::skills::ConnectorId::Chrome);
                 let events = events.clone();
                 let chrome_bridge = Arc::clone(&chrome_bridge);
                 handle.spawn(async move {

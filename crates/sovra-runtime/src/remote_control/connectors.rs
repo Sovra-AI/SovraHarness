@@ -1,0 +1,342 @@
+//! Tracks live built-in connector states and executes allowlisted in-chat
+//! setup/install actions for paired phones and remote-control queries.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
+
+use sovra_core::{
+    Event,
+    chrome_helper::ChromeStatus,
+    connections::{ConnectionEvent, TelegramStatus, WhatsAppStatus},
+    github::{GitHubEvent, GitHubState},
+    google::{GoogleEvent, GoogleState},
+    microsoft::{MicrosoftEvent, MicrosoftState},
+    plugins::{PluginEvent, PluginLibrary},
+    skills::{ConnectorId, ConnectorSetup},
+    storage::StorageEvent,
+};
+
+type InstallFn = Arc<dyn Fn(ConnectorId) -> Result<(), String> + Send + Sync>;
+
+#[derive(Default)]
+struct Snapshot {
+    chrome: Option<ChromeStatus>,
+    google: GoogleState,
+    microsoft: MicrosoftState,
+    github: GitHubState,
+    plugins: PluginLibrary,
+    whatsapp_linked: bool,
+    telegram_linked: bool,
+    storage_places: usize,
+    installing: BTreeSet<ConnectorId>,
+    errors: BTreeMap<ConnectorId, String>,
+}
+
+impl Snapshot {
+    fn setup(&self, id: ConnectorId, skill: &str) -> ConnectorSetup {
+        let installing = self.installing.contains(&id);
+        let error = self.errors.get(&id).map(String::as_str);
+        match id {
+            ConnectorId::Chrome => {
+                ConnectorSetup::from_chrome_status(skill, self.chrome.as_ref(), installing, error)
+            }
+            ConnectorId::Google => ConnectorSetup::from_google_state(skill, &self.google, error),
+            ConnectorId::Microsoft => {
+                ConnectorSetup::from_microsoft_state(skill, &self.microsoft, error)
+            }
+            ConnectorId::GitHub => ConnectorSetup::from_github_state(skill, &self.github, error),
+            ConnectorId::Supabase | ConnectorId::RaspberryPi => {
+                let plugin = id.official_plugin_id().and_then(|repo| {
+                    self.plugins.installed.iter().find(|item| {
+                        item.entry.id == repo
+                            || item.github.as_ref().is_some_and(|pin| {
+                                format!("{}/{}", pin.repository.owner, pin.repository.name)
+                                    .eq_ignore_ascii_case(repo)
+                            })
+                            || item.catalog_url.contains(repo)
+                    })
+                });
+                let installed = plugin.is_some();
+                let enabled = plugin.is_some_and(|item| item.enabled);
+                ConnectorSetup::from_plugin_state(id, skill, installed, enabled, installing, error)
+            }
+            ConnectorId::Messaging => ConnectorSetup::from_messaging_status(
+                skill,
+                self.whatsapp_linked,
+                self.telegram_linked,
+            ),
+            ConnectorId::Storage => ConnectorSetup::from_storage(skill, self.storage_places),
+            ConnectorId::Voice => {
+                let voice_ready = self.plugins.installed.iter().any(|item| {
+                    item.enabled
+                        && (item.entry.id.contains("say")
+                            || item.entry.id.contains("voice")
+                            || item.entry.title.eq_ignore_ascii_case("voice"))
+                });
+                ConnectorSetup::from_voice(skill, voice_ready)
+            }
+        }
+    }
+
+    fn all(&self) -> BTreeMap<ConnectorId, ConnectorSetup> {
+        ConnectorId::ALL
+            .into_iter()
+            .map(|id| (id, self.setup(id, id.slug())))
+            .collect()
+    }
+}
+
+/// Shared observer and allowlisted trigger for built-in connectors.
+#[derive(Clone)]
+pub(crate) struct ConnectorHub {
+    snapshot: Arc<Mutex<Snapshot>>,
+    install: Option<InstallFn>,
+}
+
+impl Default for ConnectorHub {
+    fn default() -> Self {
+        Self {
+            snapshot: Arc::new(Mutex::new(Snapshot::default())),
+            install: None,
+        }
+    }
+}
+
+impl ConnectorHub {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn with_installer(
+        &self,
+        install: impl Fn(ConnectorId) -> Result<(), String> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            snapshot: Arc::clone(&self.snapshot),
+            install: Some(Arc::new(install)),
+        }
+    }
+
+    pub(crate) fn mark_installing(&self, id: ConnectorId) {
+        let mut snap = self
+            .snapshot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        snap.installing.insert(id);
+        snap.errors.remove(&id);
+    }
+
+    pub(crate) fn observe_event(&self, event: &Event) {
+        let mut snap = self
+            .snapshot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match event {
+            Event::Chrome(status) => {
+                snap.installing.remove(&ConnectorId::Chrome);
+                snap.errors.remove(&ConnectorId::Chrome);
+                snap.chrome = Some(status.clone());
+            }
+            Event::Google(GoogleEvent::Changed(state)) => {
+                snap.installing.remove(&ConnectorId::Google);
+                snap.errors.remove(&ConnectorId::Google);
+                snap.google = state.clone();
+            }
+            Event::Google(GoogleEvent::Notice(msg)) => {
+                if !matches!(snap.google, GoogleState::Connected(_)) {
+                    snap.installing.remove(&ConnectorId::Google);
+                    snap.errors.insert(ConnectorId::Google, msg.clone());
+                }
+            }
+            Event::Microsoft(MicrosoftEvent::Changed(state)) => {
+                snap.installing.remove(&ConnectorId::Microsoft);
+                snap.errors.remove(&ConnectorId::Microsoft);
+                snap.microsoft = state.clone();
+            }
+            Event::Microsoft(MicrosoftEvent::Notice(msg)) => {
+                if !matches!(snap.microsoft, MicrosoftState::Connected(_)) {
+                    snap.installing.remove(&ConnectorId::Microsoft);
+                    snap.errors.insert(ConnectorId::Microsoft, msg.clone());
+                }
+            }
+            Event::GitHub(GitHubEvent::Changed { state, .. }) => {
+                snap.installing.remove(&ConnectorId::GitHub);
+                snap.errors.remove(&ConnectorId::GitHub);
+                snap.github = state.clone();
+            }
+            Event::GitHub(GitHubEvent::Notice(msg)) => {
+                if !matches!(snap.github, GitHubState::Connected(_)) {
+                    snap.installing.remove(&ConnectorId::GitHub);
+                    snap.errors.insert(ConnectorId::GitHub, msg.clone());
+                }
+            }
+            Event::Plugins(PluginEvent::Loaded(library)) => {
+                snap.plugins = library.clone();
+                for id in [ConnectorId::Supabase, ConnectorId::RaspberryPi] {
+                    if let Some(repo) = id.official_plugin_id()
+                        && library.installed.iter().any(|item| {
+                            item.entry.id == repo
+                                || item.github.as_ref().is_some_and(|pin| {
+                                    format!("{}/{}", pin.repository.owner, pin.repository.name)
+                                        .eq_ignore_ascii_case(repo)
+                                })
+                                || item.catalog_url.contains(repo)
+                        })
+                    {
+                        snap.installing.remove(&id);
+                        snap.errors.remove(&id);
+                    }
+                }
+            }
+            Event::Plugins(PluginEvent::Added { id, .. }) => {
+                for connector in [ConnectorId::Supabase, ConnectorId::RaspberryPi] {
+                    if connector.official_plugin_id().is_some_and(|repo| {
+                        repo == id.as_str()
+                            || sovra_core::plugins::official_plugin(id)
+                                .is_some_and(|p| p.repository == repo)
+                    }) {
+                        snap.installing.remove(&connector);
+                        snap.errors.remove(&connector);
+                    }
+                }
+            }
+            Event::Plugins(PluginEvent::Error(msg)) => {
+                for id in [ConnectorId::Supabase, ConnectorId::RaspberryPi] {
+                    if snap.installing.remove(&id) {
+                        snap.errors.insert(id, msg.clone());
+                    }
+                }
+            }
+            Event::Connections(ConnectionEvent::Loaded(state)) => {
+                snap.whatsapp_linked = matches!(state.whatsapp, WhatsAppStatus::Connected { .. });
+                snap.telegram_linked = matches!(state.telegram, TelegramStatus::Connected { .. });
+            }
+            Event::Connections(ConnectionEvent::StatusChanged(status)) => {
+                snap.whatsapp_linked = matches!(status, WhatsAppStatus::Connected { .. });
+            }
+            Event::Connections(ConnectionEvent::TelegramStatusChanged(status)) => {
+                snap.telegram_linked = matches!(status, TelegramStatus::Connected { .. });
+            }
+            Event::Storage(StorageEvent::Places(places)) => {
+                snap.storage_places = places.len();
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn status(&self, id: ConnectorId, skill: &str) -> ConnectorSetup {
+        let snap = self
+            .snapshot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        snap.setup(id, skill)
+    }
+
+    pub(crate) fn all(&self) -> BTreeMap<ConnectorId, ConnectorSetup> {
+        let snap = self
+            .snapshot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        snap.all()
+    }
+
+    pub(crate) fn start_install(
+        &self,
+        id: ConnectorId,
+        skill: &str,
+    ) -> Result<ConnectorSetup, String> {
+        if !id.can_install_in_chat() {
+            return Err(format!(
+                "{} must be set up on the computer in {}.",
+                id.title(),
+                id.fallback_label()
+            ));
+        }
+        let Some(install) = &self.install else {
+            return Err("Connector installation is unavailable in this session.".to_owned());
+        };
+        {
+            let snap = self
+                .snapshot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let current = snap.setup(id, skill);
+            if current.ready {
+                return Ok(current);
+            }
+        }
+        self.mark_installing(id);
+        if let Err(error) = install(id) {
+            let mut snap = self
+                .snapshot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            snap.installing.remove(&id);
+            snap.errors.insert(id, error);
+            return Ok(snap.setup(id, skill));
+        }
+        Ok(self.status(id, skill))
+    }
+
+    /// Observe outgoing runtime events without modifying any connector actor.
+    pub(crate) fn observe_events(
+        &self,
+        downstream: async_channel::Sender<Event>,
+        handle: &tokio::runtime::Handle,
+    ) -> async_channel::Sender<Event> {
+        let (tx, rx) = async_channel::bounded::<Event>(256);
+        let hub = self.clone();
+        handle.spawn(async move {
+            while let Ok(event) = rx.recv().await {
+                hub.observe_event(&event);
+                if downstream.send(event).await.is_err() {
+                    break;
+                }
+            }
+        });
+        tx
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sovra_core::chrome_helper::{ChromeStatus, SetupGap};
+    use sovra_core::skills::{ConnectorPhase, ConnectorStepState};
+
+    #[test]
+    fn tracks_chrome_install_and_refuses_non_installable_connectors() {
+        let called = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&called);
+        let hub = ConnectorHub::new().with_installer(move |id| {
+            seen.lock().unwrap().push(id);
+            Ok(())
+        });
+
+        assert!(hub.start_install(ConnectorId::Storage, "storage").is_err());
+        assert!(called.lock().unwrap().is_empty());
+
+        let started = hub
+            .start_install(ConnectorId::Chrome, "browse-the-web")
+            .unwrap();
+        assert_eq!(started.phase, ConnectorPhase::Installing);
+        assert_eq!(started.percent, Some(55));
+        assert_eq!(called.lock().unwrap().as_slice(), &[ConnectorId::Chrome]);
+
+        hub.observe_event(&Event::Chrome(ChromeStatus {
+            gap: SetupGap::Ready,
+            screen: String::new(),
+            guide: "Chrome is ready.".into(),
+        }));
+        let ready = hub.status(ConnectorId::Chrome, "browse-the-web");
+        assert_eq!(ready.phase, ConnectorPhase::Connected);
+        assert!(ready.ready);
+        assert_eq!(ready.percent, Some(100));
+        assert!(
+            ready
+                .steps
+                .iter()
+                .all(|step| step.state == ConnectorStepState::Completed)
+        );
+    }
+}

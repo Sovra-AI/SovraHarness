@@ -2145,13 +2145,13 @@ fn by_shortcut(shortcut: &str, cx: &mut TestAppContext) {
         shell.update(cx, |shell, cx| {
             shell.select_tab(NavTab::Chat, cx);
             shell.fill_composer_draft(shortcut, window, cx);
-            // Enter first accepts the suggestion; the next one runs it. Run from
-            // inside the shell, as chat runs it.
+            // A bare slash command opens its local help & capabilities card in Chat;
+            // the card's primary action opens the Agents view.
             shell.submit_composer(window, cx);
-            if shell.workspace().active_tab == NavTab::Chat {
-                shell.submit_composer(window, cx);
-            }
         });
+        window.render_frame(cx);
+        assert!(window.find("chat-skill-help").visible());
+        window.click("help-open-action", cx);
         for _ in 0..3 {
             window.render_frame(cx);
         }
@@ -2191,13 +2191,14 @@ fn the_agents_page_opens_by_its_shortcut_and_from_its_skills_card(cx: &mut TestA
         // Try in chat.
         window.click(("skill-use", index), cx);
         window.render_frame(cx);
-        shell.update(cx, |shell, cx| {
-            for _ in 0..2 {
-                if shell.workspace().active_tab == NavTab::Chat {
-                    shell.submit_composer(window, cx);
-                }
-            }
-        });
+        if shell.read(cx).workspace().active_tab == NavTab::Chat {
+            shell.update(cx, |shell, cx| {
+                shell.submit_composer(window, cx);
+            });
+            window.render_frame(cx);
+            assert!(window.find("chat-skill-help").visible());
+            window.click("help-open-action", cx);
+        }
         for _ in 0..3 {
             window.render_frame(cx);
         }
