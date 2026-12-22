@@ -255,6 +255,77 @@ impl SearchClient {
         ))
     }
 
+    /// A chat request to research a new project. Only the focused topic reaches
+    /// the index. Supplement sparse results with current first-party guides,
+    /// using the same public-page reader as chat. Never follow a user-supplied
+    /// path as a documentation URL.
+    pub async fn project_sources(&self, query: &str) -> Result<RankedSearch, String> {
+        let words = query.split_whitespace().collect::<Vec<_>>();
+        let mut queries = vec![query.to_owned()];
+        if words.len() > 2 {
+            let topic = words
+                .iter()
+                .filter(|w| {
+                    !["latest", "setup", "current", "project"]
+                        .iter()
+                        .any(|f| w.eq_ignore_ascii_case(f))
+                })
+                .copied()
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !topic.is_empty() && topic != query {
+                queries.push(topic);
+            }
+        }
+        let mut ranked = self.search_only(queries).await?;
+        let Some(read) = &self.pages else {
+            return Ok(ranked);
+        };
+        let guides = [
+            ("react", "https://react.dev/learn/creating-a-react-app"),
+            ("react", "https://react.dev/versions"),
+            ("vite", "https://vite.dev/guide/"),
+            ("vue", "https://vuejs.org/guide/quick-start.html"),
+            ("angular", "https://angular.dev/installation"),
+            ("svelte", "https://svelte.dev/docs/svelte/getting-started"),
+            (
+                "next.js",
+                "https://nextjs.org/docs/app/getting-started/installation",
+            ),
+        ];
+        let urls = guides
+            .iter()
+            .filter(|(name, _)| words.iter().any(|w| w.eq_ignore_ascii_case(name)))
+            .take(3);
+        let reads: Vec<PageFuture> = urls.map(|(_, url)| read((*url).to_owned())).collect();
+        let pages = stream::iter(reads).buffered(3).collect::<Vec<_>>().await;
+        for page in pages.into_iter().flatten().rev() {
+            if page.text.trim().is_empty() {
+                continue;
+            }
+            ranked.hits.retain(|hit| hit.url != page.url);
+            ranked.hits.insert(
+                0,
+                SearchHit {
+                    title: page.title,
+                    url: page.url,
+                    snippet: page
+                        .text
+                        .split_whitespace()
+                        .take(90)
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .chars()
+                        .take(500)
+                        .collect(),
+                    sources: vec!["Documentation".into()],
+                },
+            );
+        }
+        ranked.hits.truncate(MAX_FUSED_HITS);
+        Ok(ranked)
+    }
+
     /// The ranked hits for one saved search. Empty queries are refused. A search
     /// that finds nothing is an empty list, not an invented finding.
     pub async fn ranked(&self, query: &str) -> Result<RankedSearch, String> {

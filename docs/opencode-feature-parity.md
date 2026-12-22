@@ -61,7 +61,7 @@ detection; those are therefore not parity requirements.
 | Agent files (`agent/`, `agents/`, `mode/`, `modes/`), V1 migration | resolved into the session's agents: new primary agents and subagents, built-ins changed or disabled | Done (C08) |
 | Agent fields `model`, `steps`, `mode`, `hidden`, `disabled`, `color`, `system` | honoured; `steps` switches tools off and asks for a summary, as upstream | Done (C08) |
 | `default_agent` | any selectable agent | Done |
-| Agent picker, cycle (Shift+Tab), `/agents` | **Agent** picker under More, named on the setup chip; `/agents` opens it; Shift+Tab still cycles permission modes | Done (native) |
+| Agent picker, cycle (Shift+Tab), `/agents` | **Helper style** picker under More → Advanced, named on the setup chip; `/agents` opens it; Shift+Tab still cycles permission modes | Done (native) |
 | `@agent` mention | `@docs` hands the request to that subagent | Done |
 | Child-session browsing | none | Missing (C09) |
 

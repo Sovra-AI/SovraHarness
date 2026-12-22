@@ -1,0 +1,126 @@
+{
+  "list": {
+    "project": "/projects/garden",
+    "request": "10000000-0000-4000-8000-000000000001",
+    "target": "main",
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "upstream": "origin/main",
+    "branches": [
+      {
+        "name": "main",
+        "tip": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "folder": "/projects/garden",
+        "subject": "Start the garden"
+      },
+      {
+        "name": "feature/alerts",
+        "tip": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "folder": "/projects/alerts",
+        "subject": "Add email alerts"
+      }
+    ],
+    "source": "",
+    "tip": "",
+    "commits": 0,
+    "files": [],
+    "steps": [],
+    "phase": "ready",
+    "message": "Choose a branch to review."
+  },
+  "preview": {
+    "project": "/projects/garden",
+    "request": "10000000-0000-4000-8000-000000000002",
+    "target": "main",
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "upstream": "origin/main",
+    "branches": [],
+    "source": "feature/alerts",
+    "tip": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "commits": 2,
+    "files": [
+      "alerts.md",
+      "garden.css"
+    ],
+    "steps": [
+      "Checking for conflicts…"
+    ],
+    "phase": "ready",
+    "message": "2 commits ready to merge."
+  },
+  "merging": {
+    "project": "/projects/garden",
+    "request": "10000000-0000-4000-8000-000000000003",
+    "target": "main",
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "upstream": "origin/main",
+    "branches": [],
+    "source": "feature/alerts",
+    "tip": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "commits": 2,
+    "files": [
+      "alerts.md",
+      "garden.css"
+    ],
+    "steps": [
+      "Checking the reviewed commits again…"
+    ],
+    "phase": "merging",
+    "message": "Combining the changes…"
+  },
+  "done": {
+    "project": "/projects/garden",
+    "request": "10000000-0000-4000-8000-000000000003",
+    "target": "main",
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "upstream": "origin/main",
+    "branches": [],
+    "source": "feature/alerts",
+    "tip": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "commits": 2,
+    "files": [
+      "alerts.md",
+      "garden.css"
+    ],
+    "steps": [
+      "Checking the reviewed commits again…",
+      "Combining the changes…"
+    ],
+    "phase": "done",
+    "message": "Merged feature/alerts into main."
+  },
+  "blocked": {
+    "project": "/projects/garden",
+    "request": "10000000-0000-4000-8000-000000000003",
+    "target": "main",
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "upstream": "origin/main",
+    "branches": [],
+    "source": "feature/alerts",
+    "tip": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "commits": 2,
+    "files": [
+      "alerts.md",
+      "garden.css"
+    ],
+    "steps": [
+      "Checking the reviewed commits again…"
+    ],
+    "phase": "blocked",
+    "message": "The branch changed. Review it again."
+  },
+  "updating": {
+    "project": "/projects/garden",
+    "request": "10000000-0000-4000-8000-000000000004",
+    "target": "main",
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "upstream": "origin/main",
+    "branches": [],
+    "source": "",
+    "tip": "",
+    "commits": 0,
+    "files": [],
+    "steps": [],
+    "phase": "updating",
+    "message": "Downloading updates…"
+  }
+}

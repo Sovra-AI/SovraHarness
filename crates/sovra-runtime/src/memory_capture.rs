@@ -185,6 +185,7 @@ pub(crate) fn tap(
                     | Event::Group(_)
                     | Event::FilePrepared(_)
                     | Event::KnowledgeMapped { .. }
+                    | Event::ProjectPrepared(_)
                     | Event::Explored { .. }
                     | Event::FileIndex(_)
                     | Event::ChatHistoryLoaded { .. }

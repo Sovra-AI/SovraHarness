@@ -281,6 +281,18 @@ pub struct AdkHarness {
     /// Interactive requests use one retry loop. Background tasks keep the SDK's
     /// short policy and do not inherit a chat's connection waits or notifications.
     interactive_llm: Option<Arc<dyn Llm>>,
+    /// The model as the Code helper calls it, when Sovra set its transport limits:
+    /// the same model with a shorter idle limit than chat's.
+    code_model: Option<CodeModel>,
+}
+
+/// The selected model's client for Code turns, and the idle limit on its transport.
+#[derive(Clone)]
+pub(crate) struct CodeModel {
+    pub(crate) llm: Arc<dyn Llm>,
+    /// How long the connection may send nothing before a request fails; the Code
+    /// helper names it in the message it shows and does not retry such a request.
+    pub(crate) idle: std::time::Duration,
 }
 
 impl std::fmt::Debug for AdkHarness {
@@ -523,11 +535,61 @@ impl AdkHarness {
         thinking: sovra_core::ai_tiers::ThinkingLevel,
         readiness: Option<Arc<dyn sovra_core::models::ModelReadiness>>,
     ) -> Result<Self, Error> {
-        let build = |retry, readiness| {
-            Self::selected_llm(connection, model, secret, thinking, readiness, retry)
+        let code_timeouts = adk_model::HttpTimeouts::new(
+            sovra_core::models::waiting::CONNECT,
+            sovra_core::models::waiting::idle_for(connection),
+        );
+        Self::from_selected_model_with_timeouts(
+            config,
+            connection,
+            model,
+            secret,
+            thinking,
+            readiness,
+            code_timeouts,
+        )
+    }
+
+    /// As above, with the Code helper's connect and idle limits given (tests shorten
+    /// them). The Code helper always streams, and its idle limit counts every byte,
+    /// keep-alives included, so it ends a dead request without cutting off a model
+    /// that streams a long tool call. Every other call (chat, documents, memory)
+    /// keeps the model crates' default limits: a non-streaming reply, or a
+    /// reasoning model on a service without keep-alives, sends nothing for minutes.
+    pub(crate) fn from_selected_model_with_timeouts(
+        config: &AgentConfig,
+        connection: &ModelConnection,
+        model: &ModelInfo,
+        secret: &ModelSecret,
+        thinking: sovra_core::ai_tiers::ThinkingLevel,
+        readiness: Option<Arc<dyn sovra_core::models::ModelReadiness>>,
+        code_timeouts: adk_model::HttpTimeouts,
+    ) -> Result<Self, Error> {
+        let build = |retry, readiness, timeouts| {
+            Self::selected_llm(
+                connection, model, secret, thinking, readiness, retry, timeouts,
+            )
         };
-        let llm = build(adk_model::RetryConfig::default(), readiness.clone())?;
-        let interactive = build(adk_model::RetryConfig::disabled(), readiness)?;
+        let llm = build(
+            adk_model::RetryConfig::default(),
+            readiness.clone(),
+            adk_model::HttpTimeouts::default(),
+        )?;
+        let interactive_timeouts =
+            if connection.kind == ProviderKind::OpenRouter && connection.streaming {
+                adk_model::HttpTimeouts::new(
+                    sovra_core::models::waiting::CONNECT,
+                    std::time::Duration::from_secs(connection.timeout_seconds.max(120)),
+                )
+            } else {
+                adk_model::HttpTimeouts::default()
+            };
+        let interactive = build(
+            adk_model::RetryConfig::disabled(),
+            readiness.clone(),
+            interactive_timeouts,
+        )?;
+        let code_llm = build(adk_model::RetryConfig::disabled(), readiness, code_timeouts)?;
         let tools = web_search::chat_tools(model.supports("tools"), None);
         let mut harness = Self::assemble(
             config,
@@ -553,9 +615,15 @@ impl AdkHarness {
         }
         harness.context_window = model.context_length;
         harness.interactive_llm = Some(interactive);
+        harness.code_model = Some(CodeModel {
+            llm: code_llm,
+            idle: code_timeouts.idle,
+        });
         Ok(harness)
     }
 
+    /// The selected model's client behind Sovra's own wrappers, with `timeouts` on
+    /// its transport.
     fn selected_llm(
         connection: &ModelConnection,
         model: &ModelInfo,
@@ -563,6 +631,7 @@ impl AdkHarness {
         thinking: sovra_core::ai_tiers::ThinkingLevel,
         readiness: Option<Arc<dyn sovra_core::models::ModelReadiness>>,
         retry: adk_model::RetryConfig,
+        timeouts: adk_model::HttpTimeouts,
     ) -> Result<Arc<dyn Llm>, Error> {
         let llm: Arc<dyn Llm> = match connection.kind {
             ProviderKind::OpenRouter => Arc::new(
@@ -571,19 +640,7 @@ impl AdkHarness {
                         .with_base_url(&connection.base_url)
                         .with_title("SovraHarness"),
                 )
-                .and_then(|client| {
-                    // OpenRouter sends SSE comments while it waits upstream.
-                    // A dead link sends no bytes at all. Only foreground requests
-                    // have the outer recovery loop to take over when that happens.
-                    if retry.enabled || !connection.streaming {
-                        return Ok(client);
-                    }
-                    let idle = std::time::Duration::from_secs(connection.timeout_seconds.max(120));
-                    client.with_timeouts(adk_model::HttpTimeouts::new(
-                        std::time::Duration::from_secs(30),
-                        idle,
-                    ))
-                })
+                .and_then(|client| client.with_timeouts(timeouts))
                 .map(|client| client.with_retry_config(retry))
                 .map_err(Error::ModelInit)?,
             ),
@@ -635,6 +692,7 @@ impl AdkHarness {
                 }
                 text_tool_calls::leave_text_alone(Arc::new(
                     adk_model::OpenAICompatible::new(compatible)
+                        .and_then(|client| client.with_timeouts(timeouts))
                         .map_err(Error::ModelInit)?
                         .with_retry_config(retry)
                         .with_default_headers(headers)
@@ -651,6 +709,7 @@ impl AdkHarness {
                 let plain = thinking::anthropic_budget(model, thinking)
                     .map(|budget| {
                         adk_model::AnthropicClient::new(anthropic.clone())
+                            .and_then(|client| client.with_timeouts(timeouts))
                             .map(|client| (budget, client.with_retry_config(retry.clone())))
                     })
                     .transpose()
@@ -658,6 +717,7 @@ impl AdkHarness {
                 let anthropic = thinking::anthropic_config(anthropic, model, thinking);
                 let client: Arc<dyn Llm> = Arc::new(
                     adk_model::AnthropicClient::new(anthropic)
+                        .and_then(|client| client.with_timeouts(timeouts))
                         .map_err(Error::ModelInit)?
                         .with_retry_config(retry),
                 );
@@ -696,6 +756,17 @@ impl AdkHarness {
         };
         self.llm = Arc::new(recovery.wrap(inner));
         self.rebuild(self.base_instruction.clone(), self.base_tools.clone())
+    }
+
+    /// The model the Code helper calls: its own client with the shorter idle limit
+    /// when Sovra built one, otherwise the chat model.
+    pub(crate) fn code_llm(&self) -> &Arc<dyn Llm> {
+        self.code_model.as_ref().map_or(&self.llm, |code| &code.llm)
+    }
+
+    /// The idle limit on the Code helper's transport, when Sovra set it.
+    pub(crate) fn code_idle(&self) -> Option<std::time::Duration> {
+        self.code_model.as_ref().map(|code| code.idle)
     }
 
     /// Labels this harness's replies with why it was chosen (shown beside the model name).
@@ -1011,6 +1082,7 @@ impl AdkHarness {
             skill_guide: None,
             context_window: parent.and_then(|parent| parent.context_window),
             interactive_llm: parent.and_then(|parent| parent.interactive_llm.clone()),
+            code_model: parent.and_then(|parent| parent.code_model.clone()),
             root,
             search,
             web_search_enabled,

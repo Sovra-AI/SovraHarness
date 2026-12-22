@@ -308,9 +308,28 @@ impl Activity {
 /// How much of a thought or an output line the status shows.
 const DETAIL_CHARS: usize = 160;
 
-/// How the note about project settings that Code does not use begins.
-pub const UNUSED_SETTINGS: &str =
-    "These project configuration settings are not supported and have no effect in Code";
+/// What every note about `OpenCode` settings Sovra does not use says, between the
+/// file and the settings.
+pub const UNUSED_SETTINGS: &str = " don't apply in Sovra: ";
+
+/// The note on `OpenCode` settings Sovra does not use, naming the file they are in:
+/// the person's own (`global`) file or the project's.
+pub fn unused_settings_note(file: &str, global: bool, keys: &[String]) -> String {
+    let whose = if global {
+        "your OpenCode file"
+    } else {
+        "this project's OpenCode file"
+    };
+    format!(
+        "Some settings in {whose} ({file}){UNUSED_SETTINGS}{}.",
+        keys.join(", ")
+    )
+}
+
+/// Whether `text` is such a note.
+pub fn is_unused_settings_note(text: &str) -> bool {
+    text.starts_with("Some settings in ") && text.contains(UNUSED_SETTINGS)
+}
 
 /// Shown when the model returns without a word or a step.
 const SILENT_TURN_NOTICE: &str = "The helper finished without answering or doing anything. Send the request again, or pick another model under More.";
@@ -755,10 +774,8 @@ impl CodeTranscript {
             }
         }
         if let Some(error) = error {
-            self.push(CodeEntry::Notice {
-                text: error.to_owned(),
-                error: true,
-            });
+            let (text, error) = super::plain::turn_end(error);
+            self.push(CodeEntry::Notice { text, error });
         }
     }
 
@@ -766,7 +783,7 @@ impl CodeTranscript {
     /// messages), shown in the conversation.
     pub(super) fn notice(&mut self, text: &str) {
         // The settings are read before every request, and say the same each time.
-        if text.starts_with(UNUSED_SETTINGS)
+        if is_unused_settings_note(text)
             && self
                 .entries
                 .iter()

@@ -54,6 +54,20 @@ pub(super) fn open_more(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
     }
 }
 
+/// Opens More's Advanced part, which starts closed, when it isn't open yet.
+pub(super) fn open_advanced(
+    window: &mut gpui_kit::Window,
+    pane: &'static str,
+    cx: &mut gpui_kit::App,
+) {
+    open_more(window, cx);
+    if window.try_find("code-more-advanced-part").is_none() {
+        reveal(window, pane, "code-more-advanced", cx);
+        window.click("code-more-advanced", cx);
+        window.render_frame(cx);
+    }
+}
+
 /// Shows the list of agents when it isn't docked already.
 pub(super) fn open_list(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
     if window.try_find("code-session-list").is_none() {
@@ -324,6 +338,7 @@ fn code_folder_picker_rename_and_sessions_work_at_every_size(cx: &mut TestAppCon
                     "the mode is chosen beside the message box, not twice"
                 );
                 reveal(window, "code-composer", "code-mode-chip", cx);
+                open_advanced(window, "code-strip-scroll", cx);
                 reveal(window, "code-strip-scroll", "code-copy-draft", cx);
             })
             .unwrap();
@@ -405,6 +420,7 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
             Some("Saving draft")
         );
         open_more(window, cx);
+        open_advanced(window, "code-strip-scroll", cx);
         reveal(window, "code-strip-scroll", "code-copy-draft", cx);
         window.click("code-copy-draft", cx);
         assert_eq!(
@@ -441,6 +457,7 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
     deliver(&events, CodeEvent::Opened(b), cx);
     cx.update_window(window.into(), |_, window, cx| {
         open_more(window, cx);
+        open_advanced(window, "code-strip-scroll", cx);
         reveal(window, "code-strip-scroll", "code-copy-draft", cx);
         window.click("code-copy-draft", cx);
         assert_eq!(
@@ -462,6 +479,7 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
     deliver(&events, CodeEvent::Opened(a), cx);
     cx.update_window(window.into(), |_, window, cx| {
         open_more(window, cx);
+        open_advanced(window, "code-strip-scroll", cx);
         reveal(window, "code-strip-scroll", "code-copy-draft", cx);
         window.click("code-copy-draft", cx);
         assert_eq!(
@@ -601,6 +619,9 @@ fn a_turn_streams_asks_for_approval_and_can_be_stopped_at_every_size(cx: &mut Te
         while commands.try_recv().is_ok() {}
         deliver(&events, asking("call-2", CallState::Asking), cx);
         cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-workspace-scroll", "code-more-choices", cx);
+            window.click("code-more-choices", cx);
+            window.render_frame(cx);
             reveal(window, "code-workspace-scroll", "code-instead", cx);
             window.click("code-instead", cx);
             window.input("Run only the unit tests", cx);
@@ -619,6 +640,9 @@ fn a_turn_streams_asks_for_approval_and_can_be_stopped_at_every_size(cx: &mut Te
         deliver(&events, asking("call-2", CallState::Declined), cx);
         deliver(&events, asking("call-3", CallState::Asking), cx);
         cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-workspace-scroll", "code-more-choices", cx);
+            window.click("code-more-choices", cx);
+            window.render_frame(cx);
             reveal(window, "code-workspace-scroll", "code-allow-always", cx);
             window.click("code-allow-always", cx);
         })
@@ -918,6 +942,8 @@ fn deploy_and_the_board_show_only_for_a_board_project_at_every_size(cx: &mut Tes
                 assert!(window.find("code-more").visible());
                 if width >= 1600. {
                     assert!(window.find("code-new-agent-open").visible());
+                    assert!(window.find("code-empty-title").visible());
+                    assert!(window.find("code-empty-hint").visible());
                     // The conversation has the middle until a file is opened.
                     assert!(window.try_find("code-editor-empty").is_none());
                     assert!(window.find("code-workspace-scroll").visible());
@@ -1965,7 +1991,7 @@ fn the_start_page_is_one_button_at_every_size(cx: &mut TestAppContext) {
         // The typed path opens straight away; the runtime expands the leading ~.
         assert!(matches!(
             take(&commands),
-            CodeCommand::Open { folder } if folder == "~/Projects/garden"
+            CodeCommand::OpenTyped { folder } if folder == "~/Projects/garden"
         ));
         deliver(&events, CodeEvent::Opened(session("m")), cx);
         assert!(
@@ -2068,6 +2094,9 @@ fn modes_switch_from_the_composer_and_projects_leave_the_list(cx: &mut TestAppCo
             }
             reveal(window, "code-session-list", "code-session-remove-m", cx);
             window.click("code-session-remove-m", cx);
+            window.render_frame(cx);
+            reveal(window, "code-session-list", "code-remove-confirm", cx);
+            window.click("code-remove-confirm", cx);
         })
         .unwrap();
         settle(cx);
@@ -3173,7 +3202,7 @@ fn the_thinking_level_is_a_chip_above_the_box_and_a_choice_under_more(cx: &mut T
             reveal(window, "code-composer", "code-setup-chip", cx);
             assert_eq!(
                 window.find("code-setup-chip").label(),
-                Some("the chat model · Think a little")
+                Some("Same as chat · Think a little")
             );
             // One click opens More, where the level is a choice.
             window.click("code-setup-chip", cx);
@@ -3197,7 +3226,7 @@ fn the_thinking_level_is_a_chip_above_the_box_and_a_choice_under_more(cx: &mut T
             reveal(window, "code-composer", "code-setup-chip", cx);
             assert_eq!(
                 window.find("code-setup-chip").label(),
-                Some("the chat model · Think hard")
+                Some("Same as chat · Think hard")
             );
         })
         .unwrap();
@@ -3916,7 +3945,7 @@ fn a_project_nobody_chose_never_covers_the_start_page_or_takes_the_request(
     settle(cx);
     assert!(matches!(
         take(&commands),
-        CodeCommand::Open { folder } if folder == "~/Projects/garden-club"
+        CodeCommand::OpenTyped { folder } if folder == "~/Projects/garden-club"
     ));
     // The folder they chose opens, and only then does the helper start, there.
     deliver(&events, CodeEvent::Opened(session("n")), cx);
@@ -3984,7 +4013,7 @@ fn a_goal_typed_in_chat_asks_where_to_save_it_and_goal_controls_stay_with_the_op
     );
     assert!(sent.iter().any(|command| matches!(
         command,
-        Command::Code(CodeCommand::Open { folder }) if folder == "~/Decks/explainer"
+        Command::Code(CodeCommand::OpenTyped { folder }) if folder == "~/Decks/explainer"
     )));
     deliver(&events, CodeEvent::Opened(session("n")), cx);
     cx.update_window(window, |_, window, cx| window.render_frame(cx))
@@ -4259,13 +4288,21 @@ fn the_composer_is_one_box_and_the_conversation_keeps_its_room(cx: &mut TestAppC
             for (field, choice) in [
                 ("code-model-field", "code-model"),
                 ("code-thinking-field", "code-thinking-level"),
+                ("code-mode-field", "code-more-mode"),
                 ("code-language-field", "code-language"),
             ] {
+                if choice == "code-language" {
+                    open_advanced(window, "code-strip-scroll", cx);
+                }
                 reveal(window, "code-strip-scroll", choice, cx);
                 let (field, choice) = (window.find(field).bounds(), window.find(choice).bounds());
+                // Beside its name where they fit, under it where they don't.
                 assert!(
-                    field.top() + px(8.) < choice.top(),
-                    "each choice in More sits under its name at {at}: {field:?} vs {choice:?}"
+                    field.top() <= choice.top()
+                        && choice.bottom() <= field.bottom() + px(1.)
+                        && field.left() <= choice.left()
+                        && choice.right() <= field.right() + px(1.),
+                    "each choice in More sits in its own row at {at}: {field:?} vs {choice:?}"
                 );
             }
             reveal(window, "code-strip-scroll", "code-more-close", cx);
@@ -4359,6 +4396,7 @@ fn another_helper_is_chosen_under_more_and_says_where_it_stands_at_every_size(
             assert!(window.try_find("code-model").is_none());
             assert!(window.try_find("code-thinking-level").is_none());
             assert!(window.try_find("code-manage-models").is_none());
+            open_advanced(window, "code-strip-scroll", cx);
             reveal(window, "code-strip-scroll", "code-language", cx);
         })
         .unwrap();
@@ -4456,7 +4494,7 @@ fn another_helper_is_chosen_under_more_and_says_where_it_stands_at_every_size(
             reveal(window, "code-composer", "code-setup-chip", cx);
             assert_eq!(
                 window.find("code-setup-chip").label(),
-                Some("the chat model · Think a little")
+                Some("Same as chat · Think a little")
             );
             window.click("code-setup-chip", cx);
             window.render_frame(cx);
@@ -4628,3 +4666,8 @@ fn a_missing_helper_is_installed_with_one_press_at_every_size(cx: &mut TestAppCo
         .unwrap();
     }
 }
+
+#[path = "code_change_while_running.rs"]
+mod code_change_while_running;
+#[path = "code_more.rs"]
+mod code_more;

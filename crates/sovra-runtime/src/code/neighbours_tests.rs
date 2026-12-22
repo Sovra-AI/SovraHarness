@@ -5,13 +5,16 @@
 use super::*;
 use sovra_core::code::{AgentStart, PermissionMode};
 
-/// Answers "Done." to everything and keeps what each request said.
+/// Answers "Done." to each coding request and keeps what it said.
 fn listening(heard: Arc<Mutex<Vec<String>>>) -> http::Server {
     http::Server::concurrent(move |request: &http::Request| {
         if request.path == "/v1/models" {
             return http::Reply::json(
                 &json!({"data":[{"id":"goal-model","supported_parameters":["tools"]}]}),
             );
+        }
+        if let Some(title) = agents::naming_reply(request) {
+            return title;
         }
         let mut said = String::new();
         for message in request.body["messages"].as_array().into_iter().flatten() {
@@ -57,6 +60,7 @@ async fn start(client: &crate::Client, project: &Path, prompt: &str) -> CodeSess
     send(
         client,
         CodeCommand::StartAgent(AgentStart {
+            create_folder: false,
             feature: None,
             folder: project.to_string_lossy().into_owned(),
             prompt: prompt.into(),

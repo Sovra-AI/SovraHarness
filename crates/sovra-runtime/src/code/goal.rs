@@ -171,6 +171,14 @@ impl Actor {
                 })
                 .await;
             }
+            GoalInput::Set(words)
+                if goal::new_objective(current.as_ref()) == goal::NewObjective::Choose =>
+            {
+                // Asked on the desktop before it comes here; from anywhere that
+                // cannot ask, the words join the goal it has, and it says so.
+                let current = current.ok_or("No goal to add to.")?;
+                pending = self.add_to_goal(&session, &current, &words).await?;
+            }
             GoalInput::Set(objective) => {
                 self.goals.cancel_review(&session).await;
                 self.goals.pending.remove(&session);
@@ -266,6 +274,73 @@ impl Actor {
         if let Some(pending) = pending {
             self.goals.pending.insert(session.clone(), pending);
             self.start_pending_goal(&session).await?;
+        }
+        Ok(())
+    }
+
+    /// The person's further words become one more point of the goal. A review of
+    /// the shorter goal is dropped. A helper at work reads the words at its next
+    /// step and the goal is reviewed as a whole when its turn ends; one that is not
+    /// working is sent on with them now.
+    async fn add_to_goal(
+        &mut self,
+        session: &str,
+        current: &GoalState,
+        words: &str,
+    ) -> Result<Option<Pending>, String> {
+        let added = current.add(words)?;
+        let busy = self.busy(session);
+        // Nothing changes unless the words can reach a helper at work: a goal saved
+        // longer for words it never read would get them a second time on a retry.
+        if busy {
+            self.room_to_wait(session)?;
+        }
+        self.goals.cancel_review(session).await;
+        self.goals.pending.remove(session);
+        self.persist_goal(session, added.clone()).await?;
+        self.emit(CodeEvent::Notice {
+            session_id: session.to_owned(),
+            text: goal::added_notice(words),
+        })
+        .await;
+        if busy {
+            self.enqueue(
+                session,
+                &goal::added_feedback(words),
+                sovra_core::code::inbox::Delivery::Steer,
+            )
+            .await?;
+            return Ok(None);
+        }
+        Ok(Some(Pending {
+            prompt: goal::continuation(&added.objective, &goal::added_feedback(words)),
+            shown: format!("Added to the goal: {}", words.trim()),
+            expected: added,
+        }))
+    }
+
+    /// Starts `objective` as the goal of a new agent beside `session`, with the
+    /// same helper, mode, own-copy choice and overall goal. `session` keeps its own.
+    pub(super) async fn separate_goal(
+        &mut self,
+        session: &str,
+        objective: &str,
+    ) -> Result<(), String> {
+        self.own_helper_only(session, "Goals work")?;
+        let objective = match goal::parse_input(objective)? {
+            GoalInput::Set(objective) => objective,
+            GoalInput::Show | GoalInput::Pause | GoalInput::Resume | GoalInput::Clear => {
+                return Err("Say what the separate goal should be.".into());
+            }
+        };
+        let from = self.book.sessions[self.index(session)?].clone();
+        let start = goal::separate_start(&from, &objective);
+        if let Err(message) = self.start_agent(start, Some(goal::Alike::of(&from))).await {
+            self.emit(CodeEvent::AgentNotStarted {
+                title: sovra_core::code::board::title_for(&objective),
+                message,
+            })
+            .await;
         }
         Ok(())
     }
@@ -536,6 +611,7 @@ mod tests {
             installed: async_channel::unbounded().0,
             store: None,
             approvals: None,
+            projects: None,
             book: Book::default(),
             worked_save: None,
             records: tokio::runtime::Handle::current().spawn(async {}),
@@ -547,6 +623,7 @@ mod tests {
             unsent: super::super::unsent::Unsent::default(),
             live: HashMap::new(),
             slash: HashMap::new(),
+            integrating: None,
             git: HashMap::new(),
             browse: HashMap::new(),
             slash_runs: HashMap::new(),
@@ -564,6 +641,7 @@ mod tests {
             paused_background: std::collections::HashSet::new(),
             titled: async_channel::unbounded().0,
             named: std::collections::HashSet::new(),
+            told_unused_settings: false,
             generation: 0,
             serial: Arc::new(AtomicU64::new(1)),
             goals: Work::new(async_channel::unbounded().0),

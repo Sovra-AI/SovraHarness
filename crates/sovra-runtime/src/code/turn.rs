@@ -13,18 +13,19 @@ use super::Events;
 use sovra_core::Event;
 use sovra_core::code::agent_files::AgentOverride;
 use sovra_core::code::agent_registry::{AgentRegistry, ResolvedAgent};
+use sovra_core::code::held::{HeldChoices, HeldSetting, settled_by_mode};
 use sovra_core::code::question::{self, QuestionPrompt, QuestionReply};
 use sovra_core::code::skills::{self, CodeSkill, SkillFiles};
 use sovra_core::code::subagent::{self, SubagentRequest};
 use sovra_core::code::unfinished::can_change;
 use sovra_core::code::webfetch::WebFetchRequest;
 use sovra_core::code::{
-    AskReason, CallKind, CallState, CheckContext, CheckpointLog, CodeAgent, CodeAnswer, CodeCall,
-    CodeEvent, CodeToolOutcome, CodeToolRequest, DEFAULT_READ_LINES, Decision, DenyReason,
-    FileChange, PermissionMode, PermissionRule, PermissionSet, ProjectAccess, ProjectFileError,
-    ProjectFiles, RuleTarget, ToolAction, alternate_name, apply_edit, did_you_mean, format_glob,
-    format_grep, format_listing, glob_patterns, not_found_message, number_lines, output_tail,
-    readable, session_rules, validate_todos,
+    AskReason, CallKind, CallState, Catastrophe, CheckContext, CheckpointLog, CodeAgent,
+    CodeAnswer, CodeCall, CodeEvent, CodeToolOutcome, CodeToolRequest, DEFAULT_READ_LINES,
+    Decision, DenyReason, FileChange, PermissionMode, PermissionRule, PermissionSet, ProjectAccess,
+    ProjectFileError, ProjectFiles, RuleTarget, ToolAction, alternate_name, apply_edit,
+    did_you_mean, format_glob, format_grep, format_listing, glob_patterns, not_found_message,
+    number_lines, output_tail, readable, session_rules, validate_todos,
 };
 use sovra_core::terminal::{CallStatus, HostOs, TerminalEvent};
 use tokio::sync::oneshot;
@@ -41,6 +42,18 @@ pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(super) struct Waiting {
     reply: oneshot::Sender<CodeAnswer>,
     proposal: Option<RuleTarget>,
+    /// What the step would do, judged again when the mode changes. `None` for a
+    /// step Sovra cannot judge: it waits for the person whatever the mode.
+    recheck: Option<Recheck>,
+}
+
+/// What a waiting step is judged by when the person picks another mode.
+#[derive(Debug, Clone)]
+pub(super) struct Recheck {
+    pub(super) actions: Vec<ToolAction>,
+    /// The subagent it runs as; `None` for the session's own helper.
+    pub(super) agent: Option<ResolvedAgent>,
+    pub(super) os: HostOs,
 }
 
 /// A delivered answer and the rule "Always allow this" would save, if the call
@@ -115,6 +128,8 @@ pub(super) struct Shared {
     /// happened: until a request ends well, every change asks
     /// (`sovra_core::code::decide_carefully`).
     careful: AtomicBool,
+    /// Choices made while the helper works that wait for its current step to end.
+    held: Mutex<HeldChoices>,
 }
 
 impl Shared {
@@ -186,6 +201,7 @@ impl Shared {
             engine_without_key: AtomicBool::new(false),
             inbox: Mutex::new(sovra_core::code::inbox::Inbox::default()),
             careful: AtomicBool::new(false),
+            held: Mutex::new(HeldChoices::default()),
         }
     }
 
@@ -287,9 +303,103 @@ impl Shared {
         }).collect()
     }
 
-    pub(super) fn set_mode(&self, mode: PermissionMode) {
+    /// Follows a new mode at once: the next step is judged by it, and a step
+    /// already waiting runs now when the new mode allows all of it.
+    /// Returns how many waiting steps the new mode answered, so the conversation can
+    /// say so instead of a question vanishing without a word.
+    pub(super) fn set_mode(&self, mode: PermissionMode) -> usize {
         *lock(&self.mode) = mode;
         self.rebuild_rules();
+        self.settle_by_mode()
+    }
+
+    /// How much the helper may do without asking, now.
+    pub(super) fn mode(&self) -> PermissionMode {
+        *lock(&self.mode)
+    }
+
+    /// Answers Allow for each waiting step the current mode no longer asks about.
+    /// The step checks the rules once more before it runs, so a deny still wins.
+    ///
+    /// Auto never asks, so every card left open from the earlier mode is answered
+    /// Allow, including steps Sovra cannot judge. Both Sovra's own helper and other
+    /// engines check the step again after an answer, so a Never-allow rule or the
+    /// catastrophic list still refuses it.
+    fn settle_by_mode(&self) -> usize {
+        let mode = *lock(&self.mode);
+        let mut waiting = lock(&self.waiting);
+        if mode == PermissionMode::Auto {
+            let mut answered = 0;
+            for (_, card) in waiting.drain() {
+                answered += usize::from(card.reply.send(CodeAnswer::Allow).is_ok());
+            }
+            return answered;
+        }
+        let settled: Vec<String> = waiting
+            .iter()
+            .filter_map(|(call_id, card)| {
+                let recheck = card.recheck.as_ref()?;
+                let rules = match &recheck.agent {
+                    Some(agent) => self.rules_for(agent),
+                    None => lock(&self.rules).clone(),
+                };
+                let context = CheckContext {
+                    mode,
+                    sandboxed: false,
+                    os: recheck.os,
+                };
+                settled_by_mode(
+                    recheck
+                        .actions
+                        .iter()
+                        .map(|action| self.judge(&rules, action, context)),
+                )
+                .then(|| call_id.clone())
+            })
+            .collect();
+        let mut answered = 0;
+        for call_id in settled {
+            if let Some(card) = waiting.remove(&call_id) {
+                answered += usize::from(card.reply.send(CodeAnswer::Allow).is_ok());
+            }
+        }
+        answered
+    }
+
+    /// Holds a choice made while the helper works; returns what is held now.
+    pub(super) fn hold(
+        &self,
+        setting: HeldSetting,
+        value: String,
+        shown: String,
+        in_use: Option<String>,
+    ) -> HeldChoices {
+        let mut held = lock(&self.held);
+        held.choose(setting, value, shown, in_use);
+        held.clone()
+    }
+
+    /// Drops a held choice that was set another way; `Some` with what is held now
+    /// when one was dropped.
+    pub(super) fn forget_held(&self, setting: &HeldSetting) -> Option<HeldChoices> {
+        let mut held = lock(&self.held);
+        held.forget(setting).then(|| held.clone())
+    }
+
+    /// Sovra's own helper reads its held choices at its next request; `Some` with
+    /// what is still held when any were waiting.
+    pub(super) fn own_helper_held_applied(&self) -> Option<HeldChoices> {
+        let mut held = lock(&self.held);
+        held.own_helper_applied().then(|| held.clone())
+    }
+
+    /// Takes another helper's held choices to tell it now.
+    pub(super) fn take_held_engine(&self) -> Vec<(String, String)> {
+        lock(&self.held).take_engine()
+    }
+
+    pub(super) fn held(&self) -> HeldChoices {
+        lock(&self.held).clone()
     }
 
     /// The agent this session runs as: Plan mode's `plan`, else the developer's
@@ -370,9 +480,17 @@ impl Shared {
         &self,
         call_id: &str,
         proposal: Option<RuleTarget>,
+        recheck: Option<Recheck>,
     ) -> oneshot::Receiver<CodeAnswer> {
         let (reply, answer) = oneshot::channel();
-        lock(&self.waiting).insert(call_id.to_owned(), Waiting { reply, proposal });
+        lock(&self.waiting).insert(
+            call_id.to_owned(),
+            Waiting {
+                reply,
+                proposal,
+                recheck,
+            },
+        );
         answer
     }
 
@@ -770,24 +888,27 @@ fn kind(request: &CodeToolRequest) -> CallKind {
     }
 }
 
-pub(super) fn ask_note(reason: AskReason) -> &'static str {
-    match reason {
-        AskReason::Mode => "Your permission mode asks before this.",
-        AskReason::Rule => "One of your rules asks before this.",
-        AskReason::OutsideProject => "This reaches outside the project folder.",
-        AskReason::Unsandboxed => "Commands run on this computer without a sandbox.",
-        AskReason::Risky => "This looks risky (it may delete files or need admin rights).",
-        AskReason::Interrupted => {
-            "Sovra stopped in the middle of this agent's last request, so for now every change asks."
-        }
-    }
+/// Why Sovra asks about a step, in the person's own terms: what they chose, not
+/// "your permission mode".
+pub(super) fn ask_note(reason: AskReason, mode: PermissionMode) -> String {
+    sovra_core::code::plain::ask_why(reason, mode)
 }
 
+/// Why a step was refused, in the words both the pane and the agent see.
 pub(super) fn deny_note(reason: DenyReason) -> &'static str {
     match reason {
-        DenyReason::Rule => "One of your rules blocks this.",
+        DenyReason::Rule => "Not allowed: one of your Never-allow rules blocks this.",
         DenyReason::PlanMode => {
             "Plan mode doesn't change files. Approve the plan by switching to another mode."
+        }
+        DenyReason::Catastrophic(Catastrophe::Secrets) => {
+            "Not allowed: this would read or send where passwords and keys are kept."
+        }
+        DenyReason::Catastrophic(Catastrophe::WipesFolder) => {
+            "Not allowed: this could delete or overwrite your home folder, the whole disk or a system folder."
+        }
+        DenyReason::Catastrophic(Catastrophe::FormatsDisk) => {
+            "Not allowed: this would erase a disk."
         }
     }
 }
@@ -1145,9 +1266,22 @@ impl Access {
         &self,
         call: &mut CodeCall,
         proposal: Option<RuleTarget>,
+        actions: Vec<ToolAction>,
     ) -> CodeAnswer {
         let (reply, decision) = oneshot::channel();
-        lock(&self.shared.waiting).insert(call.call_id.clone(), Waiting { reply, proposal });
+        let recheck = (!actions.is_empty()).then(|| Recheck {
+            actions,
+            agent: self.agent.clone(),
+            os: self.context().os,
+        });
+        lock(&self.shared.waiting).insert(
+            call.call_id.clone(),
+            Waiting {
+                reply,
+                proposal,
+                recheck,
+            },
+        );
         let _guard = WaitGuard {
             shared: &self.shared,
             call_id: call.call_id.clone(),
@@ -1987,9 +2121,11 @@ impl ProjectAccess for Access {
                 Some(agent) => format!("{} · {}", agent.name, request.request()),
                 None => request.request(),
             });
-            call.note = Some(ask_note(reason).to_owned());
+            call.note = Some(ask_note(reason, self.shared.mode()));
             let proposal = action.and_then(sovra_core::code::proposal);
-            let answer = self.wait_for_answer(&mut call, proposal).await;
+            let answer = self
+                .wait_for_answer(&mut call, proposal, actions.clone())
+                .await;
             call.request = None;
             match answer {
                 CodeAnswer::Decline => {

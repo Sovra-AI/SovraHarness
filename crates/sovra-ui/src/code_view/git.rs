@@ -1,5 +1,8 @@
-//! The active session's git strip: branch and tracking, changed files, and commit,
-//! branch and new-worktree actions. Reads the shell's Code state; sends commands.
+//! The active session's git, in two parts of More. **Saving your work** says whether
+//! everything is saved and offers a checkpoint (a commit) or a separate try (a new
+//! branch), in plain words. Under **Advanced**: the branch and its tracking, changing
+//! branch, a new worktree, removing an agent's own copy and checking again. Reads the
+//! shell's Code state; sends commands.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -16,7 +19,7 @@ use gpui_kit::{
 };
 use sovra_core::{
     Command,
-    code::{CodeCommand, FileState, GitFile, GitStatus, SessionGit, sovra_worktree},
+    code::{CodeCommand, FileState, GitFile, GitStatus, SessionGit, more, sovra_worktree},
 };
 
 use crate::{
@@ -31,11 +34,23 @@ const SHOWN_FILES: usize = 50;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Form {
     Commit,
+    /// A new branch here, named in the person's own words.
+    Try,
     Branch,
     Worktree,
 }
 
+/// Which part of More a panel shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Part {
+    /// Saving your work: whether it is saved, a checkpoint, a separate try.
+    Everyday,
+    /// The branch and the rest of git, under Advanced.
+    Advanced,
+}
+
 pub(crate) struct GitPanel {
+    part: Part,
     shell: WeakEntity<Shell>,
     session: Option<String>,
     files_open: bool,
@@ -47,17 +62,27 @@ pub(crate) struct GitPanel {
     /// failed commit keeps its message so it can be tried again).
     clear_message: bool,
     branch: Entity<InputState>,
+    /// A try this panel started: the session, the line of work it left and the
+    /// try's name, so **Go back to the saved work** is offered in plain sight.
+    tried: Option<(String, String, String)>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl GitPanel {
     pub(crate) fn new(
         shell: WeakEntity<Shell>,
+        part: Part,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let message = cx.new(|cx| InputState::new(window, cx).placeholder("Commit message"));
-        let branch = cx.new(|cx| InputState::new(window, cx).placeholder("Branch name"));
+        let message =
+            cx.new(|cx| InputState::new(window, cx).placeholder("What changed, in a few words"));
+        let branch = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(match part {
+                Part::Everyday => "For example: new colours",
+                Part::Advanced => "Branch name",
+            })
+        });
         let subscriptions = vec![
             cx.subscribe(&message, |panel, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
@@ -72,6 +97,7 @@ impl GitPanel {
             }),
         ];
         Self {
+            part,
             shell,
             session: None,
             files_open: false,
@@ -80,6 +106,7 @@ impl GitPanel {
             message,
             clear_message: false,
             branch,
+            tried: None,
             _subscriptions: subscriptions,
         }
     }
@@ -206,6 +233,26 @@ impl GitPanel {
                     cx,
                 );
             }
+            Form::Try => {
+                let Some(branch) = more::try_branch_name(self.branch.read(cx).value().as_ref())
+                else {
+                    return;
+                };
+                let from = self.git(cx).status.and_then(|status| status.branch);
+                self.tried = self
+                    .session
+                    .clone()
+                    .zip(from)
+                    .map(|(session, from)| (session, from, branch.clone()));
+                self.send(
+                    |session_id| CodeCommand::GitSwitch {
+                        session_id,
+                        branch,
+                        create: true,
+                    },
+                    cx,
+                );
+            }
             Form::Branch | Form::Worktree => {
                 let branch = self.branch.read(cx).value().trim().to_owned();
                 if branch.is_empty() {
@@ -231,26 +278,63 @@ impl GitPanel {
         cx.notify();
     }
 
-    fn summary(&self, status: &GitStatus, cx: &mut Context<Self>) -> AnyElement {
+    /// Whether everything is saved; when not, a button that lists what changed.
+    fn saved_line(&self, status: &GitStatus, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
-        let branch = status.branch.clone().unwrap_or_else(|| {
-            let commit = status.commit.as_deref().unwrap_or("");
-            format!("detached at {}", short(commit))
-        });
-        let mut tracking = Vec::new();
-        if status.ahead > 0 {
-            tracking.push(format!("↑{}", status.ahead));
-        }
-        if status.behind > 0 {
-            tracking.push(format!("↓{}", status.behind));
-        }
         let changed = status.files.len();
-        let files_label = match (changed, status.truncated) {
-            (0, _) => "No changes".to_owned(),
-            (n, true) => format!("{n}+ changed"),
-            (1, false) => "1 changed".to_owned(),
-            (n, false) => format!("{n} changed"),
-        };
+        let words = more::saved_summary(changed, status.truncated);
+        if changed == 0 {
+            return h_flex()
+                .id("code-git-files")
+                .test_support()
+                .role(Role::Status)
+                .aria_label(words.clone())
+                .min_w_0()
+                .gap(t.space.small)
+                .items_center()
+                .child(Icon::new(IconName::CircleCheck).text_color(t.text_secondary))
+                .child(
+                    div()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Body, cx)
+                        .child(words),
+                )
+                .into_any_element();
+        }
+        // At its own width, at the start of the line, like the status it replaces.
+        let button = design::button("code-git-files", words.clone(), cx)
+            .ghost()
+            .icon(if self.files_open {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            })
+            .selected(self.files_open)
+            .accessibility_label(if self.files_open {
+                format!("{words}. Hide which")
+            } else {
+                format!("{words}. Show which")
+            })
+            .on_click(cx.listener(|panel, _, _, cx| {
+                panel.files_open = !panel.files_open;
+                cx.notify();
+            }));
+        h_flex().min_w_0().child(button).into_any_element()
+    }
+
+    /// The branch, and how far it is ahead of or behind the one it follows.
+    fn branch_line(status: &GitStatus, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let branch = status.branch.as_deref().map_or_else(
+            || {
+                format!(
+                    "Detached at {}",
+                    short(status.commit.as_deref().unwrap_or_default())
+                )
+            },
+            |name| sovra_core::code::visible::visible(name).into_owned(),
+        );
         h_flex()
             .w_full()
             .min_w_0()
@@ -270,27 +354,126 @@ impl GitPanel {
                     .font_family(cx.theme().mono_font_family.clone())
                     .child(branch),
             )
-            .children((!tracking.is_empty()).then(|| {
+            .children(status.tracking_label().map(|tracking| {
                 div()
-                    .flex_shrink_0()
+                    .id("code-git-tracking")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(tracking.clone())
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(t.text_secondary)
-                    .child(tracking.join(" "))
+                    .child(tracking)
             }))
+            .into_any_element()
+    }
+
+    /// While a try this panel started is open: what is happening, and the way back.
+    fn way_back(&self, status: &GitStatus, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let t = design::tokens(cx);
+        let (session, from, name) = self.tried.as_ref()?;
+        if self.session.as_deref() != Some(session.as_str())
+            || status.branch.as_deref() != Some(name.as_str())
+        {
+            return None;
+        }
+        let mut words = more::trying(name);
+        if status.dirty() {
+            words.push_str(
+                " Save a checkpoint before going back, so these changes stay on this branch.",
+            );
+        }
+        let from = from.clone();
+        Some(
+            v_flex()
+                .id("code-git-trying")
+                .test_support()
+                .role(Role::Status)
+                .aria_label(words.clone())
+                .w_full()
+                .min_w_0()
+                .items_start()
+                .gap(t.space.compact)
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(words),
+                )
+                .child(
+                    design::button("code-git-go-back", more::GO_BACK_FROM_TRY, cx)
+                        .icon(IconName::Undo2)
+                        .disabled(status.dirty())
+                        .tooltip(format!("Switch this folder back to {from}"))
+                        .on_click(cx.listener(move |panel, _, _, cx| {
+                            let branch = from.clone();
+                            panel.send(
+                                |session_id| CodeCommand::GitSwitch {
+                                    session_id,
+                                    branch,
+                                    create: false,
+                                },
+                                cx,
+                            );
+                            // Keep the way back available if the switch fails.
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Save a checkpoint and try an idea on a branch in the same folder.
+    fn everyday_actions(&self, status: &GitStatus, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let can_save = status.dirty() && !status.conflicted();
+        let save = design::button("code-git-commit", more::SAVE_CHECKPOINT, cx)
+            .icon(IconName::GitCommitHorizontal)
+            .selected(self.form == Some(Form::Commit))
+            .disabled(!can_save)
+            .tooltip(if can_save {
+                "Keep every change made so far, so you can come back to this point"
+            } else {
+                "Nothing new to save yet"
+            })
+            .on_click(cx.listener(|panel, _, window, cx| {
+                panel.toggle(Form::Commit, cx);
+                panel
+                    .message
+                    .update(cx, |input, cx| input.focus(window, cx));
+            }));
+        let save = if can_save {
+            save.primary()
+        } else {
+            save.ghost()
+        };
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .gap(t.space.small)
+            .child(save)
             .child(
-                design::button("code-git-files", files_label, cx)
+                design::button("code-git-try", more::TRY_SEPARATELY, cx)
                     .ghost()
-                    .selected(self.files_open)
-                    .disabled(changed == 0)
-                    .on_click(cx.listener(|panel, _, _, cx| {
-                        panel.files_open = !panel.files_open;
-                        cx.notify();
+                    .icon(IconName::GitBranchPlus)
+                    .selected(self.form == Some(Form::Try))
+                    .tooltip("Create a new branch in this folder for everyone working here")
+                    .on_click(cx.listener(|panel, _, window, cx| {
+                        panel.toggle(Form::Try, cx);
+                        panel.branch.update(cx, |input, cx| input.focus(window, cx));
                     })),
             )
             .into_any_element()
     }
 
-    fn actions(&self, status: &GitStatus, cx: &mut Context<Self>) -> AnyElement {
+    /// Changing branch, a new worktree, removing its own copy and checking again.
+    fn advanced_actions(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let removable = self.in_worktree(cx);
         h_flex()
@@ -299,23 +482,11 @@ impl GitPanel {
             .flex_wrap()
             .gap(t.space.compact)
             .child(
-                design::button("code-git-commit", "Commit…", cx)
+                design::button("code-git-branch-action", "Change branch…", cx)
                     .ghost()
-                    .icon(IconName::GitCommitHorizontal)
-                    .selected(self.form == Some(Form::Commit))
-                    .disabled(!status.dirty() || status.conflicted())
-                    .on_click(cx.listener(|panel, _, window, cx| {
-                        panel.toggle(Form::Commit, cx);
-                        panel
-                            .message
-                            .update(cx, |input, cx| input.focus(window, cx));
-                    })),
-            )
-            .child(
-                design::button("code-git-branch-action", "Branch…", cx)
-                    .ghost()
-                    .icon(IconName::GitBranchPlus)
+                    .icon(IconName::GitBranch)
                     .selected(self.form == Some(Form::Branch))
+                    .tooltip("Create a branch here, or switch to one that exists")
                     .on_click(cx.listener(|panel, _, window, cx| {
                         panel.toggle(Form::Branch, cx);
                         panel.branch.update(cx, |input, cx| input.focus(window, cx));
@@ -326,6 +497,7 @@ impl GitPanel {
                     .ghost()
                     .icon(IconName::FolderGit)
                     .selected(self.form == Some(Form::Worktree))
+                    .tooltip("A new agent in its own copy of the project, on a new branch")
                     .on_click(cx.listener(|panel, _, window, cx| {
                         panel.toggle(Form::Worktree, cx);
                         panel.branch.update(cx, |input, cx| input.focus(window, cx));
@@ -343,11 +515,11 @@ impl GitPanel {
                     }))
             }))
             .child(
-                design::button("code-git-refresh", "", cx)
+                design::button("code-git-refresh", "Check again", cx)
                     .ghost()
                     .icon(IconName::RefreshCw)
-                    .accessibility_label("Refresh git status")
-                    .tooltip("Refresh git status")
+                    .accessibility_label("Check again: refresh what is saved and the branch")
+                    .tooltip("Read the project's git status again")
                     .on_click(cx.listener(|panel, _, _, cx| {
                         panel.send(|session_id| CodeCommand::GitRefresh { session_id }, cx);
                     })),
@@ -361,8 +533,14 @@ impl GitPanel {
             Form::Commit => (
                 Input::new(&self.message)
                     .id("code-git-message")
-                    .aria_label("Commit message"),
-                "Stages every change in the repository, then commits.",
+                    .aria_label("What changed, in a few words"),
+                "Saves every changed file in this project as a checkpoint you can come back to.",
+            ),
+            Form::Try => (
+                Input::new(&self.branch)
+                    .id("code-git-try-name")
+                    .aria_label("Name for this try"),
+                more::TRY_HINT,
             ),
             Form::Branch => (
                 Input::new(&self.branch)
@@ -380,8 +558,12 @@ impl GitPanel {
         let mut buttons = h_flex().flex_wrap().gap(t.space.small);
         buttons = match form {
             Form::Commit => buttons.child(
-                design::primary_button("code-git-commit-submit", "Commit", cx)
+                design::primary_button("code-git-commit-submit", "Save checkpoint", cx)
                     .on_click(cx.listener(|panel, _, _, cx| panel.submit(Form::Commit, false, cx))),
+            ),
+            Form::Try => buttons.child(
+                design::primary_button("code-git-try-submit", "Start this try", cx)
+                    .on_click(cx.listener(|panel, _, _, cx| panel.submit(Form::Try, true, cx))),
             ),
             Form::Branch => buttons
                 .child(
@@ -491,65 +673,103 @@ impl Render for GitPanel {
         let t = design::tokens(cx);
         let git = self.git(cx);
         let mut strip = v_flex()
-            .id("code-git")
+            .id(match self.part {
+                Part::Everyday => "code-git",
+                Part::Advanced => "code-git-advanced",
+            })
             .test_support()
             .w_full()
             .min_w_0()
             .gap(t.space.small);
-        match (&git.status, git.checked) {
-            (_, false) => {
-                strip = strip.child(
-                    div()
-                        .sovra_text(TextRole::Caption, cx)
-                        .text_color(t.text_secondary)
-                        .child("Reading git status…"),
-                );
-            }
-            (None, true) => {
-                strip = strip.child(
-                    h_flex().min_w_0().flex_wrap().gap(t.space.small).child(
-                        div()
-                            .id("code-git-none")
-                            .test_support()
-                            .sovra_text(TextRole::Caption, cx)
-                            .text_color(t.text_secondary)
-                            .child("Not a git repository."),
-                    ),
-                );
-            }
-            (Some(status), true) => {
+        if self.part == Part::Advanced {
+            // Only a project that keeps checkpoints has branches to show.
+            if let (Some(status), true) = (&git.status, git.checked) {
                 strip = strip
-                    .child(self.summary(status, cx))
-                    .child(self.actions(status, cx));
-                if self.files_open && status.dirty() {
-                    strip = strip.child(Self::files(status, cx));
-                }
-                if let Some(form) = self.form {
+                    .child(Self::branch_line(status, cx))
+                    .child(self.advanced_actions(cx));
+                if let Some(form @ (Form::Branch | Form::Worktree)) = self.form {
                     strip = strip.child(self.form(form, cx));
                 }
                 if self.confirm_remove {
                     strip = strip.child(Self::remove_prompt(cx));
+                }
+            }
+            return strip;
+        }
+        match (&git.status, git.checked) {
+            (_, false) if git.error.is_some() => {
+                strip = strip.child(
+                    design::button("code-git-retry", "Check again", cx)
+                        .ghost()
+                        .icon(IconName::RefreshCw)
+                        .on_click(cx.listener(|panel, _, _, cx| {
+                            panel.send(|session_id| CodeCommand::GitRefresh { session_id }, cx);
+                        })),
+                );
+            }
+            (_, false) => {
+                strip = strip.child(
+                    div()
+                        .id("code-git-checking")
+                        .test_support()
+                        .role(Role::Status)
+                        .aria_label(CHECKING)
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(CHECKING),
+                );
+            }
+            (None, true) => {
+                strip = strip.child(
+                    div()
+                        .id("code-git-none")
+                        .test_support()
+                        .role(Role::Note)
+                        .aria_label(NO_CHECKPOINTS)
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(NO_CHECKPOINTS),
+                );
+            }
+            (Some(status), true) => {
+                strip = strip
+                    .child(self.saved_line(status, cx))
+                    .children(self.way_back(status, cx))
+                    .child(self.everyday_actions(status, cx));
+                if self.files_open && status.dirty() {
+                    strip = strip.child(Self::files(status, cx));
+                }
+                if let Some(form @ (Form::Commit | Form::Try)) = self.form {
+                    strip = strip.child(self.form(form, cx));
                 }
                 if status.conflicted() {
                     strip = strip.child(
                         div()
                             .whitespace_normal()
                             .sovra_text(TextRole::Caption, cx)
-                            .child("Resolve the conflicted files before committing."),
+                            .child("Some files have clashing changes. Settle them before saving a checkpoint."),
                     );
                 }
             }
         }
         if let Some(commit) = &git.last_commit {
+            // The code names the checkpoint for people who look it up elsewhere;
+            // it is a detail, not part of the news.
+            let details = format!("Its code is {}", short(commit));
             strip = strip.child(
                 div()
                     .id("code-git-committed")
                     .test_support()
                     .role(Role::Status)
-                    .aria_label(format!("Committed {}", short(commit)))
+                    .aria_label("Checkpoint saved")
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(t.text_secondary)
-                    .child(format!("Committed {}", short(commit))),
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(details.clone())
+                            .build(window, cx)
+                    })
+                    .child("Checkpoint saved"),
             );
         }
         if let Some(error) = &git.error {
@@ -569,6 +789,13 @@ impl Render for GitPanel {
         strip
     }
 }
+
+/// Said until git has answered for this project.
+const CHECKING: &str = "Checking whether your work is saved…";
+
+/// Said when the project's folder is not a git repository.
+const NO_CHECKPOINTS: &str =
+    "This folder doesn't keep checkpoints, so there is nothing to save here.";
 
 /// Git's own two-letter code: staged then unstaged.
 fn state_code(file: &GitFile) -> String {

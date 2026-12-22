@@ -30,6 +30,7 @@ pub use presence::{
     Running, RunningCopy, claim, run_control, stop_and_claim,
 };
 mod private_storage;
+mod project_prep;
 mod projects;
 mod records;
 mod remote_control;
@@ -542,7 +543,7 @@ pub struct RuntimeServices {
     pub schedules: Option<Arc<dyn sovra_core::ScheduleStore>>,
     /// Groups of computers sharing helpers and knowledge. `None` turns groups off.
     pub groups: Option<GroupServices>,
-    /// Search used when a saved research job comes due. `None` uses the same
+    /// Search for scheduled research and pre-project research. `None` uses the same
     /// built-in client as chat, so a test can stub this without replacing chat search.
     pub schedule_search: Option<SearchClient>,
     /// Private folder for the notification list. `None` keeps it for this run only.
@@ -864,6 +865,14 @@ async fn serve(
     );
     screens.tidy(&handle);
     let home_folder = code.as_ref().and_then(|config| config.home.clone());
+    let mut project_prep = project_prep::Worker::new(
+        home_folder.clone(),
+        code.as_ref().and_then(|config| config.projects.clone()),
+        schedule_search_override
+            .clone()
+            .unwrap_or_else(|| search.clone()),
+        events.clone(),
+    );
     let mut code = code::CodeRuntime::start(
         code,
         code::CodeServices {
@@ -1310,6 +1319,13 @@ async fn serve(
             }
             Command::Teams(command) => team.handle(&handle, command),
             Command::KnowledgeMap(request) => explorer.map(&handle, request),
+            Command::PrepareProject(request) => {
+                let enabled = web_search_enabled
+                    && skill_catalog
+                        .find("web-search")
+                        .is_some_and(|skill| skill.enabled);
+                project_prep.run(&handle, request, enabled);
+            }
             Command::Explore(request) => explorer.search(&handle, request),
             Command::Artifacts(command) => artifact_library.handle(&handle, command),
             Command::Screens(command) => screens.handle(&handle, command),
@@ -1824,6 +1840,7 @@ async fn serve(
         run.interrupt(&session);
         run.task.abort();
     }
+    drop(project_prep);
     voice.stop().await;
     code.stop().await;
     training.stop().await;

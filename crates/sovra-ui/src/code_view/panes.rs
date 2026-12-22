@@ -10,6 +10,8 @@
 //! `sovra_core::code::board`. This file only draws them and keeps what belongs to
 //! the screen: where each pane is scrolled to and which one has the keyboard.
 
+mod overview;
+
 use std::rc::Rc;
 
 use super::agents::{OwnCopy, SessionRow, caption, state_icon, summary};
@@ -18,6 +20,7 @@ use super::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{FocusHandle, ScrollHandle, SharedString};
 use sovra_core::code::board::{AgentAsk, AgentState};
+use sovra_core::code::plain;
 use sovra_core::code::tail::{StepState, TailKind, pane_markdown};
 use sovra_core::code::visible::visible;
 
@@ -97,6 +100,8 @@ struct PaneView {
     /// The saved conversation has been asked for and has not arrived.
     loading: bool,
     problem: Option<String>,
+    /// A person's choice takes precedence over the initial, responsive layout.
+    details: Option<bool>,
 }
 
 /// One entry of a tail, ready to draw.
@@ -113,6 +118,8 @@ struct TailLine {
 /// How a pane is drawn.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shape {
+    /// A single agent with no terminals to stand beside it.
+    Single,
     /// One of several side by side: it shares its row's height.
     Column,
     /// The open one where the panes fold into a list.
@@ -144,6 +151,7 @@ impl CodeView {
                 last_offset: gpui_kit::Pixels::ZERO,
                 loading: false,
                 problem: None,
+                details: None,
             })
     }
 
@@ -154,7 +162,8 @@ impl CodeView {
             return;
         };
         let state = &shell.read(cx).state.code;
-        let board = &state.board;
+        // Only this project's agents: the others are not on the page.
+        let board = &state.project_board();
         let shown = |id: &String| board.get(id).is_some_and(|card| !card.archived);
         let needs = |id: &String| {
             board
@@ -191,8 +200,34 @@ impl CodeView {
         match self.page {
             Page::Agents => self.panes.focus.clone(),
             Page::Session => self.active(cx).map(|session| session.id),
-            Page::Start | Page::New => None,
+            Page::Start | Page::New | Page::Git => None,
         }
+    }
+
+    /// The Agents page of a project with no agents yet: what to press. **New agent**
+    /// beside the title is the one first step, so it is not offered twice.
+    fn no_agents_here(project: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let words = project.map_or_else(
+            || "No projects yet. Press New agent and say what you want made; it asks which folder to work in.".to_owned(),
+            |name| format!("No agents in {name} yet. Press New agent and say what you want done; it starts working here."),
+        );
+        div()
+            .id("code-agents-empty-words")
+            .test_support()
+            .role(Role::Note)
+            .aria_label(words.clone())
+            .w_full()
+            .max_w(t.layout.reading_width)
+            .min_w_0()
+            .p(t.space.medium)
+            .rounded(t.radius.card)
+            .border_1()
+            .border_color(cx.theme().border)
+            .whitespace_normal()
+            .sovra_text(TextRole::Body, cx)
+            .child(words)
+            .into_any_element()
     }
 
     /// Looks something up on the board.
@@ -201,7 +236,9 @@ impl CodeView {
         cx: &App,
         find: impl FnOnce(&sovra_core::code::board::AgentBoard) -> Option<T>,
     ) -> Option<T> {
-        find(&self.shell.upgrade()?.read(cx).state.code.board)
+        // The project in front only: the keys, counts and buttons act on what the
+        // page shows.
+        find(&self.shell.upgrade()?.read(cx).state.code.project_board())
     }
 
     /// Says something plain above the page, such as "Nobody needs you."
@@ -211,12 +248,33 @@ impl CodeView {
         cx.notify();
     }
 
+    /// Agent numbers and the bell are global. If the requested pane is outside
+    /// the current project, use the same navigation as opening a notification.
+    fn visit_agent(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .shell
+            .upgrade()
+            .is_some_and(|shell| shell.read(cx).state.code.is_here(id))
+        {
+            self.focus_pane(id, window, cx);
+        } else {
+            self.open_agent(id, cx);
+        }
+    }
+
     /// Ctrl/Cmd+1..9: the agent with that number, wherever its pane is.
     pub(super) fn go_to_agent(&mut self, number: u32, window: &mut Window, cx: &mut Context<Self>) {
-        match self.on_board(cx, |board| {
-            board.numbered(number).map(|card| card.id.clone())
-        }) {
-            Some(id) => self.focus_pane(&id, window, cx),
+        let target = self.shell.upgrade().and_then(|shell| {
+            shell
+                .read(cx)
+                .state
+                .code
+                .board
+                .numbered(number)
+                .map(|card| card.id.clone())
+        });
+        match target {
+            Some(id) => self.visit_agent(&id, window, cx),
             None => self.say(format!("There is no agent {number}."), cx),
         }
     }
@@ -243,13 +301,17 @@ impl CodeView {
     /// The next agent that waits for the person, after the one attended to.
     pub(super) fn go_to_needing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let from = self.current_agent(cx);
-        let next = self.on_board(cx, |board| {
-            board
+        let next = self.shell.upgrade().and_then(|shell| {
+            shell
+                .read(cx)
+                .state
+                .code
+                .board
                 .next_needing_you(from.as_deref())
                 .map(|card| card.id.clone())
         });
         match next {
-            Some(id) => self.focus_pane(&id, window, cx),
+            Some(id) => self.visit_agent(&id, window, cx),
             None => self.say("Nobody needs you.".to_owned(), cx),
         }
     }
@@ -258,8 +320,13 @@ impl CodeView {
     /// in the heading and the window title says how many, this goes to them.
     fn go_to_needing_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let waiting = self
-            .on_board(cx, |board| Some(board.wants_a_look()))
-            .unwrap_or(0);
+            .shell
+            .upgrade()?
+            .read(cx)
+            .state
+            .code
+            .board
+            .wants_a_look();
         let (label, says) = match waiting {
             0 => return None,
             1 => (
@@ -316,7 +383,7 @@ impl CodeView {
                     pane.focus(window, cx);
                 }
             }
-            Page::Start | Page::New => {}
+            Page::Start | Page::New | Page::Git => {}
         }
     }
 
@@ -336,7 +403,7 @@ impl CodeView {
         let pane = match self.page {
             Page::Agents => self.attended_pane(),
             Page::Session => None,
-            Page::Start | Page::New => return,
+            Page::Start | Page::New | Page::Git => return,
         };
         match pane {
             Some(pane) => pane.focus(window, cx),
@@ -476,7 +543,7 @@ impl CodeView {
                 let state = &shell.read(cx).state.code;
                 (
                     state
-                        .board
+                        .project_board()
                         .by_number()
                         .into_iter()
                         .map(|card| card.id.clone())
@@ -535,17 +602,48 @@ impl CodeView {
             .into_iter()
             .map(|(_, row)| row)
             .collect();
+        let single = all.len() == 1 && self.terminal_panes(&all[0].id, cx).is_empty();
         let folded = self.width_class == design::WidthClass::Compact;
         let columns = self.panes.columns.clamp(1, MAX_COLUMNS);
+        let here = snapshot.here.as_ref().map(|project| match project {
+            agents::Here::One(name) => name.clone(),
+            agents::Here::All => "All projects".to_owned(),
+        });
         let heading = summary(&snapshot.rows).unwrap_or_else(|| {
             if all.is_empty() {
                 "Start one and watch it work. Start as many as you like.".to_owned()
+            } else if all.len() == 1 {
+                "1 agent · Idle".to_owned()
             } else {
-                "Nothing is running.".to_owned()
+                format!("{} agents · All idle", all.len())
             }
+        });
+        // Which project this is, and the way to another, at every width: the list
+        // of projects may be folded away.
+        let project_chip = here.as_ref().map(|name| {
+            design::button("code-agents-project", "", cx)
+                .min_w_0()
+                .max_w_full()
+                .child(div().min_w_0().truncate().child(name.clone()))
+                .ghost()
+                .small()
+                .icon(IconName::FolderOpen)
+                .accessibility_label(if matches!(snapshot.here, Some(agents::Here::All)) {
+                    "Showing all projects. Choose a project".to_owned()
+                } else {
+                    format!("Showing project {name}. Choose another project")
+                })
+                .tooltip("Switch projects. Other agents keep working.")
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.rail_open = Some(true);
+                    cx.notify();
+                }))
         });
         let header = h_flex()
             .w_full()
+            .when(single, |header| {
+                header.max_w(t.layout.reading_width).mx_auto()
+            })
             .min_w_0()
             .flex_shrink_0()
             .flex_wrap()
@@ -557,13 +655,23 @@ impl CodeView {
                     .flex_basis(t.layout.card_min_width)
                     .min_w_0()
                     .child(
-                        div()
-                            .id("code-agents-title")
-                            .test_support()
-                            .role(Role::Heading)
-                            .aria_label("Agents")
-                            .sovra_text(TextRole::PageTitle, cx)
-                            .child("Agents"),
+                        // The project shares the title's line where it fits.
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(t.space.small)
+                            .child(
+                                div()
+                                    .id("code-agents-title")
+                                    .test_support()
+                                    .role(Role::Heading)
+                                    .aria_label("Agents")
+                                    .sovra_text(TextRole::PageTitle, cx)
+                                    .child("Agents"),
+                            )
+                            .children(project_chip),
                     )
                     .child(
                         div()
@@ -601,6 +709,9 @@ impl CodeView {
             .overflow_y_scroll()
             .track_scroll(&self.panes.scroll)
             .child(header);
+        if all.is_empty() {
+            page = page.child(Self::no_agents_here(here.as_deref(), cx));
+        }
         // Children of the page so far, so a pane's row can be scrolled to.
         let mut children = 1;
         if let Some(panel) = self.tell_several_panel(window, cx) {
@@ -627,7 +738,27 @@ impl CodeView {
             children += 1;
         }
         let reveal = self.panes.reveal.take();
-        if folded {
+        if single && let Some((goal, row)) = several::goal_firsts(&sections).into_iter().next() {
+            // No empty columns. Keep the controls together until there is
+            // actual output that can use a tall window.
+            if let Some(goal) = goal {
+                page = page.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .max_w(t.layout.reading_width)
+                        .mx_auto()
+                        .flex_shrink_0()
+                        .child(several::goal_heading("agents", goal, cx)),
+                );
+                children += 1;
+            }
+            if reveal.as_ref() == Some(&row.id) {
+                self.panes.scroll.scroll_to_item(children);
+            }
+            self.sync_pane(&row.id, window, cx);
+            page = page.child(self.agent_pane(row, &sessions, Shape::Single, window, cx));
+        } else if folded {
             // One pane open, the others a line each: nothing is left out, only folded.
             for (goal, row) in several::goal_firsts(&sections) {
                 if let Some(goal) = goal {
@@ -745,9 +876,13 @@ impl CodeView {
             .map_or_else(|| "Agent".to_owned(), |number| format!("Agent {number}"));
         format!(
             "{number}, {}, {}: {}",
-            row.helper,
+            row.helper_spoken,
             row.title,
-            row.state.label()
+            if row.state == AgentState::Quiet {
+                "Idle"
+            } else {
+                row.state.label()
+            }
         )
     }
 
@@ -770,7 +905,7 @@ impl CodeView {
             .id(SharedString::from(format!("code-agent-helper-{}", row.id)))
             .test_support()
             .role(Role::Note)
-            .aria_label(format!("Done by {}", row.helper))
+            .aria_label(format!("Done by {}", row.helper_spoken))
             .flex_shrink_0()
             .max_w(t.layout.card_min_width)
             .min_w_0()
@@ -802,7 +937,7 @@ impl CodeView {
         let t = design::tokens(cx);
         let id = row.id.clone();
         let words = match row.state {
-            AgentState::Quiet => row.state.label().to_owned(),
+            AgentState::Quiet => "Idle".to_owned(),
             AgentState::NeedsYou
             | AgentState::Stuck
             | AgentState::Finished
@@ -838,7 +973,9 @@ impl CodeView {
                                     .min_w_0()
                                     .truncate()
                                     .sovra_text(TextRole::Body, cx)
-                                    .child(format!("{} · {}", row.helper, row.title)),
+                                    // Who alone: the model would push the title out of a
+                                    // narrow line. It is in the label and in the pane.
+                                    .child(format!("{} · {}", row.who, row.title)),
                             )
                             .child(
                                 div()
@@ -848,7 +985,8 @@ impl CodeView {
                                     .sovra_text(TextRole::Caption, cx)
                                     .text_color(t.text_secondary)
                                     .child(words),
-                            ),
+                            )
+                            .child(row.workspace_line("folded", cx)),
                     ),
             )
             .on_click(cx.listener(move |view, _, window, cx| {
@@ -872,7 +1010,17 @@ impl CodeView {
             .iter()
             .find(|session| session.id == row.id)
             .map(|session| self.draft(session, window, cx));
-        let handle = self.pane_view(&row.id, cx).handle.clone();
+        let expanded = shape == Shape::Single && self.width_class != design::WidthClass::Compact;
+        let pane = self.pane_view(&row.id, cx);
+        let handle = pane.handle.clone();
+        let details = pane.details.unwrap_or(expanded && !needs_you);
+        let starting = shape == Shape::Single
+            && row.state == AgentState::Quiet
+            && !row.running
+            && pane.lines.is_empty()
+            && pane.problem.is_none()
+            && !pane.loading
+            && draft.is_some();
         let open_id = row.id.clone();
         let enter_id = row.id.clone();
         let enter_handle = handle.clone();
@@ -908,7 +1056,9 @@ impl CodeView {
         // The state in words beside its mark: colour is never the only sign.
         let state_words = match row.state {
             // What it waits for is below, whole; the line only says that it waits.
-            AgentState::Quiet | AgentState::NeedsYou => row.state.label().to_owned(),
+            AgentState::Quiet if starting => "Ready for a task".to_owned(),
+            AgentState::Quiet => "Idle".to_owned(),
+            AgentState::NeedsYou => row.state.label().to_owned(),
             AgentState::Stuck | AgentState::Finished | AgentState::Working => {
                 format!("{} · {}", row.state.label(), row.doing)
             }
@@ -931,13 +1081,19 @@ impl CodeView {
                     .truncate()
                     .sovra_text(TextRole::Body, cx)
                     .child(state_words),
-            );
+            )
+            .child(Self::details_button(row, details, cx));
         let shared = self.shared_files(&row.id, cx);
         let mut card = v_flex()
-            .size_full()
+            .w_full()
+            .when(!starting, gpui_kit::Styled::h_full)
             .min_w_0()
             .gap(t.space.compact)
-            .p(t.space.small)
+            .p(if expanded {
+                t.space.medium
+            } else {
+                t.space.small
+            })
             .rounded(t.radius.card)
             .border_color(if needs_you {
                 cx.theme().warning
@@ -946,10 +1102,15 @@ impl CodeView {
             })
             .sovra_surface(Surface::Subtle, cx)
             .child(header)
-            .child(caption(row.place.clone(), cx).flex_shrink_0().truncate())
+            .child(row.workspace_line("pane", cx))
             .child(status)
+            .when(details, |card| card.child(self.agent_details(row, cx)))
             .children(self.unfinished_note("card", &row.id, cx))
-            .child(self.pane_tail(row, cx))
+            .child(if let Some(input) = draft.as_ref().filter(|_| starting) {
+                Self::agent_starters(row, input, cx)
+            } else {
+                self.pane_tail(row, cx)
+            })
             .children(self.changing_note(&row.id, cx))
             .children(shared.map(|shared| {
                 div()
@@ -988,6 +1149,8 @@ impl CodeView {
             self.pane_view(&row.id, cx).asked = None;
         }
         if let Some(draft) = draft {
+            // A goal typed here and accepted leaves the box, as in the conversation.
+            self.settle_goal_draft(&row.id, &draft, window, cx);
             card = card.child(self.pane_box(row, &draft, cx));
         }
         // Why its work could not be brought in, beside the button that was pressed.
@@ -1056,6 +1219,12 @@ impl CodeView {
             pane = pane.border_color(ring);
         }
         pane = match shape {
+            Shape::Single => pane
+                .w_full()
+                .max_w(t.layout.reading_width)
+                .mx_auto()
+                .flex_shrink_0()
+                .when(!starting, |pane| pane.flex_grow(1.)),
             Shape::Column => pane.flex_1().min_h(t.layout.pane_min_height),
             // Never shorter than its parts need, and as tall as the page has room
             // for: in a narrow, tall pane its agent can be watched at work.
@@ -1220,6 +1389,14 @@ impl CodeView {
         // A step's own words look like what they are, and Sovra's note on why it asks
         // is apart from them: neither passes for the other.
         let step = matches!(ask, AgentAsk::Step { .. });
+        // A step leads with one plain sentence; the exact step is behind Show details,
+        // and opens by itself when something in it is hidden.
+        let details_key = format!("details:{}:{}", row.id, ask.call_id());
+        let warns = changes.is_some()
+            || whole.len() > 80
+            || whole.contains('\n')
+            || sovra_core::code::visible::hides_something(&whole);
+        let details = !step || warns != self.expanded.contains(&details_key);
         let mut request = v_flex()
             .w_full()
             .min_w_0()
@@ -1245,54 +1422,95 @@ impl CodeView {
                             .flex_1()
                             .min_w_0()
                             .sovra_text(TextRole::SectionTitle, cx)
+                            .whitespace_normal()
                             .child(match ask {
-                                AgentAsk::Step { .. } => "Needs you: may it do this?",
-                                AgentAsk::Question { .. } => "Needs you: it has a question",
+                                AgentAsk::Step { .. } => format!("Needs you: {}", ask.headline()),
+                                AgentAsk::Question { .. } => {
+                                    "Needs you: it has a question".to_owned()
+                                }
                             }),
                     ),
             )
-            .child(
-                div()
-                    .id(SharedString::from(format!("code-agent-request-{}", row.id)))
-                    .test_support()
-                    .role(Role::Note)
-                    .aria_label(whole.clone())
-                    .w_full()
-                    .min_w_0()
-                    .max_h(match shape {
-                        Shape::Column => t.layout.pane_request_column_max_height,
-                        Shape::Open => t.layout.pane_request_max_height,
-                    })
-                    .overflow_y_scroll()
-                    .track_scroll(&scroll)
-                    .whitespace_normal()
-                    .map(|room| {
-                        if step {
-                            room.rounded(t.radius.small)
-                                .bg(t.code_background)
-                                .p(t.space.compact)
-                                .font_family(cx.theme().mono_font_family.clone())
-                                .sovra_text(TextRole::Caption, cx)
-                        } else {
-                            room.sovra_text(TextRole::Body, cx)
-                        }
-                    })
-                    .child(whole)
-                    .children(changes),
+            .children(
+                ask.why()
+                    .map(|why| note(format!("code-agent-why-{}", row.id), why.to_owned(), cx)),
             )
-            .children(more.then(|| {
+            .children(step.then(|| {
+                let key = details_key.clone();
+                h_flex().w_full().min_w_0().child(
+                    design::button(
+                        SharedString::from(format!("code-agent-details-{}", row.id)),
+                        if details {
+                            plain::HIDE_DETAILS
+                        } else {
+                            plain::SHOW_DETAILS
+                        },
+                        cx,
+                    )
+                    .ghost()
+                    .small()
+                    .icon(if details {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .accessibility_label(format!(
+                        "{} of what {} asks",
+                        if details {
+                            plain::HIDE_DETAILS
+                        } else {
+                            plain::SHOW_DETAILS
+                        },
+                        row.title
+                    ))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if !view.expanded.remove(&key) {
+                            view.expanded.insert(key.clone());
+                        }
+                        cx.notify();
+                    })),
+                )
+            }))
+            .when(details, |request| {
+                request.child(
+                    div()
+                        .id(SharedString::from(format!("code-agent-request-{}", row.id)))
+                        .test_support()
+                        .role(Role::Note)
+                        .aria_label(whole.clone())
+                        .w_full()
+                        .min_w_0()
+                        .max_h(match shape {
+                            Shape::Column => t.layout.pane_request_column_max_height,
+                            Shape::Open | Shape::Single => t.layout.pane_request_max_height,
+                        })
+                        .overflow_y_scroll()
+                        .track_scroll(&scroll)
+                        .whitespace_normal()
+                        .map(|room| {
+                            if step {
+                                room.rounded(t.radius.small)
+                                    .bg(t.code_background)
+                                    .p(t.space.compact)
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .sovra_text(TextRole::Caption, cx)
+                            } else {
+                                room.sovra_text(TextRole::Body, cx)
+                            }
+                        })
+                        .child(whole)
+                        .children(changes),
+                )
+            })
+            .children((details && more).then(|| {
                 note(
                     format!("code-agent-request-more-{}", row.id),
                     MORE.to_owned(),
                     cx,
                 )
             }))
-            .children(
-                ask.why()
-                    .map(|why| note(format!("code-agent-why-{}", row.id), why.to_owned(), cx)),
-            )
             .children(rest.flatten())
-            .child(Self::ask_actions("card", &row.id, &row.title, ask, cx));
+            .child(self.ask_actions("card", row, ask, cx));
         if row.asks.len() > 1 {
             request = request.child(caption(
                 format!("{} more after this", row.asks.len() - 1),
@@ -1482,6 +1700,7 @@ impl CodeView {
                             })),
                     ),
             )
+            .children(self.goal_choice_panel("card", &row.id, cx))
             .children(note.map(|note| {
                 caption(note.clone(), cx)
                     .id(SharedString::from(format!("code-agent-waiting-{}", row.id)))
@@ -1504,8 +1723,10 @@ impl CodeView {
             1 => facts.push("1 file changed".to_owned()),
             files => facts.push(format!("{files} files changed")),
         }
-        if row.copy != OwnCopy::No {
-            facts.push("In its own copy".to_owned());
+        // How much it asks, the same words as under its message box and in More.
+        // Asking first is how every agent starts, so only another mode is said.
+        if let Some(mode) = row.mode.filter(|mode| *mode != PermissionMode::Manual) {
+            facts.push(mode.label().to_owned());
         }
         facts.extend(
             row.last_active

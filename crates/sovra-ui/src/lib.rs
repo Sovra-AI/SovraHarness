@@ -48,6 +48,7 @@ mod phone_install_view;
 mod plugin_browser;
 mod plugin_workspace;
 mod pool_card;
+mod project_prep;
 mod projects_view;
 mod raspberry_pi_gpio_view;
 mod raspberry_pi_pairing_view;

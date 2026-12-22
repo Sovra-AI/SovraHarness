@@ -39,6 +39,7 @@ fn shown(window: &mut gpui_kit::Window, id: &str, cx: &mut gpui_kit::App) {
 
 fn start(own_copy: bool, starting_point: StartingPoint) -> AgentStart {
     AgentStart {
+        create_folder: false,
         feature: None,
         folder: PROJECT.into(),
         prompt: "Add a photo page".into(),
@@ -94,6 +95,7 @@ fn every_helper_is_listed_with_how_it_stands_and_its_one_button(cx: &mut TestApp
                 ("codex", "Codex: Needs sign-in"),
                 ("grok", "Grok: Not on this computer"),
                 ("opencode", "OpenCode: Not on this computer"),
+                ("antigravity", "Antigravity: Not on this computer"),
             ] {
                 shown(window, &format!("code-new-agent-who-{id}"), cx);
                 assert_eq!(
@@ -102,7 +104,7 @@ fn every_helper_is_listed_with_how_it_stands_and_its_one_button(cx: &mut TestApp
                     "at {at:?}"
                 );
             }
-            assert_eq!(ENGINES.len(), 4, "a new helper needs its row checked here");
+            assert_eq!(ENGINES.len(), 5, "a new helper needs its row checked here");
             for ready in ["sovra", "claude"] {
                 assert!(
                     window
@@ -113,6 +115,11 @@ fn every_helper_is_listed_with_how_it_stands_and_its_one_button(cx: &mut TestApp
                     "a ready helper needs no button at {at:?}"
                 );
             }
+            shown(window, "code-new-agent-helper-action-antigravity", cx);
+            assert_eq!(
+                label(window, "code-new-agent-helper-action-antigravity"),
+                "Set up Antigravity"
+            );
             shown(window, "code-new-agent-helper-action-opencode", cx);
             assert_eq!(
                 label(window, "code-new-agent-helper-action-opencode"),
@@ -768,4 +775,122 @@ fn a_question_about_a_start_is_never_missed_or_dropped(cx: &mut TestAppContext) 
             "the second start's words were not lost at {at:?}"
         );
     }
+}
+
+#[gpui_kit::test]
+fn new_agent_shows_the_same_distinct_folder_as_the_project_list(cx: &mut TestAppContext) {
+    let mut north = numbered(1, "north", "Catalog", None);
+    north.folder = "/home/sam/work/clients/north/shop".into();
+    let mut south = numbered(2, "south", "Search", None);
+    south.folder = "/home/sam/work/clients/south/shop".into();
+    let desk = desk_with(cx, SIZES[2], &[north, south]);
+    open_new_agent(&desk, cx);
+    desk.draw(cx, |window, _| {
+        assert_eq!(
+            label(window, "code-new-agent-project"),
+            "Project: north/shop"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn switching_project_in_new_agent_uses_its_own_helper_and_permissions(cx: &mut TestAppContext) {
+    let mut first = numbered(1, "one", "Catalog", Some("claude"));
+    first.mode = PermissionMode::Auto;
+    let mut second = numbered(2, "two", "Search", Some("codex"));
+    second.folder = "/projects/shop".into();
+    let desk = desk_with(cx, SIZES[2], &[first, second]);
+    open_new_agent(&desk, cx);
+    desk.draw(cx, |window, cx| {
+        assert_eq!(
+            label(window, "code-new-agent-mode"),
+            "How much it asks first: Auto"
+        );
+        window.input("Add a photo page", cx);
+        window.click("code-new-agent-project", cx);
+        window.render_frame(cx);
+        window.input("shop", cx);
+        window.render_frame(cx);
+        window.press("enter", cx);
+    });
+    desk.draw(cx, |window, cx| {
+        assert_eq!(label(window, "code-new-agent-project"), "Project: shop");
+        assert_eq!(
+            label(window, "code-new-agent-mode"),
+            "How much it asks first: Ask first"
+        );
+        window.click("code-new-agent-start", cx);
+    });
+    assert_eq!(
+        take(&desk.commands),
+        CodeCommand::StartAgent(AgentStart {
+            folder: "/projects/shop".into(),
+            engine: Some("codex".into()),
+            ..start(false, StartingPoint::Ask)
+        })
+    );
+}
+
+#[gpui_kit::test]
+fn picking_a_new_folder_does_not_carry_auto_or_an_external_helper(cx: &mut TestAppContext) {
+    let mut first = numbered(1, "one", "Catalog", Some("claude"));
+    first.mode = PermissionMode::Auto;
+    let desk = desk_with(cx, SIZES[2], &[first]);
+    open_new_agent(&desk, cx);
+    desk.draw(cx, |window, cx| {
+        window.input("Add a photo page", cx);
+        window.click("code-new-agent-folder", cx);
+    });
+    cx.simulate_path_prompt_response(|_| Some(vec!["/projects/new".into()]));
+    settle(cx);
+    desk.draw(cx, |window, cx| {
+        assert_eq!(
+            label(window, "code-new-agent-mode"),
+            "How much it asks first: Ask first"
+        );
+        window.click("code-new-agent-start", cx);
+    });
+    assert_eq!(
+        take(&desk.commands),
+        CodeCommand::StartAgent(AgentStart {
+            folder: "/projects/new".into(),
+            ..start(false, StartingPoint::Ask)
+        })
+    );
+}
+
+#[gpui_kit::test]
+fn helper_discovery_keeps_the_mode_and_helper_chosen_for_this_project(cx: &mut TestAppContext) {
+    let desk = desk(cx, SIZES[2]);
+    open_new_agent(&desk, cx);
+    desk.draw(cx, |window, cx| {
+        window.input("Add a photo page", cx);
+        window.click("code-new-agent-who-codex", cx);
+        window.click("code-new-agent-mode", cx);
+        window.render_frame(cx);
+        window.input("Plan only", cx);
+        window.render_frame(cx);
+        window.press("enter", cx);
+    });
+    desk.deliver(
+        CodeEvent::EnginesFound {
+            engines: vec!["claude".into(), "codex".into(), "grok".into()],
+        },
+        cx,
+    );
+    desk.draw(cx, |window, cx| {
+        assert_eq!(
+            label(window, "code-new-agent-mode"),
+            "How much it asks first: Plan only"
+        );
+        window.click("code-new-agent-start", cx);
+    });
+    assert_eq!(
+        take(&desk.commands),
+        CodeCommand::StartAgent(AgentStart {
+            mode: PermissionMode::Plan,
+            engine: Some("codex".into()),
+            ..start(false, StartingPoint::Ask)
+        })
+    );
 }

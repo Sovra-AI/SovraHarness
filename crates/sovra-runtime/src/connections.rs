@@ -1765,6 +1765,7 @@ impl Actor {
             | Event::Memory(_)
             | Event::Models(_)
             | Event::KnowledgeMapped { .. }
+            | Event::ProjectPrepared(_)
             | Event::Explored { .. }
             | Event::FileIndex(_)
             | Event::Skills(_)

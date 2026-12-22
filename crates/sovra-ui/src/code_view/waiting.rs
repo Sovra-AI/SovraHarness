@@ -4,13 +4,16 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::component::{ActiveTheme as _, v_flex};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{
+    ActiveTheme as _, Sizable as _, button::ButtonVariants as _, h_flex, v_flex,
+};
 use gpui_kit::{
     AnyElement, Context, FocusHandle, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Pixels, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
     Styled as _, TestSupportExt as _, Window, div, point,
 };
-use sovra_core::code::{CodeCall, readout};
+use sovra_core::code::{CodeCall, plain, readout};
 
 use super::agents::caption;
 use super::transcript::diff_rows;
@@ -96,6 +99,81 @@ impl CodeView {
         cx.notify();
     }
 
+    /// What a waiting step asks to do, exactly, behind **Show details**: the plain
+    /// sentence above it is what most people need. It opens by itself when something
+    /// in it is hidden or left out, so a warning is never one press away.
+    pub(super) fn waiting_details(
+        &self,
+        session_id: &str,
+        call: &CodeCall,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let key = format!("details:{session_id}:{}", call.call_id);
+        let warns = call.change.is_some()
+            || call.asks_at_length()
+            || !call.change_notes().is_empty()
+            || sovra_core::code::visible::hides_something(&call.asked());
+        let open = warns != self.expanded.contains(&key);
+        let toggle = design::button(
+            SharedString::from(format!("code-call-details-{}", call.call_id)),
+            if open {
+                plain::HIDE_DETAILS
+            } else {
+                plain::SHOW_DETAILS
+            },
+            cx,
+        )
+        .ghost()
+        .small()
+        .icon(if open {
+            IconName::ChevronDown
+        } else {
+            IconName::ChevronRight
+        })
+        .accessibility_label(if open {
+            "Hide the exact step".to_owned()
+        } else {
+            "Show the exact step it asks to take".to_owned()
+        })
+        .on_click(cx.listener(move |view, _, _, cx| {
+            if !view.expanded.remove(&key) {
+                view.expanded.insert(key.clone());
+            }
+            cx.notify();
+        }));
+        let mut details = v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.compact)
+            .child(h_flex().w_full().min_w_0().child(toggle));
+        if open {
+            details = details.child(self.waiting_step(call, window, cx).unwrap_or_else(|| {
+                div()
+                    .id(SharedString::from(format!(
+                        "code-call-request-{}",
+                        call.call_id
+                    )))
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(readout::request_text(call))
+                    .w_full()
+                    .min_w_0()
+                    .px(t.space.small)
+                    .py(t.space.small)
+                    .rounded(t.radius.small)
+                    .bg(t.code_background)
+                    .whitespace_normal()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .sovra_text(TextRole::Caption, cx)
+                    .child(call.asked())
+                    .into_any_element()
+            }));
+        }
+        details.into_any_element()
+    }
+
     /// Everything a waiting step asks to do, with what the person should know about it
     /// before answering. `None` when its row already says it all.
     pub(super) fn waiting_step(
@@ -129,7 +207,9 @@ impl CodeView {
         let tallest = t.diff.max_height.to_pixels(window.rem_size());
         let around = self.scroll.bounds().size.height;
         let height = if around > Pixels::ZERO {
-            tallest.min((around * SHARE).max(line * 1.5))
+            // A short window at large text sizes must still fit this scroll
+            // area inside the conversation so the full request can be read.
+            tallest.min((around * SHARE).max(line * 1.5)).min(around)
         } else {
             tallest
         };

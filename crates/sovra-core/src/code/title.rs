@@ -3,7 +3,7 @@
 //! session still showing its default (folder) name is renamed, so a name the
 //! developer chose is never replaced.
 
-use super::{default_session_title, normalize_session_title};
+use super::{NEW_AGENT_TITLE, default_session_title, normalize_session_title};
 
 /// Longest title kept, as `OpenCode`.
 pub const MAX_TITLE_CHARS: usize = 100;
@@ -70,12 +70,35 @@ pub fn is_untitled(title: &str, folder: &str) -> bool {
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or("Project");
-    title == default_session_title(name)
+    title == NEW_AGENT_TITLE || title == default_session_title(name)
+}
+
+/// Whether a session's name was made by Sovra for this first request, so a better
+/// one may replace it: still the name it was opened with, or already the short
+/// title [`super::board::title_for`] made from this very request.
+pub fn named_by_sovra(title: &str, folder: &str, first_request: &str) -> bool {
+    is_untitled(title, folder)
+        || title == super::board::title_for(first_request)
+        || title == super::goal::start_title(first_request)
+}
+
+/// The title another helper gave its session, when it says more than Sovra's own
+/// short title. Some helpers name a session with the start of the request cut
+/// off mid-sentence; that is worse than Sovra's, so it is not taken.
+pub fn better_helper_title(title: &str, first_request: &str) -> Option<String> {
+    let title = clean_title(title)?;
+    let bare = title.trim_end_matches(['…', '.']).trim().to_lowercase();
+    let request = first_request.trim().to_lowercase();
+    let copied = bare.is_empty() || request.starts_with(&bare);
+    (!copied && title.chars().count() <= 60).then_some(title)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_TITLE_CHARS, clean_title, is_untitled, title_prompt};
+    use super::{
+        MAX_TITLE_CHARS, better_helper_title, clean_title, is_untitled, named_by_sovra,
+        title_prompt,
+    };
 
     #[test]
     fn the_request_is_framed_and_cut() {
@@ -109,5 +132,43 @@ mod tests {
         assert!(is_untitled("garden-site", "/projects/garden-site/"));
         assert!(!is_untitled("My garden site", "/projects/garden-site"));
         assert!(is_untitled("app", "C:\\work\\app"));
+        assert!(is_untitled("New agent", "/projects/garden-site"));
+    }
+
+    #[test]
+    fn sovras_own_short_title_may_be_bettered() {
+        let request = "Could you change the colour of the h1 heading to dark green?";
+        assert!(named_by_sovra(
+            "Change the colour of the h1",
+            "/projects/bakery",
+            request
+        ));
+        assert!(named_by_sovra("bakery", "/projects/bakery", request));
+        assert!(!named_by_sovra(
+            "My bakery work",
+            "/projects/bakery",
+            request
+        ));
+    }
+
+    #[test]
+    fn a_helpers_cut_off_request_is_not_a_better_title() {
+        let request = "Change the colour of the h1 heading to dark green and save a picture";
+        assert_eq!(
+            better_helper_title("Change the colour of the h1…", request),
+            None
+        );
+        assert_eq!(
+            better_helper_title(
+                "Change the colour of the h1 heading to dark green and save a picture",
+                request
+            ),
+            None
+        );
+        assert_eq!(
+            better_helper_title("Green h1 heading", request).as_deref(),
+            Some("Green h1 heading")
+        );
+        assert_eq!(better_helper_title("  ", request), None);
     }
 }

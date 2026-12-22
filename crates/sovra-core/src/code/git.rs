@@ -57,6 +57,10 @@ pub struct GitFile {
 /// One `git status` snapshot of a session's repository.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitStatus {
+    /// An observed linked checkout root. This is only for display and never
+    /// grants ownership of a worktree created outside Sovra.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_root: Option<String>,
     /// The checked-out branch; `None` when HEAD is detached.
     pub branch: Option<String>,
     /// The current commit; `None` before the first commit.
@@ -125,6 +129,57 @@ impl GitStatus {
             }
             _ => {}
         }
+    }
+
+    /// Read the top, private Git directory and common Git directory from
+    /// `rev-parse --path-format=absolute`. Reject ambiguous multi-line paths.
+    pub fn identify_worktree(&mut self, paths: &str) {
+        let mut lines = paths.lines();
+        self.linked_root = match (lines.next(), lines.next(), lines.next(), lines.next()) {
+            (Some(top), Some(private), Some(common), None)
+                if !top.is_empty()
+                    && !private.is_empty()
+                    && !common.is_empty()
+                    && private != common =>
+            {
+                Some(top.to_owned())
+            }
+            _ => None,
+        };
+    }
+
+    /// Keep the checkout distinct from a named branch when HEAD is detached.
+    pub(super) fn checkout_label(&self) -> String {
+        let name = match (&self.branch, &self.commit) {
+            (Some(name), _) => super::visible::visible(name).into_owned(),
+            (None, Some(id)) => format!("Detached at {}", id.chars().take(8).collect::<String>()),
+            (None, None) => "No branch".to_owned(),
+        };
+        if self.conflicted() {
+            return format!("{name} · Changes clash");
+        }
+        match self.files.len() {
+            0 => name,
+            1 => format!("{name} · 1 unsaved file"),
+            n if self.truncated => format!("{name} · {n}+ unsaved files"),
+            n => format!("{name} · {n} unsaved files"),
+        }
+    }
+
+    /// What this local snapshot knows about the upstream. Zero counts on
+    /// their own cannot prove that the remote is current or even reachable.
+    pub fn tracking_label(&self) -> Option<String> {
+        let mut parts = vec![format!(
+            "Tracking {}",
+            super::visible::visible(self.upstream.as_deref()?)
+        )];
+        if self.ahead > 0 {
+            parts.push(format!("{} ahead", self.ahead));
+        }
+        if self.behind > 0 {
+            parts.push(format!("{} behind", self.behind));
+        }
+        Some(parts.join(" · "))
     }
 
     /// Whether there is anything to commit.
@@ -430,6 +485,10 @@ mod tests {
         assert_eq!(status.commit.as_deref(), Some("1234abcd"));
         assert_eq!(status.upstream.as_deref(), Some("origin/feat/login"));
         assert_eq!((status.ahead, status.behind), (2, 1));
+        assert_eq!(
+            status.tracking_label().as_deref(),
+            Some("Tracking origin/feat/login · 2 ahead · 1 behind")
+        );
         let summary: Vec<_> = status
             .files
             .iter()
@@ -484,6 +543,16 @@ mod tests {
         let detached = GitStatus::parse("# branch.oid abc\0# branch.head (detached)\0");
         assert_eq!(detached.branch, None);
         assert_eq!(detached.upstream, None);
+        assert_eq!(detached.tracking_label(), None);
+    }
+
+    #[test]
+    fn ambiguous_or_main_checkouts_have_no_linked_root() {
+        let mut status = GitStatus::default();
+        status.identify_worktree("/repo\n/repo/.git\n/repo/.git\n");
+        assert!(status.linked_root.is_none());
+        status.identify_worktree("/repo\nbad\n/meta/private\n/meta\n");
+        assert!(status.linked_root.is_none());
     }
 
     #[test]

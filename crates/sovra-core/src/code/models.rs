@@ -92,6 +92,8 @@ pub struct CodeModelChoice {
     /// "No thinking" for one that cannot, whatever level the project chose.
     pub thinks: bool,
     pub favorite: bool,
+    /// Roughly what it costs, when its catalog lists prices.
+    pub cost: Option<super::CostHint>,
 }
 
 /// Unknown tool metadata is shown honestly; known non-chat models are excluded.
@@ -118,11 +120,9 @@ pub fn code_model_choices(models: &ModelsState) -> Vec<CodeModelChoice> {
                 CodeModelChoice {
                     favorite: models.preferences.favorites.contains(&key),
                     key,
-                    name: if model.name.is_empty() {
-                        model.id.clone()
-                    } else {
-                        model.name.clone()
-                    },
+                    // The name a person knows it by, never its id.
+                    name: super::friendly_model_name(&model.name, &model.id),
+                    cost: super::CostHint::of(model),
                     connection: connection.name.clone(),
                     tools: model.supports("tools"),
                     thinks: model.supports("reasoning") || model.supports("include_reasoning"),
@@ -244,7 +244,8 @@ mod tests {
         let choices = code_model_choices(&state);
         assert_eq!(
             choices.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
-            ["C favorite tools", "B tools", "A unknown"]
+            // Named as a person reads them, not by their ids.
+            ["C Favorite Tools", "B Tools", "A Unknown"]
         );
         assert!(!choices[2].tools);
     }

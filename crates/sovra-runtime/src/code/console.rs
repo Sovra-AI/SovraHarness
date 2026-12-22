@@ -318,15 +318,24 @@ impl Console {
                     }
                     let _ = send(picture(&parser)).await;
                 }
-                if closed.load(std::sync::atomic::Ordering::SeqCst) {
-                    return;
-                }
-                let status = lock(&child).try_wait().ok().flatten();
+                // The PTY can close before the login process exits. Wait for its
+                // actual result without holding the lock needed by Close.
+                let status = loop {
+                    if closed.load(std::sync::atomic::Ordering::SeqCst) {
+                        return;
+                    }
+                    let result = lock(&child).try_wait();
+                    match result {
+                        Ok(None) if after.is_some() => tokio::time::sleep(FRAME).await,
+                        Ok(status) => break status,
+                        Err(_) => break None,
+                    }
+                };
                 let mut screen = picture(&parser);
                 screen.cursor = None;
                 let worked = status
                     .as_ref()
-                    .is_none_or(portable_pty::ExitStatus::success);
+                    .is_some_and(portable_pty::ExitStatus::success);
                 screen.ended = Some(match (&status, &after) {
                     (Some(status), None) if !worked => {
                         format!("The shell ended with code {}.", status.exit_code())
@@ -335,7 +344,8 @@ impl Console {
                     (Some(status), Some(_)) if !worked => {
                         format!("It ended with code {}.", status.exit_code())
                     }
-                    (_, Some(_)) => "It has finished.".to_owned(),
+                    (Some(_), Some(_)) => "It has finished.".to_owned(),
+                    (None, Some(_)) => "Couldn’t confirm the sign-in result.".to_owned(),
                 });
                 let _ = send(screen).await;
                 if let Some(after) = after {
@@ -423,6 +433,8 @@ mod tests {
                     command: "sh".into(),
                     args: match script {
                         "ok" => &["-c", "printf 'Code: '; read code; echo signed-$code"],
+                        // A login can close its terminal before reporting failure.
+                        "late" => &["-c", "exec </dev/null >/dev/null 2>&1; sleep 0.2; exit 3"],
                         _ => &["-c", "exit 3"],
                     },
                     variables: vec![("SOVRA_TEST_LOGIN".into(), "1".into())],
@@ -465,13 +477,15 @@ mod tests {
         assert_eq!(last.ended.as_deref(), Some("It has finished."));
         drop(console);
 
-        let failed = run("fail", ended.clone());
-        let worked = tokio::time::timeout(Duration::from_secs(10), end.recv())
-            .await
-            .expect("it ends")
-            .unwrap();
-        assert!(!worked, "a failed login is not taken for a sign-in");
-        drop(failed);
+        for script in ["late", "fail"] {
+            let failed = run(script, ended.clone());
+            let worked = tokio::time::timeout(Duration::from_secs(10), end.recv())
+                .await
+                .expect("it ends")
+                .unwrap();
+            assert!(!worked, "a failed login is not taken for a sign-in");
+            drop(failed);
+        }
 
         // Closed before it ends: nothing is reported as its own ending.
         let (quiet, heard) = async_channel::bounded(1);

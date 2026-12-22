@@ -15,8 +15,8 @@ use gpui_kit::{
 };
 use sovra_core::code::question::{QuestionPrompt, QuestionReply};
 use sovra_core::code::{
-    CallKind, CallState, CodeAnswer, CodeCall, CodeCommand, CodeEntry, CodeTranscript,
-    DiffLineKind, FileChange, PermissionMode, TodoStatus, readout,
+    CallKind, CallState, CodeAnswer, CodeCall, CodeCommand, CodeEntry, CodeSessionSummary,
+    CodeTranscript, DiffLineKind, FileChange, PermissionMode, TodoStatus, plain, readout,
 };
 use sovra_core::voice::{VoiceActivity, VoiceCommand, VoiceState};
 
@@ -141,8 +141,7 @@ impl CodeView {
 
     pub(super) fn transcript(
         &self,
-        session_id: &str,
-        mode: PermissionMode,
+        session: &CodeSessionSummary,
         transcript: Option<&CodeTranscript>,
         window: &Window,
         cx: &mut Context<Self>,
@@ -157,6 +156,7 @@ impl CodeView {
             .w_full()
             .min_w_0()
             .gap(t.space.medium);
+        let session_id = session.id.as_str();
         let entries = transcript.map(|t| t.entries.as_slice()).unwrap_or_default();
         let removed = transcript.map_or(0, |t| t.removed_entries);
         let running = transcript.is_some_and(|t| t.running);
@@ -174,12 +174,75 @@ impl CodeView {
                 crate::voice_view::closed_panel_notice(&shell.read(cx).voice, cx)
             }));
         if entries.is_empty() {
-            return column.into_any_element();
+            let name = sovra_core::code::board::folder_name(
+                session.project.as_deref().unwrap_or(&session.folder),
+            );
+            let title = format!(
+                "What would you like to do in {}?",
+                sovra_core::code::visible::visible(name)
+            );
+            let hint = "Describe a change below, or ask “How does this project work?”";
+            return column
+                .child(
+                    v_flex()
+                        .w_full()
+                        .min_w_0()
+                        .py(t.space.large)
+                        .gap(t.space.small)
+                        .child(
+                            div()
+                                .id("code-empty-title")
+                                .test_support()
+                                .role(Role::Heading)
+                                .aria_label(title.clone())
+                                .whitespace_normal()
+                                .sovra_text(TextRole::SectionTitle, cx)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .id("code-empty-hint")
+                                .test_support()
+                                .role(Role::Note)
+                                .aria_label(hint)
+                                .whitespace_normal()
+                                .sovra_text(TextRole::Body, cx)
+                                .text_color(t.text_secondary)
+                                .child(hint),
+                        ),
+                )
+                .into_any_element();
         }
+        // The helper's own housekeeping (its skill files, its memory, its tools) folds
+        // into one "Getting ready" row; each run of it opens on its own.
+        let housekeeping = |entry: &CodeEntry| {
+            matches!(entry, CodeEntry::Call(call)
+                if plain::housekeeping(call)
+                    && question.as_ref().is_none_or(|(open, _)| *open != call.call_id))
+        };
+        let mut ready_open = false;
         for (index, entry) in entries.iter().enumerate() {
             // Empty prompts retain turn boundaries for undo without exposing the
             // automatic goal continuation instructions in the conversation.
             if matches!(entry, CodeEntry::Prompt(text) if text.is_empty()) {
+                continue;
+            }
+            if let CodeEntry::Call(call) = entry
+                && housekeeping(entry)
+            {
+                let starts = index == 0 || !housekeeping(&entries[index - 1]);
+                if starts {
+                    let steps = entries[index..]
+                        .iter()
+                        .take_while(|entry| housekeeping(entry))
+                        .count();
+                    let key = format!("ready:{}", call.call_id);
+                    ready_open = self.expanded.contains(&key);
+                    column = column.child(Self::getting_ready(key, steps, ready_open, cx));
+                }
+                if ready_open {
+                    column = column.child(self.call_row(session, call, None, window, cx));
+                }
                 continue;
             }
             column = column.child(match entry {
@@ -355,25 +418,33 @@ impl CodeView {
                         .as_ref()
                         .filter(|(open, _)| *open == call.call_id)
                         .map(|(_, questions)| questions.as_slice());
-                    self.call_row(session_id, mode, call, card, window, cx)
+                    self.call_row(session, call, card, window, cx)
                 }
-                CodeEntry::Notice { text, error } => div()
+                CodeEntry::Notice { text, error } => {
+                    // A conversation saved before a stop was said plainly reads so too.
+                    let (text, error) = if *error {
+                        plain::turn_end(text)
+                    } else {
+                        (text.clone(), false)
+                    };
+                    div()
                     .id(("code-notice", index))
                     .test_support()
                     .w_full()
                     .min_w_0()
                     .whitespace_normal()
                     // A note says how a turn ended; Status is kept for work under way.
-                    .role(if *error { Role::Alert } else { Role::Note })
+                    .role(if error { Role::Alert } else { Role::Note })
                     .aria_label(text.clone())
                     .sovra_text(TextRole::Caption, cx)
-                    .text_color(if *error {
+                    .text_color(if error {
                         cx.theme().danger
                     } else {
                         t.text_secondary
                     })
-                    .child(text.clone())
-                    .into_any_element(),
+                    .child(text)
+                    .into_any_element()
+                }
             });
         }
         if let Some(transcript) = transcript {
@@ -403,6 +474,56 @@ impl CodeView {
             }
         }
         column.into_any_element()
+    }
+
+    /// One row for a run of the helper's own housekeeping, which opens to show it.
+    fn getting_ready(key: String, steps: usize, open: bool, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let words = match steps {
+            1 => format!("{} · 1 step", plain::GETTING_READY),
+            steps => format!("{} · {steps} steps", plain::GETTING_READY),
+        };
+        h_flex()
+            .id(SharedString::from(format!("code-getting-ready-{key}")))
+            .test_support()
+            .role(Role::ListItem)
+            .aria_label(words.clone())
+            .aria_expanded(open)
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .items_center()
+            .px(t.space.medium)
+            .py(t.space.small)
+            .sovra_surface(Surface::Subtle, cx)
+            .cursor_pointer()
+            .child(design::status_icon(IconName::Settings, |icon| {
+                icon.small().text_color(t.text_secondary)
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child(words),
+            )
+            .child(
+                Icon::new(if open {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                })
+                .small(),
+            )
+            .on_click(cx.listener(move |view, _, _, cx| {
+                if !view.expanded.remove(&key) {
+                    view.expanded.insert(key.clone());
+                }
+                cx.notify();
+            }))
+            .into_any_element()
     }
 
     /// The status while the helper works: what it is doing now, the latest thought or
@@ -492,20 +613,28 @@ impl CodeView {
 
     fn call_row(
         &self,
-        session_id: &str,
-        mode: PermissionMode,
+        session: &CodeSessionSummary,
         call: &CodeCall,
         question: Option<&[QuestionPrompt]>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
+        let session_id = session.id.as_str();
         let asking = call.state == CallState::Asking || question.is_some();
         // A step that waits for an answer, rather than a question.
         let waits = call.state == CallState::Asking && question.is_none();
-        let at_length = waits && call.asks_at_length();
         let open = asking || self.expanded.contains(&call.call_id);
-        let has_detail = call.change.is_some() || !call.output.is_empty();
+        // A step leads with plain words; the exact step is one press away. One that
+        // waits leads with what will happen and where.
+        let words = if waits {
+            let project = session.project.as_deref().unwrap_or(&session.folder);
+            plain::headline(call, sovra_core::code::board::folder_name(project))
+        } else {
+            plain::step_words(call)
+        };
+        let exact_differs = !waits && words != call.summary.trim();
+        let has_detail = call.change.is_some() || !call.output.is_empty() || exact_differs;
         let toggle_id = call.call_id.clone();
         let mut header = h_flex()
             .id(("code-call", hash(&call.call_id)))
@@ -534,18 +663,12 @@ impl CodeView {
                     // a long one has its own room below.
                     .map(|name| {
                         if waits {
-                            name.whitespace_normal()
+                            name.whitespace_normal().sovra_text(TextRole::Body, cx)
                         } else {
-                            name.truncate()
+                            name.truncate().sovra_text(TextRole::Caption, cx)
                         }
                     })
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .sovra_text(TextRole::Caption, cx)
-                    .child(if at_length {
-                        "Needs you: may it do this?".to_owned()
-                    } else {
-                        call.summary.clone()
-                    }),
+                    .child(words),
             );
         if call.change.is_some() {
             let (added, removed) = call.changes().fold((0, 0), |(added, removed), change| {
@@ -658,9 +781,6 @@ impl CodeView {
                     .child(tail),
             );
         }
-        if waits {
-            row = row.children(self.waiting_step(call, window, cx));
-        }
         if let Some(note) = &call.note {
             row = row.child(
                 div()
@@ -679,7 +799,28 @@ impl CodeView {
                     .child(note.clone()),
             );
         }
+        if waits {
+            row = row.child(self.waiting_details(session_id, call, window, cx));
+        }
         if open && !waits {
+            if exact_differs {
+                // The exact step, as the helper took it.
+                row = row.child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "code-call-exact-{}",
+                            call.call_id
+                        )))
+                        .test_support()
+                        .w_full()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(call.summary.clone()),
+                );
+            }
             if call.more_changes.is_empty()
                 && let Some(change) = &call.change
             {
@@ -711,7 +852,7 @@ impl CodeView {
         if asking {
             row = row.child(match question {
                 Some(questions) => self.question_card(session_id, &call.call_id, questions, cx),
-                None => self.approval(session_id, mode, call, cx),
+                None => self.approval(session_id, session.mode, call, cx),
             });
         }
         row.into_any_element()
@@ -943,6 +1084,29 @@ impl CodeView {
         }
     }
 
+    /// **Tell it what to do instead**, from a card on the Agents page: opens the agent
+    /// with the box under its waiting step ready for the words.
+    pub(super) fn instead_from_card(
+        &mut self,
+        session_id: &str,
+        call_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.expanded.insert(format!("more:{call_id}"));
+        self.open_agent(session_id, cx);
+        self.open_reply(
+            ReplyBox {
+                session_id: session_id.to_owned(),
+                call_id: call_id.to_owned(),
+                target: ReplyTarget::Instead,
+            },
+            "",
+            window,
+            cx,
+        );
+    }
+
     fn open_reply(
         &mut self,
         reply_box: ReplyBox,
@@ -1046,7 +1210,9 @@ impl CodeView {
                     cx,
                 );
             };
-        // Scoped by the call: two waiting cards must not share one button's state.
+        // The same two answers lead wherever a step waits; the rest sit under More
+        // choices, each with a line on what it does. Scoped by the call: two waiting
+        // cards must not share one button's state.
         let mut buttons = h_flex()
             .id(("code-approval", hash(&call.call_id)))
             .w_full()
@@ -1055,7 +1221,8 @@ impl CodeView {
             .gap(t.space.small);
         let (sid, cid) = (session_id.to_owned(), call.call_id.clone());
         buttons = buttons.child(
-            design::primary_button("code-allow", "Allow", cx)
+            design::primary_button("code-allow", plain::ALLOW.label, cx)
+                .tooltip(plain::ALLOW.explains)
                 .accessibility_label(format!("Allow: {}", call.summary))
                 .on_click(cx.listener(move |view, _, _, cx| {
                     answer(view, CodeAnswer::Allow, &sid, &cid, cx);
@@ -1063,49 +1230,103 @@ impl CodeView {
         );
         let (sid, cid) = (session_id.to_owned(), call.call_id.clone());
         buttons = buttons.child(
-            design::button("code-allow-always", "Always allow", cx)
-                .tooltip("Allow it, and don't ask again for this kind of step in this project.")
-                .accessibility_label(format!("Always allow: {}", call.summary))
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    answer(view, CodeAnswer::AllowAlways, &sid, &cid, cx);
-                })),
-        );
-        if call.kind == CallKind::Change && mode == PermissionMode::Manual {
-            let (sid, cid) = (session_id.to_owned(), call.call_id.clone());
-            buttons = buttons.child(
-                design::button("code-allow-edits", "Allow all edits", cx)
-                    .tooltip("Allow this and future file edits in this session without asking. Commands still ask.")
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        answer(view, CodeAnswer::AllowEdits, &sid, &cid, cx);
-                    })),
-            );
-        }
-        let (sid, cid) = (session_id.to_owned(), call.call_id.clone());
-        buttons = buttons.child(
-            design::button("code-decline", "Decline", cx)
-                .ghost()
+            design::button("code-decline", plain::DONT_ALLOW.label, cx)
+                .tooltip(plain::DONT_ALLOW.explains)
+                // Paired clients identify this action by its original accessible name.
+                .accessibility_label("Decline")
                 .on_click(cx.listener(move |view, _, _, cx| {
                     answer(view, CodeAnswer::Decline, &sid, &cid, cx);
                 })),
         );
-        let (sid, cid) = (session_id.to_owned(), call.call_id.clone());
+        let more_key = format!("more:{session_id}:{}", call.call_id);
+        let more_open = self.expanded.contains(&more_key);
         buttons = buttons.child(
-            design::button("code-instead", "Tell it what to do instead", cx)
-                .ghost()
-                .tooltip("Decline, and say what the helper should do; it carries on from there.")
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.open_reply(
-                        ReplyBox {
-                            session_id: sid.clone(),
-                            call_id: cid.clone(),
-                            target: ReplyTarget::Instead,
-                        },
-                        "",
-                        window,
-                        cx,
-                    );
-                })),
+            design::button(
+                "code-more-choices",
+                if more_open {
+                    plain::FEWER_CHOICES
+                } else {
+                    plain::MORE_CHOICES
+                },
+                cx,
+            )
+            .ghost()
+            .icon(if more_open {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            })
+            .on_click(cx.listener(move |view, _, _, cx| {
+                if !view.expanded.remove(&more_key) {
+                    view.expanded.insert(more_key.clone());
+                }
+                cx.notify();
+            })),
         );
+        let mut more = v_flex().w_full().min_w_0().gap(t.space.small);
+        if more_open {
+            let choice = |button: gpui_kit::component::button::Button,
+                          explains: &'static str,
+                          cx: &mut Context<Self>| {
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(t.space.small)
+                    .child(button)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .sovra_text(TextRole::Caption, cx)
+                            .text_color(t.text_secondary)
+                            .child(explains),
+                    )
+            };
+            let (sid, cid) = (session_id.to_owned(), call.call_id.clone());
+            more = more.child(choice(
+                design::button("code-allow-always", plain::ALWAYS_ALLOW.label, cx)
+                    .accessibility_label(format!("Always allow: {}", call.summary))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        answer(view, CodeAnswer::AllowAlways, &sid, &cid, cx);
+                    })),
+                plain::ALWAYS_ALLOW.explains,
+                cx,
+            ));
+            if call.kind == CallKind::Change && mode == PermissionMode::Manual {
+                let (sid, cid) = (session_id.to_owned(), call.call_id.clone());
+                more = more.child(choice(
+                    design::button("code-allow-edits", plain::ALLOW_ALL_EDITS.label, cx).on_click(
+                        cx.listener(move |view, _, _, cx| {
+                            answer(view, CodeAnswer::AllowEdits, &sid, &cid, cx);
+                        }),
+                    ),
+                    plain::ALLOW_ALL_EDITS.explains,
+                    cx,
+                ));
+            }
+            let (sid, cid) = (session_id.to_owned(), call.call_id.clone());
+            more = more.child(choice(
+                design::button("code-instead", plain::INSTEAD.label, cx).on_click(cx.listener(
+                    move |view, _, window, cx| {
+                        view.open_reply(
+                            ReplyBox {
+                                session_id: sid.clone(),
+                                call_id: cid.clone(),
+                                target: ReplyTarget::Instead,
+                            },
+                            "",
+                            window,
+                            cx,
+                        );
+                    },
+                )),
+                plain::INSTEAD.explains,
+                cx,
+            ));
+        }
         let open = self.reply_box.as_ref().is_some_and(|open| {
             open.call_id == call.call_id && matches!(open.target, ReplyTarget::Instead)
         });
@@ -1113,7 +1334,8 @@ impl CodeView {
             .w_full()
             .min_w_0()
             .gap(t.space.small)
-            .child(buttons);
+            .child(buttons)
+            .child(more);
         if open {
             card = card.child(self.reply_row("What should the helper do instead?", cx));
         }

@@ -9,8 +9,9 @@ use sovra_core::code::agent_talk;
 use sovra_core::code::board::{self, AgentState};
 use sovra_core::code::bring_in::{self, Blocked};
 use sovra_core::code::feature::{self, Feature, Reach, Reached};
+use sovra_core::code::goal::Alike;
 use sovra_core::code::starting_point::{NoCopy, StartingPoint};
-use sovra_core::code::{AgentStart, CodeSessionSummary, inbox::Delivery};
+use sovra_core::code::{AgentStart, CodeSessionSummary, PermissionMode, inbox::Delivery};
 
 use super::{
     Actor, CodeEvent, Event, Events, GitTask, MAX_PROMPT_BYTES, Report, Sender, Template, git,
@@ -51,7 +52,18 @@ impl Talk {
 impl Actor {
     /// Starts a new agent on a task. Making a copy of the project is slow, so it runs
     /// in a task and [`Self::agent_copy_made`] carries on.
-    pub(super) async fn start_agent(&mut self, mut start: AgentStart) -> Result<(), String> {
+    /// `alike` gives it the model, thinking and language of the agent it was asked
+    /// from (a separate goal); `None` follows the project's.
+    pub(super) async fn start_agent(
+        &mut self,
+        mut start: AgentStart,
+        alike: Option<Alike>,
+    ) -> Result<(), String> {
+        if self.updating(&start.folder) {
+            return Err(
+                "Git is updating this project. Wait for it to finish, then try again.".into(),
+            );
+        }
         if start.prompt.trim().is_empty() {
             return Err("Describe what you'd like the agent to do.".into());
         }
@@ -67,19 +79,41 @@ impl Actor {
         if let Some(id) = &start.engine {
             sovra_core::code::engine::engine(id).ok_or("Choose a helper from the list.")?;
         }
+        let home = self
+            .config
+            .as_ref()
+            .and_then(|config| config.home.as_deref())
+            .and_then(Path::to_str);
+        if let Some(reason) = sovra_core::code::projects::typed_folder_problem(&start.folder, home)
+        {
+            return Err(reason.to_owned());
+        }
         start.folder = self.expand_home(start.folder.trim().to_owned());
-        if !start.own_copy {
+        if !Path::new(&start.folder).is_absolute() {
+            return Err("Choose a folder on this computer.".into());
+        }
+        if !tokio::fs::try_exists(&start.folder)
+            .await
+            .map_err(|error| format!("Couldn't check the folder: {error}"))?
+        {
+            if !start.create_folder {
+                if start.starting_point == StartingPoint::Never {
+                    return Err(
+                        "That project folder could not be found. Choose another folder.".into(),
+                    );
+                }
+                self.emit(CodeEvent::AgentFolderMissing { start }).await;
+                return Ok(());
+            }
             tokio::fs::create_dir_all(&start.folder)
                 .await
                 .map_err(|error| format!("Couldn't create the folder {}: {error}", start.folder))?;
-            let folder = start.folder.clone();
-            return self.open_agent(start, folder, None, None).await;
         }
-        // A project that is new today has no folder yet; it gets one, and a starting
-        // point when the person agrees.
-        tokio::fs::create_dir_all(&start.folder)
-            .await
-            .map_err(|error| format!("Couldn't create the folder {}: {error}", start.folder))?;
+        start.create_folder = false;
+        if !start.own_copy {
+            let folder = start.folder.clone();
+            return self.open_agent(start, alike, folder, None, None).await;
+        }
         // Sessions hold resolved paths; the project is recognised by the same one.
         let source = tokio::fs::canonicalize(&start.folder)
             .await
@@ -100,6 +134,7 @@ impl Actor {
                     )
                     .await,
                     start: Box::new(start),
+                    alike,
                 },
                 Err(answer) => Report::AgentCopyRefused {
                     start: Box::new(start),
@@ -125,12 +160,12 @@ impl Actor {
             // Nobody can be asked from a phone: it is told like any start that failed.
             (NoCopyYet::Ask { .. }, StartingPoint::Never | StartingPoint::Save) => {
                 CodeEvent::AgentNotStarted {
-                    title: board::title_for(&start.prompt),
+                    title: sovra_core::code::goal::start_title(&start.prompt),
                     message: NoCopy::NothingSaved.words(),
                 }
             }
             (NoCopyYet::No(reason), StartingPoint::Never) => CodeEvent::AgentNotStarted {
-                title: board::title_for(&start.prompt),
+                title: sovra_core::code::goal::start_title(&start.prompt),
                 message: reason,
             },
             (NoCopyYet::No(reason), StartingPoint::Ask | StartingPoint::Save) => {
@@ -143,6 +178,7 @@ impl Actor {
     pub(super) async fn agent_copy_made(
         &mut self,
         start: AgentStart,
+        alike: Option<Alike>,
         result: Result<git::CreatedWorktree, git::CopyError>,
     ) -> Result<(), String> {
         let created = result.map_err(|error| error.words())?;
@@ -156,7 +192,7 @@ impl Actor {
         let folder = created.folder.to_string_lossy().into_owned();
         let root = created.root.to_string_lossy().into_owned();
         let result = self
-            .open_agent(start, folder, Some(root.clone()), Some(project))
+            .open_agent(start, alike, folder, Some(root.clone()), Some(project))
             .await;
         if result.is_err()
             && !self
@@ -178,6 +214,7 @@ impl Actor {
     async fn open_agent(
         &mut self,
         start: AgentStart,
+        alike: Option<Alike>,
         folder: String,
         worktree_root: Option<String>,
         project: Option<String>,
@@ -190,13 +227,23 @@ impl Actor {
             }
             None => None,
         };
+        // A first request that is `/goal <objective>` starts that goal, as it does
+        // typed in the agent's own box. Another company's tool has no goals: it
+        // gets the words as they were typed.
+        let objective = start
+            .engine
+            .is_none()
+            .then(|| sovra_core::code::goal::start_objective(&start.prompt))
+            .flatten();
         self.open_session(
             folder,
             None,
             Some(Template {
-                title: board::title_for(&start.prompt),
+                title: board::title_for(objective.as_deref().unwrap_or(&start.prompt)),
                 mode: start.mode,
-                model: None,
+                model: alike.as_ref().and_then(|alike| alike.model.clone()),
+                thinking: alike.as_ref().map(|alike| alike.thinking),
+                language: alike.and_then(|alike| alike.language),
                 worktree_root,
                 project,
                 engine: start.engine,
@@ -207,11 +254,20 @@ impl Actor {
         let session = self.book.sessions[0].clone();
         debug_assert_ne!(before.as_deref(), Some(session.id.as_str()));
         self.talk_budget.person_spoke(&session.id);
-        let Err(message) = self.send(session.id.clone(), start.prompt.clone()).await else {
+        let goal = objective.is_some();
+        let sent = match objective {
+            Some(objective) => self.goal_command(session.id.clone(), objective).await,
+            None => self.send(session.id.clone(), start.prompt.clone()).await,
+        };
+        let Err(message) = sent else {
             return Ok(());
         };
-        // The session is there and its request is not lost: it waits in the box.
-        self.keep_draft(&session, start.prompt).await?;
+        // The session is there and its request is not lost: a goal that was saved
+        // waits paused, with the reason and Resume beside it. Its words back in the
+        // box would be taken for a second goal. Any other request waits in the box.
+        if !(goal && self.book.goals.contains_key(&session.id)) {
+            self.keep_draft(&session, start.prompt).await?;
+        }
         Err(message)
     }
 
@@ -356,21 +412,22 @@ impl Actor {
         }
     }
 
-    /// Looks up, once after Sovra starts, what each agent's own copy holds that its
-    /// project does not have yet, so agents that finished before it closed are
-    /// still known to have changed those files.
+    /// Rebuild checkout labels after restart, even for agents whose conversation
+    /// stays closed. Read shared project folders once. Copies need a per-agent
+    /// report of work left to bring in, including forks using the same copy.
     pub(super) fn look_at_copies(&mut self) {
         if std::mem::replace(&mut self.copies_looked_at, true) {
             return;
         }
-        let copies: Vec<(String, PathBuf, PathBuf)> = self
+        let mut folders = std::collections::BTreeSet::new();
+        let agents: Vec<_> = self
             .book
             .sessions
             .iter()
             .filter(|session| !session.archived)
             .filter_map(|session| {
                 let project = board::project_of(session);
-                (project != session.folder).then(|| {
+                (project != session.folder || folders.insert(&session.folder)).then(|| {
                     (
                         session.id.clone(),
                         PathBuf::from(&session.folder),
@@ -379,25 +436,46 @@ impl Actor {
                 })
             })
             .collect();
-        if copies.is_empty() {
+        if agents.is_empty() {
             return;
         }
         let events = self.events.clone();
         self.spawner.spawn(async move {
-            for (session_id, folder, project) in copies {
-                match git::copy_changes(&folder, &project, MAX_COPY_FILES).await {
-                    Ok(Some(files)) => {
-                        let _ = events
-                            .send(Event::Code(CodeEvent::CopyChanges {
-                                session_id: session_id.clone(),
-                                files,
-                            }))
-                            .await;
+            for (session_id, folder, project) in agents {
+                let status = match git::checkout_status(&folder).await {
+                    Ok(status) => status,
+                    Err(error) => {
+                        tracing::debug!(%error, "an agent's folder could not be read");
+                        continue;
                     }
-                    Ok(None) => {}
-                    Err(error) => tracing::debug!(%error, "an agent's copy could not be read"),
+                };
+                if project != folder
+                    && let Some(copy) = &status
+                {
+                    match git::copy_changes(&folder, &project, MAX_COPY_FILES, copy).await {
+                        Ok(files) => {
+                            let _ = events
+                                .send(Event::Code(CodeEvent::CopyChanges {
+                                    session_id: session_id.clone(),
+                                    files,
+                                }))
+                                .await;
+                        }
+                        Err(error) => tracing::debug!(%error, "an agent's copy could not be read"),
+                    }
+                    tell_behind(&events, vec![(session_id.clone(), folder)], &project).await;
                 }
-                tell_behind(&events, vec![(session_id, folder)], &project).await;
+                // A refresh from opening or working in the folder wins over this
+                // initial read, which may have started before the later change.
+                if events.with_board(|board| {
+                    board
+                        .get(&session_id)
+                        .is_some_and(|card| card.saved_point.is_none() && !card.archived)
+                }) {
+                    let _ = events
+                        .send(Event::Code(CodeEvent::Git { session_id, status }))
+                        .await;
+                }
             }
         });
     }
@@ -439,12 +517,17 @@ impl Actor {
                 .map(|index| self.book.sessions[index].mode.freedom())
         };
         // An agent asking before every change after an interruption may not get one
-        // made without asking either.
-        let hold = mode(from)? < mode(&target.id)?
-            || self
-                .live
-                .get(from)
-                .is_some_and(|live| live.shared.careful());
+        // made without asking either. An Auto agent never waits on the person: they
+        // chose to have it run every step without asking.
+        let from_auto = self
+            .index(from)
+            .is_ok_and(|index| self.book.sessions[index].mode == PermissionMode::Auto);
+        let hold = !from_auto
+            && (mode(from)? < mode(&target.id)?
+                || self
+                    .live
+                    .get(from)
+                    .is_some_and(|live| live.shared.careful()));
         if self.paused_background.contains(&target.id) {
             return Err(
                 "The person stopped that agent. Only they can start it again; tell them instead."
@@ -556,6 +639,10 @@ impl Actor {
         if working_there {
             return Err(bring_in::WORKING_IN_PROJECT.into());
         }
+        self.emit(CodeEvent::CopyWorkStarted {
+            session_id: session_id.clone(),
+        })
+        .await;
         if self.git_busy(&session_id) || self.project_git_busy(&session_id, &project) {
             self.emit(CodeEvent::GitFailed {
                 session_id,
@@ -582,10 +669,13 @@ impl Actor {
                     })
             };
             let event = match saved.await {
-                Ok(files) => CodeEvent::ProjectChangesSaved {
-                    session_id: id,
-                    files,
-                },
+                Ok(files) => {
+                    tell_project_status(&events, &project).await;
+                    CodeEvent::ProjectChangesSaved {
+                        session_id: id,
+                        files,
+                    }
+                }
                 Err(message) => CodeEvent::GitFailed {
                     session_id: id,
                     message,
@@ -616,6 +706,10 @@ impl Actor {
                 "Wait for this agent to finish, or stop it, then bring its work in.".into(),
             );
         }
+        self.emit(CodeEvent::CopyWorkStarted {
+            session_id: session_id.clone(),
+        })
+        .await;
         if self.git_busy(&session_id) {
             self.emit(CodeEvent::GitFailed {
                 session_id,
@@ -648,12 +742,23 @@ impl Actor {
             .collect();
         let events = self.events.clone();
         let id = session_id.clone();
+        // The checkpoint keeps the whole request, not the title shortened with "…".
+        let first_request = self
+            .events
+            .transcript(&session_id, None)
+            .entries
+            .iter()
+            .find_map(|entry| match entry {
+                sovra_core::code::CodeEntry::Prompt(text) => Some(text.clone()),
+                _ => None,
+            });
+        let name = board::checkpoint_name(&session.title, first_request.as_deref());
         let task = self.spawner.spawn(async move {
             let folder = PathBuf::from(&session.folder);
             let project = PathBuf::from(&project);
-            let outcome = git::bring_in(&folder, &project, &session.title).await;
+            let outcome = git::bring_in(&folder, &project, &name).await;
             // The fresh status first, as every git action reports (see `start_git`).
-            if let Ok(status) = git::status(&folder).await {
+            if let Ok(status) = git::checkout_status(&folder).await {
                 let _ = events
                     .send(Event::Code(CodeEvent::Git {
                         session_id: id.clone(),
@@ -663,10 +768,13 @@ impl Actor {
             }
             let brought = outcome.is_ok();
             let event = match outcome {
-                Ok(into) => CodeEvent::BroughtIn {
-                    session_id: id,
-                    into,
-                },
+                Ok(into) => {
+                    tell_project_status(&events, &project).await;
+                    CodeEvent::BroughtIn {
+                        session_id: id,
+                        into,
+                    }
+                }
                 Err(git::NotBroughtIn::Said(message)) => CodeEvent::GitFailed {
                     session_id: id,
                     message,
@@ -715,6 +823,25 @@ pub(super) async fn tell_behind(events: &Events, copies: Vec<(String, PathBuf)>,
             Ok(None) => {}
             Err(error) => tracing::debug!(%error, "an agent's copy could not be compared"),
         }
+    }
+}
+
+/// A successful save or bring-in changed the destination too. A single
+/// read updates every project-folder card through the shared board reducer.
+async fn tell_project_status(events: &Events, project: &Path) {
+    let agent = events.with_board(|board| {
+        board
+            .cards()
+            .into_iter()
+            .find(|card| Path::new(&card.folder) == project)
+            .map(|card| card.id.clone())
+    });
+    if let Some(session_id) = agent
+        && let Ok(status) = git::checkout_status(project).await
+    {
+        let _ = events
+            .send(Event::Code(CodeEvent::Git { session_id, status }))
+            .await;
     }
 }
 

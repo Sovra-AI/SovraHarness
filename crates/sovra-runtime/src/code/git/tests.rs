@@ -100,11 +100,16 @@ async fn new_worktrees_nest_under_the_main_repository_and_stay_out_of_its_status
         folder.canonicalize().expect("canonical"),
         expected_root.join("app").canonicalize().expect("canonical")
     );
-    let tree = status(&folder)
+    let tree = checkout_status(&folder)
         .await
         .expect("status")
         .expect("a repository");
     assert_eq!(tree.branch.as_deref(), Some("feat/a"));
+    let linked = Path::new(tree.linked_root.as_deref().expect("linked worktree"));
+    assert_eq!(
+        linked.canonicalize().unwrap(),
+        expected_root.canonicalize().unwrap()
+    );
 
     // A worktree made from inside another worktree still nests under the main one.
     let second = new_worktree(&folder, "feat/b")
@@ -194,16 +199,15 @@ async fn a_copy_of_one_folder_of_a_repository_names_its_changes_from_that_folder
     std::fs::write(tree.join("web/src/app.txt"), "two\n").unwrap();
     std::fs::write(tree.join("README.md"), "changed\n").unwrap();
 
-    let files = copy_changes(&tree.join("web"), &root.join("web"), 10)
+    let checkout = status(&tree).await.expect("git").expect("a copy");
+    let files = copy_changes(&tree.join("web"), &root.join("web"), 10, &checkout)
         .await
-        .expect("git")
-        .expect("a copy");
+        .expect("git");
     assert_eq!(files, ["saved.txt", "src/app.txt"]);
     // From the top of a copy everything is named as before.
-    let all = copy_changes(&tree, &root, 10)
+    let all = copy_changes(&tree, &root, 10, &checkout)
         .await
-        .expect("git")
-        .expect("a copy");
+        .expect("git");
     assert_eq!(all, ["README.md", "web/saved.txt", "web/src/app.txt"]);
 }
 

@@ -485,7 +485,7 @@ fn an_edit_inside_the_project_follows_sovras_permission_setting() {
 }
 
 #[test]
-fn an_edit_outside_the_project_never_passes_unasked() {
+fn an_edit_outside_the_project_asks_except_in_auto() {
     let mut fold = Fold::new(ROOT);
     let ask = ask(
         &mut fold,
@@ -500,8 +500,10 @@ fn an_edit_outside_the_project_never_passes_unasked() {
             "/home/ada/.zshrc".into()
         ))]
     );
-    assert_ne!(verdict(&ask, PermissionMode::Auto), Decision::Allow);
+    // Auto runs every step without asking; the careful modes still ask.
+    assert_eq!(verdict(&ask, PermissionMode::Auto), Decision::Allow);
     assert_ne!(verdict(&ask, PermissionMode::AcceptEdits), Decision::Allow);
+    assert_ne!(verdict(&ask, PermissionMode::Manual), Decision::Allow);
 }
 
 #[test]
@@ -802,7 +804,11 @@ fn a_file_named_only_in_the_request_is_still_judged_by_its_place() {
         &mut fold,
         json!({ "toolCallId": "o2", "kind": "edit", "title": "x", "rawInput": { "file_path": "/etc/hosts" } }),
     );
-    assert_ne!(verdict(&outside, PermissionMode::Auto), Decision::Allow);
+    assert!(matches!(
+        verdict(&outside, PermissionMode::AcceptEdits),
+        Decision::Ask(_)
+    ));
+    assert_eq!(verdict(&outside, PermissionMode::Auto), Decision::Allow);
 }
 
 /// What the board asks the person once `tool` waits for an answer.
@@ -887,6 +893,36 @@ fn a_step_says_which_folder_it_runs_in_and_every_file_it_changes() {
     assert_eq!(paths, ["a.py", "b.py"]);
 }
 
+/// Grok's command card once read `variant: Bash` and `is_background: false` above
+/// the command: its own bookkeeping, which nobody can judge. Only what changes what
+/// runs is said, in words.
+#[test]
+fn an_engines_own_command_fields_are_not_shown_to_the_person() {
+    let plain = asked(json!({
+        "toolCallId": "g", "kind": "execute", "title": "Bash",
+        "rawInput": {
+            "command": "python3 notes.py count",
+            "variant": "Bash",
+            "is_background": false,
+            "timeout": 120_000,
+        },
+    }))
+    .whole();
+    assert_eq!(plain, "Run python3 notes.py count");
+    let background = asked(json!({
+        "toolCallId": "h", "kind": "execute", "title": "Bash",
+        "rawInput": { "command": "npm run dev", "is_background": true, "variant": "PowerShell" },
+    }))
+    .whole();
+    assert!(
+        background.contains("It keeps running in the background."),
+        "{background}"
+    );
+    // A shell other than the usual one changes what the words mean, so it stays.
+    assert!(background.contains("variant: PowerShell"), "{background}");
+    assert!(!background.contains("is_background"), "{background}");
+}
+
 #[test]
 fn an_answered_step_goes_back_to_its_one_line() {
     let mut fold = Fold::new(ROOT);
@@ -944,7 +980,10 @@ fn a_tool_that_takes_a_command_is_asked_with_its_name_and_everything_it_is_given
     .whole();
     assert!(command.ends_with("\n\nRun make"), "{command}");
     assert!(command.contains("env: {\"DESTDIR\":\"/\"}"), "{command}");
-    assert!(command.contains("run_in_background: true"), "{command}");
+    assert!(
+        command.contains("It keeps running in the background."),
+        "{command}"
+    );
     assert!(!command.contains("Build it"), "{command}");
 }
 

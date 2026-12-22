@@ -1,4 +1,6 @@
 {
+  "git_available": true,
+  "git": null,
   "agents": [
     {
       "asks": [
@@ -9,8 +11,11 @@
           "why": null
         }
       ],
+      "behind": false,
+      "blocked": null,
       "branch": null,
       "changing_now": 0,
+      "copy_note": null,
       "doing": "Run npm install",
       "files_changed": 0,
       "held": 0,
@@ -19,17 +24,22 @@
       "label": "Needs you",
       "last_active_ms": 1765340540000,
       "last_words": "",
+      "model": null,
       "next": null,
       "number": 1,
       "own_copy": true,
       "plan": null,
       "project": "shop",
+      "project_folder": "/home/me/shop",
       "shared_files": 0,
       "since_ms": 1765340540000,
       "state": "needs_you",
       "steps": 0,
+      "thinking": "Think a little",
       "title": "Fix the login page",
-      "waiting": 0
+      "to_bring_in": true,
+      "waiting": 0,
+      "worktree": "/trees/login"
     },
     {
       "asks": [
@@ -55,8 +65,11 @@
           ]
         }
       ],
+      "behind": false,
+      "blocked": null,
       "branch": null,
       "changing_now": 0,
+      "copy_note": null,
       "doing": "Which currency should prices use?",
       "files_changed": 0,
       "held": 0,
@@ -65,17 +78,174 @@
       "label": "Needs you",
       "last_active_ms": 1765340600000,
       "last_words": "",
+      "model": null,
       "next": null,
       "number": 2,
       "own_copy": true,
       "plan": null,
       "project": "shop",
+      "project_folder": "/home/me/shop",
       "shared_files": 0,
       "since_ms": 1765340600000,
       "state": "needs_you",
       "steps": 0,
+      "thinking": "Think a little",
       "title": "Add prices",
+      "to_bring_in": true,
+      "waiting": 0,
+      "worktree": "/trees/prices"
+    },
+    {
+      "asks": [],
+      "branch": null,
+      "changing_now": 0,
+      "doing": "The AI service sent nothing for 2 minutes, so Sovra stopped waiting. Send the request again; if it keeps happening, pick another model under More.",
+      "files_changed": 0,
+      "held": 1,
+      "helper": "Sovra",
+      "id": "deploy",
+      "label": "Couldn't finish",
+      "last_active_ms": 1765341620000,
+      "last_words": "Uploading the shop now.",
+      "model": "qwen3-coder",
+      "next": {
+        "held": true,
+        "id": 9,
+        "text": "From agent 5: run this first\n```sh\nnpm run build\n```"
+      },
+      "number": 8,
+      "own_copy": false,
+      "plan": null,
+      "project": "shop",
+      "project_folder": "/home/me/shop",
+      "shared_files": 0,
+      "since_ms": 1765341620000,
+      "state": "stuck",
+      "steps": 0,
+      "thinking": "Think hard",
+      "title": "Put the shop online",
       "waiting": 0
+    },
+    {
+      "asks": [],
+      "behind": true,
+      "blocked": null,
+      "branch": null,
+      "changing_now": 0,
+      "copy_note": null,
+      "doing": "Finished",
+      "files_changed": 0,
+      "held": 0,
+      "helper": "Sovra",
+      "id": "footer",
+      "label": "Finished",
+      "last_active_ms": 1765341380000,
+      "last_words": "",
+      "model": null,
+      "next": null,
+      "number": 7,
+      "own_copy": true,
+      "plan": null,
+      "project": "shop",
+      "project_folder": "/home/me/shop",
+      "shared_files": 0,
+      "since_ms": 1765341380000,
+      "state": "finished",
+      "steps": 0,
+      "thinking": "Think a little",
+      "title": "Write the footer",
+      "to_bring_in": true,
+      "waiting": 0,
+      "worktree": "/trees/footer"
+    },
+    {
+      "asks": [],
+      "behind": false,
+      "blocked": {
+        "agents": [],
+        "files": [
+          "notes.txt",
+          "src/cart.js"
+        ],
+        "kind": "unsaved",
+        "question": "Save these changes in “shop”? Sovra keeps the files below exactly as they are now in the project's own saved history, so the agent's work can be brought in after them. Nothing else is saved, and the files themselves do not change.\n\n• notes.txt\n• src/cart.js",
+        "words": "The project folder has changes that are not saved yet in notes.txt and src/cart.js, and “Add a cart” changed those files too. Nothing in the project was changed. Save those changes first, then bring this work in."
+      },
+      "branch": null,
+      "changing_now": 0,
+      "copy_note": {
+        "ok": false,
+        "text": "Bringing this work in stopped part way, so Sovra undid it. The project is exactly as it was. Try Bring into project again."
+      },
+      "doing": "Finished",
+      "files_changed": 0,
+      "held": 0,
+      "helper": "Sovra",
+      "id": "cart",
+      "label": "Finished",
+      "last_active_ms": 1765341080000,
+      "last_words": "",
+      "model": null,
+      "next": null,
+      "number": 6,
+      "own_copy": true,
+      "plan": null,
+      "project": "shop",
+      "project_folder": "/home/me/shop",
+      "shared_files": 0,
+      "since_ms": 1765341080000,
+      "state": "finished",
+      "steps": 0,
+      "thinking": "Think a little",
+      "title": "Add a cart",
+      "to_bring_in": true,
+      "waiting": 0,
+      "worktree": "/trees/cart"
+    },
+    {
+      "asks": [],
+      "behind": false,
+      "blocked": {
+        "agents": [
+          "Fix the login page"
+        ],
+        "files": [
+          "src/header.html",
+          "src/site.css"
+        ],
+        "kind": "clash",
+        "words": "“Write the header” and “Fix the login page”'s work, already in the project, changed the same lines in src/header.html and src/site.css. Nothing in the project was changed. Ask “Write the header” to fit its work to the project, then bring it in again."
+      },
+      "branch": null,
+      "changing_now": 0,
+      "copy_note": {
+        "ok": false,
+        "text": "“Write the header” and “Fix the login page”'s work, already in the project, changed the same lines in src/header.html and src/site.css. Nothing in the project was changed. Ask “Write the header” to fit its work to the project, then bring it in again."
+      },
+      "doing": "Finished",
+      "files_changed": 0,
+      "held": 0,
+      "helper": "Sovra",
+      "id": "header",
+      "label": "Finished",
+      "last_active_ms": 1765340840000,
+      "last_words": "",
+      "model": null,
+      "next": null,
+      "number": 5,
+      "own_copy": true,
+      "plan": null,
+      "project": "shop",
+      "project_folder": "/home/me/shop",
+      "shared_files": 0,
+      "since_ms": 1765340840000,
+      "state": "finished",
+      "steps": 0,
+      "thinking": "Think a little",
+      "title": "Write the header",
+      "to_bring_in": true,
+      "waiting": 0,
+      "worktree": "/trees/header"
     },
     {
       "asks": [],
@@ -89,22 +259,28 @@
       "label": "Finished",
       "last_active_ms": 1765340720000,
       "last_words": "All 12 tests pass.",
+      "model": null,
       "next": null,
       "number": 4,
       "own_copy": false,
       "plan": null,
       "project": "shop",
+      "project_folder": "/home/me/shop",
       "shared_files": 0,
       "since_ms": 1765340720000,
       "state": "finished",
       "steps": 0,
+      "thinking": "Think a little",
       "title": "Write the tests",
       "waiting": 0
     },
     {
       "asks": [],
+      "behind": false,
+      "blocked": null,
       "branch": null,
       "changing_now": 1,
+      "copy_note": null,
       "doing": "Run npm test",
       "feature": {
         "goal": "Let people find things in the shop",
@@ -117,6 +293,7 @@
       "label": "Working",
       "last_active_ms": 1765340480000,
       "last_words": "",
+      "model": null,
       "next": {
         "held": true,
         "id": 7,
@@ -129,12 +306,16 @@
         "total": 2
       },
       "project": "shop",
+      "project_folder": "/home/me/shop",
       "shared_files": 0,
       "since_ms": 1765340240000,
       "state": "working",
       "steps": 1,
+      "thinking": "Think a little",
       "title": "Search box",
-      "waiting": 1
+      "to_bring_in": true,
+      "waiting": 1,
+      "worktree": "/trees/search"
     }
   ],
   "helpers": [
@@ -163,6 +344,12 @@
       "label": "Not on this computer",
       "name": "OpenCode",
       "state": "not_installed"
+    },
+    {
+      "id": "antigravity",
+      "label": "Not on this computer",
+      "name": "Antigravity",
+      "state": "not_installed"
     }
   ],
   "loading": false,
@@ -175,6 +362,6 @@
       "name": "shop"
     }
   ],
-  "total": 4,
+  "total": 8,
   "working": 1
 }

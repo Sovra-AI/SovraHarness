@@ -2,6 +2,8 @@
 //! worktrees. Arguments go straight to `git` (never through a shell), prompts are
 //! off, output is bounded and the whole process group ends on timeout or drop.
 
+pub(super) mod merge;
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -226,18 +228,131 @@ pub(super) async fn status(dir: &Path) -> Result<Option<GitStatus>, String> {
     }
 }
 
+/// Read the checkout root for display only. The ownership checks used when
+/// removing a copy always remain separate. Read the branch and files last so
+/// that a concurrent switch is reflected after the metadata lookup.
+pub(super) async fn checkout_status(dir: &Path) -> Result<Option<GitStatus>, String> {
+    let paths = git(
+        dir,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--git-dir",
+            "--git-common-dir",
+        ],
+        QUICK,
+    )
+    .await?;
+    if not_a_repository(&paths) {
+        return Ok(None);
+    }
+    let mut checkout = status(dir).await?;
+    if paths.success
+        && let Some(status) = &mut checkout
+    {
+        status.identify_worktree(&paths.stdout);
+    }
+    Ok(checkout)
+}
+
+/// Read Git's local records. No fetch, checkout, index refresh or file monitor.
+/// Never use a worktree path reported by Git to select a new working directory:
+/// status runs only in the project itself and folders already opened in Code.
+pub(super) async fn overview(
+    dir: &Path,
+    checkouts: &[String],
+) -> Result<Option<sovra_core::code::git_map::Repository>, String> {
+    tokio::time::timeout(QUICK, read_overview(dir, checkouts))
+        .await
+        .map_err(|_| "Checking the worktrees took too long. Try refreshing.".to_owned())?
+}
+
+async fn read_overview(
+    dir: &Path,
+    checkouts: &[String],
+) -> Result<Option<sovra_core::code::git_map::Repository>, String> {
+    use sovra_core::code::git_map::Repository;
+    const LOCAL: &[(&str, &str)] = &[("GIT_NO_LAZY_FETCH", "1")];
+    let root = git_with(dir, LOCAL, &["rev-parse", "--show-toplevel"], QUICK).await?;
+    if not_a_repository(&root) {
+        return Ok(None);
+    }
+    if !root.success {
+        return Err(failure(&root));
+    }
+    let root = root.stdout.strip_suffix('\n').unwrap_or(&root.stdout);
+    let listed = git_with(
+        dir,
+        LOCAL,
+        &["worktree", "list", "--porcelain", "-z"],
+        QUICK,
+    )
+    .await?;
+    if !listed.success {
+        return Err(failure(&listed));
+    }
+    let refs = git_with(dir, LOCAL, &[
+        "for-each-ref", "--count=10001",
+        "--format=%(refname:lstrip=2)%00%(objectname:short=8)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(subject)",
+        "refs/heads/",
+    ], QUICK).await?;
+    if !refs.success {
+        return Err(failure(&refs));
+    }
+    let mut repo = Repository::parse(root, &listed.stdout, &refs.stdout)?;
+    // One checkout may contain many agents. Query it just once and cap how
+    // many separate status calls even a very large project can require.
+    let mut remaining = 24;
+    for (index, row) in repo.rows.iter_mut().take(repo.worktrees).enumerate() {
+        let Some(tree) = &row.worktree else { continue };
+        let folder = if index == 0 {
+            dir
+        } else if let Some(known) = checkouts
+            .iter()
+            .find(|known| Path::new(known) == Path::new(&tree.path))
+        {
+            Path::new(known)
+        } else {
+            continue;
+        };
+        if remaining == 0 {
+            break;
+        }
+        remaining -= 1;
+        let status = git_with(
+            folder,
+            LOCAL,
+            &[
+                "-c",
+                "core.fsmonitor=false",
+                "status",
+                "--porcelain=v2",
+                "--branch",
+                "--untracked-files=all",
+                "-z",
+            ],
+            QUICK,
+        )
+        .await;
+        match status {
+            Ok(output) if output.success => row.set_status(&GitStatus::parse(&output.stdout)),
+            _ => row.changes = Some("Couldn’t check local changes".to_owned()),
+        }
+    }
+    Ok(Some(repo))
+}
+
 /// The files in the copy at `folder` that the project it was copied from does not
 /// have: what is changed and not saved there, and what its branch holds since it
-/// left the project's. Relative to `folder`, at most `max`. `None` when the copy
-/// is not a git folder any more.
+/// left the project's. Reuses the checkout status already read for the board.
+/// Relative to `folder`, at most `max`.
 pub(super) async fn copy_changes(
     folder: &Path,
     project: &Path,
     max: usize,
-) -> Result<Option<Vec<String>>, String> {
-    let Some(copy) = status(folder).await? else {
-        return Ok(None);
-    };
+    copy: &GitStatus,
+) -> Result<Vec<String>, String> {
     // Git names files from the top of the copy. A project that is one folder of a
     // larger repository has its agent in that folder of the copy, and the agent's
     // steps name files from there: so does this, leaving out the rest of the copy.
@@ -249,7 +364,7 @@ pub(super) async fn copy_changes(
     };
     let mut files: Vec<String> = copy
         .files
-        .into_iter()
+        .iter()
         .filter_map(|file| file.path.strip_prefix(place.as_str()).map(str::to_owned))
         .collect();
     // The project's commit is in the copy's store too: they are one repository.
@@ -282,7 +397,7 @@ pub(super) async fn copy_changes(
     files.sort();
     files.dedup();
     files.truncate(max);
-    Ok(Some(files))
+    Ok(files)
 }
 
 /// Largest file a review shows line by line.

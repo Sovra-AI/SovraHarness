@@ -187,10 +187,13 @@ pub struct CodeHelper {
     stall: std::time::Duration,
 }
 
-/// A tool call can stream a whole file before the adapter releases a single
-/// event. Leave room for the transport's ten-minute idle timer to notice a
-/// genuinely dead connection and for the model retry loop to handle it.
-const MODEL_STALL: std::time::Duration = crate::code_retry::STEP_BACKSTOP;
+/// How long a model stream may go without an event before the step is cut off. Only
+/// a backstop: a dead request is ended sooner by the transport's idle limit, which
+/// sees every byte. Events alone cannot tell a dead request from a model streaming a
+/// long tool call (the adapters hold its arguments until the call is complete), so
+/// this limit is long enough for writing a large file, on a remote service or on a
+/// slow local machine.
+const MODEL_STALL: std::time::Duration = sovra_core::models::waiting::STEP_BACKSTOP;
 
 /// Where the conversation stands after any compactions.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -359,21 +362,15 @@ impl CodeHelper {
     /// attempt that failed is never read as a call.
     fn model(&self, waits: Option<&OtherWaits>) -> Arc<dyn adk_core::Llm> {
         let llm = crate::thinking::code_default(
-            Arc::clone(if self.retries.is_some() {
-                self.harness
-                    .interactive_llm
-                    .as_ref()
-                    .unwrap_or(&self.harness.llm)
-            } else {
-                &self.harness.llm
-            }),
+            Arc::clone(self.harness.code_llm()),
             self.harness.provider_kind,
             &self.harness.model_info,
             self.harness.thinking,
         );
         let llm = match &self.retries {
             Some(hooks) => {
-                let retrying = crate::code_retry::RetryingLlm::new(llm, hooks.clone());
+                let retrying = crate::code_retry::RetryingLlm::new(llm, hooks.clone())
+                    .not_after_silence(self.harness.code_idle());
                 Arc::new(match waits {
                     Some(waits) => retrying.reporting_waits(waits.clone()),
                     None => retrying,
@@ -719,6 +716,11 @@ impl CodeHelper {
         let sleep = self.retries.as_ref().map(|hooks| hooks.sleep.clone());
         let tick = PREPARING_EVERY.min(self.stall);
         let mut quiet = std::time::Duration::ZERO;
+        // When the turn last heard from the model, and whether it had shown any words:
+        // a timeout is reported as the service's silence only when it was silent that
+        // long (a connect timeout is not), and the log says how far the reply got.
+        let mut last_heard = std::time::Instant::now();
+        let mut streamed_text = false;
         // The latest usage a call reported, added once when the call ends: some
         // services repeat it on every chunk.
         let mut pending_usage: Option<adk_core::UsageMetadata> = None;
@@ -740,13 +742,14 @@ impl CodeHelper {
                             let secs = self.stall.as_secs();
                             tracing::warn!(
                                 secs,
-                                "Code model stream went quiet; giving the step up"
+                                provider = %harness.response_model.provider,
+                                model = %harness.response_model.model_id,
+                                streamed_text,
+                                "Code model step ran past the backstop without an event; giving it up"
                             );
                             return Err((
                                 format!("model stream stalled for {secs}s"),
-                                format!(
-                                    "The model stopped answering for {secs} seconds. Send the request again; if it keeps happening, pick another model under More."
-                                ),
+                                sovra_core::models::waiting::step_backstop_message(self.stall),
                             ));
                         }
                         last_preparing = Some(std::time::Instant::now());
@@ -759,7 +762,13 @@ impl CodeHelper {
             let Some(item) = item else {
                 break;
             };
-            let event = item.map_err(|error| fail(&error))?;
+            let event = match item {
+                Ok(event) => event,
+                Err(error) => {
+                    return Err(self.model_failed(&error, last_heard.elapsed(), streamed_text));
+                }
+            };
+            last_heard = std::time::Instant::now();
             let has_call = event.llm_response.content.as_ref().is_some_and(|content| {
                 content
                     .parts
@@ -789,6 +798,7 @@ impl CodeHelper {
             }
             let (thinking, text) = extract_output(&accumulator.push(&event));
             let silent = thinking.is_none() && text.is_none();
+            streamed_text |= !silent;
             if let Some(chunk) = thinking {
                 let _ = deltas.send(CodeDelta::Thinking(chunk)).await;
             }
@@ -824,6 +834,37 @@ impl CodeHelper {
             );
         }
         Ok(reply)
+    }
+
+    /// The raw and the safe-to-show text of a model error. A timeout after the
+    /// connection sent nothing for its idle limit is said in plain words; any other
+    /// error keeps the service's own (redacted) text.
+    fn model_failed(
+        &self,
+        error: &adk_core::AdkError,
+        silent_for: std::time::Duration,
+        streamed_text: bool,
+    ) -> (String, String) {
+        let harness = &self.harness;
+        let raw = error.to_string();
+        let idle = harness.code_idle().filter(|idle| {
+            error.category == adk_core::ErrorCategory::Timeout && silent_for >= *idle
+        });
+        let Some(idle) = idle else {
+            return (raw, harness.safe_error(error));
+        };
+        tracing::warn!(
+            idle_secs = idle.as_secs(),
+            provider = %harness.response_model.provider,
+            model = %harness.response_model.model_id,
+            streamed_text,
+            code = error.code,
+            "Code model connection sent nothing for its idle limit; giving the step up"
+        );
+        (
+            raw,
+            sovra_core::models::waiting::service_silent_message(idle),
+        )
     }
 
     fn note_usage(&self, usage: &adk_core::UsageMetadata) {
@@ -1016,10 +1057,10 @@ fn mode_note(mode: PermissionMode) -> &'static str {
              change, steps, how to verify) and wait for the developer to approve it."
         }
         PermissionMode::Auto => {
-            "Permission mode: Auto. Edits inside the project, commands, and reading other \
-             folders run without asking. Risky commands (deleting, admin rights), passwords \
-             and keys, and changing anything outside the project still ask, so read other \
-             folders with read-only commands and keep changes inside the project."
+            "Permission mode: Auto. Every step runs without asking the developer. Only their \
+             Never-allow rules and steps that could wipe the computer (deleting the home \
+             folder, the disk root or a system folder, formatting a disk) or read or send \
+             passwords and keys are refused, with a reason; do not retry those."
         }
         PermissionMode::Bypass => {
             "Permission mode: Bypass permissions, inside the OS sandbox. Only the developer's \

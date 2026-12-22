@@ -56,8 +56,11 @@ call. Small steps (reads, a one-line file) fit and worked, which is why it looke
       while its stream is silent (the headers are back, so the body is streaming) and
       sends `CodeDelta::Preparing` per tick, which sets `Live::Preparing`; the same
       ticks make up the stall bound.
-- [x] A stream that goes quiet for two minutes (no event at all) ends the step with a
-      plain error and a retry hint instead of holding the turn open (`MODEL_STALL`).
+- [x] A dead request ends the step with a plain error and a retry hint instead of
+      holding the turn open: the transport's idle limit (2 minutes with no byte at
+      all, 10 minutes for a server on this computer; not retried) ends it, and
+      `MODEL_STALL` (15 minutes without an event) is only a backstop, because the
+      adapters yield no event while tool-call arguments stream.
 - [ ] Surface the finish reason on the row: `max_tokens` → "cut off at the model's
       output limit" (and nudge with that wording), `permission_denied` → "declined".
 - [ ] When a tool call is declined, cancel the remaining calls of that step (OpenCode)

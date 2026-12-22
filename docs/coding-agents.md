@@ -1,7 +1,7 @@
 # Many coding agents at once
 
 Code is one place to run as many coding agents as you like. Each can be a
-different program (Claude, Codex, Grok, OpenCode or Sovra's own helper), in the
+different program (Claude, Codex, Grok, OpenCode, Antigravity or Sovra's own helper), in the
 same project or in different ones. This guide says how it works for the person
 using it, then records the plan behind it: what was wrong, what was researched,
 what was decided and what is still open. The rest of the Code tab is in
@@ -10,8 +10,10 @@ what was decided and what is still open. The rest of the Code tab is in
 ## Using it
 
 1. **New agent** (⌘⇧N, or Ctrl+Shift+N). Say what it should do, pick who does the
-   work, and press **Start**. The project and how much the agent asks first are filled
-   in from the last agent in that project. **Start and add another** keeps the page
+   work, and press **Start**. Check the project before you start. Choosing a different
+   project fills in its last agent’s helper and permission setting. **Another folder…**
+   starts with **Sovra** and **Ask first**. You can change both here.
+   **Start and add another** keeps the page
    open for the next one. `/new-agent fix the login page` does the same from chat or
    from Code's own message box.
    With no project yet, the same page asks for its folder. **Another folder…** opens
@@ -43,16 +45,19 @@ what was decided and what is still open. The rest of the Code tab is in
    Each question takes the keyboard when it opens: Tab reaches its answers, Enter
    presses the one in focus, and Esc starts nothing. Enter alone does not answer,
    so a second press of Enter after **Start** saves nothing.
-3. **Agents** (⌘⇧A, or Ctrl+Shift+A, or `/coding-agents`) shows every agent side
-   by side, each in its own live pane: what it is writing and doing, what it waits
+3. **Agents** (⌘⇧A, or Ctrl+Shift+A, or `/coding-agents`) shows every agent of
+   the project in front side by side, each in its own live pane: what it is writing and doing, what it waits
    for, and a box to write to it. You need not open an agent to follow it, answer
    it or steer it. See [The Agents page](#the-agents-page).
 4. **Notifications.** The bell, the computer's own notification and a connected
    phone say when an agent needs your OK, has a question, finished or got stuck.
-   Clicking one opens that agent. Looking at an agent clears its news.
+   Clicking one opens that agent, and switches to its project when it is another
+   one. Looking at an agent clears its news.
 5. **Bring into project.** Offered each time an agent in its own copy finishes, on
-   its pane and under its conversation (or `/bring-in 2` for agent 2), this adds its
-   changes to the project. If it changed nothing, Sovra says there is nothing new to
+   its pane and under its conversation (or `/bring-in 2` for agent 2). On the
+   computer, check the destination folder and the examples of files the agent
+   worked on. Choose **Cancel** to leave everything alone, or **Bring into project**
+   to include all the work from this copy. If it changed nothing, Sovra says there is nothing new to
    bring in and stops offering it. Uncommitted work is committed first, without what
    tools leave behind and make again (`__pycache__`, `node_modules`, test caches).
    When something stands in the way, the project is left exactly as it was and the
@@ -62,6 +67,35 @@ what was decided and what is still open. The rest of the Code tab is in
 
 The two shortcuts work anywhere in Code, including straight after Code opens and
 after a panel such as **Terminal** is closed.
+
+### Where each agent works
+
+In **Code**, open **Projects** to change folders. If two projects are called
+`shop`, the list shows what tells them apart, such as `north/shop` and
+`south/shop`. Hover over a project for the full path. **All projects** shows
+agents from every folder together.
+
+Read the line under an agent's name in the list or on its pane. **Project**
+means it uses the project's folder directly. **Own copy** means it works
+separately. **Worktree** means you opened a linked Git folder directly.
+It stays yours, so you can work in it without giving Sovra control of
+its removal. If the folder has Git history, the line also shows the current
+branch, such as `feature/maps`. **Detached at** followed by a short code
+means the folder is on a specific saved version. A folder without Git just
+says **Project folder**.
+
+Open the agent and choose **More** for its full folder path, the name of
+its branch, and its shared goal if it has one. An own copy's path is marked
+**Worktree**. The unsaved count covers the whole checkout, including edits
+made by anyone else using it. See **Saving your work** for the files.
+After switching branches outside Sovra, choose **Advanced → Check again**
+to refresh. **Advanced** also shows the branch it tracks and how
+many saved changes it is ahead or behind, when available. This reads
+local Git information without contacting a server. Agents in the same
+folder share a branch, while other copies keep theirs. See [Git's status guide](https://git-scm.com/docs/git-status)
+and [worktree guide](https://git-scm.com/docs/git-worktree). Sovra uses
+[Git's folder information](https://git-scm.com/docs/git-rev-parse) to
+identify linked folders, including when you open a subfolder.
 
 ### When work can't go in yet
 
@@ -186,7 +220,12 @@ starting point every copy is made from.
 
 ## Signing in to a helper
 
-Sovra, Claude, Codex, Grok and OpenCode each stand in one of three states: ready,
+For **Google Antigravity**, open **Code → New agent → Who does the work**
+and choose **Antigravity**. For an existing agent, use **More → Who does the
+coding** or type `/coding-helper antigravity`. The [setup guide](code-tab.md#google-antigravity)
+explains how to install it and what its own permissions allow.
+
+Sovra, Claude, Codex, Grok, OpenCode and Antigravity each stand in one of three states: ready,
 needs sign-in, or not on this computer. Sovra learns that a helper needs sign-in
 from the helper itself: when the list of helpers is checked it starts each helper's
 program that is already on this computer and asks it to open an empty conversation
@@ -202,7 +241,8 @@ time that page opens. Each helper that is not ready has one button:
 | The helper is | Button | What it does |
 | ------------- | ------ | ------------ |
 | Not on this computer, and its maker has an installer (Grok, OpenCode; not on Windows) | **Install** | Runs the maker's own installer. No open agent and no AI model is needed. |
-| Not on this computer otherwise (Claude and Codex without Node.js; every helper on Windows) | **Set up** | Adds the helper's plugin and walks you through it in chat. This needs a capable chat model. |
+| Antigravity is missing | **Set up** | Opens [Google’s installation guide](https://antigravity.google/docs/getting-started/?tab=cli). Choose the CLI, then reopen **New agent**. |
+| Claude or Codex without Node.js, or Grok or OpenCode on Windows | **Set up** | Adds the helper's plugin and walks you through it in chat. This needs a capable chat model. |
 | Needs sign-in | **Sign in** | Opens the helper's own sign-in, described below. |
 
 A helper that is not ready can still be chosen; **Start** then stays unavailable
@@ -222,7 +262,8 @@ answer a sign-in it offered, Sovra goes on to the tool's own login command.
 Otherwise Sovra runs the tool's own login command in a terminal shown on the same
 page, in your home folder, and you answer the tool's questions there. **Close**
 stops it, and Sovra then asks the helper whether you are signed in. The terminal
-goes away when the sign-in ends. When the login command ends without signing
+goes away when the sign-in ends. Sovra waits for the login program’s result, even
+if the terminal stops showing output first. When the login command ends without signing
 anybody in, the helper's row says so ("Signing in to Grok didn't work: its sign-in
 ended before it was finished. Press Sign in to try again.") instead of only
 showing the button again. A sign-in is started from the computer itself, never
@@ -234,6 +275,7 @@ from a connected phone:
 | Codex | `codex login` |
 | Grok | `grok login` |
 | OpenCode | `opencode auth login` |
+| Google Antigravity | `agy login` |
 
 What you type goes to that program only. Sovra never sees or stores a password or
 key. When the command is not on this computer (Claude or Codex started through
@@ -259,9 +301,122 @@ conversation when nobody is signed in, and which sign-in each offers by itself. 
 helper that accepts the empty conversation while signed out reads *Ready* until its
 first request fails, and then shows **Sign in**.
 
+## Projects
+
+A project is a folder your agents work in. Open **Projects** to switch
+folders. By default you see the agents of one project. Choose **All projects**
+to see them together.
+
+- **Choose a project.** The list at the left starts with **Projects**: every folder
+  an agent has worked in, by name, with how many agents it has. Press one to show its
+  agents. The list's agents and the Agents page then hold only that project's agents,
+  under **Agents in** and its name. The agents of the other projects keep working; they
+  are only out of sight.
+- **Something waiting elsewhere.** A project where an agent needs you, could not
+  finish or finished shows a bell mark and a few words beside its name, such as
+  *1 needs you*. The bell in the top bar and the computer's own notification say what
+  it is; clicking one switches to that project and opens that agent. Opening an agent
+  by number or with **Go to the one that needs you** can take you to a
+  different project too. Next and previous pane stay in the current view.
+- **Several agents in one project.** **New agent** starts in the project in front;
+  its project picker can still choose another, which then comes to the front.
+- **New project** opens the Start page. Press **Choose a folder…** to browse this
+  computer and select a folder or Git repository. An empty folder works too. Cancelling
+  the picker leaves your work alone. If you type a new path, check the full destination
+  before pressing **Create the folder**. Starting an agent with a missing folder also
+  asks before creating it. Cancel to keep your request and correct the path.
+- **All projects** shows the agents grouped by project. Select a folder to return
+  to just its agents. Same-named projects show their paths. Choosing a project
+  never switches a Git branch, moves files or stops another project's work.
+- **Remembered.** Code opens on the project you chose last, also after Sovra
+  restarts. It reopens an agent only of that project.
+- **When there is nothing yet.** With no project, the list says so and offers
+  **Open a project**. A project with no agents says *No agents in this project yet*
+  with **New agent** in the list, and the Agents page says to press
+  **New agent**.
+- **A long list.** With more than six projects the list shows the one in front, every
+  one where something waits, and others up to six, then **Show all projects**. The
+  search box above finds any project or agent by name or folder.
+- **Tidy the list.** A project with no agent on the list (only archived ones, or none)
+  has an **×** that takes it off. Nothing in its folder changes, and its archived
+  agents stay. Opening an agent there again brings it back.
+- **Which project is in front** shows under **Agents** on the Agents page; pressing
+  it opens the list of projects, also in a narrow window where the list is folded away.
+
+### How projects and Git fit together
+
+Choose **Git** in Code or type `/project-git` in Chat. If **All projects** is
+selected, pick a project. The view follows your selection in **Projects**.
+
+- **Worktrees** shows each checked-out copy with its folder, branch and
+  related agents. Open an agent to continue the conversation.
+- **Other branches** shows local branches without a worktree. Search by
+  branch or folder, then expand a row for the latest commit and tracking
+  details. Copy a branch name or folder path from the row.
+- **Refresh** reads the local repository again. It leaves files and branches
+  alone and does not contact a remote. Tracking information reflects the
+  last fetch. Change details are available for folders open in Sovra.
+- **Pull updates…** shows which remote branch feeds the current branch.
+  Confirm to download its updates. Sovra uses a
+  [fast-forward only](https://git-scm.com/docs/git-pull) update. If both sides
+  have new work, the remote tracking information may change, but your branch
+  stays where it is. Review the two histories in Git before continuing.
+
+To bring a finished feature into the project, commit the work you want to
+include in the feature folder. Open the project folder that should receive it.
+
+1. Choose **Review merge** on a worktree or another branch. Check the arrow
+   points to the branch you want to update. Review the commit count and files.
+   The [preview](https://git-scm.com/docs/git-merge-tree) leaves the working
+   files untouched.
+2. Optionally enter instructions, such as “Run the tests and check sign-in”.
+   Follow them yourself or choose **Ask helper** when an idle helper is on
+   that branch. Review its reply and open the review again. Confirm the steps
+   are done. Sovra relies on your confirmation and never runs the text as Git.
+3. Choose **Merge now**. Follow the checks and result on screen. Sovra can
+   [move the branch forward or create a merge commit](https://git-scm.com/docs/git-merge).
+   It keeps the source branch and worktree and never pushes.
+
+If Git stops, read the reason. Commit or set aside local changes in the
+destination, finish any existing Git operation, or resolve conflicting edits
+on the feature branch. Choose **Check again** for a fresh review. A changed
+commit needs a new approval. On a paired phone, open **Git** for the project
+in **Agents**. The computer does the checks and updates.
+
+When two helpers work on one feature, give both the same **Overall goal**.
+To keep their edits separate, give each an **Own copy**. Check the branch
+on the agent and open **More** for its full folder. Two folders can belong
+to the same repository and still have different branches and unsaved changes.
+Opening an existing worktree independently never gives Sovra permission to
+remove it.
+
+The folder picker follows [GitHub Desktop’s local repository flow](https://docs.github.com/en/desktop/adding-and-cloning-repositories/adding-a-repository-from-your-local-computer-to-github-desktop).
+The choice between one project and all projects follows [VS Code’s repository view](https://code.visualstudio.com/docs/sourcecontrol/repos-remotes).
+Sovra reads [Git status](https://git-scm.com/docs/git-status) for the current
+branch, detached commit and changes. It compares the private and shared Git
+directories reported by [git rev-parse](https://git-scm.com/docs/git-rev-parse)
+to identify [linked worktrees](https://git-scm.com/docs/git-worktree).
+
+The rules (which projects are listed, which one is in front, what a mark says) are in
+`sovra-core/src/code/projects.rs`. The choice is saved in `code/projects.json` in
+Sovra's data folder.
+
 ## The Agents page
 
-The page fills the Code pane with one pane per agent.
+The page shows the agents in your selected project. Choose **All projects** to
+see them together.
+
+- **Starting with one agent.** With one agent and no open terminals, its pane
+  sits in the middle of the page. **Ready for a task** means you can type in
+  the box or choose **Explain project** or **Review changes** to fill it with
+  an example. The examples only appear when the box is empty. Edit the message
+  and press **Send** when you want the agent to start.
+- **Details** shows the working folder, the project folder if it differs,
+  permissions and the model. As the agent works, look here for its first request,
+  the current step in its plan and up to three files it changed. Select the
+  agent's title to see the whole conversation. On wider screens a single agent's
+  details open automatically unless it needs your answer. You can hide or show
+  them without leaving the page or losing your draft.
 
 - **Every agent has a number.** It gets the lowest free number when it starts and
   keeps it, also after Sovra restarts, until you archive it. Panes stand in number
@@ -302,14 +457,20 @@ The page fills the Code pane with one pane per agent.
   fewer than twenty, so a tall window shows more of a log at once. Where the
   panes are folded into a list, the open agent's terminals come under it. A terminal
   opened from an agent's own conversation is the same terminal and shows here too.
-- **What a pane shows.** Its number, title, who does the work (Claude, Codex, Grok,
-  OpenCode, or for Sovra's own helper the model it uses once one is set), the
-  project and branch, and its state in words: **Needs you**, **Couldn't finish**,
-  **Finished**, **Working** or **Earlier**. Below that is what the agent wrote and
+- **What a pane shows.** Its number, title, who does the work and on which AI
+  model (*Sovra · Claude Haiku 5.5*, *Grok · Grok 4*; the list at the left says the
+  same), the project and branch, and its state in words: **Needs you**, **Couldn't finish**,
+  **Finished**, **Working**, **Idle** or **Ready for a task**. Below that is what the agent wrote and
   did, newest last. It is plain text: you can scroll it, select it and copy it. It
   scrolls inside the pane, so a long conversation never makes a pane taller. It
   follows the newest line unless you scrolled up to read. A pane holds the newest
   40 entries and says how many earlier ones there are; long ones are shortened.
+  Sovra's own helper names the model its request really runs on: the one chosen
+  for it, the project's or the chat model in Models. A model chosen while it works
+  is named once it takes hold at the next step. Another helper's model is named
+  once that helper reports it. Until then, **Details** says **Not reported yet**. The note about
+  project settings that Code ignores stays in the conversation and is not shown
+  here.
   Open the agent for the whole conversation with its formatting and changes.
   Its foot says when the agent last did something. Restarting Sovra or looking at
   the agent does not change that, and an agent that last worked before Sovra kept
@@ -327,8 +488,9 @@ The page fills the Code pane with one pane per agent.
   (beside **New agent**, shown only while someone waits) takes you to that agent's
   pane; press it again, or Ctrl+Shift+U, for the next one.
 - **Answering.** When an agent waits for you its pane gets a heavier border, a
-  bell and the words **Needs you**, and shows the whole step or question, however
-  long, with **Allow**, **Don't allow** or the offered answers. A long one scrolls
+  bell and the words **Needs you**. Check the proposed step with **Show details**
+  before choosing **Allow** or **Don't allow**. File changes and long commands
+  open with their details visible. A long one scrolls
   in its own room, and the pane says when there is more of it than shows: scroll
   it, or with the keyboard on that pane press the Down arrow or Page Down, before
   you allow it. A command keeps its line breaks, and a step for a connected service
@@ -357,6 +519,12 @@ The page fills the Code pane with one pane per agent.
   Commands that act on the open conversation, such as `/undo` or `/compact`, ask
   you to open the agent first and keep what you typed. `/coding-helper` with a
   name chooses who does the coding for that pane's agent.
+- **The facts line** at the foot of a pane says how far its plan is, how many
+  files it changed, whether it works in its own copy, how much it asks when that
+  is not *Ask first* (*Edits allowed*, *Plan only*, *Auto*, the same words as under
+  its message box), and when it last did something. A mode changed while it works applies to its next step and to a
+  step already waiting, see
+  [change how it works while it works](code-tab.md#change-how-it-works-while-it-works).
 - **The rest.** **Stop** while it works or waits; **Archive** and **Bring into
   project** when it does not. The title opens the agent's whole conversation. It
   opens at its newest line the first time; after that each agent's conversation is
@@ -413,11 +581,11 @@ terminal:
 - **Programs an interrupted agent left going** are covered in
   [Carry on after Sovra stopped](#carry-on-after-sovra-stopped).
 - **Sessions started outside Sovra cannot be brought in.** An agent already running
-  in Claude Code, Codex or Grok in a terminal stays there. Start it from **New
+  in a separate coding helper in a terminal stays there. Start it from **New
   agent** to see it on the page.
 - **Careful reading.** A pane is plain text without formatting or the changes to
   each file. Open the agent to review its work.
-- **You cannot yet pick the model when starting** Claude, Codex or Grok; they start
+- **You cannot yet pick the model when starting** an external helper; they start
   on their usual one.
 
 ### Close the window and agents carry on
@@ -463,8 +631,7 @@ by itself after a crash or a restart of the computer.
 - **Restart to update** asks too, when agents or other work would stop.
 
 Some things do not keep Sovra running by themselves: schedules, messaging channels,
-groups and websites you are showing. Neither does a program that Claude, Codex or
-Grok left running after its turn, because Sovra cannot see it. Keep such a program in
+groups and websites you are showing. Neither does a program that another helper left running after its turn, because Sovra cannot see it. Keep such a program in
 a terminal outside Sovra.
 
 On a Mac, quitting from the Dock or when the computer shuts down does not ask. If
@@ -489,7 +656,8 @@ at once when a step that can change something begins. When you open Sovra again:
   steps may already have happened and which did not run, and to check what each did
   before doing it again. When a step may already have happened, every step in that
   request that changes something asks you first, even one you chose **Always allow**
-  for; deny rules still refuse. Claude, Codex, Grok and OpenCode are then put in their
+  for. Deny rules still refuse. Antigravity cannot guarantee a prompt for every
+  action, so Sovra blocks this recovery request. Claude, Codex, Grok and OpenCode are then put in their
   mode that asks first. When that cannot be done, Sovra does not send the request and
   says why. Claude and OpenCode keep "always allow" settings of their own, which would
   let a step run without asking even then: when Claude's settings files
@@ -498,7 +666,9 @@ at once when a step that can change something begins. When you open Sovra again:
   OpenCode settings file allows one, Sovra does not send that request either and asks
   you to turn those settings off or choose another helper. Codex's and Grok's own
   allow lists are not checked. When no step can have happened unseen, Carry on uses
-  your usual permissions. When one of them cannot reopen its earlier conversation,
+  your usual permissions. An agent in **Auto** never asks, so none of this applies to
+  it: it is told to check its last steps, then carries on without asking, and its own
+  settings do not stop the request. When one of them cannot reopen its earlier conversation,
   Sovra says so and gives it a short summary instead.
 - **Leave it** keeps the conversation and stops the offer. The agent does nothing until
   you write to it. If a step may already have happened, its next request is still told
@@ -506,7 +676,8 @@ at once when a step that can change something begins. When you open Sovra again:
 - **Writing to it** instead of pressing Carry on works the same way: whatever starts its
   next request (typed, queued, a goal you resume, a phone or the local server), that
   request is told what was going on, and every change in it asks first when a step may
-  already have happened. This careful mode ends once a request ends well.
+  already have happened (except in **Auto**). This careful mode ends once a request
+  ends well.
 - **Carry on all**, at the top of the Agents page when several agents were interrupted,
   carries on only those that stopped between steps. One that needs a look first keeps
   its own note so you can read it: it stopped during a step, a step or a question of it
@@ -552,7 +723,7 @@ What is still lost:
 With every request, each agent is told who else is working on the same project.
 You do not have to ask for it, and it does not matter which agent started first:
 an agent that began alone learns about the others at its next request. This is
-the same for Claude, Codex, Grok, OpenCode and Sovra's own helper (OpenRouter and
+the same for Claude, Codex, Grok, OpenCode, Antigravity and Sovra's own helper (OpenRouter and
 local models).
 
 For each other agent the note says:
@@ -605,7 +776,7 @@ agent starting on the project while Sovra's own helper (OpenRouter or a local
 model) is in the middle of a long request: that helper is told with the result of
 its next step, in a note that says it comes from Sovra and is not an instruction,
 not from you and not permission. It is told once for each new agent, and at most
-6 times before you next write to it. Claude, Codex, Grok and OpenCode are not
+6 times before you next write to it. Claude, Codex, Grok, OpenCode and Antigravity are not
 interrupted: they learn of a new agent with their next request, like any other
 change.
 
@@ -659,7 +830,10 @@ This is not the same as a [goal the helper keeps working toward](code-tab.md#kee
 (`/goal`). That one belongs to a single agent: Sovra checks the result after each
 request and sends the agent on again. It is never copied to another agent, because
 two agents would then loop over the same work. The overall goal starts nothing: it
-is only told, and each agent does just what it was asked.
+is only told, and each agent does just what it was asked. Typing `/goal <words>` in
+the pane of an agent that already has such a goal asks whether to add the words to
+it or start them as a separate goal in a new agent beside it, which joins the same
+overall goal.
 
 ### One message to several agents
 
@@ -709,11 +883,11 @@ agent's box:
 | --- | --- |
 | Working, on Sovra's own helper | It reads the message before its next step |
 | Sovra's own helper, waiting for your answer | It reads the message when the step it is on ends |
-| Working on Claude, Codex, Grok or OpenCode | The message waits above that agent's message box and is sent as its next request, once everything it is doing now has ended |
+| Working on Claude, Codex, Grok, OpenCode or Antigravity | The message waits above that agent's message box and is sent as its next request, once everything it is doing now has ended |
 | Not working: finished, stopped by you, or could not finish | The message starts it again |
 | Being stopped at that moment | The message starts it again once the stop has ended |
 
-A Claude, Codex, Grok or OpenCode agent takes nothing in between its steps, so it
+A Claude, Codex, Grok, OpenCode or Antigravity agent takes nothing in between its steps, so it
 finishes its whole current request first, however long that takes. If you stop it
 or it fails before then, the message stays above its message box, unsent, until
 you press **Send now** there or remove it. To reach such an agent sooner, stop it
@@ -758,12 +932,12 @@ be made, and again after you allowed it.
 
 On the Agents page each pane says what its agent is changing (**Changing now:**),
 and names the other agent when one is changing one of its files right now in the
-same folder. That second line is the only warning for a Claude, Codex, Grok or
-OpenCode agent, which Sovra cannot refuse.
+same folder. That second line is the only warning for a Claude, Codex, Grok, OpenCode or
+Antigravity agent, which Sovra cannot refuse.
 
 What this does not do:
 
-- **Claude, Codex, Grok and OpenCode cannot be refused.** They write files
+- **Claude, Codex, Grok, OpenCode and Antigravity cannot be refused.** They write files
   themselves, and Sovra learns of a change only when such a program asks first or
   reports it. A file one of them changes by running a command is not seen at all.
   They are warned, in the note and in `list_agents`, and nothing more.
@@ -789,7 +963,8 @@ programs. The receiver sees who wrote, in words that say it is **not** you and
 - Messages stay inside one project. An agent you stopped cannot be woken by another.
 - When an agent that must ask first writes to one that may act freely, the message
   is held above that agent's message box until you press **Send now**. Otherwise a
-  careful agent could get things done through a free one.
+  careful agent could get things done through a free one. A message from an agent in
+  **Auto** is never held: you chose to let it run every step without asking.
 - Between two of your own requests an agent may send 12 messages and wake others 6
   times. Two agents cannot keep each other busy all night.
 
@@ -809,7 +984,16 @@ send that message now, as **Send now** beside it does on the computer. Only the 
 the phone showed is sent; if another is next by then, nothing is sent and the phone
 reads the list again. It can choose any folder of the computer, like in a file explorer, to open a
 project or to start a new one there. An agent started from a phone always begins in
-**Ask first** mode, and there is no "always allow". What arrives while the app is
+**Ask first** mode, and there is no "always allow".
+
+For an agent in its own copy the phone offers what its card here offers: **Bring into
+project**, asking the agent to fit its work to the project or to update its copy, and
+**Save these changes** for unsaved project changes that are in the way. Saving asks on
+the phone with the same list of files first, and the computer saves nothing if the list
+is different; when a file name cannot be shown exactly, saving is left to the computer.
+The phone says how the last try went, for example that a bring-in stopped part way and
+was undone, so it can be tried again. Removing an agent's own copy, and choosing its
+model, thinking or helper, stay on the computer. What arrives while the app is
 closed depends on the phone; see [Notifications](notifications.md#phones).
 
 ## The plan
@@ -856,7 +1040,7 @@ closed depends on the phone; see [Notifications](notifications.md#phones).
   The list of agents yields first when room is short. **More** stands beside the
   conversation on a wide window.
 - **Copies by default only when they help.** One agent alone works in the project
-  itself, so a beginner never meets a branch.
+  itself, without having to create or choose a branch.
 - **A copy comes back by a button, one at a time**, and never half-merged.
 
 - **Phones read the same card and the same notifications.** They ask the computer
@@ -905,9 +1089,9 @@ To finish the iPhone check, on a Mac with Xcode and a paired iPhone:
 - A new copy has only what is in Git. Ignored files such as `.env` and installed
   packages are not copied, so an agent may have to install them again. Two copies
   that start the same server may want the same port.
-- Copies use disk space until they are removed under **More → Git**.
+- Copies use disk space until they are removed under **More → Advanced**.
 - A picture or file can be sent only to an agent on Sovra's own helper. A message
-  with something attached for a Claude, Codex, Grok or OpenCode agent is not sent;
+  with something attached for a Claude, Codex, Grok, OpenCode or Antigravity agent is not sent;
   Sovra says why. The words stay in the box and the attachment stays above it.
 - When a helper's program ends on its own, the agent's request ends with a message
   saying so. Send the agent another message and Sovra starts the program again with

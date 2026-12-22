@@ -195,7 +195,7 @@ fn tool(effect: RuleEffect, action: &str) -> PermissionRule {
 mod tests {
     use super::{CodeAgent, default_rules, session_rules};
     use crate::code::{
-        AskReason, CheckContext, Decision, DenyReason, PermissionMode, PermissionRule,
+        AskReason, Catastrophe, CheckContext, Decision, DenyReason, PermissionMode, PermissionRule,
         PermissionSet, ProjectPath, RuleEffect, RuleTarget, ToolAction, decide,
     };
     use crate::terminal::HostOs;
@@ -230,21 +230,25 @@ mod tests {
     #[test]
     fn env_files_ask_before_they_are_read_and_examples_do_not() {
         let set = set(CodeAgent::Build, &[]);
+        let manual = context(PermissionMode::Manual);
         let auto = context(PermissionMode::Auto);
-        assert_eq!(
-            decide(&set, &read(".env"), auto),
-            Decision::Ask(AskReason::Rule)
-        );
-        assert_eq!(
-            decide(&set, &read("config/.env.local"), auto),
-            Decision::Ask(AskReason::Rule)
-        );
-        assert_eq!(
-            decide(&set, &read("apps/web/prod.env"), auto),
-            Decision::Ask(AskReason::Rule)
-        );
-        assert_eq!(decide(&set, &read(".env.example"), auto), Decision::Allow);
-        assert_eq!(decide(&set, &read("src/main.rs"), auto), Decision::Allow);
+        for path in [".env", "config/.env.local", "apps/web/prod.env"] {
+            assert_eq!(
+                decide(&set, &read(path), manual),
+                Decision::Ask(AskReason::Rule),
+                "{path}"
+            );
+            // Auto never asks; passwords and keys are on its catastrophic list.
+            assert_eq!(
+                decide(&set, &read(path), auto),
+                Decision::Deny(DenyReason::Catastrophic(Catastrophe::Secrets)),
+                "{path}"
+            );
+        }
+        for mode in [manual, auto] {
+            assert_eq!(decide(&set, &read(".env.example"), mode), Decision::Allow);
+            assert_eq!(decide(&set, &read("src/main.rs"), mode), Decision::Allow);
+        }
         assert_eq!(default_rules().len(), 4);
     }
 
@@ -359,7 +363,7 @@ mod tests {
         assert_eq!(decide(&explore, &read("src/lib.rs"), auto), Decision::Allow);
         assert_eq!(
             decide(&explore, &read(".env"), auto),
-            Decision::Ask(AskReason::Rule)
+            Decision::Deny(DenyReason::Catastrophic(Catastrophe::Secrets))
         );
         assert_eq!(
             decide(
