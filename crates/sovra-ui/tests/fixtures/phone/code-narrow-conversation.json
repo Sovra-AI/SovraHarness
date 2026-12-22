@@ -125,14 +125,14 @@
     },
     {
       "target": "3cf9b934a7c0c832",
-      "label": "Agents: 1 finished",
+      "label": "Sessions: 1 finished",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
         "x": 353.0,
         "y": 42.0,
-        "width": 107.0,
+        "width": 124.0,
         "height": 36.0
       }
     },
@@ -143,21 +143,9 @@
       "visible": true,
       "checked": false,
       "bounds": {
-        "x": 468.0,
+        "x": 485.0,
         "y": 42.0,
         "width": 82.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "13fb4e7af1079a07",
-      "label": "New agent",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 558.0,
-        "y": 42.0,
-        "width": 132.0,
         "height": 36.0
       }
     },
@@ -174,13 +162,25 @@
       }
     },
     {
+      "target": "13fb4e7af1079a07",
+      "label": "New session",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 64.0,
+        "y": 86.0,
+        "width": 149.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "de4cd705474654b3",
       "label": "Files",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
-        "x": 64.0,
+        "x": 221.0,
         "y": 86.0,
         "width": 32.0,
         "height": 36.0
@@ -192,7 +192,7 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 104.0,
+        "x": 261.0,
         "y": 86.0,
         "width": 125.0,
         "height": 36.0
@@ -689,7 +689,7 @@
       }
     },
     {
-      "target": "68139fe3b5e4dc67",
+      "target": "c8a9f11fe9cad508",
       "label": "Describe your next code change",
       "role": "MultilineTextInput",
       "visible": true,
@@ -701,7 +701,7 @@
       }
     },
     {
-      "target": "80e6190633403ebd",
+      "target": "08915fad86de0d9b",
       "visible": true,
       "bounds": {
         "x": 89.0,
@@ -914,6 +914,6 @@
   "interface_scale_percent": 100,
   "chat_session": "chat-00000000000000000000000000000000-0",
   "code_session": "garden",
-  "revision": "22e8ded5a7335eff",
-  "view": "747cddf560526b39"
+  "revision": "59d7a8cce1a86f4a",
+  "view": "7c12a4847f9b970d"
 }

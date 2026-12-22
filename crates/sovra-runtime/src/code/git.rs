@@ -712,7 +712,7 @@ impl CopyError {
             Self::No(rule) => rule.words(),
             Self::Said(words) => words.clone(),
             Self::Tool(said) => {
-                tracing::warn!(git = %said, "an agent's own copy could not be made");
+                tracing::warn!(git = %said, "a session's own copy could not be made");
                 starting_point::COPY_FAILED.to_owned()
             }
             Self::NotSaved(said) => {
@@ -1194,7 +1194,7 @@ pub(super) async fn new_agent_copy(
         }
     }
     Err(CopyError::Said(format!(
-        "{MAX_SAME_NAME} agents were already started with these words. Word the request differently."
+        "{MAX_SAME_NAME} sessions were already started with these words. Word the request differently."
     )))
 }
 
@@ -1239,9 +1239,9 @@ pub(super) async fn bring_in(
     let copy = status(folder)
         .await
         .map_err(unread)?
-        .ok_or("This agent's own copy is not there any more.".to_owned())?;
+        .ok_or("This session's own copy is not there any more.".to_owned())?;
     let branch = copy.branch.clone().ok_or(
-        "This agent's own copy is not on its own line of work any more, so there is nothing to bring in."
+        "This session's own copy is not on its own line of work any more, so there is nothing to bring in."
             .to_owned(),
     )?;
     let project_status = status(project)
@@ -1254,7 +1254,7 @@ pub(super) async fn bring_in(
     )?;
     if into == branch {
         return Err(NotBroughtIn::Said(
-            "The project folder shows this agent's own work already.".to_owned(),
+            "The project folder shows this session's own work already.".to_owned(),
         ));
     }
     let reference = format!("refs/heads/{branch}");
@@ -1275,7 +1275,7 @@ pub(super) async fn bring_in(
             .take(5)
             .collect();
         return Err(NotBroughtIn::Said(format!(
-            "This agent's copy still has files it was part way through fitting together: {}. Ask it to finish that, then bring its work in.",
+            "This session's copy still has files it was part way through fitting together: {}. Ask it to finish that, then bring its work in.",
             files.join(", ")
         )));
     }
@@ -1367,13 +1367,13 @@ pub(super) async fn bring_in(
         Ok(merged) => merged,
         Err(said) => {
             // Stopped (too slow) or never started: undo whatever it began.
-            tracing::warn!(git = %said, "bringing an agent's work in did not finish");
+            tracing::warn!(git = %said, "bringing a session's work in did not finish");
             return Err(undo_part_way(project, &note).await);
         }
     };
     if !merged.success {
         // A hook or a file changed this instant can still stop it half way.
-        tracing::warn!(git = %failure(&merged), "bringing an agent's work in stopped part way");
+        tracing::warn!(git = %failure(&merged), "bringing a session's work in stopped part way");
         return Err(undo_part_way(project, &note).await);
     }
     let _ = tokio::fs::remove_file(&note).await;
@@ -1386,7 +1386,7 @@ fn unread(said: String) -> NotBroughtIn {
     if said == OLD_GIT {
         return NotBroughtIn::Said(said);
     }
-    tracing::warn!(git = %said, "an agent's work could not be brought in");
+    tracing::warn!(git = %said, "a session's work could not be brought in");
     NotBroughtIn::Said(bring_in::NOT_READ.to_owned())
 }
 

@@ -60,12 +60,12 @@ fn the_list_shows_one_projects_agents_and_marks_another_that_waits(cx: &mut Test
                 assert_eq!(
                     window.find(project_row(RECIPES)).label(),
                     Some("Show project recipes, 1 needs you"),
-                    "another project's agent is only marked at {at:?}"
+                    "another project's session is only marked at {at:?}"
                 );
                 reveal(window, "code-session-list", "code-session-two", cx);
                 assert!(
                     window.try_find("code-session-soup").is_none(),
-                    "no other project's agent in the list at {at:?}"
+                    "no other project's session in the list at {at:?}"
                 );
                 earlier_row(window, project_row(RECIPES), cx);
                 window.click(project_row(RECIPES), cx);
@@ -145,7 +145,7 @@ fn a_project_without_agents_offers_to_start_one(cx: &mut TestAppContext) {
             assert_eq!(
                 window.find("code-agents-empty-words").label(),
                 Some(
-                    "No agents in blog yet. Press New agent and say what you want done; it starts working here."
+                    "No sessions in blog yet. Press New session and say what you want done; it starts working here."
                 ),
                 "{at:?}"
             );
@@ -158,7 +158,7 @@ fn a_project_without_agents_offers_to_start_one(cx: &mut TestAppContext) {
             window.render_frame(cx);
             assert!(
                 window.try_find("code-agents-empty-words").is_none(),
-                "New agent opened at {at:?}"
+                "New session opened at {at:?}"
             );
         });
     }
@@ -283,7 +283,7 @@ fn git_tab_follows_the_project_and_filters_local_branches(cx: &mut TestAppContex
             if at == SIZES[2] {
                 assert_eq!(
                     window.find("code-git-agent-one").label(),
-                    Some("Open agent Fix the login page")
+                    Some("Open session Fix the login page")
                 );
                 assert!(window.try_find("code-git-agent-soup").is_none());
                 assert!(window.try_find("code-terminal-git-claude-42").is_some());

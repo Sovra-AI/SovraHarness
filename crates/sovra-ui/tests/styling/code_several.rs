@@ -46,7 +46,7 @@ fn on_page(window: &mut gpui_kit::Window, id: &str, cx: &mut gpui_kit::App) {
 
 fn message(window: &gpui_kit::Window) -> String {
     window
-        .find_by_label("What the agents should know")
+        .find_by_label("What the sessions should know")
         .value()
         .unwrap_or_default()
         .to_owned()
@@ -73,16 +73,16 @@ fn agents_that_share_a_goal_stand_under_it_at_every_size(cx: &mut TestAppContext
                 assert_eq!(
                     label(window, "code-agents-goal-f1"),
                     format!("Goal: {GOAL}"),
-                    "the goal stands over its agents at {at:?}"
+                    "the goal stands over its sessions at {at:?}"
                 );
                 on_page(window, "code-agents-goal-none", cx);
-                assert_eq!(label(window, "code-agents-goal-none"), "Other agents");
+                assert_eq!(label(window, "code-agents-goal-none"), "Other sessions");
                 // Both measured in one frame: the page scrolls to show each.
                 let goal = window.find("code-agents-goal-f1").bounds();
                 let other = window.find("code-agents-goal-none").bounds();
                 assert!(
                     goal.top() < other.top(),
-                    "the goal comes before the agents without one at {at:?}"
+                    "the goal comes before the sessions without one at {at:?}"
                 );
                 // The list at the left groups them the same way.
                 open_list(window, cx);
@@ -90,7 +90,7 @@ fn agents_that_share_a_goal_stand_under_it_at_every_size(cx: &mut TestAppContext
                 assert_eq!(label(window, "code-list-goal-f1"), format!("Goal: {GOAL}"));
                 reveal(window, "code-session-list", "code-session-three", cx);
                 reveal(window, "code-session-list", "code-list-goal-none", cx);
-                assert_eq!(label(window, "code-list-goal-none"), "Other agents");
+                assert_eq!(label(window, "code-list-goal-none"), "Other sessions");
                 reveal(window, "code-session-list", "code-session-two", cx);
                 // Where the whole list shows at once, its order is checked too.
                 let tops: Vec<_> = [
@@ -105,7 +105,7 @@ fn agents_that_share_a_goal_stand_under_it_at_every_size(cx: &mut TestAppContext
                 .collect();
                 assert!(
                     tops.len() < 5 || tops.is_sorted(),
-                    "the goal's agents come under it, the others after, at {at:?}: {tops:?}"
+                    "the goal's sessions come under it, the others after, at {at:?}: {tops:?}"
                 );
                 if at.0 >= 1280. {
                     assert_eq!(tops.len(), 5, "the whole list shows at {at:?}");
@@ -141,11 +141,11 @@ fn panes_of_one_goal_never_share_a_row_with_another(cx: &mut TestAppContext) {
         assert_eq!(
             one.top(),
             three.top(),
-            "the goal's agents stand side by side"
+            "the goal's sessions stand side by side"
         );
         assert!(
             two.top() >= one.bottom(),
-            "the agent without a goal starts a row of its own"
+            "the session without a goal starts a row of its own"
         );
     });
 }
@@ -163,7 +163,7 @@ fn the_overall_goal_is_kept_for_the_next_agent_and_cleared_after_the_last(cx: &m
             reveal(window, "code-new-agent", "code-new-agent-goal-hint", cx);
             assert!(
                 label(window, "code-new-agent-goal-hint")
-                    .contains("told the goal and about each other"),
+                    .contains("sessions with the same goal know about each other"),
                 "the page says what a shared goal does at {at:?}"
             );
             reveal(window, "code-new-agent", "code-new-agent-goal", cx);
@@ -184,7 +184,7 @@ fn the_overall_goal_is_kept_for_the_next_agent_and_cleared_after_the_last(cx: &m
                 CodeCommand::StartAgent(AgentStart { feature, prompt, .. })
                     if feature == goal && prompt == "Add the sign-up form"
             ),
-            "the first agent is started under the goal at {at:?}"
+            "the first session is started under the goal at {at:?}"
         );
         desk.deliver(
             CodeEvent::Opened(on_goal(numbered(
@@ -213,7 +213,7 @@ fn the_overall_goal_is_kept_for_the_next_agent_and_cleared_after_the_last(cx: &m
                 Command::Code(CodeCommand::StartAgent(AgentStart { feature, prompt, .. }))
                     if *feature == goal && prompt == "Check it on a small screen"
             )),
-            "the next agent joins the same goal at {at:?}: {second:?}"
+            "the next session joins the same goal at {at:?}: {second:?}"
         );
         desk.deliver(
             CodeEvent::Opened(on_goal(numbered(
@@ -244,7 +244,7 @@ fn the_overall_goal_is_kept_for_the_next_agent_and_cleared_after_the_last(cx: &m
                 Command::Code(CodeCommand::StartAgent(AgentStart { feature: None, prompt, .. }))
                     if prompt == "Write the help page"
             )),
-            "an agent started later has no goal unless one is given at {at:?}: {alone:?}"
+            "a session started later has no goal unless one is given at {at:?}: {alone:?}"
         );
         cx.update_window(desk.window, |_, window, _| window.remove_window())
             .expect("the window is open");
@@ -280,7 +280,7 @@ fn a_goal_of_the_project_is_joined_with_one_press(cx: &mut TestAppContext) {
                 Command::Code(CodeCommand::StartAgent(AgentStart { feature: Some(feature), .. }))
                     if feature.goal == GOAL
             )),
-            "the agent is started under the goal that was pressed at {at:?}: {started:?}"
+            "the session is started under the goal that was pressed at {at:?}: {started:?}"
         );
         cx.update_window(desk.window, |_, window, _| window.remove_window())
             .expect("the window is open");
@@ -335,7 +335,7 @@ fn one_message_goes_to_the_agents_that_are_ticked_at_every_size(cx: &mut TestApp
                 on_page(window, "code-tell-reason", cx);
                 assert_eq!(
                     label(window, "code-tell-reason"),
-                    "Write what the agents should know."
+                    "Write what the sessions should know."
                 );
                 window.input("The address field is now called street", cx);
                 window.render_frame(cx);
@@ -345,20 +345,20 @@ fn one_message_goes_to_the_agents_that_are_ticked_at_every_size(cx: &mut TestApp
                 on_page(window, "code-tell-reason", cx);
                 assert_eq!(
                     label(window, "code-tell-reason"),
-                    "Choose at least one agent to send this to."
+                    "Choose at least one session to send this to."
                 );
                 // One press ticks everyone at work.
                 on_page(window, "code-tell-working", cx);
                 assert_eq!(
                     label(window, "code-tell-working"),
-                    "Tick every agent working in this project"
+                    "Tick every session working in this project"
                 );
                 window.click("code-tell-working", cx);
                 window.render_frame(cx);
                 on_page(window, "code-tell-working", cx);
                 assert_eq!(
                     label(window, "code-tell-working"),
-                    "Untick every agent working in this project"
+                    "Untick every session working in this project"
                 );
                 // Each row says what happens to it.
                 on_page(window, "code-tell-reach-one", cx);
@@ -372,14 +372,14 @@ fn one_message_goes_to_the_agents_that_are_ticked_at_every_size(cx: &mut TestApp
                 on_page(window, "code-tell-reach-three", cx);
                 assert_eq!(
                     label(window, "code-tell-reach-three"),
-                    "Starts this agent again"
+                    "Starts this session again"
                 );
                 on_page(window, "code-tell-send", cx);
-                assert_eq!(label(window, "code-tell-send"), "Send to 2 agents");
+                assert_eq!(label(window, "code-tell-send"), "Send to 2 sessions");
                 // Nobody is started; the one that reads it late is said.
                 warned(
                     window,
-                    &["1 working agent reads it only after it has finished what it is doing now."],
+                    &["1 working session reads it only after it has finished what it is doing now."],
                     cx,
                 );
                 // A finished one is added: the line before Send says so.
@@ -389,13 +389,13 @@ fn one_message_goes_to_the_agents_that_are_ticked_at_every_size(cx: &mut TestApp
                 warned(
                     window,
                     &[
-                        "This starts 1 agent that is not working now. That uses its AI service and may cost money.",
-                        "1 working agent reads it only after it has finished what it is doing now.",
+                        "This starts 1 session that is not working now. That uses its AI service and may cost money.",
+                        "1 working session reads it only after it has finished what it is doing now.",
                     ],
                     cx,
                 );
                 on_page(window, "code-tell-send", cx);
-                assert_eq!(label(window, "code-tell-send"), "Send to 3 agents");
+                assert_eq!(label(window, "code-tell-send"), "Send to 3 sessions");
                 window.click("code-tell-send", cx);
                 window.render_frame(cx);
             });
@@ -405,7 +405,7 @@ fn one_message_goes_to_the_agents_that_are_ticked_at_every_size(cx: &mut TestApp
                     vec!["one".into(), "three".into(), "five".into()],
                     "The address field is now called street".into()
                 )),
-                "only the ticked agents are written to at {at:?}"
+                "only the ticked sessions are written to at {at:?}"
             );
             desk.draw(cx, |window, cx| {
                 on_page(window, "code-tell-sending", cx);
@@ -424,7 +424,7 @@ fn one_message_goes_to_the_agents_that_are_ticked_at_every_size(cx: &mut TestApp
                         },
                         Reached {
                             session_id: "three".into(),
-                            result: Err("This agent was archived. Resume it first.".into()),
+                            result: Err("This session was archived. Resume it first.".into()),
                         },
                         Reached {
                             session_id: "five".into(),
@@ -438,12 +438,12 @@ fn one_message_goes_to_the_agents_that_are_ticked_at_every_size(cx: &mut TestApp
                 on_page(window, "code-tell-result", cx);
                 assert_eq!(
                     label(window, "code-tell-result"),
-                    "Sent to 2 agents. Not sent to 1 agent."
+                    "Sent to 2 sessions. Not sent to 1 session."
                 );
                 on_page(window, "code-tell-outcome-three", cx);
                 assert_eq!(
                     label(window, "code-tell-outcome-three"),
-                    "Agent 3 · Tidy the styles · Grok: Not sent. This agent was archived. Resume it first."
+                    "Session 3 · Tidy the styles · Grok: Not sent. This session was archived. Resume it first."
                 );
                 on_page(window, "code-tell-outcome-five", cx);
                 assert!(label(window, "code-tell-outcome-five").ends_with(": Got it"));
@@ -451,7 +451,7 @@ fn one_message_goes_to_the_agents_that_are_ticked_at_every_size(cx: &mut TestApp
                 // only to the one it missed.
                 assert_eq!(message(window), "The address field is now called street");
                 on_page(window, "code-tell-send", cx);
-                assert_eq!(label(window, "code-tell-send"), "Send to 1 agent");
+                assert_eq!(label(window, "code-tell-send"), "Send to 1 session");
                 window.click("code-tell-send", cx);
                 window.render_frame(cx);
             });
@@ -472,7 +472,7 @@ fn one_message_goes_to_the_agents_that_are_ticked_at_every_size(cx: &mut TestApp
             desk.draw(cx, |window, cx| {
                 on_page(window, "code-tell-result", cx);
                 // Sending again is added to the same answer: all three have it.
-                assert_eq!(label(window, "code-tell-result"), "Sent to 3 agents.");
+                assert_eq!(label(window, "code-tell-result"), "Sent to 3 sessions.");
                 assert_eq!(message(window), "", "the box is emptied once all got it");
                 // A second message in the same panel goes to the same agents: the
                 // old answer goes, and Send works.
@@ -485,7 +485,7 @@ fn one_message_goes_to_the_agents_that_are_ticked_at_every_size(cx: &mut TestApp
                     "the last answer is not about new words at {at:?}"
                 );
                 on_page(window, "code-tell-send", cx);
-                assert_eq!(label(window, "code-tell-send"), "Send to 3 agents");
+                assert_eq!(label(window, "code-tell-send"), "Send to 3 sessions");
                 window.click("code-tell-send", cx);
                 window.render_frame(cx);
             });
@@ -526,7 +526,7 @@ fn an_agent_that_changes_files_without_asking_is_named_beside_it_once_ticked(
             );
             assert!(
                 window.try_find("code-tell-free-two").is_none(),
-                "nothing is said beside an agent that is not ticked at {at:?}"
+                "nothing is said beside a session that is not ticked at {at:?}"
             );
             for id in ["two", "three", "four"] {
                 on_page(window, &format!("code-tell-who-{id}"), cx);
@@ -534,7 +534,7 @@ fn an_agent_that_changes_files_without_asking_is_named_beside_it_once_ticked(
                 window.render_frame(cx);
             }
             on_page(window, "code-tell-send", cx);
-            assert_eq!(label(window, "code-tell-send"), "Send to 3 agents", "{at:?}");
+            assert_eq!(label(window, "code-tell-send"), "Send to 3 sessions", "{at:?}");
             for id in ["two", "three"] {
                 on_page(window, &format!("code-tell-free-{id}"), cx);
                 assert_eq!(
@@ -548,8 +548,8 @@ fn an_agent_that_changes_files_without_asking_is_named_beside_it_once_ticked(
             warned(
                 window,
                 &[
-                    "This starts 2 agents that are not working now. That uses their AI service and may cost money.",
-                    "1 working agent reads it only after it has finished what it is doing now.",
+                    "This starts 2 sessions that are not working now. That uses their AI service and may cost money.",
+                    "1 working session reads it only after it has finished what it is doing now.",
                 ],
                 cx,
             );
@@ -573,10 +573,10 @@ fn a_command_is_not_sent_to_several_agents_and_says_why(cx: &mut TestAppContext)
         on_page(window, "code-tell-reason", cx);
         assert_eq!(
             label(window, "code-tell-reason"),
-            "Write plain words here. Words starting with / or ! are commands for one agent: type them in that agent's own box."
+            "Write plain words here. Words starting with / or ! are commands for one session. Type them in that session's own box."
         );
         on_page(window, "code-tell-send", cx);
-        assert_eq!(label(window, "code-tell-send"), "Send to 1 agent");
+        assert_eq!(label(window, "code-tell-send"), "Send to 1 session");
         window.click("code-tell-send", cx);
         window.render_frame(cx);
     });
@@ -627,7 +627,7 @@ fn each_agents_own_half_typed_message_is_left_alone(cx: &mut TestAppContext) {
         assert_eq!(
             window.find_by_label("Message for Write the tests").value(),
             Some("Also check the"),
-            "what the person had typed for that agent is still there"
+            "what the person had typed for that session is still there"
         );
     });
 }
@@ -672,7 +672,7 @@ fn closing_keeps_the_words_and_the_keyboard_alone_is_enough(cx: &mut TestAppCont
         window.render_frame(cx);
         assert!(
             window.find("code-tell-agent-one").focused() == Some(true),
-            "and then to the first agent"
+            "and then to the first session"
         );
         on_page(window, "code-tell-send", cx);
         assert_eq!(label(window, "code-tell-send"), "Send");
@@ -680,7 +680,7 @@ fn closing_keeps_the_words_and_the_keyboard_alone_is_enough(cx: &mut TestAppCont
         window.render_frame(cx);
         assert_eq!(
             label(window, "code-tell-send"),
-            "Send to 1 agent",
+            "Send to 1 session",
             "Space ticks the box that has the keyboard"
         );
         window.press("space", cx);
@@ -688,7 +688,7 @@ fn closing_keeps_the_words_and_the_keyboard_alone_is_enough(cx: &mut TestAppCont
         assert_eq!(label(window, "code-tell-send"), "Send");
         window.press("space", cx);
         window.render_frame(cx);
-        assert_eq!(label(window, "code-tell-send"), "Send to 1 agent");
+        assert_eq!(label(window, "code-tell-send"), "Send to 1 session");
         // Tab goes on to Send, and Enter presses it: no mouse is needed.
         for _ in 0..24 {
             if window.find("code-tell-send").focused() == Some(true) {
@@ -752,13 +752,13 @@ fn the_answer_is_shown_even_when_something_else_went_wrong_meanwhile(cx: &mut Te
     assert!(told(&desk).is_some());
     // Something unrelated fails before Sovra says who got the message.
     desk.deliver(
-        CodeEvent::Error("Another agent's message could not be sent.".into()),
+        CodeEvent::Error("Another session's message could not be sent.".into()),
         cx,
     );
     desk.deliver(all_got("Use the new colours", &["five"]), cx);
     desk.draw(cx, |window, cx| {
         on_page(window, "code-tell-result", cx);
-        assert_eq!(label(window, "code-tell-result"), "Sent to 1 agent.");
+        assert_eq!(label(window, "code-tell-result"), "Sent to 1 session.");
         assert_eq!(
             message(window),
             "",
@@ -769,7 +769,7 @@ fn the_answer_is_shown_even_when_something_else_went_wrong_meanwhile(cx: &mut Te
     desk.deliver(all_got("Something else", &["five"]), cx);
     desk.draw(cx, |window, cx| {
         on_page(window, "code-tell-result", cx);
-        assert_eq!(label(window, "code-tell-result"), "Sent to 1 agent.");
+        assert_eq!(label(window, "code-tell-result"), "Sent to 1 session.");
     });
 }
 
@@ -802,7 +802,7 @@ fn an_answer_that_came_while_the_panel_was_closed_is_shown_when_it_opens(cx: &mu
         window.render_frame(cx);
         window.render_frame(cx);
         on_page(window, "code-tell-result", cx);
-        assert_eq!(label(window, "code-tell-result"), "Sent to 1 agent.");
+        assert_eq!(label(window, "code-tell-result"), "Sent to 1 session.");
         assert_eq!(
             message(window),
             "",
@@ -828,7 +828,7 @@ fn the_panel_lists_agents_under_their_goals_and_ticks_a_goal_in_one_press(cx: &m
             on_page(window, "code-tell-goal-f1", cx);
             assert_eq!(label(window, "code-tell-goal-f1"), format!("Goal: {GOAL}"));
             on_page(window, "code-tell-goal-none", cx);
-            assert_eq!(label(window, "code-tell-goal-none"), "Other agents");
+            assert_eq!(label(window, "code-tell-goal-none"), "Other sessions");
             // Nobody is ticked for the person, whichever agent they look at.
             on_page(window, "code-tell-send", cx);
             assert_eq!(
@@ -841,24 +841,24 @@ fn the_panel_lists_agents_under_their_goals_and_ticks_a_goal_in_one_press(cx: &m
             on_page(window, "code-tell-goal-all-f1", cx);
             assert_eq!(
                 label(window, "code-tell-goal-all-f1"),
-                format!("Tick every agent on the goal {GOAL}")
+                format!("Tick every session on the goal {GOAL}")
             );
             window.click("code-tell-goal-all-f1", cx);
             window.render_frame(cx);
             on_page(window, "code-tell-goal-all-f1", cx);
             assert_eq!(
                 label(window, "code-tell-goal-all-f1"),
-                format!("Untick every agent on the goal {GOAL}")
+                format!("Untick every session on the goal {GOAL}")
             );
             on_page(window, "code-tell-send", cx);
-            assert_eq!(label(window, "code-tell-send"), "Send to 2 agents");
+            assert_eq!(label(window, "code-tell-send"), "Send to 2 sessions");
             window.click("code-tell-send", cx);
             window.render_frame(cx);
         });
         assert_eq!(
             told(&desk).map(|(ids, _)| ids),
             Some(vec!["one".to_owned(), "three".to_owned()]),
-            "the goal's agents get it and nobody else at {at:?}"
+            "the goal's sessions get it and nobody else at {at:?}"
         );
         cx.update_window(desk.window, |_, window, _| window.remove_window())
             .expect("the window is open");
@@ -943,7 +943,7 @@ fn the_shortcut_opens_the_same_list_and_sends_nothing_by_itself(cx: &mut TestApp
         on_page(window, "code-tell-reason", cx);
         assert_eq!(
             label(window, "code-tell-reason"),
-            "Choose at least one agent to send this to."
+            "Choose at least one session to send this to."
         );
         on_page(window, "code-tell-who-two", cx);
         window.click("code-tell-who-two", cx);
@@ -957,6 +957,7 @@ fn the_shortcut_opens_the_same_list_and_sends_nothing_by_itself(cx: &mut TestApp
     );
     // From chat, by its name and by its other names.
     for shortcut in [
+        "/tell-sessions Use the new colours",
         "/tell-agents Use the new colours",
         "/message-agents Use the new colours",
         "/tell-all-agents Use the new colours",
@@ -989,7 +990,7 @@ fn the_shortcut_opens_the_same_list_and_sends_nothing_by_itself(cx: &mut TestApp
 fn the_skills_card_opens_the_same_list(cx: &mut TestAppContext) {
     let skill = sovra_core::skills::builtin_skills()
         .into_iter()
-        .find(|skill| skill.name == "tell-agents")
+        .find(|skill| skill.name == "tell-sessions")
         .expect("the skill is in the catalogue");
     let (desk, shell) = desk_and_shell(cx, SIZES[2], &five_agents());
     desk.draw(cx, |window, cx| {
@@ -1059,7 +1060,7 @@ fn a_card_says_what_its_agent_is_changing_and_who_else_has_that_file(cx: &mut Te
             assert_eq!(
                 label(window, &format!("code-agent-clash-{id}")),
                 format!(
-                    "Agent {other} “{title}” ({helper}) is changing test_shop.py right now, in this same folder."
+                    "Session {other} “{title}” ({helper}) is changing test_shop.py right now, in this same folder."
                 ),
                 "{at:?}"
             );

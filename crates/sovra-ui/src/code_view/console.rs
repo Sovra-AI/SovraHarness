@@ -429,7 +429,7 @@ impl CodeView {
                     .id("code-console-tabs")
                     .test_support()
                     .role(Role::Group)
-                    .aria_label("This agent's terminals")
+                    .aria_label("This session's terminals")
                     .flex_wrap()
                     .gap(t.space.compact)
                     .children(open.iter().map(|&number| {

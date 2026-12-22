@@ -744,7 +744,7 @@ impl CodeView {
                             })),
                     )
                     .children((self.width_class == design::WidthClass::Compact).then(|| {
-                        design::button("code-all-agents", "Agents", cx)
+                        design::button("code-all-agents", "Sessions", cx)
                             .ghost()
                             .icon(IconName::LayoutGrid)
                             .tooltip("See all sessions and what needs you")
@@ -769,7 +769,7 @@ impl CodeView {
                     div().flex_1().min_w_0().child(
                         Input::new(&self.search)
                             .id("code-session-search")
-                            .aria_label("Find an agent or project")
+                            .aria_label("Find a session or project")
                             .w_full(),
                     ),
                 ),
@@ -792,13 +792,13 @@ impl CodeView {
             .child(heading)
             .child(
                 caption(
-                    "No projects yet. A project is a folder your agents work in.",
+                    "No projects yet. A project is a folder your sessions work in.",
                     cx,
                 )
                 .id("code-projects-empty")
                 .test_support()
                 .role(Role::Note)
-                .aria_label("No projects yet. A project is a folder your agents work in.")
+                .aria_label("No projects yet. A project is a folder your sessions work in.")
                 .px(t.space.small),
             )
             .child(
@@ -1000,9 +1000,9 @@ impl CodeView {
     ) -> AnyElement {
         let t = design::tokens(cx);
         let title = match project {
-            None => "Agents".to_owned(),
-            Some(Here::All) => "Agents in all projects".to_owned(),
-            Some(Here::One(name)) => format!("Agents in {name}"),
+            None => "Sessions".to_owned(),
+            Some(Here::All) => "Sessions in all projects".to_owned(),
+            Some(Here::One(name)) => format!("Sessions in {name}"),
         };
         let mut header = v_flex()
             .w_full()
@@ -1045,13 +1045,13 @@ impl CodeView {
                     .whitespace_normal()
                     .sovra_text(TextRole::Caption, cx)
                     .child(if searching {
-                        "No matching agents."
+                        "No matching sessions."
                     } else if self.archived {
                         "Nothing is archived."
                     } else if matches!(project, Some(Here::All)) {
-                        "No agents yet."
+                        "No sessions yet."
                     } else {
-                        "No agents in this project yet."
+                        "No sessions in this project yet."
                     }),
             );
         }
@@ -1061,10 +1061,10 @@ impl CodeView {
         {
             header = header.child(
                 h_flex().w_full().min_w_0().px(t.space.small).child(
-                    design::primary_button("code-rail-start-agent", "New agent", cx)
+                    design::primary_button("code-rail-start-agent", "New session", cx)
                         .small()
                         .icon(IconName::Plus)
-                        .accessibility_label("Start an agent in this project")
+                        .accessibility_label("Start a session in this project")
                         .on_click(cx.listener(|view, _, window, cx| {
                             view.show_new_agent(window, cx);
                         })),
@@ -1135,7 +1135,7 @@ impl CodeView {
                     } else {
                         format!("Show all projects, {line}")
                     })
-                    .tooltip("Every agent in every project, each under its project's name")
+                    .tooltip("Every session in every project, each under its project's name")
                     .child(
                         h_flex()
                             .w_full()
@@ -1271,7 +1271,7 @@ impl CodeView {
                 )))
                 .test_support()
                 .role(Role::Note)
-                .aria_label(format!("Agent {number}"))
+                .aria_label(format!("Session {number}"))
                 .flex_shrink_0()
                 .sovra_text(TextRole::Body, cx)
                 .text_color(t.text_secondary)
@@ -1795,7 +1795,7 @@ impl CodeView {
                 return Some(self.bring_confirmation(&row, cx));
             }
             let words = if row.running {
-                "Wait for the agent to finish, then choose Bring into project."
+                "Wait for the session to finish, then choose Bring into project."
             } else {
                 "There is no new work to bring into the project."
             };
@@ -1821,7 +1821,7 @@ impl CodeView {
                 }))
                 .children(ready.then(|| {
                     caption(
-                        "This agent worked in its own copy. The project itself has not changed yet.",
+                        "This session worked in its own copy. The project itself has not changed yet.",
                         cx,
                     )
                 }))
@@ -1883,7 +1883,7 @@ impl CodeView {
             None if row.behind && !at_work => block
                 .child(
                     caption(
-                        "The project has new work in it since this agent's copy was made.",
+                        "The project has new work in it since this session's copy was made.",
                         cx,
                     )
                     .id(gpui_kit::SharedString::from(format!(
@@ -1892,7 +1892,9 @@ impl CodeView {
                     )))
                     .test_support()
                     .role(Role::Note)
-                    .aria_label("The project has new work in it since this agent's copy was made."),
+                    .aria_label(
+                        "The project has new work in it since this session's copy was made.",
+                    ),
                 )
                 .child(Self::fit_button(place, row, false, cx)),
             None => return None,
@@ -1909,8 +1911,8 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let who = row.number.map_or_else(
-            || "this agent".to_owned(),
-            |number| format!("agent {number}"),
+            || "this session".to_owned(),
+            |number| format!("session {number}"),
         );
         let (id, label, name, tip) = if clash {
             (
@@ -1924,7 +1926,7 @@ impl CodeView {
                 format!("code-update-copy-{place}-{}", row.id),
                 "Update this copy from the project".to_owned(),
                 format!("Update the copy of {} from the project", row.title),
-                "The agent takes the work brought into the project since its copy was made, so it works with the latest version.",
+                "The session takes the work brought into the project since its copy was made, so it works with the latest version.",
             )
         };
         let session_id = row.id.clone();
@@ -2115,7 +2117,7 @@ impl CodeView {
         Some(if one_agent {
             format!("“{first}” also changed {named}.")
         } else {
-            format!("Other agents also changed {named}.")
+            format!("Other sessions also changed {named}.")
         })
     }
 }
@@ -2192,9 +2194,9 @@ pub(super) enum Here {
 /// `1 agent`, `3 agents`, or `No agents yet`.
 fn agents_count(count: usize) -> String {
     match count {
-        0 => "No agents yet".to_owned(),
-        1 => "1 agent".to_owned(),
-        count => format!("{count} agents"),
+        0 => "No sessions yet".to_owned(),
+        1 => "1 session".to_owned(),
+        count => format!("{count} sessions"),
     }
 }
 

@@ -35,6 +35,19 @@ fn loaded(sessions: Vec<CodeSessionSummary>, sandboxed: bool) -> CodeState {
 }
 
 #[test]
+fn old_placeholder_uses_the_current_name_without_rewriting_custom_titles() {
+    let mut empty = session("1", PermissionMode::Auto);
+    empty.title = "New agent".into();
+    empty.draft = "Keep this".into();
+    let mut named = session("2", PermissionMode::Auto);
+    named.title = "New agent settings".into();
+    let state = loaded(vec![empty, named], false);
+    assert_eq!(state.sessions[0].title, "New session");
+    assert_eq!(state.sessions[0].draft, "Keep this");
+    assert_eq!(state.sessions[1].title, "New agent settings");
+}
+
+#[test]
 fn a_project_thinking_level_is_kept_and_said_plainly() {
     use crate::ai_tiers::ThinkingLevel;
     let mut state = CodeState::default();

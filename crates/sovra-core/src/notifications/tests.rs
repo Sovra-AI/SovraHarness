@@ -565,7 +565,7 @@ mod agents {
         bell.see(started("notes"));
         assert_eq!(
             bell.see(call("notes", "1", CallState::Asking, None)),
-            ["Agent 5 in ux-notes-app: needs your OK"]
+            ["Session 5 in ux-notes-app: needs your OK"]
         );
     }
 

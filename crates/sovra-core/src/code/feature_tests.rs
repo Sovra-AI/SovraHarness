@@ -82,7 +82,7 @@ fn a_new_agent_joins_the_feature_with_the_same_goal_in_its_project_only() {
     assert_eq!(
         joined("/p", "Gallery"),
         None,
-        "an archived agent's feature is over"
+        "an archived session's feature is over"
     );
 }
 
@@ -189,7 +189,7 @@ fn each_recipient_is_told_what_will_happen_before_anything_is_sent() {
         "Gets it as its next request, when it has finished what it is doing now"
     );
     // Not "finished": the agent may have been stopped, or could not finish.
-    assert_eq!(Reach::StartsAgain.label(), "Starts this agent again");
+    assert_eq!(Reach::StartsAgain.label(), "Starts this session again");
     // Said after the message went, beside who got it.
     assert_eq!(Reach::Now.outcome(), "Got it");
     assert_eq!(
@@ -210,20 +210,20 @@ fn the_warning_says_what_starting_agents_costs_and_who_reads_it_late() {
     // The three at work, one of them Claude.
     assert_eq!(
         warnings(list.iter().filter(|one| one.working)),
-        ["1 working agent reads it only after it has finished what it is doing now."]
+        ["1 working session reads it only after it has finished what it is doing now."]
     );
     assert_eq!(warnings(&list[..1]), Vec::<String>::new());
     // That one of them changes files without asking is said beside it, not here.
     assert_eq!(
         warnings(&list[3..]),
         [
-            "This starts 2 agents that are not working now. That uses their AI service and may cost money."
+            "This starts 2 sessions that are not working now. That uses their AI service and may cost money."
         ]
     );
     assert_eq!(
         warnings(&list[4..]),
         [
-            "This starts 1 agent that is not working now. That uses its AI service and may cost money."
+            "This starts 1 session that is not working now. That uses its AI service and may cost money."
         ]
     );
     let mut two = vec![list[1].clone(), list[1].clone(), list[4].clone()];
@@ -231,8 +231,8 @@ fn the_warning_says_what_starting_agents_costs_and_who_reads_it_late() {
     assert_eq!(
         warnings(&two),
         [
-            "This starts 1 agent that is not working now. That uses its AI service and may cost money.",
-            "2 working agents read it only after they have finished what they are doing now."
+            "This starts 1 session that is not working now. That uses its AI service and may cost money.",
+            "2 working sessions read it only after they have finished what they are doing now."
         ]
     );
 }
@@ -262,8 +262,8 @@ fn an_agent_whose_mode_does_not_ask_first_is_marked_in_every_such_mode() {
 #[test]
 fn send_says_how_many_agents_get_it() {
     assert_eq!(send_label(0), "Send");
-    assert_eq!(send_label(1), "Send to 1 agent");
-    assert_eq!(send_label(3), "Send to 3 agents");
+    assert_eq!(send_label(1), "Send to 1 session");
+    assert_eq!(send_label(3), "Send to 3 sessions");
 }
 
 #[test]
@@ -311,7 +311,7 @@ fn recipients_stand_under_their_goals_and_nobody_is_ticked_for_the_person() {
         shown,
         [
             ("Goal: Build the photo page".to_owned(), vec!["a", "b"]),
-            ("Other agents".to_owned(), vec!["c", "d"]),
+            ("Other sessions".to_owned(), vec!["c", "d"]),
         ]
     );
     // Without goals there are no headings to draw.
@@ -341,7 +341,7 @@ fn a_message_needs_words_and_somebody_and_no_agent_gets_it_twice() {
     let many: Vec<String> = (0..=MAX_RECIPIENTS).map(|n| n.to_string()).collect();
     assert!(check(&many, "Use tabs").is_err());
     // A command is for one agent's own box, also after spaces.
-    let command = "Write plain words here. Words starting with / or ! are commands for one agent: type them in that agent's own box.";
+    let command = "Write plain words here. Words starting with / or ! are commands for one session. Type them in that session's own box.";
     for words in ["/compact", "  /goal finish it", "!ls", " !rm -rf build"] {
         assert_eq!(
             check(&ids(&["a"]), words),
@@ -363,12 +363,12 @@ fn the_summary_says_how_many_got_it_and_how_many_did_not() {
         session_id: id.into(),
         result: Err("Resume this session before sending.".into()),
     };
-    assert_eq!(summary(&[got("a"), got("b")]), "Sent to 2 agents.");
+    assert_eq!(summary(&[got("a"), got("b")]), "Sent to 2 sessions.");
     assert_eq!(
         summary(&[got("a"), not("b")]),
-        "Sent to 1 agent. Not sent to 1 agent."
+        "Sent to 1 session. Not sent to 1 session."
     );
-    assert_eq!(summary(&[not("a")]), "Not sent to 1 agent.");
+    assert_eq!(summary(&[not("a")]), "Not sent to 1 session.");
 }
 
 #[test]

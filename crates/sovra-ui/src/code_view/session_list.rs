@@ -342,7 +342,7 @@ impl CodeView {
             .id("code-agents")
             .test_support()
             .role(Role::Group)
-            .aria_label("All agents")
+            .aria_label("All sessions")
             .size_full()
             .min_w_0()
             .min_h_0()

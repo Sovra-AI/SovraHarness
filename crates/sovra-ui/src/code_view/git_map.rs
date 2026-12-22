@@ -481,7 +481,7 @@ impl CodeView {
             }
             let count = agents.len() + terminals.len();
             if count > 0 {
-                parts.push(counted(count, "agent", "agents"));
+                parts.push(counted(count, "session", "sessions"));
             }
             if index != 0 {
                 parts.push(visible(&tree.path).into_owned());
@@ -653,7 +653,7 @@ impl CodeView {
                     .w_full()
                     .min_w_0()
                     .icon(IconName::Bot)
-                    .accessibility_label(format!("Open agent {}", agent.title))
+                    .accessibility_label(format!("Open session {}", agent.title))
                     .tooltip(format!("Open {title}"))
                     .child(div().flex_1().min_w_0().truncate().child(title))
                     .on_click(cx.listener(move |view, _, _, cx| view.open_agent(&id, cx))),

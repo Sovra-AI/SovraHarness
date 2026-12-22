@@ -9,7 +9,7 @@ use crate::training::tune::{DownloadStatus, ModelDownload, ModelKey, TuneRunStat
 
 fn session(id: &str) -> CodeSessionSummary {
     serde_json::from_value(serde_json::json!({
-        "id": id, "title": "Agent", "folder": "/tmp/app", "mode": "Manual", "archived": false,
+        "id": id, "title": "Session", "folder": "/tmp/app", "mode": "Manual", "archived": false,
     }))
     .unwrap()
 }
@@ -22,7 +22,7 @@ fn loaded(ids: &[&str]) -> Tracker {
             sandboxed: true,
         })),
         None,
-        "saved agents that do nothing are no reason to stay"
+        "saved sessions that do nothing are no reason to stay"
     );
     tracker
 }
@@ -94,14 +94,14 @@ fn each_reason_alone_keeps_sovra_and_none_lets_it_quit() {
     for (residency, sentence, stops, agents) in [
         (
             one(|r| r.working = 1),
-            "1 agent is working.",
-            "1 agent that is working",
+            "1 session is working.",
+            "1 session that is working",
             true,
         ),
         (
             one(|r| r.waiting = 2),
-            "2 agents need you.",
-            "2 agents that are waiting for you",
+            "2 sessions need you.",
+            "2 sessions that are waiting for you",
             true,
         ),
         (
@@ -154,9 +154,9 @@ fn each_reason_alone_keeps_sovra_and_none_lets_it_quit() {
     };
     assert_eq!(
         several.sentence(),
-        "3 agents are working, 1 agent needs you and phone access is on."
+        "3 sessions are working, 1 session needs you and phone access is on."
     );
-    assert_eq!(several.keep_question().0, "Keep your agents working?");
+    assert_eq!(several.keep_question().0, "Keep your sessions working?");
     assert_eq!(
         one(|r| r.terminals = 1).keep_question(),
         (
@@ -393,9 +393,9 @@ fn an_update_asks_about_work_but_not_about_phone_access_alone() {
         working: 2,
         ..phone
     };
-    assert_eq!(both.update_stops(), ["2 agents that are working"]);
+    assert_eq!(both.update_stops(), ["2 sessions that are working"]);
     assert_eq!(
         both.closed_notice(),
-        "2 agents are working and phone access is on. Open Sovra to see it or to stop it."
+        "2 sessions are working and phone access is on. Open Sovra to see it or to stop it."
     );
 }

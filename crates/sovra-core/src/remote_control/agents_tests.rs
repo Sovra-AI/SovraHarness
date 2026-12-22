@@ -255,11 +255,11 @@ fn a_phone_sends_only_the_waiting_message_it_showed() {
     // Any other message, even one that is waiting, is not what the phone showed.
     assert_eq!(
         send("search", 4),
-        Err("The messages waiting for that agent changed. Look at them again, then send.")
+        Err("The messages waiting for that session changed. Look at them again, then send.")
     );
     assert_eq!(
         send("login", 7),
-        Err("Nothing is waiting to be sent to that agent.")
+        Err("Nothing is waiting to be sent to that session.")
     );
     assert!(send("ghost", 7).is_err());
     let act: AgentOperation =
@@ -699,7 +699,7 @@ fn row(board: &AgentBoard, id: &str) -> Value {
 fn fixture_act(text: &str) -> AgentOperation {
     let request: Value = serde_json::from_str(text).expect("fixture is JSON");
     let act: AgentOperation =
-        serde_json::from_value(request["operation"]["request"].clone()).expect("an agent act");
+        serde_json::from_value(request["operation"]["request"].clone()).expect("a session act");
     assert_eq!(
         serde_json::to_value(&act).unwrap(),
         request["operation"]["request"],
@@ -751,14 +751,21 @@ fn a_phone_brings_work_in_only_when_the_window_would_offer_it() {
         }
         .command(board)
     };
-    assert_eq!(bring(&board, "ghost"), Err("This agent is no longer open."));
+    assert_eq!(
+        bring(&board, "ghost"),
+        Err("This session is no longer open.")
+    );
     assert_eq!(
         bring(&board, "tests"),
-        Err("This agent works in the project itself, so it already has the project's latest work.")
+        Err(
+            "This session works in the project itself, so it already has the project's latest work."
+        )
     );
     assert_eq!(
         bring(&board, "search"),
-        Err("This agent is working right now. Wait for it to finish, or stop it, then ask again.")
+        Err(
+            "This session is working right now. Wait for it to finish, or stop it, then ask again."
+        )
     );
     assert!(bring(&board, "footer").is_ok());
     // A copy behind the project is updated; one with nothing to fit or take is not.
@@ -769,7 +776,9 @@ fn a_phone_brings_work_in_only_when_the_window_would_offer_it() {
     );
     assert_eq!(
         fit(&board, "login"),
-        Err("This agent is working right now. Wait for it to finish, or stop it, then ask again.")
+        Err(
+            "This session is working right now. Wait for it to finish, or stop it, then ask again."
+        )
     );
     board.apply(
         &CodeEvent::BroughtIn {
@@ -780,7 +789,7 @@ fn a_phone_brings_work_in_only_when_the_window_would_offer_it() {
     );
     assert_eq!(
         bring(&board, "footer"),
-        Err("There is nothing new to bring in from this agent.")
+        Err("There is nothing new to bring in from this session.")
     );
     assert_eq!(
         row(&board, "footer")["copy_note"],
@@ -789,7 +798,7 @@ fn a_phone_brings_work_in_only_when_the_window_would_offer_it() {
     // Strict like every act: the agent is always named.
     assert!(
         serde_json::from_value::<AgentOperation>(json!({ "act": "bring_in" })).is_err(),
-        "the agent is named"
+        "the session is named"
     );
 }
 

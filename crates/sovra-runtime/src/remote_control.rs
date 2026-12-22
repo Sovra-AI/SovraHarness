@@ -428,7 +428,7 @@ impl RemoteData {
                     }
                     Ok(data::agents(&board, limit))
                 }
-                None => Err("Coding agents are unavailable in this session.".to_owned()),
+                None => Err("Coding sessions are unavailable on this connection.".to_owned()),
             },
             DataQuery::Folders { path } => {
                 let projects = self
@@ -1390,7 +1390,10 @@ impl Actor {
         envelope: &RemoteRequest,
     ) -> Result<AgentRequest, Box<RemoteResponse>> {
         let RemoteOperation::Agent { generation, .. } = &envelope.operation else {
-            return Err(refusal(ErrorCode::InvalidRequest, "Not an agent request."));
+            return Err(refusal(
+                ErrorCode::InvalidRequest,
+                "Not a coding session request.",
+            ));
         };
         self.policy
             .authorize(envelope.version, peer, &generation.0)
@@ -1402,23 +1405,23 @@ impl Actor {
             .ok_or_else(|| {
                 refusal(
                     ErrorCode::StaleSession,
-                    "Connect with Hello before reaching an agent.",
+                    "Connect with Hello before opening a coding session.",
                 )
             })?;
         let request = owner
             .guard
             .admit_agent(envelope)
-            .map_err(|code| refusal(code, "Ask for the agents again, then retry."))?;
+            .map_err(|code| refusal(code, "Refresh the sessions list, then retry."))?;
         if self.state.invitation.is_some() {
             return Err(refusal(
                 ErrorCode::Busy,
-                "Agents wait while a phone is being paired.",
+                "Wait for phone pairing to finish.",
             ));
         }
         let (board, commands) = self.data.agents.as_ref().ok_or_else(|| {
             refusal(
                 ErrorCode::StorageUnavailable,
-                "Coding agents are unavailable in this session.",
+                "Coding sessions are unavailable on this connection.",
             )
         })?;
         let command = request

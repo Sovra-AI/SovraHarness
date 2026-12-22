@@ -212,8 +212,8 @@ fn the_first_close_asks_and_keeping_drops_only_the_window(cx: &mut TestAppContex
     type_in("Water the roses", cx);
     press_close(cx);
     assert_eq!(window_count(cx), 1, "it asks first");
-    assert_eq!(label("leaving-heading", cx), "Keep your agents working?");
-    assert!(label("leaving-text", cx).starts_with("2 agents are working."));
+    assert_eq!(label("leaving-heading", cx), "Keep your sessions working?");
+    assert!(label("leaving-text", cx).starts_with("2 sessions are working."));
     // Closing again does not stack a second question.
     press_close(cx);
     click("leaving-keep-working", cx);
@@ -265,7 +265,7 @@ fn the_first_close_asks_and_keeping_drops_only_the_window(cx: &mut TestAppContex
     let notices = cx.shown_system_notifications();
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].title, "Sovra is still running");
-    assert!(notices[0].body.starts_with("2 agents are working."));
+    assert!(notices[0].body.starts_with("2 sessions are working."));
     assert_eq!(notices[0].actions, []);
     click_notice(&notices[0], cx);
     assert_eq!(phase(cx), Phase::Open);
@@ -325,7 +325,7 @@ fn cancel_changes_nothing_and_quit_always_lists_what_stops(cx: &mut TestAppConte
                 .label()
                 .map(str::to_owned)
         });
-        assert_eq!(stops.as_deref(), Some("2 agents that are working"));
+        assert_eq!(stops.as_deref(), Some("2 sessions that are working"));
         // Enter must not be able to throw work away.
         press("enter", cx);
         assert!(shows("leaving-heading", cx));
@@ -340,7 +340,7 @@ fn cancel_changes_nothing_and_quit_always_lists_what_stops(cx: &mut TestAppConte
     }
     // Cancelling was not an answer: the next close asks again.
     press_close(cx);
-    assert_eq!(label("leaving-heading", cx), "Keep your agents working?");
+    assert_eq!(label("leaving-heading", cx), "Keep your sessions working?");
     // The same question follows what is running.
     life.runs(Residency::default(), cx);
     assert_eq!(label("leaving-heading", cx), "Everything has finished");
@@ -385,7 +385,7 @@ fn the_skills_page_leads_to_what_closing_does(cx: &mut TestAppContext) {
             .find(|index| {
                 window.try_find(("skill-card", *index)).is_some_and(|card| {
                     card.label()
-                        .is_some_and(|label| label.contains("Keep agents working when I close"))
+                        .is_some_and(|label| label.contains("Keep sessions working when I close"))
                 })
             })
             .expect("a card on the Skills page");
@@ -548,7 +548,7 @@ fn a_request_with_no_window_allows_nothing_and_its_notice_opens_that_agent(
                 "agent:two",
                 NotificationKind::Agent,
                 Priority::High,
-                "Agent 2 needs you",
+                "Session 2 needs you",
                 "Run the tests",
                 Timestamp(1),
             )
@@ -560,7 +560,7 @@ fn a_request_with_no_window_allows_nothing_and_its_notice_opens_that_agent(
     );
     let notices = cx.shown_system_notifications();
     assert_eq!(notices.len(), 1);
-    assert_eq!(notices[0].title, "Agent 2 needs you");
+    assert_eq!(notices[0].title, "Session 2 needs you");
     assert_eq!(notices[0].actions, [], "no Allow on a notice");
     let answered = |sent: &[Command]| {
         sent.iter()

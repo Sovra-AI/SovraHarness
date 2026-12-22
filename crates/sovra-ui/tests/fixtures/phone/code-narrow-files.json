@@ -125,14 +125,14 @@
     },
     {
       "target": "3cf9b934a7c0c832",
-      "label": "Agents: 1 finished",
+      "label": "Sessions: 1 finished",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
         "x": 353.0,
         "y": 42.0,
-        "width": 107.0,
+        "width": 124.0,
         "height": 36.0
       }
     },
@@ -143,21 +143,9 @@
       "visible": true,
       "checked": false,
       "bounds": {
-        "x": 468.0,
+        "x": 485.0,
         "y": 42.0,
         "width": 82.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "13fb4e7af1079a07",
-      "label": "New agent",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 558.0,
-        "y": 42.0,
-        "width": 132.0,
         "height": 36.0
       }
     },
@@ -174,13 +162,25 @@
       }
     },
     {
+      "target": "13fb4e7af1079a07",
+      "label": "New session",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 64.0,
+        "y": 86.0,
+        "width": 149.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "de4cd705474654b3",
       "label": "Files",
       "role": "Button",
       "visible": true,
       "checked": true,
       "bounds": {
-        "x": 64.0,
+        "x": 221.0,
         "y": 86.0,
         "width": 32.0,
         "height": 36.0
@@ -192,7 +192,7 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 104.0,
+        "x": 261.0,
         "y": 86.0,
         "width": 125.0,
         "height": 36.0
@@ -754,6 +754,6 @@
   "interface_scale_percent": 100,
   "chat_session": "chat-00000000000000000000000000000000-0",
   "code_session": "garden",
-  "revision": "cd6707c8f423c8f5",
-  "view": "6cadbb702025b256"
+  "revision": "5849dd7bb37cc0be",
+  "view": "4d07779c07db8ef5"
 }

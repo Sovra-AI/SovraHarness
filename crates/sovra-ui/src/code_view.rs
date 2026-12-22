@@ -71,7 +71,7 @@ pub(crate) fn waiting_for_you(board: &sovra_core::code::board::AgentBoard) -> us
 /// The picker's value for Sovra's own helper; every other value is an engine id.
 const BUILT_IN_HELPER: &str = "sovra";
 const OPEN_AGENT_FIRST: &str =
-    "Open an agent in this project first, then choose who does the coding.";
+    "Open a session in this project first, then choose who does the coding.";
 /// Ids for the chosen helper's own choices, in the order it offers them.
 const ENGINE_CHOICE_FIELDS: [(&str, &str); 2] = [
     ("code-helper-choice-1-field", "code-helper-choice-1"),
@@ -654,7 +654,7 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find an agent…"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a session…"));
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("Session name"));
         let model = selector(Vec::new(), window, cx);
         let device = selector(Vec::new(), window, cx);
@@ -1799,7 +1799,7 @@ impl CodeView {
                 self.panels.strip = Strip::None;
                 if arguments.trim().is_empty() {
                     self.notice = Some(
-                        "Add a name to choose who does this agent's coding, such as Codex."
+                        "Add a name to choose who does this session's coding, such as Codex."
                             .to_owned(),
                     );
                 }
@@ -2207,7 +2207,7 @@ impl CodeView {
         let Some(session) = self.active(cx).filter(|session| session.id == session_id) else {
             // Typed in a pane of the Agents page: these act on the open agent's
             // own page, so they wait until that agent is opened. The words stay.
-            self.notice = Some("Open this agent to use that command.".to_owned());
+            self.notice = Some("Open this session to use that command.".to_owned());
             cx.notify();
             return;
         };
@@ -3597,7 +3597,7 @@ impl CodeView {
                     .flex_shrink_0()
                     .icon(IconName::Pencil)
                     .accessibility_label("Rename")
-                    .tooltip("Rename this agent")
+                    .tooltip("Rename this session")
                     .disabled(pending)
                     .on_click(cx.listener(move |view, _, window, cx| {
                         start_rename(view, window, cx);
@@ -3856,7 +3856,7 @@ impl CodeView {
                 "{0} isn't on this computer yet. Sovra can install it with {0}'s own installer.",
                 engine.name
             ),
-            (_, true) if engine.id == "antigravity" => "Set up opens Google’s installation guide. Install Antigravity CLI, then reopen New agent to check again.".to_owned(),
+            (_, true) if engine.id == "antigravity" => "Set up opens Google’s installation guide. Install Antigravity CLI, then reopen New session to check again.".to_owned(),
             (_, true) => format!("{} isn't set up on this computer yet.", engine.name),
             (_, false) if engine.id == "antigravity" => helpers::ANTIGRAVITY_PERMISSIONS.to_owned(),
             (_, false) if self.engine_options.is_empty() => format!(
@@ -4917,17 +4917,17 @@ impl CodeView {
                     .on_click(cx.listener(|view, _, _, cx| view.show_start(cx))),
             );
         }
-        // A narrow bar keeps project switching visible. The list has New agent.
+        // A narrow bar keeps project switching visible. The list has New session.
         if !compact {
             bar = bar.child(
-                design::button("code-agents-open", "Agents", cx)
+                design::button("code-agents-open", "Sessions", cx)
                     .ghost()
                     .icon(IconName::LayoutGrid)
                     .accessibility_label(agents::summary(snapshot).map_or_else(
-                        || "Agents".to_owned(),
-                        |summary| format!("Agents: {summary}"),
+                        || "Sessions".to_owned(),
+                        |summary| format!("Sessions: {summary}"),
                     ))
-                    .tooltip("What every agent is doing")
+                    .tooltip("What every session is doing")
                     .selected(self.page == Page::Agents)
                     .toggled(self.page == Page::Agents)
                     .children(badge(cx))
@@ -4969,11 +4969,11 @@ impl CodeView {
         );
         if !compact && self.page != Page::Agents {
             bar = bar.child(
-                design::button("code-new-agent-open", "New agent", cx)
+                design::button("code-new-agent-open", "New session", cx)
                     .ghost()
                     .icon(IconName::Plus)
-                    .accessibility_label("New agent")
-                    .tooltip("Give a new agent something to do")
+                    .accessibility_label("New session")
+                    .tooltip("Start a new coding session")
                     .selected(self.page == Page::New)
                     .on_click(cx.listener(|view, _, window, cx| view.show_new_agent(window, cx))),
             );

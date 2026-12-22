@@ -54,6 +54,16 @@ impl Desk {
     }
 }
 
+#[test]
+fn project_rows_keep_the_current_placeholder_after_reopening_an_old_session() {
+    let mut saved = session("old", "/garden");
+    saved.title = "New agent".into();
+    let mut desk = Desk::with(std::slice::from_ref(&saved));
+    assert_eq!(desk.board.get("old").unwrap().title, "New session");
+    desk.see(&CodeEvent::Opened(saved));
+    assert_eq!(desk.board.get("old").unwrap().title, "New session");
+}
+
 pub(crate) fn started(id: &str) -> CodeEvent {
     CodeEvent::TurnStarted {
         session_id: id.into(),
@@ -273,7 +283,7 @@ fn names_come_from_the_request() {
     );
     let long = title_for(&"word ".repeat(40));
     assert!(long.chars().count() <= MAX_TITLE && !long.ends_with('…'));
-    assert_eq!(title_for("  \n "), "New agent");
+    assert_eq!(title_for("  \n "), "New session");
     // Short and whole: no politeness, no word cut in half, no dangling "the".
     assert_eq!(
         title_for(
@@ -793,7 +803,7 @@ fn a_file_another_agent_is_changing_in_the_same_folder_is_held_and_says_who_has_
     assert_eq!(held.path, "src/app.rs");
     assert_eq!(
         held.note(),
-        "Not changed: src/app.rs is being changed by another agent right now. Agent 2 \"Add 'upload'\" (Claude) has it."
+        "Not changed: src/app.rs is being changed in another session right now. Session 2 \"Add 'upload'\" (Claude) has it."
     );
     assert!(held.told().starts_with(
         "Sovra did not make this change: agent 2 \"Add 'upload'\" (Claude) is changing src/app.rs right now"

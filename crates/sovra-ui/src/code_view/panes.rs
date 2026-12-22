@@ -214,8 +214,8 @@ impl CodeView {
     fn no_agents_here(project: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let words = project.map_or_else(
-            || "No projects yet. Press New agent and say what you want made; it asks which folder to work in.".to_owned(),
-            |name| format!("No agents in {name} yet. Press New agent and say what you want done; it starts working here."),
+            || "No projects yet. Press New session and say what you want made; it asks which folder to work in.".to_owned(),
+            |name| format!("No sessions in {name} yet. Press New session and say what you want done; it starts working here."),
         );
         div()
             .id("code-agents-empty-words")
@@ -280,7 +280,7 @@ impl CodeView {
         });
         match target {
             Some(id) => self.visit_agent(&id, window, cx),
-            None => self.say(format!("There is no agent {number}."), cx),
+            None => self.say(format!("There is no session {number}."), cx),
         }
     }
 
@@ -299,7 +299,7 @@ impl CodeView {
         });
         match next {
             Some(id) => self.focus_pane(&id, window, cx),
-            None => self.say("There are no agents yet.".to_owned(), cx),
+            None => self.say("There are no sessions yet.".to_owned(), cx),
         }
     }
 
@@ -373,11 +373,11 @@ impl CodeView {
             0 => return None,
             1 => (
                 "Go to the one that needs you".to_owned(),
-                "Go to the agent that needs you".to_owned(),
+                "Go to the session that needs you".to_owned(),
             ),
             count => (
                 "Go to the next that needs you".to_owned(),
-                format!("Go to the next of {count} agents that need you"),
+                format!("Go to the next of {count} sessions that need you"),
             ),
         };
         Some(
@@ -664,9 +664,9 @@ impl CodeView {
             if all.is_empty() {
                 "Start one and watch it work. Start as many as you like.".to_owned()
             } else if all.len() == 1 {
-                "1 agent · Idle".to_owned()
+                "1 session · Idle".to_owned()
             } else {
-                format!("{} agents · All idle", all.len())
+                format!("{} sessions · All idle", all.len())
             }
         });
         if overview {
@@ -695,7 +695,7 @@ impl CodeView {
                 } else {
                     format!("Showing project {name}. Choose another project")
                 })
-                .tooltip("Switch projects. Other agents keep working.")
+                .tooltip("Switch projects. Other sessions keep working.")
                 .on_click(cx.listener(|view, _, _, cx| {
                     view.rail_open = Some(true);
                     cx.notify();
@@ -733,9 +733,9 @@ impl CodeView {
                                     .id("code-agents-title")
                                     .test_support()
                                     .role(Role::Heading)
-                                    .aria_label("Agents")
+                                    .aria_label("Sessions")
                                     .sovra_text(TextRole::PageTitle, cx)
-                                    .child("Agents"),
+                                    .child("Sessions"),
                             )
                             .children(project_chip)
                             .children((!all.is_empty()).then(|| {
@@ -752,7 +752,7 @@ impl CodeView {
                                 .ghost()
                                 .icon(IconName::LayoutGrid)
                                 .tooltip(if overview {
-                                    "Work side by side with agents started here"
+                                    "Work side by side with sessions started here"
                                 } else {
                                     "See all sessions in one list"
                                 })
@@ -785,7 +785,7 @@ impl CodeView {
             .children(overview.then(|| self.terminal_tools(cx)))
             .children(self.tell_several_button(all.len(), cx))
             .child(
-                design::primary_button("code-agents-new", "New agent", cx)
+                design::primary_button("code-agents-new", "New session", cx)
                     .icon(IconName::Plus)
                     .on_click(cx.listener(|view, _, window, cx| {
                         view.show_new_agent(window, cx);
@@ -798,7 +798,7 @@ impl CodeView {
             .id("code-agents")
             .test_support()
             .role(Role::Group)
-            .aria_label("All agents")
+            .aria_label("All sessions")
             .relative()
             .size_full()
             .min_w_0()
@@ -828,7 +828,7 @@ impl CodeView {
                 "Ctrl"
             };
             let keys = format!(
-                "{jump}+1 to 9 goes to an agent by its number. {jump}+Shift+U goes to the next one that needs you. Enter opens it, Esc comes back."
+                "{jump}+1 to 9 goes to a session by its number. {jump}+Shift+U goes to the next one that needs you. Enter opens it, Esc comes back."
             );
             page = page.child(
                 caption(keys.clone(), cx)
@@ -974,9 +974,10 @@ impl CodeView {
     /// `Agent 3, Claude, Fix the login page: Needs you`: what a screen reader says
     /// for a pane. It changes with the agent's state, not with every word it writes.
     fn pane_name(row: &SessionRow) -> String {
-        let number = row
-            .number
-            .map_or_else(|| "Agent".to_owned(), |number| format!("Agent {number}"));
+        let number = row.number.map_or_else(
+            || "Session".to_owned(),
+            |number| format!("Session {number}"),
+        );
         format!(
             "{number}, {}, {}: {}",
             row.helper_spoken,
@@ -1056,7 +1057,7 @@ impl CodeView {
             .py(t.space.compact)
             .justify_start()
             .accessibility_label(format!("{}. Show it here", Self::pane_name(row)))
-            .tooltip("Show this agent here")
+            .tooltip("Show this session here")
             .child(
                 h_flex()
                     .w_full()
@@ -1144,7 +1145,7 @@ impl CodeView {
                     .justify_start()
                     .px(t.space.small)
                     .accessibility_label(format!("Open {}", row.title))
-                    .tooltip("Open this agent's whole conversation")
+                    .tooltip("Open this session's whole conversation")
                     .child(
                         div()
                             .w_full()
@@ -1796,7 +1797,7 @@ impl CodeView {
                             .small()
                             .flex_shrink_0()
                             .accessibility_label(format!("Send to {}", row.title))
-                            .tooltip("Send this message to the agent (Enter)")
+                            .tooltip("Send this message to the session (Enter)")
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 let prompt = input.read(cx).value().to_string();
                                 view.submit(&id, prompt, window, cx);
@@ -1864,7 +1865,7 @@ impl CodeView {
                     .ghost()
                     .icon(IconName::SquareTerminal)
                     .accessibility_label(format!("Open a terminal beside {}", row.title))
-                    .tooltip("Your own command line in this agent's folder, beside it.")
+                    .tooltip("Your own command line in this session's folder, beside it.")
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.open_terminal_pane(&id, cx);
                     })),

@@ -286,7 +286,7 @@ impl CodeView {
                     Some(format!("{} couldn't be installed: {why}", engine.name))
                 }
                 (_, HelperState::NotInstalled) if engine.id == "antigravity" && current =>
-                    Some("Set up opens Google’s Antigravity CLI guide. After installing it, reopen New agent.".to_owned()),
+                    Some("Set up opens Google’s Antigravity CLI guide. After installing it, reopen New session.".to_owned()),
                 (_, HelperState::Ready | HelperState::NeedsSignIn) if engine.id == "antigravity" && current =>
                     Some(ANTIGRAVITY_PERMISSIONS.to_owned()),
                 _ => None,

@@ -1461,7 +1461,10 @@ async fn the_files_pane_lists_folders_opens_files_and_finds_paths() {
     }
     assert_eq!(
         exported,
-        ["new-agent-conversation.md", "new-agent-conversation-2.md"]
+        [
+            "new-session-conversation.md",
+            "new-session-conversation-2.md"
+        ]
     );
     // The export is a real project file: it opens like any other.
     send(
@@ -1473,7 +1476,7 @@ async fn the_files_pane_lists_folders_opens_files_and_finds_paths() {
     );
     assert!(matches!(
         next(&client).await,
-        CodeEvent::FileOpened { text, .. } if text.starts_with("# New agent\n")
+        CodeEvent::FileOpened { text, .. } if text.starts_with("# New session\n")
     ));
     send(
         &client,
@@ -1636,7 +1639,7 @@ async fn opening_a_folder_that_does_not_exist_yet_creates_it() {
     assert!(!project.exists());
     let session = open(&client, &project).await;
     assert!(project.is_dir(), "the folder was created");
-    assert_eq!(session.title, "New agent");
+    assert_eq!(session.title, "New session");
     assert_eq!(Path::new(&session.folder), project.canonicalize().unwrap());
     stop(client).await;
 }
@@ -1974,7 +1977,7 @@ async fn a_picture_for_another_helper_is_refused_and_kept_with_the_message() {
     );
     assert_eq!(
         refused(next_for(&client, started).await),
-        "Claude can't be sent a picture from Sovra yet, so your message was not sent. Take the picture off and send again, or use an agent whose helper is Sovra."
+        "Claude can't be sent a picture from Sovra yet, so your message was not sent. Take the picture off and send again, or use a session whose helper is Sovra."
     );
     // The box saves its now empty draft right after Send: the words are kept.
     send(

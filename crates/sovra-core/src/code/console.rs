@@ -32,7 +32,7 @@ pub fn next_number(open: impl IntoIterator<Item = u32>) -> u32 {
 /// `in_all` open ones, and what to tell the person when it may not.
 pub fn may_open(for_agent: usize, in_all: usize) -> Result<(), &'static str> {
     if for_agent >= MAX_PER_AGENT {
-        Err("This agent already has four terminals open. End one to open another.")
+        Err("This session already has four terminals open. End one to open another.")
     } else if in_all >= MAX_OPEN {
         Err("Sixteen terminals are open, which is the most Sovra keeps. End one to open another.")
     } else {

@@ -24,7 +24,7 @@ pub(super) const MAX_SESSIONS: usize = 512;
 /// What every start says once [`MAX_SESSIONS`] are kept. Archived agents count
 /// too (the saved list holds them so they can be restored), so archiving does not
 /// make room, and the words do not suggest it.
-pub(super) const FULL: &str = "Sovra already keeps as many agents as it can hold (512, archived ones included), so no new agent can start. All your agents and their work are still here.";
+pub(super) const FULL: &str = "Sovra already keeps as many sessions as it can hold (512, archived ones included), so no new session can start. All your sessions and their work are still here.";
 const MAX_BOOK_BYTES: u64 = 4 * 1024 * 1024;
 const VERSION: u32 = 1;
 

@@ -36,7 +36,7 @@ impl MoreSection {
             Self::HowItWorks => "How it works",
             Self::Saving => "Saving your work",
             Self::Advanced => "Advanced",
-            Self::Archive => "Put this agent away",
+            Self::Archive => "Put this session away",
         }
     }
 
@@ -67,7 +67,7 @@ pub const SAVE_CHECKPOINT: &str = "Save a checkpoint…";
 /// Starts a branch here, in the same folder.
 pub const TRY_SEPARATELY: &str = "Try an idea on a new branch…";
 /// What the try form says before it starts.
-pub const TRY_HINT: &str = "This folder switches to the new branch for everyone working in it. To keep changes in another folder, give a new agent its own copy.";
+pub const TRY_HINT: &str = "This folder switches to the new branch for everyone working in it. To keep changes in another folder, give a new session its own copy.";
 /// The way back from a try, beside the saving section's other buttons.
 pub const GO_BACK_FROM_TRY: &str = "Go back to the saved work";
 
@@ -76,9 +76,9 @@ pub fn trying(name: &str) -> String {
     format!("Trying “{name}” in this folder. Everyone using this folder sees the changes.")
 }
 /// Archives the agent.
-pub const ARCHIVE: &str = "Archive this agent";
+pub const ARCHIVE: &str = "Archive this session";
 /// What archiving does, beside the button.
-pub const ARCHIVE_HINT: &str = "It leaves the list of agents. Its conversation and its work are kept, and it stays under Archived.";
+pub const ARCHIVE_HINT: &str = "It leaves the list of sessions. Its conversation and its work are kept, and it stays under Archived.";
 
 /// What the Model picker calls the chat's own model: `Same as chat (Garden writer)`,
 /// or `Same as chat` before a chat model is chosen.
@@ -165,7 +165,7 @@ mod tests {
                 "How it works",
                 "Saving your work",
                 "Advanced",
-                "Put this agent away"
+                "Put this session away"
             ]
         );
         let mut ids: Vec<_> = MoreSection::ORDER.iter().map(|s| s.id()).collect();

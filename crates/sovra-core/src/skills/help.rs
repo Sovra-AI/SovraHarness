@@ -240,11 +240,11 @@ impl Skill {
             "code" => "/code Add a contact page to my website.",
             "goal" => "/goal Fix the failing tests and check the result.",
             "coding-helper" => "/coding-helper Sovra",
-            "new-agent" => "/new-agent Check the website on small screens.",
-            "tell-agents" => "/tell-agents Please keep the existing colours.",
+            "new-session" => "/new-session Check the website on small screens.",
+            "tell-sessions" => "/tell-sessions Please keep the existing colours.",
             "update-copy" => "/update-copy 1",
             "bring-in" => "/bring-in 1",
-            "code-init" | "code-review" | "code-agent" | "coding-agents" | "code-terminal"
+            "code-init" | "code-review" | "code-agent" | "coding-sessions" | "code-terminal"
             | "code-fork" | "carry-on" | "code-save" | "raspberry-pi" => "/code",
             "training" => "/train-on-marked",
             "train-on-marked" | "teach-real-model" => "/training",

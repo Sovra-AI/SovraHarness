@@ -497,7 +497,7 @@ fn external_changes(
             (
                 Priority::High,
                 format!("{provider} needs your attention"),
-                "Open Agents to review the request.",
+                "Open Sessions to review the request.",
             )
         } else if finished
             && old.is_some_and(|a| !a.needs_input() && a.activity.as_deref() == Some("Working"))
@@ -505,7 +505,7 @@ fn external_changes(
             (
                 Priority::Normal,
                 format!("{provider} finished a task"),
-                "Open Agents to review the result.",
+                "Open Sessions to review the result.",
             )
         } else {
             continue;
@@ -709,8 +709,10 @@ fn agent_who(card: &crate::code::board::AgentCard) -> String {
     let project = crate::code::board::folder_name(&card.project);
     let title = card.title.trim();
     let name = if title.is_empty() || title == project {
-        card.number
-            .map_or_else(|| "An agent".to_owned(), |number| format!("Agent {number}"))
+        card.number.map_or_else(
+            || "A session".to_owned(),
+            |number| format!("Session {number}"),
+        )
     } else {
         truncate_chars(title, 60)
     };

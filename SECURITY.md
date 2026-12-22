@@ -327,7 +327,7 @@ helper in the project's folder. The provider receives your message and can
 act with its own tools and permissions. Review the project before sending.
 Opening a session does neither. These actions require desktop access.
 
-On Linux, **Agents → Connections → Connect** adds a hook for your whole computer
+On Linux, **Sessions → Connections → Connect** adds a hook for your whole computer
 account. The hook passes requests to Sovra locally, including arguments that
 can contain secrets. Only matching requests appear for review. Check the full
 action before allowing it once. A timeout or missing connection leaves the
@@ -362,7 +362,7 @@ names and branch name) inside quotation marks, and labels the note as informatio
 not permission. That is the same kind of label as on a message, not an enforced
 barrier. The note never crosses projects and grants nothing: each agent's own
 permission mode still decides every step.
-An agent's own copy (a Git worktree) keeps edits apart. It is not a sandbox.
+A session's own copy (a Git worktree) keeps edits apart. It is not a sandbox.
 When an agent's work can't be brought into the project because the project folder has
 unsaved changes in the same files, **Save these changes** saves exactly the files the
 person was shown by name, and only after they agreed: one local step in the project's
@@ -371,7 +371,7 @@ its person confirmed the same question, naming the same files, and only when eve
 name shows exactly as it would be saved; the computer refuses any other list, so a phone
 never saves more than the window would. It is
 refused while an agent works in the project folder itself, or when the unsaved files
-are no longer the ones shown. **Ask the agent to fit its work** and **Update this copy
+are no longer the ones shown. **Ask this session to fit its work to the project** and **Update this copy
 from the project** send a fixed request written by Sovra, labelled as from Sovra and not
 the person; the agent's own permission mode still decides each step it takes.
 **Bring into project** never replaces a file the project leaves out of its history
@@ -450,18 +450,18 @@ new merge commits are unsigned. Use Git directly for required hooks or signing.
 Instructions are a personal checklist. Asking a helper sends the instructions
 as a normal coding message with that helper’s permissions.
 
-A paired phone can read the list of agents (titles, full project and worktree paths, branches, file names and the
+A paired phone can read the list of sessions (titles, full project and worktree paths, branches, file names and the
 start of each reply, how many messages wait for each, and the full words of the next
-one) and allow or decline one waiting step, answer, message, stop or start an agent, or
+one) and allow or decline one waiting step, answer, message, stop or start a session, or
 send that next waiting message now. It sends only the message it was shown: if another
-is next by then, nothing is sent. For an agent in its own copy it can press **Bring into
+is next by then, nothing is sent. For a session in its own copy it can press **Bring into
 project** (which changes nothing when the work does not fit), ask the agent to fit its
 work to the project or update its copy, and save the project's unsaved changes after
-confirming the list it was shown, as above. It cannot remove an agent's copy. It can read the names of this computer's folders, never of files, to
-choose where a project is, make one new folder for a new project, and start an agent in
-any folder you can open. The agent controls cannot choose "always allow" or
-change a permission mode. New agents start in **Ask first**. A paired phone can
-switch an idle agent to Sovra or a ready helper by ID. This preserves the agent’s
+confirming the list it was shown, as above. It cannot remove a session's copy. It can read the names of this computer's folders, never of files, to
+choose where a project is, make one new folder for a new project, and start a session in
+any folder you can open. The session controls cannot choose "always allow" or
+change a permission mode. New sessions start in **Ask first**. A paired phone can
+switch an idle session to Sovra or a ready helper by ID. This preserves the session’s
 permissions and can change which service receives later requests. External helpers
 such as Antigravity can act under their own rules without asking Sovra. Anyone holding an unlocked paired phone can
 do these things; remove a lost phone under **Remote control**.

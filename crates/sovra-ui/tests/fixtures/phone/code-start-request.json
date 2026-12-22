@@ -103,14 +103,14 @@
     },
     {
       "target": "3cf9b934a7c0c832",
-      "label": "Agents",
+      "label": "Sessions",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
         "x": 396.0,
         "y": 42.0,
-        "width": 107.0,
+        "width": 124.0,
         "height": 36.0
       }
     },
@@ -121,7 +121,7 @@
       "visible": true,
       "checked": false,
       "bounds": {
-        "x": 511.0,
+        "x": 528.0,
         "y": 42.0,
         "width": 82.0,
         "height": 36.0
@@ -129,13 +129,13 @@
     },
     {
       "target": "13fb4e7af1079a07",
-      "label": "New agent",
+      "label": "New session",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 601.0,
+        "x": 618.0,
         "y": 42.0,
-        "width": 132.0,
+        "width": 149.0,
         "height": 36.0
       }
     },
@@ -935,6 +935,6 @@
   "interface_scale_percent": 100,
   "chat_session": "chat-00000000000000000000000000000000-0",
   "code_session": "garden",
-  "revision": "bdf8d4f105731e2c",
-  "view": "9defba010a300d73"
+  "revision": "0ccb3e620e0402fb",
+  "view": "a68152b06b194c23"
 }

@@ -772,11 +772,11 @@ impl Leftovers {
                 )),
             },
             Self::CannotTell => Some(
-                "Something this agent started before Sovra stopped could still be going. Sovra can't check that on this computer."
+                "Something this session started before Sovra stopped could still be going. Sovra can't check that on this computer."
                     .to_owned(),
             ),
             Self::NoNote => Some(
-                "Something this agent started before Sovra stopped could still be going. Sovra can't tell, because its note about the earlier run can't be read."
+                "Something this session started before Sovra stopped could still be going. Sovra can't tell, because its note about the earlier run can't be read."
                     .to_owned(),
             ),
         }

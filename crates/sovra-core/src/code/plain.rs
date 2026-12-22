@@ -49,7 +49,7 @@ pub const ALWAYS_ALLOW: Choice = Choice {
 /// Under **More choices**, for a file change while it asks first.
 pub const ALLOW_ALL_EDITS: Choice = Choice {
     label: "Allow all edits",
-    explains: "Allow this and every file change this agent makes from now on (it moves to Edits allowed). Commands still ask.",
+    explains: "Allow this and every file change this session makes from now on (it moves to Edits allowed). Commands still ask.",
 };
 /// Under **More choices**: no, and what to do instead.
 pub const INSTEAD: Choice = Choice {
@@ -73,7 +73,7 @@ pub fn ask_why(reason: AskReason, mode: PermissionMode) -> String {
             "Commands run on this computer without a sandbox, so it checks with you.".to_owned()
         }
         AskReason::Interrupted => {
-            "Sovra stopped in the middle of this agent's last request, so for now every change asks."
+            "Sovra stopped in the middle of this session's last request, so for now every change asks."
                 .to_owned()
         }
     }

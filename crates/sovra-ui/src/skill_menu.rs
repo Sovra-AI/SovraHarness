@@ -1490,7 +1490,7 @@ mod tests {
             assert_eq!(shell.read(cx).state.active_tab, NavTab::Code);
             assert_eq!(
                 window.find("code-error").label(),
-                Some("Open an agent in this project first, then choose who does the coding.")
+                Some("Open a session in this project first, then choose who does the coding.")
             );
             shell.update(cx, |shell, cx| {
                 let opened = CodeEvent::Opened(shell.state.code.sessions[0].clone());

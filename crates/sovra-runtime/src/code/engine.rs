@@ -691,7 +691,7 @@ impl Failure {
         match self {
             Self::Refused(error) if error.needs_sign_in() => engine.sign_in_hint.to_owned(),
             Self::Refused(error) if error.out_of_credit() => format!(
-                "Your {} account has run out of credit, so it couldn't {doing}. Add credit to that account, or start a new agent with another helper.",
+                "Your {} account has run out of credit, so it couldn't {doing}. Add credit to that account, or start a new session with another helper.",
                 engine.name
             ),
             Self::Refused(error) => format!("{} couldn't {doing}: {}", engine.name, error.message),

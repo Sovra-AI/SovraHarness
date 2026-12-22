@@ -16,7 +16,7 @@ pub(super) struct GoalChoice {
 
 /// What the question says, for the screen and for a screen reader.
 pub(super) const GOAL_CHOICE_QUESTION: &str =
-    "This agent already has a goal. Add these words to it, or start them as a separate goal?";
+    "This session already has a goal. Add these words to it, or start them as a separate goal?";
 
 impl CodeView {
     /// One line above the message box: the goal's state, what it is, and the one or
@@ -269,7 +269,7 @@ impl CodeView {
                 design::primary_button(id("add"), "Add to its current goal", cx)
                     .small()
                     .accessibility_label("Add these words to its current goal")
-                    .tooltip("The agent goes on with its goal, now including these words")
+                    .tooltip("The session goes on with its goal, now including these words")
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.place_goal(Some(Placement::AddToCurrent), cx);
                     })),
@@ -279,7 +279,7 @@ impl CodeView {
                     .small()
                     .accessibility_label("Start these words as a separate goal")
                     .tooltip(
-                        "A new agent on this project works on it now, the same way; this one keeps its goal",
+                        "A new session on this project works on it now, the same way; this one keeps its goal",
                     )
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.place_goal(Some(Placement::Separate), cx);
