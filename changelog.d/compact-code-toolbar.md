@@ -1,1 +1,0 @@
-- Keep drawings visible in Code on small windows with large text.

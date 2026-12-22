@@ -13,6 +13,13 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.57.0] — 2026-12-22
+
+- Keep drawings visible in Code on small windows with large text.
+
+- **Recognize each computer on your phone.** Save or change its name in Settings.
+  Updated Android and iPhone apps pick up the name on reconnect, without another scan.
+
 ## [0.56.0] — 2026-12-22
 
 - **See what a project can use.** Ask about linked files and check document
@@ -5813,7 +5820,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.56.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.57.0...HEAD
+[0.57.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.56.0...v0.57.0
 [0.56.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.55.0...v0.56.0
 [0.55.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.53.2...v0.54.0
