@@ -412,17 +412,17 @@ pub(crate) fn execute(
 ) -> Result<crate::development_view::Output, RemoteFailure> {
     use crate::development_view::{Output, execute as native};
     use gpui_kit::test::TestQueryExt as _;
-    // A provider dashboard can display unrelated sessions. Don't relay its screen,
-    // keys or the raw approval payload through general window control.
+    // Session descriptions from other apps may be private. Keep those and
+    // approval details out of general window control.
     if window.elements().iter().any(|element| {
         element.path().iter().any(|id| {
             matches!(id, gpui_kit::ElementId::Name(name)
-                if name.as_ref() == "code-provider-dashboard" || name.starts_with("code-private-approval-"))
+                if name.starts_with("code-private-session-") || name.starts_with("code-private-approval-"))
         })
     }) {
         return Err(failure(
             ErrorCode::InvalidRequest,
-            "Close the terminal view or approval details on the computer before using this window from your phone.",
+            "Close the session list or approval details on the computer before using this window from your phone.",
         ));
     }
     let Output::Data(mut snapshot) = native(UiRequest::Inspect {}, prefix, viewport, window, cx)

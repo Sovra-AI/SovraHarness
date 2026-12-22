@@ -316,7 +316,8 @@ impl Call {
             return None;
         }
         let mut matches = view.agents.iter().filter(|a| {
-            a.provider == self.provider
+            a.can_receive_request()
+                && a.provider == self.provider
                 && projects.contains(&a.project)
                 && self.owner.as_ref().is_none_or(|id| id == &a.id)
                 && Path::new(&a.folder) == self.folder
@@ -472,6 +473,7 @@ mod tests {
         });
         monitor.current.agents.push(Agent {
             id: "first".into(),
+            pid: 42,
             provider: Provider::Codex,
             folder: "/project/app".into(),
             project: "/project".into(),
@@ -510,6 +512,31 @@ mod tests {
         assert_eq!(reply.try_recv(), Ok(false));
         assert!(!monitor.snapshot().waiting("first", "once"));
         assert!(monitor.snapshot().agents[0].connected);
+    }
+
+    #[test]
+    fn history_and_unattached_threads_cannot_capture_a_real_terminal_request() {
+        let mut monitor = monitor();
+        let client = monitor.current.agents[0].clone();
+        monitor.current.agents = vec![
+            Agent {
+                id: "saved".into(),
+                saved: true,
+                ..client.clone()
+            },
+            Agent {
+                id: "thread".into(),
+                pid: 0,
+                ..client.clone()
+            },
+        ];
+        let (call, _keep) = request(None);
+        monitor.accept(call);
+        assert_eq!(monitor.pending.len(), 0);
+        monitor.current.agents.push(client);
+        let (call, _keep) = request(None);
+        monitor.accept(call);
+        assert!(monitor.snapshot().waiting("first", "once"));
     }
 
     #[test]

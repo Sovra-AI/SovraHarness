@@ -48,9 +48,9 @@ Already running a helper in a terminal? [Find it in your project](#agents-in-oth
    presses the one in focus, and Esc starts nothing. Enter alone does not answer,
    so a second press of Enter after **Start** saves nothing.
 3. **Agents** (⌘⇧A, Ctrl+Shift+A or `/coding-agents`) shows the current
-   project's agents. Each agent started in Sovra has a pane with its progress,
-   requests and a message box. [Terminal rows](#agents-in-other-terminals)
-   show helpers you started elsewhere.
+   project's sessions. Look for the task you want, then choose its row to
+   see the details or review a request. [Helpers started elsewhere](#agents-in-other-terminals)
+   appear alongside agents you started in Sovra.
 4. **Notifications.** For agents started in Sovra, the bell, the computer and a
    connected phone say when one needs your OK, has a question, finished or got stuck.
    Clicking one opens that agent, and switches to its project when it is another
@@ -405,9 +405,20 @@ Sovra's data folder.
 
 ## The Agents page
 
-The page shows the agents in your selected project. Choose **All projects** to
-see them together. [Agents in other terminals](#agents-in-other-terminals)
-have their own rows. The numbered panes below are for agents Sovra started.
+**Code → Agents** starts with an overview of your selected project.
+Choose **All projects** to see sessions across the folders on your list.
+Search by task, helper, folder or branch. **Needs you** brings up requests
+and reported waits. **Live** narrows the list to open external sessions and
+active Sovra tasks. **Saved** finds previous work. **All** clears the status
+filter. **Show more** reveals the next group of results.
+
+Choose a row for details. A helper can be open without working on a task.
+Sovra shows a specific step when the helper reports one. A saved session
+describes earlier work and cannot receive approvals. Activity and titles
+can be missing or out of date. Verify the project and action before deciding.
+
+Choose **Live panes** for side-by-side controls for helpers started in Sovra.
+**Overview** returns to the list. The following controls apply to those panes.
 
 - **Starting with one agent.** With one agent and no open terminals, its pane
   sits in the middle of the page. **Ready for a task** means you can type in
@@ -574,43 +585,42 @@ On Linux or macOS, choose the folder under **Code → Projects**. For a folder
 you haven't opened, choose **New project → Choose a folder…**. Open **Agents**
 or use `/coding-agents`. Leave your helper running in its original terminal.
 
-Sovra checks about every five seconds for interactive Claude Code, Codex, Grok,
-Antigravity, Gemini CLI and OpenCode sessions under your computer account.
-Expand a **Terminal** row to check the folder and process number. The branch
-appears when available. **Git** also links to the helper from its worktree.
-A project includes its subfolders and corresponding folders in linked Git
-worktrees. A checkout opened directly takes priority.
+Sovra checks about every five seconds for local sessions in your projects,
+including corresponding folders in linked Git worktrees. When you open
+a checkout as a project it takes priority. The overview reads available
+session information locally. Expanding a row leaves the original program
+and conversation alone. **Git** links open helpers to their worktrees.
 
-If a row is missing, try **All projects** and **Find terminal agents again**.
-Check the helper's working folder. Scripts, remote machines, sessions without
-a terminal and some launchers may be invisible. Windows has no discovery.
-The row disappears when the process ends. Sovra never imports its conversation
-or stops that process when you quit.
-
-**Open the helper's own view.** These buttons run the installed program in the
-working folder. Its list may include other projects. Check the session before
-acting. Choose **Back to agents** to close the view.
-
-| Button | What opens |
+| Helper | What Sovra can show when available |
 | --- | --- |
-| **Open Claude** | A verified background job on Linux when available, otherwise [Claude's agent view](https://code.claude.com/docs/en/agent-view). Use the original terminal for foreground sessions. |
-| **Open Codex agents** | Sessions sharing the Codex background service. |
-| **Open Grok dashboard** | Grok's list, which can omit separately started sessions. |
-| **Open Agent View** | [Antigravity's sessions](https://antigravity.google/docs/cli/agent-view/). Only shared sessions are interactive. |
+| [Claude Code](https://code.claude.com/docs/en/agent-view) | Session names, recent tool activity and the state of a matching process |
+| [Codex](https://developers.openai.com/codex/app-server) | Named threads, work in progress and recent steps |
+| [Grok](https://docs.grok.com/build/features/sessions) | Multiple sessions in one process, generated titles and activity |
+| [Google Antigravity](https://antigravity.google/docs/cli/agent-view/) | Local conversations and the state of a matching CLI session |
+| [OpenCode](https://opencode.ai/docs/build/api) | Local session titles and file change totals, with a live match when a session ID is available |
+| [Gemini CLI](https://geminicli.com/docs/cli/session-management/) | Available project session metadata |
+
+If a session is missing, check **All projects**, clear the search and use
+the refresh button. Check where the helper started. The list covers detected
+local tools and recent, readable records. Old entries, other accounts, cloud-only
+sessions and unsupported versions may be missing. A provider may expose
+a process without identifying its conversation. In that case you may see
+an open helper and a separate saved session. Opening a list entry never
+resumes a conversation.
 
 **Review future requests on Linux**
 
-1. Choose **Agents → Terminals**, then **Connect** beside the helper. Review the
+1. Choose **Agents → Connections**, then **Connect** beside the helper. Review the
    change and confirm **Connect**. It adds a command to the helper's settings
    for your entire computer account. Sovra can show requests for **all** projects
    on your list, including ones out of sight.
 2. Check the hook in the helper (`/hooks` where available). Trust it only if
    you recognise the Sovra program. Restart the helper if needed. An existing
    prompt stays in its terminal.
-3. When **Review a request** appears, expand the row. Check the folder, tool
+3. When **Needs you** appears, expand the row. Check the folder, tool
    and full arguments before choosing **Allow once** or **Decline**.
    Ctrl+Shift+U also finds waiting requests. Check the terminal for the result.
-4. To remove Sovra's hook, choose **Terminals → Disconnect**, confirm and
+4. To remove Sovra's hook, choose **Connections → Disconnect**, confirm and
    restart the helper. Do this before moving or removing the Sovra program.
 
 [Claude Code](https://code.claude.com/docs/en/hooks#permissionrequest) and

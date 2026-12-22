@@ -36,7 +36,7 @@ fn identifier(value: &Value) -> Option<&str> {
 
 // Defer common sensitive payloads instead of redacting part of an action and
 // then asking someone to approve a different command from the one they see.
-fn sensitive(detail: &str) -> bool {
+pub(super) fn sensitive(detail: &str) -> bool {
     let lower = detail.to_ascii_lowercase();
     [
         "authorization:",

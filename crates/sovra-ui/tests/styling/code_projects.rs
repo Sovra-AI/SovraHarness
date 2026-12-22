@@ -456,7 +456,7 @@ fn terminal_agents_are_scoped_to_the_project_and_answer_the_exact_step(cx: &mut 
             desk.deliver(from_terminals(), cx);
             desk.drain();
             desk.draw(cx, |window, cx| {
-                show_all(window, cx);
+                show_overview(window, cx);
                 assert!(window.try_find("code-terminal-row-grok-37").is_none());
                 assert!(
                     window
@@ -506,7 +506,7 @@ fn terminal_approval_setup_requires_confirmation_and_can_be_cancelled(cx: &mut T
     let desk = two_projects(cx, SIZES[1]);
     desk.deliver(from_terminals(), cx);
     desk.draw(cx, |window, cx| {
-        show_all(window, cx);
+        show_overview(window, cx);
         reveal(window, "code-agents", "code-terminal-settings", cx);
         window.click("code-terminal-settings", cx);
         reveal(window, "code-agents", "code-terminal-configure-Claude", cx);
@@ -549,73 +549,77 @@ fn terminal_approval_setup_requires_confirmation_and_can_be_cancelled(cx: &mut T
 }
 
 #[gpui_kit::test]
-fn a_provider_dashboard_uses_a_separate_terminal_and_returns_to_agents(cx: &mut TestAppContext) {
-    for at in SIZES {
-        let desk = two_projects(cx, at);
-        desk.deliver(from_terminals(), cx);
-        desk.drain();
-        desk.draw(cx, |window, cx| {
-            open_list(window, cx);
-            reveal(
-                window,
-                "code-session-list",
-                "code-terminal-rail-claude-42",
-                cx,
-            );
-            window.click("code-terminal-rail-claude-42", cx);
-            reveal(window, "code-agents", "code-dashboard-open-claude-42", cx);
-            window.click("code-dashboard-open-claude-42", cx);
-        });
+fn saved_and_live_sessions_share_the_native_overview(cx: &mut TestAppContext) {
+    use sovra_core::code::terminal_agents::{Agent, Provider};
+    let desk = two_projects(cx, SIZES[2]);
+    let CodeEvent::TerminalAgents(mut view) = from_terminals() else {
+        unreachable!()
+    };
+    std::sync::Arc::make_mut(&mut view).agents.push(Agent {
+        id: "saved-1".into(),
+        title: Some("Fix the weather widget".into()),
+        summary: Some("Reviewed the forecast".into()),
+        provider: Provider::OpenCode,
+        saved: true,
+        project: PROJECT.into(),
+        folder: PROJECT.into(),
+        ..Agent::default()
+    });
+    std::sync::Arc::make_mut(&mut view).agents.push(Agent {
+        id: "input".into(),
+        provider: Provider::Antigravity,
+        activity: Some("Waiting for input".into()),
+        project: PROJECT.into(),
+        folder: PROJECT.into(),
+        ..Agent::default()
+    });
+    desk.deliver(CodeEvent::TerminalAgents(view), cx);
+    desk.drain();
+    desk.draw(cx, |window, cx| {
+        show_overview(window, cx);
+        assert!(window.try_find("code-overview-row-one").is_some());
+        assert!(window.try_find("code-terminal-row-claude-42").is_some());
+        window.click("code-overview-filter-Needs you", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("code-overview-row-one").is_none());
         assert!(
-            matches!(take(&desk.commands),CodeCommand::TerminalDashboard{agent, ..} if agent == "claude-42")
+            window
+                .find("code-terminal-row-input")
+                .label()
+                .unwrap()
+                .contains("Waiting for input")
         );
-        desk.deliver(
-            CodeEvent::Console {
-                session_id: "claude-42".into(),
-                console: 1,
-                screen: Some(shell_screen()),
-            },
-            cx,
-        );
-        desk.draw(cx, |_, _| {});
-        desk.draw(cx, |window, cx| {
-            assert!(
-                window
-                    .find(("pane-console", usize::MAX))
-                    .label()
-                    .is_some_and(|text| text.contains("garden $"))
-            );
-            window.press("enter", cx);
-        });
+        window.click("code-overview-filter-Saved", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("code-terminal-row-claude-42").is_none());
+        let saved = "code-terminal-row-saved-1";
         assert!(
-            matches!(terminal_command(&desk,"enter"),CodeCommand::ConsoleInput{session_id,console:1,data} if session_id=="claude-42" && data == "\r")
+            window
+                .find(saved)
+                .label()
+                .unwrap()
+                .contains("Fix the weather widget")
         );
-        desk.draw(cx, |window, cx| {
-            reveal(
-                window,
-                "code-provider-dashboard",
-                "code-dashboard-close",
-                cx,
-            );
-            window.click("code-dashboard-close", cx);
-            window.render_frame(cx);
-            assert!(window.try_find("code-agents-title").is_some());
-        });
-        assert!(
-            matches!(terminal_command(&desk,"close"),CodeCommand::ConsoleClose{session_id,console:1} if session_id=="claude-42")
-        );
-    }
+        window.click(saved, cx);
+        window.render_frame(cx);
+        assert!(window.find(saved).label().unwrap().contains("Hide details"));
+        assert!(window.try_find("code-provider-dashboard").is_none());
+        window.click("code-overview-all-projects", cx);
+    });
+    assert_eq!(take(&desk.commands), CodeCommand::ShowAllProjects);
 }
 
 #[gpui_kit::test]
-fn terminal_requests_and_dashboards_stay_out_of_phone_window_control(cx: &mut TestAppContext) {
+fn terminal_requests_and_private_session_details_stay_out_of_phone_window_control(
+    cx: &mut TestAppContext,
+) {
     use crate::remote_control::{pair, request};
     use sovra_core::{development::UiRequest, remote_control::ErrorCode};
 
     let desk = two_projects(cx, SIZES[2]);
     desk.deliver(from_terminals(), cx);
     desk.deliver(chosen(RECIPES), cx);
-    desk.draw(cx, show_all);
+    desk.draw(cx, show_overview);
     pair(cx, &desk.events);
     assert!(
         request(
@@ -645,30 +649,15 @@ fn terminal_requests_and_dashboards_stay_out_of_phone_window_control(cx: &mut Te
         }
     };
     protected(cx);
-    desk.draw(cx, |window, cx| {
-        reveal(window, "code-agents", "code-dashboard-open-claude-42", cx);
-        window.click("code-dashboard-open-claude-42", cx);
-        window.render_frame(cx);
-        assert!(window.try_find("code-dashboard-status").is_some());
-    });
+    let CodeEvent::TerminalAgents(mut view) = from_terminals() else {
+        unreachable!()
+    };
+    let agent = &mut std::sync::Arc::make_mut(&mut view).agents[0];
+    agent.approvals.clear();
+    agent.title = Some("Private project".to_owned());
+    desk.deliver(CodeEvent::TerminalAgents(view), cx);
+    desk.draw(cx, gpui_kit::test::TestWindowExt::render_frame);
     protected(cx);
-    desk.deliver(
-        CodeEvent::Console {
-            session_id: "claude-42".into(),
-            console: 1,
-            screen: Some(sovra_core::code::console::ConsoleScreen {
-                ended: Some("Could not find Claude.".into()),
-                ..Default::default()
-            }),
-        },
-        cx,
-    );
-    desk.draw(cx, |window, _| {
-        assert_eq!(
-            window.find("code-dashboard-status").label(),
-            Some("Could not find Claude.")
-        );
-    });
     desk.deliver(CodeEvent::TerminalAgents(std::sync::Arc::default()), cx);
     desk.draw(cx, |window, _| {
         assert!(window.try_find("code-provider-dashboard").is_none());

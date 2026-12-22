@@ -22,7 +22,7 @@ impl Provider {
             Self::Claude => "Claude Code",
             Self::Codex => "Codex",
             Self::Grok => "Grok",
-            Self::Antigravity => "Antigravity",
+            Self::Antigravity => "Google Antigravity",
             Self::Gemini => "Gemini CLI",
             Self::OpenCode => "OpenCode",
         }
@@ -36,16 +36,6 @@ impl Provider {
             Self::Antigravity => "agy",
             Self::Gemini => "gemini",
             Self::OpenCode => "opencode",
-        }
-    }
-
-    pub const fn dashboard(self) -> Option<&'static str> {
-        match self {
-            Self::Claude => Some("Open Claude"),
-            Self::Codex => Some("Open Codex agents"),
-            Self::Grok => Some("Open Grok dashboard"),
-            Self::Antigravity => Some("Open Agent View"),
-            Self::Gemini | Self::OpenCode => None,
         }
     }
 }
@@ -65,8 +55,16 @@ impl std::fmt::Debug for Approval {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Agent {
+    /// Provider metadata. A process with no known thread still has a card.
+    pub session_id: Option<String>,
+    pub title: Option<String>,
+    pub summary: Option<String>,
+    /// Last reported activity as Unix seconds, independent of discovery time.
+    pub updated_at: Option<u64>,
+    /// A saved session has no live connection and cannot receive decisions.
+    pub saved: bool,
     pub id: String,
     pub pid: u32,
     pub provider: Provider,
@@ -79,6 +77,44 @@ pub struct Agent {
     pub connected: bool,
     pub activity: Option<String>,
     pub claude_job: Option<String>,
+}
+
+// Session labels can describe private work. Keep them out of command/event logs.
+impl std::fmt::Debug for Agent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Agent")
+            .field("provider", &self.provider)
+            .field("pid", &self.pid)
+            .field("saved", &self.saved)
+            .field("requests", &self.approvals.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Agent {
+    /// Never infer control of a session from the presence of a history record.
+    pub fn can_receive_request(&self) -> bool {
+        !self.saved && self.pid != 0
+    }
+
+    pub fn check_labels(&mut self) {
+        fn checked(label: &mut Option<String>) {
+            let Some(text) = label.as_mut() else { return };
+            if text.trim().is_empty()
+                || text.chars().any(char::is_control)
+                || super::visible::hides_something(text)
+                || hooks::sensitive(text)
+            {
+                *label = None;
+            } else if let Some((end, _)) = text.char_indices().nth(200) {
+                text.truncate(end);
+                text.push('…');
+            }
+        }
+        checked(&mut self.title);
+        checked(&mut self.summary);
+        checked(&mut self.activity);
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -117,6 +153,23 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn saved_session_metadata_is_never_an_approval_target_or_logged() {
+        let mut a = Agent {
+            title: Some("Private work".into()),
+            summary: Some("bearer secret".into()),
+            activity: Some("Hidden\u{202e}text".into()),
+            saved: true,
+            pid: 42,
+            ..Agent::default()
+        };
+        assert!(!a.can_receive_request());
+        assert!(!format!("{a:?}").contains("Private work"));
+        a.check_labels();
+        assert!(a.activity.is_none() && a.summary.is_none());
+        assert_eq!(a.title.as_deref(), Some("Private work"));
+    }
+
     #[test]
     fn project_scopes_a_live_decision_to_one_agent_and_drops_it_on_exit() {
         let mut board = crate::code::board::AgentBoard::default();

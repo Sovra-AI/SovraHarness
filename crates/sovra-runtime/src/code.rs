@@ -458,7 +458,6 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::SetDevice { .. }
         | CodeCommand::NewBoardProject { .. }
         | CodeCommand::Integrate(_)
-        | CodeCommand::TerminalDashboard { .. }
         | CodeCommand::RefreshTerminalAgents
         | CodeCommand::TerminalDecision { .. }
         | CodeCommand::TerminalSetup { .. }
@@ -2329,9 +2328,6 @@ impl Actor {
             } => {
                 self.terminal.decide(&agent, &request, allow)?;
                 self.publish_terminals().await;
-            }
-            CodeCommand::TerminalDashboard { agent, cols, rows } => {
-                self.open_dashboard(agent, cols, rows).await;
             }
             CodeCommand::Integrate(request) => self.integrate(*request),
             CodeCommand::GitMap { project, request } => self.git_map(project, request),

@@ -459,9 +459,9 @@ and the reply [`notifications-response.json`](../crates/sovra-core/src/remote_co
 The `agents` response and actions cover agents managed by Sovra.
 [Helpers started in other terminals](coding-agents.md#agents-in-other-terminals)
 can appear as desktop rows during window inspection. Their session views,
-connection settings and approval decisions are computer-only. While a provider
-view or terminal approval details are visible, window requests return
-`invalid_request`. Close the view or collapse the details on the computer and retry.
+connection settings and approval decisions are computer-only. While private session
+rows or terminal approval details are visible, window requests return
+`invalid_request`. Switch away from the overview on the computer and retry.
 This does not change approval cards in chat.
 
 Both phone apps show helpers reported by the paired computer. In **New agent**

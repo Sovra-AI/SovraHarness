@@ -11,7 +11,6 @@ use sovra_core::code::{
 pub(super) struct View {
     pub(super) reveal: Option<String>,
     pub(super) open: Option<String>,
-    pub(super) dashboard: Option<String>,
     settings: bool,
     confirm: Option<(Provider, bool)>,
     sent: BTreeSet<String>,
@@ -37,11 +36,16 @@ impl View {
     }
 }
 
+pub(super) fn needs_input(agent: &Agent) -> bool {
+    !agent.saved
+        && (!agent.approvals.is_empty() || agent.activity.as_deref() == Some("Waiting for input"))
+}
+
 pub(super) fn waiting(terminal: &Terminals) -> usize {
     terminal
         .agents
         .iter()
-        .filter(|agent| !agent.approvals.is_empty())
+        .filter(|agent| needs_input(agent))
         .count()
 }
 
@@ -58,23 +62,16 @@ pub(super) fn matches(agent: &Agent, query: &str) -> bool {
         .any(|part| part.to_lowercase().contains(query))
 }
 
-/// A detected process does not imply a provider can attach to it.
-fn dashboard_help(agent: &Agent) -> String {
-    let audience = match agent.provider {
-        Provider::Claude if agent.claude_job.is_some() => {
-            return "Open this Claude background job to continue working with it.".into();
-        }
-        Provider::Claude => {
-            "Claude lists background jobs. Use the original terminal for foreground sessions."
-        }
-        Provider::Codex => "Codex lists sessions that share its background service.",
-        Provider::Grok => "Grok may leave out sessions started separately.",
-        Provider::Antigravity => {
-            "Only shared sessions are interactive. Use the original terminal to work with a standalone session."
-        }
-        Provider::Gemini | Provider::OpenCode => return String::new(),
-    };
-    format!("{audience} The list can include other projects. Check the session before acting.")
+pub(super) fn status(agent: &Agent) -> String {
+    match agent.approvals.len() {
+        0 if agent.saved => "Saved".to_owned(),
+        0 => agent
+            .activity
+            .as_deref()
+            .map_or_else(|| "Live".to_owned(), |text| visible(text).into_owned()),
+        1 => "Needs you".to_owned(),
+        n => format!("Needs you · {n} requests"),
+    }
 }
 
 /// No approval payload in the virtual rail or Git map.
@@ -89,28 +86,17 @@ pub(super) struct Row {
 impl Row {
     pub(super) fn new(agent: &Agent) -> Self {
         let provider = agent.provider.label();
-        let mut title = if let Some(tty) = &agent.terminal {
-            format!("{provider} · Terminal {}", visible(tty))
-        } else {
-            format!("{provider} · Terminal · Process {}", agent.pid)
-        };
+        let mut title = provider.to_owned();
         if let Some(branch) = &agent.branch {
             title.push_str(" · ");
             title.push_str(&visible(branch));
         }
-        let status = match agent.approvals.len() {
-            0 if agent.connected => "Connected".to_owned(),
-            0 if agent.claude_job.is_some() => "Background job".to_owned(),
-            0 if agent.provider.dashboard().is_some() => "Session list available".to_owned(),
-            0 => "Answer in terminal".to_owned(),
-            1 => "Review a request".to_owned(),
-            n => format!("Review {n} requests"),
-        };
+        let status = status(agent);
         Self {
             id: agent.id.clone(),
             title,
             status,
-            waiting: !agent.approvals.is_empty(),
+            waiting: needs_input(agent),
         }
     }
 
@@ -133,7 +119,7 @@ impl Row {
             .icon(if self.waiting {
                 IconName::BellRing
             } else {
-                IconName::SquareTerminal
+                IconName::Bot
             })
             .child(
                 v_flex()
@@ -151,6 +137,7 @@ impl Row {
 impl CodeView {
     pub(super) fn open_terminal_agent(&mut self, id: &str, cx: &mut Context<Self>) {
         self.enter_agents(cx);
+        self.overview.panes = false;
         self.terminals.open = Some(id.to_owned());
         self.terminals.reveal = Some(id.to_owned());
         self.terminals.settings = false;
@@ -175,10 +162,10 @@ impl CodeView {
                 .flex_wrap()
                 .min_w_0()
                 .child(
-                    design::button("code-terminal-settings", "Terminals", cx)
-                        .icon(IconName::SquareTerminal)
+                    design::button("code-terminal-settings", "Connections", cx)
+                        .icon(IconName::Bot)
                         .ghost()
-                        .tooltip("Manage approvals for helpers running in a terminal")
+                        .tooltip("Manage approval connections")
                         .selected(self.terminals.settings)
                         .toggled(self.terminals.settings)
                         .on_click(cx.listener(|view, _, _, cx| {
@@ -236,13 +223,16 @@ impl CodeView {
             );
         }
         panel = panel
-            .child(div().sovra_text(TextRole::SectionTitle, cx).child("Terminal approvals"))
+            .child(div().sovra_text(TextRole::SectionTitle, cx).child("Approval connections"))
             .child(caption(
-                "Sovra looks for helpers in your open projects. Keep using the original terminal for messages and any requests that don’t appear here.",
+                "Choose which helpers can send requests here. This applies to all your open projects.",
                 cx,
             ));
         if terminal.setup.is_empty() {
-            panel = panel.child(caption("No terminal connections are available here.", cx));
+            panel = panel.child(caption(
+                "Approval connections are unavailable on this computer.",
+                cx,
+            ));
         }
         if let Some((provider, enable)) = self.terminals.confirm {
             let name = provider.label();
@@ -257,7 +247,7 @@ impl CodeView {
                 )
             } else {
                 format!(
-                    "Disconnect {name}? This removes Sovra’s connection from your {name} settings. Answer new requests in the terminal."
+                    "Disconnect {name}? This removes Sovra’s connection from your {name} settings. New requests stay in {name}."
                 )
             };
             panel = panel
@@ -337,142 +327,64 @@ impl CodeView {
         Some(panel.into_any_element())
     }
 
-    pub(super) fn terminal_card(
+    pub(super) fn external_details(
         &self,
         agent: &Agent,
         snapshot: &Snapshot,
         cx: &Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        let row = Row::new(agent);
-        let id = row.id;
-        let open = self.terminals.open.as_ref() == Some(&id);
-        let mut subtitle = row.status;
-        if matches!(snapshot.here, Some(agents::Here::All)) {
-            subtitle.push_str(" · ");
-            subtitle.push_str(&visible(&agent.project));
+        let mut body = v_flex().w_full().min_w_0().gap(t.space.small);
+        if let Some(worktree) = &agent.worktree_root
+            && worktree != &agent.folder
+        {
+            body = body.child(caption(format!("Worktree · {}", visible(worktree)), cx));
         }
-        if let Some(activity) = &agent.activity {
-            subtitle.push_str(" · ");
-            subtitle.push_str(&visible(activity));
+        if let Some(session) = &agent.session_id {
+            body = body.child(caption(format!("Session · {}", visible(session)), cx));
         }
-        let label = format!(
-            "{} {}. {subtitle}",
-            if open {
-                "Hide details for"
-            } else {
-                "Show details for"
-            },
-            row.title
-        );
-        let mut card = v_flex()
-            .w_full()
-            .min_w_0()
-            .max_w(t.layout.reading_width)
-            .mx_auto()
-            .flex_shrink_0()
-            .gap(t.space.small)
-            .sovra_surface(Surface::Matte, cx)
-            .rounded(t.radius.card)
-            .child(
-                design::button(format!("code-terminal-row-{id}"), "", cx)
-                    .ghost()
-                    .w_full()
-                    .h_auto()
-                    .min_w_0()
-                    .p(t.space.medium)
-                    .toggled(open)
-                    .selected(open)
-                    .accessibility_label(label.clone())
-                    .tooltip(label)
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .items_center()
-                            .gap(t.space.small)
-                            .child(if row.waiting {
-                                Icon::new(IconName::BellRing).text_color(cx.theme().warning)
-                            } else {
-                                Icon::new(IconName::SquareTerminal)
-                            })
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .items_start()
-                                    .gap(t.space.compact)
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .min_w_0()
-                                            .whitespace_normal()
-                                            .sovra_text(TextRole::Body, cx)
-                                            .child(row.title),
-                                    )
-                                    .child(caption(subtitle, cx).truncate()),
-                            )
-                            .child(
-                                Icon::new(if open {
-                                    IconName::ChevronDown
-                                } else {
-                                    IconName::ChevronRight
-                                })
-                                .small(),
-                            ),
-                    )
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.terminals.open = (!open).then(|| id.clone());
-                        cx.notify();
-                    })),
-            );
-        if open {
-            let mut body = v_flex()
-                .w_full()
-                .min_w_0()
-                .px(t.space.medium)
-                .pb(t.space.medium)
-                .gap(t.space.small)
-                .child(caption(visible(&agent.folder).into_owned(), cx));
-            if agent.terminal.is_some() {
-                body = body.child(caption(format!("Process {}", agent.pid), cx));
+        if agent.saved {
+            return body
+                .child(caption("Saved session · No live connection", cx))
+                .into_any_element();
+        }
+        if agent.approvals.is_empty() && needs_input(agent) {
+            body = body.child(caption(
+                format!(
+                    "{} is waiting for your reply in its own app.",
+                    agent.provider.label()
+                ),
+                cx,
+            ));
+        }
+        if agent.can_receive_request() {
+            if let Some(tty) = &agent.terminal {
+                body = body.child(caption(
+                    format!("Source · {} · Process {}", visible(tty), agent.pid),
+                    cx,
+                ));
             }
-            if agent.approvals.is_empty() {
-                let settings = snapshot
+            if !needs_input(agent) {
+                let help = match snapshot
                     .terminal
                     .setup
                     .iter()
-                    .find(|s| s.provider == agent.provider);
-                let help = if agent.connected {
-                    "No requests are waiting here. Send messages in the original terminal."
-                } else if settings.is_some_and(|s| s.enabled) {
-                    "Answer here when a request appears. If requests only appear in the terminal, check that you trust the connection or restart the helper."
-                } else if settings.is_some() {
-                    "Answer in the terminal. Choose Terminals above to connect future approval requests."
-                } else {
-                    "Answer in the original terminal. This helper can’t send approval requests here."
+                    .find(|s| s.provider == agent.provider)
+                {
+                    Some(_) if agent.connected => "Connected · No requests waiting",
+                    Some(s) if s.enabled => {
+                        "Approvals enabled. Trust the connection in the helper if asked."
+                    }
+                    Some(_) => "Use Connections to review future requests here.",
+                    None => "This helper manages approvals in its own app.",
                 };
                 body = body.child(caption(help, cx));
             }
-            for step in &agent.approvals {
-                body = body.child(self.terminal_step(agent, step, cx));
-            }
-            if let Some(label) = agent.provider.dashboard() {
-                let id = agent.id.clone();
-                body = body.child(caption(dashboard_help(agent), cx)).child(
-                    h_flex().w_full().min_w_0().child(
-                        design::button(format!("code-dashboard-open-{id}"), label, cx)
-                            .icon(IconName::SquareTerminal)
-                            .accessibility_label(format!("{label} for process {}", agent.pid))
-                            .on_click(
-                                cx.listener(move |view, _, _, cx| view.launch_dashboard(&id, cx)),
-                            ),
-                    ),
-                );
-            }
-            card = card.child(body);
         }
-        card.into_any_element()
+        for step in &agent.approvals {
+            body = body.child(self.terminal_step(agent, step, cx));
+        }
+        body.into_any_element()
     }
 
     fn terminal_step(&self, agent: &Agent, step: &Approval, cx: &Context<Self>) -> AnyElement {
@@ -568,107 +480,5 @@ impl CodeView {
             );
         }
         panel.child(choices).into_any_element()
-    }
-}
-
-impl CodeView {
-    fn launch_dashboard(&mut self, id: &str, cx: &mut Context<Self>) {
-        if crate::remote_control_view::is_remote_input(cx) || self.terminals.dashboard.is_some() {
-            return;
-        }
-        let (cols, rows) = self.provider_size();
-        let command = CodeCommand::TerminalDashboard {
-            agent: id.into(),
-            cols,
-            rows,
-        };
-        match cx.global::<RuntimeClient>().0.send(Command::Code(command)) {
-            Ok(()) => {
-                self.terminals.dashboard = Some(id.into());
-                Self::focus_provider_console(id.into(), cx);
-            }
-            Err(error) => self.notice = Some(error.to_string()),
-        }
-        cx.notify();
-    }
-
-    pub(super) fn close_dashboard(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.terminals.dashboard.take() {
-            self.close_provider_console(&id, cx);
-        }
-    }
-
-    pub(super) fn provider_dashboard(
-        &mut self,
-        agent: &Agent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = design::tokens(cx);
-        let name = Row::new(agent).title;
-        let state = self.shell.upgrade().and_then(|shell| {
-            let consoles = &shell.read(cx).state.code.consoles;
-            let screen = consoles
-                .get(&agent.id)?
-                .get(&sovra_core::code::console::FIRST)?;
-            Some(screen.ended.clone().filter(|_| screen.rows.is_empty()))
-        });
-        let console = match state {
-            Some(None) => self.provider_console(&agent.id, usize::MAX, window, cx),
-            status => {
-                let message = status
-                    .flatten()
-                    .unwrap_or_else(|| format!("Opening {}…", agent.provider.label()));
-                vec![
-                    div()
-                        .id("code-dashboard-status")
-                        .test_support()
-                        .role(Role::Status)
-                        .aria_label(message.clone())
-                        .w_full()
-                        .whitespace_normal()
-                        .child(message)
-                        .into_any_element(),
-                ]
-            }
-        };
-        v_flex()
-            .id("code-provider-dashboard")
-            .test_support()
-            .role(Role::Group)
-            .aria_label(name.clone())
-            .size_full()
-            .min_w_0()
-            .min_h_0()
-            .overflow_y_scroll()
-            .p(t.space.small)
-            .gap(t.space.small)
-            .child(
-                h_flex()
-                    .w_full()
-                    .flex_shrink_0()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(t.space.small)
-                    .child(
-                        design::button("code-dashboard-close", "Back to agents", cx)
-                            .accessibility_label("Close the helper’s view and return to agents")
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                if !crate::remote_control_view::is_remote_input(cx) {
-                                    view.close_dashboard(cx);
-                                }
-                            })),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .whitespace_normal()
-                            .sovra_text(TextRole::SectionTitle, cx)
-                            .child(name),
-                    ),
-            )
-            .children(console)
-            .into_any_element()
     }
 }

@@ -15,6 +15,7 @@ mod inbox;
 mod new_agent;
 mod panes;
 mod review;
+mod session_list;
 mod several;
 mod terminal_agents;
 mod transcript;
@@ -462,6 +463,7 @@ pub(crate) struct CodeView {
     page: Page,
     git_map: git_map::View,
     terminals: terminal_agents::View,
+    overview: session_list::View,
     /// The list of agents: `None` follows the room there is, `Some` is the person's
     /// own choice.
     rail_open: Option<bool>,
@@ -888,6 +890,15 @@ impl CodeView {
         subscriptions.extend(new_agent.events(window, cx));
         let several = several::Several::new(window, cx);
         subscriptions.push(several.events(cx));
+        let overview = session_list::View::new(window, cx);
+        subscriptions.push(
+            cx.subscribe(&overview.search, |view, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    view.overview.reset();
+                    cx.notify();
+                }
+            }),
+        );
         let git_map = git_map::View::new(window, cx);
         subscriptions.push(
             cx.subscribe(&git_map.search, |view, _, event: &InputEvent, cx| {
@@ -901,6 +912,7 @@ impl CodeView {
             shell,
             git_map,
             terminals: terminal_agents::View::default(),
+            overview,
             width_class: design::WidthClass::Compact,
             panels: OpenPanels::default(),
             page: Page::Session,
@@ -1080,13 +1092,13 @@ impl CodeView {
             );
         let board = state.project_board();
         let mut projects = state.project_entries();
-        for agent in &state.board.terminal.agents {
+        for agent in state.board.terminal.agents.iter().filter(|a| !a.saved) {
             if let Some(project) = projects
                 .iter_mut()
                 .find(|entry| sovra_core::code::projects::same(&entry.folder, &agent.project))
             {
                 project.agents += 1;
-                project.needs_you += usize::from(!agent.approvals.is_empty());
+                project.needs_you += usize::from(terminal_agents::needs_input(agent));
             }
         }
         let here = if state.all_projects() {
@@ -1149,7 +1161,14 @@ impl CodeView {
             projects,
             here,
             summary_all: agents::summary_everywhere(&state.board),
-            agents_all: state.board.cards().len() + state.board.terminal.agents.len(),
+            agents_all: state.board.cards().len()
+                + state
+                    .board
+                    .terminal
+                    .agents
+                    .iter()
+                    .filter(|a| !a.saved)
+                    .count(),
             sandboxed: state.sandboxed,
             loaded: state.loaded,
             error: state.error.clone(),
@@ -5203,13 +5222,6 @@ impl Render for CodeView {
         // project's agents instead.
         if self.page == Page::Session && !snapshot.active_here {
             self.page = Page::Agents;
-        }
-        if let Some(id) = &self.terminals.dashboard
-            && (self.page != Page::Agents
-                || self.terminals.open.as_ref() != Some(id)
-                || !snapshot.terminal.agents.iter().any(|agent| agent.id == *id))
-        {
-            self.close_dashboard(cx);
         }
         self.sync_controls(&snapshot, window, cx);
         self.fit_boxes(cx);

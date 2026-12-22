@@ -717,11 +717,6 @@ pub enum CodeCommand {
         request: String,
         allow: bool,
     },
-    TerminalDashboard {
-        agent: String,
-        cols: u16,
-        rows: u16,
-    },
     Integrate(Box<integration::Request>),
     /// List branches and worktrees of a known project, without changing Git.
     GitMap {

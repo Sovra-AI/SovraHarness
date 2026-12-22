@@ -254,7 +254,7 @@ fn earlier_row(
 }
 
 /// The Agents page, from the bar or, in a narrow window, from the list.
-fn show_all(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+fn show_overview(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
     if window.try_find("code-agents-open").is_some() {
         window.click("code-agents-open", cx);
     } else {
@@ -263,6 +263,16 @@ fn show_all(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
         window.click("code-all-agents", cx);
     }
     window.render_frame(cx);
+}
+
+/// Existing pane workflows start from the new overview.
+fn show_all(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+    show_overview(window, cx);
+    if window.try_find("code-show-panes").is_some() {
+        reveal(window, "code-agents", "code-show-panes", cx);
+        window.click("code-show-panes", cx);
+        window.render_frame(cx);
+    }
 }
 
 #[gpui_kit::test]
@@ -2165,9 +2175,12 @@ fn by_shortcut(shortcut: &str, cx: &mut TestAppContext) {
             "{shortcut} shows the Agents page"
         );
         assert!(
-            window.try_find(pane("one")).is_some(),
-            "{shortcut} shows the agents in their panes"
+            window.try_find("code-overview-row-one").is_some(),
+            "{shortcut} opens the session overview"
         );
+        window.click("code-show-panes", cx);
+        window.render_frame(cx);
+        assert!(window.try_find(pane("one")).is_some());
     });
 }
 
@@ -2185,7 +2198,7 @@ fn the_agents_page_opens_by_its_shortcut_and_from_its_skills_card(cx: &mut TestA
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
         window.render_frame(cx);
         window.click("skill-search", cx);
-        window.input("side by side", cx);
+        window.input("coding sessions", cx);
         window.render_frame(cx);
         let index = super::skills_example::card_index(window, &skill);
         // Try in chat.
@@ -2203,6 +2216,9 @@ fn the_agents_page_opens_by_its_shortcut_and_from_its_skills_card(cx: &mut TestA
         }
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Code);
         assert!(window.try_find("code-agents-title").is_some());
+        assert!(window.try_find("code-overview-row-three").is_some());
+        window.click("code-show-panes", cx);
+        window.render_frame(cx);
         assert!(window.try_find(pane("three")).is_some());
     });
 }

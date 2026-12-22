@@ -1,16 +1,19 @@
-//! The Code actor owns discovery, local handshakes and provider dashboards.
+//! The Code actor owns discovery, session metadata and local decisions.
 //! A discovered process is never a Sovra session. Nothing is sent to its PTY.
 #[cfg(target_os = "linux")]
 mod bridge;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod cli_activity;
 mod discovery;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod google_open;
 #[cfg(target_os = "linux")]
 pub use bridge::run_terminal_hook;
 
-use super::{Actor, CodeConfig, CodeEvent, console, engine};
+use super::{Actor, CodeConfig, CodeEvent};
 use async_channel::{Receiver, Sender};
 use sovra_core::code::{
-    console::{ConsoleScreen, FIRST, may_open},
-    projects,
+    ConfigVariables, projects,
     terminal_agents::{Agent, Approval, Provider, Setup, Snapshot},
 };
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
@@ -47,6 +50,7 @@ pub(super) struct Monitor {
     folders: Vec<String>,
     home: Option<PathBuf>,
     claude: Option<PathBuf>,
+    variables: Arc<ConfigVariables>,
     scan: Option<JoinHandle<()>>,
     again: bool,
     news: Sender<News>,
@@ -75,6 +79,7 @@ impl Monitor {
                 hooks: config.and_then(|c| bridge::Hooks::new(c, claude.as_deref()?, news.clone())),
                 #[cfg(target_os = "linux")]
                 waiting: Vec::new(),
+                variables: config.map(|c| c.variables.clone()).unwrap_or_default(),
                 folders: Vec::new(),
                 home,
                 claude,
@@ -130,6 +135,7 @@ impl Monitor {
             !p.answer.is_closed()
                 && self.current.agents.iter().any(|a| {
                     a.id == p.agent
+                        && a.can_receive_request()
                         && a.connected
                         && a.folder == p.folder
                         && a.provider == p.provider
@@ -213,6 +219,10 @@ impl Actor {
         // client of the same shared Codex daemon in the same directory.
         #[cfg(target_os = "linux")]
         let waiting = std::mem::take(&mut monitor.waiting);
+        let Some(home) = monitor.home.clone() else {
+            return;
+        };
+        let variables = monitor.variables.clone();
         let projects = monitor.folders.clone();
         let claude = monitor.claude.clone();
         let news = monitor.news.clone();
@@ -222,7 +232,7 @@ impl Actor {
             let agents = if projects.is_empty() {
                 Vec::new()
             } else {
-                discovery::scan(&projects, claude.as_deref()).await
+                discovery::scan(&projects, claude.as_deref(), home, variables).await
             };
             #[cfg(target_os = "linux")]
             let setup = if let Some(config) = config {
@@ -259,9 +269,10 @@ impl Actor {
                 monitor.scan.take();
                 if projects == monitor.folders {
                     for agent in &mut agents {
-                        agent.connected = setup
-                            .iter()
-                            .any(|s| s.provider == agent.provider && s.enabled)
+                        agent.connected = agent.can_receive_request()
+                            && setup
+                                .iter()
+                                .any(|s| s.provider == agent.provider && s.enabled)
                             && monitor.current.agents.iter().any(|prev| {
                                 prev.connected
                                     && prev.id == agent.id
@@ -321,125 +332,6 @@ impl Actor {
         if self.events.with_board(|board| *board.terminal == view) {
             return;
         }
-        let stale = self
-            .consoles
-            .keys()
-            .filter(|(id, _)| {
-                id.starts_with("terminal-") && !view.agents.iter().any(|a| &a.id == id)
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        for key in stale {
-            self.consoles.remove(&key);
-            self.emit(CodeEvent::Console {
-                session_id: key.0,
-                console: key.1,
-                screen: None,
-            })
-            .await;
-        }
         self.emit(CodeEvent::TerminalAgents(Arc::new(view))).await;
     }
-
-    pub(super) async fn open_dashboard(&mut self, agent: String, cols: u16, rows: u16) {
-        let result = self.start_dashboard(&agent, cols, rows).await;
-        let screen = result.unwrap_or_else(|message| ConsoleScreen {
-            ended: Some(message),
-            ..ConsoleScreen::default()
-        });
-        self.emit(CodeEvent::Console {
-            session_id: agent,
-            console: FIRST,
-            screen: Some(screen),
-        })
-        .await;
-    }
-
-    async fn start_dashboard(
-        &mut self,
-        id: &str,
-        cols: u16,
-        rows: u16,
-    ) -> Result<ConsoleScreen, String> {
-        let missing = "That helper is no longer running here. Refresh the list.";
-        let previous = self
-            .terminal
-            .current
-            .agents
-            .iter()
-            .find(|a| a.id == id)
-            .ok_or(missing)?;
-        let key = (id.to_owned(), FIRST);
-        if let Some(open) = self.consoles.get(&key) {
-            return Ok(open.screen());
-        }
-        may_open(0, self.consoles.len())?;
-        let fresh = discovery::scan(&self.terminal.folders, self.terminal.claude.as_deref()).await;
-        let current = fresh
-            .iter()
-            .find(|a| {
-                a.id == id
-                    && a.provider == previous.provider
-                    && a.project == previous.project
-                    && a.folder == previous.folder
-                    && a.claude_job == previous.claude_job
-            })
-            .ok_or(missing)?;
-        let args = dashboard_args(current)
-            .ok_or("Use the helper’s original terminal for this session.")?;
-        let reach = self.reach();
-        let path = engine::search_path(reach.environment.as_ref(), reach.home.as_deref()).await;
-        let vars = match &reach.environment {
-            Some(env) => env.variables().await,
-            None => Vec::new(),
-        };
-        let name = current.provider.program();
-        let command =
-            tokio::task::spawn_blocking(move || crate::mcp::resolve_program(name, path.as_ref()))
-                .await
-                .map_err(|_| missing)?;
-        if !std::path::Path::new(&command).is_absolute() {
-            return Err(format!(
-                "Couldn’t find {name}. Open the original terminal or check your login path."
-            ));
-        }
-        let program = console::Program {
-            command,
-            args,
-            variables: vars,
-            after: Box::new(|_| {}),
-        };
-        let console = console::Console::run(
-            program,
-            std::path::Path::new(&current.folder),
-            cols,
-            rows,
-            id.to_owned(),
-            self.events.clone(),
-            &self.spawner,
-        )?;
-        let screen = console.screen();
-        self.consoles.insert(key, console);
-        Ok(screen)
-    }
-}
-
-fn dashboard_args(agent: &Agent) -> Option<Vec<std::ffi::OsString>> {
-    Some(match agent.provider {
-        Provider::Claude => {
-            if let Some(job) = agent
-                .claude_job
-                .as_ref()
-                .filter(|j| j.len() == 8 && j.bytes().all(|b| b.is_ascii_hexdigit()))
-            {
-                vec!["attach".into(), job.into()]
-            } else {
-                vec!["agents".into()]
-            }
-        }
-        Provider::Grok => vec!["dashboard".into()],
-        Provider::Codex => vec!["agents".into()],
-        Provider::Antigravity => vec!["agentview".into()],
-        Provider::Gemini | Provider::OpenCode => return None,
-    })
 }

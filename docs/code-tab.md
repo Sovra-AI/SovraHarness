@@ -9,7 +9,7 @@ settings files and running without a window are described in
 [Working in the Code workspace](#working-in-the-code-workspace); the rest of this
 guide covers what the helper can draw on and how to steer it.
 Running several at once, each with its own copy of the project, and watching them
-all side by side on the **Agents** page, is in
+them in **Agents → Live panes**, is in
 [Many coding agents at once](coding-agents.md).
 
 Developer words (diff, commit, subagent) are used on the Code tab only.
@@ -909,8 +909,9 @@ menu as `/<service>:<prompt>`. If the project's `opencode.json` lists services
 add one, and a program asks you first.
 
 Already running a coding helper in another terminal on Linux or macOS?
-Open its folder in **Projects** and choose **Agents**. Expand its **Terminal**
-row to see where it works. On Linux, **Agents → Terminals** can connect future
+Open its folder in **Projects** and choose **Agents**. Search across open
+and saved sessions, then expand a row for the task, location and recent
+activity. On Linux, **Agents → Connections** can connect future
 approval requests. See [Agents in other terminals](coding-agents.md#agents-in-other-terminals).
 
 **Terminal** in the bar (under More in a narrow window) opens your own shell in the

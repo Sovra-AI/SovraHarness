@@ -317,12 +317,6 @@ impl CodeView {
         event: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) {
-        if self.terminals.dashboard.as_deref() == Some(session_id)
-            && crate::remote_control_view::is_remote_input(cx)
-        {
-            cx.stop_propagation();
-            return;
-        }
         let keys = &event.keystroke;
         // Shift+Page Up and Down look through earlier output, as in other terminals.
         if keys.modifiers.shift && matches!(keys.key.as_str(), "pageup" | "pagedown") {
@@ -1239,7 +1233,7 @@ impl CodeView {
         self.close_console(terminal, FIRST, cx);
     }
 
-    /// A provider's own sign-in or session list. Give it a unique mark to
+    /// A provider's own sign-in. Give it a unique mark to
     /// keep its controls apart from shells in the managed agents' panes.
     pub(super) fn provider_console(
         &mut self,

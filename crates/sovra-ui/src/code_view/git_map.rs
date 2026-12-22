@@ -386,6 +386,7 @@ impl CodeView {
                 .terminal
                 .agents
                 .iter()
+                .filter(|agent| !agent.saved)
                 .filter(|agent| {
                     row.worktree.as_ref().is_some_and(|tree| {
                         let root = agent.worktree_root.as_ref().unwrap_or(&agent.folder);

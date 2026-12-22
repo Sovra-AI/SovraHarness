@@ -640,12 +640,20 @@ folder. Matching includes known, visible projects even when another project
 is selected. The rows are transient. Process names and session files are
 hints. A same-user program can imitate them.
 
-Opening a dashboard runs a fixed helper command resolved on the user's search
-path in the detected folder. It runs unsandboxed and may use its own network,
-configuration and credentials. Its sessions can span projects. A paired phone
-may see row metadata through window inspection. [Window control](../crates/sovra-ui/src/remote_control_view.rs)
-is blocked while a dashboard or approval details are visible. Development MCP
-remains privileged.
+The native overview reads bounded portions of local provider files.
+These include Claude project and session records, Grok summaries and events,
+Codex thread indexes, Antigravity conversation summaries and presence locks,
+the OpenCode session database and Gemini CLI session headers. SQLite queries
+use read-only connections. The [adapters](../crates/sovra-runtime/src/code/terminal_agents/)
+select titles, identifiers, times, locations and activity cues. A title can
+contain personal information even after checks for common secrets. No
+provider shell, remote connection or message is triggered by opening a row.
+A saved entry cannot receive a permission request.
+
+A paired phone may see basic live row metadata through window inspection.
+[Window control](../crates/sovra-ui/src/remote_control_view.rs) blocks access
+while private session rows or approval details are displayed. Development
+MCP remains privileged.
 
 On Linux, confirming **Connect** registers the current Sovra executable in
 the helper's account-wide settings. **Disconnect** removes the matching entry.

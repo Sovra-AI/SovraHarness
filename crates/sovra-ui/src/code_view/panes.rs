@@ -129,6 +129,9 @@ enum Shape {
 impl CodeView {
     /// The keyboard focus of the pane being attended to, if it has been drawn.
     pub(super) fn attended_pane(&self) -> Option<FocusHandle> {
+        if !self.overview.panes {
+            return None;
+        }
         let id = self.panes.focus.as_ref()?;
         self.panes.views.get(id).map(|view| view.handle.clone())
     }
@@ -184,9 +187,10 @@ impl CodeView {
     /// Gives one agent's pane the keyboard and brings it into view, opening the
     /// Agents page when another page is in front.
     pub(super) fn focus_pane(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.page != Page::Agents || self.terminals.dashboard.is_some() {
+        if self.page != Page::Agents {
             self.enter_agents(cx);
         }
+        self.overview.panes = true;
         self.terminals.open = None;
         self.panes.focus = Some(id.to_owned());
         self.panes.reveal = Some(id.to_owned());
@@ -312,19 +316,22 @@ impl CodeView {
             // Keep the existing number order, then visit every terminal with a request.
             let managed = board.by_number();
             let terminals = &board.terminal.agents;
-            let all =
-                managed
-                    .iter()
-                    .map(|card| {
-                        (
-                            &card.id,
-                            None,
-                            card.state == AgentState::NeedsYou || card.unfinished.is_some(),
-                        )
-                    })
-                    .chain(terminals.iter().map(|agent| {
-                        (&agent.id, Some(&agent.project), !agent.approvals.is_empty())
-                    }));
+            let all = managed
+                .iter()
+                .map(|card| {
+                    (
+                        &card.id,
+                        None,
+                        card.state == AgentState::NeedsYou || card.unfinished.is_some(),
+                    )
+                })
+                .chain(terminals.iter().map(|agent| {
+                    (
+                        &agent.id,
+                        Some(&agent.project),
+                        terminal_agents::needs_input(agent),
+                    )
+                }));
             let start = all
                 .clone()
                 .position(|(id, _, _)| Some(id) == from.as_ref())
@@ -408,7 +415,11 @@ impl CodeView {
                     .clone()
                     .filter(|id| Some(id) == open.as_ref())
                 {
-                    self.focus_pane(&id, window, cx);
+                    if self.overview.panes {
+                        self.focus_pane(&id, window, cx);
+                    } else {
+                        self.enter_agents(cx);
+                    }
                 }
             }
             Page::Agents => {
@@ -570,15 +581,6 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        if let Some(id) = &self.terminals.dashboard
-            && let Some(agent) = snapshot
-                .terminal
-                .agents
-                .iter()
-                .find(|agent| agent.id == *id)
-        {
-            return self.provider_dashboard(agent, window, cx);
-        }
         // Number order, which never changes while agents work.
         let (order, sessions): (Vec<String>, Vec<CodeSessionSummary>) = self
             .shell
@@ -653,7 +655,8 @@ impl CodeView {
             agents::Here::One(name) => name.clone(),
             agents::Here::All => "All projects".to_owned(),
         });
-        let heading = summary(snapshot).unwrap_or_else(|| {
+        let overview = !self.overview.panes || all.is_empty();
+        let mut heading = summary(snapshot).unwrap_or_else(|| {
             if all.is_empty() {
                 "Start one and watch it work. Start as many as you like.".to_owned()
             } else if all.len() == 1 {
@@ -662,6 +665,17 @@ impl CodeView {
                 format!("{} agents · All idle", all.len())
             }
         });
+        if overview {
+            let saved = snapshot.terminal.agents.iter().filter(|a| a.saved).count()
+                + snapshot.rows.iter().filter(|r| r.archived).count();
+            if saved > 0 {
+                if all.is_empty() && snapshot.terminal.agents.iter().all(|a| a.saved) {
+                    heading = format!("{saved} saved");
+                } else {
+                    heading = format!("{heading} · {saved} saved");
+                }
+            }
+        }
         // Which project this is, and the way to another, at every width: the list
         // of projects may be folded away.
         let project_chip = here.as_ref().map(|name| {
@@ -683,9 +697,12 @@ impl CodeView {
                     cx.notify();
                 }))
         });
+        // At large text sizes the project and view controls wrap. Keep a
+        // waiting request reachable above those controls on compact screens.
+        let mut next_request = self.go_to_needing_button(cx);
         let header = h_flex()
             .w_full()
-            .when(single, |header| {
+            .when(single && !overview, |header| {
                 header.max_w(t.layout.reading_width).mx_auto()
             })
             .min_w_0()
@@ -693,6 +710,7 @@ impl CodeView {
             .flex_wrap()
             .items_center()
             .gap(t.space.small)
+            .when(folded, |header| header.children(next_request.take()))
             .child(
                 v_flex()
                     .flex_1()
@@ -715,7 +733,36 @@ impl CodeView {
                                     .sovra_text(TextRole::PageTitle, cx)
                                     .child("Agents"),
                             )
-                            .children(project_chip),
+                            .children(project_chip)
+                            .children((!all.is_empty()).then(|| {
+                                design::button(
+                                    if overview {
+                                        "code-show-panes"
+                                    } else {
+                                        "code-show-overview"
+                                    },
+                                    if overview { "Live panes" } else { "Overview" },
+                                    cx,
+                                )
+                                .small()
+                                .ghost()
+                                .icon(IconName::LayoutGrid)
+                                .tooltip(if overview {
+                                    "Work side by side with agents started here"
+                                } else {
+                                    "See all sessions in one list"
+                                })
+                                .on_click(cx.listener(
+                                    move |view, _, window, cx| {
+                                        view.overview.panes = overview;
+                                        view.terminals.open = None;
+                                        view.overview.reset();
+                                        view.panes.scroll.scroll_to_item(0);
+                                        view.focus.focus(window, cx);
+                                        cx.notify();
+                                    },
+                                ))
+                            })),
                     )
                     .child(
                         div()
@@ -730,8 +777,12 @@ impl CodeView {
                     ),
             )
             .children(self.carry_on_all(cx))
-            .children(self.go_to_needing_button(cx))
-            .children(self.terminal_tools(snapshot, cx))
+            .children(next_request)
+            .children(
+                overview
+                    .then(|| self.terminal_tools(snapshot, cx))
+                    .flatten(),
+            )
             .children(self.tell_several_button(all.len(), cx))
             .child(
                 design::primary_button("code-agents-new", "New agent", cx)
@@ -740,6 +791,9 @@ impl CodeView {
                         view.show_new_agent(window, cx);
                     })),
             );
+        if overview && (!snapshot.rows.is_empty() || !snapshot.terminal.agents.is_empty()) {
+            return self.session_list(snapshot, header.into_any_element(), window, cx);
+        }
         let mut page = v_flex()
             .id("code-agents")
             .test_support()
@@ -754,18 +808,9 @@ impl CodeView {
             .overflow_y_scroll()
             .track_scroll(&self.panes.scroll)
             .child(header);
-        // Count the terminal rows too so keyboard navigation always reveals the requested pane.
         let mut children = 1;
-        if let Some(settings) = self.terminal_settings(&snapshot.terminal, cx) {
+        if overview && let Some(settings) = self.terminal_settings(&snapshot.terminal, cx) {
             page = page.child(settings);
-            children += 1;
-        }
-        for agent in &snapshot.terminal.agents {
-            if self.terminals.reveal.as_ref() == Some(&agent.id) {
-                self.panes.scroll.scroll_to_item(children);
-                self.terminals.reveal = None;
-            }
-            page = page.child(self.terminal_card(agent, snapshot, cx));
             children += 1;
         }
         if all.is_empty() && snapshot.terminal.agents.is_empty() {

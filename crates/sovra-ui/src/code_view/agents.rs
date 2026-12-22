@@ -91,6 +91,7 @@ pub(super) struct SessionRow {
     /// A turn is running.
     pub(super) running: bool,
     pub(super) state: AgentState,
+    pub(super) interruption: Option<String>,
     /// Its own number, which it keeps while it is on the list.
     pub(super) number: Option<u32>,
     /// Who does the work and on which model, when that is known: `Sovra · Claude
@@ -144,6 +145,11 @@ impl SessionRow {
             archived: card.archived,
             running: transcript.is_some_and(|transcript| transcript.running),
             state: card.state,
+            interruption: card
+                .unfinished
+                .as_ref()
+                .filter(|step| !step.dismissed())
+                .map(sovra_core::code::unfinished::Interrupted::line),
             number: card.number,
             helper_spoken: sovra_core::code::helper_on_spoken(card.helper(), model),
             model: model.map(str::to_owned),
@@ -312,11 +318,9 @@ fn summary_of(
         count => Some(format!("{count} {many}")),
     })
     .collect();
-    if !terminals.agents.is_empty() {
-        parts.push(match terminals.agents.len() {
-            1 => "1 in a terminal".to_owned(),
-            count => format!("{count} in terminals"),
-        });
+    let live = terminals.agents.iter().filter(|a| !a.saved).count();
+    if live > 0 {
+        parts.push(format!("{live} live"));
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
@@ -365,13 +369,13 @@ impl CodeView {
 
     /// The Agents page: everything that is going on.
     pub(crate) fn show_agents(&mut self, cx: &mut Context<Self>) {
+        self.overview.panes = false;
         self.panes.arriving = Some(self.page == Page::Session);
         self.enter_agents(cx);
     }
 
     /// Puts the Agents page in front, leaving the pane it attends to as it is.
     pub(super) fn enter_agents(&mut self, cx: &mut Context<Self>) {
-        self.close_dashboard(cx);
         self.removing = None;
         if let Some(carried) = &mut self.carried {
             carried.send = false;
@@ -470,7 +474,9 @@ impl CodeView {
             .terminal
             .agents
             .iter()
-            .filter(|agent| !self.archived && terminal_agents::matches(agent, &query))
+            .filter(|agent| {
+                !agent.saved && !self.archived && terminal_agents::matches(agent, &query)
+            })
             .map(terminal_agents::Row::new)
             .collect::<Vec<_>>();
         let empty = rows.is_empty() && terminals.is_empty();
@@ -742,7 +748,7 @@ impl CodeView {
                         design::button("code-all-agents", "Agents", cx)
                             .ghost()
                             .icon(IconName::LayoutGrid)
-                            .tooltip("Watch the agents in this view work side by side")
+                            .tooltip("See all sessions and what needs you")
                             .on_click(cx.listener(|view, _, _, cx| view.show_agents(cx)))
                     }))
                     // Beside the page, the top bar's Projects hides the list. Here only
@@ -1081,6 +1087,8 @@ impl CodeView {
         self.search
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.panes.focus = None;
+        self.overview.clear(window, cx);
+        self.terminals.open = None;
         self.archived = false;
         self.dispatch(
             CodeCommand::ChooseProject {
@@ -1096,6 +1104,8 @@ impl CodeView {
         self.search
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.panes.focus = None;
+        self.overview.clear(window, cx);
+        self.terminals.open = None;
         self.archived = false;
         self.dispatch(CodeCommand::ShowAllProjects, cx);
         self.after_project_selection(cx);
@@ -2202,6 +2212,7 @@ mod tests {
             archived: false,
             running: state == AgentState::Working,
             state,
+            interruption: None,
             number: Some(3),
             helper: "Grok · Grok 4".into(),
             helper_spoken: "Grok, using Grok 4".into(),

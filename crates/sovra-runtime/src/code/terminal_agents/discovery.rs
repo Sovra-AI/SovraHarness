@@ -1,15 +1,18 @@
 //! Look for a person's running terminal tools. Process metadata is a hint about
 //! ownership and location, never authority to send input. No command lines,
 //! prompts, environments, or terminal contents go to the board.
+use sovra_core::code::ConfigVariables;
 use sovra_core::code::terminal_agents::{Agent, Provider};
-use std::path::Path;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 use {
     sovra_core::code::GitWorktree,
     std::{
         collections::{BTreeMap, BTreeSet},
-        path::PathBuf,
         time::Duration,
     },
 };
@@ -25,15 +28,22 @@ pub(super) fn codex_daemon_ancestor(pid: u32) -> bool {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(super) async fn scan(_projects: &[String], _claude_dir: Option<&Path>) -> Vec<Agent> {
+pub(super) async fn scan(
+    _projects: &[String],
+    _claude_dir: Option<&Path>,
+    _home: PathBuf,
+    _variables: Arc<ConfigVariables>,
+) -> Vec<Agent> {
     Vec::new()
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(super) async fn scan(projects: &[String], claude_dir: Option<&Path>) -> Vec<Agent> {
-    use super::super::git;
-    use futures::{StreamExt as _, stream};
-
+pub(super) async fn scan(
+    projects: &[String],
+    claude_dir: Option<&Path>,
+    home: PathBuf,
+    variables: Arc<ConfigVariables>,
+) -> Vec<Agent> {
     if projects.is_empty() {
         return Vec::new();
     }
@@ -65,16 +75,129 @@ pub(super) async fn scan(projects: &[String], claude_dir: Option<&Path>) -> Vec<
         drop(agents);
         mac::all().await
     };
-    // One query per distinct working folder, even if it has many terminals.
-    // Never execute Git in a path taken from its own output.
-    let folders = agents
-        .iter()
-        .map(|a| a.folder.clone())
-        .collect::<BTreeSet<_>>();
-    let lists = stream::iter(folders)
-        .map(|folder| async move {
+    // Resolve repositories from known projects, never from provider-supplied
+    // history paths. Include subfolders at the same location in linked trees.
+    let scopes = scopes(&projects).await;
+    let mut live = agents
+        .into_iter()
+        .filter_map(|a| scopes.attach(a))
+        .collect::<Vec<_>>();
+    // Each source can contribute to a running card and supply additional
+    // sessions. A history index can be absent, locked or of a newer version.
+    let fallback = live.clone();
+    tokio::task::spawn_blocking(move || {
+        let paths = scopes.paths();
+        let mut more = super::cli_activity::collect(&home, &variables, &paths, &mut live);
+        more.extend(super::google_open::collect(
+            &home, &variables, &paths, &mut live,
+        ));
+        live.extend(more.into_iter().filter_map(|agent| scopes.attach(agent)));
+        finish(live)
+    })
+    .await
+    .unwrap_or(fallback)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+#[derive(Default)]
+struct Scopes {
+    // A direct project wins over a sibling at the same depth.
+    roots: BTreeMap<PathBuf, String>,
+    branches: BTreeMap<PathBuf, Option<String>>,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+impl Scopes {
+    fn include(&mut self, folder: &Path, name: &str, trees: &[GitWorktree]) {
+        self.roots.insert(folder.to_owned(), name.to_owned());
+        let Some(tree) = trees
+            .iter()
+            .filter(|t| !t.prunable && folder.starts_with(&t.path))
+            .max_by_key(|t| t.path.len())
+        else {
+            return;
+        };
+        let Ok(suffix) = folder.strip_prefix(&tree.path) else {
+            return;
+        };
+        for item in trees.iter().filter(|t| !t.prunable) {
+            let path = PathBuf::from(&item.path);
+            self.roots
+                .entry(path.join(suffix))
+                .or_insert_with(|| name.to_owned());
+            self.branches.insert(path, item.branch.clone());
+        }
+    }
+
+    fn paths(&self) -> Vec<String> {
+        self.roots
+            .keys()
+            .filter_map(|p| p.to_str().map(str::to_owned))
+            .collect()
+    }
+
+    fn attach(&self, mut agent: Agent) -> Option<Agent> {
+        let path = Path::new(&agent.folder);
+        if !path.is_absolute()
+            || path
+                .components()
+                .any(|c| c == std::path::Component::ParentDir)
+            || agent.folder.chars().any(char::is_control)
+        {
+            return None;
+        }
+        let project = path.ancestors().find_map(|p| self.roots.get(p))?;
+        project.clone_into(&mut agent.project);
+        if let Some((root, branch)) = path
+            .ancestors()
+            .find_map(|p| self.branches.get_key_value(p))
+        {
+            agent.worktree_root = root.to_str().map(str::to_owned);
+            // A historical session can refer to a different branch than the
+            // one checked out today. Don't infer past activity from HEAD.
+            if !agent.saved {
+                agent.branch.clone_from(branch);
+            }
+        }
+        Some(agent)
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn finish(mut agents: Vec<Agent>) -> Vec<Agent> {
+    let mut seen = BTreeSet::new();
+    let mut ids = BTreeSet::new();
+    agents.sort_by_key(|agent| (agent.saved, std::cmp::Reverse(agent.updated_at)));
+    agents.retain_mut(|agent| {
+        if agent.id.is_empty() || !ids.insert(agent.id.clone()) {
+            return false;
+        }
+        if let Some(id) = &agent.session_id {
+            let unseen = seen.insert((agent.provider, id.clone()));
+            // Each independent live process must remain addressable, even
+            // when two clients are displaying the same provider session.
+            if !unseen && !agent.can_receive_request() {
+                return false;
+            }
+        }
+        agent.check_labels();
+        true
+    });
+    agents
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+async fn scopes(projects: &[(PathBuf, String)]) -> Scopes {
+    use super::super::git;
+    use futures::{StreamExt as _, stream};
+    let mut result = Scopes::default();
+    for (folder, name) in projects {
+        result.include(folder, name, &[]);
+    }
+    let mut queries = stream::iter(projects.to_vec())
+        .map(|(folder, name)| async move {
             let trees = match git::git_env(
-                Path::new(&folder),
+                &folder,
                 &[("GIT_ALLOW_PROTOCOL", ""), ("GIT_NO_LAZY_FETCH", "1")],
                 &[
                     "-c",
@@ -93,53 +216,17 @@ pub(super) async fn scan(projects: &[String], claude_dir: Option<&Path>) -> Vec<
                 Ok((true, data, _)) => GitWorktree::parse_list(&data),
                 _ => Vec::new(),
             };
-            (folder, trees)
+            (folder, name, trees)
         })
-        .buffer_unordered(4)
-        .collect::<BTreeMap<_, _>>()
-        .await;
-    agents
-        .into_iter()
-        .filter_map(|mut agent| {
-            let (project, tree) = matching(&agent.folder, &projects, lists.get(&agent.folder)?)?;
-            project.clone_into(&mut agent.project);
-            if let Some(tree) = tree {
-                agent.worktree_root = Some(tree.path.clone());
-                agent.branch.clone_from(&tree.branch);
-            }
-            Some(agent)
-        })
-        .collect()
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
-fn matching<'a>(
-    folder: &str,
-    projects: &'a [(PathBuf, String)],
-    trees: &'a [GitWorktree],
-) -> Option<(&'a str, Option<&'a GitWorktree>)> {
-    let folder = Path::new(folder);
-    let tree = trees
-        .iter()
-        .filter(|t| !t.prunable && folder.starts_with(&t.path))
-        .max_by_key(|t| t.path.len());
-    let project_at = |p: &Path| {
-        projects
-            .iter()
-            .filter(|(path, _)| p.starts_with(path))
-            .max_by_key(|(path, _)| path.components().count())
-            .map(|(_, name)| name.as_str())
-    };
-    // Prefer a project opened directly at this checkout. A project inside a
-    // repository maps to the same subdirectory of each linked worktree.
-    let project = project_at(folder).or_else(|| {
-        let suffix = folder.strip_prefix(&tree?.path).ok()?;
-        trees
-            .iter()
-            .filter(|t| !t.prunable)
-            .find_map(|t| project_at(&Path::new(&t.path).join(suffix)))
-    })?;
-    Some((project, tree))
+        .buffered(4);
+    // A stalled mount must not indefinitely block approvals for other projects.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while let Ok(Some((folder, name, trees))) =
+        tokio::time::timeout_at(deadline, queries.next()).await
+    {
+        result.include(&folder, &name, &trees);
+    }
+    result
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
@@ -151,7 +238,15 @@ fn native(exe: &Path) -> Option<Provider> {
         "grok" => Some(Provider::Grok),
         "agy" => Some(Provider::Antigravity),
         "gemini" => Some(Provider::Gemini),
-        "opencode" => Some(Provider::OpenCode),
+        "opencode" | "opencode.exe" => Some(Provider::OpenCode),
+        // Antigravity renames the running ELF during a self update.
+        _ if name
+            .strip_prefix("agy.")
+            .and_then(|s| s.strip_suffix(".old"))
+            .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())) =>
+        {
+            Some(Provider::Antigravity)
+        }
         _ if exe.parent().is_some_and(|p| p.ends_with("claude/versions"))
             && name.starts_with(|c: char| c.is_ascii_digit()) =>
         {
@@ -272,6 +367,28 @@ fn interactive(exe: &Path, args: &[&str]) -> Option<Provider> {
     Some(provider)
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn session_arg(provider: Provider, args: &[&str]) -> Option<String> {
+    if provider != Provider::OpenCode {
+        return None;
+    }
+    let mut rest = args.iter().copied().take_while(|arg| *arg != "--");
+    while let Some(arg) = rest.next() {
+        let id = if matches!(arg, "-s" | "--session") {
+            rest.next()?
+        } else if let Some(s) = arg.strip_prefix("--session=") {
+            s
+        } else {
+            continue;
+        };
+        return (id.starts_with("ses_")
+            && (5..=128).contains(&id.len())
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        .then(|| id.to_owned());
+    }
+    None
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use super::{Agent, Path, PathBuf, Provider, interactive, native, runtime};
@@ -383,7 +500,10 @@ mod linux {
         if !valid_terminal(&terminal) {
             return None;
         }
-        let provider = arguments(pid, |args| interactive(&exe, args))??;
+        let (provider, session_id) = arguments(pid, |args| {
+            let provider = interactive(&exe, args)?;
+            Some((provider, super::session_arg(provider, args)))
+        })??;
         let folder = fs::read_link(base.join("cwd")).ok()?;
         let folder = folder.to_str()?;
         if !folder.starts_with('/')
@@ -396,6 +516,7 @@ mod linux {
         let started = identity.1;
         let mut agent = Agent {
             id: format!("terminal-{pid}-{started}"),
+            session_id,
             pid,
             provider,
             folder: folder.to_owned(),
@@ -448,16 +569,17 @@ mod linux {
 
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
-    struct Session {
+    struct ClaudeProcess {
         pid: u32,
         proc_start: String,
         cwd: String,
         status: Option<String>,
         job_id: Option<String>,
+        session_id: Option<String>,
     }
 
     // Only live, same-owner records tied to the exact process; an old session
-    // file after PID reuse must never offer "Open Claude" for a different job.
+    // file after PID reuse must never supply the identity of an unrelated job.
     pub(super) fn claude(agent: &mut Agent, started: u64, config: &Path) {
         let Some(session) = session(agent.pid, config) else {
             return;
@@ -468,10 +590,17 @@ mod linux {
         {
             return;
         }
+        agent.session_id = session.session_id.filter(|id| {
+            !id.is_empty()
+                && id.len() <= 128
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        });
         agent.activity = match session.status.as_deref() {
             Some("idle") => Some("Idle".into()),
             Some("running" | "active" | "busy" | "working") => Some("Working".into()),
-            Some("waiting" | "needs_input" | "blocked") => Some("Waiting in terminal".into()),
+            Some("waiting" | "needs_input" | "blocked") => Some("Waiting for input".into()),
             _ => None,
         };
         agent.claude_job = session.job_id.filter(|id| {
@@ -482,7 +611,7 @@ mod linux {
         });
     }
 
-    fn session(pid: u32, config: &Path) -> Option<Session> {
+    fn session(pid: u32, config: &Path) -> Option<ClaudeProcess> {
         let name = config.join("sessions").join(format!("{pid}.json"));
         let file = fs::OpenOptions::new()
             .read(true)
@@ -641,6 +770,7 @@ mod mac {
                 pid,
                 Agent {
                     id: format!("terminal-{pid}-{}", p.started),
+                    session_id: super::session_arg(provider, &arguments),
                     pid,
                     provider,
                     terminal: Some(format!("/dev/{}", p.tty)),
@@ -671,7 +801,62 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_explicit_opencode_identifiers_are_retained() {
+        let session = |args: &[&str]| session_arg(Provider::OpenCode, args);
+        assert_eq!(session(&["--session=ses_1AB"]).as_deref(), Some("ses_1AB"));
+        assert_eq!(session(&["-s", "ses_3"]).as_deref(), Some("ses_3"));
+        assert!(session(&["--session", "ses_../../file"]).is_none());
+        assert!(session(&["--", "--session=ses_123"]).is_none());
+        assert!(session_arg(Provider::Grok, &["-s", "ses_123"]).is_none());
+    }
+
+    #[test]
+    fn a_running_session_supersedes_its_history_without_merging_independent_clients() {
+        let mut a = Agent {
+            id: "saved".into(),
+            saved: true,
+            session_id: Some("xyz".into()),
+            ..Agent::default()
+        };
+        let mut agents = vec![a.clone()];
+        for pid in [2, 3] {
+            a.saved = false;
+            a.pid = pid;
+            a.id = pid.to_string();
+            agents.push(a.clone());
+        }
+        let visible = finish(agents);
+        assert_eq!(visible.len(), 2);
+        assert!(visible.iter().all(Agent::can_receive_request));
+    }
+
+    #[test]
     fn direct_and_nested_worktree_matches_do_not_capture_siblings() {
+        fn matching<'a>(
+            folder: &str,
+            projects: &'a [(PathBuf, String)],
+            trees: &'a [GitWorktree],
+        ) -> Option<(&'a str, Option<&'a GitWorktree>)> {
+            let mut scope = Scopes::default();
+            for (path, name) in projects {
+                scope.include(path, name, trees);
+            }
+            let row = scope.attach(Agent {
+                folder: folder.to_owned(),
+                ..Agent::default()
+            })?;
+            let name = projects
+                .iter()
+                .find(|(_, name)| name == &row.project)?
+                .1
+                .as_str();
+            Some((
+                name,
+                trees
+                    .iter()
+                    .find(|tree| Some(&tree.path) == row.worktree_root.as_ref()),
+            ))
+        }
         let trees = GitWorktree::parse_list(
             "worktree /home/me/store\0branch refs/heads/main\0\0worktree /trees/fix\0branch refs/heads/fix/button\0\0",
         );
@@ -732,6 +917,13 @@ mod tests {
             ("node", vec!["/projects/gemini.js"], None),
             ("grok-1.0.116-linux-x86_64", vec![], Some(Provider::Grok)),
             ("agy", vec![], Some(Provider::Antigravity)),
+            (
+                "agy.1797964051981795738.old",
+                vec![],
+                Some(Provider::Antigravity),
+            ),
+            ("agy.not-a-version.old", vec![], None),
+            ("opencode.exe", vec![], Some(Provider::OpenCode)),
             ("agy", vec!["agentview"], None),
             ("agy", vec!["acp"], None),
             ("gemini", vec!["--acp"], None),
