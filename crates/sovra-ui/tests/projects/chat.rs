@@ -1,0 +1,391 @@
+//! The project page starts a real, scoped conversation. Opening the page,
+//! switching projects or choosing a starter must never send the draft.
+use super::{
+    Command, InterfaceScale, Page, ProjectCommand, TestAppContext, design, garden, kitchen, open,
+    open_card, press, settle,
+};
+use gpui_kit::AppContext as _;
+use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::test::TestWindowExt as _;
+
+fn project_page(cx: &mut TestAppContext) -> Page {
+    let page = open(cx, 1280., 900., vec![kitchen(), garden()]);
+    page.go(cx);
+    page.asked();
+    open_card(&page, cx, "Kitchen refit");
+    page
+}
+
+fn assert_unsent(page: &Page) {
+    while let Ok(command) = page.commands.try_recv() {
+        assert!(
+            !matches!(
+                command,
+                Command::Projects(ProjectCommand::AddChat { .. })
+                    | Command::RunPrompt { .. }
+                    | Command::RunWithFiles { .. }
+            ),
+            "a draft must neither create a chat nor send a message"
+        );
+    }
+}
+
+fn prompts(page: &Page) -> Vec<(String, String)> {
+    let mut linked = Vec::new();
+    let mut requests = Vec::new();
+    while let Ok(command) = page.commands.try_recv() {
+        match command {
+            Command::Projects(ProjectCommand::AddChat { id, session_id }) => {
+                linked.push((id, session_id));
+            }
+            Command::RunPrompt {
+                session_id,
+                prompt,
+                context,
+            } => {
+                let context = context.expect("the prompt includes its project");
+                let id = context
+                    .expected_project()
+                    .expect("the project is required")
+                    .to_owned();
+                assert!(
+                    linked.contains(&(id.clone(), session_id)),
+                    "link the chat before sending"
+                );
+                requests.push((id, prompt));
+            }
+            _ => {}
+        }
+    }
+    requests
+}
+
+fn type_here(page: &Page, text: &str, cx: &mut TestAppContext) {
+    cx.update_window(page.window.into(), |_, window, cx| {
+        window.input(text, cx);
+        window.render_frame(cx);
+    })
+    .expect("project window");
+    settle(cx);
+}
+
+#[gpui_kit::test]
+fn project_note_starter_sends_once_on_enter_and_keeps_the_chat_in_context(cx: &mut TestAppContext) {
+    let page = project_page(cx);
+    assert!(page.shows(cx, "project-chat-composer"));
+    page.click(cx, "project-chat-note");
+    type_here(&page, "Check delivery", cx);
+    assert!(
+        !page.shows(cx, "project-chat-todo"),
+        "a starter must not replace a draft"
+    );
+    assert_unsent(&page);
+    press(&page, cx, "enter");
+    assert_eq!(
+        prompts(&page),
+        [(
+            "kitchen".to_owned(),
+            "Add new note: Check delivery".to_owned()
+        )]
+    );
+    assert!(page.shows(cx, "chat-project-strip"));
+    assert!(page.shows(cx, "chat-project-help"));
+    page.click(cx, "chat-project-meetings");
+    assert!(page.shows(cx, "project-meetings-panel"));
+    assert!(page.shows(cx, "project-chat-input"));
+}
+
+#[gpui_kit::test]
+fn unsent_project_message_stays_with_its_project_and_can_be_sent_from_the_board(
+    cx: &mut TestAppContext,
+) {
+    let page = project_page(cx);
+    page.click(cx, "project-chat-todo");
+    type_here(&page, "call Malik tomorrow at 9am", cx);
+    page.click(cx, "project-back");
+    open_card(&page, cx, "Garden");
+    assert!(page.shows(cx, "project-chat-meeting"));
+    page.click(cx, "project-chat-meeting");
+    type_here(&page, "Site visit", cx);
+    page.click(cx, "project-back");
+    open_card(&page, cx, "Kitchen refit");
+    page.click(cx, "project-board");
+    assert_unsent(&page);
+    page.click(cx, "project-chat-send");
+    assert_eq!(
+        prompts(&page),
+        [(
+            "kitchen".to_owned(),
+            "Add todo to call Malik tomorrow at 9am".to_owned()
+        )]
+    );
+}
+
+#[gpui_kit::test]
+fn another_project_mention_does_not_redirect_a_private_message(cx: &mut TestAppContext) {
+    let page = project_page(cx);
+    page.type_text(
+        cx,
+        "project-chat-input",
+        "@Garden add note: keep this private",
+    );
+    page.click(cx, "project-chat-send");
+    assert!(page.shows(cx, "projects-notice"));
+    assert_unsent(&page);
+    assert!(
+        !page.shows(cx, "project-chat-note"),
+        "the project still holds the draft"
+    );
+}
+
+#[gpui_kit::test]
+fn a_project_message_never_sends_an_existing_conversation_draft_without_review(
+    cx: &mut TestAppContext,
+) {
+    let page = project_page(cx);
+    page.click(cx, "project-new-chat");
+    page.type_text(cx, "chat-composer-input", "Unfinished message");
+    page.click(cx, "chat-project-open");
+    page.type_text(cx, "project-chat-input", "Show board");
+    page.click(cx, "project-chat-send");
+    assert!(page.shows(cx, "skill-command-notice"));
+    assert_eq!(prompts(&page), []);
+    assert!(page.shows(cx, "chat-project-strip"));
+}
+
+#[gpui_kit::test]
+fn project_chat_controls_fit_narrow_and_wide_windows_in_both_themes(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let page = open(cx, width, height, vec![kitchen()]);
+        cx.update_window(page.window.into(), |_, window, cx| {
+            page.shell.update(cx, |shell, cx| {
+                shell.select_tab(super::NavTab::Projects, cx);
+            });
+            window.render_frame(cx);
+            window.scroll(
+                "projects-page",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(super::px(0.), super::px(-200.))),
+                cx,
+            );
+            window.render_frame(cx);
+            window.click(("project-card", 0usize), cx);
+            window.render_frame(cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                Theme::change(mode, Some(window), cx);
+                window.render_frame(cx);
+                let area = window.find("projects-page").bounds();
+                for id in [
+                    "project-chat-composer",
+                    "project-chat-input",
+                    "project-chat-send",
+                    "project-chat-note",
+                    "project-chat-todo",
+                    "project-chat-meeting",
+                    "project-chat-help",
+                    "project-record",
+                ] {
+                    let item = window.find(id).bounds();
+                    assert!(
+                        item.left() >= area.left() && item.right() <= area.right(),
+                        "{id} {item:?} in {area:?} at {scale}%"
+                    );
+                }
+                assert_eq!(window.find("project-chat-send").disabled(), Some(true));
+            }
+        })
+        .expect("project window");
+    }
+}
+
+fn ask_project(page: &Page, cx: &mut TestAppContext, request: &str) {
+    page.type_text(cx, "project-chat-input", request);
+    page.click(cx, "project-chat-send");
+}
+
+fn ask_chat(page: &Page, cx: &mut TestAppContext, request: &str) {
+    cx.update_window(page.window.into(), |_, window, cx| {
+        page.shell.update(cx, |shell, cx| {
+            shell.select_tab(super::NavTab::Chat, cx);
+            shell.fill_composer_draft(&format!("@project Kitchen refit: {request}"), window, cx);
+            shell.submit_composer(window, cx);
+        });
+        window.render_frame(cx);
+    })
+    .expect("chat window");
+    settle(cx);
+}
+
+fn assert_only_navigation(page: &Page) {
+    while let Ok(command) = page.commands.try_recv() {
+        match command {
+            Command::Projects(
+                ProjectCommand::AddChat { .. }
+                | ProjectCommand::Load
+                | ProjectCommand::LoadChats { .. },
+            ) => {}
+            Command::Projects(other) => panic!("a review must not change the project: {other:?}"),
+            Command::RunPrompt { .. } | Command::RunWithFiles { .. } => {
+                panic!("navigation should stay local")
+            }
+            Command::Group(super::GroupCommand::Project(_)) => panic!("sharing needs a review"),
+            _ => {}
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn named_actions_reuse_the_project_controls_and_leave_saves_to_the_person(cx: &mut TestAppContext) {
+    let page = project_page(cx);
+    ask_project(&page, cx, "Open board");
+    assert!(page.shows(cx, "board-help"));
+    ask_project(&page, cx, "Open meetings");
+    assert!(page.shows(cx, "project-meetings-panel"));
+    for (request, panel) in [
+        ("Open sources", "project-sources"),
+        ("Show chats", "project-list-done"),
+        ("Add chat", "project-chats-panel"),
+        ("Add to project", "project-add-panel"),
+        ("Link coding project", "project-code-picker"),
+        ("Rename project", "project-rename-save"),
+        ("Project instructions", "project-about-panel"),
+        ("Open project", "project-chat-note"),
+    ] {
+        ask_chat(&page, cx, request);
+        assert!(page.shows(cx, panel), "missing {panel} for {request}");
+    }
+    assert_only_navigation(&page);
+}
+
+#[gpui_kit::test]
+fn editing_a_meeting_or_its_board_card_from_chat_preserves_unfinished_work(
+    cx: &mut TestAppContext,
+) {
+    use sovra_core::projects::MeetingDraft;
+    let mut book = super::ProjectBook::new(vec![kitchen()]);
+    let project = book
+        .save_meeting(
+            "kitchen",
+            MeetingDraft {
+                id: "visit".into(),
+                title: "Site visit".into(),
+                revision: 0,
+                notes: "Action: Call Malik".into(),
+                add_actions: true,
+            },
+            super::Timestamp(6),
+        )
+        .expect("meeting with one task");
+    let page = open(cx, 1440., 1400., vec![project]);
+    page.asked();
+    ask_chat(&page, cx, "edit meeting site visit");
+    assert!(page.shows(cx, "meeting-editor"));
+    type_here(&page, " follow-up", cx);
+    ask_project(&page, cx, "Edit card #1");
+    assert!(page.shows(cx, "board-editor"));
+    ask_project(&page, cx, "Edit meeting Missing");
+    assert!(page.shows(cx, "projects-notice"));
+    assert!(page.shows(cx, "meeting-editor"));
+    assert_only_navigation(&page);
+    page.click(cx, "meeting-save");
+    let requests = page.asked();
+    let [ProjectCommand::SaveMeeting { id, meeting }] = requests.as_slice() else {
+        panic!("unexpected save: {requests:?}")
+    };
+    assert_eq!(id, "kitchen");
+    assert_eq!(meeting.id, "visit");
+    assert_eq!(meeting.title, "Site visit follow-up");
+    assert_eq!(meeting.notes, "Action: Call Malik");
+}
+
+#[gpui_kit::test]
+fn unmatched_project_actions_do_not_open_the_wrong_editor_or_folder(cx: &mut TestAppContext) {
+    let page = project_page(cx);
+    for (request, panel, missing) in [
+        ("Edit card #99", "board-help", "board-editor"),
+        (
+            "Open meeting Weekly",
+            "project-meetings-panel",
+            "meeting-editor",
+        ),
+        (
+            "Open coding project Outside",
+            "project-code-picker",
+            "project-code-unlink",
+        ),
+    ] {
+        ask_chat(&page, cx, request);
+        assert!(page.shows(cx, "projects-notice"), "{request}");
+        assert!(page.shows(cx, panel), "{request}");
+        assert!(!page.shows(cx, missing));
+    }
+    assert_only_navigation(&page);
+}
+
+#[gpui_kit::test]
+fn sharing_by_name_requires_one_writable_group_then_a_separate_review(cx: &mut TestAppContext) {
+    use sovra_core::group::{GroupEvent, GroupId};
+    let page = project_page(cx);
+    super::in_family(&page, cx, Vec::new());
+    ask_project(&page, cx, "Share project with Family");
+    assert!(page.shows(cx, "project-share-audience"));
+    assert!(page.shows(cx, "project-share-prepare"));
+    assert!(!page.shows(cx, "project-share-send"));
+    assert_only_navigation(&page);
+    let family = super::family_projects(Vec::new());
+    let mut copy = family.clone();
+    copy.audience.id = GroupId([88; 32]);
+    let mut read_only = family.clone();
+    read_only.audience.can_share = false;
+    for groups in [vec![family, copy], vec![read_only], Vec::new()] {
+        super::group_tells(&page, cx, GroupEvent::ProjectGroups(groups));
+        ask_chat(&page, cx, "Share with Family");
+        assert!(page.shows(cx, "projects-notice"));
+        assert!(!page.shows(cx, "project-share-prepare"));
+        assert!(!page.shows(cx, "project-share-send"));
+        assert_only_navigation(&page);
+    }
+}
+
+#[gpui_kit::test]
+fn recording_requests_only_select_a_source_for_explicit_local_review(cx: &mut TestAppContext) {
+    let page = project_page(cx);
+    for (request, label) in [
+        ("Record screen", "Screen"),
+        ("Record computer audio", "Computer audio"),
+        ("Record microphone", "Microphone"),
+        ("Record", "Microphone"),
+    ] {
+        ask_chat(&page, cx, request);
+        assert!(page.shows(cx, "record-options"));
+        assert!(page.shows(cx, "record-consent"));
+        cx.update_window(page.window.into(), |_, window, _| {
+            let expected = format!("Start recording · {label}");
+            assert_eq!(window.find("record-start").label(), Some(expected.as_str()));
+        })
+        .expect("recording options");
+        assert!(!page.shows(cx, "recording-banner"));
+        assert_only_navigation(&page);
+    }
+}
+
+#[gpui_kit::test]
+fn same_project_mention_and_shift_enter_keep_a_multiline_note_together(cx: &mut TestAppContext) {
+    let page = project_page(cx);
+    page.type_text(
+        cx,
+        "project-chat-input",
+        "@project Kitchen refit: Add note Budget: Quote",
+    );
+    press(&page, cx, "shift-enter");
+    type_here(&page, "Save delivery costs too.", cx);
+    assert_unsent(&page);
+    press(&page, cx, "enter");
+    assert_eq!(
+        prompts(&page),
+        [(
+            "kitchen".to_owned(),
+            "Add note Budget: Quote\nSave delivery costs too.".to_owned()
+        )]
+    );
+}

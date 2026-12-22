@@ -8,7 +8,8 @@ and what is said in a project stays there.
 
 1. Open **Projects**.
 2. Type a name and press **Create project**. A name is all it needs.
-3. Press **New chat** and ask.
+3. Ask in the message box on the project page or choose a suggestion.
+   **New chat** starts a separate conversation in the same project.
 
 You can also type `/projects Kitchen refit` in a chat. It opens the page with the
 name filled in; you press **Create project**.
@@ -84,6 +85,68 @@ and Sovra matched the answer to passages it received. Check the wording in
 the source, especially for tables and scans. A reference identifies evidence
 and cannot guarantee the answer is correct. The saved reply keeps the list
 on desktop and paired iOS and Android phones.
+
+## Run the project from chat
+
+Press **Help** in a project chat or send `Project help`. In regular Chat,
+type `@`, choose the project, then write the request. For example,
+`@Test add new note` opens a draft. Type your note after the colon and
+press Enter to save. For a single step, try `@Test add note Budget: Allow 500`.
+Without a title, the first few words become the name.
+
+| To do this | Try these messages in the project |
+| --- | --- |
+| Check progress | `Show project status`, `Show board`, `List reminders` |
+| Read or update a note | `Show notes`, `Show note Budget`, `Append to note Budget: Include delivery` |
+| Organize work | `Add todo to call Malik tomorrow at 9am`, `Edit card 1`, `Move card 1 to In progress`, `Mark card 1 done` |
+| Adjust a reminder | `Set reminder for card 1 tomorrow at 9am`, `Clear reminder for card 1` |
+| Put away or recover a card | `Archive card 1`, `List archived cards`, `Restore card 1` |
+| Manage documents | `Add files`, `Add folder`, `Show sources`, `Turn off source Plan.pdf`, `Refresh source Plan.pdf` |
+| Find work | `Show chats`, `Open chat Estimates`, `Show artifacts`, `Open artifact Quote`, `Link coding project` |
+| Update the project | `Rename project`, `Project instructions`, `Add chat` |
+| Review a change | `Share project with Family`, `Remove note Budget`, `Delete project` |
+
+Use the exact name shown in the project. If names match more than one item,
+choose it on the page. Sharing opens a review. To remove a source or delete
+the project, confirm on the page. Repeating the request cannot confirm it.
+
+### From a note to a task
+
+1. Send `Create meeting: Weekly`.
+2. Send `Link note Budget to meeting Weekly`. This copies the saved text once.
+   Editing or switching off the original later leaves that copy in the meeting.
+3. Send `Add note to meeting Weekly: Action: Call Malik`.
+4. Check `Show meeting Weekly`, then send `Add actions from meeting Weekly`
+   to create cards. Repeating this skips actions already added. Use
+   `Edit meeting Weekly` to review the notes on the Meetings page.
+
+## Record a meeting
+
+In a desktop project, press **Record** or send `/record`. Choose one source
+and get permission from everyone taking part. Close private windows and
+silence alerts. Press **Start recording** on the computer and wait for the
+timer. The bar at the top stays visible as you change pages. **Stop and save**
+keeps the file. **Discard** asks again before throwing it away.
+
+- **Microphone** records nearby sounds to a WAV file through your default microphone.
+- **Computer audio** saves playback, including alerts, as WAV. On Windows it uses
+  the default output. Linux needs FFmpeg and a PulseAudio or PipeWire Pulse
+  monitor. On macOS route playback through BlackHole and set
+  `SOVRA_SYSTEM_AUDIO_DEVICE` to the device name, such as `BlackHole 2ch`.
+- **Screen** saves desktop video without sound as MKV. It needs FFmpeg and
+  captures the Windows desktop, the first macOS screen or the local Linux
+  X11 desktop. Wayland screen capture is unavailable.
+
+Install FFmpeg on the computer's executable search path for sources that
+need it. Allow the relevant system permissions and try again if prompted.
+Sovra does not switch to another source if your selection is unavailable.
+Recording stops at two hours or about 1 GB, whichever comes first.
+
+Choose **Record → Open recordings** to find the files. They stay in
+`recordings/project-<id>` in the [data folder](configuration.md), outside
+the project's searchable files and group copies. Recordings are separate
+from written notes. They are not transcribed or removed when you put a
+project away. Delete unwanted files in the folder.
 
 ## Take meeting notes
 

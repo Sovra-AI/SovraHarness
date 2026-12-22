@@ -4,7 +4,7 @@ use super::{
     CHANGED_ELSEWHERE, NOT_OPEN, Project, ProjectBook, ProjectEvent, ProjectsRuntime, Saved,
     Shared, open, save,
 };
-use sovra_core::projects::MeetingDraft;
+use sovra_core::projects::{MeetingDraft, NoteRequest};
 use std::sync::{Arc, Weak};
 use tokio::sync::{OwnedMutexGuard, oneshot};
 
@@ -13,15 +13,27 @@ pub(crate) struct Meetings(Arc<Shared>);
 
 pub(super) enum Write {
     Project(Box<Project>),
-    Meeting(Pending),
+    Edit(Pending),
 }
 
 pub(super) struct Pending {
     project: String,
-    draft: MeetingDraft,
-    reply: oneshot::Sender<Result<(Project, usize), String>>,
+    edit: Edit,
     // A stalled queue must not block other edits after the caller times out.
     order: Weak<OwnedMutexGuard<()>>,
+}
+
+enum Edit {
+    Meeting {
+        draft: MeetingDraft,
+        reply: oneshot::Sender<Result<(Project, usize), String>>,
+    },
+    Chat {
+        chat: String,
+        revision: u64,
+        request: NoteRequest,
+        reply: oneshot::Sender<Result<String, String>>,
+    },
 }
 
 impl ProjectsRuntime {
@@ -40,40 +52,78 @@ impl Meetings {
         project: String,
         draft: MeetingDraft,
     ) -> Result<(Project, usize), String> {
-        let _ = self.book().await?;
+        self.0
+            .enqueue(project, |reply| Edit::Meeting { draft, reply })
+            .await
+    }
+}
+
+impl Shared {
+    pub(super) async fn edit_from_chat(
+        &self,
+        chat: String,
+        project: &Project,
+        request: NoteRequest,
+    ) -> Result<String, String> {
+        self.enqueue(project.id.clone(), |reply| Edit::Chat {
+            chat,
+            revision: project.revision,
+            request,
+            reply,
+        })
+        .await
+    }
+
+    async fn enqueue<T>(
+        &self,
+        project: String,
+        make: impl FnOnce(oneshot::Sender<Result<T, String>>) -> Edit,
+    ) -> Result<T, String> {
+        let _ = self.gate.book().await?;
         let (reply, answer) = oneshot::channel();
-        let order = Arc::new(self.0.telling.clone().lock_owned().await);
+        let order = Arc::new(self.telling.clone().lock_owned().await);
         let pending = Pending {
             project,
-            draft,
-            reply,
+            edit: make(reply),
             order: Arc::downgrade(&order),
         };
-        self.0
-            .saves
-            .try_send(Write::Meeting(pending))
+        self.saves
+            .try_send(Write::Edit(pending))
             .map_err(|_| NOT_OPEN.to_owned())?;
         tokio::time::timeout(std::time::Duration::from_secs(8), answer)
             .await
-            .map_err(|_| {
-                "Saving took too long. Check the meeting and retry with these notes.".to_owned()
-            })?
+            .map_err(|_| "Saving took too long. Check the project before trying again.".to_owned())?
             .map_err(|_| CHANGED_ELSEWHERE.to_owned())?
     }
 }
 
 impl Pending {
-    pub(super) async fn complete(self, shared: &Shared) {
+    pub(super) async fn complete(self, shared: &Arc<Shared>) {
         // Once persistence starts, keep the lock through publication even
         // if the phone disconnects while the store is writing.
         let Some(_order) = self.order.upgrade() else {
             return;
         };
-        let result = Self::persist(shared, &self.project, self.draft).await;
-        let _ = self.reply.send(result);
+        match self.edit {
+            Edit::Meeting { draft, reply } => {
+                let result = Self::persist(shared, &self.project, draft).await;
+                let _ = reply.send(result);
+            }
+            Edit::Chat {
+                chat,
+                revision,
+                request,
+                reply,
+            } => {
+                let result = shared
+                    .write_chat_note(&self.project, &chat, revision, request)
+                    .await;
+                let _ = reply.send(result);
+            }
+        }
     }
 
-    async fn persist(
+    pub(super) async fn persist(
         shared: &Shared,
         id: &str,
         draft: MeetingDraft,
@@ -90,17 +140,33 @@ impl Pending {
             return Ok((saved, 0));
         }
         let added = count(&saved).saturating_sub(previous.map_or(0, count));
+        Self::publish(shared, next, &saved).await.map_err(|msg| {
+            if msg == CHANGED_ELSEWHERE {
+                sovra_core::projects::STALE_MEETING.into()
+            } else {
+                msg
+            }
+        })?;
+        Ok((saved, added))
+    }
+
+    pub(super) async fn publish(
+        shared: &Shared,
+        next: ProjectBook,
+        saved: &Project,
+    ) -> Result<(), String> {
         if let Some(store) = shared.services.store.as_ref() {
-            match save(store.as_ref(), &saved).await {
+            match save(store.as_ref(), saved).await {
                 Saved::Yes => {}
                 Saved::Conflict => {
                     shared.gate.publish(None);
                     open(shared, store.as_ref()).await;
-                    return Err(sovra_core::projects::STALE_MEETING.into());
+                    return Err(CHANGED_ELSEWHERE.into());
                 }
                 Saved::Later => {
                     return Err(
-                        "Couldn’t save the meeting. Your draft is still here. Try again.".into(),
+                        "Couldn’t save this project change. Check the project and try again."
+                            .into(),
                     );
                 }
             }
@@ -109,7 +175,7 @@ impl Pending {
         shared
             .say(ProjectEvent::Changed(Box::new(saved.clone())))
             .await;
-        Ok((saved, added))
+        Ok(())
     }
 }
 

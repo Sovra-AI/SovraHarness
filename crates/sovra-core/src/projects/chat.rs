@@ -1,5 +1,12 @@
 //! What belongs in a project chat. Local questions use the same membership and
 //! source switches as the model's tools, even with no chat AI connected.
+mod controls;
+mod notes;
+mod operations;
+pub use controls::{PROJECT_HELP, ProjectAction, project_action};
+pub use notes::{NoteRequest, note_request};
+pub use operations::{OperationRequest, ProjectEdit, operation_request};
+
 use super::{BoardAction, BoardColumn, Project, ProjectSource, SourceKind};
 use crate::file_index::IndexStatus;
 use serde::Deserialize;
@@ -35,6 +42,9 @@ pub enum ProjectRequest {
     Board,
     Artifacts,
     Meetings,
+    Help,
+    Note(NoteRequest),
+    Operation(OperationRequest),
     Todo(String),
     Change(BoardAction),
 }
@@ -156,7 +166,7 @@ impl super::ProjectBook {
     pub fn reference<'a>(&self, text: &'a str) -> Option<Result<(String, &'a str), &'static str>> {
         let raw = text.trim().strip_prefix('@')?;
         let explicit = raw.strip_prefix("project ").filter(|rest| {
-            todo_title(rest).is_none()
+            !project_command(rest)
                 || !self
                     .all()
                     .iter()
@@ -185,7 +195,7 @@ impl super::ProjectBook {
             if explicit.is_some()
                 || raw
                     .split_once(char::is_whitespace)
-                    .is_some_and(|(_, q)| todo_title(q.trim()).is_some())
+                    .is_some_and(|(_, q)| project_command(q.trim()))
             {
                 return Some(Err(
                     "I couldn’t find that project. Type @ and choose a project.",
@@ -223,6 +233,16 @@ impl super::ProjectBook {
     }
 }
 
+fn project_command(text: &str) -> bool {
+    asks_to_change_board(text)
+        || todo_title(text).is_some()
+        || note_request(text).is_some()
+        || operation_request(text).is_some()
+        || project_action(text).is_some()
+        || text.eq_ignore_ascii_case("project help")
+        || text.starts_with('/')
+}
+
 fn todo_title(text: &str) -> Option<&str> {
     let lower = text.to_ascii_lowercase();
     let rest = lower.strip_prefix("please ").unwrap_or(&lower);
@@ -254,10 +274,19 @@ impl Project {
     /// Handle only a whole, unambiguous request. Keep open questions, quotes,
     /// other project names and requests to analyse a file with the chat AI.
     pub fn request(&self, prompt: &str) -> Option<ProjectRequest> {
-        if !self.is_active() || prompt.len() > 512 {
+        if !self.is_active() {
             return None;
         }
         let raw = prompt.trim();
+        if let Some(note) = note_request(raw) {
+            return Some(ProjectRequest::Note(note));
+        }
+        if let Some(operation) = operation_request(raw) {
+            return Some(ProjectRequest::Operation(operation));
+        }
+        if raw.len() > 512 {
+            return None;
+        }
         if let Some((prefix, title)) = raw.split_once(':')
             && matches!(
                 prefix.trim().to_ascii_lowercase().as_str(),
@@ -293,6 +322,14 @@ impl Project {
             return Some(ProjectRequest::Change(BoardAction::Move { id, column }));
         }
         match q {
+            "help"
+            | "what can you do here"
+            | "project skills"
+            | "project help"
+            | "help with this project"
+            | "project commands"
+            | "what can i do in this project"
+            | "what can you do in this project" => return Some(ProjectRequest::Help),
             "what files are you using"
             | "what files are you using right now"
             | "what files can you see"
@@ -506,6 +543,21 @@ mod mentions {
             book.reference("@TEST room Show meetings"),
             Some(Ok(("two".into(), "Show meetings")))
         );
+        for command in [
+            "add new note",
+            "add note: Remember this",
+            "add card: Call",
+            "move card 2 to done",
+            "record screen",
+            "/note Budget: 500",
+        ] {
+            let request = format!("@missing {command}");
+            assert!(
+                matches!(book.reference(&request), Some(Err(_))),
+                "{request}"
+            );
+        }
+        assert_eq!(p.request("help"), Some(ProjectRequest::Help));
         assert_eq!(book.reference("@testing hello"), None);
         assert_eq!(book.reference("contact@test"), None);
         assert!(

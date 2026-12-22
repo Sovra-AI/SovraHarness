@@ -51,7 +51,12 @@ impl ProjectsView {
         }
     }
 
-    fn open_code(&mut self, folder: String, add_to: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn open_code(
+        &mut self,
+        folder: String,
+        add_to: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let _ = self.shell.update(cx, |shell, cx| {
             match shell
                 .code_view

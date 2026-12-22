@@ -59,6 +59,10 @@ impl Draft {
 }
 
 impl BoardState {
+    pub(super) fn editing(&self, id: &str) -> bool {
+        self.drafts.contains_key(id)
+    }
+
     /// Keep an unacknowledged draft through navigation, failed saves and
     /// unrelated updates. Only the expected result can clear it.
     pub(super) fn sync(&mut self, project: Option<&Project>, failures: u64) {
@@ -120,7 +124,7 @@ impl ProjectsView {
             .on_click(cx.listener(|view, _, _, cx| view.toggle(Panel::Board, cx)))
     }
 
-    fn write_card(
+    pub(super) fn write_card(
         &mut self,
         id: &str,
         original: Option<BoardCard>,
@@ -450,7 +454,7 @@ impl ProjectsView {
             board = board.child(Self::card_editor(project, draft, cx));
         } else {
             let hint = project.board.cards.iter().find(|card| !card.archived).map_or_else(
-                || "Add a card here or start a chat and type “Add a card: Pick tiles”.".to_owned(),
+                || "Choose Add card or type “Add todo to pick tiles tomorrow at 9am” above.".to_owned(),
                 |card| {
                     let target = if card.column == BoardColumn::Done { "To do" } else { "Done" };
                     format!("Drag a card by its title or choose where to move it. In chat, try “Move card #{} to {target}”.",card.id)

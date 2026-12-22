@@ -234,6 +234,33 @@ impl Skill {
             }
             return vec![first, second];
         }
+        let related: &[&str] = match self.name.as_str() {
+            "note" => &[
+                "/note Delivery is included",
+                "/note to meeting Weekly: Call Malik on Friday",
+            ],
+            "todo" => &[
+                "/todo Review the quote",
+                "/todo Check delivery tomorrow at 2pm",
+            ],
+            "project-meeting" => &[
+                "/project-meeting Planning",
+                "/project-meeting Review: Action: Check the quote",
+            ],
+            "project-help" => &[
+                "/project-help status",
+                "/project-help board",
+                "/project-help notes",
+                "/project-help meetings",
+            ],
+            "record" => &["/record computer audio", "/record screen"],
+            _ => &[],
+        };
+        if !related.is_empty() {
+            let mut examples = vec![first];
+            examples.extend(related.iter().map(|draft| (*draft).to_owned()));
+            return examples;
+        }
         let next = match self.name.as_str() {
             "meetings" => "/meetings Family holiday",
             "projects" => "/projects Family holiday",
@@ -284,5 +311,68 @@ impl Skill {
             _ => "/settings",
         };
         vec![first, next.into()]
+    }
+}
+
+#[cfg(test)]
+mod project_shortcuts {
+    use super::*;
+    use crate::projects::{
+        NoteRequest, ProjectAction, ProjectBook, ProjectRequest, project_action,
+    };
+
+    #[test]
+    fn each_example_resolves_to_a_local_project_request_or_recording_review() {
+        let catalog = SkillCatalog::default();
+        let project = ProjectBook::default()
+            .create("one", "Test", crate::Timestamp(1))
+            .unwrap();
+        for name in ["note", "todo", "project-meeting", "project-help", "record"] {
+            let skill = catalog.find(name).unwrap();
+            assert_eq!(catalog.help_for(&format!("/help {name}")), Some(skill));
+            let examples = skill.examples();
+            assert!(examples.len() >= 3);
+            for example in examples {
+                let invocation = catalog.resolve(&example).unwrap().unwrap();
+                let SkillKind::Action(action) = invocation.skill.kind else {
+                    panic!("{example} is missing its action");
+                };
+                let command = action.project_command(invocation.arguments).unwrap();
+                match name {
+                    "record" => assert!(matches!(
+                        project_action(&command),
+                        Some(ProjectAction::Record(_))
+                    )),
+                    "note" => assert!(matches!(
+                        project.request(&command),
+                        Some(ProjectRequest::Note(
+                            NoteRequest::New { .. } | NoteRequest::AddToMeeting { .. }
+                        ))
+                    )),
+                    "project-meeting" => assert!(matches!(
+                        project.request(&command),
+                        Some(ProjectRequest::Note(NoteRequest::CreateMeeting { .. }))
+                    )),
+                    "todo" => assert!(matches!(
+                        project.request(&command),
+                        Some(ProjectRequest::Todo(_))
+                    )),
+                    _ => assert!(project.request(&command).is_some(), "{command}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn malformed_shortcuts_cannot_fall_through_to_chat() {
+        use crate::skills::SkillAction;
+        for (action, args) in [
+            (SkillAction::ProjectTask, "one\ntwo"),
+            (SkillAction::ProjectGuide, "archive"),
+            (SkillAction::ProjectRecord, "secretly"),
+            (SkillAction::ProjectRecord, "screen\nrecord microphone"),
+        ] {
+            assert!(action.project_command(args).is_err());
+        }
     }
 }

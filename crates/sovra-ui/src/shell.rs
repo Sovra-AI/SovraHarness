@@ -1,5 +1,6 @@
 //! The main window's root view: title bar (when the app draws one), Login, the workspace, and status bar.
 
+mod project_chat;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Selectable as _, TitleBar, WindowExt as _, h_flex,
     input::{InputEvent, InputState, TextareaState},
@@ -2329,7 +2330,7 @@ impl Shell {
 
     pub fn submit_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.state.observe_time(wall_time());
-        if self.accept_skill_suggestion(window, cx) {
+        if self.accept_skill_suggestion(true, window, cx) {
             return;
         }
         let mut text = self.composer_input.read(cx).value().to_string();
@@ -2369,11 +2370,11 @@ impl Shell {
                 let draft = self.composer_input.read(cx).value().to_string();
                 if !draft.is_empty() && !question.is_empty() {
                     self.fill_composer_draft(&format!("{draft}\n{question}"), window, cx);
-                    self.skill_menu.notice = Some(
-                        "This project already had a draft. Review both parts before sending."
-                            .into(),
+                    self.project_draft_notice(
+                        "This project already had a draft. Review both parts before sending.",
+                        window,
+                        cx,
                     );
-                    cx.notify();
                     return;
                 }
                 if question.is_empty() {
@@ -2382,6 +2383,17 @@ impl Shell {
             }
             self.fill_composer_draft(question, window, cx);
             text = question.into();
+        }
+        if self.project_navigation(&text, window, cx) {
+            return;
+        }
+        if self.state.chat_project().is_some()
+            && matches!(
+                text.trim().to_ascii_lowercase().as_str(),
+                "project help" | "help" | "project skills"
+            )
+        {
+            text = "What can I do in this project?".into();
         }
         // Opening another helpers' room would lose the current project's
         // source switches. File lookups stay in this conversation.
@@ -4023,6 +4035,7 @@ impl Render for Shell {
             .sovra_text(TextRole::Body, cx)
             .child(crate::app_menu::wheel_zoom())
             .children(title_bar)
+            .children(crate::projects_view::recording_banner(self, cx))
             .children(crash_notice)
             .child(body_view)
             .child(

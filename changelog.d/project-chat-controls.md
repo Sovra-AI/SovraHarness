@@ -1,0 +1,2 @@
+- **Run a project from chat.** Start on the project page or type `@` and choose a project. Save notes, link them to meetings, turn actions into tasks, set reminders and review sharing. Try `/project-help` for examples.
+- **Record a meeting on this computer.** Choose microphone, computer audio or screen, check everyone agrees, then press Start. Stop and save or discard from any page. [Recording requirements](docs/projects.md#record-a-meeting) depend on your computer.

@@ -21,6 +21,7 @@ use sovra_core::{Command, Event, MemoryStore};
 use tokio::sync::watch;
 
 mod meetings;
+mod recording;
 pub(crate) use meetings::Meetings;
 use meetings::Write;
 mod chat;
@@ -134,6 +135,7 @@ pub(crate) struct Services {
 }
 
 pub(crate) struct ProjectsRuntime {
+    recorder: recording::Recorder,
     shared: Arc<Shared>,
     saves: Sender<Write>,
     saver: tokio::task::JoinHandle<()>,
@@ -929,6 +931,7 @@ impl ProjectsRuntime {
         Self {
             shared,
             saves,
+            recorder: recording::Recorder::default(),
             saver,
             jobs: tokio::task::JoinSet::new(),
             handle: handle.clone(),
@@ -954,14 +957,19 @@ impl ProjectsRuntime {
         if command == ProjectCommand::Load {
             return self.load().await;
         }
-        if !matches!(&command, ProjectCommand::SaveMeeting { .. })
-            && let Err(message) = self.shared.gate.book().await
+        if !matches!(
+            &command,
+            ProjectCommand::SaveMeeting { .. } | ProjectCommand::Recording(_)
+        ) && let Err(message) = self.shared.gate.book().await
         {
             return self.shared.failed(None, message).await;
         }
         let shared = self.shared.clone();
         let now = crate::now();
         match command {
+            ProjectCommand::Recording(action) => {
+                self.recorder.handle(action, shared, &self.handle).await;
+            }
             ProjectCommand::Load => {}
             ProjectCommand::Create { id, name, chat } => {
                 shared
@@ -1139,6 +1147,7 @@ impl ProjectsRuntime {
     }
 
     pub(crate) async fn stop(&mut self) {
+        self.recorder.shutdown().await;
         self.jobs.abort_all();
         while self.jobs.join_next().await.is_some() {}
         self.saves.close();
@@ -1236,7 +1245,7 @@ async fn keep_saved(shared: Arc<Shared>, queue: Receiver<Write>) {
     }
     while let Ok(write) = queue.recv().await {
         let project = match write {
-            Write::Meeting(pending) => {
+            Write::Edit(pending) => {
                 pending.complete(&shared).await;
                 continue;
             }

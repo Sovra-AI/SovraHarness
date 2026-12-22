@@ -790,3 +790,68 @@ fn project_meeting_actions_persist_and_only_the_right_chat_gets_meeting_context(
     assert!(!fixture.sent().contains("MEETINGONLY445"));
     driver.close();
 }
+
+#[test]
+fn project_chat_note_meeting_card_and_reminder_survive_reopening() {
+    let fixture = Fixture::with_tools();
+    let mut driver = fixture.start_with_index(Some(fixture.index()));
+    driver.project(ProjectCommand::Create {
+        id: "test".into(),
+        name: "Test".into(),
+        chat: Some("work".into()),
+    });
+    driver.ask("work", "Add new note Budget: Allow up to 500");
+    let first = driver.changed();
+    assert_eq!(first.sources[0].label(), "Budget");
+    let path = first.sources[0].path.clone();
+    driver.ask("work", "Append to note Budget: Include delivery");
+    driver.ask("work", "Append to note Budget: Include delivery");
+    assert_eq!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .matches("Include delivery")
+            .count(),
+        1
+    );
+    driver.ask("work", "Create meeting: Weekly");
+    let meeting = driver.changed();
+    assert_eq!(meeting.meetings[0].title, "Weekly");
+    driver.ask("work", "Link note Budget to meeting Weekly");
+    let linked = driver.changed();
+    assert!(linked.meetings[0].notes.contains("Include delivery"));
+    driver.ask("work", "Link note Budget to meeting Weekly");
+    driver.ask("work", "Add note to meeting Weekly: Action: Call Malik");
+    let pending = driver.changed();
+    assert_eq!(
+        pending.meetings[0]
+            .notes
+            .matches("Include delivery")
+            .count(),
+        1
+    );
+    assert_eq!(pending.board.cards, []);
+    driver.ask("work", "Add actions from meeting Weekly");
+    let board = driver.changed();
+    assert_eq!(board.board.cards[0].title, "Call Malik");
+    driver.ask("work", "Set reminder for card 1 tomorrow at 9am");
+    let saved = driver.changed();
+    assert!(saved.board.cards[0].reminder.is_some());
+    assert_eq!(
+        saved.meetings[0].actions[0].card_id,
+        saved.board.cards[0].id
+    );
+    driver.close();
+    let mut driver = fixture.start_with_index(Some(fixture.index()));
+    driver.send(Command::Projects(ProjectCommand::Load));
+    let Event::Projects(ProjectEvent::Loaded(projects)) =
+        driver.wait(|event| matches!(event, Event::Projects(ProjectEvent::Loaded(_))))
+    else {
+        unreachable!()
+    };
+    assert_eq!(projects[0], saved);
+    driver.ask("work", "Show note Budget");
+    driver.wait(
+        |event| matches!(event,Event::AgentChunk{text,..} if text.contains("Include delivery")),
+    );
+    driver.close();
+}
