@@ -158,13 +158,16 @@ impl WorkspaceState {
     /// The composer checks the arguments of /team before it opens another
     /// chat so a document question keeps the current project's scope.
     pub fn is_project_document_request(&self, prompt: &str) -> bool {
-        self.chat_project().is_some()
-            && (crate::projects::documents_only(prompt)
-                || prompt.split_whitespace().next().is_some_and(|word| {
-                    ["/search-files", "/find-files", "/file-search"]
-                        .iter()
-                        .any(|alias| word.eq_ignore_ascii_case(alias))
-                }))
+        self.chat_project().is_some() && Self::document_prompt(prompt)
+    }
+
+    pub(super) fn document_prompt(prompt: &str) -> bool {
+        crate::projects::documents_only(prompt)
+            || prompt.split_whitespace().next().is_some_and(|word| {
+                ["/search-files", "/find-files", "/file-search"]
+                    .iter()
+                    .any(|alias| word.eq_ignore_ascii_case(alias))
+            })
     }
 
     /// The command carries its conversation and bounded context, so navigation
@@ -224,6 +227,44 @@ impl WorkspaceState {
 mod tests {
     use super::*;
     use crate::{AgUiEvent, Timestamp};
+
+    #[test]
+    fn a_project_lookup_keeps_its_question_as_the_title_even_in_the_background() {
+        for question in [
+            "What files are in this project?",
+            "Ask files: What is due?",
+            "/team /search-files What is due?",
+        ] {
+            let mut state = WorkspaceState::new(1);
+            let session_id = state.session_id.clone();
+            state
+                .projects
+                .book
+                .create("test", "Test", Timestamp(1))
+                .unwrap();
+            state
+                .projects
+                .book
+                .add_chat("test", &session_id, Timestamp(2))
+                .unwrap();
+            state.submit_prompt(question);
+            state.apply_event(&Event::AgentChunk {
+                session_id: session_id.clone(),
+                text: "No evidence.".into(),
+            });
+            state.apply_event(&Event::AgentCompleted {
+                session_id: session_id.clone(),
+            });
+            state.start_new_chat();
+            let thread = state.threads.iter().find(|t| t.id == session_id).unwrap();
+            assert_eq!(
+                thread.title,
+                crate::chat_history::derive_chat_title(question)
+            );
+            assert!(thread.messages.len() >= 2);
+            assert!(state.take_pending_title_request(&session_id).is_none());
+        }
+    }
 
     #[test]
     fn project_document_questions_use_the_scoped_reader_even_in_a_team_chat() {

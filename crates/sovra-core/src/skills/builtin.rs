@@ -45,7 +45,7 @@ impl Skill {
             "index-folder" => "Connect folders on your computer",
             "help" => "Browse all skills & shortcuts",
             "new" => "Start a fresh chat",
-            "projects" => "Keep chats, files and tasks together",
+            "projects" => "Keep chats, files and tasks for one thing together",
             "models" => "Choose or connect your AI",
             "explore-knowledge" => "Explore your connected sources",
             "knowledge" => "See what Sovra remembers",

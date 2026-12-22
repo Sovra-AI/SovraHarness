@@ -71,6 +71,9 @@ you want from **Projects**.
   a message goes through the separate attachment reader. Use **Add** first
   when you want a document to stay in the project.
 
+When a chat starts with a project lookup or document question, its title
+comes from your question. You can rename it in the chat list.
+
 Look for **Document references** below a reply. Match numbers such as
 `[1]` to file names and lines of extracted text. Line numbers can differ
 from the page layout. A note under the list means the AI omitted the numbers

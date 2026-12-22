@@ -1009,6 +1009,20 @@ impl WorkspaceState {
             .messages
             .iter()
             .find(|m| m.role == crate::agui::MessageRole::User && !m.text.trim().is_empty())?;
+        // A second, ungrounded model call can invent a result in the sidebar
+        // even when the document reader correctly withheld an answer.
+        let question =
+            crate::teams::strip_team_command(&first_user.text).unwrap_or(&first_user.text);
+        if self
+            .projects
+            .book
+            .of_chat(session_id)
+            .is_some_and(|project| {
+                Self::document_prompt(question) || project.request(question).is_some()
+            })
+        {
+            return None;
+        }
         let first_assistant = thread
             .messages
             .iter()

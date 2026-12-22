@@ -112,7 +112,8 @@ impl References {
         }
         let answer = answer.to_lowercase();
         let words = answer
-            .split(|ch: char| !ch.is_alphanumeric())
+            .split(|ch: char| !ch.is_alphanumeric() && !matches!(ch, '-' | '_'))
+            .map(|word| word.trim_matches(['-', '_']))
             .collect::<std::collections::HashSet<_>>();
         let mut named = Vec::new();
         let markers = answer
