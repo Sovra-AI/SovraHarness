@@ -4823,14 +4823,23 @@ impl CodeView {
                     .child(waiting.to_string())
             })
         };
+        // Keep the device and Git buttons on one row at large text sizes so
+        // a short window still has room for the file being viewed.
+        let tight = compact && session.is_some();
         let mut bar = h_flex()
             .w_full()
             .min_w_0()
             .flex_wrap()
             .flex_shrink_0()
             .items_center()
-            .gap(t.space.small)
-            .p(t.space.small)
+            .gap_x(if tight { t.space.hair } else { t.space.small })
+            .gap_y(t.space.small)
+            .px(if tight {
+                t.space.compact
+            } else {
+                t.space.small
+            })
+            .py(t.space.small)
             .border_b_1()
             .border_color(cx.theme().border)
             .child(
