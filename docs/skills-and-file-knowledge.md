@@ -23,7 +23,10 @@ as Chrome helper, Google, Microsoft 365, GitHub, local database plugin,
 Raspberry Pi plugin, WhatsApp/Telegram, online storage, or Voice), Chat shows
 an inline setup card asking whether to connect or install it right there, with
 live step-by-step progress, retry on error, and a fallback button to open
-**Connections**, **Plugins**, or **Settings**.
+**Connections**, **Plugins**, or **Settings**. On a paired phone, tapping
+setup again while it runs shows the current progress, even if another skill
+started it. The Voice card follows the computer’s built-in Voice setting
+or an enabled Voice plugin.
 
 Try `group`, `/groups`, or “Can you see the group I created?” to see the
 [Groups](groups.md) on this computer. The guide stays out of conversation history

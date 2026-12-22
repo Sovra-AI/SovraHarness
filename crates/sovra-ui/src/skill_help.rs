@@ -147,7 +147,7 @@ impl Shell {
                 ConnectorSetup::from_storage(&skill.name, models.storage.places.len())
             }
             ConnectorId::Voice => {
-                let ready = self.voice.state.installed
+                let ready = self.voice.state.ready()
                     || self.plugins.state.library.installed.iter().any(|item| {
                         item.enabled
                             && (item.entry.id.contains("say")

@@ -12,7 +12,7 @@ use sovra_core::{
     google::{GoogleEvent, GoogleState},
     microsoft::{MicrosoftEvent, MicrosoftState},
     plugins::{PluginEvent, PluginLibrary},
-    skills::{ConnectorId, ConnectorSetup},
+    skills::{ConnectorId, ConnectorPhase, ConnectorSetup},
     storage::StorageEvent,
 };
 
@@ -27,6 +27,7 @@ struct Snapshot {
     plugins: PluginLibrary,
     whatsapp_linked: bool,
     telegram_linked: bool,
+    native_voice_ready: bool,
     storage_places: usize,
     installing: BTreeSet<ConnectorId>,
     errors: BTreeMap<ConnectorId, String>,
@@ -36,7 +37,7 @@ impl Snapshot {
     fn setup(&self, id: ConnectorId, skill: &str) -> ConnectorSetup {
         let installing = self.installing.contains(&id);
         let error = self.errors.get(&id).map(String::as_str);
-        match id {
+        let mut setup = match id {
             ConnectorId::Chrome => {
                 ConnectorSetup::from_chrome_status(skill, self.chrome.as_ref(), installing, error)
             }
@@ -67,15 +68,21 @@ impl Snapshot {
             ),
             ConnectorId::Storage => ConnectorSetup::from_storage(skill, self.storage_places),
             ConnectorId::Voice => {
-                let voice_ready = self.plugins.installed.iter().any(|item| {
-                    item.enabled
-                        && (item.entry.id.contains("say")
-                            || item.entry.id.contains("voice")
-                            || item.entry.title.eq_ignore_ascii_case("voice"))
-                });
+                let voice_ready = self.native_voice_ready
+                    || self.plugins.installed.iter().any(|item| {
+                        item.enabled
+                            && (item.entry.id.contains("say")
+                                || item.entry.id.contains("voice")
+                                || item.entry.title.eq_ignore_ascii_case("voice"))
+                    });
                 ConnectorSetup::from_voice(skill, voice_ready)
             }
+        };
+        // Account commands are queued before the provider reports progress.
+        if installing && setup.phase == ConnectorPhase::NotConnected {
+            setup.phase = ConnectorPhase::Installing;
         }
+        setup
     }
 
     fn all(&self) -> BTreeMap<ConnectorId, ConnectorSetup> {
@@ -217,6 +224,9 @@ impl ConnectorHub {
             Event::Connections(ConnectionEvent::TelegramStatusChanged(status)) => {
                 snap.telegram_linked = matches!(status, TelegramStatus::Connected { .. });
             }
+            Event::Voice(sovra_core::voice::VoiceEvent::Changed(state)) => {
+                snap.native_voice_ready = state.ready();
+            }
             Event::Storage(StorageEvent::Places(places)) => {
                 snap.storage_places = places.len();
             }
@@ -256,16 +266,22 @@ impl ConnectorHub {
             return Err("Connector installation is unavailable in this session.".to_owned());
         };
         {
-            let snap = self
+            let mut snap = self
                 .snapshot
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let current = snap.setup(id, skill);
-            if current.ready {
+            // Reserve the connector before releasing the lock. Different skills
+            // can request the same setup before the first progress event arrives.
+            if current.ready
+                || !current.can_install_in_chat
+                || current.phase == ConnectorPhase::Installing
+                || !snap.installing.insert(id)
+            {
                 return Ok(current);
             }
+            snap.errors.remove(&id);
         }
-        self.mark_installing(id);
         if let Err(error) = install(id) {
             let mut snap = self
                 .snapshot
@@ -302,16 +318,75 @@ impl ConnectorHub {
 mod tests {
     use super::*;
     use sovra_core::chrome_helper::{ChromeStatus, SetupGap};
-    use sovra_core::skills::{ConnectorPhase, ConnectorStepState};
+    use sovra_core::skills::ConnectorStepState;
 
-    #[test]
-    fn tracks_chrome_install_and_refuses_non_installable_connectors() {
-        let called = Arc::new(Mutex::new(Vec::new()));
-        let seen = Arc::clone(&called);
+    fn tracking_hub() -> (ConnectorHub, Arc<Mutex<Vec<ConnectorId>>>) {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&calls);
         let hub = ConnectorHub::new().with_installer(move |id| {
             seen.lock().unwrap().push(id);
             Ok(())
         });
+        (hub, calls)
+    }
+
+    #[test]
+    fn native_voice_readiness_reaches_the_skill_list_and_status_queries() {
+        use sovra_core::voice::{VoiceEvent, VoiceState};
+
+        let hub = ConnectorHub::new();
+        for enabled in [true, false] {
+            hub.observe_event(&Event::Voice(VoiceEvent::Changed(VoiceState {
+                supported: true,
+                installed: true,
+                enabled,
+                ..VoiceState::default()
+            })));
+            let status = hub.status(ConnectorId::Voice, "dictate");
+            assert_eq!(status.ready, enabled);
+            assert_eq!(status.skill, "dictate");
+            assert_eq!(hub.all()[&ConnectorId::Voice].ready, enabled);
+        }
+    }
+
+    #[test]
+    fn account_setup_is_pending_until_the_first_provider_event() {
+        let (hub, calls) = tracking_hub();
+        hub.observe_event(&Event::Google(GoogleEvent::Changed(
+            GoogleState::NotConnected,
+        )));
+        let id = ConnectorId::Google;
+        for _ in 0..2 {
+            let status = hub.start_install(id, "google-workspace").unwrap();
+            assert_eq!(status.phase, ConnectorPhase::Installing);
+        }
+        assert_eq!(calls.lock().unwrap().as_slice(), &[id]);
+    }
+
+    #[test]
+    fn shared_plugin_install_is_started_once_and_can_retry_after_failure() {
+        let (hub, calls) = tracking_hub();
+        let id = ConnectorId::Supabase;
+        let first = hub.start_install(id, "start-supabase").unwrap();
+        assert_eq!(first.phase, ConnectorPhase::Installing);
+        let second = hub.start_install(id, "database-records").unwrap();
+        assert_eq!(second.phase, ConnectorPhase::Installing);
+        assert_eq!(second.skill, "database-records");
+        assert_eq!(calls.lock().unwrap().as_slice(), &[id]);
+
+        hub.observe_event(&Event::Plugins(PluginEvent::Error("Offline".into())));
+        assert_eq!(
+            hub.status(id, "start-supabase").phase,
+            ConnectorPhase::Failed
+        );
+        let retry = hub.start_install(id, "start-supabase").unwrap();
+        assert_eq!(retry.phase, ConnectorPhase::Installing);
+        assert_eq!(calls.lock().unwrap().as_slice(), &[id, id]);
+    }
+
+    #[test]
+    fn tracks_chrome_install_and_refuses_non_installable_connectors() {
+        let (hub, called) = tracking_hub();
 
         assert!(hub.start_install(ConnectorId::Storage, "storage").is_err());
         assert!(called.lock().unwrap().is_empty());
@@ -321,6 +396,11 @@ mod tests {
             .unwrap();
         assert_eq!(started.phase, ConnectorPhase::Installing);
         assert_eq!(started.percent, Some(55));
+        assert_eq!(
+            hub.start_install(ConnectorId::Chrome, "browse-the-web")
+                .unwrap(),
+            started
+        );
         assert_eq!(called.lock().unwrap().as_slice(), &[ConnectorId::Chrome]);
 
         hub.observe_event(&Event::Chrome(ChromeStatus {
